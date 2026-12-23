@@ -3078,6 +3078,21 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* Say to run: the field, with its tick to save beside it once changed. */
+.settings-skill-phrases {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  max-width: 560px;
+}
+.settings-skill-phrases > .say-to-run-field {
+  flex: 1;
+  min-width: 0;
+}
+.settings-skill-phrases > .icon-action {
+  flex: none;
+  margin-bottom: 26px;
+}
 .settings-skills-page .settings-skill-duplicate {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

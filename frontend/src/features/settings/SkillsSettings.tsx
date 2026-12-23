@@ -6,6 +6,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 import {
+  Check,
   ChevronRight,
   FileUp,
   MoreHorizontal,
@@ -16,6 +17,8 @@ import {
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { humanizeToken } from '../../ui/format';
+import { clientError } from '../../api/errors';
+import SayToRunField from '../voice/SayToRunField';
 import {
   ChatSkillReview,
   chatSource,
@@ -34,6 +37,7 @@ import {
   EmptyState,
   ErrorState,
   Field,
+  IconButton,
   Input,
   Menu,
   Select,
@@ -69,6 +73,8 @@ export type SkillSummary = {
   revision: string;
   instructions_preview: string;
   truncated: boolean;
+  /** Say to run: phrases the person set here that, said alone in Talk, use it. */
+  say_to_run?: string[];
 };
 export type SkillPage = {
   schema_version: 1;
@@ -206,7 +212,49 @@ function reviewFailure(cause: unknown) {
     return 'Check the fields: a display name, icon and instructions are required, and each value must fit its limit.';
   if (code === 'invalid_skill_target')
     return 'Choose another skill name: it is not valid or is already in use.';
+  // Say to run: a phrase Talk already listens for, or one another item uses.
+  if (typeof code === 'string' && code.startsWith('say_to_run'))
+    return clientError(cause).message;
   return 'This change could not be reviewed. Reload and try again.';
+}
+
+const NO_PHRASES: readonly string[] = [];
+
+/** Say to run on a skill's page: its phrases, saved with a tick once changed. */
+function SkillSayToRun({
+  saved,
+  disabled,
+  onSave,
+}: {
+  saved: readonly string[];
+  disabled: boolean;
+  onSave: (phrases: string[]) => void;
+}) {
+  const [draft, setDraft] = useState<string[]>([...saved]);
+  useEffect(() => setDraft([...saved]), [saved]);
+  const changed =
+    draft.length !== saved.length ||
+    draft.some((phrase, index) => phrase !== saved[index]);
+  return (
+    <div className="settings-skill-phrases">
+      <SayToRunField
+        kind="skill"
+        value={draft}
+        disabled={disabled}
+        onChange={setDraft}
+      />
+      {changed && (
+        <IconButton
+          label="Save Say to run"
+          variant="primary"
+          disabled={disabled}
+          onClick={() => onSave(draft)}
+        >
+          <Check size={18} aria-hidden />
+        </IconButton>
+      )}
+    </div>
+  );
 }
 
 const blankFields = (): SkillFields => ({
@@ -1044,6 +1092,21 @@ export default function SkillsSettings({
                   : 'Pin for new work'}
               </Button>
             </div>
+          )}
+          {integrationId && !state.detail.skill.tool_guide && (
+            <SkillSayToRun
+              key={state.detail.skill.id}
+              saved={state.detail.skill.say_to_run ?? NO_PHRASES}
+              disabled={locked}
+              onSave={(phrases) =>
+                void requestReview('skill.preference', {
+                  revision,
+                  name: state.detail!.skill.id,
+                  preference: 'say_to_run',
+                  value: phrases,
+                })
+              }
+            />
           )}
           <pre className="text-preview settings-skill-instructions">
             {state.detail.skill.instructions}

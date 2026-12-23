@@ -117,6 +117,7 @@ _CREATE_TABLE_SQL = {
             send_results        TEXT DEFAULT 'every_run',
             disabled_reason     TEXT DEFAULT '',
             re_enabled_at       TEXT DEFAULT '',
+            say_to_run          TEXT DEFAULT '[]',
             chat_project_id     TEXT DEFAULT ''
         )
     """,
@@ -277,6 +278,9 @@ _COLUMN_MIGRATIONS = {
         ("disabled_reason", "TEXT DEFAULT ''"),
         # When it was last turned back on: a failure streak counts only the runs since.
         ("re_enabled_at", "TEXT DEFAULT ''"),
+        # Say to run (5.6): up to three phrases the person set, a JSON list; said alone in Talk, one starts
+        # a run as Run now does (voice.phrases). Only the person's editor sets them, never a model's tool.
+        ("say_to_run", "TEXT DEFAULT '[]'"),
         # The project its runs land in (5.6 P7): where its conversation starts, while it has none yet.
         ("chat_project_id", "TEXT DEFAULT ''"),
     ],
@@ -331,7 +335,7 @@ _REQUIRED_COLUMNS = {
         "advanced_mode", "agent_profile_id", "profile_migration_status",
         "profile_migration_note", "profile_migration_snapshot_json",
         "workspace_id", "workspace_name", "timezone", "missed_runs", "always_ask", "send_results",
-        "disabled_reason", "re_enabled_at", "chat_project_id",
+        "disabled_reason", "re_enabled_at", "say_to_run", "chat_project_id",
     },
     "task_runs": {
         "id", "task_id", "thread_id", "started_at", "finished_at", "status",
@@ -1253,6 +1257,7 @@ def create_task(
     workspace_name: str = "",
     missed_runs: str = "skip",
     always_ask: list[str] | None = None,
+    say_to_run: list[str] | None = None,
     chat_project_id: str = "",
 ) -> str:
     """Create a new task and return its ID.
@@ -1331,9 +1336,9 @@ def create_task(
             "steps, safety_mode, concurrency_group, trigger, tools_override, channels, "
             "advanced_mode, agent_profile_id, profile_migration_status, "
             "profile_migration_note, profile_migration_snapshot_json, timezone, "
-            "workspace_id, workspace_name, missed_runs, always_ask, chat_project_id) "
+            "workspace_id, workspace_name, missed_runs, always_ask, say_to_run, chat_project_id) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
-            "?, ?, ?, ?, ?, ?)",
+            "?, ?, ?, ?, ?, ?, ?)",
             (
                 task_id, name, description, icon, json.dumps(prompts),
                 schedule, at, int(notify_only), notify_label,
@@ -1356,6 +1361,7 @@ def create_task(
                 str(workspace_name or ""),
                 missed_runs,
                 json.dumps(list(always_ask or [])),
+                json.dumps(list(say_to_run or [])),
                 str(chat_project_id or ""),
             ),
         )
@@ -1638,11 +1644,11 @@ def update_task(
         "profile_migration_status", "profile_migration_note",
         "profile_migration_snapshot_json",
         "timezone", "workspace_id", "workspace_name", "missed_runs", "always_ask", "send_results",
-        "disabled_reason", "chat_project_id",
+        "disabled_reason", "say_to_run", "chat_project_id",
     }
     if expected_revision is not None and set(kwargs) - {
         "name", "description", "icon", "prompts", "schedule", "at", "enabled",
-        "notify_only", "notify_label", "channels", "timezone", "chat_project_id",
+        "notify_only", "notify_label", "channels", "timezone", "say_to_run", "chat_project_id",
     }:
         # The reviewed editor does not run legacy profile conversion or graph
         # rewrites before CAS. Existing unreviewed callers retain their API.
@@ -1705,12 +1711,12 @@ def update_task(
                 raise TaskMutationError("invalid_task_settings", task_id)
             if key == "send_results" and value not in SEND_RESULTS:
                 raise TaskMutationError("invalid_task_settings", task_id)
-            if key == "always_ask":
+            if key in ("always_ask", "say_to_run"):
                 value = list(value or [])
             if key == "chat_project_id":
                 value = str(value or "")
             if key in ("prompts", "allowed_commands", "allowed_recipients",
-                       "skills_override", "steps", "trigger", "always_ask",
+                       "skills_override", "steps", "trigger", "always_ask", "say_to_run",
                        "tools_override", "channels", "profile_migration_snapshot_json"):
                 value = json.dumps(value, sort_keys=True) if value is not None else None
             if key in ("notify_only", "delete_after_run", "advanced_mode"):
@@ -1941,6 +1947,11 @@ def _row_to_dict(row: sqlite3.Row) -> dict:
     except (TypeError, ValueError):
         raw_ask = []
     d["always_ask"] = [str(item) for item in raw_ask if isinstance(item, str)] if isinstance(raw_ask, list) else []
+    try:
+        raw_said = json.loads(d.get("say_to_run") or "[]")
+    except (TypeError, ValueError):
+        raw_said = []
+    d["say_to_run"] = [str(item) for item in raw_said if isinstance(item, str)][:3] if isinstance(raw_said, list) else []
     return d
 
 

@@ -1045,12 +1045,21 @@ def update_client_skill_preference(name: str, action: str, value: bool, *, expec
     if snapshot['revision'] != expected_revision:
         raise ValueError('skill_revision_conflict')
     item = snapshot['items'].get(name)
-    if not item or is_tool_guide(item['skill']) or action not in {'availability', 'pin_defaults'} or type(value) is not bool:
+    phrases = action == 'say_to_run'
+    if (not item or is_tool_guide(item['skill']) or action not in {'availability', 'pin_defaults', 'say_to_run'}
+            or (not phrases and type(value) is not bool)
+            or (phrases and (not isinstance(value, list) or any(not isinstance(text, str) for text in value)))):
         raise ValueError('invalid_skill_action')
-    if value:
+    if value is True:
         _require_activation_allowed(name)
     enabled, pinned = dict(snapshot['enabled']), list(snapshot['pinned'])
-    if action == 'availability':
+    # Say to run (5.6): the person's phrases for a skill live here, beside its switch, never in its SKILL.md.
+    saved = snapshot['config'].get('say_to_run')
+    said = dict(saved) if isinstance(saved, dict) else {}
+    if phrases:
+        said[name] = list(value)
+        said = {key: texts for key, texts in said.items() if isinstance(texts, list) and texts}
+    elif action == 'availability':
         enabled[name] = value
         if not value:
             pinned = [item for item in pinned if item != name]
@@ -1061,10 +1070,13 @@ def update_client_skill_preference(name: str, action: str, value: bool, *, expec
         pinned = [item for item in pinned if item != name]
     config = {**snapshot['config'], 'skills': enabled, 'pinned': pinned,
               BUNDLED_MANUAL_DEFAULTS_CONFIG_KEY: True, SKILL_PINS_CONFIG_KEY: True}
+    config.pop('say_to_run', None)
+    if said:
+        config['say_to_run'] = said
     data = json.dumps(config, sort_keys=True, ensure_ascii=False, allow_nan=False).encode()
     def authority():
         validate()
-        if value:
+        if value is True:
             _require_activation_allowed(name)
         # File publication owns the config CAS; skill source identity must
         # remain current before retiring that config name.

@@ -570,6 +570,21 @@ _STATUS.update(
         "export_size_limit": 413,
     }
 )
+# Say to run (5.6): a phrase refused on save, with its plain reason; nothing is saved.
+_STATUS.update(
+    dict.fromkeys(
+        (
+            "say_to_run_invalid",
+            "say_to_run_too_long",
+            "say_to_run_filler",
+            "say_to_run_end_voice",
+            "say_to_run_answer",
+            "say_to_run_run_control",
+        ),
+        422,
+    )
+)
+_STATUS.update({"say_to_run_taken": 409, "voice_phrase_gone": 404})
 _STATUS.update(
     dict.fromkeys(
         (

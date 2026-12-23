@@ -998,6 +998,18 @@ class CloudSpeechOption(WireModel):
     designed: bool = False
 
 
+class SayToRunPhrase(WireModel):
+    """A Say to run phrase the person set on a workflow or skill, and why it does nothing now ("" when it runs)."""
+
+    phrase: str = Field(max_length=256)
+    kind: Literal["workflow", "skill"]
+    item_id: OpaqueId
+    name: str = Field(max_length=256)
+    icon: str = Field(max_length=32)
+    reason: Literal["", "say_to_run_taken", "say_to_run_end_voice", "say_to_run_answer", "say_to_run_run_control",
+                    "say_to_run_filler", "say_to_run_skill_off", "say_to_run_skill_missing"] = ""
+
+
 class VoiceSettingsSnapshot(WireModel):
     availability: Literal["available", "unavailable"]
     runtime: VoiceRuntimeSettingsSnapshot
@@ -1012,6 +1024,8 @@ class VoiceSettingsSnapshot(WireModel):
     realtime_voice_options: list[SettingsChoice] = Field(max_length=16)
     tts_voice_options: list[SettingsChoice] = Field(max_length=32)
     language: VoiceLanguageSnapshot
+    # Say to run: every phrase set on a workflow or skill, read-only here (each is edited on its item).
+    say_to_run: list[SayToRunPhrase] = Field(default_factory=list, max_length=600)
 
 
 class SettingsWorkspaceSnapshot(WireModel):
@@ -4116,6 +4130,8 @@ class SkillSummary(WireModel):
     revision: KnowledgeRevision
     instructions_preview: str = Field(max_length=320)
     truncated: bool
+    # Say to run: phrases the person set in Settings that, said alone in Talk, use this skill.
+    say_to_run: list[str] = Field(default_factory=list, max_length=3)
 
 
 class SkillPage(WireModel):
@@ -4173,8 +4189,9 @@ class SkillReview(WireModel):
 class SkillPreferencePayload(WireModel):
     revision: str = Field(min_length=1, max_length=128)
     name: OpaqueId
-    preference: Literal["availability", "pin_defaults"]
-    value: bool
+    preference: Literal["availability", "pin_defaults", "say_to_run"]
+    # A switch for availability and pin_defaults; up to three phrases for say_to_run.
+    value: bool | list[Annotated[str, StringConstraints(max_length=256)]]
     review_id: str = Field(min_length=1, max_length=128)
 
 
@@ -8721,6 +8738,8 @@ class TaskEditableFields(WireModel):
     channels: list[OpaqueId] | None = Field(max_length=32)
     # The IANA zone the schedule keeps its times in; None means the computer's.
     timezone: str | None = Field(default=None, max_length=64)
+    # Say to run: up to three phrases that, said alone in Talk, start it as Run now does.
+    say_to_run: list[Annotated[str, StringConstraints(max_length=256)]] = Field(default_factory=list, max_length=3)
     # The project its runs land in (5.6 P7); "" for none.
     chat_project_id: str = Field(default="", max_length=128)
 

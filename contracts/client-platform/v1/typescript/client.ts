@@ -5384,6 +5384,14 @@ export type SaveWorkflowWebhookSource = {
   "revision": string;
   "task_id": string;
 };
+export type SayToRunPhrase = {
+  "icon": string;
+  "item_id": string;
+  "kind": "workflow" | "skill";
+  "name": string;
+  "phrase": string;
+  "reason"?: "" | "say_to_run_taken" | "say_to_run_end_voice" | "say_to_run_answer" | "say_to_run_run_control" | "say_to_run_filler" | "say_to_run_skill_off" | "say_to_run_skill_missing";
+};
 export type ScheduledPost = {
   "account_id": string;
   "action": "post" | "reply" | "quote";
@@ -5616,6 +5624,7 @@ export type SkillDetailSummary = {
   "pinned": boolean;
   "public"?: boolean;
   "revision": string;
+  "say_to_run"?: Array<string>;
   "source": "user" | "bundled";
   "tags": Array<string>;
   "tool_guide": boolean;
@@ -5706,10 +5715,10 @@ export type SkillPreferenceCommand = {
 };
 export type SkillPreferencePayload = {
   "name": string;
-  "preference": "availability" | "pin_defaults";
+  "preference": "availability" | "pin_defaults" | "say_to_run";
   "review_id": string;
   "revision": string;
-  "value": boolean;
+  "value": boolean | Array<string>;
 };
 export type SkillProposal = {
   "id": string;
@@ -5765,6 +5774,7 @@ export type SkillSummary = {
   "pinned": boolean;
   "public"?: boolean;
   "revision": string;
+  "say_to_run"?: Array<string>;
   "source": "user" | "bundled";
   "tags": Array<string>;
   "tool_guide": boolean;
@@ -6100,6 +6110,7 @@ export type TaskEditableFields = {
   "notify_label": string;
   "notify_only": boolean;
   "prompts": Array<string>;
+  "say_to_run"?: Array<string>;
   "schedule": string | null;
   "timezone"?: string | null;
 };
@@ -6765,6 +6776,7 @@ export type VoiceSettingsSnapshot = {
   "local": VoiceLocalSettingsSnapshot;
   "realtime_voice_options": Array<SettingsChoice>;
   "runtime": VoiceRuntimeSettingsSnapshot;
+  "say_to_run"?: Array<SayToRunPhrase>;
   "speech_output_providers": Array<SettingsChoice>;
   "talk_providers": Array<SettingsChoice>;
   "tts": VoiceTtsSettingsSnapshot;
@@ -20334,6 +20346,21 @@ const wireDefs: Record<string, any> = {
 "title": "SaveWorkflowWebhookSource",
 "type": "object",
 },
+"SayToRunPhrase": {
+"additionalProperties": false,
+"description": "A Say to run phrase the person set on a workflow or skill, and why it does nothing now (\"\" when it runs).",
+"properties": {
+"icon": {"maxLength":32,"title":"Icon","type":"string"},
+"item_id": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Item Id","type":"string"},
+"kind": {"enum":["skill","workflow"],"title":"Kind","type":"string"},
+"name": {"maxLength":256,"title":"Name","type":"string"},
+"phrase": {"maxLength":256,"title":"Phrase","type":"string"},
+"reason": {"default":"","enum":["","say_to_run_answer","say_to_run_end_voice","say_to_run_filler","say_to_run_run_control","say_to_run_skill_missing","say_to_run_skill_off","say_to_run_taken"],"title":"Reason","type":"string"},
+},
+"required": ["icon","item_id","kind","name","phrase"],
+"title": "SayToRunPhrase",
+"type": "object",
+},
 "ScheduledPost": {
 "additionalProperties": false,
 "description": "A post approved for a time slot, waiting for it (G3); Cancel stops it. One that didn't go out stays, with why,\nuntil the person tries it again or dismisses it.",
@@ -20748,6 +20775,7 @@ const wireDefs: Record<string, any> = {
 "pinned": {"title":"Pinned","type":"boolean"},
 "public": {"default":false,"title":"Public","type":"boolean"},
 "revision": {"pattern":"^[0-9a-f]{64}$","title":"Revision","type":"string"},
+"say_to_run": {"items":{"type":"string"},"maxItems":3,"title":"Say To Run","type":"array"},
 "source": {"enum":["bundled","user"],"title":"Source","type":"string"},
 "tags": {"items":{"type":"string"},"maxItems":32,"title":"Tags","type":"array"},
 "tool_guide": {"title":"Tool Guide","type":"boolean"},
@@ -20906,10 +20934,10 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "name": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Name","type":"string"},
-"preference": {"enum":["availability","pin_defaults"],"title":"Preference","type":"string"},
+"preference": {"enum":["availability","pin_defaults","say_to_run"],"title":"Preference","type":"string"},
 "review_id": {"maxLength":128,"minLength":1,"title":"Review Id","type":"string"},
 "revision": {"maxLength":128,"minLength":1,"title":"Revision","type":"string"},
-"value": {"title":"Value","type":"boolean"},
+"value": {"anyOf":[{"items":{"maxLength":256,"type":"string"},"type":"array"},{"type":"boolean"}],"title":"Value"},
 },
 "required": ["name","preference","review_id","revision","value"],
 "title": "SkillPreferencePayload",
@@ -21008,6 +21036,7 @@ const wireDefs: Record<string, any> = {
 "pinned": {"title":"Pinned","type":"boolean"},
 "public": {"default":false,"title":"Public","type":"boolean"},
 "revision": {"pattern":"^[0-9a-f]{64}$","title":"Revision","type":"string"},
+"say_to_run": {"items":{"type":"string"},"maxItems":3,"title":"Say To Run","type":"array"},
 "source": {"enum":["bundled","user"],"title":"Source","type":"string"},
 "tags": {"items":{"type":"string"},"maxItems":32,"title":"Tags","type":"array"},
 "tool_guide": {"title":"Tool Guide","type":"boolean"},
@@ -21603,6 +21632,7 @@ const wireDefs: Record<string, any> = {
 "notify_label": {"maxLength":4096,"title":"Notify Label","type":"string"},
 "notify_only": {"title":"Notify Only","type":"boolean"},
 "prompts": {"items":{"type":"string"},"maxItems":100,"title":"Prompts","type":"array"},
+"say_to_run": {"items":{"maxLength":256,"type":"string"},"maxItems":3,"title":"Say To Run","type":"array"},
 "schedule": {"anyOf":[{"maxLength":256,"type":"string"},{"type":"null"}],"title":"Schedule"},
 "timezone": {"anyOf":[{"maxLength":64,"type":"string"},{"type":"null"}],"default":null,"title":"Timezone"},
 },
@@ -22717,6 +22747,7 @@ const wireDefs: Record<string, any> = {
 "local": {"$ref":"#/$defs/VoiceLocalSettingsSnapshot"},
 "realtime_voice_options": {"items":{"$ref":"#/$defs/SettingsChoice"},"maxItems":16,"title":"Realtime Voice Options","type":"array"},
 "runtime": {"$ref":"#/$defs/VoiceRuntimeSettingsSnapshot"},
+"say_to_run": {"items":{"$ref":"#/$defs/SayToRunPhrase"},"maxItems":600,"title":"Say To Run","type":"array"},
 "speech_output_providers": {"items":{"$ref":"#/$defs/SettingsChoice"},"maxItems":8,"title":"Speech Output Providers","type":"array"},
 "talk_providers": {"items":{"$ref":"#/$defs/SettingsChoice"},"maxItems":8,"title":"Talk Providers","type":"array"},
 "tts": {"$ref":"#/$defs/VoiceTtsSettingsSnapshot"},

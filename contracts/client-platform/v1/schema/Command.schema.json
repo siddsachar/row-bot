@@ -8647,7 +8647,8 @@
         "preference": {
           "enum": [
             "availability",
-            "pin_defaults"
+            "pin_defaults",
+            "say_to_run"
           ],
           "title": "Preference",
           "type": "string"
@@ -8665,8 +8666,19 @@
           "type": "string"
         },
         "value": {
-          "title": "Value",
-          "type": "boolean"
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "items": {
+                "maxLength": 256,
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "title": "Value"
         }
       },
       "required": [
@@ -9596,6 +9608,15 @@
           },
           "maxItems": 100,
           "title": "Prompts",
+          "type": "array"
+        },
+        "say_to_run": {
+          "items": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "maxItems": 3,
+          "title": "Say To Run",
           "type": "array"
         },
         "schedule": {

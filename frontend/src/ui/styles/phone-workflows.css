@@ -127,6 +127,26 @@
   font-size: var(--text-14);
   line-height: var(--leading-14);
 }
+/* Say to run: the field, with its tick to save beside it once changed. */
+.phone-workflow-phrases {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.phone-workflow-phrases-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+.phone-workflow-phrases-row > .say-to-run-field {
+  flex: 1;
+  min-width: 0;
+}
+.phone-workflow-phrases-row > .icon-action {
+  flex: none;
+  margin-bottom: 26px;
+}
 .phone-task-run {
   display: grid;
   gap: 12px;
