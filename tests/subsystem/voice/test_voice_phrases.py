@@ -42,8 +42,31 @@ def test_a_phrase_is_its_words_casefolded_without_filler(said, key):
     assert phrases.words(said) == key
 
 
+@pytest.mark.parametrize("saved, said", [
+    ("morning brief", "Morning briefs."),
+    ("daily news", "Daily new"),
+    ("start meeting notes", "start meeting note"),
+])
+def test_a_plural_s_on_the_last_word_still_matches_either_way(saved, said, library):  # noqa: F811
+    from row_bot import tasks
+
+    task_id = _workflow(tasks, "Brief", saved)
+    assert phrases.match(said).item_id == task_id
+    assert phrases.match(saved).item_id == task_id
+
+
+@pytest.mark.parametrize("said", ["Morning breeze", "Mornings brief", "Morning brief s", "Morning briefing"])
+def test_only_the_last_words_plural_is_loosened(said, library):  # noqa: F811
+    from row_bot import tasks
+
+    _workflow(tasks, "Morning brief", "morning brief")
+    assert phrases.match(said) is None
+
+
 @pytest.mark.parametrize("said, code", [
     ("End voice", "say_to_run_end_voice"),
+    ("End voices", "say_to_run_end_voice"),
+    ("Statu", "say_to_run_run_control"),
     ("Goodbye", "say_to_run_end_voice"),
     ("Go ahead", "say_to_run_answer"),
     ("Yes please", "say_to_run_answer"),
@@ -62,8 +85,9 @@ def test_words_talk_already_listens_for_are_refused(said, code, library):  # noq
 
 
 def test_a_phrase_is_short_and_tidied(library):  # noqa: F811
-    assert phrases.checked(["  morning   brief ", "Morning brief, please", ""], kind="skill",
+    assert phrases.checked(["  morning   brief ", "Morning brief, please", "morning briefs"], kind="skill",
                            item_id="sample") == ["morning brief"]
+    assert phrases.checked(["", "morning brief"], kind="skill", item_id="sample") == ["morning brief"]
     for said in (["one two three four five six seven"], ["x" * 61]):
         with pytest.raises(phrases.PhraseError, match="say_to_run_too_long"):
             phrases.checked(said, kind="skill", item_id="sample")
@@ -141,3 +165,44 @@ def test_the_lines_talk_says_are_plain():
     assert already_running_line("Inbox / triage") == "Inbox or triage is already running."
     assert approval_summary("Move a file?", False, "Morning brief") == (
         "Morning brief is waiting for your OK. Move a file? Tap Approve on the screen.")
+
+
+class _WhisperModel:
+    """faster-whisper's model: records what each transcription was given."""
+
+    def __init__(self) -> None:
+        self.given: list[dict] = []
+
+    def transcribe(self, audio, **options):
+        from types import SimpleNamespace
+
+        self.given.append(options)
+        return iter([SimpleNamespace(text=" Morning brief.")]), SimpleNamespace(language="en",
+                                                                               language_probability=1.0)
+
+
+def _listen(monkeypatch, mode: str):
+    from row_bot.voice import VoiceService
+    from row_bot.voice.providers import speech_to_text_provider
+    from row_bot.voice.runtime import VoiceRuntimeSettings
+
+    service, model = VoiceService(), _WhisperModel()
+    monkeypatch.setattr(service, "_ensure_whisper", lambda **_: model)
+    provider = speech_to_text_provider(mode, voice_service=service,
+                                       settings=VoiceRuntimeSettings(speech_language="en"))
+    provider.transcribe_heard(b"\0\0" * 1600, language="en")
+    return model.given
+
+
+def test_talks_whisper_is_given_the_phrases_that_can_run_and_nothing_else(library, monkeypatch):  # noqa: F811
+    from row_bot import tasks
+
+    assert "initial_prompt" not in _listen(monkeypatch, "talk")[0]  # No phrases: nothing is passed.
+    _workflow(tasks, "Morning brief", "morning brief")
+    _preference(library, "availability", True)
+    _skill_phrases(library, ["Start meeting notes"])
+    _workflow(tasks, "Off", "end voices")  # Saved past the guard: it can't run, so it is no hint.
+    assert _listen(monkeypatch, "talk")[0]["initial_prompt"] == "morning brief, Start meeting notes."
+    assert "initial_prompt" not in _listen(monkeypatch, "dictate")[0]  # Only Talk runs phrases.
+    _preference(library, "availability", False)
+    assert _listen(monkeypatch, "talk")[0]["initial_prompt"] == "morning brief."

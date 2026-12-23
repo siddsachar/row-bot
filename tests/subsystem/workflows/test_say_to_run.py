@@ -155,7 +155,7 @@ def test_a_phrase_does_not_stack_a_second_run(workflows, platform):  # noqa: F81
     try:
         assert host.run_phrase("morning brief", str(uuid4())).speakable == "Starting Morning brief."
         assert barrier.entered.wait(5)
-        again = host.run_phrase("Morning brief.", str(uuid4()))
+        again = host.run_phrase("Morning briefs.", str(uuid4()))  # A plural on the last word is the phrase.
         assert (again.kind, again.speakable) == ("phrase", "Morning brief is already running.")
         assert len(workflows.get_run_history(task["id"], limit=5)) == 1
         assert fake.levels == ["full"]  # Hands-off stays Hands-off: the phrase changes no level.
@@ -170,14 +170,17 @@ def test_words_that_are_no_phrase_go_on_to_the_chat(workflows, platform):  # noq
     host, _owner = _talk(platform)
     assert host.run_phrase("Can you run morning brief later?", str(uuid4())) is None
     assert host.run_phrase("Morning", str(uuid4())) is None
+    assert host.run_phrase("Morning breeze", str(uuid4())) is None  # A near miss is the person's words.
 
 
 @pytest.mark.parametrize("said, code", [
     ("End voice", "say_to_run_end_voice"),
+    ("End voices", "say_to_run_end_voice"),  # Matched with a plural, so kept for End voice too.
     ("Go ahead", "say_to_run_answer"),
     ("Stop", "say_to_run_run_control"),
     ("Hey Row-Bot", "say_to_run_filler"),
     ("Daily digest", "say_to_run_taken"),
+    ("Daily digests", "say_to_run_taken"),
 ])
 def test_a_clashing_phrase_is_refused_with_a_plain_reason_and_nothing_saved(workflows, platform, said, code):  # noqa: F811,E501
     from row_bot.application.task_controls import TaskControlError, get_task_editor, update_saved_task
