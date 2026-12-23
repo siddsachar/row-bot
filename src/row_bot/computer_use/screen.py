@@ -167,6 +167,9 @@ class Shot:
     revision: int | None = field(default=None, repr=False)
     # The driver's own picture, for a closer look (zoom).
     native: bytes = field(default=b"", repr=False)
+    # The ids of a menu's items that opened inside the window since its picture before (``opened_menu``): listed
+    # first in the controls, in their own order, while the menu stays open.
+    opened: tuple[int, ...] = field(default=(), repr=False)
     _thumb: bytes | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
@@ -326,10 +329,12 @@ class Shot:
         return ImageStat.Stat(difference).mean[0] < _ALIKE_DIFFERENCE
 
     def controls(self, budget: int) -> str:
-        """``button "Leak" 640,412; field "Postcode" 400,220`` within *budget* characters: an open dialog's
-        first and in their own order, as the rest of the window waits for it. Of two controls with one name the first
-        is listed, never a drop-down's own arrow: Windows calls that "Open", and the Open dialog has two."""
+        """``button "Leak" 640,412; field "Postcode" 400,220`` within *budget* characters: a menu that just opened
+        inside the window first (``opened``), then an open dialog's, each in their own order, as the rest of the
+        window waits for them. Of two controls with one name the first is listed, never a drop-down's own arrow:
+        Windows calls that "Open", and the Open dialog has two."""
 
+        opened = set(self.opened)
         drops = [self._box(element) for element in self.elements if role_of(element.role) == "combobox"]
 
         def arrow(element: CuaElement) -> bool:
@@ -341,7 +346,8 @@ class Shot:
 
         seen: set[tuple[str, str]] = set()
         rows: list[tuple[int, int, int, int, str]] = []
-        for element in sorted(self.elements, key=lambda item: (not item.in_dialog, arrow(item))):
+        for element in sorted(self.elements,
+                              key=lambda item: (item.index not in opened, not item.in_dialog, arrow(item))):
             words = "password field" if element.password else _ROLE_WORDS.get(role_of(element.role))
             label = " ".join(str(element.label or "").split())[:60]
             if not words or not label or element.enabled is False:
@@ -354,7 +360,7 @@ class Shot:
                 continue
             seen.add((words, label.casefold()))
             label = label.replace('"', "'")
-            place = ((0, len(rows), 0, 0) if element.in_dialog else
+            place = ((0, len(rows), 0, 0) if element.in_dialog or element.index in opened else
                      (1 if element.in_web_content else 2, _ORDER.get(words, 1), cy // 8, cx))
             rows.append((*place, f'[{element.index}] {words} "{label}" {cx},{cy}{_shows(element, words)}'))
         rows.sort(key=lambda row: row[:4])
@@ -453,6 +459,88 @@ class Shot:
         if mark is None:
             self._thumb = data
         return data
+
+
+# A menu's items, and the menu that holds them: what a click that opens a menu inside the window's own tree adds to
+# it (Office's ribbon flyouts, which are no window of their own), wherever the app draws them.
+_MENU_ITEM_ROLES = frozenset({"menuitem", "option"})
+_MENU_ROLES = frozenset({"menu", "popupmenu"})
+# How many of a menu's items the action's line names.
+MENU_NAMED = 8
+
+
+def _key(element: CuaElement) -> tuple[str, str]:
+    """A control as two pictures of one window both know it: its role and its words, wherever it is."""
+
+    return role_of(element.role), " ".join(str(element.label or "").split()).casefold()
+
+
+def _listed(shot: Shot, element: CuaElement) -> bool:
+    """Whether the controls list can name *element*: a named, enabled control of a listed role, inside the picture."""
+
+    if not element.label.strip() or element.enabled is False or role_of(element.role) not in _ROLE_WORDS:
+        return False
+    return shot.centre(element) is not None
+
+
+def _shown(shot: Shot) -> set[tuple[str, str]]:
+    """The controls a picture shows, by role and words: an app may keep a closed menu's items in its tree, out of
+    sight."""
+
+    return {_key(element) for element in shot.elements if shot.centre(element) is not None}
+
+
+def opened_menu(before: Shot | None, now: Shot) -> tuple[int, ...]:
+    """The ids of the items of a menu open in *now* that opened inside the window since *before*, a picture of the
+    same window: menu items (or any control inside a menu) that weren't in it, by role and words whatever their
+    place, and those *before* already had as open while they stay. Nothing for a fresh window, a web page's
+    controls, or a window whose controls mostly changed (another page, another view): that is no menu opening."""
+
+    if before is None or before.window.window_id != now.window.window_id:
+        return ()
+    was = {_key(element) for element in before.elements if _listed(before, element)}
+    still = {_key(element) for element in now.elements if _listed(now, element)}
+    if not was or 2 * len(was & still) < len(was):
+        return ()
+    was_open = set(before.opened)
+    kept = {_key(element) for element in before.elements if element.index in was_open}
+    known = _shown(before)
+    menus = [now._box(element) for element in now.elements
+             if role_of(element.role) in _MENU_ROLES and _key(element) not in known]
+
+    def in_menu(element: CuaElement) -> bool:
+        if role_of(element.role) in _MENU_ITEM_ROLES:
+            return True
+        middle = now.centre(element)
+        return middle is not None and any(box[0] <= middle[0] < box[2] and box[1] <= middle[1] < box[3]
+                                          for box in menus)
+
+    return tuple(element.index for element in now.elements
+                 if not element.in_web_content and _listed(now, element)
+                 and (_key(element) in kept or (_key(element) not in known and in_menu(element))))
+
+
+def menu_change(before: Shot | None, now: Shot) -> str:
+    """The words for what *now*'s menu (``opened_menu``) is since *before*: the items that opened, named, or that
+    the menu open before closed; "" for neither."""
+
+    if before is None or before.window.window_id != now.window.window_id:
+        return ""
+    known = _shown(before)
+    opened = set(now.opened)
+    names: list[str] = []
+    for element in now.elements:
+        if element.index in opened and _key(element) not in known:
+            name = " ".join(element.label.split())[:40].rstrip().replace('"', "'")
+            if name and name not in names:
+                names.append(name)
+    if names:
+        shown = ", ".join(f'"{name}"' for name in names[:MENU_NAMED])
+        more = f" and {len(names) - MENU_NAMED} more" if len(names) > MENU_NAMED else ""
+        return f" A menu opened: {shown}{more} (listed first in the controls)."
+    if before.opened and not now.opened:
+        return " The menu closed."
+    return ""
 
 
 def drawn_part(window: Window, cua_size: tuple[int, int], scaling: Scaling) -> tuple[int, int]:

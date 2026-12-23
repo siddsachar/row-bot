@@ -58,7 +58,7 @@ from row_bot.cancellation import current_cancellation_scope
 from row_bot.computer_use import display, policy, timing
 from row_bot.computer_use.client import MAX_FIELD_CHARS, CuaClient, CuaElement, CuaResponse
 from row_bot.computer_use.control_bar import ControlBar
-from row_bot.computer_use.screen import Scaling, Shot, Window, cut, take
+from row_bot.computer_use.screen import Scaling, Shot, Window, cut, menu_change, opened_menu, take
 from row_bot.computer_use.stage_bar import StageBar
 
 logger = logging.getLogger(__name__)
@@ -1999,6 +1999,10 @@ class ComputerUseService:
         if controls:
             timing.controls(len(response.elements))
         keep = keep and controls and not (popup and _only_words(shot))
+        if keep:
+            # A menu that opened inside the window (Office's ribbon flyouts): its items lead the controls, which
+            # list ~1000 of the ribbon's otherwise and cut them off (F8).
+            shot.opened = opened_menu(session.shot, shot)
         owner = self._real_input.owner_of(current.window_id) if keep else 0
         with self._lock:
             if keep:
@@ -3351,7 +3355,13 @@ class ComputerUseService:
             return (f" Take a screenshot to see what that did in {window.shown}; your next actions still go to it."
                     + others), None
         if any(item.window_id == window.window_id for item in listed):
-            return others, self._capture(session, window=window, listed=listed)
+            before = session.shot
+            shot = self._capture(session, window=window, listed=listed)
+            menu = menu_change(before, shot)
+            if menu:
+                logger.info("Computer use: a menu inside the window %s in %s (%d items listed first)",
+                            "closed" if not shot.opened else "opened", window.shown, len(shot.opened))
+            return menu + others, shot
         closed = f' The "{_title_of(window)[:60]}" window closed'
         # A file dialog of Edge's, or Windows' file picker, has a process of its own: what's left is the window it
         # belonged to.
