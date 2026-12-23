@@ -46,20 +46,20 @@ export default function VideoWatchRow({
       // What leaves the computer and its price, wherever a native route is chosen (D5).
       status={
         native ? (
-          <StatusLine
-            action={
-              more && (
+          <StatusLine>
+            {line}
+            {more && (
+              <>
+                {' '}
                 <Button
-                  className="settings-link"
+                  className="settings-link settings-link-inline"
                   aria-expanded={details}
                   onClick={() => setDetails(!details)}
                 >
                   {details ? 'Less' : 'Details'}
                 </Button>
-              )
-            }
-          >
-            {line}
+              </>
+            )}
           </StatusLine>
         ) : undefined
       }
