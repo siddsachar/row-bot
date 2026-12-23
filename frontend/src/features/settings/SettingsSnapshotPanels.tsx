@@ -95,6 +95,7 @@ import ConnectedAccountAuth, {
   type GoogleProducts,
 } from './AccountAuthControls';
 import { ConnectSheet, type ConnectStep } from './ConnectSheet';
+import ComposioOffer from './ComposioOffer';
 import { DownloadProgress, useSettingsDownload } from './SettingsDownload';
 import { sizeWords } from '../local-runtime/words';
 import { ACCOUNT_LINKS, OUTLOOK_PERMISSIONS } from './connect-guides';
@@ -5135,6 +5136,7 @@ function AccountRow({
   guide,
   guideOpen,
   guideFolded,
+  alternative,
   children,
 }: {
   anchor: string;
@@ -5150,6 +5152,8 @@ function AccountRow({
   guideOpen?: boolean;
   /** Fold the guide while the row shows its own steps (a sign-in code); it opens again after. */
   guideFolded?: boolean;
+  /** Another way to connect, offered under the guide's steps while it isn't done (EC-B1). */
+  alternative?: ReactNode;
   children?: ReactNode;
 }) {
   const done = signedIn(state) && !guideOpen;
@@ -5183,6 +5187,7 @@ function AccountRow({
         defaultOpen={!done && !guideFolded}
       >
         <ConnectSheet title={`Connect ${name}`} titleHidden steps={guide} />
+        {!done && alternative}
       </Disclosure>
     </div>
   );
@@ -5777,6 +5782,13 @@ function GoogleAccount({
       }
       feedback={auth?.feedback}
       guideOpen={ended}
+      // Google's own set-up is long: Composio, labelled and secondary (EC-B1).
+      alternative={
+        usable &&
+        !signedIn(state) && (
+          <ComposioOffer app="Gmail" skips="Google Cloud set-up" />
+        )
+      }
       guide={[
         {
           // One client everywhere (EC-G3): another device pastes back the
@@ -6538,6 +6550,14 @@ function OutlookAccount({
       guideOpen={state === 'reconnect' && !configured}
       guideFolded={auth?.showingCode}
       guide={rowBotApp ? [signIn] : [...ownSteps, signIn]}
+      // Only where Outlook needs its own Microsoft app: with Row-Bot's, it is one sign-in (EC-B1).
+      alternative={
+        usable &&
+        !rowBotApp &&
+        !signedIn(state) && (
+          <ComposioOffer app="Outlook" skips="Microsoft app set-up" />
+        )
+      }
     >
       {/* Its switches once signed in: until then the guide is the one next step. */}
       {signedIn(state) && mail.enabled !== null && (

@@ -6,7 +6,7 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { ClientController } from '../../api/controller';
 import type {
@@ -15,6 +15,7 @@ import type {
   AccountAuthSnapshot,
   GitHubAccessSnapshot,
   SettingsSnapshot,
+  IntegrationSourceView,
 } from '../../api/types';
 import type { ClientPlatform } from '../../platform';
 import { RuntimeContext } from '../../runtime';
@@ -116,6 +117,24 @@ const auth = (
   ...patch,
 });
 
+/** Composio's catalog, off until the person turns it on after its disclosure. */
+const composio = (on: boolean): IntegrationSourceView => ({
+  id: 'composio',
+  kinds: ['mcp'],
+  label: 'Composio',
+  access: 'public',
+  eligibility: on ? 'eligible' : 'explicit_only',
+  network: 'explicit',
+  enabled: on,
+  message: 'A separate hosted service.',
+  opt_in: {
+    on,
+    disclosure:
+      'Composio is a separate company and service, with its own account. … keeps them for up to a year by default.',
+    links: [{ label: 'Composio’s terms', url: 'https://composio.dev/terms' }],
+  },
+});
+
 function page(
   snapshot: Accounts = accounts,
   prepare: (controller: ReturnType<typeof fakeController>) => void = () =>
@@ -173,6 +192,11 @@ function fakeController(here = true, route: Route = DESKTOP) {
       }),
     ),
     cancelAccountAuth: vi.fn(),
+    integrationSources: vi.fn(async () => ({
+      schema_version: 1,
+      items: [composio(false)],
+    })),
+    setIntegrationSourceOptIn: vi.fn(async () => composio(true)),
     finishAccountAuthSignIn: vi.fn(
       async (
         account: 'google' | 'x',
@@ -219,6 +243,7 @@ function mount(
       }}
     >
       <MemoryRouter>
+        <Where />
         <OverlayProvider>
           <AccountsSnapshotPanel
             snapshot={accounts}
@@ -233,6 +258,11 @@ function mount(
   /** The page after the snapshot changes, as a finished sign-in brings. */
   const update = (next: Accounts) => view.rerender(tree(next));
   return { controller, mutation, view, platform, update };
+}
+/** Where the page went: a link or a navigation inside the app. */
+function Where() {
+  const where = useLocation();
+  return <output data-testid="where">{where.pathname + where.search}</output>;
 }
 /** An account's row: its name, one status and its actions. */
 function row(name: string) {
@@ -1076,4 +1106,89 @@ it('with several Google accounts, turning a product on asks which account, and a
   expect(
     screen.queryByRole('button', { name: /^Sign in again as (me|work)/ }),
   ).toBeNull();
+});
+
+it('offers Composio under Google’s guide, and changes nothing until its disclosure is read and it is turned on (EC-B1)', async () => {
+  const signedOut = {
+    ...accounts,
+    gmail: item({ account_id: 'gmail', enabled: true }),
+    calendar: item({ account_id: 'calendar', enabled: false }),
+  };
+  const { controller } = page(signedOut);
+  const offer = await screen.findByText(
+    'Or connect Gmail through Composio, a separate service, with no Google Cloud set-up.',
+  );
+  const use = within(offer.closest('.composio-offer') as HTMLElement).getByRole(
+    'button',
+    { name: 'Use Composio' },
+  );
+  fireEvent.click(use);
+  const disclosure = await screen.findByRole('region', {
+    name: 'Before you use Composio',
+  });
+  expect(disclosure).toHaveTextContent(/separate company/);
+  expect(disclosure).toHaveTextContent(/up to a year/);
+  expect(
+    within(disclosure).getByRole('link', { name: 'Composio’s terms' }),
+  ).toHaveAttribute('href', 'https://composio.dev/terms');
+  // Reading it changes nothing; Cancel leaves it off.
+  fireEvent.click(within(disclosure).getByRole('button', { name: 'Cancel' }));
+  expect(controller.setIntegrationSourceOptIn).not.toHaveBeenCalled();
+  expect(screen.getByTestId('where')).toHaveTextContent(/^\/$/);
+
+  fireEvent.click(
+    within(
+      (await screen.findByText(/Or connect Gmail through Composio/)).closest(
+        '.composio-offer',
+      ) as HTMLElement,
+    ).getByRole('button', { name: 'Use Composio' }),
+  );
+  fireEvent.click(
+    within(
+      await screen.findByRole('region', { name: 'Before you use Composio' }),
+    ).getByRole('button', { name: 'Turn on Composio' }),
+  );
+  await waitFor(() =>
+    expect(controller.setIntegrationSourceOptIn).toHaveBeenCalledWith(
+      'composio',
+      true,
+    ),
+  );
+  // Composio's own page, to connect.
+  await waitFor(() =>
+    expect(screen.getByTestId('where')).toHaveTextContent(
+      '/settings/apps/item?id=mcp%3Acomposio%3Acomposio',
+    ),
+  );
+});
+
+it('offers no Composio once Google is signed in, and opens it at once when it is already on', async () => {
+  const { controller } = page(accounts, (fake) =>
+    fake.integrationSources.mockResolvedValue({
+      schema_version: 1,
+      items: [composio(true)],
+    }),
+  );
+  // Google's sign-in expired: signed in, so no offer under its guide.
+  await screen.findByText('1 needs reconnecting');
+  expect(screen.queryByText(/Or connect Gmail through Composio/)).toBeNull();
+  // Outlook needs its own Microsoft app here: offered, and already on, so it just opens.
+  fireEvent.click(
+    within(
+      (
+        await screen.findByText(
+          'Or connect Outlook through Composio, a separate service, with no Microsoft app set-up.',
+        )
+      ).closest('.composio-offer') as HTMLElement,
+    ).getByRole('button', { name: 'Use Composio' }),
+  );
+  await waitFor(() =>
+    expect(screen.getByTestId('where')).toHaveTextContent(
+      '/settings/apps/item?id=mcp%3Acomposio%3Acomposio',
+    ),
+  );
+  expect(
+    screen.queryByRole('region', { name: 'Before you use Composio' }),
+  ).toBeNull();
+  expect(controller.setIntegrationSourceOptIn).not.toHaveBeenCalled();
 });

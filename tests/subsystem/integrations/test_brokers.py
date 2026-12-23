@@ -84,3 +84,22 @@ def test_its_remote_code_tools_start_off_and_its_acting_tools_always_ask():
     presets.set_state(tools, "COMPOSIO_REMOTE_WORKBENCH", "ask", rows["COMPOSIO_REMOTE_WORKBENCH"])  # The person may, and is asked.
     assert tools["enabled"]["COMPOSIO_REMOTE_WORKBENCH"] and "COMPOSIO_REMOTE_WORKBENCH" in tools["require_approval"]
     assert brokers.tool_rules("get_record") == {}  # Other tools keep their own classification.
+
+
+@pytest.mark.parametrize(("item", "via"), [("builtin:account:google", "Google via Composio"),
+                                           ("builtin:account:microsoft", "Outlook via Composio")])
+def test_google_and_outlook_offer_composio_only_after_the_person_turns_it_on(local, item, via):
+    """EC-B1: their pages offer Composio (no Google Cloud or Microsoft app set-up) as a secondary way. Before the
+    person reads its disclosure and turns it on there is no Composio way at all; after, it is one way among the
+    account's own, never the recommended one, and it opens Composio's own page to connect."""
+    def ways():
+        detail, _ = api.read_item(owner_id="owner", item_id=item)
+        return detail["about"]["ways"]
+
+    assert [way["id"] for way in ways()] == [item]
+    api.set_source_opt_in("composio", True)
+    offered = [way for way in ways() if way["name"] == via]
+    assert len(offered) == 1 and offered[0]["id"] == "mcp:composio:composio" and not offered[0]["recommended"]
+    assert next(way for way in ways() if way["id"] == item)["recommended"]
+    api.set_source_opt_in("composio", False)
+    assert [way["id"] for way in ways()] == [item]
