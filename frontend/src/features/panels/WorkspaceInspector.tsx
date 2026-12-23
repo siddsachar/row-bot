@@ -1771,7 +1771,7 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
           className="dev-strip-item"
           title={`Network in the sandbox: ${humanizeToken(policy.sandbox_network)}${networkNote ? ', off for now' : ''}`}
         >
-          {policy.execution_mode === 'docker' ? 'Docker sandbox' : 'Local'}
+          {policy.execution_mode === 'docker' ? 'Docker sandbox' : place.label}
           {policy.execution_mode === 'docker'
             ? ` · network ${sandboxNetwork}`
             : ''}

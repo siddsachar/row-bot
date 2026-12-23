@@ -175,3 +175,19 @@ def test_a_workflow_made_in_a_project_chat_joins_the_project(setup, monkeypatch)
     made = {task["name"]: task for task in setup.tasks.list_tasks()}
     assert made["Daily outline"]["chat_project_id"] == setup.writing["id"]
     assert made["Daily news"]["chat_project_id"] == ""
+
+
+def test_the_workflow_list_names_the_project_its_runs_land_in(setup):
+    from row_bot.task_views import list_saved_tasks
+
+    garden = setup.projects.create_project("Garden")
+    task = _create(setup, chat_project_id=setup.writing["id"])
+    assert [(item.id, item.project_name) for item in list_saved_tasks().items] == [(task.id, "Writing")]
+
+    # Once it has a chat, the chat's project is the one named: a move in the app shows at once.
+    thread_id = _run(setup, task.id)
+    setup.projects.move_conversations([thread_id], garden["id"])
+    assert [item.project_name for item in list_saved_tasks().items] == ["Garden"]
+
+    setup.projects.move_conversations([thread_id], "")
+    assert [item.project_name for item in list_saved_tasks().items] == [""]

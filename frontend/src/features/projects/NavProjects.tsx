@@ -86,7 +86,9 @@ export default function NavProjects({
     }
   };
   const shown = projects.projects.slice(0, SHOWN);
-  const more = projects.projects.length + projects.archived.length > SHOWN;
+  // All projects is the way to every project, archived ones too, so it shows
+  // whenever there is one.
+  const more = projects.projects.length + projects.archived.length > 0;
   const shape = `${Math.max(1, shown.length)}${more ? '+' : ''}`;
   useEffect(() => {
     if (!projects.loaded || projects.failed) return;
