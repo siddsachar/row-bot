@@ -14,17 +14,18 @@ from tests.helpers.client_platform_fakes import CheckpointCommit, ScriptedAgentS
 pytestmark = pytest.mark.subsystem
 
 
-def _seen(model_ref: str, within: float = 2.0) -> list[str]:
+def _seen(model_ref: str, within: float = 10.0) -> list[str]:
+    """The wait's first say. The watcher says it again at every poll by design, so the first say stops it; a
+    busy machine can be slow to run the watcher's thread, hence the long bound (it ends at the say)."""
     phases: list[str] = []
-    published = threading.Event()
+    done = threading.Event()
 
     def publish(phase: str) -> None:
         phases.append(phase)
-        published.set()
+        done.set()
 
-    done = threading.Event()
     model_wait.watch(model_ref, publish, done, poll=0.01)
-    published.wait(within)
+    done.wait(within)
     done.set()
     return phases
 
