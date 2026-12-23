@@ -246,18 +246,18 @@ beforeEach(() => sessionStorage.clear());
 it('shows each account as one row with one status and labelled actions', async () => {
   const { controller } = page();
   // Google counts once, and needs reconnecting because Gmail's sign-in expired.
-  expect(screen.getByText('1 connected')).toBeVisible();
-  expect(screen.getByText('1 needs reconnecting')).toBeVisible();
-  expect(screen.getByText('2 not connected')).toBeVisible(); // X and Outlook.
-  expect(within(row('GitHub')).getByText('Connected')).toBeVisible();
-  expect(within(row('Google')).getByText('Needs reconnecting')).toBeVisible();
-  expect(within(row('X')).getByText('Not connected')).toBeVisible();
+  expect(screen.getByText('1 signed in')).toBeVisible();
+  expect(screen.getByText('1 signed out')).toBeVisible();
+  expect(screen.getByText('2 not signed in')).toBeVisible(); // X and Outlook.
+  expect(within(row('GitHub')).getByText('Signed in')).toBeVisible();
+  expect(within(row('Google')).getByText('Signed out')).toBeVisible();
+  expect(within(row('X')).getByText('Not signed in')).toBeVisible();
   expect(
     await within(row('GitHub')).findByRole('button', { name: 'Check GitHub' }),
   ).toBeVisible();
   expect(
     await within(row('Google')).findByRole('button', {
-      name: 'Reconnect Google',
+      name: 'Sign in again to Google',
     }),
   ).toBeVisible();
   expect(
@@ -425,7 +425,7 @@ it('reconnects an expired Google sign-in in the browser', async () => {
   const { controller } = page();
   fireEvent.click(
     await within(row('Google')).findByRole('button', {
-      name: 'Reconnect Google',
+      name: 'Sign in again to Google',
     }),
   );
   expect(controller.accountAuthCommand).toHaveBeenCalledWith(
@@ -454,7 +454,9 @@ it('another device without a public address checks and disconnects, and says how
     ).length,
   ).toBeGreaterThan(0);
   expect(screen.queryByRole('button', { name: 'Connect X' })).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Reconnect Google' })).toBeNull();
+  expect(
+    screen.queryByRole('button', { name: 'Sign in again to Google' }),
+  ).toBeNull();
   expect(screen.queryByText(/local owner/)).toBeNull();
   expect(controller.accountAuthCommand).not.toHaveBeenCalledWith(
     expect.anything(),
@@ -535,7 +537,9 @@ it('another device signs in to Google by pasting back the address its browser en
   // Nothing about a public address or a Web application client.
   expect(screen.queryByText(/Web application/)).toBeNull();
   fireEvent.click(
-    (await screen.findAllByRole('button', { name: /Reconnect Google/ }))[0],
+    (
+      await screen.findAllByRole('button', { name: /Sign in again to Google/ })
+    )[0],
   );
   const open = await screen.findByRole('button', {
     name: 'Open sign-in page',
@@ -611,8 +615,8 @@ it('lists each X account with its handle, name and ID, adds another and removes 
     expect.stringContaining('@sidd · Sidd'),
   ]);
   expect(within(items[0]).getByText('ID 111')).toBeVisible();
-  expect(within(items[0]).getByText('Connected')).toBeVisible();
-  expect(within(items[1]).getByText('Needs reconnecting')).toBeVisible();
+  expect(within(items[0]).getByText('Signed in')).toBeVisible();
+  expect(within(items[1]).getByText('Signed out')).toBeVisible();
   // No row-wide Disconnect: an account is removed on its own.
   expect(screen.queryByRole('button', { name: 'Disconnect X' })).toBeNull();
 
@@ -850,7 +854,9 @@ it('says when Google ended a Testing client’s sign-in, and opens the guide (G1
     expect(screen.getByText(step).closest('li')).not.toHaveAttribute(
       'data-done',
     );
-  expect(screen.queryByRole('button', { name: 'Reconnect Google' })).toBeNull();
+  expect(
+    screen.queryByRole('button', { name: 'Sign in again to Google' }),
+  ).toBeNull();
   expect(screen.queryByRole('button', { name: 'Check Google' })).toBeNull();
   // Signing in again leads only once step 2 has a new client.
   expect(
@@ -940,8 +946,8 @@ it('lists several Google accounts, makes one the default and removes one, keepin
   expect(within(list).getByText('Default · Gmail, Calendar')).toBeVisible();
   expect(within(list).getAllByText('Gmail, Calendar')).toHaveLength(2);
   // The header says Connected; a row says its state only when it needs something.
-  expect(within(list).queryByText('Connected')).toBeNull();
-  expect(within(list).getAllByText('Needs reconnecting')).toHaveLength(1);
+  expect(within(list).queryByText('Signed in')).toBeNull();
+  expect(within(list).getAllByText('Signed out')).toHaveLength(1);
   // Each account is removed from its own row: no Disconnect for all of Google.
   expect(
     screen.queryByRole('button', { name: 'Disconnect Google' }),

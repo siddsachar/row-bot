@@ -83,7 +83,7 @@ test('Outlook signs in with Row-Bot’s app in one step, keeps your own app fold
   await page.reload();
   await expect(page.getByText(ADDRESS).first()).toBeVisible();
   await expect(
-    page.getByText('Connected', { exact: true }).filter({ visible: true }),
+    page.getByText('Signed in', { exact: true }).filter({ visible: true }),
   ).toBeVisible();
   await expect(
     page.getByRole('switch', { name: 'Outlook mail' }),
@@ -127,9 +127,7 @@ test('a sign-in Microsoft turned down needs you, and Outlook offers Sign in agai
 
   await page.goto(OUTLOOK);
   await expect(
-    page
-      .getByText('Needs reconnecting', { exact: true })
-      .filter({ visible: true }),
+    page.getByText('Signed out', { exact: true }).filter({ visible: true }),
   ).toBeVisible();
   await expect(
     page.getByRole('button', { name: 'Sign in again to Outlook' }),

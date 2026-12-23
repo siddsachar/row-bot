@@ -153,23 +153,25 @@ test('saving an app’s access says Saving…, then shows what was saved with no
   }
 });
 
-test('Google reads Connected with Gmail and Calendar on after its first sign-in (F29)', async ({
+test('Google reads Signed in with Gmail and Calendar on after its first sign-in (F29)', async ({
   page,
 }, info) => {
   await page.setViewportSize(DESKTOP);
   const signedIn = await seed(page, '/__s12_fixture/google/signed-in');
   expect(signedIn).toEqual({ gmail: true, calendar: true });
   try {
-    // Apps › Google is ready to use, never "Off · Turn on".
+    // Apps › Google is Google's own page, signed in and ready to use, never "Off · Turn on" (GH1).
     await page.goto('/app-v2/settings/apps/google');
-    const article = page.getByRole('article', { name: 'Google account' });
-    await expect(article).toContainText(/Built in\s*Ready/);
-    await expect(article).not.toContainText('Turn on');
-    await everywhere(page, info, 'google-ready');
-    // Its own settings: Connected, with Gmail and Calendar on.
-    await article.getByRole('link', { name: 'Open', exact: true }).click();
     await expect(
-      page.getByText('Connected', { exact: true }).filter({ visible: true }),
+      page.getByRole('heading', { name: 'Google', exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText('Signed in', { exact: true })).toBeVisible();
+    await expect(page.getByText('Turn on', { exact: true })).toHaveCount(0);
+    await everywhere(page, info, 'google-ready');
+    // Its own settings: Signed in, with Gmail and Calendar on.
+    await page.getByRole('link', { name: 'Open', exact: true }).click();
+    await expect(
+      page.getByText('Signed in', { exact: true }).filter({ visible: true }),
     ).toBeVisible();
     await expect(page.getByRole('switch', { name: 'Gmail' })).toBeChecked();
     await expect(page.getByRole('switch', { name: 'Calendar' })).toBeChecked();
