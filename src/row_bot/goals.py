@@ -632,7 +632,21 @@ def set_goal_status(
         if status not in GOAL_ACTIVE_STATUSES:
             from row_bot.linked_conversations import goal_ended
             goal_ended(str(goal["thread_id"]))
+            _end_waits_it_set(goal)
     return goal
+
+
+def _end_waits_it_set(goal: Mapping[str, Any]) -> None:
+    """A run that stops going (Stop, Done, handed back) ends the waits it set, so none wakes the chat later."""
+    from datetime import datetime
+
+    try:
+        from row_bot import waits
+
+        since = datetime.fromisoformat(str(goal.get("created_at") or "")).timestamp()
+        waits.end_run_waits(str(goal["thread_id"]), since)
+    except Exception:
+        logger.warning("Could not end the waits a Keep going run set", exc_info=True)
 
 
 def update_goal_progress(

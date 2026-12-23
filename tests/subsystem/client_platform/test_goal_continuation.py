@@ -281,6 +281,29 @@ def test_stop_ends_the_goal_loop(goal_setup):
     assert latest["last_reason"] == "You stopped the reply."
 
 
+def test_stop_on_a_resting_run_ends_the_waits_it_set_and_nothing_wakes_the_chat(goal_setup):
+    """5.6 K2: Stop while the run rests ends it and the wait it set; a reminder set before the run and a watch
+    beside it stay."""
+    import time
+    from datetime import datetime, timedelta
+
+    from row_bot import goals, waits
+    platform, _ = goal_setup
+    reminder = waits.create(CONVERSATION, "time", "Call the bank", spec={}, at=datetime.now() + timedelta(hours=3),
+                            now=time.time() - 60)
+    goal = goals.start_goal(CONVERSATION, "Merge PR 590 once CI is green")
+    ci = waits.create(CONVERSATION, "time", "CI on PR 590 is green", spec={}, at=datetime.now() + timedelta(hours=1))
+    watch = waits.create(CONVERSATION, "watch", "the release page", spec={"mode": "page", "url": "https://example.test/r"},
+                         every_minutes=30)
+
+    platform.execute(owner_id="owner", idempotency_key="rest-stop", target=CONVERSATION,
+                     command=command("conversation.stop", "rest-stop", {}))
+
+    assert goals.get_goal(goal["id"])["status"] == "paused"
+    assert waits.get(ci["id"])["status"] == "stopped"
+    assert {wait["id"] for wait in waits.waiting(CONVERSATION)} == {reminder["id"], watch["id"]}
+
+
 def test_pause_keeps_the_running_turn_and_starts_nothing_after_it(goal_setup):
     from row_bot import goals
     from row_bot.application import conversation_followups
