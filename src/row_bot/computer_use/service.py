@@ -1107,22 +1107,30 @@ class ComputerUseService:
 
     def find(self, app: str, session: _Session | None = None) -> Window:
         """The window *app* names: an app's name, or words from a window's title (the front one wins, but never
-        over an app whose own program has the name)."""
+        over an app whose own program has the name). An app's menu or other popup only when its title is named or
+        Row-Bot works in it: open_app("File Explorer") chose the right-click menu's strip in front of the window,
+        with Delete on it (T3)."""
 
         session = session or self._current()
         wanted, words = _key(app), _words_of(app)
         if not wanted:
             raise ComputerError("Say which app: app=\"Microsoft Edge\", for example.", code="input",
                                 fix="Call list_apps to see what's open.")
-        best: tuple[tuple[int, bool, int], Window] | None = None
+        best: tuple[tuple[int, bool, int, int], Window] | None = None
         for window in self.windows(session):
             score = _named(wanted, words, window)
+            if not score:
+                continue
             own = score > 2 and (not window.program or (wanted == _key(window.app) and not window.hosted))
+            working = session.window is not None and window.window_id == session.window.window_id
             # An app with windows on several desktops of a Mac: the one the person sees.
             # Never another document than the one Row-Bot works in, though that one is on another desktop now.
-            kept = (session.window is not None and window.window_id == session.window.window_id
-                    and not window.on_screen and not window.minimized)
-            rank = (score, own, 2 if kept else int(window.on_screen))
+            kept = working and not window.on_screen and not window.minimized
+            # A menu Row-Bot works in stays (raising its owner would close it); one it doesn't comes last.
+            popup = self._real_input.is_popup(window.window_id)
+            named = (bool(words) and words <= _words_of(window.title)) or wanted in _key(window.title)
+            main = 2 if popup and working else 1 if named or not popup else 0
+            rank = (score, own, main, 2 if kept else int(window.on_screen))
             if score and (best is None or rank > best[0]):
                 best = (rank, window)
         if best is None:

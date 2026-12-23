@@ -155,3 +155,38 @@ def test_a_minimized_window_that_goes_as_it_is_brought_back_is_never_said_to_hav
 
     assert said.startswith('Error: "Pick an app" (OpenWith) was minimized, and it isn\'t open now'), said
     assert "closed." not in said
+
+
+# ── An app's popup is chosen only when it is named ───────────────────────────
+
+
+def menu_strip() -> FakeWindow:
+    """File Explorer's right-click menu as Windows 11 lists it: a "PopupHost" strip of its own, Delete on it."""
+
+    return FakeWindow(pid=7001, window_id=7103, process="explorer.exe", title="PopupHost", bounds=(380, 250, 524, 119),
+                      owner=EXPLORER, popup=True,
+                      controls=[FakeControl("MenuItem", "Cut", (40, 30, 50, 36)),
+                                FakeControl("MenuItem", "Delete", (430, 30, 60, 36))])
+
+
+@pytest.fixture
+def strip_over_explorer(turn: Turn, desktop: FakeDesktop, in_explorer) -> None:
+    in_explorer(None)
+    desktop.windows.insert(0, menu_strip())  # Listed above File Explorer's window.
+    turn.call("screenshot", app="Notepad")  # Row-Bot works in another app meanwhile.
+
+
+@pytest.mark.parametrize("action", ["open_app", "screenshot"])
+def test_an_app_chosen_by_name_is_its_window_not_the_menu_strip_in_front_of_it(turn, desktop, strip_over_explorer,
+                                                                                action):
+    said = turn.call(action, app="File Explorer")
+
+    assert '"folder - File Explorer"' in said and "budget-2027.xlsx" in controls(said), said
+    assert "Delete" not in controls(said)
+
+
+def test_a_menu_strip_named_by_its_title_is_chosen_and_kept_while_row_bot_works_in_it(turn, desktop,
+                                                                                    strip_over_explorer):
+    assert "Delete" in controls(turn.call("screenshot", app="PopupHost"))
+
+    assert "Delete" in controls(turn.call("screenshot", app="File Explorer"))  # Row-Bot works in it: it stays.
