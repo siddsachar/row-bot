@@ -414,3 +414,19 @@ def test_a_minimized_window_of_another_program_never_stands_in_for_the_one_in_fr
 
     assert "Pick an app" not in clicked.split("is in front")[0], clicked
     assert '"Pick an app" (Setup)' not in clicked
+
+
+def test_a_look_names_an_untitled_window_of_another_program_in_front_once(turn, desktop, in_explorer):
+    # The 23 Dec rerun: Windows never titled "Pick an app" while it was in front, and a look said nothing.
+    in_explorer(None)
+    desktop.open_window(FakeWindow(pid=7204, window_id=PICK_ROOT, process="OpenWith.exe", title="",
+                                   bounds=(600, 200, 500, 600), listed=False, controls=[]))
+    desktop.untitled_roots.add(PICK_ROOT)
+    desktop.front = PICK_ROOT
+    desktop.foreground_lock = math.inf
+
+    looked = turn.call("screenshot")
+
+    assert ("A window of OpenWith with no title came in front. Row-Bot can't use it, and your next actions still "
+            "go to File Explorer; if it is in the way, ask the person to answer or close it.") in looked, looked
+    assert "OpenWith" not in turn.call("screenshot")

@@ -3472,13 +3472,17 @@ class ComputerUseService:
                 or any(item.window_id == front[0] for item in listed) or self._owned_by(front[0], window.window_id)):
             return ""
         named = self._unlisted_front(session, front)
-        if not named.startswith('"'):  # Row-Bot's own, the shell's, or one with no title: nothing to tell.
+        if not named:  # Row-Bot's own, or the shell's: nothing to tell.
             return ""
         logger.info("Computer use: a window Cua doesn't list came in front of %s", window.shown)
         with self._lock:
             session.told |= {front[0]}
-        return (f" A new window opened in front: {named}. Row-Bot can't use it, and your next actions still go to "
-                f"{window.shown}; if it is in the way, ask the person to answer or close it.")
+        # One with no title anywhere yet ("Pick an app" stays untitled while it is in front, 23 Dec) is still named
+        # by its program: a look that said nothing left the model acting on the window behind it.
+        came = (f"A new window opened in front: {named}" if named.startswith('"')
+                else f"{named} with no title came in front")
+        return (f" {came}. Row-Bot can't use it, and your next actions still go to {window.shown}; if it is in the "
+                "way, ask the person to answer or close it.")
 
     @staticmethod
     def _stands_in_for_front(item: Window, front: tuple[int, int, int] | None, listed: list[Window],
