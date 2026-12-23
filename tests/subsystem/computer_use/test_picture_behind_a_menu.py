@@ -143,24 +143,25 @@ def test_paints_own_dialog_in_front_is_pictured_and_escape_is_never_suggested(tu
 FILE_MENU = 5107
 
 
-def _file_menu(**more) -> FakeWindow:
+GREEN, MAGENTA = (30, 160, 60), (255, 0, 255)
+
+
+def _file_menu(bounds: tuple[int, int, int, int] = (110, 140, 320, 260)) -> FakeWindow:
     """Paint's File menu: a WinUI popup ("Pop-upHost") that Paint owns, of which every way Cua has fails."""
 
-    return FakeWindow(pid=5001, window_id=FILE_MENU, process="mspaint.exe", title="Pop-upHost",
-                      bounds=(110, 140, 320, 260), popup=True, owner=PAINT, capture_fails=True,
+    return FakeWindow(pid=5001, window_id=FILE_MENU, process="mspaint.exe", title="Pop-upHost", bounds=bounds,
+                      popup=True, owner=PAINT, capture_fails=True,
                       controls=[FakeControl("MenuItem", "New", (10, 10, 280, 36)),
-                                FakeControl("MenuItem", "Save as", (10, 60, 280, 36)),
-                                FakeControl("MenuItem", "Print", (10, 110, 280, 36))], **more)
+                                FakeControl("MenuItem", "Save as", (10, 60, 280, 36), colour=GREEN),
+                                FakeControl("MenuItem", "Print", (10, 110, 280, 36))])
 
 
-@pytest.fixture
-def paint_with_file(turn: Turn, desktop: FakeDesktop) -> str:
-    """Paint in front and chosen, whose own window Cua pictures; File opens a menu Cua can't picture."""
-
+def _open_paint(turn: Turn, desktop: FakeDesktop, bounds: tuple[int, int, int, int] = (100, 100, 1000, 700),
+                menu: tuple[int, int, int, int] = (110, 140, 320, 260)) -> str:
     paint = FakeWindow(
-        pid=5001, window_id=PAINT, process="mspaint.exe", title="Untitled - Paint", bounds=(100, 100, 1000, 700),
+        pid=5001, window_id=PAINT, process="mspaint.exe", title="Untitled - Paint", bounds=bounds,
         controls=[FakeControl("MenuItem", "File", (10, 30, 40, 24),
-                              on_click=lambda desk, _paint: desk.open_window(_file_menu()))],
+                              on_click=lambda desk, _paint: desk.open_window(_file_menu(menu)))],
         on_keys={"escape": lambda desk, _window: FILE_MENU in [item.window_id for item in desk.windows]
                  and desk.close_window(FILE_MENU)})
     desktop.apps[5001] = "Paint"
@@ -169,6 +170,28 @@ def paint_with_file(turn: Turn, desktop: FakeDesktop) -> str:
     result = turn.call("screenshot", app="Paint")
     assert result.startswith("Took a screenshot.")
     return result
+
+
+@pytest.fixture
+def paint_with_file(turn: Turn, desktop: FakeDesktop) -> str:
+    """Paint in front and chosen, whose own window Cua pictures; File opens a menu Cua can't picture."""
+
+    return _open_paint(turn, desktop)
+
+
+def _colours(shot) -> set[tuple[int, int, int]]:
+    with Image.open(io.BytesIO(shot.native)) as picture:
+        return {colour for _count, colour in picture.convert("RGB").getcolors(1 << 24)}
+
+
+def _colour_at(shot, x: float, y: float) -> tuple[int, int, int]:
+    """The colour of Row-Bot's picture at a point on screen."""
+
+    with Image.open(io.BytesIO(shot.native)) as picture:
+        model_x, model_y = shot.from_screen(x, y)
+        across = shot.shown[0] * picture.width / (shot.cua_size[0] * shot.size[0])
+        down = shot.shown[1] * picture.height / (shot.cua_size[1] * shot.size[1])
+        return picture.convert("RGB").getpixel((round(model_x * across), round(model_y * down)))
 
 
 def test_paints_menu_cua_cant_picture_is_cut_from_paint_and_its_items_are_clicked_by_id(
@@ -230,3 +253,90 @@ def test_with_nothing_of_paint_to_picture_the_menu_still_gets_escape(turn, deskt
     assert opened.startswith("Error: Clicked at ") and "(File). But then: " in opened
     assert "Paint's menu or popup is open" in opened and "Press Escape once" in opened
     assert "not minimized" not in opened and "Take a screenshot with app=" not in opened
+
+
+# ── Row-Bot's own picture, when only the app's own windows can be in it (Windows) ─────────────────────────────────
+
+
+def test_paints_menu_cua_cant_picture_is_pictured_by_row_bot_itself_and_clicked_by_id(
+        turn, desktop, paint_with_file, caplog):
+    caplog.set_level(logging.INFO)
+    desktop.screen_copies = True
+
+    opened = click(turn, paint_with_file, "File")
+
+    assert "Paint · \"Pop-upHost\"" in opened and "cut from a picture" not in opened
+    shot = turn.service.ids_now().shot
+    assert _colour_at(shot, 111 + 250, 141 + 88) == GREEN  # The menu's own "Save as", where it is on screen.
+    step = _steps(caplog)[-1]
+    assert "no picture (capture failed)" in step and "Row-Bot's own picture" in step
+    said = [record.getMessage() for record in caplog.records if "Row-Bot's own" in record.getMessage()]
+    assert said and not any("Pop-upHost" in words or "Paint" in words for words in said)
+
+    turn.call("click", id=ids(opened)["Save as"])
+
+    assert desktop.inputs[-1]["window_id"] == FILE_MENU and desktop.inputs[-1]["control"] == "Save as"
+
+
+@pytest.mark.parametrize("cover", [(262, 262, 16, 16), (150, 200, 30, 30)],
+                         ids=["on one of the nine points", "between the points"])
+def test_another_apps_window_over_the_menu_means_no_picture_of_row_bots_own(turn, desktop, paint_with_file, cover):
+    """A notice of another app's over the menu: on a sampled point, or in front of it between them."""
+
+    desktop.screen_copies = True
+    desktop.overlays.append((7001, 6001, cover))
+
+    opened = click(turn, paint_with_file, "File")
+
+    assert "cut from a picture of the Paint window behind it" in opened  # Not Row-Bot's own picture.
+    assert MAGENTA not in _colours(turn.service.ids_now().shot)
+    assert "Save as" in ids(opened)
+
+
+def test_paint_maximized_with_its_menu_partly_off_the_screen(turn, desktop):
+    """Cua's screen crop refuses a frame partly off-screen; Row-Bot's picture leaves that part black."""
+
+    desktop.screen_copies = True
+    opened = click(turn, _open_paint(turn, desktop, bounds=(0, 0, 1920, 1040), menu=(-8, 40, 320, 260)), "File")
+
+    shot = turn.service.ids_now().shot
+    assert "cut from a picture" not in opened and shot.window.window_id == FILE_MENU
+    assert _colour_at(shot, -3, 200) == (0, 0, 0) and _colour_at(shot, -7 + 250, 41 + 88) == GREEN
+
+    turn.call("click", id=ids(opened)["Save as"])
+
+    assert desktop.inputs[-1]["window_id"] == FILE_MENU and desktop.inputs[-1]["control"] == "Save as"
+
+
+def test_a_menu_reaching_past_paint_never_copies_the_app_under_it(turn, desktop):
+    """A menu's see-through shadow would show what's under it: only where it lies over Paint is copied."""
+
+    desktop.screen_copies = True
+    desktop.beneath.append((9001, 9002, (0, 0, 1920, 1080)))  # Another app's window under them both.
+    opened = click(turn, _open_paint(turn, desktop, menu=(60, 140, 320, 260)), "File")
+
+    shot = turn.service.ids_now().shot
+    assert "cut from a picture" not in opened and shot.window.window_id == FILE_MENU
+    assert MAGENTA not in _colours(shot)
+    assert _colour_at(shot, 80, 300) == (0, 0, 0) and _colour_at(shot, 61 + 250, 141 + 88) == GREEN
+
+
+def test_paint_under_a_menu_cua_cant_list_is_pictured_by_row_bot_with_escape(turn, desktop, painting):
+    desktop.screen_copies = True
+    desktop.open_window(_menu(listed=False))
+
+    result = turn.call("screenshot")
+
+    assert result.startswith("Took a screenshot.\nPaint · \"Untitled - Paint\"")
+    assert "Paint has a menu or popup open in front of its window, which this picture shows" in result
+    assert "press Escape once" in result
+
+
+def test_another_apps_window_over_paint_still_gets_no_picture_of_row_bots_own(turn, desktop, painting):
+    desktop.screen_copies = True
+    desktop.bring_forward(701)  # The person brought Notepad up over Paint.
+
+    result = turn.call("screenshot")
+
+    assert result.startswith("Error: Row-Bot couldn't take a picture of Paint. Another window may be in front of it.")
+    assert "Escape" not in result

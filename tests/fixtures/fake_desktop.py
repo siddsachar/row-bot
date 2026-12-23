@@ -30,7 +30,8 @@ import io
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from row_bot.computer_use.display import CHARACTERS_PER_BATCH, InView, WindowDisplay
+from row_bot.computer_use import display
+from row_bot.computer_use.display import CHARACTERS_PER_BATCH, Above, InView, OwnPicture, WindowDisplay
 from row_bot.mcp_client.results import RawCallContent, RawCallResult
 
 CUA_MAX_DIMENSION = 1568
@@ -216,6 +217,12 @@ class FakeDesktop:
     # A driver that sends its tree but no elements (as Cua 0.64 did for Row-Bot's call before it asked for them),
     # or a remote desktop's picture: Row-Bot reads no controls in the window.
     drops_elements: bool = False
+    # Row-Bot's own copy of the screen works here (Windows' BitBlt): off unless a test turns it on.
+    screen_copies: bool = False
+    # The monitor every window is on: left, top, right, bottom.
+    monitor: tuple[int, int, int, int] = (0, 0, 1920, 1080)
+    # Windows of other apps under every window (the desktop, a window behind): (window_id, pid, screen rect).
+    beneath: list[tuple[int, int, tuple[int, int, int, int]]] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         self.calls: list[tuple[str, dict[str, Any]]] = []
@@ -308,10 +315,66 @@ class FakeDesktop:
         order = sorted(self.windows, key=lambda window: (not window.popup, window.window_id != self.front,
                                                          window.window_id != owner))
         return next(((window.window_id, window.pid) for window in order
-                     if not window.minimized and inside(window.bounds)), None)
+                     if not window.minimized and inside(window.bounds)),
+                    next(((window_id, pid) for window_id, pid, rect in self.beneath if inside(rect)), None))
 
     def owner_of(self, window_id: int) -> int:
         return next((window.owner for window in self.windows if window.window_id == window_id), 0)
+
+    # ── Row-Bot's own copy of the screen (Windows) ───────────────────────────
+
+    def _z_order(self) -> list[tuple[int, int, tuple[int, int, int, int], FakeWindow | None]]:
+        """Front to back, as ``window_at`` finds them: overlays, popups, the front window and its owner, the rest,
+        then what lies under every window."""
+
+        owner = self.owner_of(self.front)
+        order = sorted((window for window in self.windows if not window.minimized),
+                       key=lambda window: (not window.popup, window.window_id != self.front,
+                                           window.window_id != owner))
+        return ([(window_id, pid, rect, None) for window_id, pid, rect in self.overlays]
+                + [(window.window_id, window.pid, window.bounds, window) for window in order]
+                + [(window_id, pid, rect, None) for window_id, pid, rect in self.beneath])
+
+    def own_picture(self, window_id: int, pid: int) -> OwnPicture | None:
+        if not self.screen_copies or not any(window.window_id == window_id and not window.minimized
+                                             for window in self.windows):
+            return None
+        return display.picture_of_its_own(window_id, pid, self)
+
+    def monitor_box(self, _window_id: int) -> tuple[int, int, int, int] | None:
+        return self.monitor
+
+    def see_through(self, window_id: int) -> bool:
+        return self.is_popup(window_id)
+
+    def pid_of(self, window_id: int) -> int:
+        return next((pid for found, pid, _rect, _window in self._z_order() if found == window_id), 0)
+
+    def windows_above(self, window_id: int) -> list[Above] | None:
+        above = []
+        for found, pid, (x, y, width, height), _window in self._z_order():
+            if found == window_id:
+                return above
+            above.append(Above(found, pid, (x, y, x + width, y + height)))
+        return None
+
+    def grab(self, box: tuple[int, int, int, int]) -> Any:
+        """What the screen shows in a box: every window's picture where it is, back to front; another app's window
+        under or over them a solid magenta, so a test sees whether any of it got in."""
+
+        from PIL import Image
+
+        left, top, right, bottom = box
+        screen = Image.new("RGB", (right - left, bottom - top), (0, 0, 0))
+        for _found, _pid, (x, y, width, height), window in reversed(self._z_order()):
+            if x >= right or y >= bottom or x + width <= left or y + height <= top or min(width, height) <= 2:
+                continue  # Not in the box, or nothing of it shows.
+            if window is None:
+                screen.paste((255, 0, 255), (x - left, y - top, x - left + width, y - top + height))
+                continue
+            with Image.open(io.BytesIO(self.picture(window))) as picture:
+                screen.paste(picture.convert("RGB"), (x + INSET - left, y + INSET - top))
+        return screen
 
     def is_popup(self, window_id: int) -> bool:
         return any(window.window_id == window_id and window.popup for window in self.windows)

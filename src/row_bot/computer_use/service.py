@@ -1657,7 +1657,7 @@ class ComputerUseService:
         if response.is_error and any(words in response.text.casefold() for words in _TIMED_OUT):
             raise self._not_responding(session, current)
         if response.is_error or response.image_bytes is None:
-            return self._no_picture(session, current, listed, response, started=started,
+            return self._no_picture(session, current, listed, response, started=started, own=controls and keep,
                                     recover=recover and controls and keep, past_tooltip=past_tooltip, passed=passed)
         return self._keep(session, current, listed, response, started, controls=controls, keep=keep,
                           past_tooltip=past_tooltip, passed=passed)
@@ -1716,15 +1716,18 @@ class ComputerUseService:
         return shot
 
     def _no_picture(self, session: _Session, window: Window, listed: list[Window], response: CuaResponse, *,
-                    started: float, recover: bool, past_tooltip: bool, passed: frozenset[int]) -> Shot:
+                    started: float, own: bool, recover: bool, past_tooltip: bool, passed: frozenset[int]) -> Shot:
         """Cua read *window* but gave no picture of it. Paint, just after a click opened its menu (23 Dec): Cua
         crops the screen when Windows' capture fails, and refuses the crop while another window lies over the
         app's. A window of the app's own in front of it (a menu, a flyout, a dialog) is pictured instead, and the
         next actions go to it. When *window* is itself the app's menu (Cua 0.64.4 can't picture Paint's open File
         menu at all), its picture is cut from one of the app's window behind it, and the menu's items, which Cua
-        read, stay the controls. Otherwise one more read once the app has settled (a menu still opening), and
-        then the model is told what's wrong and what helps: Escape only when it is known to be a menu or other
-        popup, never a dialog, which may hold what the person typed. *recover*: try at all."""
+        read, stay the controls. On Windows, Row-Bot's own picture of the window comes before that, when Cua's
+        capture failed or found it covered and only the app's own windows can be in it (``display.own_picture``).
+        Otherwise one more read once the app has settled (a menu still opening), and then the model is told
+        what's wrong and what helps: Escape only when it is known to be a menu or other popup, never a dialog,
+        which may hold what the person typed. *recover*: try at all. *own*: a picture for the model, which
+        Row-Bot may take itself."""
 
         why = _why_no_picture(response)
         logger.info("Computer use: Cua gave no picture of a window (%s)", why)
@@ -1749,6 +1752,14 @@ class ComputerUseService:
                                  "picture of the window behind it. This picture is of what's in front, and your "
                                  "next actions go to it.")
                     return shot
+        if own and why in {"covered", "capture failed"}:
+            shot = self._own_picture(session, window, listed, response, started)
+            if shot is not None:
+                if over is not None and over[1]:  # Its menu shows in the picture, but its items weren't read.
+                    shot.note = (f"{shown} has a menu or popup open in front of its window, which this picture "
+                                 "shows, but Row-Bot can't read its items: press Escape once to close it, then go "
+                                 "on.")
+                return shot
         if recover and (behind := self._behind(window, listed)) is not None:
             shot = self._cut_from(session, window, behind, listed, response, started)
             if shot is not None:
@@ -1774,6 +1785,22 @@ class ComputerUseService:
         raise ComputerError(f"Row-Bot couldn't take a picture of {shown}.{covered}", code="no_picture",
                             fix=f'Take a screenshot with app="{shown}", which brings it to the front. If there\'s '
                                 f"still no picture, stop and tell the person Row-Bot can't see {shown} right now.")
+
+    def _own_picture(self, session: _Session, window: Window, listed: list[Window], response: CuaResponse,
+                     started: float) -> Shot | None:
+        """Windows: Row-Bot's own picture of *window*, with the controls Cua read in it, or None. Only the app's own
+        windows are ever in it (``display.own_picture``)."""
+
+        with timing.phase("own picture"):
+            made = self._real_input.own_picture(window.window_id, window.pid)
+        if made is None:
+            return None
+        left, top, right, bottom = made.frame
+        framed = replace(window, bounds=(float(left), float(top), float(right - left), float(bottom - top)))
+        shot = self._keep(session, framed, listed, response, started, made=(made.png, made.size))
+        logger.info("Computer use: the picture of a window is Row-Bot's own, as Cua had none")
+        timing.note("Row-Bot's own picture")
+        return shot
 
     def _behind(self, window: Window, listed: list[Window]) -> Window | None:
         """Windows: the app's own listed window that *window* belongs to, when *window* is a menu or other popup of

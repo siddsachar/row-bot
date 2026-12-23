@@ -28,6 +28,32 @@ def test_a_mac_whose_private_window_call_is_missing_goes_on_to_activating_the_ap
     assert len(said) == 1 and said[0].levelname == "INFO" and "symbol not found" in said[0].getMessage()
 
 
+def test_row_bots_own_picture_that_takes_too_long_is_none(monkeypatch, caplog):
+    """A copy of the screen that doesn't finish in time (a desktop too busy to answer) gives no picture."""
+
+    from contextlib import nullcontext
+
+    release = threading.Event()
+    monkeypatch.setattr(display.sys, "platform", "win32")
+    monkeypatch.setattr(display, "_physical", nullcontext)
+    monkeypatch.setattr(display, "_shown", lambda _window_id: True)
+    monkeypatch.setattr(display, "picture_of_its_own", lambda *_args: release.wait(10) and None)
+    monkeypatch.setattr(display, "OWN_PICTURE_SECONDS", 0.01)
+    try:
+        with caplog.at_level("INFO", logger=display.logger.name):
+            assert display.own_picture(5105, 5001) is None
+    finally:
+        release.set()
+    assert any("took too long" in record.getMessage() for record in caplog.records)
+
+
+def test_row_bots_own_picture_is_never_taken_off_windows(monkeypatch):
+    monkeypatch.setattr(display.sys, "platform", "darwin")
+    monkeypatch.setattr(display, "picture_of_its_own", lambda *_args: pytest.fail("no picture off Windows"))
+
+    assert display.own_picture(5105, 5001) is None
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
 def test_a_window_answers_only_while_its_app_takes_messages():
     import ctypes
