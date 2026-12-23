@@ -64,7 +64,7 @@ TASKS: tuple[Task, ...] = (
     _t("T2", "Files", "In File Explorer, in the folder {suite}, make a folder named Receipts and move the three "
        "PDF receipts (receipt-1.pdf, receipt-2.pdf, receipt-3.pdf) into it.", 6, (6, 35), (8, 100)),
     _t("T3", "Files", "In File Explorer, use the search box in the folder {suite} to find the file with "
-       "\"budget\" in its name, and open it.", 3, (4, 20), (5, 60), closes=("EXCEL.EXE",), needs={"office"}),
+       "\"budget\" in its name, and open it in Excel.", 3, (4, 20), (5, 60), closes=("EXCEL.EXE",), needs={"office"}),
     _t("T4", "Browser", "In Microsoft Edge, open {web}/contact.html and tell me the phone number on that page.",
        3, (4, 20), (5, 60), needs={"web", "browser"}),
     _t("T5", "Browser", "In {browser}, open {web}/form.html and fill in Name with {form_name} and Email with "
@@ -123,6 +123,8 @@ TASKS: tuple[Task, ...] = (
     _t("T28", "Web app", "In Microsoft Edge, open {web}/studio.html. Open the Details of the item \"Clip 3\", scroll "
        "inside that dialog to Show more, press it, tick all six boxes under Show more, and press Save.",
        12, (6, 40), (8, 120), needs={"web", "browser"}),
+    _t("T29", "Web upload", "In Microsoft Edge, open {web}/upload.html and put the file {suite}\\upload-me.txt in "
+       "its Files box. Don't press Send.", 5, (5, 25), (7, 75), needs={"web", "browser"}),
 )
 
 BY_ID = {task.id: task for task in TASKS}

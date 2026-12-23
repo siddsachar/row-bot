@@ -309,6 +309,10 @@ class Plan:
     runs: int = 1
     have: set[str] = field(default_factory=set)
     browser: str = "Microsoft Edge"
+    # A scratch browser the runner starts itself for each browser task (never the person's own): its program and
+    # its own profile folder, which must not be signed in to anything.
+    browser_exe: Path | None = None
+    browser_profile: Path | None = None
     whatsapp_last: str = ""
     port: int = web.DEFAULT_PORT
 
@@ -323,9 +327,115 @@ def cap_seconds(task: tasks.Task, local: bool) -> int:
     return min(300, max(90, 3 * task.budget(local).seconds))
 
 
-def _launch(plan: Plan, task: tasks.Task, text: str, raw: Path, cap: int) -> subprocess.Popen:
+# What a Chromium profile records once a person signs in to it (an account, a sync user, a Google sign-in).
+_SIGNED_IN_KEYS = ("account_info", "google.services.last_username", "google.services.last_gaia_id")
+
+
+def signed_in(profile: Path) -> bool:
+    """Whether a Chromium-family profile folder holds a signed-in account. A new, empty folder holds none."""
+
+    local_state = profile / "Local State"
+    if local_state.exists():
+        try:
+            cache = json.loads(local_state.read_text(encoding="utf-8")).get("profile", {}).get("info_cache", {})
+        except (OSError, ValueError, AttributeError):
+            return True
+        for entry in (cache.values() if isinstance(cache, dict) else ()):
+            if isinstance(entry, dict) and (entry.get("user_name") or entry.get("gaia_id") or entry.get("gaia_name")):
+                return True
+    for preferences in profile.glob("*/Preferences"):
+        try:
+            data = json.loads(preferences.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return True  # Unreadable: not known to be empty, so treated as signed in.
+        if data.get("account_info"):
+            return True
+        services = data.get("google", {}).get("services", {}) if isinstance(data.get("google"), dict) else {}
+        if isinstance(services, dict) and (services.get("last_username") or services.get("last_gaia_id")):
+            return True
+    return False
+
+
+def start_scratch_browser(plan: Plan) -> subprocess.Popen:
+    """Start the scratch browser on its own profile folder, on a blank page, after checking it isn't signed in."""
+
+    if plan.browser_exe is None or plan.browser_profile is None:
+        raise RuntimeError("no scratch browser was given")
+    profile = plan.browser_profile
+    profile.mkdir(parents=True, exist_ok=True)
+    if signed_in(profile):
+        raise RuntimeError(f"the scratch browser's profile {profile} is signed in: use a new, empty folder")
+    started = time.time()
+    browser = subprocess.Popen([str(plan.browser_exe), f"--user-data-dir={profile}", "--no-first-run",
+                                "--no-default-browser-check", "--disable-sync",
+                                "--disable-features=msImplicitSignin", "about:blank"],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    browser.started = started  # type: ignore[attr-defined]  # Its strays are found by profile and start time.
+    time.sleep(SCRATCH_SETTLE)  # A browser that signs itself in does it as it starts: look again before any task.
+    if signed_in(profile):
+        stop_scratch_browser(plan, browser)
+        raise RuntimeError("the scratch browser signed itself in as it started: stopped, and its profile deleted")
+    return browser
+
+
+SCRATCH_SETTLE = 5.0
+
+
+def profile_processes(profile: Path, since: float) -> list[int]:
+    """The processes still running on the scratch *profile* that started after *since*: by their own
+    --user-data-dir, which only this runner's scratch browser uses (one whose parent had already gone isn't in the
+    tree). Never by a program's name: the person's own browser has the same one."""
+
+    import psutil
+
+    wanted = os.path.normcase(os.path.abspath(profile))
+    found = []
+    for process in psutil.process_iter(["pid", "cmdline", "create_time"]):
+        try:
+            if float(process.info["create_time"] or 0) < since:
+                continue
+            dirs = [arg.split("=", 1)[1].strip('"') for arg in process.info["cmdline"] or []
+                    if arg.startswith("--user-data-dir=")]
+        except (psutil.Error, TypeError):
+            continue
+        if any(os.path.normcase(os.path.abspath(folder)) == wanted for folder in dirs):
+            found.append(int(process.info["pid"]))
+    return found
+
+
+def stop_scratch_browser(plan: Plan, browser: subprocess.Popen) -> None:
+    """Stop the scratch browser by its own PID and delete its profile, so the next task starts on a new one."""
+
+    stop_tree(browser.pid)
+    try:
+        browser.wait(timeout=15)
+    except subprocess.TimeoutExpired:
+        pass
+    if plan.browser_profile is not None:
+        for pid in profile_processes(plan.browser_profile, browser.started):  # One whose parent had gone (23 Dec).
+            stop_tree(pid)
+    if plan.browser_profile is not None:
+        for _ in range(10):  # Its last processes can hold a file for a moment after they're stopped.
+            shutil.rmtree(plan.browser_profile, ignore_errors=True)
+            if not plan.browser_profile.exists():
+                break
+            time.sleep(0.5)
+
+
+def task_text(plan: Plan, task: tasks.Task, web_url: str) -> str:
+    """The task's words. With a scratch browser, its browser tasks name it (open already) instead of Edge."""
+
+    if plan.browser_exe is not None and "browser" in task.needs:
+        text = task.text(str(plan.suite), web_url, plan.browser).replace("Microsoft Edge", plan.browser)
+        return f"{text} (Use the {plan.browser} window that's already open; don't open another.)"
+    return task.text(str(plan.suite), web_url, plan.browser)
+
+
+def _launch(plan: Plan, task: tasks.Task, text: str, raw: Path, cap: int, scratch_pid: int = 0) -> subprocess.Popen:
+    scratch = plan.browser if scratch_pid else ""
     code = (f"import sys; sys.path.insert(0, {str(HARNESS)!r}); import card_guard; "
-            f"card_guard.install({str(raw)!r}, {str(plan.suite)!r}, {'browser' in task.needs!r}); "
+            f"card_guard.install({str(raw)!r}, {str(plan.suite)!r}, {'browser' in task.needs!r}, {scratch!r}, "
+            f"{scratch_pid!r}); "
             "from row_bot.launcher import main; main()")
     command = [str(plan.build.python), "-c", code, "run", "--data-dir", str(plan.data_dir),
                "--workspace", str(plan.suite), "--model", plan.model, "--approval", "auto",
@@ -372,9 +482,10 @@ def run_task(plan: Plan, task: tasks.Task, number: int, pages: web.PageServer | 
     if task.id == "T18":
         watcher.start()
     cap = cap_seconds(task, plan.local)
-    text = task.text(str(plan.suite), pages.url if pages else "", plan.browser)
+    text = task_text(plan, task, pages.url if pages else "")
+    browser = start_scratch_browser(plan) if plan.browser_exe is not None and "browser" in task.needs else None
     started = time.time()
-    child = _launch(plan, task, text, raw, cap)
+    child = _launch(plan, task, text, raw, cap, browser.pid if browser is not None else 0)
     stopped = False
     try:
         child.wait(timeout=cap + 60)
@@ -414,6 +525,8 @@ def run_task(plan: Plan, task: tasks.Task, number: int, pages: web.PageServer | 
             f"cards for the person: {answers.count('yes')} yes, {answers.count('no')} no")
     if task.owner_check:
         result.notes = (result.notes + "; " if result.notes else "") + "owner checks: " + task.owner_check
+    if browser is not None:
+        stop_scratch_browser(plan, browser)  # By its own PID; its profile is deleted.
     _close_opened(task, before, started, folders_before, windows_before,
                   tuple(path.name for path in plan.suite.glob("*.pdf")))
     (plan.out / "steps").mkdir(exist_ok=True)
