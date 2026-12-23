@@ -129,6 +129,8 @@ def _active_approval_mode() -> str:
         return DEFAULT_APPROVAL_MODE
 
 
+# Every Developer action's own risk: it acts in the conversation's code folder (then its label).
+CODE_FOLDER_RISK = "a Developer action in the conversation's code folder: "
 # Developer actions that reach other people or can't be taken back, for the Auto reviewer.
 _DEVELOPER_RISKS = {
     "developer_push_current_branch": "pushes commits to a shared remote other people can see",
@@ -150,7 +152,7 @@ def _ask(payload: dict) -> object:
     from row_bot.tools.approval_gate import GIT_IDENTITY_RISK, request_approval
 
     tool = str(payload.get("tool") or "")
-    risks = [f"a Developer action in the conversation's code folder: {payload.get('label') or tool}"]
+    risks = [CODE_FOLDER_RISK + str(payload.get("label") or tool)]
     if tool in _DEVELOPER_RISKS:
         risks.append(_DEVELOPER_RISKS[tool])
     if sets_git_identity(str((payload.get("args") or {}).get("command") or "")):
@@ -268,12 +270,6 @@ def _search_preview(line: str) -> str:
     if len(line) <= _SEARCH_LINE_CHARS:
         return line
     return line[:_SEARCH_LINE_CHARS] + f" [... {len(line) - _SEARCH_LINE_CHARS} more characters]"
-
-
-def _git_status() -> str:
-    workspace, _root = _active_workspace()
-    status = get_git_status(workspace.path)
-    return compact_json(status.__dict__)
 
 
 class _DiffInput(BaseModel):
@@ -758,14 +754,14 @@ def _host_text(root: pathlib.Path, path: str) -> str | None:
 class _PatchInput(BaseModel):
     patch: str = Field(description="Unified diff patch to apply inside the active workspace.")
     summary: str = Field(default="", description="Short summary of the intended change.")
+    dry_run: bool = Field(default=False, description="true: check the patch and show what it would change, writing "
+                                                     "nothing.")
 
 
-def _preview_patch(patch: str, summary: str = "") -> str:
-    workspace, _root = _active_workspace()
-    return developer_edits.preview_patch(workspace.id, patch)
-
-
-def _apply_patch(patch: str, summary: str = "") -> str:
+def _apply_patch(patch: str, summary: str = "", dry_run: bool = False) -> str:
+    if dry_run:  # A check that writes nothing: no approval, no change set (developer_preview_patch before WP7).
+        workspace, _root = _active_workspace()
+        return developer_edits.preview_patch(workspace.id, patch)
     workspace, _root = _active_workspace(write=True)
     thread_id = get_thread_id()
     if workspace.execution_mode == "docker":
@@ -1045,11 +1041,10 @@ class DeveloperTool(BaseTool):
     def as_langchain_tools(self) -> list:
         changes = _changes_workspace
         return [
-            StructuredTool.from_function(func=_workspace_info, name="developer_workspace_info", description="Return the active Developer workspace, path, branch, dirty state, remote, and approval mode."),
+            StructuredTool.from_function(func=_workspace_info, name="developer_workspace_info", description="Return the active Developer workspace, path, approval mode and Git state: branch, dirty, remote, ahead/behind."),
             StructuredTool.from_function(func=_list_files, name="developer_list_files", description="List files under the active Developer workspace. Paths must be workspace-relative.", args_schema=_ListFilesInput),
             StructuredTool.from_function(func=_read_file, name="developer_read_file", description="Read a workspace-relative text file from the active Developer workspace, a page of lines at a time; the result starts with the file's SHA256.", args_schema=_ReadFileInput),
             StructuredTool.from_function(func=_search, name="developer_search", description="Search text in the active Developer workspace using a safe workspace-scoped search.", args_schema=_SearchInput),
-            StructuredTool.from_function(func=_git_status, name="developer_git_status", description="Return structured Git state for the active Developer workspace."),
             StructuredTool.from_function(func=changes(_create_branch), name="developer_create_branch", description="Create a Git branch in the active Developer workspace using the thread approval mode.", args_schema=_GitBranchInput),
             StructuredTool.from_function(func=changes(_switch_branch), name="developer_switch_branch", description="Switch Git branches in the active Developer workspace using the thread approval mode.", args_schema=_GitBranchInput),
             StructuredTool.from_function(func=changes(_commit_changes), name="developer_commit_changes", description="Create a Git commit in the active Developer workspace using the thread approval mode.", args_schema=_GitCommitInput),
@@ -1062,8 +1057,7 @@ class DeveloperTool(BaseTool):
             StructuredTool.from_function(func=changes(_run_command), name="developer_run_command", description="Run a shell command in the active Developer workspace after policy checks and record file side effects.", args_schema=_RunCommandInput),
             StructuredTool.from_function(func=_prepare_sandbox, name="developer_prepare_sandbox", description="Prepare the container for tests when a test run failed because pytest or the project's packages are missing: installs the test dependencies from pyproject.toml, requirements*.txt or package.json with the container network on for the install only, then off again. Asks the person first."),
             StructuredTool.from_function(func=changes(_import_sandbox_changes), name="developer_import_sandbox_changes", description="Import this conversation's pending container changes into the real workspace, all together and oldest first, after one approval. Call it once when the work is ready, not once per change.", args_schema=_ImportSandboxInput),
-            StructuredTool.from_function(func=_preview_patch, name="developer_preview_patch", description="Validate and preview a unified diff patch without writing files.", args_schema=_PatchInput),
-            StructuredTool.from_function(func=changes(_apply_patch), name="developer_apply_patch", description="Apply a validated unified diff patch inside the active Developer workspace and record an agent-owned change set.", args_schema=_PatchInput),
+            StructuredTool.from_function(func=changes(_apply_patch), name="developer_apply_patch", description="Apply a validated unified diff patch inside the active Developer workspace and record an agent-owned change set; dry_run checks and previews it, writing nothing.", args_schema=_PatchInput),
             StructuredTool.from_function(func=changes(_write_file), name="developer_write_file", description="Create or replace a workspace-relative text file and record an agent-owned change set.", args_schema=_WriteFileInput),
             StructuredTool.from_function(func=changes(_import_media), name="developer_import_media", description="Copy one generated image or video from this conversation into a new code-folder file through Developer's writer lease and change ledger. Requires the exact media reference and an unused path.", args_schema=_ImportMediaInput),
             StructuredTool.from_function(func=_list_agent_changes, name="developer_list_agent_changes", description="List agent-owned change sets recorded for this Developer thread."),

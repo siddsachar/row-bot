@@ -420,7 +420,7 @@ def test_forced_approval_resume_keeps_empty_discovery_bridge_bound(monkeypatch):
     payload = json.loads(invoke.invoke({"name": "removed_target", "arguments": {}}))
     assert payload["ok"] is False
     assert payload["error"]["code"] == "unknown_tool"
-    assert "no longer available" in payload["error"]["message"]
+    assert payload["error"]["message"].startswith("There is no tool named removed_target, and nothing ran.")
 
 
 def test_external_target_keeps_underlying_approval_name_and_one_repeat_guard(monkeypatch):

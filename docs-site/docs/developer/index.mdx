@@ -1,6 +1,6 @@
 ---
 title: "Code Folders"
-description: "Work on a folder or repository from a conversation: bind or clone it, review changes, run checks and use Git in the Developer panel."
+description: "Work on a folder or repository from a conversation: bind or clone it, review changes, run checks and use Git in the Developer panel, and ask Row-Bot from Claude Code, Cursor, Codex or Zed."
 ---
 
 import Screenshot from '@site/src/components/Screenshot';
@@ -106,6 +106,26 @@ When the container network is **Ask** or **On**, and during Prepare container's 
 The gate always runs from the default container image (`nikolaik/python-nodejs:python3.11-nodejs20`), even when the folder uses another image, so that image needs to be on this computer. If the gate can't start, because that image is missing or Docker reports an error, the container runs with its network **off**, never with Docker's ordinary network. The Developer panel then says **network off for now** and why, the agent is told in the command's result, and Row-Bot tries the gate again with the next command. Prepare container doesn't install without the gate; its card says why.
 
 **Safety boundaries** in the Developer panel says whether the container network is on and what Prepare container does.
+
+## Ask Row-Bot From Your Editor
+
+Since Row-Bot 5.6, Claude Code, Cursor, Codex and Zed can ask Row-Bot questions and search its memory while you code. Row-Bot has to be running on the same computer; nothing goes over the network.
+
+1. Open **Settings › Devices & remote access** and choose **Connect an editor**.
+2. Pick the editor and choose **Connect**. Row-Bot makes that editor its own key and keeps it in this computer's keychain. The settings it shows never contain the key.
+3. Add Row-Bot to the editor:
+   - **Claude Code:** copy the `claude mcp add` command, run it in a terminal, then restart Claude Code. Row-Bot never opens Claude Code's own files, which hold your Claude sign-in.
+   - **Cursor** and **Codex:** choose **Add it for me**. Row-Bot shows the file and the one entry it adds, keeps a copy of the file beside it first, and changes nothing else. You can also copy the settings in yourself.
+   - **Zed:** copy the settings into Zed's `settings.json` yourself.
+
+The editor then has three tools:
+- **Ask Row-Bot:** sends a message to a Row-Bot chat. Each editor and project folder has its own chat, named like **From Claude Code · my-project**, and your messages there show **From Claude Code**. Row-Bot works in the project folder only when it is one of Row-Bot's code folders.
+- **Search Row-Bot's memory:** read-only; nothing is saved or changed.
+- **List Row-Bot chats:** your recent chats, so the editor can carry on one of them.
+
+A chat an editor started or continued runs on **Auto** at most, never **Hands-off**, because the request was written by the editor's assistant, not by you. On Auto, the reviewer decides only routine work in the code folder (editing files, running checks and ordinary commands, local branches and commits). Anything else waits for you in Row-Bot, and the editor hears **Waiting for your approval in Row-Bot**.
+
+Each connected editor shows when it was last used. **Disconnect** stops it reaching Row-Bot at once; connecting again works as before.
 
 ## Troubleshooting
 

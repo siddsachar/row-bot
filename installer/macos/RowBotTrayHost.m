@@ -1224,7 +1224,7 @@ static BOOL RowBotIsOneOf(const char *word, const char *const *words) {
 }
 
 // The launcher's own commands for a terminal. Only these first words: macOS may add arguments of its own.
-static const char *const RowBotLauncherCommands[] = {"run", "access", "plugins", "--help", "-h", "--compact-chats",
+static const char *const RowBotLauncherCommands[] = {"run", "access", "plugins", "mcp", "--help", "-h", "--compact-chats",
                                                      "--restore-data", NULL};
 // What the Mac app doesn't offer: it says so instead of opening the app.
 static const char *const RowBotNotOnMac[] = {"--reset-db", "--reset-tasks-db", NULL};

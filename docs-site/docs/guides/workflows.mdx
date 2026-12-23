@@ -85,7 +85,7 @@ For a quick check you don't need a workflow: a **watch** keeps an eye on somethi
 
 ## Workflows With Apps
 
-- **Start from a template**, below the workflow list, offers workflows that use apps: **GitHub pull-request digest**, **Linear triage** and **Notion weekly summary**. Each is created switched off, with a schedule and **Ask before actions** approvals; turn it on when it suits you. A template whose app isn't connected shows **Connect** instead. Templates never add a webhook or change how Row-Bot can be reached.
+- **Start from a template**, below the workflow list, offers workflows that use apps: **GitHub pull-request digest**, **Linear triage** and **Notion weekly summary**. Each is created switched off, with a schedule, at the approval level new chats start at: **Auto** (a reviewer approves what matches the workflow's own messages and asks you about the rest), or the level you last chose. Change it in the workflow's settings, and turn the workflow on when it suits you. A template whose app isn't connected shows **Connect** instead. Templates never add a webhook or change how Row-Bot can be reached.
 - A workflow uses apps as a chat does. Mention an app in a message, such as `@notion`, to keep that message to it; otherwise Row-Bot finds what it needs. **Delivery** lists only the channels you have set up.
 - On **Auto**, a reviewer approves what matches the workflow's own messages; anything else, including an app action its access asks about that the reviewer isn't sure of, pauses the run and waits for you. On **Hands-off**, which you turn on in the workflow's settings, nothing pauses for approval.
 

@@ -490,6 +490,11 @@
       "title": "Message",
       "type": "string"
     },
+    "plain_http": {
+      "default": false,
+      "title": "Plain Http",
+      "type": "boolean"
+    },
     "review": {
       "anyOf": [
         {
