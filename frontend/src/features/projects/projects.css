@@ -303,6 +303,7 @@
   color: var(--text-link);
   font: inherit;
   font-size: var(--type-size-metadata);
+  text-decoration: none;
   cursor: pointer;
 }
 .project-text-action:hover {

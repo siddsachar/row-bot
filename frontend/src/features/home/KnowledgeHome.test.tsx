@@ -2133,6 +2133,7 @@ describe('memories learned in a project (5.6 P5)', () => {
       />,
     );
     expect(listedMemories()).toEqual(['Alpha project']);
+    expect(stats()).toHaveTextContent('showing 1 of 3, learned in Writing');
     expect(screen.getByRole('button', { name: 'Filters' })).toHaveAttribute(
       'aria-pressed',
       'true',

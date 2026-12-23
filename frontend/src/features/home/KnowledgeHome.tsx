@@ -1451,6 +1451,11 @@ export default function KnowledgeHome({
                 <span>
                   showing {visibleNodes.length.toLocaleString()}
                   {filtered ? ` of ${allNodes.length.toLocaleString()}` : ''}
+                  {project === GENERAL
+                    ? ', general memory'
+                    : project
+                      ? `, learned in ${projectNames[project] ?? 'this project'}`
+                      : ''}
                 </span>
               </>
             )}
