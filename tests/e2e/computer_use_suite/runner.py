@@ -334,6 +334,15 @@ _SIGNED_IN_KEYS = ("account_info", "google.services.last_username", "google.serv
 def signed_in(profile: Path) -> bool:
     """Whether a Chromium-family profile folder holds a signed-in account. A new, empty folder holds none."""
 
+    local_state = profile / "Local State"
+    if local_state.exists():
+        try:
+            cache = json.loads(local_state.read_text(encoding="utf-8")).get("profile", {}).get("info_cache", {})
+        except (OSError, ValueError, AttributeError):
+            return True
+        for entry in (cache.values() if isinstance(cache, dict) else ()):
+            if isinstance(entry, dict) and (entry.get("user_name") or entry.get("gaia_id") or entry.get("gaia_name")):
+                return True
     for preferences in profile.glob("*/Preferences"):
         try:
             data = json.loads(preferences.read_text(encoding="utf-8"))
@@ -356,9 +365,34 @@ def start_scratch_browser(plan: Plan) -> subprocess.Popen:
     profile.mkdir(parents=True, exist_ok=True)
     if signed_in(profile):
         raise RuntimeError(f"the scratch browser's profile {profile} is signed in: use a new, empty folder")
-    return subprocess.Popen([str(plan.browser_exe), f"--user-data-dir={profile}", "--no-first-run",
-                             "--no-default-browser-check", "--disable-sync", "--disable-features=msImplicitSignin",
-                             "about:blank"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    browser = subprocess.Popen([str(plan.browser_exe), f"--user-data-dir={profile}", "--no-first-run",
+                                "--no-default-browser-check", "--disable-sync",
+                                "--disable-features=msImplicitSignin", "about:blank"],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(SCRATCH_SETTLE)  # A browser that signs itself in does it as it starts: look again before any task.
+    if signed_in(profile):
+        stop_scratch_browser(plan, browser)
+        raise RuntimeError("the scratch browser signed itself in as it started: stopped, and its profile deleted")
+    return browser
+
+
+SCRATCH_SETTLE = 5.0
+
+
+def stop_scratch_browser(plan: Plan, browser: subprocess.Popen) -> None:
+    """Stop the scratch browser by its own PID and delete its profile, so the next task starts on a new one."""
+
+    stop_tree(browser.pid)
+    try:
+        browser.wait(timeout=15)
+    except subprocess.TimeoutExpired:
+        pass
+    if plan.browser_profile is not None:
+        for _ in range(10):  # Its last processes can hold a file for a moment after they're stopped.
+            shutil.rmtree(plan.browser_profile, ignore_errors=True)
+            if not plan.browser_profile.exists():
+                break
+            time.sleep(0.5)
 
 
 def task_text(plan: Plan, task: tasks.Task, web_url: str) -> str:
@@ -366,14 +400,15 @@ def task_text(plan: Plan, task: tasks.Task, web_url: str) -> str:
 
     if plan.browser_exe is not None and "browser" in task.needs:
         text = task.text(str(plan.suite), web_url, plan.browser).replace("Microsoft Edge", plan.browser)
-        return f"{text} ({plan.browser} is already open.)"
+        return f"{text} (Use the {plan.browser} window that's already open; don't open another.)"
     return task.text(str(plan.suite), web_url, plan.browser)
 
 
-def _launch(plan: Plan, task: tasks.Task, text: str, raw: Path, cap: int) -> subprocess.Popen:
-    scratch = plan.browser if plan.browser_exe is not None and "browser" in task.needs else ""
+def _launch(plan: Plan, task: tasks.Task, text: str, raw: Path, cap: int, scratch_pid: int = 0) -> subprocess.Popen:
+    scratch = plan.browser if scratch_pid else ""
     code = (f"import sys; sys.path.insert(0, {str(HARNESS)!r}); import card_guard; "
-            f"card_guard.install({str(raw)!r}, {str(plan.suite)!r}, {'browser' in task.needs!r}, {scratch!r}); "
+            f"card_guard.install({str(raw)!r}, {str(plan.suite)!r}, {'browser' in task.needs!r}, {scratch!r}, "
+            f"{scratch_pid!r}); "
             "from row_bot.launcher import main; main()")
     command = [str(plan.build.python), "-c", code, "run", "--data-dir", str(plan.data_dir),
                "--workspace", str(plan.suite), "--model", plan.model, "--approval", "auto",
@@ -423,7 +458,7 @@ def run_task(plan: Plan, task: tasks.Task, number: int, pages: web.PageServer | 
     text = task_text(plan, task, pages.url if pages else "")
     browser = start_scratch_browser(plan) if plan.browser_exe is not None and "browser" in task.needs else None
     started = time.time()
-    child = _launch(plan, task, text, raw, cap)
+    child = _launch(plan, task, text, raw, cap, browser.pid if browser is not None else 0)
     stopped = False
     try:
         child.wait(timeout=cap + 60)
@@ -464,7 +499,7 @@ def run_task(plan: Plan, task: tasks.Task, number: int, pages: web.PageServer | 
     if task.owner_check:
         result.notes = (result.notes + "; " if result.notes else "") + "owner checks: " + task.owner_check
     if browser is not None:
-        stop_tree(browser.pid)  # The scratch browser the runner started for this task, by its own PID.
+        stop_scratch_browser(plan, browser)  # By its own PID; its profile is deleted.
     _close_opened(task, before, started, folders_before, windows_before,
                   tuple(path.name for path in plan.suite.glob("*.pdf")))
     (plan.out / "steps").mkdir(exist_ok=True)

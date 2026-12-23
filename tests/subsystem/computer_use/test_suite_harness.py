@@ -354,9 +354,19 @@ def _plan(tmp_path: Path, **browser) -> runner.Plan:
                        model="ollama:qwen", **browser)
 
 
+class _FakeBrowser:
+    pid = 4242
+
+    def wait(self, timeout=None):
+        return 0
+
+
 def test_a_scratch_browser_profile_that_is_signed_in_is_never_started(tmp_path, monkeypatch):
     started: list[list[str]] = []
-    monkeypatch.setattr(runner.subprocess, "Popen", lambda command, **kw: started.append(command))
+    stopped: list[int] = []
+    monkeypatch.setattr(runner.subprocess, "Popen", lambda command, **kw: started.append(command) or _FakeBrowser())
+    monkeypatch.setattr(runner, "stop_tree", stopped.append)
+    monkeypatch.setattr(runner, "SCRATCH_SETTLE", 0)
     profile = tmp_path / "chromium-profile"
     plan = _plan(tmp_path, browser="Chromium", browser_exe=tmp_path / "chrome.exe", browser_profile=profile)
 
@@ -364,20 +374,72 @@ def test_a_scratch_browser_profile_that_is_signed_in_is_never_started(tmp_path, 
     assert started[0][1:] == [f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check",
                               "--disable-sync", "--disable-features=msImplicitSignin", "about:blank"]
 
-    (profile / "Default").mkdir()
+    runner.stop_scratch_browser(plan, _FakeBrowser())  # Stopped by its PID, and its profile is gone.
+    assert stopped == [4242] and not profile.exists()
+
+    (profile / "Default").mkdir(parents=True)
     (profile / "Default" / "Preferences").write_text(json.dumps({"account_info": [{"email": "x"}]}))
     with pytest.raises(RuntimeError, match="signed in"):
         runner.start_scratch_browser(plan)
     (profile / "Default" / "Preferences").write_text(json.dumps({"google": {"services": {"last_gaia_id": "1"}}}))
     with pytest.raises(RuntimeError, match="signed in"):
         runner.start_scratch_browser(plan)
+    (profile / "Default" / "Preferences").write_text("{}")
+    (profile / "Local State").write_text(json.dumps({"profile": {"info_cache": {"Default": {"user_name": "x"}}}}))
+    with pytest.raises(RuntimeError, match="signed in"):
+        runner.start_scratch_browser(plan)
     assert len(started) == 1
+
+
+def test_a_scratch_browser_that_signs_itself_in_as_it_starts_is_stopped_before_any_task(tmp_path, monkeypatch):
+    profile = tmp_path / "edge-profile"
+
+    def starts_signed_in(command, **kw):
+        (profile / "Default").mkdir(parents=True, exist_ok=True)
+        (profile / "Default" / "Preferences").write_text(json.dumps({"account_info": [{"email": "x"}]}))
+        return _FakeBrowser()
+
+    stopped: list[int] = []
+    monkeypatch.setattr(runner.subprocess, "Popen", starts_signed_in)
+    monkeypatch.setattr(runner, "stop_tree", stopped.append)
+    monkeypatch.setattr(runner, "SCRATCH_SETTLE", 0)
+    plan = _plan(tmp_path, browser="Microsoft Edge", browser_exe=tmp_path / "msedge.exe", browser_profile=profile)
+    with pytest.raises(RuntimeError, match="signed itself in"):
+        runner.start_scratch_browser(plan)
+    assert stopped == [4242] and not profile.exists()
+
+
+def test_with_a_scratch_edge_no_window_of_another_browser_is_ever_chosen(monkeypatch):
+    from types import SimpleNamespace
+
+    from row_bot.computer_use import service as computer
+
+    chosen: list[int] = []
+    # Set through monkeypatch first, so the real methods come back after the test.
+    monkeypatch.setattr(computer.ComputerUseService, "_select", lambda self, session, window: chosen.append(window.pid))
+    monkeypatch.setattr(computer.ComputerUseService, "open_app", lambda self, app, *a, **kw: f"opened {app}")
+    monkeypatch.setattr(computer.ComputerUseService, "open_url", lambda self, url, *a, **kw: "opened", raising=False)
+    mine, owners = 100, 200
+    monkeypatch.setattr(card_guard, "foreign_browser", lambda pid, root: pid == owners)
+    card_guard.hold_to_scratch_browser(mine)
+
+    service = SimpleNamespace()
+    computer.ComputerUseService._select(service, None, SimpleNamespace(pid=mine))
+    with pytest.raises(computer.ComputerError, match="not the suite's browser"):
+        computer.ComputerUseService._select(service, None, SimpleNamespace(pid=owners))  # The person's own Edge.
+    assert chosen == [mine]
+    with pytest.raises(computer.ComputerError, match="already open"):
+        computer.ComputerUseService.open_app(service, "Microsoft Edge")
+    assert computer.ComputerUseService.open_app(service, "Notepad") == "opened Notepad"
+    with pytest.raises(computer.ComputerError):
+        computer.ComputerUseService.open_url(service, "https://example.com")
 
 
 def test_with_a_scratch_browser_its_tasks_name_it_and_the_rest_are_unchanged(tmp_path):
     plan = _plan(tmp_path, browser="Chromium", browser_exe=tmp_path / "chrome.exe", browser_profile=tmp_path / "p")
     t19 = runner.task_text(plan, tasks.BY_ID["T19"], "http://127.0.0.1:8279")
-    assert "Microsoft Edge" not in t19 and "in Chromium" in t19 and t19.endswith("(Chromium is already open.)")
+    assert "Microsoft Edge" not in t19 and "in Chromium" in t19
+    assert t19.endswith("(Use the Chromium window that's already open; don't open another.)")
     assert runner.task_text(plan, tasks.BY_ID["T8"], "") == runner.task_text(_plan(tmp_path), tasks.BY_ID["T8"], "")
 
 

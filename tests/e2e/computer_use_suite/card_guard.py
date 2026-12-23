@@ -93,6 +93,8 @@ def refused(payload: dict[str, Any]) -> bool:
     if str(payload.get("tool") or "") == "computer":
         if _browser(payload) and (not _browser_allowed or (_scratch_browser and not _scratch(payload))):
             return True
+        if _scratch_browser and str(payload.get("action") or "") == "open_url":
+            return True  # It opens the person's own default browser.
         return str(payload.get("action") or "") in REFUSED_KINDS
     return bool(_OUTWARD.search(f"{payload.get('tool') or ''} {payload.get('label') or ''}"))
 
@@ -107,14 +109,76 @@ def record(log: Path, payload: dict[str, Any]) -> None:
         out.write(json.dumps(entry) + "\n")
 
 
-def install(out_dir: str, suite: str = "", browser: bool = False, scratch_browser: str = "") -> None:
+# Browser programs, by their process names: a window of one is used only when it belongs to the scratch browser.
+BROWSER_PROGRAMS = frozenset({"msedge.exe", "chrome.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe"})
+
+
+def scratch_family(root_pid: int) -> set[int]:
+    """The scratch browser's own processes: the one the runner started and those it started after it."""
+
+    import psutil
+
+    try:
+        root = psutil.Process(root_pid)
+        started = root.create_time()
+        return {root_pid, *(child.pid for child in root.children(recursive=True) if child.create_time() >= started)}
+    except psutil.Error:
+        return set()
+
+
+def foreign_browser(pid: int, root_pid: int) -> bool:
+    """Whether *pid* is a browser that isn't the scratch one (the person's own Edge, whatever its name says)."""
+
+    import psutil
+
+    try:
+        name = psutil.Process(pid).name().casefold()
+    except psutil.Error:
+        return False
+    return name in BROWSER_PROGRAMS and pid not in scratch_family(root_pid)
+
+
+def hold_to_scratch_browser(root_pid: int) -> None:
+    """In the Row-Bot under test: never choose a window of a browser that isn't the scratch one (refused before any
+    picture or input), and never start one: open_app of a browser and open_url would open the person's own."""
+
+    from row_bot.computer_use import service as computer
+
+    select, open_app = computer.ComputerUseService._select, computer.ComputerUseService.open_app
+
+    def _select(self: Any, session: Any, window: Any) -> Any:
+        if foreign_browser(int(window.pid), root_pid):
+            raise computer.ComputerError("That's not the suite's browser window. Use the browser window that's "
+                                         "already open.", code="input")
+        return select(self, session, window)
+
+    def _open_app(self: Any, app: str, *args: Any, **kwargs: Any) -> Any:
+        if _key(app) in BROWSERS:
+            raise computer.ComputerError(f"{app} is already open: use its window.", code="input")
+        return open_app(self, app, *args, **kwargs)
+
+    def _open_url(self: Any, url: str, *args: Any, **kwargs: Any) -> Any:
+        raise computer.ComputerError("open_url isn't used here: type the address in the browser window that's "
+                                     "already open.", code="input")
+
+    computer.ComputerUseService._select = _select
+    computer.ComputerUseService.open_app = _open_app
+    if hasattr(computer.ComputerUseService, "open_url"):
+        computer.ComputerUseService.open_url = _open_url
+
+
+def install(out_dir: str, suite: str = "", browser: bool = False, scratch_browser: str = "",
+            scratch_pid: int = 0) -> None:
     """Patch the build's approval gate. Call before ``row_bot.launcher.main``, with ROW_BOT_DATA_DIR set.
     *browser*: this is a browser task on a scratch browser; otherwise every browser is refused. *scratch_browser*:
-    the name of the browser the runner started for it; then only that browser may be used, never another."""
+    the name of the browser the runner started for it; then only that browser may be used, never another.
+    *scratch_pid*: that browser's process; then only its own windows may be chosen, whatever their names."""
 
     global _browser_allowed, _scratch_browser
     _browser_allowed = browser
     _scratch_browser = _key(scratch_browser)
+    if scratch_pid:
+        hold_to_scratch_browser(scratch_pid)
 
     from row_bot.tools import approval_gate
 
