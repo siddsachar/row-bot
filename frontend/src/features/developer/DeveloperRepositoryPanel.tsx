@@ -1200,8 +1200,14 @@ export default function DeveloperRepositoryPanel(
         <section className="dev-git-section" aria-label="Where commands run">
           <h4>Where commands run</h4>
           <p className="muted">
-            {snapshot.sandbox.pending_imports} pending{' '}
-            {snapshot.sandbox.pending_imports === 1 ? 'import' : 'imports'} ·{' '}
+            {(snapshot.sandbox.execution_mode === 'docker' ||
+              snapshot.sandbox.pending_imports > 0) && (
+              <>
+                {snapshot.sandbox.pending_imports} pending{' '}
+                {snapshot.sandbox.pending_imports === 1 ? 'import' : 'imports'}{' '}
+                ·{' '}
+              </>
+            )}
             {snapshot.sandbox.owned_processes} running{' '}
             {snapshot.sandbox.owned_processes === 1 ? 'process' : 'processes'}
           </p>
@@ -1219,31 +1225,41 @@ export default function DeveloperRepositoryPanel(
               <option value="docker">In a container (Docker)</option>
             </Select>
           </Field>
-          <Field label="Container network">
-            <Select
-              value={state.drafts.sandboxNetwork}
-              disabled={locked}
-              onChange={(event) =>
-                patchDrafts({
-                  sandboxNetwork: event.target
-                    .value as Drafts['sandboxNetwork'],
-                })
-              }
-            >
-              <option value="off">Off</option>
-              <option value="ask">Ask</option>
-              <option value="on">On</option>
-            </Select>
-          </Field>
-          <Field label="Container image">
-            <Input
-              value={state.drafts.sandboxImage}
-              disabled={locked}
-              onChange={(event) =>
-                patchDrafts({ sandboxImage: event.target.value })
-              }
-            />
-          </Field>
+          {/* The container's own settings show once it is chosen (X9). */}
+          {state.drafts.executionMode === 'local' ? (
+            <p className="muted">
+              Commands run here and write straight to the folder. Choose In a
+              container to set its network and image.
+            </p>
+          ) : (
+            <>
+              <Field label="Container network">
+                <Select
+                  value={state.drafts.sandboxNetwork}
+                  disabled={locked}
+                  onChange={(event) =>
+                    patchDrafts({
+                      sandboxNetwork: event.target
+                        .value as Drafts['sandboxNetwork'],
+                    })
+                  }
+                >
+                  <option value="off">Off</option>
+                  <option value="ask">Ask</option>
+                  <option value="on">On</option>
+                </Select>
+              </Field>
+              <Field label="Container image">
+                <Input
+                  value={state.drafts.sandboxImage}
+                  disabled={locked}
+                  onChange={(event) =>
+                    patchDrafts({ sandboxImage: event.target.value })
+                  }
+                />
+              </Field>
+            </>
+          )}
           <div className="dev-git-row">
             <Button
               disabled={
@@ -1269,42 +1285,46 @@ export default function DeveloperRepositoryPanel(
               revisionKey={`${snapshot.resource_revision}:${snapshot.sandbox.image}`}
             />
           )}
-          <div
-            className="dev-danger"
-            role="group"
-            aria-label="Container danger zone"
-          >
-            <p className="muted">
-              Rebuilding replaces the container and its shadow copy; cleaning up
-              removes them. Both ask for confirmation.
-            </p>
-            <div className="action-cluster">
-              <Button
-                variant="ghost"
-                disabled={
-                  locked || !available('developer.repository.sandbox.rebuild')
-                }
-                onClick={() =>
-                  void prepare('developer.repository.sandbox.rebuild')
-                }
-              >
-                Rebuild container
-              </Button>
-              <Button
-                variant="ghost"
-                className="dev-danger-action"
-                disabled={
-                  locked || !available('developer.repository.sandbox.cleanup')
-                }
-                onClick={() =>
-                  void prepare('developer.repository.sandbox.cleanup')
-                }
-              >
-                Clean up container
-              </Button>
+          {(snapshot.sandbox.execution_mode === 'docker' ||
+            available('developer.repository.sandbox.rebuild') ||
+            available('developer.repository.sandbox.cleanup')) && (
+            <div
+              className="dev-danger"
+              role="group"
+              aria-label="Container danger zone"
+            >
+              <p className="muted">
+                Rebuilding replaces the container and its shadow copy; cleaning
+                up removes them. Both ask for confirmation.
+              </p>
+              <div className="action-cluster">
+                <Button
+                  variant="ghost"
+                  disabled={
+                    locked || !available('developer.repository.sandbox.rebuild')
+                  }
+                  onClick={() =>
+                    void prepare('developer.repository.sandbox.rebuild')
+                  }
+                >
+                  Rebuild container
+                </Button>
+                <Button
+                  variant="ghost"
+                  className="dev-danger-action"
+                  disabled={
+                    locked || !available('developer.repository.sandbox.cleanup')
+                  }
+                  onClick={() =>
+                    void prepare('developer.repository.sandbox.cleanup')
+                  }
+                >
+                  Clean up container
+                </Button>
+              </div>
             </div>
-            {place === 'sandbox' && notices}
-          </div>
+          )}
+          {place === 'sandbox' && notices}
         </section>
         {props.advanced}
       </Disclosure>

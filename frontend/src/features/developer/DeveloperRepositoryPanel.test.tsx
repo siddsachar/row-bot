@@ -15,6 +15,11 @@ import DeveloperRepositoryPanel, {
   type DeveloperRepositorySnapshot,
 } from './DeveloperRepositoryPanel';
 
+// Container mode's readiness card has its own tests; here it only marks where it goes.
+vi.mock('../shell/SandboxPrepare', () => ({
+  SandboxReadiness: () => <p>Container readiness</p>,
+}));
+
 const scope = 'conversation-1:workspace-1:binding-1:1';
 const availability = Object.fromEntries(
   [
@@ -265,6 +270,63 @@ it('saves exact sandbox policy fields in one click without rebuilding', async ()
     expect.any(AbortSignal),
   );
   expect(props.execute).toHaveBeenCalledOnce();
+});
+
+it('keeps the container settings behind the choice while commands run on this computer (X9)', async () => {
+  const props = options();
+  const unavailable = { available: false, code: 'docker_sandbox_required' };
+  props.load.mockResolvedValue({
+    ...page,
+    availability: {
+      ...page.availability,
+      'developer.repository.sandbox.rebuild': unavailable,
+      'developer.repository.sandbox.cleanup': unavailable,
+    },
+  });
+  render(<DeveloperRepositoryPanel {...props} />);
+  await ready();
+  const where = screen.getByRole('region', { name: 'Where commands run' });
+  expect(within(where).queryByLabelText('Container network')).toBeNull();
+  expect(within(where).queryByLabelText('Container image')).toBeNull();
+  expect(
+    within(where).queryByRole('group', { name: 'Container danger zone' }),
+  ).toBeNull();
+  expect(where).not.toHaveTextContent('pending import');
+  expect(where).toHaveTextContent('0 running processes');
+  expect(where).toHaveTextContent('write straight to the folder');
+  // Choosing a container brings its settings, before anything is saved.
+  fireEvent.change(within(where).getByLabelText('Execution mode'), {
+    target: { value: 'docker' },
+  });
+  expect(within(where).getByLabelText('Container network')).toBeInTheDocument();
+  expect(within(where).getByLabelText('Container image')).toBeInTheDocument();
+});
+
+it('shows the container settings in container mode, and the clean-up an old container needs (X9)', async () => {
+  const props = options();
+  props.load.mockResolvedValue({
+    ...page,
+    sandbox: { ...page.sandbox, execution_mode: 'docker' },
+  });
+  const { unmount } = render(<DeveloperRepositoryPanel {...props} />);
+  await ready();
+  let where = screen.getByRole('region', { name: 'Where commands run' });
+  expect(within(where).getByLabelText('Container network')).toBeInTheDocument();
+  expect(within(where).getByLabelText('Container image')).toBeInTheDocument();
+  expect(
+    within(where).getByRole('group', { name: 'Container danger zone' }),
+  ).toBeInTheDocument();
+  expect(where).toHaveTextContent('0 pending imports');
+  unmount();
+
+  // Back on this computer with a container left to clean up: it stays in reach.
+  const local = options();
+  render(<DeveloperRepositoryPanel {...local} />);
+  await ready();
+  where = screen.getByRole('region', { name: 'Where commands run' });
+  expect(
+    within(where).getByRole('button', { name: 'Clean up container' }),
+  ).toBeEnabled();
 });
 
 it('shows a blocked policy review without making it executable', async () => {

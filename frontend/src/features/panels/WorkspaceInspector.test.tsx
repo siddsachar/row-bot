@@ -501,6 +501,77 @@ describe('Developer inspector', () => {
     );
   });
 
+  it('shows no container in local mode: no container changes, network or paragraph (X9)', async () => {
+    const user = userEvent.setup();
+    render(
+      <WorkspaceInspector
+        {...props()}
+        imports={<p>Saved container changes block</p>}
+      />,
+    );
+    const strip = await screen.findByRole('group', {
+      name: 'Repository status',
+    });
+    expect(strip).toHaveTextContent('Local');
+    await user.click(screen.getByRole('tab', { name: /^Changes/ }));
+    expect(screen.queryByText('Saved container changes block')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Safety boundaries' }));
+    const popover = await screen.findByRole('dialog', {
+      name: 'Safety boundaries',
+    });
+    expect(popover).toHaveTextContent('Runs in');
+    expect(popover).toHaveTextContent('Approvals');
+    expect(popover).toHaveTextContent('This inspector reads files');
+    expect(popover).not.toHaveTextContent('Container network');
+    expect(popover).not.toHaveTextContent(/In a container|Prepare container/);
+  });
+
+  it('shows the container in container mode, and changes an earlier container saved (X9)', async () => {
+    const user = userEvent.setup();
+    const docker = props();
+    docker.load = vi.fn(async () => ({
+      ...fixture,
+      policy: { ...fixture.policy, execution_mode: 'docker' as const },
+    }));
+    const { unmount } = render(
+      <WorkspaceInspector
+        {...docker}
+        imports={<p>Saved container changes block</p>}
+      />,
+    );
+    await screen.findByRole('group', { name: 'Repository status' });
+    await user.click(screen.getByRole('tab', { name: /^Changes/ }));
+    expect(
+      screen.getByText('Saved container changes block'),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Safety boundaries' }));
+    const popover = await screen.findByRole('dialog', {
+      name: 'Safety boundaries',
+    });
+    expect(popover).toHaveTextContent('Container network');
+    expect(popover).toHaveTextContent('Prepare container');
+    unmount();
+
+    // Back on this computer with changes still waiting: they stay in reach.
+    render(
+      <WorkspaceInspector
+        {...props()}
+        repository={
+          {
+            availability: {},
+            sandbox: { execution_mode: 'local', pending_imports: 2 },
+          } as unknown as WorkspaceInspectorProps['repository']
+        }
+        imports={<p>Saved container changes block</p>}
+      />,
+    );
+    await screen.findByRole('group', { name: 'Repository status' });
+    await user.click(screen.getByRole('tab', { name: /^Changes/ }));
+    expect(
+      screen.getByText('Saved container changes block'),
+    ).toBeInTheDocument();
+  });
+
   it('keeps clone, install, network and delete boundaries in the safety popover', async () => {
     const user = userEvent.setup();
     const options = props();
