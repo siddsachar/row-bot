@@ -223,10 +223,12 @@ def test_a_models_folder_too_deep_for_windows_is_said_before_anything_downloads(
     model = models.get("qwen3.8-27b-q2")
     build = builds.select_build(builds.WINDOWS_X64, builds.CUDA_13)
 
-    client_local_runtime.install_model(model.id, build.size + model.size + model.projector_size)
-    client_local_runtime.installer().wait(30)
-
-    view = client_local_runtime.snapshot()
-    assert view["state"] == "failed" and computer["asked"] == []
     over = len(str(install.runtime_dir() / f".s-{build.id}" / "b" / build.executable)) - 259
-    assert view["failure"] == {"reason": "path_too_long_models", "fits_characters": 230 - over}
+    # The card offers Settings › Storage instead of Download; a download asked for anyway is refused the same way.
+    for _ in range(2):
+        client_local_runtime.install_model(model.id, build.size + model.size + model.projector_size)
+        client_local_runtime.installer().wait(30)
+        view = client_local_runtime.snapshot()
+        assert view["state"] == "failed" and computer["asked"] == []
+        assert view["failure"] == {"reason": "path_too_long_models", "fits_characters": 230 - over}
+    assert not install.runtime_dir().exists()
