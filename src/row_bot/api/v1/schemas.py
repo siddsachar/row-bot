@@ -1586,6 +1586,8 @@ class PreferenceSettingsSnapshot(WireModel):
     window_mode: Literal["native", "browser"]
     # Desktop notifications and their sounds on the computer running Row-Bot.
     desktop_notifications: bool = True
+    # Keep the computer awake while Row-Bot keeps going and it is plugged in (5.6 K3).
+    keep_awake: bool = True
     dream_cycle: DreamCycleSettingsSnapshot
     updates: UpdateSettingsSnapshot
     migration: MigrationSettingsSnapshot

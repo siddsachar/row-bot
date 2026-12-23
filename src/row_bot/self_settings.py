@@ -1612,6 +1612,12 @@ SETTINGS: tuple[Setting, ...] = (
             _switch_setting("preferences", "desktop_notifications", ("desktop_notifications",),
                             lambda on: f"Desktop notifications are {'on' if on else 'off'}."),
             _switch_now("preferences", "desktop_notifications")),
+    Setting("keep_awake", "Keep the computer awake", "preferences", "Preferences", "keep_awake", "preference",
+            "'on' or 'off' (while Row-Bot keeps going and the computer is plugged in; the screen still turns off)",
+            _switch_setting("preferences", "keep_awake", ("keep_awake",),
+                            lambda on: ("The computer stays awake while Row-Bot keeps going and it's plugged in."
+                                        if on else "The computer sleeps as usual while Row-Bot keeps going.")),
+            _switch_now("preferences", "keep_awake")),
     # Downloads the person asks for: only the person approves them, under every level.
     Setting("voice_setup", "Talk", "voice", "Voice", "talk", "download",
             "'now' downloads what Talk, Dictate and spoken replies still need (row_bot_status 'voice' lists it)",

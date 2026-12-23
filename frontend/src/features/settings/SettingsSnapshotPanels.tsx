@@ -7895,6 +7895,29 @@ function NotificationsGroup({
   );
 }
 
+/** Keep going's one setting (5.6 K3); a hosted server has no computer to keep awake. */
+function KeepGoingGroup({
+  snapshot,
+  mutation,
+}: {
+  snapshot: SettingsSnapshot['preferences'];
+  mutation: SettingsMutationIO;
+}) {
+  const place = usePlace();
+  if (place.kind === 'hosted') return null;
+  return (
+    <SettingsGroup title="Keep going" anchor="keep-going">
+      <SwitchSetting
+        mutation={mutation}
+        field="keep_awake"
+        label="Keep the computer awake"
+        hint="While Row-Bot keeps going and the computer is plugged in. The screen still turns off."
+        value={snapshot.keep_awake !== false}
+      />
+    </SettingsGroup>
+  );
+}
+
 function PreferencesPage({
   snapshot,
   mutation,
@@ -7980,6 +8003,7 @@ function PreferencesPage({
         />
       </SettingsGroup>
       <NotificationsGroup snapshot={snapshot} mutation={mutation} />
+      <KeepGoingGroup snapshot={snapshot} mutation={mutation} />
       <SettingsGroup title="Overnight tidy-up" anchor="dream-cycle">
         <NotificationsLink
           icon={<MoonStar size={16} aria-hidden />}

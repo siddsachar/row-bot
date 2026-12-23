@@ -315,10 +315,11 @@ async def _repair_orchestration_recovery_batch(after_id: str = "") -> None:
 
 
 async def _continue_goals_after_restart() -> None:
-    """After a restart Row-Bot caused, goals left working go on once it is ready.
+    """Keep going runs left working carry on once Row-Bot is ready, after any restart (5.6 K3), and the
+    computer is kept awake while one is going."""
+    from row_bot import keep_awake
 
-    After a normal launch they stay paused (decision D4): start-up paused them.
-    """
+    keep_awake.start()
 
     from row_bot.application.client_platform import client_platform_service
     from row_bot.application.conversation_followups import continue_goals_after_restart

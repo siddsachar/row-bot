@@ -1114,39 +1114,31 @@ def build_continuation_prompt(goal: Mapping[str, Any]) -> str:
 
 
 def settle_interrupted_goals() -> int:
-    """Pause the goals a previous process left working, with one notice (decision D4).
+    """At start-up: pause the channel goals a previous process left working, with one notice.
 
-    Goals never carry on by themselves after a normal launch: the person
-    resumes them with the goal's Resume control. Only after a restart Row-Bot
-    caused (``startup_state.last_exit_was_app_initiated``) does a conversation's
-    goal go on from its last saved turn
-    (``conversation_followups.continue_goals_after_restart``). Channel goals
-    always pause here. A goal waiting for an approval stays waiting: the
-    approval survives a restart and deciding it lets the goal go on.
+    A conversation's Keep going carries on after any restart, a normal launch
+    included, from its last saved step (5.6 K3,
+    ``conversation_followups.continue_goals_after_restart``). A channel's
+    goals pause here: its own runtime runs their steps as messages arrive. A
+    goal waiting for an approval stays waiting: the approval survives a restart
+    and deciding it lets the goal go on.
     """
-    from row_bot.application.startup_state import last_exit_was_app_initiated
-
     _ensure_goal_schema()
-    app_restart = last_exit_was_app_initiated()
     conn = _get_conn()
     try:
         # A check that was running when Row-Bot closed runs again when its goal goes on (B3).
         conn.execute("UPDATE thread_goals SET check_state = 'pending' WHERE check_state = 'running'")
         conn.commit()
         rows = conn.execute(
-            "SELECT g.id, g.revision, EXISTS (SELECT 1 FROM channel_thread_refs c WHERE c.thread_id = g.thread_id) "
-            "FROM thread_goals g WHERE g.status = 'active' ORDER BY g.updated_at"
+            "SELECT id, revision FROM thread_goals WHERE status = 'active' AND thread_id IN "
+            "(SELECT thread_id FROM channel_thread_refs) ORDER BY updated_at"
         ).fetchall()
     finally:
         conn.close()
     settled = 0
-    for goal_id, revision, on_channel in rows:
-        if app_restart and not on_channel:
-            continue  # It goes on once Row-Bot is ready.
-        reason = ("Row-Bot restarted. Resume to continue." if on_channel
-                  else "Paused when Row-Bot closed. Resume to continue.")
-        if set_goal_status(str(goal_id), "paused", reason=reason, verdict="paused",
-                           expected_revision=int(revision or 0)):
+    for goal_id, revision in rows:
+        if set_goal_status(str(goal_id), "paused", reason="Row-Bot restarted. Resume to continue.",
+                           verdict="paused", expected_revision=int(revision or 0)):
             settled += 1
     if settled:
         _post_paused_at_start_notice(settled)
@@ -1248,7 +1240,8 @@ def is_channel_thread(thread_id: str) -> bool:
 
 
 def goals_left_working() -> list[dict[str, Any]]:
-    """Active conversation goals (not channel ones), to continue after a restart."""
+    """Active conversation goals (not channel ones) to carry on after a restart (5.6 K3): not one resting on a
+    wait it set, which the wait wakes when it happens."""
     _ensure_goal_schema()
     conn = _get_conn()
     try:
@@ -1258,7 +1251,18 @@ def goals_left_working() -> list[dict[str, Any]]:
         ).fetchall()
     finally:
         conn.close()
-    return [goal for row in rows if (goal := _goal_from_row(row))]
+    return [goal for row in rows if (goal := _goal_from_row(row)) and not _resting_on(str(goal["thread_id"]))]
+
+
+def any_run_going() -> bool:
+    """Whether any chat's Keep going is going: working, resting on a wait, or waiting for an approval."""
+    _ensure_goal_schema()
+    conn = _get_conn()
+    try:
+        return conn.execute(
+            "SELECT 1 FROM thread_goals WHERE status IN ('active', 'waiting_approval') LIMIT 1").fetchone() is not None
+    finally:
+        conn.close()
 
 
 def after_turn(

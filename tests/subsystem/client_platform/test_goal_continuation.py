@@ -320,13 +320,13 @@ def test_pause_keeps_the_running_turn_and_starts_nothing_after_it(goal_setup):
     assert goals.get_goal(goal["id"])["status"] == "paused"
 
 
-def test_an_active_goal_continues_after_a_restart_row_bot_caused(goal_setup, monkeypatch):
-    """B244 and D4: after a restart Row-Bot caused (applying an update), a goal goes on from its
-    last saved turn. A normal launch pauses it instead (tests/subsystem/agents/test_goal_pause_rules.py)."""
+def test_keep_going_carries_on_after_a_normal_launch_and_says_so(goal_setup, monkeypatch):
+    """5.6 K3: after any restart, a normal launch included, a run goes on from its last saved step, with one
+    line in the chat (tests/subsystem/agents/test_goal_pause_rules.py covers what stays put)."""
     from row_bot import goals, tasks
     from row_bot.application import conversation_followups, startup_state
     platform, verdicts = goal_setup
-    monkeypatch.setattr(startup_state, "last_exit_was_app_initiated", lambda: True)
+    monkeypatch.setattr(startup_state, "last_exit_was_app_initiated", lambda: False)
     goal = goals.start_goal(CONVERSATION, "Survive a restart")
     goals.update_goal_progress(goal_id=goal["id"], progress="Two of three notes written.")
     channel_goal = goals.start_goal("channel-thread", "Answer on the channel")
@@ -344,6 +344,8 @@ def test_an_active_goal_continues_after_a_restart_row_bot_caused(goal_setup, mon
 
     assert fake.prompts[0].startswith("[Goal continuation]")
     assert "Two of three notes written." in fake.prompts[0]
+    notes = [row for row in platform.snapshot(CONVERSATION)["rows"] if row.get("note") == "continuation"]
+    assert [row["blocks"][0]["text"] for row in notes] == ["Carried on after Row-Bot restarted"]
     assert goals.get_goal(goal["id"])["status"] == "completed"
     # The channel's own runtime continues channel goals; here they pause.
     channel = goals.get_goal(channel_goal["id"])

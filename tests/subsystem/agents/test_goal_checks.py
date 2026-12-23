@@ -233,11 +233,9 @@ def test_a_check_running_when_row_bot_quit_runs_again_when_the_goal_goes_on(owne
     goal = _start(owners)
     _claim_done(goals)
     assert goals.mark_check_running(goal["id"])["check_state"] == "running"
-    from row_bot.application import startup_state
-    monkeypatch.setattr(startup_state, "last_exit_was_app_initiated", lambda: False)
     goals.settle_interrupted_goals()
     settled = goals.get_goal(goal["id"])
-    assert (settled["status"], settled["check_state"]) == ("paused", "pending")
+    assert (settled["status"], settled["check_state"]) == ("active", "pending")
 
 
 def test_pause_stops_a_pending_check(owners):
