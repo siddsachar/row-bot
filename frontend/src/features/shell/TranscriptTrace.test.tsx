@@ -1322,6 +1322,49 @@ it('lets a finished turn that used the browser open its pane (U16)', async () =>
   }
 });
 
+it('after a Buy press, says the basket is ready and opens the checkout in Row-Bot’s browser (J7)', async () => {
+  const { onBrowserPaneRequest } = await import('../browser/open-pane');
+  const opened: string[] = [];
+  const stop = onBrowserPaneRequest((conversation) =>
+    opened.push(conversation),
+  );
+  const [group] = browserTurn;
+  const stopped: TranscriptTraceGroup[] = [
+    {
+      ...group,
+      items: [
+        ...group.items,
+        {
+          ...group.items[0],
+          canonical_name: 'Browser Click',
+          safe_summary:
+            'Basket ready at shop.example.\nNot pressed: "Pay now". The person pays themselves.',
+        },
+      ],
+    },
+  ];
+  try {
+    render(
+      <TranscriptTrace
+        conversation="conversation-a"
+        groups={stopped}
+        offerBrowser
+      />,
+    );
+    const checkout = screen.getByRole('button', {
+      name: 'Open checkout: your basket at shop.example is ready',
+    });
+    expect(checkout).toHaveTextContent(
+      'Your basket at shop.example is readyOpen checkout',
+    );
+    expect(screen.queryByText(/Used the browser/)).toBeNull();
+    fireEvent.click(checkout);
+    expect(opened).toEqual(['conversation-a']);
+  } finally {
+    stop();
+  }
+});
+
 it('offers the browser only on the row the turn names, never beside the live step', () => {
   const { rerender } = render(
     <TranscriptTrace conversation="conversation-a" groups={browserTurn} />,

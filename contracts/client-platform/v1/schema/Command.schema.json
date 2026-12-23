@@ -8895,6 +8895,11 @@
           "title": "Attachment Refs",
           "type": "array"
         },
+        "buy_press": {
+          "default": false,
+          "title": "Buy Press",
+          "type": "boolean"
+        },
         "model_selection": {
           "$ref": "#/$defs/ModelSelection"
         },

@@ -1743,6 +1743,26 @@ it('takes a card’s or panel’s words only once a turn has ended, never mid-an
   expect(taken).toBe(true);
 });
 
+it('sends a product card’s Buy as the person’s words marked as a Buy press (J7)', async () => {
+  idleConversation();
+  mock.intent.mockResolvedValue({ status: 'accepted' });
+  render(<Conversation onPanel={vi.fn()} />);
+  await act(async () => {});
+  act(() => {
+    sendPrompt('conversation-a', 'Buy the Teapot, size Large.', { buy: true });
+  });
+  await act(async () => {});
+  const submit = mock.intent.mock.calls.find(
+    (call) => call[1] === 'conversation.submit',
+  );
+  expect(submit?.[2]).toMatchObject({
+    text: 'Buy the Teapot, size Large.',
+    buy_press: true,
+  });
+  expect(submit?.[2]).not.toHaveProperty('tapped_choice');
+  expect(submit?.[2]).not.toHaveProperty('surface_action');
+});
+
 function waitingItem(text = 'Waiting follow-up') {
   return {
     id: 'submission-waiting',

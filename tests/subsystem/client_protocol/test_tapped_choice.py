@@ -103,6 +103,37 @@ def test_a_video_panel_request_is_the_person_s_own_message_marked_with_its_butto
         assert approval_review.person_messages([human]) == ("List my subscriptions",)
 
 
+def test_a_buy_press_is_the_person_s_own_message_marked_as_one(service, offered):
+    """J7: a product card's Buy is the person's words, marked so the browser stops at the shop's payment."""
+    from langchain_core.messages import AIMessage
+    from row_bot import approval_review, threads
+
+    fake = ScriptedAgentStream((CheckpointCommit((AIMessage(id="answer", content="Done."),), "answer"),
+                                ("done", None)))
+    service.stream_factory = fake.stream
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        sent = _submit(client, headers, service, offered, buy_press=True)
+        assert sent.status_code == 202, sent.text
+        assert service.registry.get(sent.json()["execution_id"]).producer_done.wait(5)
+        human = [message for message in threads.get_latest_checkpoint_messages(offered)
+                 if message.type == "human"][-1]
+        assert human.additional_kwargs["buy_press"] is True
+        assert not {"platform_note", "row_bot_note", "tapped_choice", "video_panel"} & set(human.additional_kwargs)
+        assert approval_review.person_messages([human]) == ("List my subscriptions",)
+
+
+def test_a_buy_press_with_another_marker_is_refused(service, offered):
+    from row_bot import threads
+
+    before = len(threads.get_latest_checkpoint_messages(offered))
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        refused = _submit(client, headers, service, offered, buy_press=True, video_panel={"action": "comment"})
+        assert refused.status_code in {400, 422}, refused.text
+    assert len(threads.get_latest_checkpoint_messages(offered)) == before
+
+
 @pytest.mark.parametrize("panel", [{"action": "delete"}, {"action": "comment", "scene": "s000000"}])
 def test_a_video_panel_request_with_another_action_is_refused(service, offered, panel):
     from row_bot import threads
@@ -116,7 +147,7 @@ def test_a_video_panel_request_with_another_action_is_refused(service, offered, 
 
 
 @pytest.mark.parametrize("marker", [{"tapped_choice": {"message_id": "offer", "label": "Subscriptions"}},
-                                    {"video_panel": {"action": "comment"}}])
+                                    {"video_panel": {"action": "comment"}}, {"buy_press": True}])
 def test_the_marker_survives_the_agent_graph_re_adding_the_message(service, offered, marker):
     """The real graph writes the admitted message back by its id, with what ``threads.admitted_human_metadata``
     hands it, and Learning reads the turn from that copy: without the marker a tap or a Video panel comment would

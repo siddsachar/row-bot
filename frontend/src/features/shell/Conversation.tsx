@@ -1977,10 +1977,13 @@ export default function Conversation({
               ...(retry ? { retry: true } : {}),
               // A reply button's words: marked as the person's tap on that reply (never a note from Row-Bot).
               // A surface's button: Row-Bot writes the message from that surface (never approval).
+              // A product card's Buy: the browser stops at the shop's payment with the basket ready.
               ...(tapped
                 ? 'surface' in tapped
                   ? { surface_action: tapped.surface }
-                  : { tapped_choice: tapped }
+                  : 'buy' in tapped
+                    ? { buy_press: true }
+                    : { tapped_choice: tapped }
                 : {}),
             },
             sendRevision,

@@ -188,6 +188,8 @@ class SubmitPayload(WireModel):
     surface_action: SurfaceAction | None = None
     # The Video panel's request (C1): which of its buttons sent the person's words.
     video_panel: VideoPanelRequest | None = None
+    # A product card's Buy press (J7): Row-Bot fills the shop's basket and stops before paying.
+    buy_press: bool = False
     # The sending device's IANA zone ("Europe/London"): "local time" in this turn means it (M10).
     time_zone: str | None = Field(default=None, max_length=64)
 
