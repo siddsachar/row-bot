@@ -270,13 +270,28 @@ def test_a_click_just_past_a_button_that_asks_nothing_runs_and_names_it(turn, de
     assert turn.asked == [] and result.startswith("Clicked at 203,55 (Attach).")
 
 
-def test_a_click_on_nothing_in_a_window_that_was_read_is_refused_with_the_nearest_control(turn, desktop, mailer):
+def test_a_click_on_the_windows_own_blank_space_with_no_menu_open_runs(turn, desktop, mailer):
+    """A canvas Cua reports nothing for, a page's blank space, a game: refusing there would weaken computer use."""
+    result = turn.call("click", x=700, y=500)  # Below the message, on no control and near none.
+
+    assert turn.asked == [] and result.startswith("Clicked at 700,500."), result
+    assert mailer == []
+
+
+def test_a_click_on_no_item_while_a_menu_is_open_in_the_windows_own_read_is_refused_with_the_nearest_item(
+        turn, desktop, mailer):
+    """A menu drawn inside the window (its items in the window's own tree, T3 step 24): no blind click."""
+    [window] = desktop.windows
+    window.controls.append(FakeControl("MenuItem", "Delete", (400, 100, 120, 24)))
+    turn.mode = "full"
+    turn.call("screenshot", app="Mailer")
+    turn.mode = "approve"
     sent = len(desktop.inputs)
 
-    result = turn.call("click", x=700, y=500)  # Below the message, on no control.
+    result = turn.call("click", x=700, y=500)
 
-    assert result.startswith('Error: Nothing clickable is at 700,500 (the nearest is "Message body" at 320,250), '
-                             "so nothing was clicked."), result
+    assert result.startswith("Error: Nothing clickable is at 700,500 (the nearest is "), result
+    assert "so nothing was clicked." in result and "Fix: Aim at a control from the list" in result
     assert "screenshot 798×598" in result and turn.asked == [] and len(desktop.inputs) == sent
 
 

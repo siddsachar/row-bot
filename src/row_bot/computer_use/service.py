@@ -345,6 +345,10 @@ def _unchanged(before: Shot, after: Shot | None) -> bool:
             and after.image == before.image and after.elements == before.elements)
 
 
+# A menu open in a window's own read (its items in the tree): a click on no item there is refused, not sent.
+_OPEN_MENU_ROLES = frozenset({"menu", "menuitem"})
+
+
 class ComputerUseService:
     """The one computer use session, the chats' app approvals, and what went wrong last."""
 
@@ -2164,6 +2168,11 @@ class ComputerUseService:
             return hit.on or hit.near
         if hit.under is not None and not menu:
             return hit.under
+        if not menu and not any(policy.role_of(element.role) in _OPEN_MENU_ROLES
+                                for element in (shot.elements if elements is None else elements)):
+            # The window's own client area with nothing Cua read there and no control within the slop (a canvas
+            # Cua reports nothing for, a page's blank space, a game): the click runs, as no menu is open to take it.
+            return None
         x, y = round(point[0]), round(point[1])
         nearest = ""
         if hit.nearest is not None:
