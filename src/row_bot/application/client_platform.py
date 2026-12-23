@@ -557,7 +557,7 @@ class ClientPlatformService:
                 submit=self.voice_admission.submit, active_generation=self.voice_admission.active,
                 control_generation=self.voice_admission.control,
                 session_context=self.voice_admission.front_context, save_front=self.voice_admission.save_front,
-                run_view=self.voice_admission.run_view)
+                run_view=self.voice_admission.run_view, listeners=self.voice_listeners)
             from row_bot.voice.wake import WakeListening
             self.wake = WakeListening(voice_busy=self.dictation.holds_microphone, clock=clock,
                                       options=wake_options)

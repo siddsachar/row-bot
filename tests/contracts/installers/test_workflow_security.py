@@ -116,3 +116,35 @@ def test_ci_ok_passes_only_when_every_required_job_did() -> None:
     assert "success|skipped" in gate["steps"][0]["run"]
     # A push to main is never cancelled, so every main commit gets a result.
     assert workflow["concurrency"]["cancel-in-progress"] == "${{ github.event_name == 'pull_request' }}"
+
+
+def _group(template: str, values: dict[str, str]) -> str:
+    """A concurrency group as Actions writes it for these values of its expressions."""
+    return re.sub(r"\$\{\{\s*([\w.]+)\s*\}\}", lambda found: values[found[1]], template)
+
+
+def test_the_nightlys_installer_calls_and_a_run_by_hand_never_share_a_concurrency_group() -> None:
+    """Sharing one let a third queued run cancel the pending one: the RC nightly's Linux package job (L4F)."""
+    template = _load(Path(".github/workflows/installer-verify.yml"))["concurrency"]["group"]
+    nightly = _load(Path(".github/workflows/nightly.yml"))
+    calls = [job["with"] for job in nightly["jobs"].values()
+             if str(job.get("uses", "")).endswith("installer-verify.yml")]
+    assert len(calls) == 2
+    ref = "refs/heads/release/5.6.0"
+    groups = [_group(template, {"github.workflow": nightly["name"], "github.ref": ref,
+                                **{f"inputs.{name}": call.get(name, "false") for name in ("windows", "linux", "macos")}})
+              for call in calls]
+    by_hand = _group(template, {"github.workflow": "Installer Verify", "github.ref": ref,
+                                "inputs.windows": "true", "inputs.linux": "true", "inputs.macos": "true"})
+
+    assert len({*groups, by_hand}) == 3
+
+
+def test_browser_evidence_is_kept_when_a_run_fails_or_is_cancelled_at_its_limit() -> None:
+    """A weekly engine job cancelled at its time limit left no record of which specs ran (L4F)."""
+    uploads = [step for name in ("ci.yml", "nightly.yml")
+               for job in _load(Path(".github/workflows") / name)["jobs"].values()
+               for step in job.get("steps", []) if step.get("name") == "Upload browser evidence"]
+
+    assert len(uploads) == 3
+    assert all(step["if"] == "failure() || cancelled()" for step in uploads)
