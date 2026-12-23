@@ -843,7 +843,9 @@ test('hourly connection checks are switched in Privacy, and Monitor links there 
     // Details wait behind Show details while everything passes (U38), and
     // are open while a check needs attention.
     const show = page.getByRole('button', { name: 'Show details' });
-    const link = page.getByRole('link', { name: 'Open Settings › Privacy' });
+    const link = page.getByRole('link', {
+      name: 'Open Settings › System › Privacy',
+    });
     await expect(show.or(link)).toBeVisible({ timeout: 15_000 });
     if (await show.isVisible()) await show.click();
     await expect(

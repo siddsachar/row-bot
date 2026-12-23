@@ -194,7 +194,8 @@ class MigrationApplyTests(unittest.TestCase):
             self.assertNotIn("sk-hermes-three-month-user", json.dumps(api_metadata))
             self.assertEqual(get_key_for_data_dir(target, "ANTHROPIC_API_KEY"), "sk-ant-hermes-example")
             self.assertEqual(get_key_for_data_dir(target, "TELEGRAM_BOT_TOKEN"), "123456:hermes-demo-token")
-            self.assertEqual(get_key_for_data_dir(target, "OPENAI_API_KEY"), "sk-hermes-three-month-user")
+            # The key the person already had is theirs: kept, now in secure storage like the others.
+            self.assertEqual(get_key_for_data_dir(target, "OPENAI_API_KEY"), "sk-existing-row-bot-fake")
         finally:
             secret_store._set_backend_for_tests(None)
 
@@ -255,6 +256,101 @@ class MigrationApplyTests(unittest.TestCase):
             self.assertTrue((result.report_dir / "result.json").is_file())
             self.assertTrue(any(item.status == MigrationStatus.ERROR for item in result.items))
             self.assertEqual(result.summary.errors, 1)
+
+
+@pytest.fixture
+def keychain():
+    """Keys live in this process's memory, never the computer's keychain."""
+    from row_bot import secret_store
+
+    backend = secret_store.MemoryBackend()
+    secret_store._set_backend_for_tests(backend)
+    yield backend
+    secret_store._set_backend_for_tests(None)
+
+
+def _key_item(plan, name: str):
+    from row_bot.migration import MigrationCategory
+
+    return next(item for item in plan.items
+                if item.category == MigrationCategory.API_KEYS and item.details["env_var"] == name)
+
+
+def _report_text(report_dir: Path) -> str:
+    return "\n".join(path.read_text(encoding="utf-8") for path in report_dir.rglob("*") if path.is_file())
+
+
+def test_an_imported_key_keeps_the_persons_own_key_by_default(tmp_path, keychain) -> None:
+    from row_bot.api_keys import get_key_for_data_dir, set_key_for_data_dir
+    from row_bot.migration import MigrationStatus, apply_migration_plan, build_hermes_plan
+    from row_bot.migration.fixtures import create_realistic_hermes_home
+
+    source = create_realistic_hermes_home(tmp_path / ".hermes")
+    target = tmp_path / "target"
+    set_key_for_data_dir(target, "OPENAI_API_KEY", "sk-own-row-bot-key")
+
+    plan = build_hermes_plan(source, target_root=target, include_secrets=True)
+    own = _key_item(plan, "OPENAI_API_KEY")
+    assert own.status == MigrationStatus.CONFLICT
+    assert not own.selected
+    assert "keeps yours" in own.reason and "kept as a backup" in own.reason
+    result = apply_migration_plan(plan)
+
+    assert get_key_for_data_dir(target, "OPENAI_API_KEY") == "sk-own-row-bot-key"
+    assert next(item for item in result.items if item.id == own.id).status == MigrationStatus.SKIPPED
+    saved = json.loads((target / "api_keys.json").read_text(encoding="utf-8"))["keys"]
+    assert not any("BEFORE_IMPORT" in name for name in saved)
+
+
+def test_replacing_a_key_keeps_the_persons_own_as_a_backup_key(tmp_path, keychain) -> None:
+    from row_bot.api_keys import get_key_for_data_dir, set_key_for_data_dir
+    from row_bot.migration import (
+        MigrationApplyOptions, MigrationPlan, MigrationStatus, apply_migration_plan, build_hermes_plan,
+    )
+    from row_bot.migration.fixtures import create_realistic_hermes_home
+
+    source = create_realistic_hermes_home(tmp_path / ".hermes")
+    target = tmp_path / "target"
+    set_key_for_data_dir(target, "OPENAI_API_KEY", "sk-own-row-bot-key")
+    plan = build_hermes_plan(source, target_root=target, include_secrets=True)
+    chosen = _key_item(plan, "OPENAI_API_KEY").with_selection(True)
+    result = apply_migration_plan(MigrationPlan(source=plan.source, items=(chosen,), metadata=dict(plan.metadata)),
+                                  MigrationApplyOptions(overwrite=True))
+
+    done = result.items[0]
+    assert done.status == MigrationStatus.MIGRATED
+    assert get_key_for_data_dir(target, "OPENAI_API_KEY") == "sk-hermes-three-month-user"
+    kept_as = done.details["kept_as"]
+    assert kept_as.startswith("OPENAI_API_KEY_BEFORE_IMPORT_")
+    assert get_key_for_data_dir(target, kept_as) == "sk-own-row-bot-key"
+    # Restoring is saving the backup under the key's own name again.
+    set_key_for_data_dir(target, "OPENAI_API_KEY", get_key_for_data_dir(target, kept_as))
+    assert get_key_for_data_dir(target, "OPENAI_API_KEY") == "sk-own-row-bot-key"
+    # The backup is named in the report; neither key's value is written anywhere in it.
+    report = _report_text(result.report_dir)
+    assert kept_as in report
+    assert "sk-own-row-bot-key" not in report and "sk-hermes-three-month-user" not in report
+    assert "sk-own-row-bot-key" not in (target / "api_keys.json").read_text(encoding="utf-8")
+
+
+def test_a_new_key_imports_as_before_beside_one_the_person_keeps(tmp_path, keychain) -> None:
+    from row_bot.api_keys import get_key_for_data_dir, set_key_for_data_dir
+    from row_bot.migration import MigrationStatus, apply_migration_plan, build_hermes_plan
+    from row_bot.migration.fixtures import create_realistic_hermes_home
+
+    source = create_realistic_hermes_home(tmp_path / ".hermes")
+    target = tmp_path / "target"
+    set_key_for_data_dir(target, "OPENAI_API_KEY", "sk-own-row-bot-key")
+    plan = build_hermes_plan(source, target_root=target, include_secrets=True)
+    new = _key_item(plan, "ANTHROPIC_API_KEY")
+    assert new.status == MigrationStatus.SENSITIVE and new.selected
+    assert _key_item(plan, "OPENAI_API_KEY").status == MigrationStatus.CONFLICT
+    result = apply_migration_plan(plan)
+
+    imported = next(item for item in result.items if item.id == new.id)
+    assert imported.status == MigrationStatus.MIGRATED and "kept_as" not in imported.details
+    assert get_key_for_data_dir(target, "ANTHROPIC_API_KEY") == "sk-ant-hermes-example"
+    assert get_key_for_data_dir(target, "OPENAI_API_KEY") == "sk-own-row-bot-key"
 
 
 def _write(path: Path, content: str) -> None:

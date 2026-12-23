@@ -596,6 +596,21 @@ export function computerPause(
   };
 }
 
+/**
+ * A video a model watched itself on the person's key (5.6 W4): the step's
+ * row names that model and the watch's approximate cost ("Astra · about
+ * $0.11"), read from its result's first line.
+ */
+export function videoWatchCost(name: string, summary: string): string | null {
+  const key = bareName(name).toLowerCase().replace(/\s+/g, '_');
+  if (key !== 'watch_video') return null;
+  const found =
+    /^(\S+) watched .*?: \d+ reads?, ((?:about|under) \$\d+\.\d\d)/m.exec(
+      splitApproval(summary).body,
+    );
+  return found ? `${found[1]} · ${found[2]}` : null;
+}
+
 /** "Frobnicate widget" reads "frobnicate widget" mid-sentence; "MCP" stays. */
 function midSentence(label: string) {
   return /^\p{Lu}\p{Ll}/u.test(label)
@@ -669,6 +684,7 @@ const SETTING_NAMES: Record<string, string> = {
   thread_model: "This chat's model",
   default_model: 'Main model',
   vision_model: 'Vision model',
+  video_watch_route: 'Watch videos with',
   name: 'Name',
   personality: 'Personality',
   context_size: 'Reading limit',
@@ -687,6 +703,7 @@ const SETTING_NAMES: Record<string, string> = {
   log_detail: 'Log detail',
   notification_details: 'Notification details',
   desktop_notifications: 'Desktop notifications',
+  keep_awake: 'Keep the computer awake',
 };
 
 export function keyArgument(safeInput: string | undefined): string {

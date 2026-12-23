@@ -1586,6 +1586,8 @@ class PreferenceSettingsSnapshot(WireModel):
     window_mode: Literal["native", "browser"]
     # Desktop notifications and their sounds on the computer running Row-Bot.
     desktop_notifications: bool = True
+    # Keep the computer awake while Row-Bot keeps going and it is plugged in (5.6 K3).
+    keep_awake: bool = True
     dream_cycle: DreamCycleSettingsSnapshot
     updates: UpdateSettingsSnapshot
     migration: MigrationSettingsSnapshot
@@ -2777,6 +2779,18 @@ class MigrationMemoryReview(WireModel):
     conversations: int = Field(default=0, ge=0)
 
 
+class MigrationReplacedKey(WireModel):
+    """A key of the person's the import replaced; its old value is kept as a backup it can be put back from."""
+
+    id: str = Field(max_length=128)
+    name: str = Field(max_length=128)
+    restored: bool = False
+
+
+class MigrationKeyRestoreRequest(WireModel):
+    item_id: str = Field(min_length=1, max_length=128)
+
+
 class MigrationApplyReceipt(WireModel):
     schema_version: Literal[1]
     command_id: UUID
@@ -2789,6 +2803,7 @@ class MigrationApplyReceipt(WireModel):
     failed_items: list[MigrationFailedItem] = Field(max_length=4096)
     # The memories brought over, waiting in Import memories for the person to review.
     memory_review: MigrationMemoryReview | None = None
+    replaced_keys: list[MigrationReplacedKey] = Field(default_factory=list, max_length=4096)
 
 
 class OnboardingStep(WireModel):
@@ -8212,6 +8227,23 @@ class ModelContextState(WireModel):
     warning: str = Field(default="", max_length=512)
 
 
+class VideoWatchRouteOption(WireModel):
+    """One "Watch videos with" choice: what it sends and its approximate price, or the key it still needs."""
+
+    value: str = Field(max_length=32)
+    label: str = Field(max_length=80)
+    hint: str = Field(default="", max_length=256)
+    available: bool
+    provider: str | None = Field(default=None, max_length=64)
+
+
+class VideoWatchState(WireModel):
+    """How watch_video watches (5.6 W4): ``frames`` or a native route; no options while none is offered."""
+
+    route: str = Field(default="frames", max_length=32)
+    options: list[VideoWatchRouteOption] = Field(default_factory=list, max_length=8)
+
+
 class ModelsSettingsState(WireModel):
     schema_version: Literal[1] = 1
     brain: ModelPickerSurface
@@ -8221,6 +8253,7 @@ class ModelsSettingsState(WireModel):
     image: ModelPickerSurface
     video: ModelPickerSurface
     camera_index: int = Field(ge=0, le=64)
+    video_watch: VideoWatchState = Field(default_factory=VideoWatchState)
     context: ModelContextState
     freshness: Literal["fresh", "stale", "unavailable"]
     generated_at: float | None = None
@@ -8229,10 +8262,11 @@ class ModelsSettingsState(WireModel):
 
 class ModelSurfaceMutation(WireModel):
     surface: Literal["vision", "image", "video", "backup"]
-    action: Literal["default", "enabled", "camera"]
+    action: Literal["default", "enabled", "camera", "watch_route"]
     selection_ref: str | None = Field(default=None, max_length=647)
     enabled: bool | None = None
     camera_index: int | None = Field(default=None, ge=0, le=64)
+    route: str | None = Field(default=None, max_length=32)
 
 
 class ModelContextMutation(WireModel):
@@ -10739,6 +10773,16 @@ class ForkOrigin(WireModel):
     title: str = Field(max_length=256)
 
 
+class ConversationKeepGoing(WireModel):
+    """A conversation's Keep going run that hasn't ended, as lists and the project board show it (5.6 K4)."""
+
+    status: GoalStatus
+    # Resting on a wait it set: no model runs until the wait wakes the chat (5.6 K2).
+    resting: bool = False
+    started_at: str = Field(default="", max_length=64)
+    tokens_used: int = Field(default=0, ge=0)
+
+
 class ConversationView(WireModel):
     id: OpaqueId
     revision: Revision
@@ -10761,6 +10805,7 @@ class ConversationView(WireModel):
     resource_bindings: list[ResourceBinding] = Field(
         default_factory=list, max_length=200
     )
+    keep_going: ConversationKeepGoing | None = None
 
 
 class ConversationPage(WireModel):

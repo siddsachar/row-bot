@@ -5,7 +5,8 @@
       "enum": [
         "default",
         "enabled",
-        "camera"
+        "camera",
+        "watch_route"
       ],
       "title": "Action",
       "type": "string"
@@ -35,6 +36,19 @@
       ],
       "default": null,
       "title": "Enabled"
+    },
+    "route": {
+      "anyOf": [
+        {
+          "maxLength": 32,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Route"
     },
     "selection_ref": {
       "anyOf": [
