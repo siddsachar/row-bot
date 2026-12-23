@@ -17,8 +17,8 @@ Any video: a film of AI shots, a vlog, a montage, a tutorial or a short. The che
   No model call.
 
 The check never sends the video anywhere else. A closer check of motion and sound, on a route that may cost money,
-happens only when the person asks for one: the model watches the finished video with ``watch_video`` and
-``CLOSER_QUESTION`` (decision D11).
+happens only when the person asks for one: the model watches the finished video with ``watch_video`` (``closer``,
+decision D11).
 
 Each finding is one line with its scene and time and what to do. Lines starting "Check" (the heuristics, and what the
 vision model saw) are worth a look: they don't stop a video being ready. Everything else does, until it's fixed or the person says it's fine.
@@ -711,18 +711,11 @@ def motion_look(sheets: list[tuple[bytes, str]]) -> list[Finding]:
     return [Finding(f"Check the motion: the vision model answered \"{' '.join(answer.split())[:200]}\".", fix=False)]
 
 
-# A closer check of how the finished video moves and sounds, only when the person asks for one (D11): the model
-# watches it with watch_video and this question, on whichever route the person turned on (one that hears the sound
-# may cost money). The check run on every make never does.
-CLOSER_QUESTION = ("Check motion and sound: stutter, jumps where no cut is meant, a frozen picture, warped motion, "
-                   "words shown too briefly to read, speech out of step with the picture. One line per problem with its "
-                   "time, else OK.")
-
-
 def closer(name: str) -> str:
-    """The check result's line that says how to check *name* (a chat file) more closely, when the person asks."""
-    return (f"If the person asks for a closer check of motion and sound: watch_video {name} with question "
-            f"\"{CLOSER_QUESTION}\"")
+    """The check result's one short line on checking *name* (a chat file or edit-…) more closely, only when the person
+    asks (D11): the model watches it with watch_video, on whichever route the person turned on (one that hears the sound
+    may cost money). The check run on every make never does."""
+    return f"For a closer look at motion and sound if asked: watch_video {name}."
 
 
 # ── The lines ───────────────────────────────────────────────────────────────

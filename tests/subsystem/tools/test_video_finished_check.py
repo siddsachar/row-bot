@@ -525,7 +525,8 @@ def test_edit_videos_check_reads_any_video_and_looks_at_a_sheet_of_its_frames_on
     [(sheets, _question)] = vision.watched
     assert [label for _sheet, label in sheets] == ["0:00–0:02, around a jump in the picture"]
     assert "\nReview sheet: beach review.jpg in this chat's files (the checks include one look at it).\n" in said
-    assert said.endswith(video_check.closer("beach.mp4")), "how to check it closer, if the person asks"
+    assert said.endswith("\nFor a closer look at motion and sound if asked: watch_video beach.mp4."), \
+        "how to check it closer, if the person asks"
     assert "beach review.jpg" in [item["name"] for item in list_conversation_files(chat)], "the person can open it"
 
     from row_bot import video_watch
