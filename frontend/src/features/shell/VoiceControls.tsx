@@ -10,7 +10,7 @@ import { Button } from '../../ui/primitives';
 import { Mic, RefreshCw, Square, X } from 'lucide-react';
 import { takeVoiceOnOpen } from './new-chat';
 import VoiceNote from './VoiceNote';
-import { deviceChoice } from '../voice/devices';
+import { deviceChoice, openMicrophone } from '../voice/devices';
 
 export type DictationScope = Readonly<{
   conversationId: string;
@@ -295,11 +295,8 @@ export default function VoiceControls(props: VoiceControlsProps) {
         () => fail(attempt, 'The dictation session expired. Try again.'),
         snapshot.expires_in_ms,
       );
-      // The microphone chosen in this browser, or the default when it isn't connected.
-      const chosen = deviceChoice().input;
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: chosen ? { deviceId: { ideal: chosen } } : true,
-      });
+      // The microphone chosen in this browser, or the default when it can't be opened.
+      const { stream } = await openMicrophone({}, deviceChoice().input);
       if (current.current !== attempt || attempt.cancelled) {
         stream.getTracks().forEach((track) => track.stop());
         return;
