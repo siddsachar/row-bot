@@ -1466,9 +1466,9 @@ class AccountAuthSnapshot(WireModel):
     # that computer's browser and a loopback address; another device opens the
     # provider's page itself, which returns to Row-Bot's one public HTTPS address.
     # Microsoft signs in from another device with a code entered on its own page.
-    sign_in: Literal["this_computer", "link", "device", "unavailable"]
+    sign_in: Literal["this_computer", "link", "paste", "device", "unavailable"]
     sign_in_blocker: (
-        Literal["public_address_required", "desktop_client", "redirect_not_listed"]
+        Literal["public_address_required", "redirect_not_listed"]
         | None
     ) = None
     # Who is signed in ("you@yourdomain.com", or GitHub's login), when the account says (Microsoft's, GitHub's).

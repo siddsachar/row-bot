@@ -97,6 +97,7 @@ const NO_PUBLIC_ADDRESS: Route = {
   sign_in_blocker: 'public_address_required',
 };
 const PUBLIC_ADDRESS: Route = { sign_in: 'link', sign_in_blocker: null };
+const PASTE: Route = { sign_in: 'paste', sign_in_blocker: null };
 const X_PAGE =
   'https://x.com/i/oauth2/authorize?client_id=fixture&state=fixture-state';
 
@@ -171,6 +172,24 @@ function fakeController(here = true, route: Route = DESKTOP) {
       }),
     ),
     cancelAccountAuth: vi.fn(),
+    finishAccountAuthSignIn: vi.fn(
+      async (
+        account: 'google' | 'x',
+        commandId: string,
+        address: string,
+      ): Promise<AccountAuthReceipt> => {
+        void address;
+        return {
+          schema_version: 1,
+          command_id: commandId,
+          account,
+          action: 'start',
+          phase: 'completed',
+          message: 'Synthetic sign-in complete',
+          snapshot: auth(account),
+        };
+      },
+    ),
     githubAccess: vi.fn(async () => github),
     githubAccessCommand: vi.fn(),
     githubAccessReceipt: vi.fn(),
@@ -472,31 +491,75 @@ it('another device signs in to X in its own browser through Row-Bot’s public a
   ).toBeVisible();
 });
 
-it('tells another device a Google Desktop app client can’t return to it, and which redirect to list', async () => {
-  const redirect =
-    'https://rowbot.example.test/api/v1/accounts/google/auth/callback';
-  page(
-    {
-      ...accounts,
-      gmail: { ...accounts.gmail, callback_url: redirect },
-      calendar: { ...accounts.calendar, callback_url: redirect },
+it('another device signs in to Google by pasting back the address its browser ends on (EC-G3)', async () => {
+  const google =
+    'https://accounts.google.com/o/oauth2/auth?client_id=fixture&state=fixture-state';
+  const pasted =
+    'http://127.0.0.1/api/v1/accounts/google/auth/callback?state=fixture-state&code=fixture';
+  const { controller, platform } = page(
+    accounts,
+    (fake) => {
+      fake.accountAuthCommand.mockImplementation(async (account, command) => ({
+        schema_version: 1,
+        command_id: command.command_id,
+        account,
+        action: command.action,
+        phase: 'running',
+        message: 'Sign in on Google’s page, then paste the address.',
+        snapshot: auth(account, PASTE),
+        authorization_url: google,
+      }));
+      // Still waiting for the pasted address.
+      fake.accountAuthReceipt.mockImplementation(() => new Promise(() => {}));
+      fake.finishAccountAuthSignIn
+        .mockRejectedValueOnce(
+          Object.assign(new Error('mcp_auth_address_other'), {
+            code: 'mcp_auth_address_other',
+            status: 409,
+          }),
+        )
+        .mockImplementationOnce(async (account, commandId) => ({
+          schema_version: 1,
+          command_id: commandId,
+          account,
+          action: 'start',
+          phase: 'completed',
+          message: 'Google is connected.',
+          snapshot: auth(account, { state: 'saved_unchecked', ...PASTE }),
+        }));
     },
-    undefined,
     false,
-    { sign_in: 'unavailable', sign_in_blocker: 'desktop_client' },
+    PASTE,
   );
-  expect(
-    (await screen.findAllByText(/Your Google client is a Desktop app/)).length,
-  ).toBeGreaterThan(0);
-  expect(screen.getAllByText(/choose Web application/).length).toBeGreaterThan(
-    0,
+  // Nothing about a public address or a Web application client.
+  expect(screen.queryByText(/Web application/)).toBeNull();
+  fireEvent.click(
+    (await screen.findAllByRole('button', { name: /Reconnect Google/ }))[0],
   );
-  expect(screen.getAllByText(redirect).length).toBeGreaterThan(0);
+  const open = await screen.findByRole('button', {
+    name: 'Open sign-in page',
+  });
+  // The page opens from its step, not by itself.
+  expect(platform.openExternal).not.toHaveBeenCalled();
+  fireEvent.click(open);
+  expect(platform.openExternal).toHaveBeenCalledWith(google);
+  const box = screen.getByLabelText('Paste that address here');
+  fireEvent.change(box, { target: { value: pasted } });
+  fireEvent.click(screen.getByRole('button', { name: 'Finish' }));
   expect(
-    screen.getAllByRole('button', { name: 'Copy Google redirect URI' }).length,
-  ).toBeGreaterThan(0);
-  expect(screen.queryByText(/keep Desktop app/)).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Reconnect Google' })).toBeNull();
+    await screen.findByText(/That address is from a different sign-in/),
+  ).toBeVisible();
+  fireEvent.change(box, { target: { value: pasted } });
+  fireEvent.click(screen.getByRole('button', { name: 'Finish' }));
+  await waitFor(() =>
+    expect(screen.queryByLabelText('Paste that address here')).toBeNull(),
+  );
+  expect(controller.finishAccountAuthSignIn).toHaveBeenLastCalledWith(
+    'google',
+    expect.any(String),
+    pasted,
+  );
+  expect(await screen.findByText('Google is connected.')).toBeVisible();
 });
 
 it('recovers a retained sign-in without starting another one', async () => {

@@ -82,13 +82,10 @@ Everything you sign in to on Railway works as in the desktop app, through your b
 - **Your Claude plan:** Row-Bot installs Claude Code, Anthropic's program, on your server, then opens Claude's own sign-in; paste the code Claude gives you. Row-Bot never sees, stores or relays your Claude sign-in.
 - **Grok:** xAI's sign-in ends on a page that doesn't load; paste that page's address back into Row-Bot ([A Sign-In That Won't Finish](/docs/troubleshooting/hosted#grok)).
 - **Outlook:** Microsoft signs you in with a code you enter at Microsoft's own page; nothing to set up.
-- **X and Google** use an app or client of your own, which sends you back to your Row-Bot's own address, so it must list it:
-  - X: `https://<your address>/api/v1/accounts/x/auth/callback`
-  - Google, in a **Web application** client: `https://<your address>/api/v1/accounts/google/auth/callback`
+- **Google** uses the Desktop app client its setup guide makes, with nothing to list: like Grok, Google's sign-in ends on a page that doesn't load, and you paste that page's address back into Row-Bot.
+- **X** uses an app of your own, which sends you back to your Row-Bot's own address, so it must list `https://<your address>/api/v1/accounts/x/auth/callback`, where `<your address>` is the service's address, such as `row-bot-production-1a2b.up.railway.app`. X's setup guide, in **Settings › Apps**, shows the exact address to copy. [Accounts And Authorisation](/docs/integrations/accounts#sign-in-from-another-device) explains the rest.
 
-  where `<your address>` is the service's address, such as `row-bot-production-1a2b.up.railway.app`. Each account's setup guide, in **Settings › Apps**, shows the exact address to copy. [Accounts And Authorisation](/docs/integrations/accounts#sign-in-from-another-device) explains the rest.
-
-If you give the service a domain of your own, set `ROW_BOT_PUBLIC_URL` to it (`https://` and the domain, nothing else), deploy the change, and list the new callback addresses too.
+If you give the service a domain of your own, set `ROW_BOT_PUBLIC_URL` to it (`https://` and the domain, nothing else), deploy the change, and list X's new callback address too.
 
 ## Updates
 

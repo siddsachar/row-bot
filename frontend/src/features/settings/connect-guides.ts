@@ -195,12 +195,10 @@ export const ACCOUNT_LINKS = {
   githubCli: 'https://cli.github.com/',
   // Google's Quick setup for personal use (Personal mode): one page makes the
   // project and the client, for the person's own account only, with no
-  // verification (checked 2026-12-16). Desktop app here; Web application to
-  // sign in from another device through Row-Bot's public address.
+  // verification (checked 2026-12-16). A Desktop app client, on every device:
+  // another device pastes back the address its browser ends on (EC-G3).
   googlePersonalDesktop:
     'https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=desktop&isAgent=true',
-  googlePersonalWeb:
-    'https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=web&isAgent=true',
   xPortal: 'https://developer.x.com/en/portal/dashboard',
   // Microsoft Entra's app registrations, where Outlook's own app is made (checked 2026-10-22).
   microsoftRegistrations:

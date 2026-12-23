@@ -42,7 +42,7 @@ GitHub's page in Apps also lists GitHub's hosted server, GitHub with your own OA
 
 Row-Bot has no Google sign-in of its own. You make a Google client for your own account with Google's **Quick setup**, paste it into Row-Bot, and sign in with it. The account connects **Gmail** and **Google Calendar**, and if you choose them, **Drive**, **Docs**, **Sheets** and **Tasks**. Since Row-Bot 5.6 it reaches each of them through Google's own server for it (Google's Workspace MCP servers), which Google requires for AI assistants from 1 February 2027. The guide, **How to set up Google**, has four steps:
 
-1. **Open Quick setup**: Google's page for a client in **Personal mode**, which works only for your own Google account, so Google doesn't need to verify it and shows no "unverified app" warning. Keep the project Google suggests, **Desktop app** and **Use this client for an AI-powered agent**, agree to Google's policy and choose **Continue**. To sign in from another device, choose **Web application** instead and add the redirect URI the guide shows (see [Sign In From Another Device](#sign-in-from-another-device)).
+1. **Open Quick setup**: Google's page for a client in **Personal mode**, which works only for your own Google account, so Google doesn't need to verify it and shows no "unverified app" warning. Keep the project Google suggests, **Desktop app** and **Use this client for an AI-powered agent**, agree to Google's policy and choose **Continue**. The same client signs in from your other devices too (see [Sign In From Another Device](#sign-in-from-another-device)).
 2. **Paste the client**: copy the **Client ID** and **Client secret** Google shows into Row-Bot and choose **Save**. They stay in your keychain. A client file you already have works too: **Choose file…** beside **Save**.
 3. **Turn on in Google Cloud**: Google's page that turns on all of Google's servers for Row-Bot in your own project at once. Choose **Enable**. A server that is on gives Row-Bot no access by itself: only your sign-in does.
 4. **Choose what Row-Bot may use** (Gmail and Calendar unless you choose otherwise), then **Sign in with Google** and allow it in your browser.
@@ -129,12 +129,12 @@ Microsoft's hosted Microsoft 365 server (Work IQ) is listed on Outlook's page as
 
 ## Sign In From Another Device
 
-In the Row-Bot desktop app, signing in to Google or X opens the browser on the computer Row-Bot runs on. From any other signed-in device, such as your phone, another computer's browser or a Row-Bot server, signing in works when Row-Bot has exactly one public HTTPS address, set up in **Settings › Devices & remote access**: Row-Bot opens the service's sign-in page in that device's browser, and the service sends you back to Row-Bot at that address. If the page doesn't open, choose **Open Google's sign-in page** (or X's). Finish within five minutes, on the device that started it.
+In the Row-Bot desktop app, signing in to Google or X opens the browser on the computer Row-Bot runs on. From any other signed-in device, such as your phone, another computer's browser or a Row-Bot server:
 
-- **Google** returns only to addresses the client lists. A Desktop app client lists only the computer Row-Bot runs on, so another device needs a **Web application** client whose **Authorized redirect URIs** include the address the guide shows there: Row-Bot's public address followed by `/api/v1/accounts/google/auth/callback`. A client pasted on that device is saved as that Web application client; a client file must list the address.
-- **X** returns to the callback address the guide shows on that device, which must be listed in your app's sign-in settings.
+- **Google**, with the Desktop app client the guide makes, takes one extra step and needs no public address. Choose **Open sign-in page** and allow access. Google then sends the browser to an address starting with `http://127.0.0.1` that doesn't load there. That's expected: copy the whole address from the address bar, paste it into Row-Bot and choose **Finish**. Row-Bot only reads the address, never opens it, and takes it once, for the sign-in that device started.
+- **X**, and Google with a **Web application** client, return to Row-Bot by themselves through its one public HTTPS address, set up in **Settings › Devices & remote access**. The service must list the callback address the guide shows on that device: for Google, Row-Bot's public address followed by `/api/v1/accounts/google/auth/callback` under **Authorized redirect URIs**. A Web application client comes as its client file.
 
-Without a public HTTPS address, or with a Google client that doesn't list it, the account's settings say what's missing. **Check** and **Disconnect** work from every device.
+Finish within five minutes. Without what a sign-in needs, the account's settings say what's missing. **Check** and **Disconnect** work from every device.
 
 ## Tokens And Scopes
 
@@ -142,14 +142,15 @@ Secrets use the configured operating-system secret store when available. Setting
 
 ## When A Sign-In Expires
 
-Overview's **Needs you** shows the app, such as **Sign in to Google**, with a button that opens the account's own settings at its fix. Monitor offers **Reconnect Google** or **Reconnect X**, which starts the sign-in again: in the Row-Bot desktop app through a browser on the computer Row-Bot runs on, and on another device through Row-Bot's public address (see [Sign In From Another Device](#sign-in-from-another-device)). Where a device can't sign in, the fix opens the account's settings instead, where Check and Disconnect work.
+Overview's **Needs you** shows the app, such as **Sign in to Google**, with a button that opens the account's own settings at its fix. Monitor offers **Reconnect Google** or **Reconnect X**, which starts the sign-in again: in the Row-Bot desktop app through a browser on the computer Row-Bot runs on, and on another device as [Sign In From Another Device](#sign-in-from-another-device) says. Where a device can't sign in, the fix opens the account's settings instead, where Check and Disconnect work.
 
 ## Troubleshooting
 
 - Confirm the system browser returned to the same Row-Bot instance that started the flow.
 - For GitHub CLI, refresh CLI authorisation after signing in or changing accounts.
 - If Row-Bot says the Google client isn't valid, copy the **Client ID** (it ends in `.apps.googleusercontent.com`) and the **Client secret** again from Google, with nothing before or after them.
-- If Google shows `redirect_uri_mismatch`, or Row-Bot says the client doesn't list its sign-in address, add the redirect URI the guide shows to the Web application client in Google Cloud, then paste the client again. Google accepts only an `https` address on a domain name, not an IP address.
+- If Google shows `redirect_uri_mismatch` after you pasted a Client ID and secret, the client is a Web application: make a **Desktop app** client in Quick setup and paste that. With a Web application client file, add the redirect URI the guide shows to the client in Google Cloud, then add the file again. Google accepts only an `https` address on a domain name, not an IP address.
+- If Row-Bot says a pasted address isn't the one it expects, copy the whole address again, from `http://127.0.0.1` to the end, after Google sends you there.
 - If a sign-in from another device says it has expired or isn't valid, start it again from that device: each one works once, for five minutes.
 - If Google asks you to sign in again every week, your Google client is in Testing; make a Personal mode client instead (see [Clients In Testing Sign Out After 7 Days](#clients-in-testing-sign-out-after-7-days)).
 - If a callback fails, repeat the supported flow instead of copying browser storage.

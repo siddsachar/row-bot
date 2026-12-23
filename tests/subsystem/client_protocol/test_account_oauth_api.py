@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
+from urllib.parse import parse_qs
 from uuid import uuid4
 
 import pytest
@@ -268,10 +269,11 @@ def test_disconnecting_google_deletes_what_was_kept_from_it_and_its_memories_unl
 
 def test_another_device_without_a_public_address_manages_an_account_but_cannot_sign_in(
         tmp_path, monkeypatch, keychain):
-    """Every signed-in device reads, disconnects and checks. Without Row-Bot's one
-    public HTTPS address, a sign-in can only return to a loopback address on the
-    computer Row-Bot runs on, so another device is told so before any flow starts."""
+    """Every signed-in device reads, disconnects and checks. A Web application client returns only to Row-Bot's
+    one public HTTPS address, so without it another device is told so before any flow starts (a Desktop app
+    client pastes the address back instead, EC-G3)."""
     _google_ready(tmp_path, monkeypatch, token={"token": "google-token"})
+    account_tokens.write("google_client", _WEB)
     flows = []
     monkeypatch.setattr(owner, "_google_flow", lambda job: flows.append("google") or {})
     monkeypatch.setattr(owner, "Thread", ImmediateThread)
@@ -638,21 +640,106 @@ def test_a_web_application_client_listing_the_callback_is_saved_and_signs_in_her
     assert gmail["callback_url"] == _GOOGLE_CALLBACK  # The guide shows the redirect URI to list.
 
 
-def test_a_desktop_app_client_cannot_return_to_another_device(tmp_path, monkeypatch, keychain):
-    """Google allows a Desktop app client only loopback redirects: the phone is told
-    to use a Web application client, and is shown the redirect URI it must list."""
+_PASTE = owner.GOOGLE_PASTE_CALLBACK
+
+
+def _paste(phone, headers, command_id, address):
+    return phone.post(f"/api/v1/accounts/google/auth/commands/{command_id}/address", headers=headers,
+                      json={"address": address})
+
+
+def test_a_phone_signs_in_to_google_by_pasting_back_the_address_its_browser_ends_on(tmp_path, monkeypatch, keychain):
+    """EC-G3: with a Desktop app client, another device needs no public address or Web application client. Google
+    sends its browser to a loopback address that doesn't load there; the person pastes that address back, and
+    Row-Bot finishes the sign-in with this sign-in's own state and PKCE verifier (which never left Row-Bot)."""
     _google_ready(tmp_path, monkeypatch, token={"token": "original"})
     monkeypatch.setattr(owner, "_google_flow", lambda job: pytest.fail("no browser opens on the host"))
-    phone, _, _ = _phone()
-    with phone:
+    exchanges = _provider(monkeypatch, _google_grant)
+    phone, browser, _ = _phone(origins=())
+    with phone, browser:
         _, headers = bootstrap(phone)
         snapshot = phone.get("/api/v1/accounts/google/auth", headers=headers).json()
-        start = _start(phone, headers, snapshot)
-        gmail = phone.get("/api/v1/settings/snapshot", headers=headers).json()["accounts"]["gmail"]
-    assert (snapshot["sign_in"], snapshot["sign_in_blocker"]) == ("unavailable", "desktop_client")
-    assert start.status_code == 422 and start.json()["code"] == "account_redirect_mismatch"
-    assert gmail["callback_url"] == _GOOGLE_CALLBACK
-    assert account_tokens.read("google") == {"token": "original"}
+        started = _start(phone, headers, snapshot).json()
+        page = _query(started["authorization_url"])
+        address = f"{_PASTE}?state={page['state']}&code=fixture-code&scope=openid"
+        # Google's answer never comes through the callback route for a pasted sign-in.
+        callback = browser.get("/api/v1/accounts/google/auth/callback", params={"state": page["state"],
+                                                                                 "code": "fixture-code"})
+        finished = _paste(phone, headers, started["command_id"], address)
+        again = _paste(phone, headers, started["command_id"], address)
+
+    assert (snapshot["sign_in"], snapshot["sign_in_blocker"]) == ("paste", None)
+    assert started["phase"] == "running" and "paste the address" in started["message"]
+    assert (page["redirect_uri"], page["client_id"]) == (_PASTE, _CLIENT["installed"]["client_id"])
+    assert page["code_challenge_method"] == "S256" and "code_verifier" not in started["authorization_url"]
+    assert callback.status_code == 400
+    assert finished.status_code == 200, finished.text
+    assert finished.json()["phase"] == "completed"
+    assert account_tokens.read("google")["token"] == "fixture-access"
+    form = parse_qs(exchanges[0].content.decode())
+    assert form["redirect_uri"] == [_PASTE] and form["code_verifier"][0]  # The verifier Row-Bot kept.
+    assert (again.status_code, again.json()["code"]) == (409, "mcp_auth_address_used")
+
+
+@pytest.mark.parametrize("address", [
+    "http://localhost/api/v1/accounts/google/auth/callback?state={state}&code=c",  # Another host.
+    "http://127.0.0.1:8080/api/v1/accounts/google/auth/callback?state={state}&code=c",  # Another port.
+    "http://127.0.0.1/api/v1/accounts/x/auth/callback?state={state}&code=c",  # Another path.
+    "https://127.0.0.1/api/v1/accounts/google/auth/callback?state={state}&code=c",  # Another scheme.
+    "http://127.0.0.1/api/v1/accounts/google/auth/callback?state={state}&code=c&code=d",  # Said twice.
+    "http://127.0.0.1/api/v1/accounts/google/auth/callback?state={state}&code=c&code_verifier=v",  # The exchange's.
+    "http://user@127.0.0.1/api/v1/accounts/google/auth/callback?state={state}&code=c",  # Credentials.
+    "http://127.0.0.1/api/v1/accounts/google/auth/callback?state={state}",  # No code or error.
+    "not an address",
+])
+def test_a_pasted_address_that_isnt_this_google_sign_ins_own_is_refused_and_changes_nothing(
+        tmp_path, monkeypatch, keychain, address):
+    _google_ready(tmp_path, monkeypatch, token={"token": "original"})
+    exchanges = _provider(monkeypatch, _google_grant)
+    phone, browser, _ = _phone(origins=())
+    with phone, browser:
+        _, headers = bootstrap(phone)
+        started = _start(phone, headers, phone.get("/api/v1/accounts/google/auth", headers=headers).json()).json()
+        state = _query(started["authorization_url"])["state"]
+        refused = _paste(phone, headers, started["command_id"], address.format(state=state))
+        still = phone.get(f"/api/v1/accounts/google/auth/commands/{started['command_id']}", headers=headers).json()
+
+    assert (refused.status_code, refused.json()["code"]) == (422, "mcp_auth_address_invalid")
+    assert still["phase"] == "running"  # The person can paste the right one.
+    assert exchanges == [] and account_tokens.read("google") == {"token": "original"}
+
+
+def test_a_pasted_address_finishes_only_its_own_sign_in_while_it_waits(tmp_path, monkeypatch, keychain):
+    _google_ready(tmp_path, monkeypatch, token={"token": "original"})
+    exchanges = _provider(monkeypatch, _google_grant)
+    phone, browser, _ = _phone(origins=())
+    with phone, browser:
+        _, headers = bootstrap(phone)
+        started = _start(phone, headers, phone.get("/api/v1/accounts/google/auth", headers=headers).json()).json()
+        other = _paste(phone, headers, started["command_id"], f"{_PASTE}?state={'s' * 43}&code=c")
+        unknown = _paste(phone, headers, str(uuid4()), f"{_PASTE}?state={'s' * 43}&code=c")
+        state = _query(started["authorization_url"])["state"]
+        phone.post(f"/api/v1/accounts/google/auth/commands/{started['command_id']}/cancel", headers=headers)
+        ended = _paste(phone, headers, started["command_id"], f"{_PASTE}?state={state}&code=c")
+
+    assert (other.status_code, other.json()["code"]) == (409, "mcp_auth_address_other")
+    assert (unknown.status_code, unknown.json()["code"]) == (409, "mcp_auth_address_expired")
+    assert (ended.status_code, ended.json()["code"]) == (409, "mcp_auth_address_expired")
+    assert exchanges == [] and account_tokens.read("google") == {"token": "original"}
+
+
+def test_googles_refusal_pasted_back_ends_the_sign_in_and_keeps_the_old_one(tmp_path, monkeypatch, keychain):
+    _google_ready(tmp_path, monkeypatch, token={"token": "original"})
+    exchanges = _provider(monkeypatch, _google_grant)
+    phone, browser, _ = _phone(origins=())
+    with phone, browser:
+        _, headers = bootstrap(phone)
+        started = _start(phone, headers, phone.get("/api/v1/accounts/google/auth", headers=headers).json()).json()
+        state = _query(started["authorization_url"])["state"]
+        denied = _paste(phone, headers, started["command_id"], f"{_PASTE}?state={state}&error=access_denied").json()
+
+    assert denied["phase"] == "failed" and "didn't allow" in denied["message"]
+    assert exchanges == [] and account_tokens.read("google") == {"token": "original"}
 
 
 def test_the_public_callback_needs_exactly_one_https_origin():

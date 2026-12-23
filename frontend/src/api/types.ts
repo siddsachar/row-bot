@@ -1496,6 +1496,12 @@ export interface ClientTransport {
     commandId: string,
     signal?: AbortSignal,
   ): Promise<Wire.AccountAuthReceipt>;
+  finishAccountAuthSignIn?(
+    account: 'google' | 'x' | 'microsoft' | 'github',
+    commandId: string,
+    address: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.AccountAuthReceipt>;
   onboarding?(signal?: AbortSignal): Promise<Wire.OnboardingSnapshot>;
   onboardingCommand?(
     command: Wire.OnboardingCommand,

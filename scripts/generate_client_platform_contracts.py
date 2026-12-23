@@ -355,6 +355,7 @@ OPERATIONS = (
     ("post", "/accounts/{account}/auth/commands", "AccountAuthCommand", "AccountAuthReceipt"),
     ("get", "/accounts/{account}/auth/commands/{command_id}", None, "AccountAuthReceipt"),
     ("post", "/accounts/{account}/auth/commands/{command_id}/cancel", None, "AccountAuthReceipt"),
+    ("post", "/accounts/{account}/auth/commands/{command_id}/address", "PlanSignInRequest", "AccountAuthReceipt"),
     ("post", "/system/migration/review", "MigrationApplyReviewRequest", "MigrationApplyReview"),
     ("post", "/system/migration/apply", "MigrationApplyCommand", "MigrationApplyReceipt"),
     ("get", "/system/migration/apply/{command_id}", None, "MigrationApplyReceipt"),
@@ -1389,6 +1390,8 @@ export const getAccountAuthReceipt = (base: string, proof: SessionProof, account
   jsonRequest(base, `/accounts/${id(account)}/auth/commands/${id(command)}`, 'AccountAuthReceipt', proof, 'GET', undefined, undefined, signal);
 export const cancelAccountAuth = (base: string, proof: SessionProof, account: string, command: string, signal?: AbortSignal): Promise<AccountAuthReceipt> =>
   jsonRequest(base, `/accounts/${id(account)}/auth/commands/${id(command)}/cancel`, 'AccountAuthReceipt', proof, 'POST', undefined, undefined, signal);
+export const finishAccountAuthSignIn = (base: string, proof: SessionProof, account: string, command: string, body: PlanSignInRequest, signal?: AbortSignal): Promise<AccountAuthReceipt> =>
+  jsonRequest(base, `/accounts/${id(account)}/auth/commands/${id(command)}/address`, 'AccountAuthReceipt', proof, 'POST', validateWire('PlanSignInRequest', body), undefined, signal);
 export const reviewMigration = (base: string, proof: SessionProof, body: MigrationApplyReviewRequest, signal?: AbortSignal): Promise<MigrationApplyReview> =>
   jsonRequest(base, '/system/migration/review', 'MigrationApplyReview', proof, 'POST', validateWire('MigrationApplyReviewRequest', body), undefined, signal);
 export const applyMigration = (base: string, proof: SessionProof, body: MigrationApplyCommand, signal?: AbortSignal): Promise<MigrationApplyReceipt> =>

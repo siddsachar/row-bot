@@ -50,6 +50,10 @@ LINK_TTL = 300  # Seconds a sign-in through Row-Bot's public address waits for i
 LOOPBACK_TTL = 300  # Seconds a sign-in on this computer waits for the browser to come back.
 GOOGLE_AUTH_URI = "https://accounts.google.com/o/oauth2/auth"
 GOOGLE_TOKEN_URI = "https://oauth2.googleapis.com/token"
+# Where Google sends another device's browser after a sign-in with a Desktop app client (EC-G3): an address that
+# doesn't load there, which the person pastes back into Row-Bot. Google lets a Desktop client return to any
+# loopback address, so no public address or redirect list is needed.
+GOOGLE_PASTE_CALLBACK = "http://127.0.0.1/api/v1/accounts/google/auth/callback"
 # A client pasted from Google's Quick setup (its Client ID and Client secret), not a downloaded file.
 _GOOGLE_CLIENT_ID = re.compile(r"[0-9]{4,30}-[a-z0-9]{8,64}\.apps\.googleusercontent\.com")
 _GOOGLE_CLIENT_SECRET = re.compile(r"[A-Za-z0-9_-]{8,128}")
@@ -102,7 +106,9 @@ def sign_in_route(account: str, device: Device) -> dict[str, str | None]:
     ``this_computer``: the desktop app here, through this computer's browser and
     a loopback address (X, or a Google Desktop app client). ``link``: this
     device's browser, returning to Row-Bot's public address (X, or a Google Web
-    application client that lists it). ``unavailable`` names its blocker.
+    application client that lists it). ``paste``: another device's browser with
+    a Google Desktop app client, ending on a loopback address the person pastes
+    back. ``unavailable`` names its blocker.
     ``callback_url`` is the public address the provider must list, when one applies. Microsoft signs in
     from another device with a code (``device``), which needs no public address.
     """
@@ -117,16 +123,18 @@ def sign_in_route(account: str, device: Device) -> dict[str, str | None]:
     redirects = client["web"].get("redirect_uris") if kind == "web" else None
     if device.on_this_computer and kind != "web":
         sign_in, blocker = "this_computer", None
+    elif account == "google" and kind != "web":
+        # A Desktop app client (or none yet): another device pastes back the address its browser ends on (EC-G3),
+        # so no public address or Web application client is needed.
+        sign_in, blocker = "paste", None
     elif callback is None:
         sign_in, blocker = "unavailable", "public_address_required"
-    elif kind == "installed":
-        sign_in, blocker = "unavailable", "desktop_client"  # Google allows a Desktop app client loopback addresses only.
     elif kind == "web" and not (isinstance(redirects, list) and callback in redirects):
         sign_in, blocker = "unavailable", "redirect_not_listed"
     else:
         sign_in, blocker = "link", None
     return {"sign_in": sign_in, "sign_in_blocker": blocker,
-            "callback_url": callback if sign_in != "this_computer" else None}
+            "callback_url": callback if sign_in not in {"this_computer", "paste"} else None}
 
 
 def sign_in_routes(device: Device) -> dict[str, dict[str, str | None]]:
@@ -215,23 +223,18 @@ def _install_microsoft_client(raw: str) -> None:
         raise ClientPlatformError("account_secure_storage_unavailable") from None
 
 
-def _pasted_google_client(parsed: Any, device: Device) -> dict | None:
-    """A client pasted as its Client ID and Client secret (Google's Quick setup shows them), as the client file
-    Google would have given: a Desktop app here, a Web application listing Row-Bot's public callback elsewhere.
-    None when it isn't a pasted client; raises for one that can't be Google's."""
+def _pasted_google_client(parsed: Any) -> dict | None:
+    """A client pasted as its Client ID and Client secret (Google's Quick setup shows them), as the Desktop app
+    client file Google would have given: it signs in here through a loopback address, and from another device by
+    pasting back the address the browser ends on (EC-G3). A Web application client comes as its file. None when
+    it isn't a pasted client; raises for one that can't be Google's."""
     if not isinstance(parsed, dict) or set(parsed) != {"client_id", "client_secret"}:
         return None
     client_id, client_secret = (str(parsed.get(key) or "").strip() for key in ("client_id", "client_secret"))
     if not _GOOGLE_CLIENT_ID.fullmatch(client_id) or not _GOOGLE_CLIENT_SECRET.fullmatch(client_secret):
         raise ClientPlatformError("account_credentials_invalid")
-    client = {"client_id": client_id, "client_secret": client_secret,
-              "auth_uri": GOOGLE_AUTH_URI, "token_uri": GOOGLE_TOKEN_URI}
-    if device.on_this_computer:
-        return {"installed": {**client, "redirect_uris": ["http://localhost"]}}
-    callback = public_callback("google", device.public_origins)
-    if callback is None:
-        raise ClientPlatformError("account_callback_unavailable")
-    return {"web": {**client, "redirect_uris": [callback]}}
+    return {"installed": {"client_id": client_id, "client_secret": client_secret, "auth_uri": GOOGLE_AUTH_URI,
+                          "token_uri": GOOGLE_TOKEN_URI, "redirect_uris": ["http://localhost"]}}
 
 
 def _install_google_credentials(raw: str, device: Device) -> None:
@@ -241,7 +244,7 @@ def _install_google_credentials(raw: str, device: Device) -> None:
         parsed = json.loads(raw)
     except ValueError:
         raise ClientPlatformError("account_credentials_invalid") from None
-    pasted = _pasted_google_client(parsed, device)
+    pasted = _pasted_google_client(parsed)
     if pasted is not None:
         parsed = pasted
     try:
@@ -431,10 +434,11 @@ def _x_flow() -> bytes:
     return json.dumps(token, separators=(",", ":")).encode()
 
 
-def _client(account: str) -> dict[str, str]:
-    """The OAuth client a sign-in through the public address uses: Google's Web application client or X's app."""
+def _client(account: str, *, paste: bool = False) -> dict[str, str]:
+    """The OAuth client a sign-in from another device uses: Google's Web application client (or, for a pasted
+    address, its Desktop app client) or X's app."""
     if account == "google":
-        web = (account_tokens.google_client() or {}).get("web") or {}
+        web = (account_tokens.google_client() or {}).get("installed" if paste else "web") or {}
         return {"client_id": str(web.get("client_id") or ""), "client_secret": str(web.get("client_secret") or "")}
     from row_bot.api_keys import get_key
     return {"client_id": get_key("X_CLIENT_ID") or "", "client_secret": get_key("X_CLIENT_SECRET") or ""}
@@ -445,9 +449,11 @@ def _token_client() -> Any:
     return httpx.Client(timeout=15, follow_redirects=False)
 
 
-def _link(account: str, callback: str, products: Iterable[str] = (), add: bool = False) -> tuple[dict[str, Any], str]:
-    """A sign-in for this device's browser: what its callback needs, and the provider's page."""
-    client = _client(account)
+def _link(account: str, callback: str, products: Iterable[str] = (), add: bool = False,
+          paste: bool = False) -> tuple[dict[str, Any], str]:
+    """A sign-in for this device's browser: what its callback (or its pasted address) needs, and the provider's
+    page."""
+    client = _client(account, paste=paste)
     if not client["client_id"] or not client["client_secret"]:
         raise ClientPlatformError("account_credentials_required")
     verifier = secrets.token_urlsafe(64)
@@ -465,7 +471,7 @@ def _link(account: str, callback: str, products: Iterable[str] = (), add: bool =
         url = _authorization_url(client["client_id"], callback, state, challenge)
     return {"state": state, "verifier": verifier, "redirect_uri": callback, "client": client,
             "scope": _google_scope({"products": list(products)}) if account == "google" else "",
-            "created": time.monotonic(), "used": False}, url
+            "created": time.monotonic(), "used": False, "paste": paste}, url
 
 
 def _google_tokens(link: dict[str, Any], code: str, http: Any) -> dict[str, Any]:
@@ -825,11 +831,15 @@ def execute_account_auth(
                "products": google_products(products) if account == "google" else []}
         _JOBS[key] = job
     try:
-        if action == "start" and current["sign_in"] == "link":
-            link, url = _link(account, public_callback(account, device.public_origins), job["products"], add_account)
+        if action == "start" and current["sign_in"] in {"link", "paste"}:
+            paste = current["sign_in"] == "paste"
+            callback = GOOGLE_PASTE_CALLBACK if paste else public_callback(account, device.public_origins)
+            link, url = _link(account, callback, job["products"], add_account, paste=paste)
             with _LOCK:
                 job["link"] = link
                 job["receipt"] = _receipt(command_id, account, action, "running",
+                                          f"Sign in on {_NAMES[account]}'s page, then paste the address your browser "
+                                          "ends on." if paste else
                                           f"Waiting for {_NAMES[account]} to send the browser back to Row-Bot.",
                                           device=device, authorization_url=url)
             return job["receipt"]
@@ -983,10 +993,51 @@ def accept_callback(*, account: str, state: str, code: str = "", error: str = ""
         _expire()
         job = next((job for job in _JOBS.values() if job.get("link") and job["account"] == account
                     and hmac.compare_digest(job["link"]["state"].encode(), state.encode())), None)
-        if job is None or job["link"]["used"] or job["receipt"]["phase"] != "running":
+        # A sign-in finished by a pasted address never takes the callback route's answer.
+        if job is None or job["link"]["used"] or job["link"].get("paste") or job["receipt"]["phase"] != "running":
             raise ClientPlatformError("account_callback_invalid")
         job["link"]["used"] = True  # One callback per state, whatever it brings.
-        link = job["link"]
+    return _finish_link(job, account, code, error)
+
+
+def accept_pasted_address(*, owner_id: str, command_id: str, account: str, address: str,
+                          validate: Callable[[], None] = lambda: None) -> dict[str, Any]:
+    """Finish a Google sign-in whose browser was on another device: the person pasted the address it ended on
+    (EC-G3). Only this owner's own sign-in ``command_id``, one that asked for a pasted address, takes it, checked
+    as an app's pasted sign-in is (``client_mcp_auth.pasted_answer``): exactly this sign-in's loopback address, its
+    one-time state (its PKCE verifier never leaves Row-Bot), once, before it expires. Each refusal says which."""
+    from row_bot.application.client_mcp_auth import pasted_answer
+    from row_bot.mcp_client.auth import McpAuthError
+
+    validate()
+    with _LOCK:
+        _expire()
+        job = _JOBS.get(f"{owner_id}:{command_id}")
+        link = (job or {}).get("link") or {}
+        if job is None or job["account"] != account or not link.get("paste"):
+            raise ClientPlatformError("mcp_auth_address_expired")  # Ended, or Row-Bot restarted since it began.
+    try:
+        answer = pasted_answer(address, GOOGLE_PASTE_CALLBACK)
+    except McpAuthError as error:
+        raise ClientPlatformError(error.code) from None
+    with _LOCK:
+        same = hmac.compare_digest(link["state"].encode(), answer["state"].encode())
+        if job["receipt"]["phase"] == "cancelled":
+            raise ClientPlatformError("mcp_auth_address_expired")
+        if link["used"]:
+            raise ClientPlatformError("mcp_auth_address_used" if same else "mcp_auth_address_other")
+        if not same:
+            raise ClientPlatformError("mcp_auth_address_other")
+        if job["receipt"]["phase"] != "running":
+            raise ClientPlatformError("mcp_auth_address_expired")
+        link["used"] = True
+    _finish_link(job, account, answer["code"], answer["error"])
+    return read_account_auth_receipt(owner_id=owner_id, command_id=command_id)
+
+
+def _finish_link(job: dict[str, Any], account: str, code: str, error: str) -> str:
+    """Exchange a sign-in's code from another device's browser and keep it; returns its outcome."""
+    link = job["link"]
     name = _NAMES[account]
     phase, message = "failed", f"Signing in to {name} didn't finish. Existing tokens were kept. Retry from this account."
     try:
@@ -999,7 +1050,7 @@ def accept_callback(*, account: str, state: str, code: str = "", error: str = ""
         with _LOCK:
             if job["cancelled"]:
                 raise InterruptedError
-            if _client(account) != link["client"]:
+            if _client(account, paste=link.get("paste", False)) != link["client"]:
                 raise ValueError("the client changed during the sign-in")
             job["validate"]()
             message = _save_sign_in(account, token, add=job.get("add_account", False))
@@ -1009,7 +1060,8 @@ def accept_callback(*, account: str, state: str, code: str = "", error: str = ""
     with _LOCK:
         if job["cancelled"] and phase != "completed":
             phase, message = "cancelled", "Sign-in stopped."
-        job["link"] = {"state": link["state"], "used": True}  # Its verifier and client are no longer needed.
+        # Its verifier and client are no longer needed.
+        job["link"] = {"state": link["state"], "used": True, "paste": link.get("paste", False)}
         try:
             job["receipt"] = _receipt(job["command_id"], account, "start", phase, message, device=job["device"])
         finally:
