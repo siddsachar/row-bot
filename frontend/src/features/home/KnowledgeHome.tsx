@@ -653,17 +653,6 @@ export default function KnowledgeHome({
 
   const allNodes = useMemo(() => snapshot?.nodes ?? [], [snapshot?.nodes]);
   const allEdges = useMemo(() => snapshot?.edges ?? [], [snapshot?.edges]);
-  const typeCounts = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const node of allNodes)
-      counts.set(node.entity_type, (counts.get(node.entity_type) ?? 0) + 1);
-    return [...counts].sort(
-      (left, right) =>
-        (typeSlot(left[0]) || 99) - (typeSlot(right[0]) || 99) ||
-        right[1] - left[1] ||
-        left[0].localeCompare(right[0]),
-    );
-  }, [allNodes]);
   const loadedCounts = useMemo(() => {
     const statuses = new Map<string, number>();
     const tiers = new Map<string, number>();
@@ -695,10 +684,11 @@ export default function KnowledgeHome({
       (node.project_id ?? '') === (project === GENERAL ? '' : project),
     [project],
   );
-  const visibleNodes = useMemo(
+  // Every filter but the types, which the legend itself shows and hides: the
+  // legend counts these, so its numbers match what the other filters show.
+  const filteredButTypes = useMemo(
     () =>
       allNodes.filter((node) => {
-        if (hiddenTypes.has(node.entity_type)) return false;
         if (!showUserHub && node.is_user) return false;
         if (hideOrphans && node.orphan) return false;
         if (source && node.source !== source) return false;
@@ -707,17 +697,25 @@ export default function KnowledgeHome({
         if (!inProject(node)) return false;
         return true;
       }),
-    [
-      allNodes,
-      hiddenTypes,
-      hideOrphans,
-      inProject,
-      showUserHub,
-      source,
-      status,
-      tier,
-    ],
+    [allNodes, hideOrphans, inProject, showUserHub, source, status, tier],
   );
+  const visibleNodes = useMemo(
+    () => filteredButTypes.filter((node) => !hiddenTypes.has(node.entity_type)),
+    [filteredButTypes, hiddenTypes],
+  );
+  const typeCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const node of filteredButTypes)
+      counts.set(node.entity_type, (counts.get(node.entity_type) ?? 0) + 1);
+    // A hidden type stays listed, so it can be shown again.
+    for (const type of hiddenTypes) if (!counts.has(type)) counts.set(type, 0);
+    return [...counts].sort(
+      (left, right) =>
+        (typeSlot(left[0]) || 99) - (typeSlot(right[0]) || 99) ||
+        right[1] - left[1] ||
+        left[0].localeCompare(right[0]),
+    );
+  }, [filteredButTypes, hiddenTypes]);
   const visibleIds = useMemo(
     () => new Set(visibleNodes.map((node) => node.id)),
     [visibleNodes],

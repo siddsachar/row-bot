@@ -2107,6 +2107,13 @@ describe('memories learned in a project (5.6 P5)', () => {
 
     await user.selectOptions(project, 'p-writing');
     expect(listedMemories()).toEqual(['Alpha project']);
+    // The type legend counts what the filter shows, not every memory.
+    const legend = screen.getByRole('group', { name: 'Memory types' });
+    expect(
+      within(legend)
+        .getAllByRole('button')
+        .map((button) => button.getAttribute('aria-label')),
+    ).toEqual(['Fact, 1 memory']);
     await user.selectOptions(project, 'general');
     expect(listedMemories()).toEqual(['User', 'Quiet preference']);
     await user.selectOptions(project, '');
