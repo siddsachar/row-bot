@@ -29,6 +29,8 @@ from row_bot.voice.provider_base import SynthesizedSpeech, VoiceProviderError
 from row_bot.voice.tickets import RedeemedTicket, VoiceTicket, VoiceTickets
 
 _LOG = logging.getLogger(__name__)
+# Voice couldn't start for a reason with no code of its own (a model that failed to open, say).
+START_FAILED = "voice_start_failed"
 SPEECH_TEST_PHRASE = "Hello! This is your Row-Bot voice test."
 
 
@@ -157,6 +159,9 @@ class DuplexTalkTransport:
         with self.coordinator._dictation_lock:
             self._lease(owner, handle)
         return self._tickets.issue(owner, handle, csrf)
+
+    def ticket_seconds_left(self) -> float:
+        return self._tickets.seconds_left()
 
     def redeem(self, ticket: str) -> RedeemedTicket:
         """The ticket's session, once: a second use, an expired or unknown ticket is refused."""
@@ -308,6 +313,15 @@ def session_settings() -> Any:
                            language=languages.requested(saved.speech_language))
 
 
+async def _say_why(link: Any, error: Exception) -> None:
+    """Voice couldn't start: the bar hears why (the provider's or the lease's code) before the socket closes."""
+    code = error.code if isinstance(error, (VoiceProviderError, DictationError)) else START_FAILED
+    try:
+        await link.send_event({"type": "error", "code": code})
+    except Exception:
+        _LOG.debug("The voice socket closed before it heard why", exc_info=True)
+
+
 async def run_socket_session(transport: DuplexTalkTransport, redeemed: RedeemedTicket, *,
                              link: Any, receive: Callable[[], Any], validate: Callable[[], None],
                              revalidate: Callable[[], Any], settings: Any = None,
@@ -315,9 +329,6 @@ async def run_socket_session(transport: DuplexTalkTransport, redeemed: RedeemedT
     """Drive one socket: audio and control in, events and speech out, until it ends."""
     from row_bot.voice.engine.session import DuplexSession
 
-    parts = await asyncio.to_thread(transport.engine.build)
-    host = transport.host(redeemed, validate)
-    session = DuplexSession(parts, link, host, settings=settings)
     ended = asyncio.Event()
     loop = asyncio.get_running_loop()
     stop_requested = False
@@ -325,7 +336,14 @@ async def run_socket_session(transport: DuplexTalkTransport, redeemed: RedeemedT
     def end() -> None:
         loop.call_soon_threadsafe(ended.set)
 
-    transport.attach(redeemed, end)
+    try:
+        parts = await asyncio.to_thread(transport.engine.build)
+        host = transport.host(redeemed, validate)
+        session = DuplexSession(parts, link, host, settings=settings)
+        transport.attach(redeemed, end)
+    except Exception as error:
+        await _say_why(link, error)
+        raise
 
     async def tick() -> None:
         while not ended.is_set():
@@ -359,7 +377,11 @@ async def run_socket_session(transport: DuplexTalkTransport, redeemed: RedeemedT
     waiter: asyncio.Task | None = None
     try:
         transport.listen(redeemed, session)
-        await session.start()
+        try:
+            await session.start()
+        except Exception as error:
+            await _say_why(link, error)
+            raise
         workers = [asyncio.create_task(tick(), name="row-bot-voice-tick"),
                    asyncio.create_task(pump(), name="row-bot-voice-pump")]
         waiter = asyncio.create_task(ended.wait())
