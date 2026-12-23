@@ -110,7 +110,8 @@ def _compatible(profile: str) -> ChatOpenAICompatible:
 
 @pytest.mark.parametrize(
     ("profile", "asks"),
-    [("vllm", True), ("sglang", True), ("litellm", True), ("generic_openai", False), ("llama_cpp", False),
+    [("vllm", True), ("sglang", True), ("litellm", True), ("rapid_mlx", True), ("generic_openai", False),
+     ("llama_cpp", False),
      ("lmstudio", False), ("atlascloud", False)],
 )
 def test_stream_usage_is_requested_only_where_the_profile_accepts_it(profile, asks):
