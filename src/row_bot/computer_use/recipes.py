@@ -228,9 +228,32 @@ def _dialog(steps: _Steps, keys: tuple[str, ...], what: str) -> Any:
         steps.do("key", keys=chord)
         if _name_box(steps.shot) is not None:
             return _name_box(steps.shot)
-    steps.stop(f"No {what} window opened, so nothing was done in it. Open it from the app's File menu, then call "
-               "this again.")
+    steps.stop(f"No {what} window opened, so nothing was done. {_another_way(steps.shot, what)}")
     return None
+
+
+# A File menu as apps show it: Notepad's menu item, Office's "File Tab".
+_FILE_MENU_ROLES = frozenset({"menuitem", "menubaritem", "menu", "button", "tabitem"})
+
+
+def _has_file_menu(shot: Any) -> bool:
+    """Whether the window's controls show a File menu (Photos and other newer apps have none, T21)."""
+
+    return any(policy.role_of(element.role) in _FILE_MENU_ROLES
+               and " ".join(element.label.split()).casefold() in {"file", "file tab"}
+               for element in getattr(shot, "elements", ()) or ())
+
+
+def _another_way(shot: Any, what: str) -> str:
+    """What to do when the app's shortcut opened no Save As or Open window: its File menu only where it has one."""
+
+    if _has_file_menu(shot):
+        return f"Open the {what} window from the app's File menu, then call this again."
+    if what == "Open":
+        return ("This app may not open files with Ctrl+O: use the app's own Open or Add command if its controls list "
+                "one, or open the file from File Explorer (right-click the file, Open with, then the app).")
+    return (f"This app may not have a {what} window behind its shortcut: use the app's own Save as command if its "
+            "controls list one, then call this again.")
 
 
 def _mac_dialog(steps: _Steps, menu: str, keys: str) -> None:
