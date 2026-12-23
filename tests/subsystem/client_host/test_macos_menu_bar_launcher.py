@@ -324,6 +324,39 @@ def test_only_the_mac_apps_own_python_home_is_taken_away(monkeypatch, tmp_path, 
     assert os.environ["PYTHONHOME"] == value
 
 
+def test_an_editors_row_bot_mcp_never_claims_the_item_and_prints_nothing_first(tmp_path, monkeypatch, capfd) -> None:
+    """`row-bot mcp` is an editor's stdio bridge (E4): stdout is the MCP protocol. Under a 5.6 Mac app it must not
+    claim or draw the menu-bar item, and nothing may reach stdout before the bridge runs."""
+    import functools
+
+    import row_bot.container_user as container_user
+    import row_bot.editors.bridge as bridge
+
+    claim = tmp_path / "launcher-menu-1.claim"
+    monkeypatch.setenv(launcher._NATIVE_HOST_ENV, "1")
+    monkeypatch.setenv(launcher._HOST_MENU_CLAIM_ENV, str(claim))
+    monkeypatch.setattr(launcher, "_take_host_menu_claim",
+                        functools.partial(launcher._take_host_menu_claim, "darwin"))
+    monkeypatch.setattr(container_user, "run_as_container_user", lambda: None)
+    monkeypatch.setattr(launcher, "_claim_menu_bar", lambda *_args: pytest.fail("claimed the menu-bar item"))
+    monkeypatch.setattr(launcher._HostMenuBar, "draw", lambda *_args, **_kwargs: pytest.fail("drew an item"))
+    bridged = []
+
+    def editor_bridge(argv):
+        out, _err = capfd.readouterr()
+        bridged.append((argv, out, os.environ.get(launcher._HOST_MENU_CLAIM_ENV)))
+        return 0
+
+    monkeypatch.setattr(bridge, "main", editor_bridge)
+
+    with pytest.raises(SystemExit) as ended:
+        launcher.main(["mcp", "--editor", "cursor"])
+
+    assert ended.value.code == 0
+    assert bridged == [(["--editor", "cursor"], "", None)]  # nothing on stdout first; no claim handed on
+    assert not claim.exists()
+
+
 def test_without_appkit_the_launcher_claims_nothing(mac, monkeypatch) -> None:
     """The host waits, finds no claim and draws its own."""
     monkeypatch.setitem(sys.modules, "AppKit", None)
