@@ -223,6 +223,10 @@ class FakeDesktop:
     monitor: tuple[int, int, int, int] = (0, 0, 1920, 1080)
     # Windows of other apps under every window (the desktop, a window behind): (window_id, pid, screen rect).
     beneath: list[tuple[int, int, tuple[int, int, int, int]]] = field(default_factory=list)
+    # Window titles by window_id, for windows the list above has no title for (an overlay).
+    titles: dict[int, str] = field(default_factory=dict)
+    # The processes that are Row-Bot's own (its server, its launcher's window process).
+    row_bot_pids: set[int] = field(default_factory=set)
 
     def __post_init__(self) -> None:
         self.calls: list[tuple[str, dict[str, Any]]] = []
@@ -347,15 +351,19 @@ class FakeDesktop:
     def see_through(self, window_id: int) -> bool:
         return self.is_popup(window_id)
 
+    def row_bot_process(self, pid: int) -> bool:
+        return pid in self.row_bot_pids
+
     def pid_of(self, window_id: int) -> int:
         return next((pid for found, pid, _rect, _window in self._z_order() if found == window_id), 0)
 
     def windows_above(self, window_id: int) -> list[Above] | None:
         above = []
-        for found, pid, (x, y, width, height), _window in self._z_order():
+        for found, pid, (x, y, width, height), window in self._z_order():
             if found == window_id:
                 return above
-            above.append(Above(found, pid, (x, y, x + width, y + height)))
+            title = window.title if window is not None else self.titles.get(found, "")
+            above.append(Above(found, pid, (x, y, x + width, y + height), title))
         return None
 
     def grab(self, box: tuple[int, int, int, int]) -> Any:

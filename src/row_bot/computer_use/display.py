@@ -874,12 +874,12 @@ _MOST_ABOVE = 2000
 @dataclass(frozen=True)
 class Above:
     """A shown top-level window in front of another: its id, process, frame on screen (left, top, right, bottom)
-    and whether it is one of Row-Bot's own layers (Buddy's stage and pill, the Stop bar)."""
+    and title."""
 
     window_id: int
     pid: int
     frame: tuple[int, int, int, int]
-    own_layer: bool = False
+    title: str = field(default="", repr=False)
 
 
 @dataclass(frozen=True)
@@ -926,8 +926,9 @@ def _its_own(window_id: int, pid: int, found: tuple[int, int] | None, owner_of: 
 
 def _only_its_own(window_id: int, pid: int, box: tuple[int, int, int, int], desk: Any) -> bool:
     """Whether only the app's own windows can show in *box*: nine points there land in the window, a window of its
-    process or one it owns, and every window in front of it that reaches into *box* is one of those (or one of
-    Row-Bot's own layers)."""
+    process or one it owns, and every window in front of it that reaches into *box* is one of those, or one of
+    Row-Bot's own layers (Buddy's stage and pill, the Stop bar): by its title *and* its process, Row-Bot's own
+    (``row_bot_process``). Another program's window with that title is another app's."""
 
     if not all(_its_own(window_id, pid, desk.window_at(*point), desk.owner_of) for point in sample_points(box)):
         logger.info("Row-Bot's own picture: another app's window is where the window is; no picture taken")
@@ -936,7 +937,9 @@ def _only_its_own(window_id: int, pid: int, box: tuple[int, int, int, int], desk
     if above is None:
         return False
     for item in above:
-        if _overlap(item.frame, box) is None or item.own_layer:
+        if _overlap(item.frame, box) is None:
+            continue
+        if item.title.casefold() in _OWN_LAYERS and desk.row_bot_process(item.pid):
             continue
         if not _its_own(window_id, pid, (item.window_id, item.pid), desk.owner_of):
             logger.info("Row-Bot's own picture: another app's window lies over the window; no picture taken")
@@ -1067,6 +1070,26 @@ def _shown(window_id: int) -> bool:
             and not user32.IsIconic(window_id) and not _cloaked(window_id))
 
 
+def row_bot_process(pid: int) -> bool:
+    """Whether a process is Row-Bot's own: this one or one it started, or, when Row-Bot's launcher started this one
+    (it says so: ``ROW_BOT_NATIVE``), the launcher or one it started: its window process shows Buddy's stage and
+    pill. Any other process is another app's, whatever its windows are called."""
+
+    import os
+
+    import psutil
+
+    from row_bot.brand import APP_NATIVE_ENV
+
+    roots = {os.getpid()}
+    try:
+        if os.environ.get(APP_NATIVE_ENV) == "1" and (launcher := psutil.Process().parent()) is not None:
+            roots.add(launcher.pid)
+        return pid in roots or any(parent.pid in roots for parent in psutil.Process(pid).parents())
+    except psutil.Error:
+        return False
+
+
 def pid_of(window_id: int) -> int:
     """Windows: the process a window belongs to; 0 when Windows can't say."""
 
@@ -1137,7 +1160,7 @@ def windows_above(window_id: int) -> list[Above] | None:
                         user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
                         title = ctypes.create_unicode_buffer(200)
                         user32.GetWindowTextW(hwnd, title, 200)
-                        rows.append(Above(int(hwnd), int(pid.value), frame, title.value.casefold() in _OWN_LAYERS))
+                        rows.append(Above(int(hwnd), int(pid.value), frame, title.value))
                 hwnd = user32.GetWindow(hwnd, _GW_HWNDPREV)
     except (AttributeError, OSError):
         logger.debug("Windows didn't list the windows in front of one", exc_info=True)

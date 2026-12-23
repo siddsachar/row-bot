@@ -47,6 +47,19 @@ def test_row_bots_own_picture_that_takes_too_long_is_none(monkeypatch, caplog):
     assert any("took too long" in record.getMessage() for record in caplog.records)
 
 
+def test_only_row_bots_own_processes_are_row_bots(monkeypatch):
+    """This process is Row-Bot's; the process that started it only when Row-Bot's launcher did (it says so)."""
+
+    import os
+
+    monkeypatch.delenv("ROW_BOT_NATIVE", raising=False)
+    assert display.row_bot_process(os.getpid())
+    assert not display.row_bot_process(os.getppid())
+
+    monkeypatch.setenv("ROW_BOT_NATIVE", "1")
+    assert display.row_bot_process(os.getppid())
+
+
 def test_row_bots_own_picture_is_never_taken_off_windows(monkeypatch):
     monkeypatch.setattr(display.sys, "platform", "darwin")
     monkeypatch.setattr(display, "picture_of_its_own", lambda *_args: pytest.fail("no picture off Windows"))

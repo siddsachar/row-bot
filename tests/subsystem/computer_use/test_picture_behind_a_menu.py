@@ -340,3 +340,21 @@ def test_another_apps_window_over_paint_still_gets_no_picture_of_row_bots_own(tu
 
     assert result.startswith("Error: Row-Bot couldn't take a picture of Paint. Another window may be in front of it.")
     assert "Escape" not in result
+
+
+@pytest.mark.parametrize(("pid", "own"), [(6001, False), (4242, True)],
+                         ids=["another program's window titled as Row-Bot's stage", "Row-Bot's own stage"])
+def test_a_window_titled_as_row_bots_stage_is_allowed_only_from_row_bots_own_process(
+        turn, desktop, paint_with_file, pid, own):
+    """Any program can call its window "Row-Bot stage": only Row-Bot's own process makes it Row-Bot's layer."""
+
+    desktop.screen_copies = True
+    desktop.row_bot_pids.add(4242)
+    desktop.overlays.append((7101, pid, (150, 200, 30, 30)))  # Over the menu, between the nine points.
+    desktop.titles[7101] = "Row-Bot stage"
+
+    opened = click(turn, paint_with_file, "File")
+
+    assert ("cut from a picture of the Paint window behind it" in opened) is not own
+    if not own:
+        assert MAGENTA not in _colours(turn.service.ids_now().shot)
