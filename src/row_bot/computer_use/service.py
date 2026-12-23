@@ -1429,6 +1429,7 @@ class ComputerUseService:
             if idle is not None and idle >= self.IDLE_SECONDS and self._may_raise(session):
                 try:
                     self._front(session, window)
+                    logger.info("Computer use: raised %s after the person paused", window.shown)
                     return
                 except _KeptBehind:
                     pass
@@ -1850,6 +1851,8 @@ class ComputerUseService:
                     session, window, shot, action, point, parsed_keys))
                 if behind:
                     arguments["delivery_mode"] = "background"
+                    logger.info("Computer use: Windows kept %s behind; the input goes in Cua's background "
+                                "delivery", window.shown)
             self._check_stop_shows(session)
             bar = self._bar(session)
             if point is not None:
