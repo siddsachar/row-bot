@@ -138,12 +138,43 @@ def _interpreter_path(environment: pathlib.Path) -> pathlib.Path:
     return environment / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 
 
+def _generation_folder(plugin_id: str, operation_id: str) -> str:
+    """The short folder name of one plugin environment: 12 digits.
+
+    A plugin id and an operation id (``<plugin id>/<uuid>``, 5.5 and earlier) put the
+    environment's program past Windows' 259 characters from a deep data folder, and
+    Windows then refuses to start it. Both ids are saved with the environment, so the
+    name needs no record of its own. It starts with a digit, which no plugin id does.
+    """
+    digest = hashlib.sha256(f"{plugin_id}\0{operation_id}".encode()).digest()
+    return f"{int.from_bytes(digest[:8], 'big') % 10**12:012d}"
+
+
+def _generation_owner(environment: pathlib.Path) -> tuple[str, str] | None:
+    """The plugin and operation of a checked candidate location, if a saved record names it."""
+    folder = environment.parent
+    if folder.parent.name != "plugin_environments":
+        return folder.parent.name, folder.name  # The 5.5 layout names both.
+    from row_bot.plugins import state as plugin_state
+
+    for plugin_id, record in plugin_state._environment_state_document().items():
+        operations = record.get("environment", {}).get("operations", {}) if type(record) is dict else {}
+        for operation in operations if type(operations) is dict else {}:
+            if _generation_folder(plugin_id, operation) == folder.name:
+                return plugin_id, operation
+    return None
+
+
 def _candidate_location(environment: pathlib.Path) -> pathlib.Path:
     from row_bot.data_paths import get_row_bot_data_dir
 
     environment = environment.absolute()
     relative = environment.relative_to(get_row_bot_data_dir(create=False).absolute() / "plugin_environments")
-    if len(relative.parts) != 3 or relative.parts[-1] != "environment" or not re.fullmatch(r"[a-z][a-z0-9-]{1,63}", relative.parts[0]) or str(uuid.UUID(relative.parts[1])) != relative.parts[1]:
+    parts = relative.parts
+    short = len(parts) == 2 and re.fullmatch(r"[0-9]{12}", parts[0])
+    legacy = (len(parts) == 3 and re.fullmatch(r"[a-z][a-z0-9-]{1,63}", parts[0])
+              and str(uuid.UUID(parts[1])) == parts[1])
+    if parts[-1:] != ("environment",) or not (short or legacy):
         raise EnvironmentError("environment_path_invalid")
     host = pathlib.Path(sys.prefix).resolve()
     if environment == host or environment.is_relative_to(host) or host.is_relative_to(environment):
@@ -502,13 +533,15 @@ def install_dependencies(plugin_deps: list[str], *, environment: pathlib.Path | 
     try:
         from row_bot.plugins import state as plugin_state
 
-        location = _candidate_location(environment)
-        saved = plugin_state.get_plugin_environment_state(location.parent.parent.name)
-        receipt = saved.get("operations", {}).get(location.parent.name)
-        if receipt is not None and (type(receipt) is not dict or receipt.get("stage") != "preparing"):
-            return False, "environment_already_published"
-        if saved.get("active_operation_id") == location.parent.name:
-            return False, "environment_already_published"
+        owner = _generation_owner(_candidate_location(environment))
+        if owner is not None:
+            plugin_id, operation_id = owner
+            saved = plugin_state.get_plugin_environment_state(plugin_id)
+            receipt = saved.get("operations", {}).get(operation_id)
+            if receipt is not None and (type(receipt) is not dict or receipt.get("stage") != "preparing"):
+                return False, "environment_already_published"
+            if saved.get("active_operation_id") == operation_id:
+                return False, "environment_already_published"
     except Exception:
         return False, "environment_path_invalid"
     check, plan = _resolve_dependencies(plugin_deps, environment)
