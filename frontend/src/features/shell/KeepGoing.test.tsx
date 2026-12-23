@@ -87,16 +87,22 @@ function show(
     activity = 'a',
     onStopTurn = vi.fn(),
     onLive = vi.fn(),
+    resting = false,
     now,
   }: {
     running?: boolean;
     activity?: string;
     onStopTurn?: () => void;
     onLive?: (live: boolean) => void;
+    resting?: boolean;
     now?: Date;
   } = {},
 ) {
-  const element = (next: { running: boolean; activity: string }) => (
+  const element = (next: {
+    running: boolean;
+    activity: string;
+    resting?: boolean;
+  }) => (
     <KeepGoingRow
       conversationId="conversation-a"
       activity={next.activity}
@@ -105,13 +111,14 @@ function show(
       io={api}
       onStopTurn={onStopTurn}
       onLive={onLive}
+      resting={next.resting ?? resting}
       now={now}
     />
   );
   const view = render(element({ running, activity }));
   return {
     ...view,
-    update: (next: { running: boolean; activity: string }) =>
+    update: (next: { running: boolean; activity: string; resting?: boolean }) =>
       view.rerender(element(next)),
   };
 }
@@ -153,6 +160,21 @@ it('names what a run is doing, and pulses only while a turn runs (B123)', () => 
   );
   expect(keepGoingState({ status: 'blocked' }, false).label).toBe('Needs you');
   expect(keepGoingState({ status: 'paused' }, false).label).toBe('Handed back');
+});
+
+it('rests while the chat waits for something it set, and goes on when it wakes (5.6 K2)', async () => {
+  const api = io();
+  const view = show(api, { resting: true });
+
+  const row = await screen.findByRole('region', { name: 'Keep going' });
+  expect(row).toHaveTextContent('Resting');
+  expect(row).not.toHaveTextContent('Keeping going');
+  expect(screen.getByRole('button', { name: 'Stop' })).toBeEnabled();
+
+  // The wait wakes the chat: its turn runs and the run is going again.
+  view.update({ running: true, activity: 'b', resting: true });
+  expect(row).toHaveTextContent('Keeping going');
+  expect(row).not.toHaveTextContent('Resting');
 });
 
 it('shows time, tokens and what it costs: free here, a plan, or about a price', () => {

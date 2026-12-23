@@ -1,13 +1,15 @@
 """Goals stop by themselves only for the person to decide (decision D4, WP C3).
 
-- Goals that were working when Row-Bot closed come back paused, with one notice.
-- Two failed progress checks in a row pause the goal and say so.
+- A chat's Keep going carries on after any restart (5.6 K3); a channel's goals come back paused, with one notice.
+- Two failed verifier calls in a row (it runs when Row-Bot says it's done) hand the goal back and say so.
 - A goal's own token budget pauses it when used up; Resume gives it the budget again.
 - There is no turn or time limit.
 
 The verifier is scripted (``judge``), so no model is called.
 """
 from __future__ import annotations
+
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -56,13 +58,17 @@ def _failing_check(goals, thread: str, turn: int):
     def verifier(_goal, _context):
         raise RuntimeError("provider unavailable")
 
+    goals.update_goal_progress(thread_id=thread, status="completed", progress=f"Says it's done ({turn}).")
     return goals.after_turn(thread_id=thread, turn_id=f"turn-{turn}", verifier=verifier)
 
 
-def test_goals_working_when_row_bot_closed_come_back_paused_with_one_notice(goals, notices):
+@pytest.mark.parametrize("app_restart", [False, True], ids=["a normal launch", "a restart Row-Bot made"])
+def test_keep_going_carries_on_after_any_restart_and_a_channel_goal_pauses_with_one_notice(
+        goals, notices, monkeypatch, app_restart):
     from row_bot import tasks
-    from row_bot.application import conversation_followups
+    from row_bot.application import conversation_followups, startup_state
 
+    monkeypatch.setattr(startup_state, "last_exit_was_app_initiated", lambda: app_restart)
     first = goals.start_goal("thread-a", "Write the release notes")
     second = goals.start_goal("thread-b", "Tidy the photo library")
     on_channel = goals.start_goal("thread-c", "Answer on the channel")
@@ -71,59 +77,68 @@ def test_goals_working_when_row_bot_closed_come_back_paused_with_one_notice(goal
     goals.set_goal_status(waiting["id"], "waiting_approval", reason="Waiting for approval.", verdict="paused")
     already = goals.start_goal("thread-e", "Plan the trip")
     goals.pause_goal("thread-e")
+    started = []
+    monkeypatch.setattr(
+        conversation_followups, "start_goal_turn",
+        lambda _service, conversation_id, _goal, *, initial, note="": started.append((conversation_id, initial, note)),
+    )
 
-    assert goals.settle_interrupted_goals() == 3
+    assert goals.settle_interrupted_goals() == 1
 
-    for goal in (first, second):
-        current = goals.get_goal(goal["id"])
-        assert (current["status"], current["last_reason"]) == (
-            "paused", "Paused when Row-Bot closed. Resume to continue.")
-    assert goals.get_goal(on_channel["id"])["status"] == "paused"
+    assert [goals.get_goal(goal["id"])["status"] for goal in (first, second)] == ["active", "active"]
+    channel = goals.get_goal(on_channel["id"])
+    assert (channel["status"], channel["last_reason"]) == ("paused", "Row-Bot restarted. Resume to continue.")
     assert goals.get_goal(waiting["id"])["status"] == "waiting_approval"
     assert goals.get_goal(already["id"])["last_reason"] == "Paused by user."
-    shown = notices.since(0)
-    assert [(notice.title, notice.message, notice.requested) for notice in shown] == [
-        ("Goals paused", "3 goals paused when Row-Bot closed. Resume from their conversations to continue.", True),
+    assert [(notice.title, notice.message, notice.requested) for notice in notices.since(0)] == [
+        ("Goals paused", "1 goal paused when Row-Bot closed. Resume from its conversation to continue.", True),
     ]
-    # Nothing goes on by itself after a normal launch.
-    assert conversation_followups.continue_goals_after_restart(object()) == 0
-    # A second pass (nothing left working) adds no notice.
+    # Once Row-Bot is ready, each chat's run takes its next step, saying so in the chat.
+    assert conversation_followups.continue_goals_after_restart(object()) == 2
+    carried = conversation_followups.CARRIED_ON_NOTE
+    assert carried == "Carried on after Row-Bot restarted"
+    assert started == [("thread-a", False, carried), ("thread-b", False, carried)]
+    # A second pass (nothing left working on a channel) adds no notice.
     assert goals.settle_interrupted_goals() == 0
     assert len(notices.since(0)) == 1
 
 
-def test_resume_after_start_up_lets_the_goal_go_on(goals, notices):
-    goal = goals.start_goal("thread-a", "Write the release notes")
-    goals.settle_interrupted_goals()
+def test_a_run_resting_on_a_wait_stays_resting_after_a_restart(goals, notices, monkeypatch):
+    from row_bot import waits
+    from row_bot.application import conversation_followups
 
-    resumed = goals.resume_goal("thread-a")
-
-    assert resumed["status"] == "active"
-    assert judge(goals, "thread-a", 1, progress="progress", reason="Drafted the intro.").should_continue
-    assert goals.get_goal(goal["id"])["turns_used"] == 1
-
-
-def test_a_restart_row_bot_caused_lets_conversation_goals_go_on(goals, notices, monkeypatch):
-    from row_bot import tasks
-    from row_bot.application import conversation_followups, startup_state
-
-    monkeypatch.setattr(startup_state, "last_exit_was_app_initiated", lambda: True)
-    goal = goals.start_goal("thread-a", "Write the release notes")
-    on_channel = goals.start_goal("thread-c", "Answer on the channel")
-    tasks.record_thread_channel_ref("thread-c", channel="sms", target="fixture-chat")
+    resting = goals.start_goal("thread-a", "Ship it once CI is green")
+    waits.create("thread-a", "time", "CI on PR 590 is green", spec={}, at=datetime.now() + timedelta(minutes=30))
+    watching = goals.start_goal("thread-b", "Tidy the photo library")
+    waits.create("thread-b", "watch", "the photos page", spec={"mode": "page", "url": "https://example.test/photos"},
+                 every_minutes=60, hours=24)
     started = []
     monkeypatch.setattr(
         conversation_followups, "start_goal_turn",
-        lambda _service, conversation_id, _goal, *, initial: started.append((conversation_id, initial)),
+        lambda _service, conversation_id, _goal, *, initial, note="": started.append(conversation_id),
     )
 
-    assert goals.settle_interrupted_goals() == 1
-    assert goals.get_goal(goal["id"])["status"] == "active"
-    assert goals.get_goal(on_channel["id"])["status"] == "paused"
-    assert [notice.message for notice in notices.since(0)] == [
-        "1 goal paused when Row-Bot closed. Resume from its conversation to continue."]
+    goals.settle_interrupted_goals()
+
+    # The wait wakes the resting run when it happens; a watch runs beside the work, so that run goes on.
     assert conversation_followups.continue_goals_after_restart(object()) == 1
-    assert started == [("thread-a", False)]
+    assert started == ["thread-b"]
+    assert goals.get_goal(resting["id"])["status"] == "active"
+    assert goals.get_goal(watching["id"])["status"] == "active"
+
+
+def test_resume_after_start_up_lets_a_channel_goal_go_on(goals, notices):
+    from row_bot import tasks
+
+    goal = goals.start_goal("thread-c", "Answer on the channel")
+    tasks.record_thread_channel_ref("thread-c", channel="sms", target="fixture-chat")
+    goals.settle_interrupted_goals()
+
+    resumed = goals.resume_goal("thread-c")
+
+    assert resumed["status"] == "active"
+    assert judge(goals, "thread-c", 1, progress="progress", reason="Drafted the reply.").should_continue
+    assert goals.get_goal(goal["id"])["turns_used"] == 1
 
 
 def test_two_failed_progress_checks_in_a_row_pause_the_goal_and_say_so(goals, notified):
@@ -138,10 +153,10 @@ def test_two_failed_progress_checks_in_a_row_pause_the_goal_and_say_so(goals, no
     current = goals.get_goal(goal["id"])
     assert second.should_continue is False
     assert current["status"] == "paused"
-    assert "couldn't check this goal's progress 2 times in a row" in current["last_reason"]
+    assert "couldn't make sure it's done 2 times in a row" in current["last_reason"]
     assert [(item["title"], item["toast_type"], item["requested"], item["conversation_id"])
             for item in notified] == [("Handed back", "warning", True, "thread")]
-    assert notified[0]["message"].startswith("Migrate the notes · Row-Bot couldn't check its progress")
+    assert notified[0]["message"].startswith("Migrate the notes · Row-Bot couldn't make sure it's done")
 
 
 def test_a_working_progress_check_or_resume_starts_the_count_again(goals, notified):
