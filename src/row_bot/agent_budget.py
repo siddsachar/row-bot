@@ -255,6 +255,19 @@ def register_exact_tool_request(
         return "allow"
 
 
+def end_turn_without_progress(budget_id: str = "") -> bool:
+    """End the active turn at its next model call, as the exact-repeat guard's terminal does (``no_progress``): for
+    a tool that told the model to stop, and was called again anyway. False outside a turn with a budget."""
+
+    active_id = str(budget_id or current_execution_budget_id() or "")
+    if not active_id:
+        return False
+    with _REGISTRY_LOCK:
+        digest, count, _terminal = _REPEAT_REGISTRY.get(active_id, (b"", 0, False))
+        _REPEAT_REGISTRY[active_id] = (digest, count, True)
+    return True
+
+
 def exact_repeat_block_payload(*, terminal: bool = False) -> str:
     return json.dumps(
         {

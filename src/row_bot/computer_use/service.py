@@ -400,6 +400,10 @@ class ComputerUseService:
     # Another tool still running this long after Row-Bot last used the computer sets the computer aside: a quick
     # read between two clicks leaves the Stop bar be.
     OTHER_WORK_SECONDS = 5.0
+    # The same refusal this many times in a row in one turn: the answer says what to do instead, and then computer
+    # use stops for the turn (qwen double-clicked into "foreground" 150 times until its time ran out, 23 Dec).
+    SAME_REFUSAL_ADVICE = 3
+    SAME_REFUSAL_STOP = 5
 
     def __init__(
         self,
@@ -450,6 +454,10 @@ class ComputerUseService:
         # Per chat: the apps it may use ({app key: "person" | "reviewer"}) and what went wrong last.
         self._allowed: dict[str, dict[str, str]] = {}
         self._problems: dict[str, tuple[ComputerError, str]] = {}
+        # Per chat: its turn's latest refusal and how many times in a row it came; the turn computer use stopped in
+        # because of it.
+        self._refusals: dict[str, tuple[str, tuple[str, str, int, str], int]] = {}
+        self._gave_up: dict[str, str] = {}
         # The session's steps so far, timed (CU-WP0): its closing log line.
         self._totals = timing.Totals()
         # The computer calls running now, and when Row-Bot last used the computer (a call ended, a picture).
@@ -610,6 +618,39 @@ class ComputerUseService:
         with self._lock:
             self._allowed.pop(thread_id, None)
             self._problems.pop(thread_id, None)
+            self._refusals.pop(thread_id, None)
+            self._gave_up.pop(thread_id, None)
+
+    def refused(self, thread_id: str, generation_id: str, action: str, error: ComputerError | None) -> int:
+        """How many times in a row this turn's ``computer`` calls got *error*: the same action, refusal and window
+        (0 after a call that didn't fail; any other outcome starts again at 1). The fifth in a row stops computer
+        use for the rest of the turn: no more input, the bar and the pill go as at any stop."""
+
+        with self._lock:
+            if error is None:
+                self._refusals.pop(thread_id, None)
+                return 0
+            session = self._session
+            window = (session.window.window_id if session is not None and session.thread_id == thread_id
+                      and session.window is not None else 0)
+            signature = (action, error.code, window, error.message)
+            turn, last, count = self._refusals.get(thread_id, ("", None, 0))
+            count = count + 1 if (turn, last) == (generation_id, signature) else 1
+            self._refusals[thread_id] = (generation_id, signature, count)
+            stops = count >= self.SAME_REFUSAL_STOP
+            if stops and generation_id:
+                self._gave_up[thread_id] = generation_id
+        if stops:
+            logger.info("Computer use stopped for the turn: the same refusal (%s) %d times in a row", error.code,
+                        count)
+            self.close_for_thread(thread_id)
+        return count
+
+    def gave_up(self, thread_id: str, generation_id: str) -> bool:
+        """Computer use stopped in this turn after the same refusal again and again (``refused``)."""
+
+        with self._lock:
+            return bool(generation_id) and self._gave_up.get(thread_id) == generation_id
 
     def allow(self, thread_id: str, app: str) -> None:
         """The person allowed *app* in this chat themselves (Settings' Test)."""

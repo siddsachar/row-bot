@@ -17,6 +17,7 @@ from typing import Any, Literal
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, ConfigDict, Field
 
+from row_bot import agent_budget
 from row_bot.computer_use import recipes, timing
 from row_bot.computer_use.service import ACTIONS, SETUP_FIX, ComputerError, get_computer_use_service
 from row_bot.tools import registry
@@ -261,6 +262,11 @@ def computer(
                                     fix=f"Use one of: {', '.join(ACTIONS)}, steps, {', '.join(recipes.RECIPES)}.")
             plans = _plans(steps) if action == "steps" else []
             thread_id, generation_id = _context()
+            if service.gave_up(thread_id, generation_id):
+                # Told to stop and tell the person, the model called again: the turn ends at its next step.
+                step.outcome = "gave_up"
+                agent_budget.end_turn_without_progress()
+                return GAVE_UP_AGAIN
             _setup()
             service.begin(thread_id, generation_id)
             # The person's own mouse and keyboard pause Row-Bot; once they stop, it goes on by itself.
@@ -271,10 +277,12 @@ def computer(
             lead = _paused_words(paused)
             if still:
                 step.outcome = "person_busy"
+                service.refused(thread_id, generation_id, action, None)
                 return (f"{lead}They are still using it, so nothing was done for this call. Call computer again to go "
                         "on once they stop.")
             if fresh is not None:
                 step.outcome = "refreshed"
+                service.refused(thread_id, generation_id, action, None)
                 said = lead or "The person used the computer since your last picture. "
                 return _result(said + "Nothing was done for this call; this is the window now: take your next step "
                                "from it, not from your last picture.", fresh, thread_id)
@@ -334,15 +342,45 @@ def computer(
                                       text=text, keys=keys, scroll=scroll, seconds=seconds)
                 result = _result(lead + done, shot, thread_id)
             service.note_problem(thread_id, None)
+            service.refused(thread_id, generation_id, action, None)
             return result
         except ComputerError as error:
             step.outcome = error.code
             if thread_id and error.code.startswith(("setup", "permission")):
                 service.note_problem(thread_id, error, generation_id)
+            text = error.text() + _same_again(service, thread_id, generation_id, action, error)
             # Nothing was done, and the window as it is now comes with it (a click on no control, T3).
-            return _result(error.text(), error.shot, thread_id) if error.shot is not None else error.text()
+            return _result(text, error.shot, thread_id) if error.shot is not None else text
         except concurrent.futures.CancelledError:
             raise
+
+
+# The same refusal again and again in one turn (23 Dec: 150 double clicks, each "a window came over that point"):
+# the third says what to do instead, the fifth stops computer use for the turn.
+SAME_REFUSAL_ADVICE = ("That's the same answer {count} times in a row, so the same call again won't help. Take a "
+                       "screenshot and go by what it shows now, or try another way: keys, the app's menu or another "
+                       "control. If something is in the way that you can't move, stop and tell the person what it is.")
+SAME_REFUSAL_STOPPED = ("That's the same answer {count} times in a row, so Row-Bot has stopped using the computer for "
+                        "this request and sent nothing more. Don't call computer again now: tell the person what "
+                        "blocked you (the answer above) and what they can do, for example close or move what's in "
+                        "the way, then ask you again.")
+GAVE_UP_AGAIN = ("Row-Bot has stopped using the computer for this request after the same answer came again and again, "
+                 "so nothing was done for this call. Don't call computer again now: tell the person what blocked you "
+                 "and what they can do.")
+
+
+def _same_again(service: Any, thread_id: str, generation_id: str, action: str, error: ComputerError) -> str:
+    """What a refusal adds when it came again and again in a row: what to do instead, then that computer use has
+    stopped for the turn; nothing the first two times."""
+
+    if not thread_id:
+        return ""
+    count = service.refused(thread_id, generation_id, action, error)
+    if count >= service.SAME_REFUSAL_STOP:
+        return "\n" + SAME_REFUSAL_STOPPED.format(count=count)
+    if count >= service.SAME_REFUSAL_ADVICE:
+        return "\n" + SAME_REFUSAL_ADVICE.format(count=count)
+    return ""
 
 
 def _act(service: Any, thread_id: str, *, action: str, id: int | None = None,  # noqa: A002
