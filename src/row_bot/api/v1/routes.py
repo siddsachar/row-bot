@@ -215,6 +215,7 @@ _STATUS.update(
         "migration_confirmation_required": 409,
         "migration_receipt_missing": 404,
         "migration_key_backup_missing": 409,
+        "migration_key_restore_failed": 503,
     }
 )
 _STATUS.update(

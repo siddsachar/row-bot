@@ -438,6 +438,36 @@ def test_restore_my_old_key_puts_back_the_key_the_import_replaced_and_never_show
         secret_store._set_backend_for_tests(None)
 
 
+def test_a_restore_the_key_store_did_not_keep_says_so_and_can_be_tried_again(tmp_path, monkeypatch):
+    from row_bot import api_keys, secret_store
+    from row_bot.api_keys import get_key_for_data_dir, set_key_for_data_dir
+
+    secret_store._set_backend_for_tests(secret_store.MemoryBackend())
+    try:
+        monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "row-bot-profile"))
+        source = create_realistic_hermes_home(tmp_path / "source")
+        target = tmp_path / "target"
+        set_key_for_data_dir(target, "OPENAI_API_KEY", "sk-own-row-bot-key")
+        client, _, _ = client_app()
+        with client:
+            _, headers = bootstrap(client)
+            command_id = _replace_a_saved_key(client, headers, source, target)["command_id"]
+            url = f"/api/v1/system/migration/apply/{command_id}/restore-key"
+            with monkeypatch.context() as broken:
+                broken.setattr(api_keys, "set_key_for_data_dir", lambda *args, **kwargs: None)
+                failed = client.post(url, headers=headers, json={"item_id": "api_keys:openai_api_key"})
+            assert (failed.status_code, failed.json()["code"]) == (503, "migration_key_restore_failed")
+            assert "sk-own-row-bot-key" not in failed.text
+            still = client.get(f"/api/v1/system/migration/apply/{command_id}", headers=headers).json()
+            assert still["replaced_keys"][0]["restored"] is False
+            # Its backup is untouched, so trying again puts the old key back.
+            again = client.post(url, headers=headers, json={"item_id": "api_keys:openai_api_key"})
+            assert again.status_code == 200, again.text
+        assert get_key_for_data_dir(target, "OPENAI_API_KEY") == "sk-own-row-bot-key"
+    finally:
+        secret_store._set_backend_for_tests(None)
+
+
 def test_restore_my_old_key_acts_only_on_a_backup_this_import_wrote(tmp_path, monkeypatch):
     from row_bot import secret_store
     from row_bot.api_keys import get_key_for_data_dir, set_key_for_data_dir

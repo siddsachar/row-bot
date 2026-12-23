@@ -445,6 +445,8 @@ def restore_migration_key(*, owner_id: str, command_id: str, item_id: str) -> di
             restore_replaced_key(target, str(row["name"]), str(kept_as))
         except (LookupError, ValueError):
             raise ClientPlatformError("migration_key_backup_missing") from None
+        except RuntimeError:  # the key store didn't keep the write; the backup is untouched
+            raise ClientPlatformError("migration_key_restore_failed") from None
         row["restored"] = True
         with _LOCK:
             if receipt_key in _RECEIPTS:

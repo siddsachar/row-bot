@@ -1246,6 +1246,11 @@ const CATALOG: Record<string, Entry> = {
     'There is too much to import at once. Choose fewer items.',
     'review',
   ],
+  migration_key_restore_failed: [
+    "Row-Bot couldn't put your old key back just now. Its backup is still in the key store, so you can try again.",
+    'retry',
+    RETRY,
+  ],
   migration_key_backup_missing: [
     "The backup of your old key isn't in Row-Bot's key store any more, so it can't be put back.",
     'review',
