@@ -545,7 +545,16 @@ it('another device signs in to Google by pasting back the address its browser en
   fireEvent.click(open);
   expect(platform.openExternal).toHaveBeenCalledWith(google);
   const box = screen.getByLabelText('Paste that address here');
+  const finish = screen.getByRole('button', { name: 'Finish' });
+  // Finish waits for the loopback address, and says why.
+  fireEvent.change(box, {
+    target: { value: 'https://accounts.google.com/signin' },
+  });
+  expect(finish).toBeDisabled();
+  expect(screen.getByText(/That isn't the address yet/)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Cancel' })).toBeVisible();
   fireEvent.change(box, { target: { value: pasted } });
+  expect(finish).toBeEnabled();
   fireEvent.click(screen.getByRole('button', { name: 'Finish' }));
   expect(
     await screen.findByText(/That address is from a different sign-in/),

@@ -50,10 +50,16 @@ LINK_TTL = 300  # Seconds a sign-in through Row-Bot's public address waits for i
 LOOPBACK_TTL = 300  # Seconds a sign-in on this computer waits for the browser to come back.
 GOOGLE_AUTH_URI = "https://accounts.google.com/o/oauth2/auth"
 GOOGLE_TOKEN_URI = "https://oauth2.googleapis.com/token"
-# Where Google sends another device's browser after a sign-in with a Desktop app client (EC-G3): an address that
-# doesn't load there, which the person pastes back into Row-Bot. Google lets a Desktop client return to any
-# loopback address, so no public address or redirect list is needed.
-GOOGLE_PASTE_CALLBACK = "http://127.0.0.1/api/v1/accounts/google/auth/callback"
+# Where Google sends another device's browser after a sign-in with a Desktop app client (EC-G3): a loopback address
+# that doesn't load there, which the person pastes back into Row-Bot. Google lets a Desktop client return to
+# http://127.0.0.1 on any port, so no public address or redirect list is needed; each sign-in gets its own port, the
+# form Google documents.
+GOOGLE_PASTE_PATH = "/api/v1/accounts/google/auth/callback"
+
+
+def google_paste_callback() -> str:
+    """A pasted sign-in's own loopback address: a random port in the dynamic range."""
+    return f"http://127.0.0.1:{49152 + secrets.randbelow(16384)}{GOOGLE_PASTE_PATH}"
 # A client pasted from Google's Quick setup (its Client ID and Client secret), not a downloaded file.
 _GOOGLE_CLIENT_ID = re.compile(r"[0-9]{4,30}-[a-z0-9]{8,64}\.apps\.googleusercontent\.com")
 _GOOGLE_CLIENT_SECRET = re.compile(r"[A-Za-z0-9_-]{8,128}")
@@ -873,7 +879,7 @@ def execute_account_auth(
     try:
         if action == "start" and current["sign_in"] in {"link", "paste"}:
             paste = current["sign_in"] == "paste"
-            callback = GOOGLE_PASTE_CALLBACK if paste else public_callback(account, device.public_origins)
+            callback = google_paste_callback() if paste else public_callback(account, device.public_origins)
             link, url = _link(account, callback, job["products"], add_account, job["pin"], paste=paste)
             with _LOCK:
                 job["link"] = link
@@ -1057,7 +1063,7 @@ def accept_pasted_address(*, owner_id: str, command_id: str, account: str, addre
         if job is None or job["account"] != account or not link.get("paste"):
             raise ClientPlatformError("mcp_auth_address_expired")  # Ended, or Row-Bot restarted since it began.
     try:
-        answer = pasted_answer(address, GOOGLE_PASTE_CALLBACK)
+        answer = pasted_answer(address, link["redirect_uri"])
     except McpAuthError as error:
         raise ClientPlatformError(error.code) from None
     with _LOCK:
@@ -1103,7 +1109,8 @@ def _finish_link(job: dict[str, Any], account: str, code: str, error: str) -> st
         if job["cancelled"] and phase != "completed":
             phase, message = "cancelled", "Sign-in stopped."
         # Its verifier and client are no longer needed.
-        job["link"] = {"state": link["state"], "used": True, "paste": link.get("paste", False)}
+        job["link"] = {"state": link["state"], "used": True, "paste": link.get("paste", False),
+                       "redirect_uri": link["redirect_uri"]}
         try:
             job["receipt"] = _receipt(job["command_id"], account, "start", phase, message, device=job["device"])
         finally:

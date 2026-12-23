@@ -267,7 +267,7 @@ it('signs in from another device with Microsoft’s code', async () => {
   expect(platform.openExternal).toHaveBeenCalledWith(
     'https://microsoft.com/devicelogin',
   );
-  fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
   await waitFor(() => expect(controller.cancelAccountAuth).toHaveBeenCalled());
   await waitFor(() => expect(screen.queryByText('ABCD-EFGH')).toBeNull());
 });

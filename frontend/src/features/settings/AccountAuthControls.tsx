@@ -515,7 +515,7 @@ export function useAccountAuth(
             busy={busy}
             stop={
               <Button disabled={busy} onClick={() => void cancel()}>
-                Stop
+                Cancel
               </Button>
             }
             onFinish={finishPasted}

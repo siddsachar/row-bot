@@ -174,10 +174,10 @@ test('another device pastes back the address its browser ends on', async ({
 
   const finish = page.getByRole('button', { name: 'Finish' });
   const alert = page.getByRole('alert');
-  // Not the address: plain words beside the field, and it stays to be fixed.
+  // Not the address: Finish waits, and plain words beside the field say why.
   await field.fill('https://linear.app/settings');
-  await finish.click();
-  await expect(alert).toHaveText(/That doesn't look like the address\./);
+  await expect(finish).toBeDisabled();
+  await expect(page.getByText(/That isn't the address yet\./)).toBeVisible();
   await expect(field).toHaveAttribute('aria-invalid', 'true');
   await shoot(page, info, 'sign-in-elsewhere-error-invalid');
 

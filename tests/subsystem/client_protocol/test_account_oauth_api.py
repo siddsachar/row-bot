@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 import pytest
@@ -640,9 +640,6 @@ def test_a_web_application_client_listing_the_callback_is_saved_and_signs_in_her
     assert gmail["callback_url"] == _GOOGLE_CALLBACK  # The guide shows the redirect URI to list.
 
 
-_PASTE = owner.GOOGLE_PASTE_CALLBACK
-
-
 def _paste(phone, headers, command_id, address):
     return phone.post(f"/api/v1/accounts/google/auth/commands/{command_id}/address", headers=headers,
                       json={"address": address})
@@ -661,7 +658,7 @@ def test_a_phone_signs_in_to_google_by_pasting_back_the_address_its_browser_ends
         snapshot = phone.get("/api/v1/accounts/google/auth", headers=headers).json()
         started = _start(phone, headers, snapshot).json()
         page = _query(started["authorization_url"])
-        address = f"{_PASTE}?state={page['state']}&code=fixture-code&scope=openid"
+        address = f"{page['redirect_uri']}?state={page['state']}&code=fixture-code&scope=openid"
         # Google's answer never comes through the callback route for a pasted sign-in.
         callback = browser.get("/api/v1/accounts/google/auth/callback", params={"state": page["state"],
                                                                                  "code": "fixture-code"})
@@ -670,26 +667,30 @@ def test_a_phone_signs_in_to_google_by_pasting_back_the_address_its_browser_ends
 
     assert (snapshot["sign_in"], snapshot["sign_in_blocker"]) == ("paste", None)
     assert started["phase"] == "running" and "paste the address" in started["message"]
-    assert (page["redirect_uri"], page["client_id"]) == (_PASTE, _CLIENT["installed"]["client_id"])
+    # Google's documented Desktop form: the loopback IP on a port of this sign-in's own.
+    redirect = urlsplit(page["redirect_uri"])
+    assert (redirect.scheme, redirect.hostname, redirect.path) == ("http", "127.0.0.1", owner.GOOGLE_PASTE_PATH)
+    assert 49152 <= redirect.port <= 65535 and page["client_id"] == _CLIENT["installed"]["client_id"]
     assert page["code_challenge_method"] == "S256" and "code_verifier" not in started["authorization_url"]
     assert callback.status_code == 400
     assert finished.status_code == 200, finished.text
     assert finished.json()["phase"] == "completed"
     assert account_tokens.read("google")["token"] == "fixture-access"
     form = parse_qs(exchanges[0].content.decode())
-    assert form["redirect_uri"] == [_PASTE] and form["code_verifier"][0]  # The verifier Row-Bot kept.
+    assert form["redirect_uri"] == [page["redirect_uri"]] and form["code_verifier"][0]  # The verifier Row-Bot kept.
     assert (again.status_code, again.json()["code"]) == (409, "mcp_auth_address_used")
 
 
 @pytest.mark.parametrize("address", [
-    "http://localhost/api/v1/accounts/google/auth/callback?state={state}&code=c",  # Another host.
-    "http://127.0.0.1:8080/api/v1/accounts/google/auth/callback?state={state}&code=c",  # Another port.
-    "http://127.0.0.1/api/v1/accounts/x/auth/callback?state={state}&code=c",  # Another path.
-    "https://127.0.0.1/api/v1/accounts/google/auth/callback?state={state}&code=c",  # Another scheme.
-    "http://127.0.0.1/api/v1/accounts/google/auth/callback?state={state}&code=c&code=d",  # Said twice.
-    "http://127.0.0.1/api/v1/accounts/google/auth/callback?state={state}&code=c&code_verifier=v",  # The exchange's.
-    "http://user@127.0.0.1/api/v1/accounts/google/auth/callback?state={state}&code=c",  # Credentials.
-    "http://127.0.0.1/api/v1/accounts/google/auth/callback?state={state}",  # No code or error.
+    "http://localhost:{port}{path}?state={state}&code=c",  # Another host.
+    "http://127.0.0.1:{other}{path}?state={state}&code=c",  # Another port.
+    "http://127.0.0.1{path}?state={state}&code=c",  # No port.
+    "http://127.0.0.1:{port}/api/v1/accounts/x/auth/callback?state={state}&code=c",  # Another path.
+    "https://127.0.0.1:{port}{path}?state={state}&code=c",  # Another scheme.
+    "http://127.0.0.1:{port}{path}?state={state}&code=c&code=d",  # Said twice.
+    "http://127.0.0.1:{port}{path}?state={state}&code=c&code_verifier=v",  # The exchange's.
+    "http://user@127.0.0.1:{port}{path}?state={state}&code=c",  # Credentials.
+    "http://127.0.0.1:{port}{path}?state={state}",  # No code or error.
     "not an address",
 ])
 def test_a_pasted_address_that_isnt_this_google_sign_ins_own_is_refused_and_changes_nothing(
@@ -700,8 +701,10 @@ def test_a_pasted_address_that_isnt_this_google_sign_ins_own_is_refused_and_chan
     with phone, browser:
         _, headers = bootstrap(phone)
         started = _start(phone, headers, phone.get("/api/v1/accounts/google/auth", headers=headers).json()).json()
-        state = _query(started["authorization_url"])["state"]
-        refused = _paste(phone, headers, started["command_id"], address.format(state=state))
+        page = _query(started["authorization_url"])
+        port = urlsplit(page["redirect_uri"]).port
+        refused = _paste(phone, headers, started["command_id"], address.format(
+            state=page["state"], port=port, other=port + 1 if port < 65535 else port - 1, path=owner.GOOGLE_PASTE_PATH))
         still = phone.get(f"/api/v1/accounts/google/auth/commands/{started['command_id']}", headers=headers).json()
 
     assert (refused.status_code, refused.json()["code"]) == (422, "mcp_auth_address_invalid")
@@ -716,11 +719,11 @@ def test_a_pasted_address_finishes_only_its_own_sign_in_while_it_waits(tmp_path,
     with phone, browser:
         _, headers = bootstrap(phone)
         started = _start(phone, headers, phone.get("/api/v1/accounts/google/auth", headers=headers).json()).json()
-        other = _paste(phone, headers, started["command_id"], f"{_PASTE}?state={'s' * 43}&code=c")
-        unknown = _paste(phone, headers, str(uuid4()), f"{_PASTE}?state={'s' * 43}&code=c")
-        state = _query(started["authorization_url"])["state"]
+        page = _query(started["authorization_url"])
+        other = _paste(phone, headers, started["command_id"], f"{page['redirect_uri']}?state={'s' * 43}&code=c")
+        unknown = _paste(phone, headers, str(uuid4()), f"{page['redirect_uri']}?state={'s' * 43}&code=c")
         phone.post(f"/api/v1/accounts/google/auth/commands/{started['command_id']}/cancel", headers=headers)
-        ended = _paste(phone, headers, started["command_id"], f"{_PASTE}?state={state}&code=c")
+        ended = _paste(phone, headers, started["command_id"], f"{page['redirect_uri']}?state={page['state']}&code=c")
 
     assert (other.status_code, other.json()["code"]) == (409, "mcp_auth_address_other")
     assert (unknown.status_code, unknown.json()["code"]) == (409, "mcp_auth_address_expired")
@@ -735,8 +738,9 @@ def test_googles_refusal_pasted_back_ends_the_sign_in_and_keeps_the_old_one(tmp_
     with phone, browser:
         _, headers = bootstrap(phone)
         started = _start(phone, headers, phone.get("/api/v1/accounts/google/auth", headers=headers).json()).json()
-        state = _query(started["authorization_url"])["state"]
-        denied = _paste(phone, headers, started["command_id"], f"{_PASTE}?state={state}&error=access_denied").json()
+        page = _query(started["authorization_url"])
+        denied = _paste(phone, headers, started["command_id"],
+                        f"{page['redirect_uri']}?state={page['state']}&error=access_denied").json()
 
     assert denied["phase"] == "failed" and "didn't allow" in denied["message"]
     assert exchanges == [] and account_tokens.read("google") == {"token": "original"}
