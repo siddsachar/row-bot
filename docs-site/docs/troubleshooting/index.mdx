@@ -45,7 +45,7 @@ Start with what Row-Bot already tells you. The sidebar's attention indicator app
 ## Chat, Tool, And Approval Problems
 
 - Check the model picker, the composer's **Mode** (Agent or Chat only), the conversation's agent profile, its **Approvals** setting, and the enabled tools.
-- If an action is waiting, approve or deny it in the conversation, from the sidebar's attention indicator, or from Overview. Approvals wait until you answer.
+- If an action is waiting, approve or deny it in the conversation, from the sidebar's attention indicator, or from Overview. Approvals wait until you answer, except a workflow run's: a newer run of that workflow replaces a run still waiting on its card.
 - If a step shows as skipped, it was denied and did not run.
 - If the sidebar says **View only on this computer**, this tab was opened by typing Row-Bot's address, so it can't change anything. Open Row-Bot from its window, or choose **Open in Browser** from its tray icon. See [Privacy And Safety](/docs/privacy-safety/#programs-on-this-computer-cant-act-as-you).
 - Ask Row-Bot to explain the last tool result if the transcript is unclear.
@@ -53,7 +53,7 @@ Start with what Row-Bot already tells you. The sidebar's attention indicator app
 
 ## Workflow Problems
 
-- Confirm the workflow is enabled, and that an earlier run isn't still waiting for approval: while one waits, the next scheduled run is skipped.
+- Confirm the workflow is enabled. If an earlier run is still working, the next scheduled run is skipped. If an earlier run is waiting for approval, the next run replaces it and withdraws that run's card, so answer approvals before the next run is due.
 - Run it once with **Run** before trusting a schedule.
 - Check delivery defaults and the channel's status in Monitor.
 
