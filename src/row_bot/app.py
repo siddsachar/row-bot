@@ -1443,6 +1443,13 @@ async def _cleanup_runtime(reason: str = "shutdown") -> bool:
         _shutdown_cleanup_started = False
         return False
     stop_performance_monitor()
+    # Kokoro's process, only if it ran (``tts_worker``).
+    _tts = sys.modules.get("row_bot.tts")
+    if _tts is not None:
+        try:
+            await asyncio.to_thread(_tts.stop_worker)
+        except Exception:
+            logger.debug("Stopping Kokoro's process failed", exc_info=True)
     # Run on this computer's model server (E1), only if it ran: it ends with the models it loaded.
     _local_server = sys.modules.get("row_bot.local_runtime.server")
     if _local_server is not None:

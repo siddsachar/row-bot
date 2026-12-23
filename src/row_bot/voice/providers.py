@@ -92,6 +92,12 @@ class LocalKokoroOutput:
         # Only the voice hears the person's pronunciations; captions and the chat keep the written words.
         return SynthesizedSpeech(self._tts.synthesize_wav_bytes(respelled(text), voice=voice), "audio/wav")
 
+    def release(self) -> None:
+        """Talk ended: Kokoro's process ends with it (``tts_worker``)."""
+        from row_bot import tts
+
+        tts.stop_worker()
+
 
 def speech_to_text_provider(
     mode: SpeechMode,
