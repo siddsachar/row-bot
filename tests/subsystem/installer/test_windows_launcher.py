@@ -321,3 +321,17 @@ def test_a_polite_close_quits_row_bot_as_the_tray_does(install):
         if exe.poll() is None:
             exe.kill()
     assert [run["args"] for run in install.launches()] == [[], ["--quit"]]
+
+def test_an_editors_mcp_bridge_runs_the_active_version_once_and_never_supervises(install):
+    install.version("5.2.0", 0)
+    install.version("5.2.1", 3, 3)
+    layout.write_state(install.root, layout.InstallState(active="5.2.1", previous="5.2.0", pending_verification=True))
+
+    result = install.run("mcp", "--editor", "codex")
+
+    # Its exit is the bridge's own: never retried, never counted toward a rollback.
+    assert result.returncode == 3
+    assert [(launch["version"], launch["args"]) for launch in install.launches()] == [
+        ("5.2.1", ["mcp", "--editor", "codex"])]
+    state = layout.read_state(install.root)
+    assert (state.active, state.pending_verification, state.unverified_launches) == ("5.2.1", True, 0)

@@ -581,7 +581,7 @@ static const wchar_t *forwarded_arguments(void)
  * macOS host. */
 static int is_terminal_command(const wchar_t *arguments)
 {
-    static const wchar_t *const words[] = {L"run", L"access", L"plugins", L"--help", L"-h", L"--version",
+    static const wchar_t *const words[] = {L"run", L"access", L"plugins", L"mcp", L"--help", L"-h", L"--version",
                                            L"--compact-chats", L"--restore-data"};
     size_t length = wcscspn(arguments, L" \t="), index;
 
@@ -770,6 +770,13 @@ static void show_error(const wchar_t *message)
         return;
     }
     MessageBoxW(NULL, message, L"Row-Bot", MB_OK | MB_ICONERROR);
+}
+
+/* An editor's `Row-Bot.exe mcp ...`: the bridge runs beside the app, never as its supervisor. */
+static int editor_bridge(void)
+{
+    const wchar_t *arguments = forwarded_arguments();
+    return wcsncmp(arguments, L"mcp", 3) == 0 && (arguments[3] == 0 || arguments[3] == L' ' || arguments[3] == L'\t');
 }
 
 /* One supervising launcher per install and data folder; a second start only hands over. */

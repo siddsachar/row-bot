@@ -11301,6 +11301,13 @@ class LinkedFrom(WireModel):
     kind: Literal["message", "reply"] = "message"
 
 
+class FromEditor(WireModel):
+    """The editor the person typed a message in (``row-bot mcp``, E4)."""
+
+    id: str = Field(pattern=r"^[a-z][a-z0-9-]{0,31}$")
+    name: str = Field(min_length=1, max_length=64)
+
+
 class HeldMessage(WireModel):
     """A message another conversation left for a workflow's next run, shown under that run's line."""
 
@@ -11378,6 +11385,8 @@ class TranscriptRow(WireModel):
     mid_turn: bool = False
     # A message from another conversation (5.3.1 C, note "linked"): where it came from.
     linked_from: LinkedFrom | None = None
+    # The person's message typed in an editor (E4): which one ("From Claude Code").
+    from_editor: FromEditor | None = None
     # A workflow run's line (note "continuation"): the messages other conversations left for that run.
     held: list[HeldMessage] = Field(default_factory=list, max_length=10)
     # The person's message had a pasted key or sign-in code removed (V17): the chat says so under it.
