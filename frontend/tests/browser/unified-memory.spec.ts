@@ -193,6 +193,9 @@ test('twenty warm thousand-row opens and ten-thousand-row retained heap meet bou
   const cdp = await context.newCDPSession(page);
   const renderedShapes = async () => {
     const log = page.getByRole('log', { name: 'Conversation', exact: true });
+    // A chat draws its newest messages first and the ones above them next:
+    // the log is busy until the whole window is drawn.
+    await expect(log).not.toHaveAttribute('aria-busy', 'true');
     // Tool calls and their results fold into one activity row per turn.
     const shapes = {
       toolResults: await log.locator('.activity-row').count(),
@@ -224,12 +227,12 @@ test('twenty warm thousand-row opens and ten-thousand-row retained heap meet bou
       .getByText('History row 10000', { exact: true }),
   ).toBeVisible();
   const hydrationMs = performance.now() - hydrationStart;
+  const shapes10000 = await renderedShapes();
   await cdp.send('HeapProfiler.collectGarbage');
   const large = await cdp.send('Runtime.getHeapUsage');
   const rows10000 = await page
     .locator('[role="log"] [data-message-id]')
     .count();
-  const shapes10000 = await renderedShapes();
   expect(shapes10000).toEqual(shapes1000);
   const delta = large.usedSize - baseline.usedSize;
   await writeEvidence(testInfo, 'PB03-PB07-real-history', {

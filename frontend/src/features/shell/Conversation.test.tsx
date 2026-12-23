@@ -6038,9 +6038,12 @@ describe('a long chat', () => {
     await act(async () => conversation());
     expect(drawn()).toBe(16);
     expect(screen.getByText('Message 99')).toBeInTheDocument();
+    // The log says it is still being drawn, so nothing reads it half done.
+    expect(screen.getByRole('log')).toHaveAttribute('aria-busy', 'true');
 
     await act(async () => frames.splice(0).forEach((next) => next(0)));
     expect(drawn()).toBe(100);
+    expect(screen.getByRole('log')).not.toHaveAttribute('aria-busy');
     // In order, and apart from what a screen reader reads out as new.
     expect(
       screen.getAllByText(/^Message \d+$/).map((each) => each.textContent),
@@ -6137,6 +6140,7 @@ describe('a long chat', () => {
     height(0);
     await act(async () => conversation());
     expect(drawn()).toBe(100);
+    expect(screen.getByRole('log')).not.toHaveAttribute('aria-busy');
   });
 });
 
