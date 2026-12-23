@@ -362,6 +362,7 @@ def _plan(tmp_path: Path, **browser) -> runner.Plan:
 
 class _FakeBrowser:
     pid = 4242
+    started = 1000.0
 
     def wait(self, timeout=None):
         return 0
@@ -735,21 +736,22 @@ def test_a_recorded_shape_loads_into_the_fake_desktop(turn, desktop: FakeDesktop
         assert {"File", "Save"} <= set(shown)
 
 
-def test_stopping_the_scratch_browser_stops_its_profiles_strays_and_nothing_of_the_persons(tmp_path, monkeypatch):
+def test_stopping_the_scratch_browser_stops_strays_on_its_own_profile_since_it_started_and_nothing_else(tmp_path, monkeypatch):
     import psutil
 
     profile = tmp_path / "edge-profile"
     profile.mkdir()
 
     class _Process:
-        def __init__(self, pid, name, cmdline):
-            self.info = {"pid": pid, "name": name, "cmdline": cmdline}
+        def __init__(self, pid, name, cmdline, started=1001.0):
+            self.info = {"pid": pid, "name": name, "cmdline": cmdline, "create_time": started}
 
     running = [
         _Process(7292, "msedge.exe", ["msedge.exe", "--type=utility", f'--user-data-dir="{profile}"']),  # A stray.
         _Process(8000, "msedge.exe", ["msedge.exe", "--user-data-dir=C:/Users/person/Edge"]),  # The person's Edge.
         _Process(8100, "msedge.exe", ["msedge.exe"]),  # The person's Edge, its default profile.
-        _Process(8200, "python.exe", ["python.exe", f"--user-data-dir={profile}"]),  # Not a browser.
+        _Process(8200, "msedge.exe", ["msedge.exe", f"--user-data-dir={profile}"], started=900.0),  # Before the run.
+        _Process(8300, "renamed.exe", ["renamed.exe", f"--user-data-dir={profile}"]),  # Its name doesn't matter.
     ]
     monkeypatch.setattr(psutil, "process_iter", lambda attrs=None: iter(running))
     stopped: list[int] = []
@@ -758,4 +760,4 @@ def test_stopping_the_scratch_browser_stops_its_profiles_strays_and_nothing_of_t
 
     runner.stop_scratch_browser(plan, _FakeBrowser())
 
-    assert stopped == [4242, 7292] and not profile.exists()
+    assert stopped == [4242, 7292, 8300] and not profile.exists()
