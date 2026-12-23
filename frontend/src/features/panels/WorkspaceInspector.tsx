@@ -1769,9 +1769,9 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
         )}
         <span
           className="dev-strip-item"
-          title={`Network in the sandbox: ${humanizeToken(policy.sandbox_network)}${networkNote ? ', off for now' : ''}`}
+          title={`Network in the container: ${humanizeToken(policy.sandbox_network)}${networkNote ? ', off for now' : ''}`}
         >
-          {policy.execution_mode === 'docker' ? 'Docker sandbox' : 'Local'}
+          {policy.execution_mode === 'docker' ? 'Container' : 'Local'}
           {policy.execution_mode === 'docker'
             ? ` · network ${sandboxNetwork}`
             : ''}
@@ -1809,10 +1809,10 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
                   <dt>Runs in</dt>
                   <dd>
                     {policy.execution_mode === 'docker'
-                      ? 'Docker sandbox'
+                      ? 'A container (Docker)'
                       : place.label}
                   </dd>
-                  <dt>Sandbox network</dt>
+                  <dt>Container network</dt>
                   <dd>{humanizeToken(policy.sandbox_network)}</dd>
                   {(
                     [
@@ -1834,10 +1834,10 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
                 <p className="muted dev-safety-network">
                   {policy.execution_mode === 'docker'
                     ? policy.sandbox_network === 'off'
-                      ? 'The sandbox’s network is off, as it is by default: commands there can’t reach the internet.'
-                      : `The sandbox’s network is ${humanizeToken(policy.sandbox_network).toLowerCase()} for this folder (it is off by default).`
-                    : 'In the Docker sandbox, commands run with the network off by default.'}{' '}
-                  Prepare sandbox turns it on only while it installs the
+                      ? 'The container’s network is off, as it is by default: commands there can’t reach the internet.'
+                      : `The container’s network is ${humanizeToken(policy.sandbox_network).toLowerCase()} for this folder (it is off by default).`
+                    : 'In a container, commands run with the network off by default.'}{' '}
+                  Prepare container turns it on only while it installs the
                   project’s test tools (from pyproject.toml, requirements files
                   or package.json), then turns it off again. It follows your
                   Approvals, like any install.

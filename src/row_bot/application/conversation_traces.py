@@ -56,16 +56,17 @@ _VIDEO_PROJECT_LINE = re.compile(r"Video project (vid-[0-9a-f]{8}): ")
 # quiet line instead, never the arguments or Python.
 _REQUEST_TO_FIX = re.compile(r"Error invoking tool '[^'\n]{1,180}' with kwargs |Error: \S{1,180} is not a valid tool, try one of \[|"
                              r"There is no tool named \S{1,180}, and nothing ran\.")
-# Prepare sandbox (F18): the job a developer_prepare_sandbox step started or followed, by its handle line;
-# and a sandbox test run that failed for want of its tools, which the chat offers to prepare.
-_SANDBOX_JOB_LINE = re.compile(r"Sandbox job (prep-[0-9a-f]{8}): ")
+# Prepare container (F18): the job a developer_prepare_sandbox step started or followed, by its handle line;
+# and a container test run that failed for want of its tools, which the chat offers to prepare. Results
+# from before X9 said "Sandbox" for the container, so both words still match.
+_SANDBOX_JOB_LINE = re.compile(r"(?:Container|Sandbox) job (prep-[0-9a-f]{8}): ")
 # A sandbox (a second Row-Bot on made-up data) a sandbox step made, started, stopped or reset: its card.
 _ROW_BOT_SANDBOX_LINE = re.compile(r"Sandbox (box-[0-9a-f]{8}): ")
 # A sandbox's reply, the last line of a send or answer: its name, then its words on one line.
 _SANDBOX_REPLY_LINE = re.compile(r'^"(.{1,80})" sandbox replied: «(.+)»$')
 MAX_SANDBOX_REPLY_CHARS = 6000
 _SANDBOX_RUN_TOOLS = frozenset({"developer_run_detected_test", "developer_run_command"})
-_UNPREPARED_LINE = re.compile(r"^Sandbox not ready for tests: (pytest)?", re.MULTILINE)
+_UNPREPARED_LINE = re.compile(r"^(?:Container|Sandbox) not ready for tests: (pytest)?", re.MULTILINE)
 # A background process a step started (F1) or a command that carried on in the background (F6):
 # the result's first line after its approval line names it; command output only ever follows.
 _PROCESS_TOOLS = frozenset({"run_command", "start_process"})

@@ -58,7 +58,7 @@ class Place:
 
     folder: str
     workspace_id: str  # The conversation's code folder; '' for the person's workspace folder.
-    # "row-bot (Docker sandbox, network off)", "row-bot", "Row-Bot's workspace (~/Work)": what the person approves.
+    # "row-bot (container, network off)", "row-bot", "Row-Bot's workspace (~/Work)": what the person approves.
     runs_in: str
     docker: bool = False
     network: str = ""
@@ -98,7 +98,7 @@ def place_for(conversation_id: str) -> Place:
         docker = workspace.execution_mode == "docker"
         network = str(workspace.sandbox_network or "off") if docker else ""
         name = str(workspace.name or Path(workspace.path).name)
-        runs_in = f"{name} (Docker sandbox, {_NETWORK_WORDS.get(network, 'network off')})" if docker else name
+        runs_in = f"{name} (container, {_NETWORK_WORDS.get(network, 'network off')})" if docker else name
         return Place(str(Path(workspace.path)), str(workspace.id), runs_in, docker, network)
     folder = workspace_folder()
     shown = display_path(folder)
@@ -149,7 +149,7 @@ def _refusal(place: Place, level: str, kind: Mapping[str, Any]) -> CheckRefused 
     if kind.get("shell") in {"blocked", "private_data"}:
         return CheckRefused(REFUSED, _REFUSED_WORDS)
     if place.docker and place.network == "off" and kind.get("action") in {"run_network", "run_install"}:
-        return CheckRefused(REFUSED, "That command needs the network, and this code folder's Docker sandbox "
+        return CheckRefused(REFUSED, "That command needs the network, and this code folder's container "
                                      "has it off.")
     if level == "block" and not kind.get("read_only"):
         return CheckRefused(READ_ONLY, _READ_ONLY_WORDS)

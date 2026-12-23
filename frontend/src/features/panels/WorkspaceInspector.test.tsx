@@ -430,7 +430,7 @@ describe('Developer inspector', () => {
 
   it('says when a networked sandbox is running with its network off, and why', async () => {
     const note =
-      "The sandbox's network is off for now. Row-Bot couldn't start the sandbox's network gate: no python3. Row-Bot tries again with the next command.";
+      "The container's network is off for now. Row-Bot couldn't start the container's network gate: no python3. Row-Bot tries again with the next command.";
     const docker = {
       ...fixture,
       policy: {
@@ -448,7 +448,7 @@ describe('Developer inspector', () => {
     const strip = await screen.findByRole('group', {
       name: 'Repository status',
     });
-    expect(strip).toHaveTextContent('Docker sandbox · network off for now');
+    expect(strip).toHaveTextContent('Container · network off for now');
     expect(
       screen.getByText(note, { selector: '.dev-network-note span' }),
     ).toBeInTheDocument();
@@ -460,7 +460,7 @@ describe('Developer inspector', () => {
     render(<WorkspaceInspector {...running} />);
     expect(
       await screen.findByRole('group', { name: 'Repository status' }),
-    ).toHaveTextContent('Docker sandbox · network on');
+    ).toHaveTextContent('Container · network on');
     expect(screen.queryByText(/network is off for now/)).toBeNull();
   });
 

@@ -395,7 +395,7 @@ def _collect_snapshot_sync(workspace_id: str, thread_id: str | None) -> Inspecto
                 message=str(exc),
             )
     else:
-        sandbox_probe = SandboxProbe(False, message="Docker Sandbox is not active.")
+        sandbox_probe = SandboxProbe(False, message="Commands don't run in a container.")
         sandbox_status = None
     try:
         sandbox_pending_changes = list_pending_changes(workspace_id=workspace.id, thread_id=thread_id)

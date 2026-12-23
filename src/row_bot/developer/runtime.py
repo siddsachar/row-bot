@@ -1099,7 +1099,7 @@ def run_workspace_command(
         return refused
     decision = decide_action(approval_mode, action)  # type: ignore[arg-type]
     if decision.requires_approval and detected_test and getattr(workspace, "execution_mode", "") == "docker":
-        decision = ApprovalDecision("allow", "The project's detected commands run in the sandbox without asking.")
+        decision = ApprovalDecision("allow", "The project's detected commands run in the container without asking.")
     if decision.requires_approval and confirmed:
         decision = ApprovalDecision("allow", "User explicitly approved this command.")
     decision = _apply_docker_network_policy(workspace, action, decision)
@@ -1339,7 +1339,7 @@ def _apply_docker_network_policy(workspace, action: str, decision: ApprovalDecis
         label = "package install" if action == "run_install" else "network command"
         return ApprovalDecision(
             "block",
-            f"Docker Sandbox network is Off. Switch the sandbox network policy to Ask or On before running this {label}.",
+            f"The container network is Off. Switch the container network to Ask or On before running this {label}.",
         )
     return decision
 

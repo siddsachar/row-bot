@@ -383,13 +383,13 @@ const EXACT: Record<string, Verb> = {
     GitPullRequest,
   ),
   developer_import_sandbox_changes: verb(
-    'Applied the sandbox changes',
-    'Applying the sandbox changes',
+    'Applied the container changes',
+    'Applying the container changes',
     FilePen,
   ),
   developer_prepare_sandbox: verb(
-    'Prepared the sandbox',
-    'Preparing the sandbox',
+    'Prepared the container',
+    'Preparing the container',
     PackageOpen,
   ),
   developer_read_file: verb('Read a file', 'Reading a file', FileText),
