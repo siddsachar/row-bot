@@ -19,6 +19,7 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import statistics
 import subprocess
 import sys
@@ -75,6 +76,38 @@ def safe_data_dir(path: Path) -> Path:
     if (path / ".git").exists():
         raise RunnerError("that is a checkout, not a data folder")
     return path
+
+
+# A picture in a stored thread: PNG or JPEG bytes, raw or base64.
+_PICTURE = ("instr(cast({c} as blob), x'89504e47') > 0 or instr(cast({c} as blob), x'ffd8ff') > 0 "
+            "or instr({c}, 'iVBORw0KG') > 0 or instr({c}, '/9j/') > 0")
+
+
+def drop_pictures(data_dir: Path) -> int:
+    """Delete, unseen, every thread in the scratch *data_dir*'s thread store that holds a picture, and VACUUM so
+    the bytes are gone: the suite runs in the person's own apps, so a screenshot may show their files, photos or
+    mail. The run's text (the row, the step lines) is kept elsewhere. Returns how many threads went."""
+
+    store = safe_data_dir(data_dir) / "threads.db"
+    if not store.is_file():
+        return 0
+    with contextlib.closing(sqlite3.connect(store)) as con:
+        tables = {name for (name,) in con.execute("select name from sqlite_master where type='table'")}
+        threads: set[str] = set()
+        for table, column in (("checkpoints", "checkpoint"), ("writes", "value")):
+            if table in tables:
+                threads |= {thread for (thread,) in con.execute(
+                    f"select distinct thread_id from {table} where {_PICTURE.format(c=column)}")}
+        if not threads:
+            return 0
+        marks = ",".join("?" * len(threads))
+        for table in sorted(tables):
+            columns = {row[1] for row in con.execute(f'pragma table_info("{table}")')}
+            if "thread_id" in columns:
+                con.execute(f'delete from "{table}" where thread_id in ({marks})', sorted(threads))
+        con.commit()
+        con.execute("vacuum")
+    return len(threads)
 
 
 def child_env(data_dir: Path) -> dict[str, str]:
@@ -596,6 +629,7 @@ def run_task(plan: Plan, task: tasks.Task, number: int, pages: web.PageServer | 
     (plan.out / "steps").mkdir(exist_ok=True)
     (plan.out / "steps" / f"{name}.txt").write_text("\n".join(measure.step_lines(log)) + "\n", encoding="utf-8")
     shutil.rmtree(raw, ignore_errors=True)  # The answer, trajectory, full log and cards: not kept (privacy).
+    drop_pictures(plan.data_dir)  # Screenshots of the person's apps aren't kept in the thread store either.
     return result
 
 

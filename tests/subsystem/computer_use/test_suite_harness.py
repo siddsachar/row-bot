@@ -563,6 +563,40 @@ def test_the_runner_refuses_the_owners_own_profile(tmp_path, monkeypatch):
     assert runner.safe_data_dir(tmp_path / "scratch") == (tmp_path / "scratch").resolve()
 
 
+def test_threads_holding_a_screenshot_are_dropped_from_the_scratch_store_and_text_only_ones_kept(tmp_path):
+    import base64
+    import sqlite3
+
+    data = tmp_path / "scratch"
+    data.mkdir()
+    store = data / "threads.db"
+    png = b"\x89PNG\r\n\x1a\n" + b"\0" * 64
+    with sqlite3.connect(store) as con:
+        con.execute("create table checkpoints (thread_id text, checkpoint blob)")
+        con.execute("create table writes (thread_id text, value blob)")
+        con.execute("create table thread_meta (thread_id text, title text)")
+        con.executemany("insert into checkpoints values (?, ?)", [
+            ("run_pic", b"state " + png), ("run_text", b"state: clicked Save"),
+            ("run_b64", b"text"), ("run_b64", b"text again")])
+        con.execute("insert into writes values (?, ?)", ("run_b64", base64.b64encode(png)))
+        con.executemany("insert into thread_meta values (?, ?)", [(t, t) for t in ("run_pic", "run_text", "run_b64")])
+
+    assert runner.drop_pictures(data) == 2
+
+    with sqlite3.connect(store) as con:
+        left = {table: sorted({t for (t,) in con.execute(f"select thread_id from {table}")})
+                for table in ("checkpoints", "writes", "thread_meta")}
+    assert left == {"checkpoints": ["run_text"], "writes": [], "thread_meta": ["run_text"]}
+    assert runner.drop_pictures(data) == 0
+    assert runner.drop_pictures(tmp_path / "empty") == 0  # No store: nothing to do.
+
+
+def test_dropping_pictures_never_touches_the_persons_own_profile(tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    with pytest.raises(runner.RunnerError):
+        runner.drop_pictures(tmp_path / ".row-bot")
+
+
 def test_the_child_gets_the_scratch_folder_and_no_other_row_bot_setting(tmp_path, monkeypatch):
     monkeypatch.setenv("ROW_BOT_RUN_MODEL", "x")
     env = runner.child_env(tmp_path)
