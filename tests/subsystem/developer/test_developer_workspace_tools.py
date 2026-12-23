@@ -1112,6 +1112,39 @@ def test_an_agent_branch_switch_makes_the_workspace_card_read_the_folder_again(t
     assert list(inspector_snapshot._snapshots) == [("other", thread_id)]
 
 
+def test_a_git_step_in_a_folder_that_isnt_a_repository_says_so(tmp_path, reload_for_data_dir):
+    """qwen's WP7 check: a branch asked for in a new code folder came back as 'exit status 128'."""
+    storage, tool_context, _edits, _ledger, _sandbox_runtime, developer_tool = _fresh_modules(tmp_path, reload_for_data_dir)
+    folder = tmp_path / "notes-app"
+    folder.mkdir()
+    (folder / "README.md").write_text("Notes app", encoding="utf-8")
+    workspace = storage.add_or_update_local_workspace(str(folder))
+    storage.set_workspace_approval_mode(workspace.id, "full")
+    thread_id = storage.ensure_workspace_thread(workspace.id)
+    tools = {tool.name: tool for tool in developer_tool.DeveloperTool().as_langchain_tools()}
+    tokens = tool_context.set_context(workspace_id=workspace.id, thread_id=thread_id)
+    try:
+        for name, args in (("developer_create_branch", {"branch_name": "readme-update"}),
+                           ("developer_commit_changes", {"message": "Add README"})):
+            with pytest.raises(Exception) as failed:  # the agent's tool error is its text
+                tools[name].invoke(args)
+            assert str(failed.value).startswith("This code folder isn't a Git repository yet")
+    finally:
+        tool_context.reset_context(tokens)
+
+    assert not (folder / ".git").exists()
+
+
+def test_a_git_step_that_fails_says_what_git_said(tmp_path):
+    from row_bot.developer import git as dev_git
+
+    repo = tmp_path / "repo"
+    _init_repo(repo)
+
+    with pytest.raises(dev_git.GitError, match="^git switch failed: fatal: invalid reference: no-such-branch"):
+        dev_git.switch_branch(str(repo), "no-such-branch")
+
+
 _DATES = "line one\nline two\nline three\nline four\nline five\nline six\nline seven\n"
 
 
