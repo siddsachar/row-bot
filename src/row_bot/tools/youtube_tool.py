@@ -164,7 +164,7 @@ class YouTubeTool(BaseTool):
                     "Fetch the transcript (captions/subtitles) of a YouTube video. "
                     "Input a YouTube URL or video ID. Returns the full transcript text. "
                     "Use this when a user shares a YouTube link or asks to summarize "
-                    "a specific video. Pair with youtube_search to find then read videos."
+                    "a specific video. Find videos with web_search (source youtube)."
                 ),
                 args_schema=_YouTubeTranscriptInput,
             ),
