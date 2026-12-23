@@ -50,7 +50,6 @@ from row_bot.prompt_context import (
 from langchain_core.messages import ToolMessage, AIMessage, HumanMessage, SystemMessage, BaseMessage
 from langchain_core.messages.ai import add_usage
 from langchain_core.messages.utils import count_tokens_approximately
-from langchain_core.utils.function_calling import convert_to_openai_tool
 from langgraph.types import interrupt, Command
 from row_bot.threads import pick_or_create_thread, checkpointer
 import logging
@@ -7588,11 +7587,16 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
                 lc_tools = []
 
             from langgraph.prebuilt import ToolNode
+
+            from row_bot.providers.tool_schema import provider_tool
             tool_node = ToolNode(lc_tools, wrap_tool_call=_wrap_platform_tool_call) if lc_tools else None
+            # The tools as the provider is sent them (WP8: without defaults that only say "not given"); the same ones
+            # size the request and key its cache. The tool node runs the tools themselves.
+            sent_tools = tuple(provider_tool(tool) for tool in tool_node.tools_by_name.values()) if tool_node else ()
             agent = create_react_agent(
-                # Binds the same tools create_react_agent would, and makes each call (overflow
-                # retry, a resumed call's request, calibration; see _AgentModelCall).
-                model=_AgentModelCall(llm, list(tool_node.tools_by_name.values()) if tool_node is not None else []),
+                # Binds the tools as sent, where create_react_agent would bind the tools themselves, and makes
+                # each call (overflow retry, a resumed call's request, calibration; see _AgentModelCall).
+                model=_AgentModelCall(llm, list(sent_tools)),
                 tools=tool_node if tool_node is not None else [],
                 prompt=None,
                 pre_model_hook=_pre_model_trim,
@@ -7614,7 +7618,7 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
                 "deferred_tool_names": frozenset(name for name in deferred_names if name not in bound_names),
                 "tool_parents": tuple(sorted(effective_parent_names)),
                 "bound_schema_tokens": estimate_bound_tool_schema_tokens(lc_tools),
-                "canonical_tools": tuple(convert_to_openai_tool(tool) for tool in lc_tools),
+                "canonical_tools": tuple(provider_tool(tool) for tool in lc_tools),
                 "third_party_tool_names": frozenset(
                     str(getattr(entry["tool"], "name", "") or "")
                     for entry in external_entries
