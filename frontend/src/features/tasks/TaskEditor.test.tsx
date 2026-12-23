@@ -1128,22 +1128,28 @@ it('saves Say to run phrases typed with commas, beside the schedule', async () =
   );
 });
 
-it('says plainly why a phrase was refused and keeps the words to change', async () => {
+it('shows a refused phrase by its field, and clears it once the field changes', async () => {
   const callbacks = props({
     taskId: 'task-a',
     save: vi.fn().mockRejectedValue({ code: 'say_to_run_end_voice' }),
   });
   render(<TaskEditor {...callbacks} />);
   await screen.findByDisplayValue('Saved workflow');
-  fireEvent.change(screen.getByLabelText('Say to run'), {
-    target: { value: 'end voice' },
-  });
+  const field = screen.getByLabelText('Say to run');
+  fireEvent.change(field, { target: { value: 'end voice' } });
   await act(async () =>
     fireEvent.click(screen.getByRole('button', { name: 'Save workflow' })),
   );
-  expect(screen.getByRole('alert')).toHaveTextContent(
-    'Talk keeps that phrase for End voice. Choose other words.',
-  );
-  expect(screen.getByLabelText('Say to run')).toHaveValue('end voice');
+  const reason = 'Talk keeps that phrase for End voice. Choose other words.';
+  // Only by the field: the page-top alert is for the whole workflow.
+  expect(screen.getAllByRole('alert')).toHaveLength(1);
+  expect(field).toHaveAccessibleDescription(reason);
+  expect(field).toHaveAttribute('aria-invalid', 'true');
+  expect(field).toHaveValue('end voice');
   expect(screen.getByRole('button', { name: 'Save workflow' })).toBeEnabled();
+  // Changing the words takes the old reason away at once.
+  fireEvent.change(field, { target: { value: 'daily standup' } });
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(field).not.toHaveAttribute('aria-invalid');
+  expect(field).not.toHaveAccessibleDescription(reason);
 });

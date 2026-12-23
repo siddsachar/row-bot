@@ -192,17 +192,22 @@ test('Say to run: a phrase set in the workflow editor is listed in Settings › 
   await editor
     .getByRole('button', { name: 'Save workflow', exact: true })
     .click();
-  await expect(editor.getByRole('alert')).toContainText(
-    'Talk keeps that phrase for End voice.',
+  // The reason is by the field (its description), not in the page-top alert.
+  await expect(field).toHaveAccessibleDescription(
+    'Talk keeps that phrase for End voice. Choose other words.',
   );
-  await field.fill('daily standup, standup');
+  await expect(editor.getByRole('alert')).toHaveCount(1);
+  await expect(field).toHaveValue('end voice');
   await field.scrollIntoViewIfNeeded();
   for (const appearance of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: appearance });
     await assertNoOverflow(page);
-    await screenshot(page, info, `say-to-run-editor-${appearance}`);
-    await accessibility(page, info, `say-to-run-editor-${appearance}`);
+    await screenshot(page, info, `say-to-run-editor-refused-${appearance}`);
+    await accessibility(page, info, `say-to-run-editor-refused-${appearance}`);
   }
+  // Changing the words takes the reason away at once.
+  await field.fill('daily standup, standup');
+  await expect(editor.getByRole('alert')).toHaveCount(0);
   await editor
     .getByRole('button', { name: 'Save workflow', exact: true })
     .click();
@@ -229,9 +234,15 @@ test('Say to run: a phrase set in the workflow editor is listed in Settings › 
     .first()
     .click();
   const edit = page.getByRole('form', { name: 'Edit task', exact: true });
-  await expect(
-    edit.getByRole('textbox', { name: 'Say to run', exact: true }),
-  ).toHaveValue('daily standup, standup');
+  const saved = edit.getByRole('textbox', { name: 'Say to run', exact: true });
+  await expect(saved).toHaveValue('daily standup, standup');
+  await saved.scrollIntoViewIfNeeded();
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await assertNoOverflow(page);
+    await screenshot(page, info, `say-to-run-editor-saved-${appearance}`);
+    await accessibility(page, info, `say-to-run-editor-saved-${appearance}`);
+  }
   await edit.getByRole('button', { name: 'Cancel', exact: true }).click();
   // Leave nothing behind for the specs after this one.
   await searchWorkflows(page, name);

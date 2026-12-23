@@ -3085,7 +3085,7 @@
   gap: 8px;
   max-width: 560px;
 }
-.settings-skill-phrases > .field {
+.settings-skill-phrases > .say-to-run-field {
   flex: 1;
   min-width: 0;
 }

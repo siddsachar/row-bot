@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { Field, Input } from '../../ui/primitives';
 
 /** At most this many phrases on one workflow or skill (the server checks it too). */
@@ -26,12 +26,16 @@ export default function SayToRunField({
   onChange,
   kind,
   disabled,
+  error,
 }: {
   value: readonly string[];
   onChange: (phrases: string[]) => void;
   kind: 'workflow' | 'skill';
   disabled?: boolean;
+  /** Why the last save refused these phrases; the owner clears it once they change. */
+  error?: string;
 }) {
+  const errorId = useId();
   // The words as typed (a trailing comma stays while the next phrase is written).
   const [text, setText] = useState(() => value.join(', '));
   useEffect(() => {
@@ -41,30 +45,38 @@ export default function SayToRunField({
   }, [value]);
   const tooMany = phrasesOf(text).length > MAX_PHRASES;
   return (
-    <Field
-      label="Say to run"
-      hint={
-        tooMany
-          ? `Up to ${MAX_PHRASES} phrases.`
-          : kind === 'workflow'
-            ? 'Say it on its own in Talk to start this workflow. Separate phrases with commas.'
-            : 'Say it on its own in Talk to use this skill. Separate phrases with commas.'
-      }
-    >
-      <Input
-        aria-label="Say to run"
-        value={text}
-        placeholder={kind === 'workflow' ? 'morning brief' : 'plan my trip'}
-        maxLength={200}
-        autoComplete="off"
-        spellCheck={false}
-        disabled={disabled}
-        aria-invalid={tooMany || undefined}
-        onChange={(event) => {
-          setText(event.target.value);
-          onChange(phrasesOf(event.target.value).slice(0, MAX_PHRASES));
-        }}
-      />
-    </Field>
+    <div className="say-to-run-field">
+      <Field
+        label="Say to run"
+        hint={
+          tooMany
+            ? `Up to ${MAX_PHRASES} phrases.`
+            : kind === 'workflow'
+              ? 'Say it on its own in Talk to start this workflow. Separate phrases with commas.'
+              : 'Say it on its own in Talk to use this skill. Separate phrases with commas.'
+        }
+      >
+        <Input
+          aria-label="Say to run"
+          value={text}
+          placeholder={kind === 'workflow' ? 'morning brief' : 'plan my trip'}
+          maxLength={200}
+          autoComplete="off"
+          spellCheck={false}
+          disabled={disabled}
+          aria-invalid={tooMany || Boolean(error) || undefined}
+          aria-describedby={error ? errorId : undefined}
+          onChange={(event) => {
+            setText(event.target.value);
+            onChange(phrasesOf(event.target.value).slice(0, MAX_PHRASES));
+          }}
+        />
+      </Field>
+      {error && (
+        <p className="say-to-run-error" id={errorId} role="alert">
+          {error}
+        </p>
+      )}
+    </div>
   );
 }

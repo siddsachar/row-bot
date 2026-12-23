@@ -4141,3 +4141,13 @@
   flex: none;
   margin-block: -4px;
 }
+
+/* Say to run: why the last save refused the phrases, by the field, until it changes. */
+.say-to-run-error {
+  margin: 4px 0 0;
+  color: var(--status-danger-text);
+  font-size: var(--type-size-metadata);
+}
+.say-to-run-field .input.input[aria-invalid='true'] {
+  border-color: var(--status-danger-text);
+}
