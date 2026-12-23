@@ -29,7 +29,9 @@ from row_bot.migration.core import (
     make_item_id,
     normalize_provider,
 )
-from row_bot.migration.detection import MigrationScan, detect_hermes_source, detect_openclaw_source, detect_source
+from row_bot.migration.detection import (
+    SECRETS_NOTE, MigrationScan, detect_hermes_source, detect_openclaw_source, detect_source,
+)
 
 try:
     import yaml
@@ -203,6 +205,8 @@ def _plan_from_items(
     target_root: Path,
     include_secrets: bool,
 ) -> MigrationPlan:
+    if include_secrets:  # already on: the note telling the person to turn it on would only confuse
+        warnings = [warning for warning in warnings if warning != SECRETS_NOTE]
     if any(entry.relative_path in _CRON for entry in scan.entries):
         warnings.append(CRON_NOTE)
     if any(item.status == MigrationStatus.CONFLICT for item in items):
