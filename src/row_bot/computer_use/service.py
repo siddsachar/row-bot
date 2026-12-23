@@ -1,7 +1,10 @@
 """Computer use: Row-Bot works in an app on this computer with the real mouse and keyboard, in view.
 
 One session at a time (there is one mouse): it belongs to the chat whose turn
-is using the computer and ends with that turn. While the turn does other work
+is using the computer and ends with that turn. Across every Row-Bot on the
+desktop too: a session holds the desktop's lock (``screen_lock``) from its
+start to its end, and while another Row-Bot holds it nothing is sent or asked
+(23 Dec: two Row-Bots drove one screen at once). While the turn does other work
 (a tool that isn't ``computer`` still running after ``OTHER_WORK_SECONDS``, or
 the person's hand on the mouse when Row-Bot hasn't used it for
 ``ASIDE_SECONDS``) it is set aside: the Stop bar goes, the
@@ -71,6 +74,8 @@ SHOW_SHAPES = ("circle", "box", "arrow", "label", "clear")
 # A mark with no control under it rings this much of the picture around its point.
 _SHOW_REACH = 24
 SETUP_FIX = "Open Settings › System › Browser and computer use › Set up…"
+# Another Row-Bot on this desktop (another data folder, a test copy) holds the screen: nothing is sent or asked.
+SCREEN_BUSY = "Another Row-Bot is using the screen right now. Try again when it has finished."
 # Shell windows that aren't apps a person works in.
 _SHELL_TITLES = frozenset({
     "program manager", "windows input experience", "microsoft text input application", "task switching",
@@ -461,6 +466,7 @@ class ComputerUseService:
         other_instances: Callable[[], set[int]] | None = None,
         presence_bus: presence.PresenceBus | None = None,
         allow_foreground: Callable[[int], bool] | None = None,
+        screen_lock: Callable[[], Any] | None = None,
     ) -> None:
         from row_bot.computer_use.client import default_client
 
@@ -485,6 +491,10 @@ class ComputerUseService:
         # forward (False: it didn't, or there is no launcher).
         self._allow_foreground = allow_foreground or _launcher_allows_foreground
         self._presence = presence_bus
+        # The desktop's lock (one run per desktop across every Row-Bot): taken as a session starts, held until it
+        # ends; None from the factory while another Row-Bot holds it.
+        self._take_screen = screen_lock or _take_screen
+        self._screen: Any = None
         self._session: _Session | None = None
         # Teach mode's marks and their window, kept after the run for "Show again" only.
         self._taught: _Taught | None = None
@@ -523,6 +533,13 @@ class ComputerUseService:
                 raise ComputerError("Row-Bot is using the computer in another chat.",
                                     fix="Wait for it to finish there, or stop it with Esc.", code="busy")
             taken_up = session is not None and session.state == "aside"
+            if session is None:
+                # Before anything is sent or asked: another Row-Bot on this desktop may be using the screen.
+                held = self._take_screen()
+                if held is None:
+                    logger.info("Computer use refused: another Row-Bot is using the screen")
+                    raise ComputerError(SCREEN_BUSY, fix="Tell the person.", code="screen_busy")
+                self._screen = held
             self._call_ended = max(self._call_ended, self._clock())
             if session is None:
                 self._cancel.clear()
@@ -628,6 +645,7 @@ class ComputerUseService:
 
         with self._lock:
             session, self._session = self._session, None
+            screen, self._screen = self._screen, None
             self._cancel.set()
             self._names.clear()
             self._file_names.clear()
@@ -635,16 +653,20 @@ class ComputerUseService:
             totals, self._totals = self._totals, timing.Totals()
             if session is not None and self._taught is not None:
                 self._taught.ended = self._clock()
-        if session is None:
-            return
-        self._publish(presence.state("done", conversation_id=session.thread_id,
-                                     label="Stopped" if by_person or session.stopped else ""))
-        if totals.steps:
-            logger.info("%s", totals.words())
-        if session.client is not None:
-            session.client.close(graceful=False)
-        if session.bar is not None:
-            session.bar.close()
+        try:
+            if session is None:
+                return
+            self._publish(presence.state("done", conversation_id=session.thread_id,
+                                         label="Stopped" if by_person or session.stopped else ""))
+            if totals.steps:
+                logger.info("%s", totals.words())
+            if session.client is not None:
+                session.client.close(graceful=False)
+            if session.bar is not None:
+                session.bar.close()
+        finally:
+            if screen is not None:  # Last, once the driver and the bar are gone: another Row-Bot may start.
+                screen.release()
 
     def close_for_thread(self, thread_id: str, *, by_person: bool = False) -> None:
         with self._lock:
@@ -3502,6 +3524,12 @@ def _scroll(value: str) -> tuple[str, int]:
     except ValueError:
         raise ComputerError(f'"{value}" isn\'t a scroll.', code="input", fix='Use "down", "up 3", "left" or "right".') from None
     return direction, max(1, min(amount, 30))
+
+
+def _take_screen() -> Any:
+    from row_bot.computer_use import screen_lock
+
+    return screen_lock.take()
 
 
 _SERVICE: ComputerUseService | None = None

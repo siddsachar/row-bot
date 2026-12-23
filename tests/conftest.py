@@ -547,6 +547,19 @@ def _local_runtime_sees_a_fake_computer(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _own_screen_lock(monkeypatch, tmp_path_factory):
+    # Computer use holds one lock per desktop across every Row-Bot: a test's session never takes the real one (the
+    # person's own Row-Bot may hold it), and two test workers' sessions never share one.
+    screen_lock = importlib.import_module("row_bot.computer_use.screen_lock")
+    monkeypatch.setattr(screen_lock, "NAME", f"RowBot-ComputerUse-test-{os.getpid()}-{next(_SCREEN_LOCKS)}")
+    monkeypatch.setattr(screen_lock, "FOLDER", tmp_path_factory.getbasetemp())
+    yield
+
+
+_SCREEN_LOCKS = itertools.count()
+
+
+@pytest.fixture(autouse=True)
 def _fresh_context_calibration():
     # Request-size calibration is learned from reported usage per model and kept in usage.db.
     # One test's fake usage (or a previous run's, in the reused worker folder) must not move

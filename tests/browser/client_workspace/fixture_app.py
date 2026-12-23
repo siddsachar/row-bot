@@ -644,12 +644,17 @@ import io as _io  # noqa: E402
 from langgraph.errors import GraphBubbleUp as _GraphBubbleUp  # noqa: E402
 
 from row_bot.computer_use import readiness as _cu_readiness  # noqa: E402
+from row_bot.computer_use import screen_lock as _cu_screen_lock  # noqa: E402
 from tests.fixtures.fake_desktop import (  # noqa: E402
     FakeBar as _FakeBar,
     FakeControl as _FakeControl,
     FakeDesktop as _FakeDesktop,
     FakeWindow as _FakeWindow,
 )
+
+# The fixture's computer use runs on a fake desktop: it never takes the real desktop's lock (the person's own
+# Row-Bot may hold it), and fixtures running side by side never share one.
+_cu_screen_lock.NAME = f"RowBot-ComputerUse-fixture-{os.getpid()}"
 
 _N12B: dict = {"ready": None, "desktop": None, "before": None, "mac": None}
 _N12B_PENDING: dict[str, dict] = {}
