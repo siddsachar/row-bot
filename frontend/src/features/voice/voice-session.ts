@@ -454,6 +454,10 @@ export class VoiceSession {
       case 'latency':
         this.set({ latency: event as unknown as VoiceLatency });
         break;
+      case 'end':
+        // The person said "End voice": it ends as the End voice button does.
+        void this.end();
+        break;
       case 'approval': {
         if (!event.approval_id) {
           this.set({ approval: null });

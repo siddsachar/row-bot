@@ -99,6 +99,25 @@ _FILLER = frozenset({"please", "thanks", "thank", "you", "hey", "row", "bot", "r
 
 SpokenAnswer = Literal["yes", "no", "unclear"]
 
+# ── A spoken end ────────────────────────────────────────────────────────────
+
+# What ends voice when it is all that was said, as the End voice button does. Never a word inside a sentence:
+# "stop" alone stops a run, and "how do I end voice?" is a question.
+_ENDS = frozenset({
+    ("end", "voice"), ("end", "voice", "mode"), ("end", "the", "voice"), ("stop", "voice"), ("stop", "listening"),
+    ("end", "call"), ("end", "the", "call"), ("hang", "up"), ("turn", "off", "voice"), ("voice", "off"),
+    ("goodbye",), ("good", "bye"), ("bye",), ("bye", "bye"),
+})
+# Words around it that keep it a command ("okay, end voice please", "thanks, goodbye Row-Bot").
+_END_FILLER = frozenset({"please", "thanks", "thank", "you", "hey", "ok", "okay", "row", "bot", "rowbot", "robot",
+                         "now", "um", "uh", "oh", "well", "then", "just"})
+
+
+def spoken_end(text: str) -> bool:
+    """Whether these words, said alone, end voice: "End voice", "Stop listening", "Goodbye, Row-Bot"."""
+    words = _WORDS.findall(str(text or "").lower().replace("’", "'").replace("-", " "))
+    return 0 < len(words) <= 8 and tuple(word for word in words if word not in _END_FILLER) in _ENDS
+
 
 def spoken_answer(text: str) -> SpokenAnswer | None:
     """A short, plain yes or no; "unclear" for a mixed or hedged one ("yes no", "yes but…").

@@ -34,6 +34,7 @@ from row_bot.voice.engine.spoken import (
     approval_summary,
     progress_line,
     spoken_answer,
+    spoken_end,
     status_line,
 )
 from row_bot.voice.engine.speech import MAX_UTTERANCE_SECONDS
@@ -652,6 +653,12 @@ class DuplexSession:
                                     "language": heard.language})
         if pending is not None and answer is not None:
             await self._answer_approval(pending, answer, heard_at, over_voice, utterance_id)
+            return
+        if not over_voice and spoken_end(text):
+            # "End voice" ends it as the button does: the page lets go of the microphone and the lease. Said over
+            # Row-Bot's voice it could be an echo, so it goes on as words; the person can say it again.
+            self._thinking = False
+            await self.link.send_event({"type": "end"})
             return
         self._marks = marks
         self._marks_segment = 0

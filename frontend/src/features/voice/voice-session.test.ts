@@ -159,6 +159,19 @@ it('ending sends end, stops the lease and releases the devices', async () => {
   expect(buddyListening()).toBe(false);
 });
 
+it('a spoken End voice ends it as the button does', async () => {
+  const { session, sockets, deps, audio } = setup();
+  await session.start();
+  sockets[0].open();
+  sockets[0].emit({ type: 'state', state: 'thinking', muted: false });
+  sockets[0].emit({ type: 'end' });
+  await vi.waitFor(() => expect(deps.stop).toHaveBeenCalled());
+  expect(sockets[0].json().at(-1)).toEqual({ type: 'end' });
+  expect(audio.close).toHaveBeenCalled();
+  expect(session.getSnapshot()).toMatchObject({ orb: 'ended', error: '' });
+  expect(buddyListening()).toBe(false);
+});
+
 it('a refused microphone ends the session with a plain reason', async () => {
   const { session, sockets, audio } = setup();
   audio.startCapture.mockRejectedValueOnce(new Error('NotAllowedError'));
