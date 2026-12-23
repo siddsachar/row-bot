@@ -33,7 +33,7 @@ conversation_read: 432
 conversation_send: 887
 conversation_start: 1274
 conversation_stop: 371
-create_chart: 1950
+create_chart: 1161
 create_design: 606
 custom_tool_builder: 1712
 delegate_work: 1606
@@ -134,4 +134,4 @@ workspace_read_file: 630
 workspace_write_file: 680
 youtube_search: 665
 youtube_transcript: 720
-TOTAL (136 tools): 98687
+TOTAL (136 tools): 97898
