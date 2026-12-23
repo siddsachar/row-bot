@@ -118,6 +118,7 @@ def _arrived(start, profile: Profile, *, name: str, conversation: str, words: st
     assert said == [words, "Noted."]
 
 
+@pytest.mark.slow
 def test_a_backup_made_on_a_pod_restores_on_the_desktop(places):
     pod, desktop, start = places
     key = "synthetic-openai-key-pod-0001"
@@ -168,6 +169,7 @@ def test_a_backup_made_on_a_pod_restores_on_the_desktop(places):
     assert key not in "".join(desktop.keychain.values.values())
 
 
+@pytest.mark.slow
 def test_a_backup_made_on_the_desktop_restores_on_a_pod(places):
     pod, desktop, start = places
     key = "synthetic-anthropic-key-desktop-0002"

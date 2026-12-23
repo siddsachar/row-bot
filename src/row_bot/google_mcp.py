@@ -160,11 +160,16 @@ def _words(code: str, product: Product) -> str:
     return f"Google's {product.name} server couldn't be reached. Try again in a moment."
 
 
-def _client():
-    """The HTTP client for Google's hosts (a test stands in here). No proxy from the environment, no redirects."""
+def _client(host: str):
+    """The HTTP client for one of Google's hosts (a test stands in here): no redirects, and the system's or the
+    environment's proxy for it, honouring NO_PROXY, as Google's sign-in and every app sign-in use."""
     import httpx
 
-    return httpx.Client(timeout=httpx.Timeout(60, connect=15), trust_env=False, follow_redirects=False)
+    from row_bot.integrations.safe import proxy_for
+
+    # trust_env=False keeps .netrc logins and SSL_CERT_* overrides away from Google's tokens; only the proxy is taken.
+    return httpx.Client(timeout=httpx.Timeout(60, connect=15), trust_env=False, follow_redirects=False,
+                        proxy=proxy_for(host))
 
 
 def _token(product: Product, slot: str) -> str:
@@ -230,7 +235,7 @@ def _post(product: Product, method: str, params: dict[str, Any], request_id: int
         headers["Mcp-Name"] = _header_value(str(params["name"]))
     payload = {"jsonrpc": "2.0", "id": request_id, "method": method, "params": {**params, "_meta": _meta()}}
     try:
-        with _client() as http, http.stream("POST", product.endpoint, headers=headers, json=payload) as reply:
+        with _client(product.host) as http, http.stream("POST", product.endpoint, headers=headers, json=payload) as reply:
             status, kind = reply.status_code, reply.headers.get("content-type", "")
             body = bytearray()
             for chunk in reply.iter_bytes():

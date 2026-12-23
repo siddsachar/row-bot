@@ -75,6 +75,7 @@ import SettingsShell from './SettingsShell';
 import AccessConnect from './AccessConnect';
 import AccessDevices from './AccessDevices';
 import DeviceNotifications from './DeviceNotifications';
+import EditorConnections from './EditorConnections';
 import AccessNetwork from './AccessNetwork';
 import AccessTailscale from './AccessTailscale';
 import ConnectedPrivacy from './InstallCount';
@@ -884,6 +885,7 @@ export default function SettingRoute() {
                 <>
                   {!phone && accessConnect}
                   <AccessDevices reloadKey={devicesReload} />
+                  <EditorConnections writeClipboard={platform.writeClipboard} />
                   <DeviceNotifications />
                 </>
               ) : null}
