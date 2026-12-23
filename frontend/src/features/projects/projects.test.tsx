@@ -661,3 +661,19 @@ it('deletes a project keeping its chats unless asked, and Undo brings it back', 
   ).toBeVisible();
   expect(chat.project_id).toBe('p-writing');
 });
+
+it("a project page's Memory card says what stays with the project and opens its memories in Knowledge", async () => {
+  await setup(
+    (fixture) => {
+      fixture.projectsData.push(project('p-writing', 'Writing'));
+    },
+    { path: '/projects/p-writing' },
+  );
+  const card = await screen.findByRole('region', { name: 'Memory' });
+  expect(card).toHaveTextContent(
+    'What Row-Bot learns in this project’s chats stays with this project. Chats outside projects can still recall it.',
+  );
+  expect(
+    within(card).getByRole('link', { name: 'See what it learned here' }),
+  ).toHaveAttribute('href', '/?tab=knowledge&project=p-writing');
+});

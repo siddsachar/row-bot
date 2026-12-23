@@ -4535,6 +4535,43 @@
       "title": "KnowledgeLifecyclePayload",
       "type": "object"
     },
+    "KnowledgeMakeGeneralCommand": {
+      "additionalProperties": false,
+      "properties": {
+        "client_session_id": {
+          "format": "uuid",
+          "title": "Client Session Id",
+          "type": "string"
+        },
+        "command_id": {
+          "format": "uuid",
+          "title": "Command Id",
+          "type": "string"
+        },
+        "expected_revision": {
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "title": "Expected Revision",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/KnowledgeLifecyclePayload"
+        },
+        "type": {
+          "const": "knowledge.make_general",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "command_id",
+        "client_session_id",
+        "expected_revision",
+        "type",
+        "payload"
+      ],
+      "title": "KnowledgeMakeGeneralCommand",
+      "type": "object"
+    },
     "KnowledgeRelationAddCommand": {
       "additionalProperties": false,
       "properties": {
@@ -11128,6 +11165,7 @@
       "knowledge.archive": "#/$defs/KnowledgeArchiveCommand",
       "knowledge.create": "#/$defs/KnowledgeCreateCommand",
       "knowledge.edit": "#/$defs/KnowledgeEditCommand",
+      "knowledge.make_general": "#/$defs/KnowledgeMakeGeneralCommand",
       "knowledge.relation.add": "#/$defs/KnowledgeRelationAddCommand",
       "knowledge.relation.remove": "#/$defs/KnowledgeRelationRemoveCommand",
       "knowledge.resolve": "#/$defs/KnowledgeResolveCommand",
@@ -11551,6 +11589,9 @@
     },
     {
       "$ref": "#/$defs/KnowledgeResolveCommand"
+    },
+    {
+      "$ref": "#/$defs/KnowledgeMakeGeneralCommand"
     },
     {
       "$ref": "#/$defs/KnowledgeRelationAddCommand"

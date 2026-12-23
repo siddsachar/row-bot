@@ -91,9 +91,11 @@ def candidates_for(memory: NewMemory) -> list[dict]:
     A document's facts are compared only with other documents' and a chat's only with the person's own, so
     a document never rewrites or knocks out something the person said. ``self_knowledge`` memories (Learning
     lessons among them) are never candidates. The person's own record is a
-    candidate only while it is short, and only for a fact about the person.
+    candidate only while it is short, and only for a fact about the person. A fact learned in one project is
+    never compared with another project's memories (P5).
     """
     import row_bot.knowledge_graph as kg
+    from row_bot import project_memory
 
     doc = _is_document(memory.source)
     found: dict[str, dict] = {}
@@ -107,6 +109,8 @@ def candidates_for(memory: NewMemory) -> list[dict]:
             return
         props = kg_props(entity)
         if str(props.get("status") or "active") in {"superseded", "archived"}:
+            return
+        if project_memory.left_out(entity, project_memory.memory_project({"properties": memory.properties})):
             return
         if _is_user(entity.get("subject", "")) and (
             not _is_user(memory.subject) or len(entity.get("description") or "") >= USER_PROFILE_CHARS
@@ -394,12 +398,16 @@ def apply(planned: list[tuple[str, NewMemory, dict | None, str]], *, actor: str 
     """Write what ``plan`` decided. A replaced memory is kept, marked superseded by the new one."""
     import row_bot.memory as memory_db
     import row_bot.memory_evolution as memory_evo
+    from row_bot import project_memory
 
     strict = {"validate": validate} if validate is not None else {}
     outcomes: list[Outcome] = []
     for action, memory, target, value in planned:
         if validate is not None:
             validate()
+        if action == "supersede" and target is not None:
+            # The newer statement takes the replaced memory's scope: a general fact stays general (P5).
+            memory.properties = project_memory.keep_scope(dict(memory.properties or {}), target)
         if action in {"add", "supersede"}:
             saved = memory_db.save_memory(memory.category, value or memory.subject, memory.content, memory.tags,
                                           source=memory.source, properties=memory.properties, **strict)
@@ -418,6 +426,7 @@ def apply(planned: list[tuple[str, NewMemory, dict | None, str]], *, actor: str 
             source_context=memory.properties.get("source_context") if memory.properties else None,
             high_authority=actor == "manual",
         )
+        project_memory.keep_scope(properties, target)
         text = value if action == "update" else (target.get("description") or "")
         # A memory known only from Google that the person (or another source) now states too is theirs from now
         # on: disconnecting Google no longer deletes it (A1).

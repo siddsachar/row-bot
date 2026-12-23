@@ -24,6 +24,7 @@ from row_bot.tools import registry
 import row_bot.memory as memory_db
 import row_bot.knowledge_graph as kg
 import row_bot.memory_evolution as memory_evo
+from row_bot import project_memory
 
 
 # ── Pydantic schemas for structured input ────────────────────────────────────
@@ -287,6 +288,13 @@ def _payment_hold(*texts: str) -> str | None:
 
 # ── Tool functions ───────────────────────────────────────────────────────────
 
+def _chat_project() -> str:
+    """The project of the chat this tool runs in, or ``""``."""
+    from row_bot.tool_outputs import current_thread_id
+
+    return project_memory.chat_project(current_thread_id() or "")
+
+
 def _save_memory(category: str, subject: str, content: str, tags: str = "") -> str:
     """Save a new memory, or update an existing one if a near-duplicate exists."""
     held = _incognito_hold("save_memory", {"category": category, "subject": subject, "content": content,
@@ -310,6 +318,7 @@ def _save_memory(category: str, subject: str, content: str, tags: str = "") -> s
             source_context={"actor": "manual"},
             high_authority=True,
         )
+        project_memory.tag(manual_props, _chat_project(), subject)
         import row_bot.memory_reconcile as memory_reconcile
 
         memory = memory_reconcile.NewMemory(category, subject.strip(), content.strip(), tags=tags, source=source,
@@ -345,6 +354,9 @@ def _search_memory(query: str, category: str = "") -> str:
     """Search memories using hybrid retrieval (vectors + graph expansion + SQL LIKE)."""
     how: dict[str, object] = {}
     results = kg.retrieve_memory_candidates(query, top_k=10, threshold=0.3, diagnostics=how)
+    # In a project's chat, another project's memories stay out of the search (P5).
+    project_id = _chat_project()
+    results = [m for m in results if not project_memory.left_out(m, project_id)]
     if category:
         cat = category.lower().strip()
         results = [m for m in results

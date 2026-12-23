@@ -18,7 +18,7 @@ import json
 import re
 from uuid import UUID
 
-from row_bot import knowledge_views
+from row_bot import knowledge_views, project_memory
 from row_bot.application.client_platform import ClientPlatformError
 from row_bot.data_paths import get_memory_db_path
 from row_bot.runtime import admissions
@@ -28,7 +28,8 @@ ENTITY_TYPES = ('concept', 'event', 'fact', 'media', 'organisation', 'person', '
                 'preference', 'project', 'self_knowledge', 'skill')
 _FIELDS = {'entity_type': 64, 'subject': 256, 'description': 32768, 'aliases': 4096, 'tags': 4096}
 _COLUMNS = {**_FIELDS, 'id': 128, 'properties': 65536, 'source': 4096, 'created_at': 128, 'updated_at': 128}
-_KINDS = {'knowledge.create', 'knowledge.edit', 'knowledge.archive', 'knowledge.restore', 'knowledge.resolve'}
+_KINDS = {'knowledge.create', 'knowledge.edit', 'knowledge.archive', 'knowledge.restore', 'knowledge.resolve',
+          'knowledge.make_general'}
 _MAINTENANCE_KINDS = {'knowledge.delete', 'knowledge.delete.bulk', 'knowledge.delete_all'}
 
 
@@ -192,6 +193,8 @@ def _review(kind, payload):
         status = _public(entity)['status']
         if (kind == 'knowledge.restore' and status != 'archived') or (kind == 'knowledge.resolve' and status != 'needs_review'):
             raise _error('knowledge_changed')
+        if kind == 'knowledge.make_general' and not project_memory.memory_project(entity):
+            raise _error('knowledge_changed')
     review = {'schema_version': 1, 'action': kind, 'entity_id': identifier,
               'revision': _digest(entity), 'fields_digest': _digest(fields),
               'reuse_entity_id': entity['id'] if kind == 'knowledge.create' and entity else None}
@@ -282,6 +285,10 @@ def execute_knowledge_command(command: dict, *, owner_id: str, authority_id: str
         elif kind == 'knowledge.edit':
             props = evolution.user_modified_properties(original, source_context={'surface': 'knowledge_client', 'action': 'save'})
             entity = kg.update_entity(original['id'], **fields, properties=props, expected_entity=original, validate=authority)
+        elif kind == 'knowledge.make_general':
+            entity = kg.update_entity(original['id'], original.get('description') or '',
+                                      properties=project_memory.keep_scope(json.loads(original.get('properties') or '{}'), {}),
+                                      expected_entity=original, validate=authority)
         elif kind == 'knowledge.archive':
             entity = evolution.set_status(original['id'], 'archived', reason='Archived from Knowledge UI', actor='manual',
                                           expected_entity=original, validate=authority)
