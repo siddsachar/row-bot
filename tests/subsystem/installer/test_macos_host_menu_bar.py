@@ -121,6 +121,15 @@ class _App:
     def launchers(self) -> list[str]:
         return self.record.read_text(encoding="utf-8").splitlines() if self.record.exists() else []
 
+    def first_launcher(self, timeout: float = 15.0) -> str:
+        """How the first launcher was started, once it has written it (the app may log its choice first)."""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if self.launchers():
+                return self.launchers()[0]
+            time.sleep(0.05)
+        raise AssertionError(f"no launcher started; the log: {self.lines()}")
+
     def wait_for(self, text: str, timeout: float = 15.0) -> float:
         """Seconds from opening the app until its log says TEXT."""
         deadline = time.monotonic() + timeout
@@ -155,7 +164,7 @@ def test_a_launcher_that_claims_the_item_draws_it_and_the_app_draws_none(app, bu
     time.sleep(2.0)  # past the app's wait: it still draws none
 
     assert [owner.split(" version=")[0] for owner in mac.owners()] == ["owner=launcher"]
-    first = mac.launchers()[0]
+    first = mac.first_launcher()
     assert first.startswith("start Resources claim=set args=")  # asked by its variable alone:
     assert first.endswith("app/launcher.py --no-tray --native")  # the arguments are as they always were
     assert mac.launchers()[1:] == ["drew"]
@@ -223,8 +232,8 @@ def test_an_older_bundled_launcher_is_not_asked(app) -> None:
     seconds = mac.wait_for("menu_bar owner=host reason=old_launcher")
 
     assert seconds < 10
-    assert mac.launchers()[0].startswith("start Resources claim= args=")
-    assert mac.launchers()[0].endswith(" --no-tray --native")
+    assert mac.first_launcher().startswith("start Resources claim= args=")
+    assert mac.first_launcher().endswith(" --no-tray --native")
     assert "drew" not in mac.launchers() and "lost" not in mac.launchers()
 
 
@@ -237,7 +246,7 @@ def test_a_rollback_to_an_older_launcher_is_not_asked(app) -> None:
 
     mac.wait_for("menu_bar owner=host reason=old_launcher")
 
-    assert mac.launchers()[0].startswith("start 5.5.2 claim= args=")
+    assert mac.first_launcher().startswith("start 5.5.2 claim= args=")
     assert layout.read_state(mac.install).active == "5.5.2"
 
 
@@ -246,4 +255,4 @@ def test_a_launcher_given_its_own_tray_or_server_is_not_asked(app) -> None:
 
     mac.wait_for("menu_bar owner=host reason=launcher_mode")
 
-    assert mac.launchers()[0].startswith("start Resources claim= args=")
+    assert mac.first_launcher().startswith("start Resources claim= args=")
