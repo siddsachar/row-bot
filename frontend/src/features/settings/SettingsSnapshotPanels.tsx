@@ -5680,10 +5680,11 @@ function GoogleAccount({
   const endsOn = ends ? absoluteTime(ends) : '';
   const testing =
     'Google ends sign-ins from a client in Testing after 7 days. A Personal mode client (step 1) doesn’t need that.';
-  // Who is signed in ("you@gmail.com"); a sign-in from before 5.6 didn't ask Google for it.
+  // Who is signed in ("you@gmail.com"); a sign-in from before 5.6 didn't ask Google for it, and
+  // the row already says "Signed in".
   const who = several
     ? `${googleAccounts.length} Google accounts`
-    : auth?.snapshot?.address || 'Signed in';
+    : auth?.snapshot?.address || 'Your Google account';
   // Signing in again for one more product keeps those allowed now: with
   // several accounts, those the chosen account allows, signed in as it.
   const allow = (product: GoogleProduct, row?: GoogleAccountSummary) =>
@@ -6512,7 +6513,7 @@ function OutlookAccount({
           ? `${address || 'Outlook'} · sign in again to keep using it`
           : state === 'unchecked'
             ? withHandsOff(
-                `${address || 'Signed in'} · Check confirms it works`,
+                `${address || 'Mail and calendar'} · Check confirms it works`,
               )
             : signedIn(state)
               ? withHandsOff(address || 'Mail and calendar')
