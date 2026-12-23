@@ -267,6 +267,7 @@ class ClientVoiceAdmission:
         if spec is None:
             return False
         self.submit(owner, f"{spec.slash} {text}", event_id, validate, still=still)
+        logger.info("Row-Bot Voice used skill %s from its Say to run phrase", skill_name)
         return True
 
     def output(self, owner: DictationOwner, run_id: str, output_id: str, validate: Callable[[], None]) -> TalkSpeechSource:
