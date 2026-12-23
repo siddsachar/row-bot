@@ -145,6 +145,33 @@ def test_the_interface_names_products_by_id_and_compares_two_to_four():
     assert not {"a", "b", "c", "d"} & set(refused)
 
 
+@pytest.mark.parametrize(("budget", "kept"), [
+    ({"amount": 150, "currency": "GBP"}, {"amount": "150", "currency": "GBP"}),
+    ({"amount": "149.50", "currency": " gbp "}, {"amount": "149.5", "currency": "GBP"}),
+    ({"amount": "£150", "currency": "GBP"}, None),
+    ({"amount": 150, "currency": "£"}, None),
+    ({"amount": 150, "currency": "POUNDS"}, None),
+    ({"amount": 0, "currency": "GBP"}, None),
+    ({"amount": True, "currency": "GBP"}, None),
+    ({"amount": "NaN", "currency": "GBP"}, None),
+    ("under £150", None),
+])
+def test_a_budget_the_person_gave_goes_with_the_card_and_anything_else_is_dropped_never_the_card(budget, kept):
+    """Fx: a budget is an amount above 0 and an ISO 4217 code; one Row-Bot can't read is left off, and the card
+    and its comparison are still drawn."""
+    from row_bot.application import surfaces
+
+    tree = surfaces.read_surface(json.dumps({"title": "Jackets", "surfaceId": "jackets", "components": [
+        {"id": "root", "component": "Column", "children": ["a", "b"]},
+        {"id": "a", "component": "Product", "product": "prod-0123456789", "budget": budget},
+        {"id": "b", "component": "Compare", "products": ["prod-0123456789", "prod-abcdef0123"], "budget": budget}]}))
+    drawn = {component["id"]: component for component in tree["components"]}
+
+    assert drawn["a"]["product"] == "prod-0123456789"
+    assert drawn["b"]["products"] == ["prod-0123456789", "prod-abcdef0123"]
+    assert drawn["a"].get("budget") == kept and drawn["b"].get("budget") == kept
+
+
 def test_product_cards_written_but_left_out_of_the_tree_are_still_drawn():
     from row_bot.application import surfaces
 

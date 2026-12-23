@@ -14,6 +14,7 @@ A surface that can't be read stays an ordinary code block: nothing is lost.
 """
 from __future__ import annotations
 
+from decimal import Decimal, InvalidOperation
 import json
 import logging
 import re
@@ -105,9 +106,11 @@ CATALOG: dict[str, tuple[dict[str, Any], frozenset[str], bool]] = {
     "Timeline": ({"items": "any"}, frozenset({"items"}), False),
     "Code": ({"code": "str", "language": "lstr"}, frozenset({"code"}), False),
     # A product Row-Bot read in this chat (J2/J8): the card draws the page's own facts and photos by its id, so
-    # the price shown is the one read, never one written here. Compare puts two to four side by side.
-    "Product": ({"product": "product", "facts": "strlist", "sizes": "strlist"}, frozenset({"product"}), False),
-    "Compare": ({"products": "products"}, frozenset({"products"}), False),
+    # the price shown is the one read, never one written here. Compare puts two to four side by side. A budget the
+    # person named marks a price in another currency as not compared with it (never converted).
+    "Product": ({"product": "product", "facts": "strlist", "sizes": "strlist", "budget": "budget"},
+                frozenset({"product"}), False),
+    "Compare": ({"products": "products", "budget": "budget"}, frozenset({"products"}), False),
 }
 
 # Basic-catalog functions. ``openUrl`` needs the person's click, so it is allowed only as a Button's action.
@@ -510,6 +513,8 @@ def _property(kind: Any, value: Any) -> Any:
         if not 2 <= len(ids) <= 4 or not all(isinstance(item, str) and PRODUCT_ID.fullmatch(item) for item in ids):
             raise SurfaceError("not two to four products Row-Bot read")
         return ids
+    if kind == "budget":
+        return _budget(value)
     if kind == "lbool":
         if not isinstance(value, bool):
             raise SurfaceError("not true or false")
@@ -519,6 +524,26 @@ def _property(kind: Any, value: Any) -> Any:
             raise SurfaceError("not a number")
         return int(value) if kind == "lint" else value
     raise SurfaceError("an unknown property kind")
+
+
+_CURRENCY_CODE = re.compile(r"[A-Z]{3}")
+
+
+def _budget(value: Any) -> dict[str, str]:
+    """The person's budget for a product card: an amount above 0 and an ISO 4217 code ("GBP"). Anything else
+    isn't one, and the card is drawn without it."""
+    if not isinstance(value, dict):
+        raise SurfaceError("a budget is not an object")
+    amount, currency = value.get("amount"), value.get("currency")
+    code = currency.strip().upper() if isinstance(currency, str) else ""
+    try:
+        number = Decimal(str(amount).strip()) if isinstance(amount, (int, float, str)) and not isinstance(
+            amount, bool) else None
+    except InvalidOperation:
+        number = None
+    if number is None or not number.is_finite() or number <= 0 or not _CURRENCY_CODE.fullmatch(code):
+        raise SurfaceError("not a budget")
+    return {"amount": format(number.normalize(), "f"), "currency": code}
 
 
 def _checks(value: Any) -> list[dict[str, Any]]:

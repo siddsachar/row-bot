@@ -5,6 +5,7 @@
     uv run python scripts/computer_use_suite.py prepare --build <checkout> --data-dir <scratch>
     uv run python scripts/computer_use_suite.py run --build <checkout> --data-dir <scratch> --model ollama:qwen3.8:27b \
         --suite <folder> --out <results> --have office,outlook,teams,web,uac,wifi --tasks T1-T28
+        (add browser to --have only on a machine whose browser is a scratch one: never the person's own)
     uv run python scripts/computer_use_suite.py report <results>
     uv run python scripts/computer_use_suite.py record --data-dir <scratch> --suite <folder> --review <folder>
 
@@ -56,7 +57,9 @@ def _parser() -> argparse.ArgumentParser:
     go.add_argument("--tasks", default="all", help="T1,T4-T6 or all")
     go.add_argument("--runs", type=int, default=1)
     go.add_argument("--have", default="web,uac", help="What this computer has: office,outlook,teams,whatsapp,"
-                                                      "chrome,web,uac,wifi")
+                                                      "chrome,web,uac,wifi,browser. browser: the browser here is "
+                                                      "a scratch one, not the person's own; without it the "
+                                                      "browser tasks are skipped and no task may open a browser")
     go.add_argument("--whatsapp-last", default="", help="T15: the words of the Suite test chat's last message")
     go.add_argument("--port", type=int, default=8231)
     owner = go.add_mutually_exclusive_group(required=True)

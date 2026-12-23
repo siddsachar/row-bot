@@ -119,6 +119,7 @@ import {
   Hint,
   IconButton,
   Input,
+  Menu,
   Segmented,
   Select,
   StatusDot,
@@ -5198,6 +5199,7 @@ function AccessSwitch({
   help,
   value,
   lists,
+  more,
 }: {
   mutation: SettingsMutationIO;
   field: string;
@@ -5205,6 +5207,8 @@ function AccessSwitch({
   help: string;
   value: boolean | null;
   lists: { field: string; label: string; value: string[]; options: string[] }[];
+  /** One more line under the status (a Google product one of several accounts hasn't allowed). */
+  more?: ReactNode;
 }) {
   const [choosing, setChoosing] = useState(false);
   const total = lists.reduce((sum, list) => sum + list.options.length, 0);
@@ -5214,19 +5218,22 @@ function AccessSwitch({
     0,
   );
   const status = (
-    <StatusLine
-      action={
-        <Button
-          className="settings-link"
-          aria-label={`Choose ${label} actions`}
-          onClick={() => setChoosing(true)}
-        >
-          Choose
-        </Button>
-      }
-    >
-      {on === total ? 'All actions' : `${on} of ${total} actions`}
-    </StatusLine>
+    <>
+      <StatusLine
+        action={
+          <Button
+            className="settings-link"
+            aria-label={`Choose ${label} actions`}
+            onClick={() => setChoosing(true)}
+          >
+            Choose
+          </Button>
+        }
+      >
+        {on === total ? 'All actions' : `${on} of ${total} actions`}
+      </StatusLine>
+      {more}
+    </>
   );
   return (
     <>
@@ -5602,7 +5609,7 @@ function withHandsOff(line: string) {
     <>
       {line}
       <br />
-      On Hands-off, nothing asks first.
+      With Hands-off, nothing asks first.
     </>
   );
 }
@@ -5649,7 +5656,15 @@ function GoogleAccount({
         signedIn(accountState([item.authentication_state])),
       )
     : [];
-  const allowedKeys = allowed.map(({ key }) => key);
+  // Every connected Google account, the default first (EC-G4); with one, the row reads as it always did.
+  const googleAccounts = auth?.snapshot?.google_accounts ?? [];
+  const several = googleAccounts.length > 1;
+  // With several accounts a product is on once any of them allows it; each row says which don't (EC-G4b).
+  const allowedKeys = several
+    ? GOOGLE_PRODUCTS.map(({ key }) => key).filter((key) =>
+        googleAccounts.some((row) => (row.products ?? []).includes(key)),
+      )
+    : allowed.map(({ key }) => key);
   // What the next sign-in asks for: what is allowed now, else Gmail and Calendar.
   const [chosen, setChosen] = useState<GoogleProduct[] | null>(null);
   const asking: GoogleProduct[] =
@@ -5666,20 +5681,60 @@ function GoogleAccount({
   const endsOn = ends ? absoluteTime(ends) : '';
   const testing =
     'Google ends sign-ins from a client in Testing after 7 days. A Personal mode client (step 1) doesn’t need that.';
-  // Every connected Google account, the default first (EC-G4); with one, the row reads as it always did.
-  const googleAccounts = auth?.snapshot?.google_accounts ?? [];
-  const several = googleAccounts.length > 1;
   // Who is signed in ("you@gmail.com"); a sign-in from before 5.6 didn't ask Google for it.
   const who = several
     ? `${googleAccounts.length} Google accounts`
     : auth?.snapshot?.address || 'Signed in';
-  // Signing in again for one more product keeps those allowed now.
-  const allow = (product: GoogleProduct) =>
+  // Signing in again for one more product keeps those allowed now: with
+  // several accounts, those the chosen account allows, signed in as it.
+  const allow = (product: GoogleProduct, row?: GoogleAccountSummary) =>
     auth?.signInFor(
       GOOGLE_PRODUCTS.map(({ key }) => key).filter(
-        (key) => key === product || allowedKeys.includes(key),
+        (key) =>
+          key === product ||
+          (row ? (row.products ?? []) : allowedKeys).includes(key),
       ),
+      row?.id,
     );
+  // The accounts that haven't allowed a product (several accounts only).
+  const without = (product: GoogleProduct) =>
+    several
+      ? googleAccounts.filter((row) => !(row.products ?? []).includes(product))
+      : [];
+  const turnOn = (
+    product: (typeof items)[number],
+    rows: GoogleAccountSummary[],
+  ) =>
+    usable &&
+    auth.canSignIn &&
+    (rows.length > 1 ? (
+      <Menu
+        label={`Turn on ${product.name} for an account`}
+        className="settings-link"
+        variant="ghost"
+        disabled={auth.locked || !configured}
+        actions={rows.map((row) => ({
+          label: row.address || 'Google account',
+          description: row.default ? 'Default' : undefined,
+          onSelect: () => allow(product.key, row),
+        }))}
+      >
+        Turn on
+      </Menu>
+    ) : (
+      <Button
+        className="settings-link"
+        aria-label={
+          rows.length
+            ? `Turn on ${product.name} for ${rows[0].address || 'this account'}: Google asks you to allow it`
+            : `Turn on ${product.name}: Google asks you to allow it`
+        }
+        disabled={auth.locked || !configured}
+        onClick={() => allow(product.key, rows[0])}
+      >
+        Turn on
+      </Button>
+    ));
   return (
     <AccountRow
       anchor="google"
@@ -5913,6 +5968,16 @@ function GoogleAccount({
                 label={product.name}
                 help={product.help}
                 value={product.item.enabled}
+                more={
+                  signedIn(state) &&
+                  without(product.key).length > 0 && (
+                    <StatusLine action={turnOn(product, without(product.key))}>
+                      {`Not on ${without(product.key)
+                        .map((row) => row.address || 'Google account')
+                        .join(', ')}`}
+                    </StatusLine>
+                  )
+                }
                 lists={[
                   {
                     field: `${product.key}.operations`,
@@ -5929,21 +5994,7 @@ function GoogleAccount({
                 label={product.name}
                 help={product.help}
                 status={
-                  <StatusLine
-                    action={
-                      usable &&
-                      auth.canSignIn && (
-                        <Button
-                          className="settings-link"
-                          aria-label={`Turn on ${product.name}: Google asks you to allow it`}
-                          disabled={auth.locked || !configured}
-                          onClick={() => allow(product.key)}
-                        >
-                          Turn on
-                        </Button>
-                      )
-                    }
-                  >
+                  <StatusLine action={turnOn(product, without(product.key))}>
                     Off · Google asks you once to allow it
                   </StatusLine>
                 }
@@ -6005,6 +6056,24 @@ function GoogleAccountList({
                 action={
                   auth && (
                     <>
+                      {state === 'reconnect' && auth.canSignIn && (
+                        <IconButton
+                          size="sm"
+                          label={`Sign in again as ${address}`}
+                          hint="Sign in again"
+                          disabled={auth.locked}
+                          onClick={() =>
+                            auth.signInFor(
+                              GOOGLE_PRODUCTS.map(({ key }) => key).filter(
+                                (key) => (row.products ?? []).includes(key),
+                              ),
+                              row.id,
+                            )
+                          }
+                        >
+                          <RefreshCw size={16} aria-hidden />
+                        </IconButton>
+                      )}
                       {!row.default && (
                         <IconButton
                           size="sm"

@@ -152,6 +152,14 @@ def tooltip(words: str, width: int) -> FakeWindow:
                       controls=[FakeControl("Text" if words else "Pane", words, (8, 8, width - 16, 40))])
 
 
+def colour_tooltip() -> FakeWindow:
+    """Paint's colour tooltip as Cua read it on 22 Dec: a "Pop-upHost" window that holds a ToolTip and its words."""
+
+    return FakeWindow(pid=5001, window_id=5107, process="mspaint.exe", title="Pop-upHost", bounds=(660, 160, 84, 62),
+                      controls=[FakeControl("ToolTip", "Black", (0, 0, 84, 62)),
+                                FakeControl("Text", "Black", (8, 8, 68, 40))])
+
+
 def reads(desktop: FakeDesktop, window_id: int = 0) -> int:
     return sum(name == "get_window_state" and window_id in {0, args["window_id"]} for name, args in desktop.calls)
 
@@ -170,6 +178,37 @@ def test_the_apps_window_is_not_read_right_after_a_tooltip(turn, desktop, painti
 
     assert "A new Paint window opened" in result and reads(desktop, 5104) == 1
     assert reads(desktop, 5101) <= before + 1  # The click's own look before it, none after.
+
+
+def test_an_app_chosen_by_name_is_its_own_window_not_a_tooltip_in_front_of_it(turn, desktop, painting):
+    """With Paint's colour tooltip in front, screenshot app="Paint" pictured the tooltip, and the model answered "Black"
+    from it alone (22 Dec)."""
+
+    desktop.open_window(colour_tooltip())
+
+    shot = turn.call("screenshot", app="Paint")
+
+    assert shot.startswith("Took a screenshot.") and "Pop-upHost" not in shot and 'It says: "Black"' not in shot
+    assert "File" in controls(shot)  # Paint's own window, with its controls.
+    assert "File" in controls(turn.call("screenshot"))  # And it stays the window Row-Bot works in.
+
+
+def test_an_app_chosen_by_name_with_its_menu_open_is_the_menu(turn, desktop, painting):
+    menu = click(turn, painting, "File")
+    assert "New" in controls(menu)
+
+    assert "New" in controls(turn.call("screenshot", app="Paint"))  # A menu is something to act on: it stays.
+
+
+def test_a_tooltip_in_front_of_a_frozen_app_says_the_app_stopped_responding(turn, desktop, painting):
+    """Paint with its colour picker open: its own window, not the tooltip, and so the plain words (22 Dec)."""
+
+    desktop.open_window(colour_tooltip())
+    desktop.window(5101).freezes_on_read = True
+
+    said = turn.call("screenshot", app="Paint")
+
+    assert said.startswith("Error: Paint stopped responding while Row-Bot was looking at it")
 
 
 def test_a_busy_app_gets_time_to_answer_before_it_is_read(turn, desktop, painting):
