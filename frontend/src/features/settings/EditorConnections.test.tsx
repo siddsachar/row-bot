@@ -100,10 +100,10 @@ it('lists connected editors with their last use, and icon actions with names', a
   expect(row).toHaveTextContent('Cursor');
   expect(row).toHaveTextContent('Last used');
   expect(
-    within(row).getByRole('button', { name: 'Settings for Cursor' }),
+    within(row).getByRole('button', { name: 'Add Row-Bot to Cursor' }),
   ).toBeVisible();
   expect(
-    within(row).getByRole('button', { name: 'Revoke Cursor' }),
+    within(row).getByRole('button', { name: 'Disconnect Cursor' }),
   ).toBeVisible();
   expect(
     screen.getByRole('button', { name: 'Connect an editor' }),
@@ -131,10 +131,14 @@ it('connects an editor, shows its settings and writes them only after the change
   fireEvent.click(within(sheet).getByRole('radio', { name: /Codex/ }));
   fireEvent.click(connect);
 
-  const settings = await screen.findByRole('dialog', { name: 'Codex' });
+  const settings = await screen.findByRole('dialog', {
+    name: 'Add Row-Bot to Codex',
+  });
   expect(client.connect).toHaveBeenCalledWith('codex');
   expect(settings).toHaveTextContent('/home/person/.codex/config.toml');
-  expect(settings).toHaveTextContent('these settings don’t contain it');
+  expect(settings).toHaveTextContent(
+    'These settings contain no password or key.',
+  );
   fireEvent.click(
     within(settings).getByRole('button', { name: 'Copy settings' }),
   );
@@ -179,9 +183,11 @@ it('says why a file Row-Bot will not change is left alone, and offers no write',
   });
   show(client);
   fireEvent.click(
-    await screen.findByRole('button', { name: 'Settings for Cursor' }),
+    await screen.findByRole('button', { name: 'Add Row-Bot to Cursor' }),
   );
-  const settings = await screen.findByRole('dialog', { name: 'Cursor' });
+  const settings = await screen.findByRole('dialog', {
+    name: 'Add Row-Bot to Cursor',
+  });
   fireEvent.click(
     await within(settings).findByRole('button', { name: /Add it for me/ }),
   );
@@ -198,12 +204,14 @@ it('says why a file Row-Bot will not change is left alone, and offers no write',
 
 it('revokes an editor after a confirmation', async () => {
   const { client } = show();
-  fireEvent.click(await screen.findByRole('button', { name: 'Revoke Cursor' }));
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Disconnect Cursor' }),
+  );
   const alert = await screen.findByRole('alertdialog', {
-    name: 'Revoke Cursor?',
+    name: 'Disconnect Cursor?',
   });
   expect(client.revoke).not.toHaveBeenCalled();
-  fireEvent.click(within(alert).getByRole('button', { name: 'Revoke' }));
+  fireEvent.click(within(alert).getByRole('button', { name: 'Disconnect' }));
   await waitFor(() => expect(client.revoke).toHaveBeenCalledWith('cursor'));
 });
 
@@ -215,9 +223,13 @@ it('shows Zed its settings to paste, with no offer to write them', async () => {
   );
   show(client);
   fireEvent.click(
-    await screen.findByRole('button', { name: 'Settings for Zed' }),
+    await screen.findByRole('button', {
+      name: 'Show how to add Row-Bot to Zed',
+    }),
   );
-  const settings = await screen.findByRole('dialog', { name: 'Zed' });
+  const settings = await screen.findByRole('dialog', {
+    name: 'Add Row-Bot to Zed',
+  });
   expect(await within(settings).findByText(/Copy this into/)).toBeVisible();
   expect(
     within(settings).queryByRole('button', { name: /Add it for me/ }),
@@ -245,13 +257,15 @@ it('shows Claude Code its own command to run, and never offers to change its fil
   fireEvent.click(within(sheet).getByRole('radio', { name: /Claude Code/ }));
   fireEvent.click(within(sheet).getByRole('button', { name: 'Connect' }));
 
-  const settings = await screen.findByRole('dialog', { name: 'Claude Code' });
+  const settings = await screen.findByRole('dialog', {
+    name: 'Add Row-Bot to Claude Code',
+  });
   expect(
     await within(settings).findByText(
       /Run this in a terminal, then restart Claude Code/,
     ),
   ).toBeVisible();
-  expect(settings).toHaveTextContent('this command doesn’t contain it');
+  expect(settings).toHaveTextContent('No password or key is in it.');
   expect(within(settings).getByLabelText('Command to run')).toHaveTextContent(
     'claude mcp add --scope user',
   );

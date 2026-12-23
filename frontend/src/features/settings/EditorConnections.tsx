@@ -112,7 +112,7 @@ function Snippet({
  * settings, which never contain the key; with the person's OK Row-Bot adds
  * them to the editor's own file after showing the file and the change, and
  * keeps a copy of it first. Each connected editor shows its last use and
- * Revoke, which stops its key at once.
+ * Disconnect, which stops its key at once.
  */
 export default function EditorConnections({
   client = editorsClient,
@@ -216,9 +216,9 @@ export default function EditorConnections({
     overlay.open({
       kind: 'alert',
       returnFocusTo: opener,
-      title: `Revoke ${editor.name}?`,
+      title: `Disconnect ${editor.name}?`,
       description: `${editor.name} can’t reach Row-Bot from now on. Its chats stay in Row-Bot. To use it again, connect it again.`,
-      confirmLabel: 'Revoke',
+      confirmLabel: 'Disconnect',
       onConfirm: () => {
         overlay.close();
         void client.revoke(editor.id).then(
@@ -308,7 +308,11 @@ export default function EditorConnections({
                 <>
                   <IconButton
                     size="sm"
-                    label={`Settings for ${editor.name}`}
+                    label={
+                      editor.writes_config
+                        ? `Add Row-Bot to ${editor.name}`
+                        : `Show how to add Row-Bot to ${editor.name}`
+                    }
                     onClick={() => showSettings(editor)}
                   >
                     <FileCode2 size={16} aria-hidden />
@@ -316,7 +320,7 @@ export default function EditorConnections({
                   <IconButton
                     size="sm"
                     variant="danger"
-                    label={`Revoke ${editor.name}`}
+                    label={`Disconnect ${editor.name}`}
                     onClick={(event) => revoke(editor, event.currentTarget)}
                   >
                     <Unplug size={16} aria-hidden />
@@ -333,18 +337,18 @@ export default function EditorConnections({
         kind="sheet"
         className="editor-connect-sheet"
         title={
-          step?.kind === 'review'
+          step && step.kind !== 'pick'
             ? `Add Row-Bot to ${step.editor.name}`
-            : step && step.kind !== 'pick'
-              ? step.editor.name
-              : 'Connect an editor'
+            : 'Connect an editor'
         }
         description={
           step?.kind === 'pick' || !step
             ? 'Row-Bot makes the editor its own key and keeps it in this computer’s keychain.'
-            : step.kind === 'snippet' && step.snippet?.format === 'command'
-              ? 'The key stays in this computer’s keychain: this command doesn’t contain it.'
-              : 'The key stays in this computer’s keychain: these settings don’t contain it.'
+            : step.kind === 'review'
+              ? 'Check the change before Row-Bot makes it.'
+              : step.kind === 'written'
+                ? `Row-Bot is in ${step.editor.name}’s settings.`
+                : 'One last step, in the editor.'
         }
       >
         {step?.kind === 'pick' && (
@@ -406,7 +410,7 @@ export default function EditorConnections({
               <>
                 {step.snippet.format === 'command' ? (
                   <p className="settings-help">
-                    {`Run this in a terminal, then restart ${step.editor.name}. It adds Row-Bot for all your projects.`}
+                    {`Run this in a terminal, then restart ${step.editor.name}. It adds Row-Bot for all your projects. No password or key is in it.`}
                   </p>
                 ) : (
                   <p className="settings-help">
@@ -414,7 +418,7 @@ export default function EditorConnections({
                       ? 'Row-Bot can add this for you, or copy it into '
                       : 'Copy this into '}
                     <code className="editor-path">{step.snippet.path}</code>
-                    {`, then restart ${step.editor.name}.`}
+                    {`, then restart ${step.editor.name}. These settings contain no password or key.`}
                   </p>
                 )}
                 <Snippet
