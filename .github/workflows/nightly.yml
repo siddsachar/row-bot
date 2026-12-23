@@ -152,7 +152,8 @@ jobs:
         run: uv run python scripts/run_test_matrix.py browser-nightly --continue-on-failure
 
       - name: Upload browser evidence
-        if: failure()
+        # Also when the job is cancelled at its time limit: that run's per-spec log is the only record.
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v7
         with:
           name: browser-nightly-evidence
@@ -237,7 +238,8 @@ jobs:
         run: uv run python scripts/run_test_matrix.py browser-${{ matrix.engine }}
 
       - name: Upload browser evidence
-        if: failure()
+        # Also when the job is cancelled at its time limit: that run's per-spec log is the only record.
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v7
         with:
           name: browser-${{ matrix.engine }}-${{ strategy.job-index }}-evidence

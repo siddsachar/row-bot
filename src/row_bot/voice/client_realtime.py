@@ -186,9 +186,13 @@ class ClientRealtimeTransport:
                  session_context: Callable[[DictationOwner], str] | None = None,
                  save_front: Callable[[DictationOwner, list[tuple[str, str]], Callable[[], None]], None] | None = None,
                  run_view: Callable[[DictationOwner, DictationHandle, Callable[[], None]], dict] | None = None,
+                 listeners: dict[str, Callable[[tuple, Any], None]] | None = None,
                  wall_clock: Callable[[], float] = time.time) -> None:
         self._transport = dictation
         self.run_view = run_view
+        # What a conversation's open voice session hears of it (shared with Row-Bot Voice), by conversation.
+        self._listeners = listeners if listeners is not None else {}
+        self._following: dict[str, Callable[[tuple, Any], None]] = {}
         self._tickets = VoiceTickets(lambda: self._transport._clock())
         self._live: dict[str, Callable[[], None]] = {}
         # How often a live socket checks its sign-in and lease, and reads its run.
@@ -314,9 +318,18 @@ class ClientRealtimeTransport:
             state = lease.realtime
             return state.transport, state.provider, state.instructions
 
+    def listen(self, redeemed: RedeemedTicket, follow: Callable[[tuple, Any], None]) -> None:
+        """Hear the conversation's events (a later answer) while the socket is open."""
+        with self.coordinator._dictation_lock:
+            self._following[redeemed.handle.lease_id] = follow
+            self._listeners[redeemed.owner.conversation_id] = follow
+
     def detach(self, redeemed: RedeemedTicket, *, stop: bool) -> None:
         with self.coordinator._dictation_lock:
             self._live.pop(redeemed.handle.lease_id, None)
+            follow = self._following.pop(redeemed.handle.lease_id, None)
+            if follow is not None and self._listeners.get(redeemed.owner.conversation_id) is follow:
+                self._listeners.pop(redeemed.owner.conversation_id, None)
             lease = self.coordinator._dictation_lease
             if lease is not None and lease.handle == redeemed.handle:
                 lease.connected = False
