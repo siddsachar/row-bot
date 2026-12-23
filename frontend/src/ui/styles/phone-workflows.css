@@ -94,6 +94,12 @@
   transform: translateX(18px);
 }
 
+/* An editor that couldn't open, said above the list, in line with it. */
+.workflow-capacity.phone-workflows-refusal {
+  margin: 12px 16px 0;
+  line-height: var(--leading-13);
+}
+
 .phone-workflows-note {
   margin: 4px 4px 0;
   color: var(--text-muted);

@@ -1467,39 +1467,47 @@ export default function TaskLibrary() {
         />
       </EditorFrame>
     );
+  // An editor that couldn't open says so, on a phone too (a link to fix a workflow's folder opens one).
+  const refusal = sessions.refused && sessions.refused !== 'full' && (
+    <p
+      role="alert"
+      className={`workflow-capacity${phone ? ' phone-workflows-refusal' : ''}`}
+    >
+      {sessions.refused === 'disconnected'
+        ? 'Couldn’t open the workflow editor: Row-Bot isn’t connected. Try again in a moment.'
+        : 'Couldn’t open the workflow editor. Try again.'}
+    </p>
+  );
   if (phone)
     return (
-      <PhoneWorkflows
-        key={state.handshake?.client_session_id ?? ''}
-        refreshToken={reload}
-        load={controller.savedTasks}
-        onToggleEnabled={toggleEnabled}
-        io={{
-          loadReview: controller.taskRunReview,
-          loadHistory: controller.taskRuns,
-          loadRun: controller.taskRun,
-          run: execution.run,
-          stop: execution.stop,
-          openConversation: (id) => {
-            setRunsFor(null);
-            openConversation(id);
-          },
-        }}
-        openId={runsFor?.id ?? null}
-        openName={runsFor?.name ?? ''}
-        onOpen={(id, name) => setRunsFor({ id, name })}
-        onClose={() => setRunsFor(null)}
-      />
+      <>
+        {refusal}
+        <PhoneWorkflows
+          key={state.handshake?.client_session_id ?? ''}
+          refreshToken={reload}
+          load={controller.savedTasks}
+          onToggleEnabled={toggleEnabled}
+          io={{
+            loadReview: controller.taskRunReview,
+            loadHistory: controller.taskRuns,
+            loadRun: controller.taskRun,
+            run: execution.run,
+            stop: execution.stop,
+            openConversation: (id) => {
+              setRunsFor(null);
+              openConversation(id);
+            },
+          }}
+          openId={runsFor?.id ?? null}
+          openName={runsFor?.name ?? ''}
+          onOpen={(id, name) => setRunsFor({ id, name })}
+          onClose={() => setRunsFor(null)}
+        />
+      </>
     );
   return (
     <div className="workflow-home">
-      {sessions.refused && sessions.refused !== 'full' && (
-        <p role="alert" className="workflow-capacity">
-          {sessions.refused === 'disconnected'
-            ? 'Couldn’t open the workflow editor: Row-Bot isn’t connected. Try again in a moment.'
-            : 'Couldn’t open the workflow editor. Try again.'}
-        </p>
-      )}
+      {refusal}
       {sessions.capacity && (
         <p role="alert" className="workflow-capacity">
           Eight workflows already have unsaved or unresolved changes. Continue

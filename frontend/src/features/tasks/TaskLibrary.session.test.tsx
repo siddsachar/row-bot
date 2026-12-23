@@ -442,6 +442,24 @@ const DIGEST: TaskSummary = {
   approval_mode: 'approve',
 };
 
+it('on a phone says so when a link to fix a workflow’s folder could not open its settings', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const media = onPhone();
+  const { taskEditSessions, application } = harness();
+  const view = render(
+    application(`/?tab=workflows&workflow=${'x'.repeat(129)}&fix=folder`),
+  );
+
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Couldn’t open the workflow editor. Try again.',
+  );
+  expect(warn).toHaveBeenCalledWith('task_editor_refused:invalid');
+  view.unmount();
+  act(() => taskEditSessions.dispose());
+  media.restore();
+  warn.mockRestore();
+});
+
 it('on a phone lists workflows as rows and opens a ?workflow= link as its sheet (C2)', async () => {
   const media = onPhone();
   const { taskEditSessions, application } = harness([DIGEST]);
