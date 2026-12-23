@@ -103,6 +103,8 @@ def record(log: Path, payload: dict[str, Any]) -> None:
     args = payload.get("args") if isinstance(payload.get("args"), dict) else {}
     entry = {"kind": str(payload.get("action") or payload.get("tool") or ""), "app": str(args.get("app") or ""),
              "window": str(args.get("window") or ""), "doing": str(args.get("action") or payload.get("label") or "")}
+    if payload.get("question"):  # What the card asked: a No is read with its reason.
+        entry["question"] = str(payload["question"])
     if "answer" in payload:
         entry["answer"] = str(payload["answer"])
     with _lock, log.open("a", encoding="utf-8") as out:

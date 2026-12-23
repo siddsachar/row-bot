@@ -761,3 +761,14 @@ def test_stopping_the_scratch_browser_stops_strays_on_its_own_profile_since_it_s
     runner.stop_scratch_browser(plan, _FakeBrowser())
 
     assert stopped == [4242, 7292, 8300] and not profile.exists()
+
+
+def test_a_card_is_recorded_with_what_it_asked_so_a_no_can_be_read_with_its_reason(tmp_path):
+    log = tmp_path / "cards.jsonl"
+    card_guard.record(log, {"tool": "computer", "action": "account", "question": "Change your account in Edge?",
+                            "args": {"app": "Microsoft Edge", "window": "form.pdf", "action": 'click "Save as"'}})
+    card_guard.record(log, {"tool": "computer", "action": "use_app", "args": {"app": "Notepad"}})
+
+    first, second = (json.loads(line) for line in log.read_text(encoding="utf-8").splitlines())
+    assert first["question"] == "Change your account in Edge?" and first["doing"] == 'click "Save as"'
+    assert "question" not in second
