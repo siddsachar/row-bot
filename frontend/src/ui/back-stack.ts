@@ -28,6 +28,8 @@ type Layer = {
    * stepped back over (or reused).
    */
   entry: 'queued' | 'pushed' | 'lent' | 'released';
+  /** Whether it is still open on screen; one closed but not yet released hands its entry on. */
+  open?: () => boolean;
 };
 
 let layers: Layer[] = [];
@@ -214,14 +216,23 @@ function install() {
  * Holds one history entry while something is open; Back calls `onBack`.
  * Returns the release, which gives the entry back once (later calls do
  * nothing). Layers stack in the order they are held.
+ *
+ * Its entry comes at once, so a Back as soon as it shows finds it. `open`
+ * says whether it is still open on screen (a sheet watched from outside),
+ * so a layer held over one that has just closed, before its release arrives,
+ * waits to take its entry instead.
  */
-export function holdBack(onBack: () => boolean | void): () => void {
+export function holdBack(
+  onBack: () => boolean | void,
+  { open }: { open?: () => boolean } = {},
+): () => void {
   if (typeof window === 'undefined') return () => {};
   install();
   const layer: Layer = {
     id: `${LOAD}-${(next += 1)}`,
     onBack,
     entry: 'queued',
+    open,
   };
   const top = layers[layers.length - 1];
   if (top?.entry === 'released' && current() === top.id) {
@@ -231,10 +242,16 @@ export function holdBack(onBack: () => boolean | void): () => void {
     layer.entry = 'pushed';
   }
   layers.push(layer);
-  // Its entry comes at the end of this task, once this task's closes have arrived: one closing
-  // just under it (a phone menu whose choice opened it) hands its entry on instead of staying
-  // in the history to be stepped back over.
-  if (layer.entry === 'queued' && traversing === 0) restoreSoon();
+  // A layer under it that has closed on screen but not let go yet (a phone menu whose choice
+  // opened this one) hands its entry on at the end of this task instead of staying in the
+  // history to be stepped back over. Otherwise its entry comes now.
+  const closing = layers.some(
+    (below) => below.entry === 'pushed' && below.open?.() === false,
+  );
+  if (layer.entry === 'queued' && traversing === 0) {
+    if (closing) restoreSoon();
+    else settle();
+  }
   return () => {
     if (!layers.includes(layer)) return;
     if (layer.entry === 'pushed') {

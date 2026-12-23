@@ -38,6 +38,7 @@ import {
   LayoutTemplate,
   MousePointerClick,
   MoreHorizontal,
+  SquareTerminal,
   X,
   type LucideIcon,
 } from 'lucide-react';
@@ -1025,6 +1026,13 @@ export const TranscriptMessage = memo(function TranscriptMessage({
           <small className="message-source">
             <MousePointerClick size={14} aria-hidden />
             Pressed in an interface
+          </small>
+        )}
+        {row.role === 'user' && row.from_editor && (
+          // Typed in an editor (row-bot mcp, E4): the person's own words, sent from there.
+          <small className="message-source" data-source="editor">
+            <SquareTerminal size={14} aria-hidden />
+            From {row.from_editor.name}
           </small>
         )}
         {row.content_status && row.content_status !== 'inline' && (

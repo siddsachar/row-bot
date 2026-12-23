@@ -994,7 +994,7 @@ function Detail({
         description="Row-Bot checks the connection again after you save."
       >
         <InputsForm
-          step={{ inputs: settings }}
+          step={{ inputs: settings, plain_http: about.plain_http }}
           busy={control.busy}
           submitLabel="Save"
           secondary={<Button onClick={() => setEditing(false)}>Cancel</Button>}

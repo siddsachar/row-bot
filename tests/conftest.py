@@ -268,17 +268,34 @@ def _no_live_model_catalogue(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(capability_catalog, "_loaded", None)
 
 
-def shard_files(files: set[str], shard: str) -> set[str]:
+def shard_weights() -> dict[str, float]:
+    """Each test file's seconds in CI's pull-request pass (``scripts/shard_weights.py`` refreshes them)."""
+    path = Path(__file__).with_name("shard_weights.json")
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+
+
+def shard_files(files: set[str], shard: str, weights: dict[str, float] | None = None) -> set[str]:
     """The files one shard runs for ROW_BOT_TEST_SHARD=k/N.
 
-    Files are dealt round-robin in path order, so neighbouring files of similar
-    cost land on different shards and a file's tests (and module fixtures) stay
-    together. Every file lands in exactly one shard.
+    Files are dealt by their CI seconds, heaviest first, each to the shard with
+    the least time so far, so the shards finish together; a file new since the
+    weights were taken counts as a typical file. A file's tests (and module
+    fixtures) stay together, and every file lands in exactly one shard.
     """
     index, _, total = shard.partition("/")
     if not (index.isdigit() and total.isdigit() and 1 <= int(index) <= int(total)):
         raise ValueError(f"ROW_BOT_TEST_SHARD must look like 1/3, not {shard!r}")
-    return set(sorted(files)[int(index) - 1::int(total)])
+    weights = shard_weights() if weights is None else weights
+    known = sorted(weights[path] for path in files if path in weights)
+    typical = known[len(known) // 2] if known else 1.0
+    loads = [0.0] * int(total)
+    kept: set[str] = set()
+    for path in sorted(files, key=lambda path: (-weights.get(path, typical), path)):
+        lightest = loads.index(min(loads))
+        loads[lightest] += weights.get(path, typical)
+        if lightest == int(index) - 1:
+            kept.add(path)
+    return kept
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
