@@ -285,6 +285,8 @@ class _Session:
     # Windows the model knows are there (F9): each one in front at a picture, and each window of another app it was
     # told of. A new one in front, Cua listing it or not, is named once, never taken in by a picture unsaid.
     told: frozenset[int] = frozenset()
+    # The window in front Row-Bot named to the model as one it can't use, and its name: counted while it stays in front.
+    blocker: tuple[int, str] | None = None
     # The window the chosen one belongs to (a dialog's), or 0.
     owner: int = 0
     # The app's window, while the chosen one is a dialog of it that another process shows (its file picker).
@@ -533,6 +535,10 @@ class ComputerUseService:
     # use stops for the turn (qwen double-clicked into "foreground" 150 times until its time ran out, 23 Dec).
     SAME_REFUSAL_ADVICE = 3
     SAME_REFUSAL_STOP = 5
+    # A window Row-Bot can't use, named to the model as such, still in front after this many calls in a row in one
+    # turn, whatever they were: computer use stops for the turn and the model asks the person (qwen tried 127 steps
+    # around Windows' untitled "Pick an app" for 10 minutes, varying its calls, 23 Dec).
+    BLOCKED_STOP = 6
 
     def __init__(
         self,
@@ -592,6 +598,7 @@ class ComputerUseService:
         # because of it.
         self._refusals: dict[str, tuple[str, tuple[str, str, int, str], int]] = {}
         self._gave_up: dict[str, str] = {}
+        self._blocked: dict[str, tuple[str, int]] = {}
         # The session's steps so far, timed (CU-WP0): its closing log line.
         self._totals = timing.Totals()
         # The computer calls running now, and when Row-Bot last used the computer (a call ended, a picture).
@@ -765,6 +772,7 @@ class ComputerUseService:
             self._allowed.pop(thread_id, None)
             self._problems.pop(thread_id, None)
             self._refusals.pop(thread_id, None)
+            self._blocked.pop(thread_id, None)
             self._gave_up.pop(thread_id, None)
 
     def refused(self, thread_id: str, generation_id: str, action: str, error: ComputerError | None) -> int:
@@ -791,6 +799,35 @@ class ComputerUseService:
                         count)
             self.close_for_thread(thread_id)
         return count
+
+    def still_blocked(self, thread_id: str, generation_id: str) -> tuple[int, str]:
+        """How many calls in a row this turn ended with the same window Row-Bot can't use still in front, after Row-Bot
+        named it to the model as such, and its name ((0, "") once it is gone or there is none). A screenshot or a click
+        that went in behind it doesn't start the count again; only the window going does. The ``BLOCKED_STOP``th stops
+        computer use for the rest of the turn, as the same refusal again and again does."""
+
+        with self._lock:
+            session = self._session
+            blocker = session.blocker if session is not None and session.thread_id == thread_id else None
+        front = self._real_input.foreground() if blocker is not None and platform.system() != "Darwin" else None
+        if blocker is None or front is None or front[0] != blocker[0]:
+            with self._lock:
+                if session is not None and blocker is not None and session.blocker == blocker:
+                    session.blocker = None
+                self._blocked.pop(thread_id, None)
+            return 0, ""
+        with self._lock:
+            turn, count = self._blocked.get(thread_id, ("", 0))
+            count = count + 1 if turn == generation_id else 1
+            self._blocked[thread_id] = (generation_id, count)
+            stops = count >= self.BLOCKED_STOP
+            if stops and generation_id:
+                self._gave_up[thread_id] = generation_id
+        if stops:
+            logger.info("Computer use stopped for the turn: a window it can't use stayed in front through %d calls",
+                        count)
+            self.close_for_thread(thread_id)
+        return count, blocker[1]
 
     def gave_up(self, thread_id: str, generation_id: str) -> bool:
         """Computer use stopped in this turn after the same refusal again and again (``refused``)."""
@@ -3455,6 +3492,7 @@ class ComputerUseService:
                 logger.info("Computer use: %s's window Cua doesn't list came in front of %s", item.shown, window.shown)
                 with self._lock:
                     session.told |= {item.window_id, front[0]}
+                    session.blocker = (front[0], named)
                 return (f" A new window opened in front: {named}. Row-Bot can't use it, and your next actions still "
                         f"go to {window.shown}; if it is in the way, ask the person to answer or close it.")
             if (item.window_id in session.seen or item.window_id in session.told or item.pid == window.pid
@@ -3477,6 +3515,7 @@ class ComputerUseService:
         logger.info("Computer use: a window Cua doesn't list came in front of %s", window.shown)
         with self._lock:
             session.told |= {front[0]}
+            session.blocker = (front[0], named)
         # One with no title anywhere yet ("Pick an app" stays untitled while it is in front, 23 Dec) is still named
         # by its program: a look that said nothing left the model acting on the window behind it.
         came = (f"A new window opened in front: {named}" if named.startswith('"')
@@ -3519,6 +3558,8 @@ class ComputerUseService:
         if named:
             with self._lock:
                 session.told |= {front[0]}
+                if item is None:  # Row-Bot can't use it: counted while it stays in front (``still_blocked``).
+                    session.blocker = (front[0], named)
         return named, bool(named) and item is None
 
     def _unlisted_front(self, session: _Session, front: tuple[int, int, int]) -> str:

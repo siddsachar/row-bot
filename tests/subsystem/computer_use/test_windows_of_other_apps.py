@@ -430,3 +430,45 @@ def test_a_look_names_an_untitled_window_of_another_program_in_front_once(turn, 
     assert ("A window of OpenWith with no title came in front. Row-Bot can't use it, and your next actions still "
             "go to File Explorer; if it is in the way, ask the person to answer or close it.") in looked, looked
     assert "OpenWith" not in turn.call("screenshot")
+
+
+# ── A window Row-Bot can't use, left in front through call after call (23 Dec, qwen (b): 127 steps) ───────────────
+
+STOPPED = ('"Pick an app" (OpenWith) has stayed in front through 6 calls in a row, and Row-Bot can\'t use it, so '
+           "Row-Bot has stopped using the computer for this request and will send nothing more. Don't call computer "
+           "again now: ask the person to answer or close it, then to ask you again.")
+
+
+def test_the_window_in_front_row_bot_cant_use_left_there_call_after_call_stops_computer_use_for_the_turn(
+        turn, desktop, in_explorer, computer):
+    x, y = controls(in_explorer(None))["notes.txt"]
+    pick_an_app_as_windows_shows_it(desktop, 7204)
+
+    # Varied calls, as qwen made them: looks, a find, clicks that go in behind it, asking for it by name.
+    answers = [turn.call("screenshot"), turn.call("click", x=x, y=y), turn.call("find", text="Paint"),
+               turn.call("screenshot", app="Pick an app"), turn.call("click", x=x, y=y), turn.call("screenshot")]
+
+    assert not any(STOPPED in answer for answer in answers[:5]), answers
+    assert answers[5].endswith(STOPPED), answers[5]
+    assert FakeBar.instances[-1].closed and computer.status_snapshot()["active"] is False
+    sent = len(desktop.inputs)
+
+    again = turn.call("click", x=x, y=y)
+
+    assert again.startswith("Row-Bot has stopped using the computer for this request"), again
+    assert len(desktop.inputs) == sent
+
+
+def test_once_that_window_goes_the_count_starts_again_and_work_goes_on(turn, desktop, in_explorer):
+    x, y = controls(in_explorer(None))["notes.txt"]
+    pick_an_app_as_windows_shows_it(desktop, 7204)
+    for _ in range(4):
+        turn.call("screenshot")
+
+    desktop.close_window(PICK_ROOT)  # The person answered it.
+    desktop.close_window(PICK)
+    desktop.front = EXPLORER
+    answers = [turn.call("click", x=x, y=y) for _ in range(6)]
+
+    assert not any("stopped using the computer" in answer for answer in answers), answers
+    assert all(answer.startswith("Clicked") for answer in answers), answers
