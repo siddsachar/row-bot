@@ -279,7 +279,7 @@ it('shows who is signed in, and a sign-in that stopped working asks to sign in a
   expect(
     within(outlookRow()).getByText(
       (_text, node) =>
-        node?.textContent === `${ADDRESS}On Hands-off, nothing asks first.`,
+        node?.textContent === `${ADDRESS}With Hands-off, nothing asks first.`,
     ),
   ).toBeVisible();
   expect(

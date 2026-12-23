@@ -289,12 +289,37 @@ def _install_google_credentials(raw: str, device: Device) -> None:
     registry.set_tool_config("calendar", "credentials_path", "")
 
 
-def google_products(asked: Iterable[str] = ()) -> list[str]:
-    """The Google products a sign-in asks for: those the person chose; else those the saved sign-in allows, so
-    signing in again keeps them; else Gmail and Calendar. Desktop clients get no incremental consent, so adding a
-    product is one sign-in for all of them."""
-    return (google_mcp.chosen(asked) or google_mcp.chosen(account_tokens.google_granted())
+def google_products(asked: Iterable[str] = (), slot: str = "google") -> list[str]:
+    """The Google products a sign-in asks for: those the person chose; else those the account's saved sign-in
+    allows (the default's unless ``slot`` names another), so signing in again keeps them; else Gmail and Calendar.
+    Desktop clients get no incremental consent, so adding a product is one sign-in for all of them."""
+    return (google_mcp.chosen(asked) or google_mcp.chosen(account_tokens.google_granted(slot))
             or list(google_mcp.DEFAULT_PRODUCTS))
+
+
+class SignInRefused(ValueError):
+    """A sign-in that finished but isn't kept; the message says why in the person's words."""
+
+
+def _google_pin(google_account: str, add: bool) -> dict[str, str]:
+    """Which Google account a sign-in is for (EC-G4): the one ``google_account`` names, else the default while
+    there are several, so signing in again never swaps an account for whichever one the browser is on. Empty when
+    adding an account, or with one account (signing in as another replaces it, as it always did)."""
+    from row_bot import google_accounts
+
+    accounts = google_accounts.listed()
+    if add or not (google_account or len(accounts) > 1):
+        return {}
+    item = next((item for item in accounts if (item.subject == google_account if google_account else item.default)),
+                None)
+    if item is None or not (item.subject or item.address):  # An older sign-in that never said who it is.
+        return {}
+    return {"subject": item.subject, "address": item.address, "label": item.label, "slot": item.slot}
+
+
+def _hint(pin: dict[str, str]) -> dict[str, str]:
+    """Google opens the pinned account's sign-in (``login_hint``) instead of the browser's current one."""
+    return {"login_hint": pin["address"]} if pin.get("address") else {}
 
 
 def _google_scope(job: dict[str, Any]) -> str:
@@ -319,6 +344,7 @@ def _google_flow(job: dict[str, Any]) -> dict:
             "scope": _google_scope(job), "state": state,
             "code_challenge": challenge, "code_challenge_method": "S256",
             "access_type": "offline", "prompt": _google_prompt(job.get("add_account", False)),
+            **_hint(job.get("pin") or {}),
         })
 
     answer, redirect = _loopback(job, state, page, host="127.0.0.1", name="Google")
@@ -445,7 +471,8 @@ def _token_client() -> Any:
     return httpx.Client(timeout=15, follow_redirects=False)
 
 
-def _link(account: str, callback: str, products: Iterable[str] = (), add: bool = False) -> tuple[dict[str, Any], str]:
+def _link(account: str, callback: str, products: Iterable[str] = (), add: bool = False,
+          pin: dict[str, str] | None = None) -> tuple[dict[str, Any], str]:
     """A sign-in for this device's browser: what its callback needs, and the provider's page."""
     client = _client(account)
     if not client["client_id"] or not client["client_secret"]:
@@ -458,7 +485,7 @@ def _link(account: str, callback: str, products: Iterable[str] = (), add: bool =
             "response_type": "code", "client_id": client["client_id"], "redirect_uri": callback,
             "scope": _google_scope({"products": list(products)}), "state": state,
             "code_challenge": challenge, "code_challenge_method": "S256",
-            "access_type": "offline", "prompt": _google_prompt(add),
+            "access_type": "offline", "prompt": _google_prompt(add), **_hint(pin or {}),
         })
     else:
         from row_bot.tools.x_tool import _authorization_url
@@ -581,12 +608,15 @@ def _failed_message(account: str, error: BaseException | None) -> str:
         return _MICROSOFT_FAILED[error.code]
     if account == "github" and isinstance(error, github_sign_in.SignInError) and error.code in _GITHUB_FAILED:
         return _GITHUB_FAILED[error.code]
+    if isinstance(error, SignInRefused):
+        return str(error)
     return "Authentication failed. Existing tokens were kept. Retry from this account."
 
 
-def _save_sign_in(account: str, token: dict, *, add: bool = False) -> str:
+def _save_sign_in(account: str, token: dict, *, add: bool = False, pin: dict[str, str] | None = None) -> str:
     """Keep a new sign-in (keychain only; a failure keeps the old one) and say what was saved. ``add``: a Google
-    sign-in for another account is added beside the others (EC-G4) instead of replacing the default's."""
+    sign-in for another account is added beside the others (EC-G4) instead of replacing the default's; ``pin``:
+    the Google account it is for, and one that comes back as another account is refused, nothing kept."""
     from row_bot.application.client_diagnosis import recheck_account
 
     if account == "x":
@@ -601,12 +631,18 @@ def _save_sign_in(account: str, token: dict, *, add: bool = False) -> str:
     elif account == "google":
         from row_bot import google_accounts
 
+        if pin:
+            subject = str(token.get(account_tokens.GOOGLE_SUBJECT) or "")
+            address = str(token.get(account_tokens.GOOGLE_ADDRESS) or "")
+            if (subject != pin["subject"]) if pin["subject"] else (address.lower() != pin["address"].lower()):
+                raise SignInRefused(f"You signed in as {address or 'another Google account'}, not {pin['label']}, "
+                                    f"so nothing changed. Sign in as {pin['label']}, or add the other account.")
         before = google_accounts.listed()
         allowed = set().union(*(account_tokens.google_granted(item.slot) for item in before))
         try:
             saved = google_accounts.save(token, add=add)
         except google_accounts.GoogleAccountChoice as error:
-            raise ValueError(str(error)) from None
+            raise SignInRefused(str(error)) from None
         account_tokens.record_check(saved.slot, "valid")  # Google has just issued it.
         # What it newly allows is turned on; what an account already allowed keeps the person's switches.
         _turn_on(account, keep=allowed, granted=account_tokens.google_granted(saved.slot))
@@ -681,7 +717,7 @@ def _finish_auth(job_key: str) -> None:
             cancelled = job["cancelled"]
             if not cancelled:
                 job["validate"]()
-                saved = _save_sign_in(account, token, add=job.get("add_account", False))
+                saved = _save_sign_in(account, token, add=job.get("add_account", False), pin=job.get("pin"))
         phase = "cancelled" if cancelled else "completed"
         message = "Sign-in stopped." if cancelled else saved
     except Exception as error:
@@ -762,8 +798,9 @@ def execute_account_auth(
     X has several accounts: ``start`` adds one (or signs one in again), ``disconnect`` removes the one
     ``x_account`` names (its numeric ID; "" for the sign-in from before 5.3 not yet named) and leaves
     the others, and ``check`` checks them all. Google's ``start`` signs in for ``products`` (``google_products``),
-    adding another account with ``add_account``; its ``disconnect``, ``check`` and ``make_default`` act on the
-    account ``google_account`` names (its ID; "" is the default account).
+    adding another account with ``add_account``, or signing in again as the account ``google_account`` names
+    (``_google_pin``); its ``disconnect``, ``check`` and ``make_default`` act on the account ``google_account``
+    names (its ID; "" is the default account).
     """
     try:
         if str(UUID(command_id)) != command_id:
@@ -808,7 +845,8 @@ def execute_account_auth(
         if add_account and (account != "google" or action != "start"):
             raise ClientPlatformError("invalid_account_command")
         if (google_account or action == "make_default") and (
-                account != "google" or action not in {"disconnect", "check", "make_default"}):
+                account != "google" or action not in {"start", "disconnect", "check", "make_default"}
+                or (add_account and google_account)):
             raise ClientPlatformError("invalid_account_command")
         if account == "google" and (google_account or action == "make_default") and not _google_listed(
                 google_account, other=action == "make_default"):
@@ -822,11 +860,15 @@ def execute_account_auth(
                "expected_revision": expected_revision, "x_account": x_account, "add_account": add_account,
                "google_account": google_account, "cancelled": False, "receipt": None,
                "validate": validate, "device": device, "stop": Event(),
-               "products": google_products(products) if account == "google" else []}
+               "pin": _google_pin(google_account, add_account) if account == "google" and action == "start" else {},
+               "products": []}
+        if account == "google":
+            job["products"] = google_products(products, job["pin"].get("slot", "google"))
         _JOBS[key] = job
     try:
         if action == "start" and current["sign_in"] == "link":
-            link, url = _link(account, public_callback(account, device.public_origins), job["products"], add_account)
+            link, url = _link(account, public_callback(account, device.public_origins), job["products"], add_account,
+                              job["pin"])
             with _LOCK:
                 job["link"] = link
                 job["receipt"] = _receipt(command_id, account, action, "running",
@@ -1002,9 +1044,11 @@ def accept_callback(*, account: str, state: str, code: str = "", error: str = ""
             if _client(account) != link["client"]:
                 raise ValueError("the client changed during the sign-in")
             job["validate"]()
-            message = _save_sign_in(account, token, add=job.get("add_account", False))
+            message = _save_sign_in(account, token, add=job.get("add_account", False), pin=job.get("pin"))
         phase = "completed"
     except Exception as exc:
+        if isinstance(exc, SignInRefused):
+            message = str(exc)
         logger.info("A %s sign-in through Row-Bot's public address did not finish (%s)", name, type(exc).__name__)
     with _LOCK:
         if job["cancelled"] and phase != "completed":

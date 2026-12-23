@@ -1,4 +1,5 @@
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -287,7 +288,7 @@ it('says what Hands-off changes once, under the signed-in Google account', async
     gmail: { ...accounts.gmail, authentication_state: 'connected' },
   });
   expect(
-    screen.getAllByText(/On Hands-off, nothing asks first\./),
+    screen.getAllByText(/With Hands-off, nothing asks first\./),
   ).toHaveLength(1);
   expect(
     screen.getByText(
@@ -916,4 +917,91 @@ it('lists several Google accounts, makes one the default and removes one, keepin
   expect(
     controller.accountAuthCommand.mock.calls.at(-1)?.[1],
   ).not.toHaveProperty('keep_memories');
+});
+
+it('with several Google accounts, turning a product on asks which account, and a lapsed one signs in again as itself (EC-G4b)', async () => {
+  const three = (account: 'google' | 'x') =>
+    auth(account, {
+      state: 'connected',
+      token_files: 3,
+      address: 'me@gmail.com',
+      google_accounts: [
+        googleAccount('111', 'me@gmail.com', true),
+        {
+          ...googleAccount('222', 'work@company.com', false),
+          products: ['gmail'],
+        },
+        {
+          ...googleAccount('333', 'club@example.org', false),
+          state: 'expired',
+        },
+      ],
+    });
+  const { controller } = page(signedInToGoogle, (controller) => {
+    controller.accountAuth.mockImplementation(async (account) =>
+      three(account),
+    );
+    controller.accountAuthCommand.mockImplementation(
+      async (account, command) => ({
+        schema_version: 1,
+        command_id: command.command_id,
+        account,
+        action: command.action,
+        phase: 'completed',
+        message: 'Synthetic account result',
+        snapshot: three(account),
+      }),
+    );
+  });
+  await screen.findByRole('list', { name: 'Google accounts' });
+
+  // Calendar is on, but not for every account: the row says which, and turns it on for that one.
+  expect(screen.getByText('Not on work@company.com')).toBeVisible();
+  fireEvent.click(
+    screen.getByRole('button', {
+      name: 'Turn on Calendar for work@company.com: Google asks you to allow it',
+    }),
+  );
+  await waitFor(() =>
+    expect(controller.accountAuthCommand).toHaveBeenLastCalledWith(
+      'google',
+      expect.objectContaining({
+        action: 'start',
+        google_account: '222',
+        products: ['gmail', 'calendar'],
+      }),
+    ),
+  );
+
+  // Drive is on for none: Turn on asks which account.
+  const more = screen.getByRole('button', {
+    name: 'Turn on Drive for an account',
+  });
+  await act(async () => fireEvent.keyDown(more, { key: 'Enter' }));
+  await act(async () =>
+    fireEvent.click(screen.getByRole('menuitem', { name: /^me@gmail.com/ })),
+  );
+  await waitFor(() =>
+    expect(controller.accountAuthCommand).toHaveBeenLastCalledWith(
+      'google',
+      expect.objectContaining({
+        action: 'start',
+        google_account: '111',
+        products: ['gmail', 'calendar', 'google_drive'],
+      }),
+    ),
+  );
+
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Sign in again as club@example.org' }),
+  );
+  await waitFor(() =>
+    expect(controller.accountAuthCommand).toHaveBeenLastCalledWith(
+      'google',
+      expect.objectContaining({ action: 'start', google_account: '333' }),
+    ),
+  );
+  expect(
+    screen.queryByRole('button', { name: /^Sign in again as (me|work)/ }),
+  ).toBeNull();
 });

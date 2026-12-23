@@ -148,8 +148,11 @@ export type AccountAuth = {
   check: () => void;
   /** Sign in (again): in the browser here, or with a code from another device. */
   start: () => void;
-  /** Google: sign in allowing exactly these products (G2). */
-  signInFor: (products: GoogleProducts) => void;
+  /**
+   * Google: sign in allowing exactly these products (G2), as the account
+   * `googleAccount` names (its ID) when there are several (EC-G4b).
+   */
+  signInFor: (products: GoogleProducts, googleAccount?: string) => void;
   /** Asks to remove the saved sign-in (confirmed in `feedback`). */
   disconnect: () => void;
   /**
@@ -578,7 +581,14 @@ export function useAccountAuth(
     showingCode: Boolean(code),
     check: () => void send('check'),
     start: () => void send('start'),
-    signInFor: (products) => void send('start', '', '', products),
+    signInFor: (products, googleAccount) =>
+      void send(
+        'start',
+        '',
+        '',
+        products,
+        googleAccount ? { google_account: googleAccount } : {},
+      ),
     disconnect: () => {
       setRemoving(null);
       setRemovingGoogle(null);
