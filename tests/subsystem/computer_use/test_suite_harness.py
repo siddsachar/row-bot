@@ -498,6 +498,12 @@ def test_browser_tasks_run_only_when_the_browser_here_is_a_scratch_one():
     assert not tasks.Setup(have={"web", "browser"}).missing(tasks.BY_ID["T4"])
 
 
+def test_the_photos_task_runs_only_with_a_scratch_photos_never_on_the_persons_own_pc():
+    owners_pc = tasks.Setup(have={"office", "web", "uac", "browser"})
+    assert owners_pc.missing(tasks.BY_ID["T21"]) == {"scratch_photos"}
+    assert not tasks.Setup(have={"scratch_photos"}).missing(tasks.BY_ID["T21"])
+
+
 # ── Timing rows ─────────────────────────────────────────────────────────────
 
 LOG = """\
