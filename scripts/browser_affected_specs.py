@@ -6,8 +6,9 @@ When a change takes such words out of the client, a spec only the nightly runs c
 each that names, word for word, a string the change removed from the client and that the client no longer
 has anywhere. Every spec it adds is logged with the words that brought it in.
 
-Words a spec builds at run time (a template string, a regular expression) aren't matched, nor visible text
-written between JSX tags; exact strings are most of what the specs look for.
+The words are a change's quoted strings and its JSX text: what sits between ``>`` and ``<`` on a line, or a
+line of text alone between tags, as Prettier writes it. Words a spec builds at run time (a template string,
+a regular expression) aren't matched, nor JSX text spread over several lines.
 """
 
 from __future__ import annotations
@@ -30,6 +31,11 @@ _LOOKED_FOR = re.compile(
     r"""(?:'((?:[^'\\\n]|\\.)+)'|"((?:[^"\\\n]|\\.)+)")"""
 )
 _FILE = re.compile(r"^diff --git a/(\S+) b/(\S+)$")
+# JSX text: between ">" and "<" on one line, or a line of words alone (no code around them).
+_BETWEEN_TAGS = re.compile(r">([^<>{}]{3,200})<")
+_KEYWORDS = frozenset({"import", "export", "from", "return", "const", "let", "var", "type", "interface",
+                       "function", "if", "else", "case", "await", "async", "throw", "new", "typeof"})
+_TEXT_LINE = re.compile(r"^[^\W\d_][^{}<>;=()\[\]`|&]{2,199}$")
 
 
 @dataclass(frozen=True)
@@ -49,7 +55,14 @@ def _client_source(path: str) -> bool:
 
 
 def _strings(line: str) -> set[str]:
-    return {_unescape(single or double) for single, double in _STRING.findall(line)}
+    """The words a line of the client's code holds: its quoted strings and its JSX text."""
+
+    words = {_unescape(single or double) for single, double in _STRING.findall(line)}
+    words |= {text.strip() for text in _BETWEEN_TAGS.findall(line) if len(text.strip()) >= 3}
+    if (_TEXT_LINE.match(alone := line.strip()) and not alone.endswith((",", ":"))
+            and alone.split()[0] not in _KEYWORDS):
+        words.add(alone)
+    return words
 
 
 def removed_words(diff: str, client: str) -> set[str]:

@@ -65,6 +65,32 @@ diff --git a/frontend/src/a.tsx b/frontend/src/a.tsx
     assert affected.affected_specs(diff, "", specs, running=set()) == [Added("storage", "Row-Bot's data folder")]
 
 
+def test_renamed_jsx_text_brings_in_the_specs_that_look_for_it() -> None:
+    # Visible words between tags: on a line of their own, as Prettier writes them, and inline.
+    diff = """\
+diff --git a/frontend/src/features/tasks/TaskLibrary.tsx b/frontend/src/features/tasks/TaskLibrary.tsx
+-            New workflow
++            Add workflow
+           </Button>
+-        <h2>Import complete</h2>
++        <h2>Imported</h2>
+-          {count} workflows
++          {count} saved workflows
+"""
+    specs = {
+        "workflows": "await page.getByRole('button', { name: 'New workflow', exact: true }).click();",
+        "imports": "await expect(page.getByRole('heading', { name: 'Import complete' })).toBeVisible();",
+        "counts": "await expect(page.getByText('workflows')).toBeVisible();",
+    }
+    client = "<Button>Add workflow</Button><h2>Imported</h2>{count} saved workflows"
+
+    assert affected.affected_specs(diff, client, specs, running=set()) == [
+        Added("imports", "Import complete"), Added("workflows", "New workflow")]
+    # Text the client still shows elsewhere brings in nothing.
+    assert affected.affected_specs(diff, client + "<Button>New workflow</Button>", specs, running=set()) == [
+        Added("imports", "Import complete")]
+
+
 def test_over_the_cap_the_specs_are_listed_and_none_run() -> None:
     found = [Added(f"spec-{index}", "Gone words") for index in range(affected.CAP + 1)]
 
