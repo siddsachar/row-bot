@@ -310,3 +310,35 @@ def test_a_menu_still_open_after_a_pause_is_pictured_without_raising_its_owner(t
                            "the window now"), said
     assert "Delete" in controls(said)
     assert [name for name, _args in desktop.calls[start:] if name == "bring_to_front"] == []
+
+
+def test_a_window_in_front_whose_root_has_no_title_is_named_by_its_programs_own_window(turn, desktop, after_the_look):
+    # Windows gives "Pick an app"'s root window in front no title (5.6 T21: "A window of OpenWith").
+    after_the_look(False)
+    desktop.untitled_roots.add(PICK)
+    x, y = controls(turn.call("screenshot"))["notes.txt"]
+
+    dragged = turn.call("drag", x=x, y=y, to_x=x, to_y=y + 200)
+
+    assert '"Pick an app" (OpenWith) is in front.' in dragged, dragged
+
+
+def test_a_screenshot_naming_the_same_app_names_a_window_that_came_in_front_once(turn, desktop, after_the_look):
+    after_the_look(False)
+
+    looked = turn.call("screenshot", app="File Explorer")
+
+    assert ('A new window opened in front: "Pick an app" (OpenWith). Row-Bot can\'t use it, and your next actions '
+            "still go to File Explorer") in looked, looked
+    assert "Pick an app" not in turn.call("screenshot", app="File Explorer")
+
+
+def test_asking_for_the_unlisted_window_in_front_by_its_program_says_row_bot_cant_use_it(turn, desktop, after_the_look):
+    after_the_look(False)
+    sent = len(desktop.inputs)
+
+    asked = turn.call("screenshot", app="OpenWith")
+
+    assert asked == ('Error: "Pick an app" (OpenWith) is in front, but Row-Bot can\'t see into it or use it.\n'
+                     "Fix: Ask the person to answer or close it, then take a screenshot."), asked
+    assert len(desktop.inputs) == sent

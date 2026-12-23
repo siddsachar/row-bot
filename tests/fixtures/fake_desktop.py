@@ -191,6 +191,8 @@ class FakeDesktop:
     # The program files that exist (None: every .exe path does), and each process's program file.
     programs: set[str] | None = None
     process_paths: dict[int, str] = field(default_factory=dict)
+    # Windows whose own title Windows gives as "" (the root window in front, as "Pick an app"'s is).
+    untitled_roots: set[int] = field(default_factory=set)
     permission_denied: bool = False
     # Windows keeps another window in front (a locked screen): no window comes forward, no input is sent.
     foreground_refused: bool = False
@@ -437,7 +439,12 @@ class FakeDesktop:
         return self.file_names.get(pid, "")
 
     def window_title(self, window_id: int) -> str:
+        if window_id in self.untitled_roots:
+            return ""
         return next((window.title for window in self.windows if window.window_id == window_id), "")
+
+    def titled_window_of(self, pid: int) -> str:
+        return next((window.title for window in self.windows if window.pid == pid and window.title), "")
 
     def process_name(self, pid: int) -> str:
         return next((window.process for window in self.windows if window.pid == pid), "")

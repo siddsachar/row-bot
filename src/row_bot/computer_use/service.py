@@ -2236,8 +2236,27 @@ class ComputerUseService:
 
     def screenshot(self, app: str = "") -> Shot:
         if app:
-            shot = self.use(app)
-            self._think(self._current(), True)
+            session = self._current()
+            window = session.window
+            try:
+                chosen = self.find(app, session)
+            except ComputerError as error:
+                # The window in front that Cua doesn't list, asked for by its name ("OpenWith" for "Pick an app",
+                # 5.6 T21): Row-Bot can't picture or use it, and says so instead of "no window".
+                named, unlisted = self._front_named(session) if error.code == "no_window" else ("", False)
+                if unlisted and _key(app) and _key(app) in _key(named):
+                    raise ComputerError(f"{named} is in front, but Row-Bot can't see into it or use it.",
+                                        code="no_window", fix="Ask the person to answer or close it, then take a "
+                                                              "screenshot.") from error
+                raise
+            # The same window again: a window of another app that came in front since the last look is named, as
+            # for a screenshot without an app (F9).
+            others = (self._others_opened(session, window, self.windows(session), in_front=True)
+                      if window is not None and chosen.window_id == window.window_id else "")
+            shot = self.use(app, found=chosen)
+            if others:
+                shot.note = f"{shot.note}{others}".strip()
+            self._think(session, True)
             return shot
         session = self._current()
         window = self._require_window(session)
@@ -3454,6 +3473,8 @@ class ComputerUseService:
                 self._row_bot_in_front(front)):
             return ""
         title = " ".join(self._real_input.window_title(front[0]).split())[:60]
+        if not title:  # Windows' root window of "Pick an app" has no title; the process's own window does.
+            title = " ".join(self._real_input.titled_window_of(front[1]).split())[:60]
         process = self._real_input.process_name(front[1])
         if title.casefold() in _SHELL_TITLES or _key(process) in _SHELL_PROCESSES:
             return ""

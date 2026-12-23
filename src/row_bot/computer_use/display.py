@@ -546,6 +546,36 @@ def window_title(window_id: int) -> str:
         return ""
 
 
+def titled_window_of(pid: int) -> str:
+    """Windows: the title of process *pid*'s first visible top-level window that has one; "" when none, and off
+    Windows. Never raises."""
+
+    if sys.platform != "win32" or pid <= 0:
+        return ""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.WinDLL("user32")
+        found: list[str] = []
+
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        def visit(hwnd: int, _lparam: int) -> bool:
+            owner = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+            if owner.value == pid and user32.IsWindowVisible(hwnd):
+                text = ctypes.create_unicode_buffer(256)
+                if user32.GetWindowTextW(hwnd, text, len(text)) and text.value.strip():
+                    found.append(text.value)
+                    return False
+            return True
+
+        user32.EnumWindows(visit, 0)
+        return found[0] if found else ""
+    except (AttributeError, OSError, ValueError):
+        return ""
+
+
 def process_name(pid: int) -> str:
     """A process's program ("pythonw.exe"); "" when it can't be told."""
 
