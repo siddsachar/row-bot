@@ -126,7 +126,9 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: coverage-python-${{ strategy.job-index }}
-          path: .tmp/coverage/python.xml
+          path: |
+            .tmp/coverage/python.xml
+            .tmp/coverage/python-tests.xml
           if-no-files-found: ignore
           retention-days: 14
 

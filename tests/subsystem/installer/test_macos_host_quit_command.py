@@ -373,3 +373,34 @@ def test_serve_beside_a_row_bot_on_the_same_data_folder_is_the_launchers_to_refu
 
     assert (result.stdout, result.returncode) == ("5.5.2 host= serve\n", 1)
     assert _everything(server.install) == before
+
+
+@pytest.mark.parametrize("given, started", [
+    # A port of its own (a test profile): still no menu of the launcher's, beside this app's own.
+    (["--port", "8192"], ["--no-tray", "--port", "8192"]),
+    (["--tray"], ["--tray"]),
+    (["--server", "--port", "8192"], ["--server", "--port", "8192"]),
+    (["--no-tray", "--native"], ["--no-tray", "--native"]),
+], ids=" ".join)
+def test_words_after_the_separator_keep_one_menu_bar_item(host, tmp_path, given, started) -> None:
+    """`Row-Bot -- --port 8192` started a launcher in tray mode: two Row-Bot icons in the menu bar (S13)."""
+    program, install, env = _app(host, tmp_path, "5.5.1")
+    _with_launcher(program, install)
+    _saved_state(install, "5.5.1", "5.5.2", 0)
+
+    with subprocess.Popen([str(program), "--", *given], env={**env, "ROW_BOT_TEST_WAIT": "1"},
+                          stdout=subprocess.PIPE, text=True) as app:
+        try:
+            words = []
+            for line in app.stdout:
+                if line == "ready\n":
+                    break
+                if line.startswith("<"):
+                    words.append(line.strip()[1:-1])
+            app.terminate()
+            app.wait(timeout=30)
+        finally:
+            app.kill()
+
+    assert words[-len(started):] == started
+    assert words.count("--no-tray") <= 1

@@ -26,6 +26,7 @@ class FakeSessionAuthenticator:
     def __init__(self) -> None:
         self.active = {"owner-token": "owner-session"}
         self.calls = 0
+        self.admitted = threading.Event()  # A request was let in on a live session.
 
     def revoke(self, token: str) -> None:
         self.active.pop(token, None)
@@ -48,6 +49,7 @@ class FakeSessionAuthenticator:
         result = self.active.get(token)
         if result is None:
             return None
+        self.admitted.set()
         return SessionIdentity(
             device_id=f"{result}-device",
             session_id=result,
@@ -152,6 +154,9 @@ def test_revocation_blocks_http_immediately_and_ends_an_open_stream_within_bound
     revoked_at: list[float] = []
 
     def revoke_soon() -> None:
+        # Once the stream is let in and has streamed a while: on a slow runner, a fixed wait from
+        # here could revoke the session before the request even arrived.
+        assert authenticator.admitted.wait(10)
         time.sleep(0.2)
         authenticator.revoke("owner-token")
         revoked_at.append(time.monotonic())

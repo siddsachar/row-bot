@@ -312,6 +312,11 @@
           "title": "Pin",
           "type": "string"
         },
+        "plain_http": {
+          "default": false,
+          "title": "Plain Http",
+          "type": "boolean"
+        },
         "profiles": {
           "items": {
             "maxLength": 80,
@@ -1427,6 +1432,11 @@
           "maxLength": 512,
           "title": "Message",
           "type": "string"
+        },
+        "plain_http": {
+          "default": false,
+          "title": "Plain Http",
+          "type": "boolean"
         },
         "review": {
           "anyOf": [
