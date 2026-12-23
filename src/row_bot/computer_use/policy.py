@@ -93,6 +93,37 @@ def is_browser(app: str) -> bool:
     return _key(app) in _BROWSERS
 
 
+# How a browser names itself at the end of its window's title (Edge writes "Microsoft\u200b Edge").
+_BROWSER_TITLE_NAMES = frozenset({
+    "microsoftedge", "googlechrome", "chromium", "mozillafirefox", "firefox", "brave", "opera", "vivaldi",
+    "librewolf", "waterfox",
+})
+_BROWSER_TITLE_EDITIONS = ("", "beta", "dev", "canary", "nightly", "developeredition", "incognito",
+                           "privatebrowsing", "inprivate")
+_TITLE_PARTS = re.compile(r"\s+[-\u2013\u2014]\s+")
+
+
+def _page_title(app: str, title: str) -> str:
+    """The page's own title in a browser's window title, without the browser's name or the person's profile.
+
+    "form.pdf - Profile 1 - Microsoft Edge" → "form.pdf"; "Settings - Google Chrome - Work" → "Settings";
+    "Inbox — Mozilla Firefox" → "Inbox". Edge puts the profile before its name, Chrome after it. Any other
+    app's title is the window's own.
+    """
+
+    if not is_browser(app):
+        return title
+    parts = _TITLE_PARTS.split(_words(title))
+    for index in range(len(parts) - 1, 0, -1):
+        if any(_key(parts[index]) == name + edition
+               for name in _BROWSER_TITLE_NAMES for edition in _BROWSER_TITLE_EDITIONS):
+            page = parts[:index]
+            if _key(parts[index]).startswith("microsoftedge") and len(page) > 1:
+                page = page[:-1]  # Edge's profile: "Profile 1", "Work", "[InPrivate]".
+            return " - ".join(page)
+    return title
+
+
 def row_bot_title(app: str, title: str = "") -> bool:
     """A browser whose tab is titled as a Row-Bot page is ("Row-Bot", "Row-Bot presentation"): this Row-Bot or
     another one (a demo copy); only its address says which."""
@@ -531,9 +562,12 @@ def _classify(
         name = _words(control.label)[:160]
         if app_key in _SETTINGS_APPS and role in _SETTING_ROLES and not _SEARCH_FIELD.search(name):
             return Consequence("settings", app, title, f'click "{name}"' if name else "click there")
+        # A browser's window title ends with the person's profile ("… - Profile 1 - Microsoft Edge"): only the
+        # page's own title says whether it is an account page.
         found = classify_control(
             action="click", control=name, role=role,
-            page=PageFacts(title=title, card_fields=window.card_fields, shows_price=window.shows_price),
+            page=PageFacts(title=_page_title(app, title), card_fields=window.card_fields,
+                           shows_price=window.shows_price),
         )
         if found is not None and found.kind in {"pay", "book", "send", "delete", "account"}:
             return Consequence(found.kind, app, title, f'click "{found.control}"')
