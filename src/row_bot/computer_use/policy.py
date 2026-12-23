@@ -576,8 +576,10 @@ def _shown_path(path: str) -> str:
 
 
 _DRIVE_CRUMB = re.compile(r"\((?P<drive>[a-z]):\)$", re.IGNORECASE)
-_REFRESH_CRUMB = re.compile(r"^refresh '(?P<name>[^']+)'", re.IGNORECASE)
-_UP_CRUMB = re.compile(r"^up to '(?P<name>[^']+)'", re.IGNORECASE)
+# Windows quotes the folder with straight double quotes ("Refresh "folder" (F5)"); other quotes are read too.
+_QUOTES = "\"'\u201c\u201d\u2018\u2019"
+_REFRESH_CRUMB = re.compile(rf"^refresh [{_QUOTES}](?P<name>[^{_QUOTES}]+)[{_QUOTES}]", re.IGNORECASE)
+_UP_CRUMB = re.compile(rf"^up to [{_QUOTES}](?P<name>[^{_QUOTES}]+)[{_QUOTES}]", re.IGNORECASE)
 _MARKS = dict.fromkeys(map(ord, "\u200e\u200f\u202a\u202b\u202c\u202d\u202e"))
 
 

@@ -323,6 +323,7 @@ _REAL_CRUMBS = [_crumb("Up to 'cu-suite' (Alt + Up Arrow)", 80), _crumb("All loc
       _crumb("\u200efolder", 350), _crumb("Refresh 'folder' (F5)", 760)], "", "", "which folder"),
 ])
 def test_the_folder_is_read_from_the_pickers_breadcrumb_buttons(crumbs, field, folder, unread):
+    # (Row-Bot's controls list shows a label's double quotes as single ones; Windows' own are double, below.)
     from types import SimpleNamespace
 
     elements = [*crumbs, SimpleNamespace(role="Edit", label="Folder:", value=field, bounds=(500, 520, 300, 24))]
@@ -357,3 +358,41 @@ def test_a_picker_the_apps_window_waits_for_is_named_by_that_app_not_by_its_own_
 
     assert questions_asked(turn) == ["Give Folder Test (pythonw.exe) the folder D:\\Scratch?"], (questions_asked(turn), looked)
     assert "didn't click \"Select Folder\"" in said and _sent(desktop) == []
+
+
+def _real(role: str, label: str, bounds: tuple[float, float, float, float], value: str = "") -> object:
+    from types import SimpleNamespace
+
+    return SimpleNamespace(role=role, label=label, value=value, bounds=bounds)
+
+
+# Windows' "Select Folder" as Cua gave it on the 23 Dec recheck (a scratch folder; list rows left out): the
+# breadcrumb is split buttons, and the Up and Refresh buttons quote their folder with double quotes.
+_PICKER_AS_CUA_GIVES_IT = [
+    _real("ToolBar", "Command Module", (324, 476, 1776, 47)), _real("Button", "Organize", (329, 479, 137, 39)),
+    _real("Button", "New folder", (465, 479, 132, 39)), _real("Tree", "Navigation Pane", (327, 522, 548, 773)),
+    _real("List", "Items View", (881, 522, 1220, 773)), _real("SplitButton", "Name", (881, 522, 459, 38)),
+    _real("Edit", "Name", (935, 573, 405, 29)), _real("Edit", "Folder:", (581, 1308, 1494, 35)),
+    _real("Button", "Select Folder", (1764, 1350, 161, 39)), _real("Button", "Cancel", (1943, 1350, 132, 39)),
+    _real("Button", "Back (Alt + Left Arrow)", (330, 410, 53, 48)),
+    _real("Button", "Forward (Alt + Right Arrow)", (383, 410, 53, 48)),
+    _real("Button", "Recent locations", (435, 410, 30, 48)),
+    _real("Button", 'Up to "cu-suite" (Alt + Up Arrow)', (474, 410, 50, 50)),
+    _real("ProgressBar", "Loading", (531, 408, 1229, 51)),
+    _real("SplitButton", "All locations", (540, 408, 53, 50)), _real("SplitButton", "This PC", (593, 408, 95, 50)),
+    _real("SplitButton", "DATA (D:)", (687, 408, 111, 50)),
+    _real("SplitButton", "\u200eRowBotScratch", (798, 408, 155, 50)),
+    _real("SplitButton", "\u200ecu-suite", (953, 408, 99, 50)),
+    _real("SplitButton", "\u200efolder", (1052, 408, 81, 50)),
+    _real("Button", "Previous Locations", (1658, 408, 51, 51)),
+    _real("Button", 'Refresh "folder" (F5)', (1709, 408, 51, 51)),
+    _real("Edit", "Search Box", (1788, 422, 237, 23)), _real("Button", "Search", (2031, 407, 42, 54)),
+    _real("TitleBar", "Select Folder", (348, 353, 1752, 42), value="Select Folder"),
+    _real("MenuItem", "System", (324, 359, 33, 33)), _real("Button", "Close", (2049, 348, 53, 45)),
+]
+
+
+def test_the_folder_is_read_from_windows_picker_as_cua_really_gives_it():
+    assert policy.folder_chosen(_PICKER_AS_CUA_GIVES_IT) == {"folder": "D:\\RowBotScratch\\cu-suite\\folder",
+                                                             "unread": ""}
+    assert policy.folder_picker("Select Folder", _PICKER_AS_CUA_GIVES_IT) == frozenset({"select folder"})
