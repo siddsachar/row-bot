@@ -84,6 +84,9 @@ describe('tool activity', () => {
     expect(stepVerb('row_bot_verify_proposal', 'pending')).toBe(
       'Confirming a change worked',
     );
+    expect(stepVerb('developer_preview_patch', 'succeeded')).toBe(
+      'Checked a patch',
+    );
     expect(stepVerb('wikipedia', 'pending')).toBe('Searching Wikipedia');
     // Failed or denied steps never read as done.
     expect(stepVerb('read_file', 'failed')).toBe("Couldn't read a file");

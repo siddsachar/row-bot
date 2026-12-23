@@ -120,9 +120,9 @@ _READS = frozenset({
     "tracker_query", "task_list", "wiki_read", "browser_navigate", "browser_extract",
     "browser_screenshot", "browser_scroll", "browser_tabs", "browser_wait_for", "browser_viewport",
     "browser_download", "workspace_read_file", "workspace_find", "workspace_list_directory", "workspace_file_search",
-    "developer_read_file", "developer_list_files", "developer_search", "developer_git_status",
+    "developer_read_file", "developer_list_files", "developer_search",
     "developer_get_diff", "developer_workspace_info", "developer_list_agent_changes",
-    "developer_preview_patch", "transcribe", "x_read", "outlook_read_mail", "agent_profiles",
+    "transcribe", "x_read", "outlook_read_mail", "agent_profiles",
     "use_code_folder", "transcript",
 })
 # For tools Row-Bot doesn't list (an app's, a plugin's): the verbs in their names.

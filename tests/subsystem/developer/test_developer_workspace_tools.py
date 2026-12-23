@@ -47,9 +47,39 @@ def test_developer_native_tools_read_search_and_status(tmp_path, monkeypatch, re
         assert "README.md" in developer_tool._list_files()
         assert "Hello Developer" in developer_tool._read_file("README.md")
         assert "README.md:1:Hello Developer" in developer_tool._search("Developer")
-        assert json.loads(developer_tool._git_status())["is_git"] is True
+        assert "Git dirty: yes" in developer_tool._workspace_info()  # developer_git_status before WP7
     finally:
         tool_context.reset_context(tokens)
+
+
+def test_workspace_info_says_the_git_state_git_status_said(tmp_path, monkeypatch, reload_for_data_dir):
+    """Tools audit WP7: developer_git_status merged into developer_workspace_info, which now also says a folder
+    inside a larger repository and how far the branch is from its upstream."""
+    storage, tool_context, _edits, _ledger, _sandbox_runtime, developer_tool = _fresh_modules(tmp_path, reload_for_data_dir)
+    repo = tmp_path / "repo"
+    _init_repo(repo)
+    (repo / "app").mkdir()
+    (repo / "app" / "main.py").write_text("print('hi')\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "add", "."], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-m", "one"], check=True, capture_output=True)
+    upstream = tmp_path / "upstream.git"
+    subprocess.run(["git", "clone", "--bare", str(repo), str(upstream)], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", str(upstream)], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(repo), "fetch", "origin"], check=True, capture_output=True)
+    branch = subprocess.run(["git", "-C", str(repo), "branch", "--show-current"], check=True, capture_output=True,
+                            text=True).stdout.strip()
+    subprocess.run(["git", "-C", str(repo), "branch", "-u", f"origin/{branch}"], check=True, capture_output=True)
+    (repo / "app" / "main.py").write_text("print('hello')\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "commit", "-am", "two"], check=True, capture_output=True)
+    workspace = storage.add_or_update_local_workspace(str(repo / "app"))
+    tokens = tool_context.set_context(workspace_id=workspace.id, thread_id=storage.ensure_workspace_thread(workspace.id))
+    try:
+        info = developer_tool._workspace_info()
+    finally:
+        tool_context.reset_context(tokens)
+
+    assert f"Git status: {branch}...origin/{branch} [ahead 1]" in info
+    assert "(this folder is inside it)" in info
 
 
 def test_developer_runtime_treats_quoted_code_as_running_code():
@@ -508,7 +538,7 @@ def test_developer_patch_rejects_path_traversal(tmp_path, monkeypatch, reload_fo
 """
     try:
         try:
-            developer_tool._preview_patch(bad_patch)
+            developer_tool._apply_patch(bad_patch, dry_run=True)
         except ValueError as exc:
             assert "escapes workspace" in str(exc)
         else:

@@ -26,9 +26,7 @@ _READ_OPERATIONS = {
         "developer_list_files",
         "developer_read_file",
         "developer_search",
-        "developer_git_status",
         "developer_get_diff",
-        "developer_preview_patch",
         "developer_list_agent_changes",
     },
     "browser": {"browser_extract", "browser_wait_for"},
@@ -142,6 +140,9 @@ def action_effect(
         return (
             "read_only" if arguments.get("action", "list") == "list" else "interaction"
         )
+    if parent == "developer" and name == "developer_apply_patch":
+        # Its dry run only checks and previews the patch (developer_preview_patch before tools audit WP7).
+        return "read_only" if arguments.get("dry_run") is True else "unknown"
     if parent == "developer" and name == "developer_search":
         query = arguments.get("query")
         if type(query) is not str or query.startswith("-"):

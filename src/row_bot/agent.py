@@ -6572,6 +6572,11 @@ RARELY_USED_TOOLS = frozenset({
     "link_memories", "explore_connections", "list_memories", "task_run_now", "task_delete", "export_to_pdf",
     "page_update", "page_read", "check_process", "stop_process", "waits", "wait_stop",
     "workspace_copy_file", "workspace_move_file", "agent_status", "agent_wait",
+    # A code folder's Git and sandbox steps, used when the person asks; Developer's context names them (WP7).
+    "developer_create_branch", "developer_switch_branch", "developer_fast_forward_merge",
+    "developer_push_current_branch", "developer_create_pull_request", "developer_prepare_sandbox",
+    "developer_import_sandbox_changes", "developer_import_media", "developer_list_agent_changes",
+    "developer_revert_agent_changes",
 })
 # M7: a chat that makes media keeps its media tools bound for the rest of it. Deferred, one video chat
 # reached them through 552 tool_invoke calls, and the delivery step was the one forgotten.

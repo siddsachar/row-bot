@@ -29,13 +29,14 @@ RENAMED = {"workspace_file_delete": "workspace_delete_file",
            "clone_repository": "code_folder", "youtube_transcript": "read_url",
            "get_current_weather": "weather", "get_weather_forecast": "weather",
            "row_bot_apply_proposal": "row_bot_proposal", "row_bot_reject_proposal": "row_bot_proposal",
-           "row_bot_verify_proposal": "row_bot_proposal", "list_conversations": "search_conversations"}
+           "row_bot_verify_proposal": "row_bot_proposal", "list_conversations": "search_conversations",
+           "developer_preview_patch": "developer_apply_patch", "developer_git_status": "developer_workspace_info"}
 PRESET = {"duckduckgo": {"source": "web"}, "wikipedia": {"source": "wikipedia"}, "arxiv": {"source": "arxiv"},
           "youtube_search": {"source": "youtube"}, "row_bot_docs": {"category": "docs"},
           "create_code_folder": {"action": "create"}, "use_code_folder": {"action": "use"},
           "clone_repository": {"action": "clone"}, "get_weather_forecast": {"days": 3},
           "row_bot_apply_proposal": {"action": "apply"}, "row_bot_reject_proposal": {"action": "reject"},
-          "row_bot_verify_proposal": {"action": "verify"}}
+          "row_bot_verify_proposal": {"action": "verify"}, "developer_preview_patch": {"dry_run": True}}
 
 
 def _words(name: str) -> set[str]:

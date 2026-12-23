@@ -775,3 +775,13 @@ def test_a_code_folder_step_reads_as_its_action(args, shown):
 def test_a_merged_tools_step_reads_as_the_step_it_replaced(name, args, shown):
     """Tools audit WP3d: a forecast still reads "Checked the forecast", a listing "Listed conversations"."""
     assert _shown_as(name, args) == shown
+
+
+@pytest.mark.parametrize(("args", "shown"), [
+    ({"patch": "diff", "dry_run": True}, "developer_preview_patch"),
+    ({"patch": "diff"}, "developer_apply_patch"),
+    ({"patch": "diff", "dry_run": "true"}, "developer_apply_patch"),
+])
+def test_a_patch_dry_run_reads_as_a_check_not_an_edit(args, shown):
+    """Tools audit WP7: developer_apply_patch's dry run replaced developer_preview_patch; it wrote nothing."""
+    assert _shown_as("developer_apply_patch", args) == shown

@@ -376,6 +376,8 @@ def canonical_tool_name(name: Any, args: Any = None) -> str:
         return "list_conversations"
     if clean == "row_bot_proposal" and isinstance(args, Mapping):
         return _PROPOSAL_ACTIONS.get(str(args.get("action") or ""), clean)
+    if clean == "developer_apply_patch" and isinstance(args, Mapping) and args.get("dry_run") is True:
+        return "developer_preview_patch"  # A check that wrote nothing, not an edit (tools audit WP7).
     if clean.startswith("browser_"):
         return clean.replace("browser_", "Browser ").replace("_", " ").title()
     if clean in {"computer", "computer_use"}:  # computer_use: the tool's name before 5.3

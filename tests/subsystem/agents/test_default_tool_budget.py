@@ -50,6 +50,12 @@ pytestmark = pytest.mark.subsystem
 # query replaced six tools (on demand, so tool_search's catalog names four fewer).
 BUDGET = 34_621
 SNAPSHOT = Path(__file__).resolve().parents[2] / "snapshots" / "tools" / "plain_chat_tool_set.txt"
+# The same chat with a code folder (23 Dec 2026, 5.6, tools audit WP7): its Git and sandbox steps are on demand,
+# and developer_preview_patch and developer_git_status became developer_apply_patch's dry run and
+# developer_workspace_info: 45,584 -> 41,056. Then 41,211 (+155) on top of WP3d: read_url's YouTube transcript
+# (+139), and search_conversations listing with no query and tool_search's shorter catalog (+16).
+CODE_FOLDER_BUDGET = 41_211
+CODE_FOLDER_SNAPSHOT = SNAPSHOT.with_name("code_folder_tool_set.txt")
 OPTIONAL_DEFAULT_MODULES = ("row_bot.tools.developer_tool", "row_bot.tools.chart_tool", "row_bot.tools.browser_tool")
 MODEL = "anthropic:claude-test"
 
@@ -129,16 +135,28 @@ def plain_chat(tmp_path, monkeypatch, reload_for_data_dir):
     agent.clear_agent_cache()
 
 
-def test_a_plain_chats_tool_set_is_on_record_and_within_the_budget(plain_chat):
-    bound, on_demand = plain_chat.graph()
+def _on_record(bound: dict, on_demand: dict, snapshot: Path) -> int:
+    """Record a chat's bound tools with their sizes, and what it offers on demand; return the bound total."""
     sizes = {name: _chars(tool) for name, tool in sorted(bound.items())}
     total = sum(sizes.values())
     lines = [f"{name}: {chars}" for name, chars in sizes.items()]
     lines.append(f"TOTAL ({len(sizes)} tools): {total}")
     lines.append(f"ON DEMAND ({len(on_demand)} tools): {', '.join(sorted(on_demand))}")
+    assert_matches_snapshot(snapshot, "\n".join(lines) + "\n")
+    return total
 
-    assert_matches_snapshot(SNAPSHOT, "\n".join(lines) + "\n")
+
+def test_a_plain_chats_tool_set_is_on_record_and_within_the_budget(plain_chat):
+    total = _on_record(*plain_chat.graph(), SNAPSHOT)
+
     assert total <= BUDGET, f"The plain-chat tool block is {total} characters, over its {BUDGET} budget."
+
+
+def test_a_code_folder_chats_tool_set_is_on_record_and_within_its_budget(plain_chat, monkeypatch):
+    monkeypatch.setattr(plain_chat.agent, "_has_code_folder", lambda: True)
+    total = _on_record(*plain_chat.graph(), CODE_FOLDER_SNAPSHOT)
+
+    assert total <= CODE_FOLDER_BUDGET, f"A code folder's tool block is {total} characters, over {CODE_FOLDER_BUDGET}."
 
 
 def test_every_tool_offered_on_demand_is_named_once_in_tool_searchs_catalog(plain_chat):

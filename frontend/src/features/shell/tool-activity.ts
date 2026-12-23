@@ -409,6 +409,8 @@ const EXACT: Record<string, Verb> = {
   workspace_read_file: verb('Read a file', 'Reading a file', FileText),
   developer_write_file: verb('Wrote a file', 'Writing a file', FilePen),
   developer_apply_patch: verb('Edited files', 'Editing files', FilePen),
+  // developer_apply_patch's dry run: the server names it so, as it wrote nothing.
+  developer_preview_patch: verb('Checked a patch', 'Checking a patch', FilePen),
   developer_list_files: verb('Listed files', 'Listing files', Folder),
   developer_search: verb('Searched the code', 'Searching the code', Search),
   developer_run_command: verb('Ran a command', 'Running a command', Terminal),
