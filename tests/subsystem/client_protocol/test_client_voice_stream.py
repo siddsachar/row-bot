@@ -155,6 +155,22 @@ def test_a_hello_the_server_reads_late_still_opens_voice(voice, monkeypatch):
         _end(socket)
 
 
+def test_a_socket_opened_before_its_ticket_still_waits_for_the_hello(voice, monkeypatch):
+    """A window may open the socket and then ask for its ticket: with no ticket alive yet, the hello is still
+    waited for a few seconds, not closed at once."""
+    import asyncio
+
+    late = [0.0]
+    loop_time = asyncio.BaseEventLoop.time
+    monkeypatch.setattr(asyncio.BaseEventLoop, "time", lambda loop: loop_time(loop) + late[0])
+    with voice.client.websocket_connect(STREAM, headers={"Origin": "http://localhost"}) as socket:
+        late[0] = 4.0  # The ticket comes 4 s after the socket opened.
+        started = _start(voice.client, voice.headers, voice.conversation, voice.body)
+        socket.send_text(json.dumps({"type": "hello", "ticket": started["ticket"]}))
+        _until(socket, "ready")
+        _end(socket)
+
+
 def test_an_unknown_or_expired_ticket_is_still_refused(voice, monkeypatch):
     started = _start(voice.client, voice.headers, voice.conversation, voice.body)
     assert _refused(voice.client, "not-a-ticket-but-long-enough") == 1008
