@@ -349,12 +349,15 @@ def test_asking_for_the_unlisted_window_in_front_by_its_program_says_row_bot_can
 # app" window. Row-Bot named it "A window of OpenWith" and told the model to choose the minimized one.
 
 PICK_ROOT = 7203
+# The recheck (23 Dec, 22:11): the dialog in front was in another OpenWith process than the listed hidden window.
+ROOT_PIDS = pytest.mark.parametrize("root_pid", [7201, 7204], ids=["same process", "another OpenWith process"])
 
 
-def pick_an_app_as_windows_shows_it(desktop: FakeDesktop) -> None:
+def pick_an_app_as_windows_shows_it(desktop: FakeDesktop, root_pid: int = 7201, root_process: str = "OpenWith.exe",
+                                    ) -> None:
     desktop.open_window(FakeWindow(pid=7201, window_id=PICK, process="OpenWith.exe", title="Pick an app",
                                    bounds=(600, 200, 500, 600), minimized=True, controls=[]))
-    desktop.open_window(FakeWindow(pid=7201, window_id=PICK_ROOT, process="OpenWith.exe", title="",
+    desktop.open_window(FakeWindow(pid=root_pid, window_id=PICK_ROOT, process=root_process, title="",
                                    bounds=(600, 200, 500, 600), listed=False,
                                    controls=[FakeControl("Button", "Just once", (20, 520, 200, 40))]))
     desktop.untitled_roots.add(PICK_ROOT)
@@ -362,9 +365,11 @@ def pick_an_app_as_windows_shows_it(desktop: FakeDesktop) -> None:
     desktop.foreground_lock = math.inf
 
 
-def test_the_untitled_dialog_in_front_is_named_by_the_title_cua_lists_for_its_program(turn, desktop, in_explorer):
+@ROOT_PIDS
+def test_the_untitled_dialog_in_front_is_named_by_the_title_cua_lists_for_its_program(
+        turn, desktop, in_explorer, root_pid):
     x, y = controls(in_explorer(None))["notes.txt"]
-    pick_an_app_as_windows_shows_it(desktop)
+    pick_an_app_as_windows_shows_it(desktop, root_pid)
 
     clicked = turn.call("click", x=x, y=y)
 
@@ -373,9 +378,10 @@ def test_the_untitled_dialog_in_front_is_named_by_the_title_cua_lists_for_its_pr
     assert 'app="Pick an app"' not in clicked  # Never sent to the hidden, minimized window.
 
 
-def test_a_look_names_it_once_as_a_window_row_bot_cant_use(turn, desktop, in_explorer):
+@ROOT_PIDS
+def test_a_look_names_it_once_as_a_window_row_bot_cant_use(turn, desktop, in_explorer, root_pid):
     in_explorer(None)
-    pick_an_app_as_windows_shows_it(desktop)
+    pick_an_app_as_windows_shows_it(desktop, root_pid)
 
     looked = turn.call("screenshot")
 
@@ -384,10 +390,12 @@ def test_a_look_names_it_once_as_a_window_row_bot_cant_use(turn, desktop, in_exp
     assert "Pick an app" not in turn.call("screenshot")
 
 
+@ROOT_PIDS
 @pytest.mark.parametrize("asked", ["OpenWith", "Pick an app"])
-def test_asking_for_it_by_its_program_or_its_title_says_row_bot_cant_use_it(turn, desktop, in_explorer, asked):
+def test_asking_for_it_by_its_program_or_its_title_says_row_bot_cant_use_it(
+        turn, desktop, in_explorer, asked, root_pid):
     in_explorer(None)
-    pick_an_app_as_windows_shows_it(desktop)
+    pick_an_app_as_windows_shows_it(desktop, root_pid)
     sent = len(desktop.inputs)
 
     said = turn.call("screenshot", app=asked)
@@ -396,3 +404,13 @@ def test_asking_for_it_by_its_program_or_its_title_says_row_bot_cant_use_it(turn
                     "Fix: Ask the person to answer or close it, then take a screenshot."), said
     assert len(desktop.inputs) == sent
     assert not any(window.window_id == PICK and not window.minimized for window in desktop.windows)
+
+
+def test_a_minimized_window_of_another_program_never_stands_in_for_the_one_in_front(turn, desktop, in_explorer):
+    x, y = controls(in_explorer(None))["notes.txt"]
+    pick_an_app_as_windows_shows_it(desktop, 7204, "Setup.exe")
+
+    clicked = turn.call("click", x=x, y=y)
+
+    assert "Pick an app" not in clicked.split("is in front")[0], clicked
+    assert '"Pick an app" (Setup)' not in clicked

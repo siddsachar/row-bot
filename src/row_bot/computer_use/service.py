@@ -2250,7 +2250,8 @@ class ComputerUseService:
                                                               "screenshot.") from error
                 raise
             if platform.system() != "Darwin" and (front := self._real_input.foreground()) is not None and (
-                    self._stands_in_for_front(chosen, front, self.windows(session))):
+                    self._stands_in_for_front(chosen, front, self.windows(session),
+                                              self._real_input.process_name(front[1]))):
                 named = self._unlisted_front(session, front) or _named_window(chosen)
                 raise ComputerError(f"{named} is in front, but Row-Bot can't see into it or use it.", code="no_window",
                                     fix="Ask the person to answer or close it, then take a screenshot.")
@@ -3444,19 +3445,22 @@ class ComputerUseService:
         if platform.system() == "Darwin":
             return ""
         front = self._real_input.foreground()
+        program = self._real_input.process_name(front[1]) if front is not None and front[1] else ""
         for item in listed:
-            if (item.window_id in session.seen or item.window_id in session.told or item.pid == window.pid
-                    or (in_front and (front is None or front[0] != item.window_id)) or self._dialog_of(item, window)
-                    or policy.unusable_app(item.app, item.title, ours=item.pid not in self._other_instances())):
-                continue
-            if self._stands_in_for_front(item, front, listed):
+            if (item.window_id not in session.seen and item.window_id not in session.told
+                    and item.pid != window.pid and self._stands_in_for_front(item, front, listed, program)):
                 # Cua lists only a hidden, minimized window of the program whose own window is in front ("Pick an
                 # app"): choosing it would picture that, not the dialog, so it is named as one Row-Bot can't use.
                 named = self._unlisted_front(session, front) or _named_window(item)
+                logger.info("Computer use: %s's window Cua doesn't list came in front of %s", item.shown, window.shown)
                 with self._lock:
                     session.told |= {item.window_id, front[0]}
                 return (f" A new window opened in front: {named}. Row-Bot can't use it, and your next actions still "
                         f"go to {window.shown}; if it is in the way, ask the person to answer or close it.")
+            if (item.window_id in session.seen or item.window_id in session.told or item.pid == window.pid
+                    or (in_front and (front is None or front[0] != item.window_id)) or self._dialog_of(item, window)
+                    or policy.unusable_app(item.app, item.title, ours=item.pid not in self._other_instances())):
+                continue
             where = (" in front" if front is not None and front[0] == item.window_id
                      else " minimized" if item.minimized else "")
             logger.info("Computer use: a %s window opened%s after the action in %s", item.shown, where, window.shown)
@@ -3477,10 +3481,17 @@ class ComputerUseService:
                 f"{window.shown}; if it is in the way, ask the person to answer or close it.")
 
     @staticmethod
-    def _stands_in_for_front(item: Window, front: tuple[int, int, int] | None, listed: list[Window]) -> bool:
-        """Whether *item* is a minimized window Cua lists for the program whose unlisted window is in front."""
+    def _stands_in_for_front(item: Window, front: tuple[int, int, int] | None, listed: list[Window],
+                             program: str) -> bool:
+        """Whether *item* is a minimized window Cua lists for the program whose unlisted window is in front: the same
+        process, or another of the same program (Windows' "Pick an app" dialog came in front in another OpenWith
+        process than the one whose hidden window Cua lists, 23 Dec)."""
 
-        return (front is not None and item.minimized and item.pid == front[1] and item.window_id != front[0]
+        same = item.pid == front[1] if front is not None else False
+        if not same and _key(program) and _key(program) not in _SHELL_PROCESSES | _FRAME_HOSTS | _PICKER_HOSTS | {
+                "explorer"}:  # A program that shows many apps' windows is never matched by its name.
+            same = _key(item.process) == _key(program)
+        return (front is not None and item.minimized and same and item.window_id != front[0]
                 and not any(other.window_id == front[0] for other in listed))
 
     def _in_front_now(self, session: _Session) -> str:
@@ -3515,11 +3526,15 @@ class ComputerUseService:
                 self._row_bot_in_front(front)):
             return ""
         title = " ".join(self._real_input.window_title(front[0]).split())[:60]
-        if not title:  # Windows' root window of "Pick an app" has no title; the process's own window does: the one
-            # Cua lists for it (a hidden, minimized "Pick an app"), else the first visible one Windows gives.
-            own = next((item.title for item in self.windows(session) if item.pid == front[1] and item.title), "")
-            title = " ".join((own or self._real_input.titled_window_of(front[1])).split())[:60]
         process = self._real_input.process_name(front[1])
+        if not title:  # Windows' root window of "Pick an app" has no title; the program's own window does: the one
+            # Cua lists for it (a hidden, minimized "Pick an app", maybe in another of its processes), else the first
+            # visible one Windows gives.
+            listed = self.windows(session)
+            own = next((item.title for item in listed
+                        if item.title and (item.pid == front[1] or self._stands_in_for_front(item, front, listed,
+                                                                                               process))), "")
+            title = " ".join((own or self._real_input.titled_window_of(front[1])).split())[:60]
         if title.casefold() in _SHELL_TITLES or _key(process) in _SHELL_PROCESSES:
             return ""
         program = re.sub(r"\.(?:exe|app)$", "", process, flags=re.IGNORECASE)[:60]
