@@ -6473,6 +6473,16 @@ def c1_chatgpt_both(official: int = 1, x_fixture_token: str = Header(default="")
     from row_bot.providers import chatgpt_siwc
     from row_bot.providers.config import update_provider_config
     from row_bot.providers.models import ModelInfo, TransportMode
+    from row_bot import models as model_lists
+    from row_bot.providers import codex
+    from row_bot.providers.catalog import model_info_to_cache_entry
+    # Codex's list as its refresh saves it, without the network: its chat models (codex.list_codex_model_infos)
+    # and, beside them, the image model its list leaves out (models._fetch_codex_models).
+    infos = codex.list_codex_model_infos_for_status()
+    codex._save_codex_catalog_cache(infos)
+    infos = [*infos, *model_lists._documented_media_model_infos("codex", {info.model_id for info in infos})]
+    model_lists._replace_provider_cloud_cache_entries(
+        "codex", {info.selection_ref: model_info_to_cache_entry(info) for info in infos})
     if not official:
         update_provider_config(lambda cfg: cfg.setdefault("providers", {}).pop("chatgpt_siwc", None))
         return {"ready": True}

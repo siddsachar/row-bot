@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import {
   accessibility,
   assertNoOverflow,
@@ -329,6 +329,21 @@ test('xAI OAuth client options save and reset from the provider sheet', async ({
   ).toBeVisible();
 });
 
+/** The ChatGPT sheet's model list for the way in shown: its rows load and are counted (C1). */
+async function routeModelsListed(sheet: Locator, tab: 'Codex' | 'Official') {
+  await expect(sheet.getByRole('tab', { name: tab })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  const panel = sheet.getByRole('tabpanel');
+  await expect(panel.getByRole('status')).toHaveText(
+    /^Showing [1-9]\d* of [1-9]\d* models$/,
+  );
+  await expect(panel.getByRole('listitem').first()).toBeVisible();
+  await expect(panel).not.toContainText('Try another provider');
+  await panel.getByRole('listitem').first().scrollIntoViewIfNeeded();
+}
+
 test('ChatGPT is one card with two ways in, Codex first, and the official plan notice shows once (C1)', async ({
   page,
 }, info) => {
@@ -385,12 +400,18 @@ test('ChatGPT is one card with two ways in, Codex first, and the official plan n
     "OpenAI's official programme · chat · Go, Plus, Pro, Business",
   );
   await expect(official).toContainText('Pictures use your Codex sign-in');
+  // Each signed-in way in lists its own models, Codex's first.
+  await routeModelsListed(sheet, 'Codex');
   await assertNoOverflow(page);
-  await screenshot(page, info, 'c1-chatgpt-card-light');
-  await sheet.getByRole('tab', { name: 'Official' }).click();
-  await expect(sheet).toContainText('GPT-5.5');
+  await screenshot(page, info, 'c1-chatgpt-card-codex-light');
   await page.emulateMedia({ colorScheme: 'dark' });
-  await screenshot(page, info, 'c1-chatgpt-card-dark');
+  await screenshot(page, info, 'c1-chatgpt-card-codex-dark');
+  await sheet.getByRole('tab', { name: 'Official' }).click();
+  await routeModelsListed(sheet, 'Official');
+  await expect(sheet.getByRole('tabpanel')).toContainText('GPT-5.5');
+  await screenshot(page, info, 'c1-chatgpt-card-official-dark');
+  await page.emulateMedia({ colorScheme: 'light' });
+  await screenshot(page, info, 'c1-chatgpt-card-official-light');
 
   // Read once: it doesn't come back.
   await page.reload();
@@ -422,8 +443,19 @@ test('Signed in to Codex only, the official way in offers Continue with ChatGPT 
     name: 'Continue with ChatGPT',
   });
   await expect(proceed).toBeVisible();
+  // Codex's models show; the official way in says how to see its own, never "0 of 0".
+  await routeModelsListed(sheet, 'Codex');
   await assertNoOverflow(page);
   await screenshot(page, info, 'c1-official-signed-out-light');
   await page.emulateMedia({ colorScheme: 'dark' });
   await screenshot(page, info, 'c1-official-signed-out-dark');
+  await sheet.getByRole('tab', { name: 'Official' }).click();
+  const panel = sheet.getByRole('tabpanel');
+  await expect(panel).toHaveText(
+    'Sign in to ChatGPT (official) to see its models.',
+  );
+  await expect(panel.getByRole('status')).toHaveCount(0);
+  await screenshot(page, info, 'c1-official-tab-signed-out-dark');
+  await page.emulateMedia({ colorScheme: 'light' });
+  await screenshot(page, info, 'c1-official-tab-signed-out-light');
 });

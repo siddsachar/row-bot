@@ -706,13 +706,13 @@ export default function ProviderStatus({
       </section>
     );
   };
-  // Both connected: one model list at a time, by the way in.
+  // One model list at a time, by the way in; a signed-in way opens first.
   const routeModels = routes.filter(hasModels);
-  const shownModelsRoute = routeModels.some(
+  const shownModelsRoute = routes.some(
     (card) => card.provider_id === modelsRoute,
   )
     ? modelsRoute
-    : (routeModels[0]?.provider_id ?? '');
+    : ((routeModels[0] ?? routes[0])?.provider_id ?? '');
   const mark = (card: ProviderLiveCard) => (
     <span className="settings-provider-mark" aria-hidden>
       {providerMark(card)}
@@ -902,16 +902,28 @@ export default function ProviderStatus({
             )}
             {models &&
               (merged ? (
-                routeModels.length > 1 ? (
+                routes.length > 1 ? (
                   <Tabs
                     label="Models from"
                     value={shownModelsRoute}
                     onChange={setModelsRoute}
-                    items={routeModels.map((card) => ({
+                    items={routes.map((card) => ({
                       id: card.provider_id,
                       label:
                         card.provider_id === 'codex' ? 'Codex' : 'Official',
-                      content: models(card),
+                      content: hasModels(card) ? (
+                        models(card)
+                      ) : (
+                        <p className="settings-help settings-chatgpt-route-models-off">
+                          Sign in to{' '}
+                          {
+                            CHATGPT_ROUTE_TITLES[
+                              card.provider_id as ChatGptRoute
+                            ]
+                          }{' '}
+                          to see its models.
+                        </p>
+                      ),
                     }))}
                   />
                 ) : (

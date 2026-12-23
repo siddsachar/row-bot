@@ -6647,6 +6647,13 @@ ul.sandbox-items-said {
 .button.primary.chatgpt-continue:hover:not(:disabled) {
   background: color-mix(in srgb, var(--text-primary) 86%, var(--surface));
 }
+/* A way in not signed in: its tab says how to see its models. */
+.settings-chatgpt-route-models-off {
+  margin: 12px 0 0;
+  color: var(--text-muted);
+  font-size: var(--type-size-metadata);
+  line-height: var(--type-line-metadata);
+}
 .chatgpt-manage-usage {
   display: inline-flex;
   align-items: center;
