@@ -54,8 +54,9 @@ NO_IMAGE_MODEL = (
     "then ask again."
 )
 
-IMAGE_SIZES = ["auto", "1024x1024", "1536x1024", "1024x1536", "1536x864", "864x1536", "1024x1280"]
-IMAGE_QUALITIES = ["auto", "low", "medium", "high"]
+# What the picture tools take: closed sets, so any other value is refused naming them (tools audit WP6).
+ImageSize = Literal["auto", "1024x1024", "1536x1024", "1024x1536", "1536x864", "864x1536", "1024x1280"]
+ImageQuality = Literal["auto", "low", "medium", "high"]
 
 # ── Size / aspect-ratio mapping ──────────────────────────────────────────
 # 16:9, 9:16 and 4:5 are multiples of 32 within every listed provider's custom-size range (GPT Image 2:
@@ -1217,9 +1218,6 @@ def _edit_image_tool(prompt: str, image_source: str = "last", size: str = "auto"
 
 # ── Pydantic input schemas ───────────────────────────────────────────────
 
-# The sizes the tools take (closed sets: any other value is refused with the list, tools audit WP6).
-ImageSize = Literal["auto", "1024x1024", "1536x1024", "1024x1536", "1536x864", "864x1536", "1024x1280"]
-ImageQuality = Literal["auto", "low", "medium", "high"]
 _REFERENCES = "Pictures to keep a subject or look from: 'last', names in this chat, or workspace files."
 # A title only names the saved picture (agent._media_label): the tools take it and leave it.
 _TITLE = "The picture's short name, as your reply calls it. Empty: from the prompt."
