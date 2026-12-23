@@ -846,8 +846,7 @@ def test_a_run_stops_before_a_task_while_the_persons_own_row_bot_uses_the_screen
 
 
 def test_a_run_stops_before_a_task_while_another_row_bot_holds_the_screen(tmp_path, monkeypatch):
-    from row_bot.computer_use import screen_lock
-
+    """The lock and its probe are the product's (``test_one_run_per_desktop``); here, the runner heeds it."""
     plan = runner.Plan(build=runner.Build(checkout=tmp_path, python=Path(sys.executable), label="x"),
                        data_dir=tmp_path / "data", suite=tmp_path / "suite", out=tmp_path / "out",
                        model="ollama:qwen3.8:27b")
@@ -856,13 +855,10 @@ def test_a_run_stops_before_a_task_while_another_row_bot_holds_the_screen(tmp_pa
     monkeypatch.setattr(runner, "other_computer_use", lambda: "")
     ran: list[str] = []
     monkeypatch.setattr(runner, "run_task", lambda *args: ran.append("task"))
+    monkeypatch.setattr(runner, "screen_taken", lambda: True)
     said: list[str] = []
-    held = screen_lock.take()  # The test's own lock name (conftest): this process stands in for another Row-Bot.
-    try:
-        monkeypatch.setattr(screen_lock, "take", lambda: None)  # As the runner's own process sees it.
-        rows = runner.run(plan, [tasks.TASKS[0]], progress=said.append)
-    finally:
-        held.release()
+
+    rows = runner.run(plan, [tasks.TASKS[0]], progress=said.append)
 
     assert rows == [] and ran == []
     assert said[-1] == f"PAUSED before {tasks.TASKS[0].id}: another Row-Bot is using the screen; the run stops here"
