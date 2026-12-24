@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { Page } from '@playwright/test';
 import { expect, screenshot, test } from './evidence';
 import { asPairedPhone, onPhone, PHONES, tapPath } from './phone-helpers';
@@ -313,7 +314,9 @@ test.describe(`${PHONE.name}: every composer control by touch`, () => {
       await asPairedPhone(page);
       // A chat whose title can never fit on one line, with a word too long to
       // break. Pinned last, it leads Recent whatever earlier specs pinned.
-      const title = `Wide ${theme} Releasestepsplandraftreviewshipannounce notes`;
+      // Its own each run: the fixture server keeps every earlier run's chat,
+      // and one more of the same name made two. At most 60 characters.
+      const title = `Wide ${theme} Releasestepsplandraftreviewshipannounce ${randomUUID().slice(0, 8)}`;
       const named = await page.request.post(
         `/__p3_fixture/named-conversation/${encodeURIComponent(title)}?pinned=true`,
         { headers: fixtureHeaders() },

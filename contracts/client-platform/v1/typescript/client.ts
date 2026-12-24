@@ -9887,6 +9887,7 @@ export type ProjectMoveRequest = {
 };
 export type ProjectMoveResult = {
   "moved": number;
+  "was": { [key: string]: string };
 };
 export type ProjectRestoreResult = {
   "project_id": string;
@@ -29116,10 +29117,12 @@ const wireSchemas: Record<string, any> = {
 },
 "ProjectMoveResult": {
 "additionalProperties": false,
+"description": "How many chats moved, and the project each was in before (empty for none), the ones there already\nincluded; a chat that is gone isn't in ``was``.",
 "properties": {
 "moved": {"minimum":0,"title":"Moved","type":"integer"},
+"was": {"additionalProperties":{"type":"string"},"maxProperties":1000,"title":"Was","type":"object"},
 },
-"required": ["moved"],
+"required": ["moved","was"],
 "title": "ProjectMoveResult",
 "type": "object",
 },
