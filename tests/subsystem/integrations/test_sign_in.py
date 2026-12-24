@@ -826,7 +826,7 @@ def test_a_choice_to_make_changes_asks_for_everything_and_a_read_only_setting_fo
     _, plan = api.read_item(owner_id="owner", item_id=item_id())
     plan_id = str(uuid4())
     api.start_plan(context(), plan_id=plan_id, item_id=item_id(), digest=plan["digest"], preset="ask")
-    assert approve(until_waiting(plan_id))["scope"] == ["read:jira write:jira"]
+    assert asks(until_waiting(plan_id))["scope"] == ["read:jira write:jira"]
     plans.cancel(context(), plan_id)
     _, supabase = api.read_item(owner_id="owner", item_id="mcp:curated:supabase-mcp")  # Its own Read only setting.
     assert next(f for s in supabase["steps"] if s["type"] == "inputs" for f in s["inputs"] if f["key"] == "read_only")["default"] == "true"
