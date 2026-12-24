@@ -19,6 +19,7 @@ import pytest
 from row_bot import kept_copies, memory_traces
 from row_bot.log_redaction import memory_logger, protect
 from row_bot.logging_config import JsonFormatter
+from tests.helpers.data_folder import read_every_file
 from tests.subsystem.dream_cycle.test_dream_cycle_memory_upkeep import _memory, _search, night  # noqa: F401
 from tests.subsystem.knowledge_graph.test_forget_by_source import clock  # noqa: F401
 
@@ -36,9 +37,9 @@ def data() -> Path:
 
 def files_with_the_word() -> set[str]:
     """Every file that holds the word, but the chats themselves and the backups."""
-    return {path.relative_to(data()).as_posix() for path in data().rglob("*")
-            if path.is_file() and not path.name.startswith(("threads.db", *BACKUPS))
-            and NEEDLE in (path.read_bytes() + str(path.relative_to(data())).encode()).lower()}
+    kept = ((path.relative_to(data()), content) for path, content in read_every_file(data()).items()
+            if not path.name.startswith(("threads.db", *BACKUPS)))
+    return {path.as_posix() for path, content in kept if NEEDLE in (content + str(path).encode()).lower()}
 
 
 def rows(name: str) -> list[dict]:
