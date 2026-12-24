@@ -5,7 +5,8 @@ import type {
   KnowledgeMemoryProvenance,
   KnowledgeMemoryUse,
 } from '../../api/types';
-import { When, plural } from './home-format';
+import { sourceWords } from './KnowledgeList';
+import { When } from './home-format';
 import './memory-provenance.css';
 
 /** Reads where one memory came from and its last recalls (5.6 F1). */
@@ -90,7 +91,7 @@ function originLine(
     case 'chat':
       return inChat('Learned in');
     case 'manual':
-      return chat ? inChat('Saved in') : 'Saved by you or by Row-Bot';
+      return chat ? inChat('Saved in') : sourceWords('manual');
     case 'document':
       if (!document || document.state === 'unknown' || !document.name)
         return 'Learned from a document';
@@ -149,7 +150,7 @@ function Use({
 
 /**
  * Where a memory came from, with a link to the chat, and where Row-Bot used
- * it: how often, then its last five recalls. It reads again when the memory
+ * it: when it last did, then its last five recalls. It reads again when the memory
  * changes; a read that fails says so and leaves the rest of the panel be.
  */
 export default function MemoryProvenance({
@@ -211,10 +212,11 @@ export default function MemoryProvenance({
     );
   const value = current.value;
   const origin = originLine(value, onOpenConversation);
-  const count = value.recall_count ?? 0;
   const usesReadable =
     value.uses_availability === 'available' ||
     value.uses_availability === 'missing';
+  // No recall is counted: each stamps its time and joins a log of recent uses.
+  const last = value.last_recalled_at || value.uses[0]?.timestamp;
   return (
     <>
       {origin && (
@@ -236,21 +238,13 @@ export default function MemoryProvenance({
       )}
       <section className="knowledge-provenance" aria-label="Where it was used">
         <h3>Where it was used</h3>
-        <p className="home-caption">
-          {count > 0 ? (
-            <>
-              Recalled {plural(count, 'time')}
-              {value.last_recalled_at && (
-                <>
-                  , last <When value={value.last_recalled_at} />
-                </>
-              )}
-              .
-            </>
-          ) : (
-            'Not recalled yet.'
-          )}
-        </p>
+        {last ? (
+          <p className="home-caption">
+            Last recalled <When value={last} />.
+          </p>
+        ) : usesReadable ? (
+          <p className="home-caption">Not recalled yet.</p>
+        ) : null}
         {!usesReadable ? (
           <p className="home-caption">
             Its recent uses can’t be read right now.
@@ -265,7 +259,7 @@ export default function MemoryProvenance({
               />
             ))}
           </ul>
-        ) : count > 0 ? (
+        ) : last ? (
           <p className="home-caption">None of its recent uses were kept.</p>
         ) : null}
       </section>

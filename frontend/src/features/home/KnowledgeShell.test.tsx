@@ -245,7 +245,7 @@ describe('knowledge exploration', () => {
       'All sources',
       'From documents',
       'From conversations',
-      'Saved by you',
+      'Saved by you or by Row-Bot',
     ]);
     await user.selectOptions(source, 'extraction');
     expect(listedMemories()).toEqual(['Alpha project']);
@@ -274,6 +274,59 @@ describe('knowledge exploration', () => {
     expect(
       within(filters).getByRole('switch', { name: 'Hide orphans' }),
     ).toBeChecked();
+  });
+
+  it('a narrow list takes the legend’s room, and Filters shows and hides types there', async () => {
+    let resize = (_width: number) => {};
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(private readonly callback: ResizeObserverCallback) {}
+        observe(target: Element) {
+          if (target.className !== 'knowledge-stage') return;
+          resize = (width) =>
+            this.callback(
+              [{ contentRect: { width } } as ResizeObserverEntry],
+              this as unknown as ResizeObserver,
+            );
+        }
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    onTestFinished(() => void vi.unstubAllGlobals());
+    const user = userEvent.setup();
+    render(<KnowledgeHome {...props()} />);
+    const types = () => screen.queryByRole('group', { name: 'Memory types' });
+    act(() => resize(712));
+    expect(types()).toBeInTheDocument(); // The map keeps its legend.
+
+    await user.click(screen.getByRole('radio', { name: 'List' }));
+    expect(types()).toBeNull();
+    const filters = await openFilters(user);
+    const fact = within(filters).getByRole('button', {
+      name: 'Fact, 1 memory',
+    });
+    await user.click(fact);
+    expect(fact).toHaveAttribute('aria-pressed', 'false');
+    expect(listedMemories()).toEqual(['User', 'Quiet preference']);
+    await user.click(
+      within(filters).getByRole('button', { name: 'Show all types' }),
+    );
+    expect(listedMemories()).toHaveLength(3);
+    await user.click(fact);
+    await user.keyboard('{Escape}');
+
+    // Room again: the legend is back, with the same type still hidden.
+    act(() => resize(1100));
+    expect(
+      within(types()!).getByRole('button', { name: 'Fact, 1 memory' }),
+    ).toHaveAttribute('aria-pressed', 'false');
+    expect(
+      within(await openFilters(user)).queryByRole('group', {
+        name: 'Memory types',
+      }),
+    ).toBeNull();
   });
 
   it('search suggests memories by name, then description, and Enter opens the best match', async () => {
@@ -929,7 +982,7 @@ function optionTexts(select: HTMLElement) {
 
 // Everything Settings › Memory used to hold, now in Knowledge (B264).
 describe('the saved library in Knowledge', () => {
-  it('filters by status and memory type, with counts, and Show everything clears them', async () => {
+  it('filters by status and how a memory is kept, with counts, and Show everything clears them', async () => {
     const user = userEvent.setup();
     render(<KnowledgeHome {...props()} />);
     const filters = await openFilters(user);
@@ -947,9 +1000,9 @@ describe('the saved library in Knowledge', () => {
     expect(listedMemories()).toEqual(['Quiet preference']);
     await user.selectOptions(status, '');
 
-    const tier = within(filters).getByRole('combobox', { name: 'Memory type' });
+    const tier = within(filters).getByRole('combobox', { name: 'Kept as' });
     expect(optionTexts(tier)).toEqual([
-      'All memory types',
+      'Any',
       'Core · always recalled · 1',
       'Long-term knowledge · 0',
       'From a conversation · 1',
