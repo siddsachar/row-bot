@@ -2613,6 +2613,7 @@ it('the search model says its size, then how far its download is (N28)', async (
 
 it.each([
   ['missing', ['Download']],
+  ['partial', ['Download']],
   ['loading', []],
   ['failed', ['Retry', 'Repair']],
   ['cached', ['Repair']],
@@ -2743,7 +2744,8 @@ it.each([
         snapshot={{
           ...snapshot.documents,
           document_vectors: { state: 'stale', detail: 'Rebuild it.' },
-          local_runtime: { state: 'missing', detail: 'Not downloaded yet.' },
+          // Its files are here (a missing model is what the memory index would say instead).
+          local_runtime: { state: 'failed', detail: "It didn't load." },
           memory_index: { state, detail: 'Its help.' },
         }}
         mutation={mutation}
@@ -2752,12 +2754,49 @@ it.each([
     fireEvent.click(screen.getByText('Advanced'));
     const memory = screen.getByText('Its help.').parentElement!;
     expect(within(memory).getByText(words)).toBeVisible();
-    // The search model is downloaded, not built; the document index here needs a rebuild.
-    expect(screen.getAllByText('Not downloaded')[0]).toBeVisible();
+    // The search model is loaded, not built; the document index here needs a rebuild.
+    expect(screen.getAllByText("Couldn't load")[0]).toBeVisible();
     expect(screen.getAllByText('Needs a rebuild')[0]).toBeVisible();
     expect(document.body).not.toHaveTextContent(
       /not_checked|Memory index: |Local model: |Document index: /,
     );
+  },
+);
+
+it.each([
+  ['missing', "Row-Bot's memory search model isn't on this computer any more."],
+  ['partial', "Row-Bot's memory search model is only partly downloaded."],
+] as const)(
+  'a memory index whose search model is %s offers Download, not Rebuild',
+  (state, detail) => {
+    mutation.page = 'documents';
+    render(
+      <DocumentEmbeddingSnapshot
+        snapshot={{
+          ...snapshot.documents,
+          local_runtime: { state, detail: 'Not downloaded.' },
+          memory_index: { state: 'missing', detail },
+        }}
+        mutation={mutation}
+      />,
+    );
+    fireEvent.click(screen.getByText('Advanced'));
+    const row = screen
+      .getByText('Memory index')
+      .closest<HTMLElement>('[data-setting-anchor]')!;
+    expect(row).toHaveTextContent(detail);
+    expect(row).toHaveTextContent('Needs its search model');
+    expect(row).not.toHaveTextContent('Not built yet');
+    expect(
+      within(row)
+        .queryAllByRole('button')
+        .map((button) => button.textContent),
+    ).toEqual(['Download']);
+    expect(
+      within(row).getByRole('button', {
+        name: 'download search model for memories',
+      }),
+    ).toBeVisible();
   },
 );
 

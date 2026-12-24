@@ -1256,13 +1256,64 @@ def _cancel_projection(cancelled) -> None:
         raise KnowledgeProjectionIncomplete("Knowledge projection cancelled")
 
 
-def _persist_projection_failure(code: str) -> None:
+# Saves and removals whose search update waits (the work stays queued and is retried by itself), as against a
+# rebuild or repair that failed. Settings tells them apart.
+DEFERRED_PROJECTION_CODES = frozenset({"upsert_incomplete", "removal_incomplete"})
+
+
+def deferred_search_work() -> bool:
+    """Whether a save or removal left search work waiting for the search model (``memory_index_retry``)."""
+    if not os.path.isfile(DB_PATH):
+        return False
     conn = _get_conn()
     try:
-        conn.execute("UPDATE knowledge_projection_state SET vector_error=? WHERE singleton=1", (code,))
+        row = conn.execute("SELECT vector_error FROM knowledge_projection_state WHERE singleton=1").fetchone()
+        # A repair that publishes clears it (with any queued work), so it is waiting until then.
+        return (str(row[0] or "").split(":", 1)[0] if row is not None else "") in DEFERRED_PROJECTION_CODES
+    finally:
+        conn.close()
+
+
+def projection_failure_cause(exc: BaseException | None) -> str:
+    """Why the search update didn't happen, as a short code Settings can say in words; "" when not known."""
+    import errno
+
+    from row_bot.embedding_providers import search_model_failure
+
+    if (failure := search_model_failure(exc)) is not None:
+        return str(failure.code)
+    while exc is not None:
+        if isinstance(exc, OSError):
+            if exc.errno == errno.ENOSPC or getattr(exc, "winerror", None) in {39, 112}:
+                return "disk_full"
+            if exc.errno in {errno.EACCES, errno.EPERM} or getattr(exc, "winerror", None) in {5, 1314}:
+                return "no_permission"
+        if isinstance(exc, TimeoutError):
+            return "timed_out"
+        exc = exc.__cause__ or exc.__context__
+    return ""
+
+
+def _persist_projection_failure(code: str, exc: BaseException | None = None) -> None:
+    cause = projection_failure_cause(exc) if exc is not None else ""
+    conn = _get_conn()
+    try:
+        if code == "repair_incomplete":
+            # A background repair (Dream Cycle, after extraction, the retry) that couldn't finish queued saves
+            # leaves them waiting: only a rebuild the person runs, or a repair of a built index, fails.
+            row = conn.execute("SELECT vector_error FROM knowledge_projection_state WHERE singleton=1").fetchone()
+            before = str(row[0] or "").split(":", 1)[0] if row is not None else ""
+            if before in DEFERRED_PROJECTION_CODES:
+                code = before
+        conn.execute("UPDATE knowledge_projection_state SET vector_error=? WHERE singleton=1",
+                     (f"{code}:{cause}" if cause else code,))
         conn.commit()
     finally:
         conn.close()
+    if code in DEFERRED_PROJECTION_CODES:
+        from row_bot import memory_index_retry
+
+        memory_index_retry.wake()
 
 
 def _projection_source_batches(conn: sqlite3.Connection, batch_size: int) -> Iterator[list[sqlite3.Row]]:
@@ -1705,8 +1756,8 @@ def rebuild_index(*, cancelled: Callable[[], bool] | None = None) -> None:
         _publish_vector_projection(cancelled=cancelled)
     except KnowledgeProjectionRaced:
         raise  # Nothing is broken: the change that came first is indexed by its own save, or stays queued.
-    except Exception:
-        _persist_projection_failure("rebuild_incomplete")
+    except Exception as exc:
+        _persist_projection_failure("rebuild_incomplete", exc)
         raise
 
 
@@ -1730,7 +1781,7 @@ def _upsert_index(entity_id: str) -> None:
     except Exception as exc:
         # The row is saved and its work stays queued for repair_projections once a
         # search model is available; recall matches it by its words until then.
-        _persist_projection_failure("upsert_incomplete")
+        _persist_projection_failure("upsert_incomplete", exc)
         logger.info("Memory search index update deferred: %s", exc)
 
 
@@ -1738,8 +1789,8 @@ def _remove_from_index(entity_id: str, *, cancelled: Callable[[], bool] | None =
     try:
         _publish_vector_projection(allow_embedding=False, incremental=True,
                                    **({"cancelled": cancelled} if cancelled is not None else {}))
-    except Exception:
-        _persist_projection_failure("removal_incomplete")
+    except Exception as exc:
+        _persist_projection_failure("removal_incomplete", exc)
         raise
 
 
@@ -1884,10 +1935,10 @@ def repair_projections(*, max_entities: int = 256, cancelled: Callable[[], bool]
     failures = []
     try:
         _publish_vector_projection(cancelled=cancelled, max_embeddings=max_entities)
-    except Exception:
+    except Exception as exc:
         if validate is not None:
             raise
-        _persist_projection_failure("repair_incomplete")
+        _persist_projection_failure("repair_incomplete", exc)
         failures.append("semantic_projection_incomplete")
     completed = 0
     try:
