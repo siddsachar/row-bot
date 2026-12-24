@@ -258,7 +258,7 @@ function SignInPermissions({
   busy: boolean;
   onSignIn: () => void;
 }) {
-  const { allowed, not_allowed: missing } = permissions;
+  const { allowed, not_allowed: missing, needed } = permissions;
   const listed = missing.slice(0, 3).map((item) => item.label);
   const rest = missing.length - listed.length;
   const list = (summary: string, items: typeof allowed) =>
@@ -277,7 +277,7 @@ function SignInPermissions({
     <>
       {missing.length > 0 && (
         <StatusLine
-          tone="warning"
+          tone={needed === false ? 'neutral' : 'warning'}
           action={
             <Button
               className="settings-link"

@@ -149,6 +149,7 @@ export type AppPermission = {
 };
 export type AppPermissions = {
   "allowed": Array<AppPermission>;
+  "needed"?: boolean;
   "not_allowed": Array<AppPermission>;
 };
 export type AppRef = {
@@ -11107,6 +11108,7 @@ const wireDefs: Record<string, any> = {
 "description": "What its sign-in was given, and what it asked for and wasn't: scope names and their words, never a token.",
 "properties": {
 "allowed": {"items":{"$ref":"#/$defs/AppPermission"},"maxItems":200,"title":"Allowed","type":"array"},
+"needed": {"default":true,"title":"Needed","type":"boolean"},
 "not_allowed": {"items":{"$ref":"#/$defs/AppPermission"},"maxItems":200,"title":"Not Allowed","type":"array"},
 },
 "required": ["allowed","not_allowed"],

@@ -33,6 +33,11 @@
           "title": "Allowed",
           "type": "array"
         },
+        "needed": {
+          "default": true,
+          "title": "Needed",
+          "type": "boolean"
+        },
         "not_allowed": {
           "items": {
             "$ref": "#/$defs/AppPermission"

@@ -486,7 +486,7 @@ def test_a_sign_in_the_person_allowed_in_part_says_what_is_missing_and_signing_i
     _, plan = api.read_item(owner_id="owner", item_id=item_id())
     sign_in_and_allow(str(uuid4()), digest=plan["digest"], preset="ask")
     assert shown() == {"allowed": [{"name": "agents", "label": "Agents"}],
-                       "not_allowed": [{"name": "text_to_speech", "label": "Make speech"}]}
+                       "not_allowed": [{"name": "text_to_speech", "label": "Make speech"}], "needed": True}
     text = config.CONFIG_PATH.read_text(encoding="utf-8")
     assert "text_to_speech" in text and "synthetic-access-token" not in text and "synthetic-refresh" not in text
 
@@ -510,6 +510,67 @@ def test_signing_in_again_works_when_a_read_only_app_has_a_tool_switched_off(hos
     query, _ = sign_in_and_allow(str(uuid4()), digest=again["digest"], intent="sign_in")
     assert query["scope"] == ["read:jira"]
     assert config.read_saved_configuration().document["servers"]["Notes"]["tools"] == before
+
+
+def tools():
+    return config.read_saved_configuration().document["servers"]["Notes"]["tools"]
+
+
+def sign_in_again():
+    _, again = api.read_item(owner_id="owner", item_id=item_id(), intent="sign_in")
+    return sign_in_and_allow(str(uuid4()), digest=again["digest"], intent="sign_in")[0]["scope"]
+
+
+def missing():
+    found = shown()
+    return [p["name"] for p in found["not_allowed"]], found["needed"]
+
+
+def test_signing_in_again_asks_for_changes_that_were_asked_for_and_not_allowed(hosted):
+    """Changes asked for, and only the reads allowed: the sign-in only reads, but it wasn't asked for reads only. The
+    button that offers to allow more has to ask for more."""
+    server = hosted(dcr=True, scopes=["read:jira", "write:jira"], grants="read:jira")
+    _, plan = api.read_item(owner_id="owner", item_id=item_id())
+    plan_id = str(uuid4())
+    api.start_plan(context(), plan_id=plan_id, item_id=item_id(), digest=plan["digest"], preset="ask")
+    assert approve(until_waiting(plan_id))["scope"] == ["read:jira write:jira"]
+    signed_in(plan_id)
+    access = next(s for s in plans.resume(context(), plan_id)["steps"] if s["type"] == "access")["access"]
+    refused = plans.resume(context(tools_digest=access["tools_digest"]), plan_id)
+    assert "allowed read access only. Choose Read only for now." in next(s for s in refused["steps"] if s["type"] == "access")["message"]
+    assert plans.resume(context(tools_digest=access["tools_digest"]), plan_id, preset="read_only")["state"] == "completed"
+    assert missing() == (["write:jira"], False)  # It only looks things up now, so nothing it needs is missing.
+    accepted = tools()
+    assert sign_in_again() == ["read:jira write:jira"]
+    assert missing() == (["write:jira"], False) and tools() == accepted  # Allowed in part again: it still says so.
+    server.grants = "read:jira write:jira"
+    assert sign_in_again() == ["read:jira write:jira"]
+    assert missing() == ([], False) and tools() == accepted  # The tools stay as chosen: it still changes nothing.
+
+
+def test_signing_in_again_asks_for_as_much_when_the_access_was_set_to_read_only_since(hosted):
+    server = hosted(dcr=True, scopes=["read:jira", "write:jira", "admin:jira"], grants="read:jira write:jira")
+    _, plan = api.read_item(owner_id="owner", item_id=item_id())
+    sign_in_and_allow(str(uuid4()), digest=plan["digest"], preset="ask")
+    assert missing() == (["admin:jira"], True)  # What it may do needs it.
+    detail, change = api.read_item(owner_id="owner", item_id=item_id(), intent="access")
+    done = api.start_plan(context(tools_digest=detail["about"]["access"]["tools_digest"]), plan_id=str(uuid4()),
+                          item_id=item_id(), intent="access", digest=change["digest"], preset="read_only")
+    assert done["state"] == "completed", done
+    accepted = tools()
+    assert sign_in_again() == ["read:jira write:jira admin:jira"]
+    assert missing() == (["admin:jira"], False) and tools() == accepted
+    server.grants = None  # Everything asked for.
+    assert sign_in_again() == ["read:jira write:jira admin:jira"]
+    assert missing() == ([], False) and tools() == accepted
+
+
+def test_a_read_only_app_that_was_refused_a_read_still_needs_it(hosted):
+    hosted(dcr=True, scopes=["read:jira", "search:jira", "write:jira"], grants="read:jira")
+    _, plan = api.read_item(owner_id="owner", item_id=item_id())
+    sign_in_and_allow(str(uuid4()), digest=plan["digest"], preset="read_only")
+    assert missing() == (["search:jira"], True)
+    assert sign_in_again() == ["read:jira search:jira"]  # Asked for reads only, so it still is.
 
 
 def test_a_token_a_service_puts_among_its_scopes_is_never_saved(hosted):

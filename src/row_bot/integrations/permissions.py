@@ -30,9 +30,17 @@ def names(value: object, secrets: Iterable[str] = ()) -> list[str]:
     return list(found)[:LIMIT]
 
 
-def record(ref: str, asked: list[str], granted: list[str]) -> dict | None:
-    """What a finished sign-in keeps on its connection, or None when the service named no scopes at all."""
-    return {"credential_ref": ref, "asked": asked, "granted": granted} if asked or granted else None
+def record(ref: str, asked: list[str], granted: list[str], *, reads_only: bool = False) -> dict | None:
+    """What a finished sign-in keeps on its connection, or None when the service named no scopes at all.
+    ``reads_only``: it asked for the reads alone, of all the service lists."""
+    return ({"credential_ref": ref, "asked": asked, "granted": granted, **({"reads_only": True} if reads_only else {})}
+            if asked or granted else None)
+
+
+def asked_reads_only(cfg: Mapping[str, Any]) -> bool | None:
+    """Whether the sign-in this connection uses asked for the reads alone, whatever it was given: signing in again
+    never asks for less than it did. None when it kept no names (an earlier Row-Bot signed in)."""
+    return None if saved(cfg) is None else cfg[RECORD].get("reads_only") is True
 
 
 def saved(cfg: Mapping[str, Any]) -> tuple[list[str], list[str]] | None:
@@ -76,14 +84,18 @@ def _covered(name: str, granted: set[str]) -> bool:
     return folded in granted or any(folded.endswith("/" + other) or other.endswith("/" + folded) for other in granted)
 
 
-def view(cfg: Mapping[str, Any]) -> dict | None:
+def view(cfg: Mapping[str, Any], *, changes: bool = True) -> dict | None:
     """What the app's page shows: the permissions its sign-in was given, and those it asked for and wasn't. The
-    account's own (who you are, staying signed in) are often left out of a service's answer: never "not allowed"."""
+    account's own (who you are, staying signed in) are often left out of a service's answer: never "not allowed". ``needed``: the access chosen for it (``changes``:
+    more than looking things up) needs something that's missing."""
+    from row_bot.mcp_client.auth import reads_only
     kept = saved(cfg)
     if kept is None:
         return None
     (asked, granted), known = kept, declared(cfg)
     have = {name.casefold() for name in granted}
     missing = [name for name in asked if name.lower() not in _ACCOUNT and not _covered(name, have)]
-    return {key: [{"name": name, "label": label(name, known)} for name in listed]
-            for key, listed in (("allowed", granted), ("not_allowed", missing))}
+    reading = reads(cfg)
+    return {**{key: [{"name": name, "label": label(name, known)} for name in listed]
+               for key, listed in (("allowed", granted), ("not_allowed", missing))},
+            "needed": any(changes or reads_only(name, reading) for name in missing)}

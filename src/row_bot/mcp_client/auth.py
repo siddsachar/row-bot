@@ -298,7 +298,8 @@ _CHANGES = {"write", "edit", "manage", "admin", "delete", "create", "update"}
 _ACCOUNT = {"openid", "profile", "email", "offline_access"}
 
 
-def _reads(name: str, declared: Mapping[str, bool]) -> bool:
+def reads_only(name: str, declared: Mapping[str, bool]) -> bool:
+    """Whether a scope only reads: as its reviewed way says, else by its name."""
     if name in declared:
         return declared[name]
     words = re.split(r"[:./_-]", name.lower())
@@ -311,7 +312,7 @@ def read_scope(scope: str, declared: Mapping[str, bool] = MappingProxyType({})) 
     scope Row-Bot can't place counts as a change, so looking things up never asks for it. ``declared``: whether
     each scope the connection's reviewed way describes only reads, whatever the scope is called."""
     names = scope.split()
-    reads = [name for name in names if _reads(name, declared)]
+    reads = [name for name in names if reads_only(name, declared)]
     useful = any(name.lower() not in _ACCOUNT for name in reads)
     return " ".join(reads) if useful and len(reads) < len(names) else ""
 
@@ -319,7 +320,7 @@ def read_scope(scope: str, declared: Mapping[str, bool] = MappingProxyType({})) 
 def limited(listed: str, granted: str, declared: Mapping[str, bool] = MappingProxyType({})) -> bool:
     """Whether a sign-in can only look things up although the server lists changes too."""
     return (bool(read_scope(listed, declared)) and bool(granted.split())
-            and all(_reads(name, declared) for name in granted.split()))
+            and all(reads_only(name, declared) for name in granted.split()))
 
 
 class TokenStorage:

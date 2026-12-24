@@ -228,7 +228,8 @@ def _save_sign_in(flow: Flow, storage: auth.TokenStorage, label: str) -> None:
     reads = auth.limited(getattr(storage, "listed", ""), " ".join(granted), permissions.reads(flow.cfg))
     _publish(flow, {"mode": "oauth", "credential_ref": flow.ref, "binding": storage.binding,
         "callback_uri": flow.callback_uri, "label": label, "operation_id": flow.command_id, **({"read_only": True} if reads else {})},
-        permissions.record(flow.ref, permissions.names(asked, hidden), granted))
+        permissions.record(flow.ref, permissions.names(asked, hidden), granted,
+                           reads_only=flow.read_only and asked.split() != getattr(storage, "listed", "").split()))
 
 
 async def _run_device(flow: Flow, label: str, client: dict | None) -> bool:

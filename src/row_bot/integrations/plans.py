@@ -37,7 +37,7 @@ from uuid import uuid4
 
 from row_bot.application.live_updates import publish as _publish_live
 from row_bot.hosting import on_server, where_row_bot_runs
-from row_bot.integrations import apps, facts, inputs, presets, safe, sources
+from row_bot.integrations import apps, facts, inputs, permissions, presets, safe, sources
 from row_bot.integrations.safe import public_url as public_link
 from row_bot.mcp_client.safety import saved_schema_digest
 
@@ -1236,6 +1236,12 @@ def _limited(record: dict) -> bool:
     return (_saved(record["target"], record["server_id"])[1].get("auth") or {}).get("read_only") is True
 
 
+def _reads_why(cfg: dict, name: str) -> str:
+    """Why a sign-in only reads: that was all Row-Bot asked for, or all it was given."""
+    return (f"{name} allowed read access only." if permissions.asked_reads_only(cfg) is False
+            else f"{name} was asked for read access only.")
+
+
 def _wants_changes(record: dict) -> bool:
     catalog = (_saved(record["target"], record["server_id"])[1].get("tools") or {}).get("catalog") or {}
     return record["preset"] != "read_only" or any(
@@ -1267,8 +1273,11 @@ def _mcp_sign_in(ctx: Context, record: dict, step: dict) -> str:
     revision = _revision(ctx, record)
     review = review_auth(server_id=record["server_id"], configuration_revision=revision, action="start", mode="oauth",
                          label=record["name"], validate=ctx.validate, target=record["target"])
-    # Reads only when the person chose to look things up before signing in, or its last sign-in did.
-    read_only = step["type"] == "sign_in" and (record["preset"] == "read_only" or _limited(record))
+    # Reads only when the person chose to look things up before signing in, or its last sign-in did. Signing in
+    # again asks for what that one asked for, never less: it may have been given less, or be set to look things up.
+    asked = permissions.asked_reads_only(_saved(record["target"], record["server_id"])[1]) if record["intent"] == "sign_in" else None
+    read_only = step["type"] == "sign_in" and (
+        asked if asked is not None else record["preset"] == "read_only" or _limited(record))
     record[key] = str(uuid4())
     _save(record)
     result = execute_auth(owner_id=ctx.owner_id, command_id=record[key], server_id=record["server_id"],
@@ -1533,7 +1542,7 @@ def _note(target: dict | None, server_id: str, name: str) -> str:
     from row_bot.mcp_client.conflicts import overlap_note
     saved = _saved(target, server_id)
     reads = ((saved[1].get("auth") or {}).get("read_only") is True
-             and f"{name} was asked for read access only. Allowing changes asks {name} for your OK once more.")
+             and _reads_why(saved[1], name) + f" Allowing changes asks {name} for your OK once more.")
     return " ".join(note for note in (reads, overlap_note(*saved)) if note)[:256]
 
 
@@ -1602,7 +1611,8 @@ def _mcp_access(ctx: Context, record: dict, step: dict) -> str:
             record["intent"] in {"access", *_KEEPS_STATE} and record.get("_test") and all(unchanged(t) for t in tools)):
         if limited and record["intent"] != "access" and _wants_changes(record):
             # Its sign-in can't make changes: allowing them is its own sign-in, from its Access later.
-            step["message"] = f"{record['name']} was asked for read access only. Choose Read only for now."[:512]
+            why = _reads_why(_saved(record["target"], record["server_id"])[1], record["name"])
+            step["message"] = f"{why} Choose Read only for now."[:512]
             return "access"
         step["message"] = ""
         return "done"

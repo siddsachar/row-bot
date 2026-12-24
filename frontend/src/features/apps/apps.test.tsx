@@ -2538,7 +2538,7 @@ it.each([
 );
 
 describe('what a sign-in was allowed', () => {
-  const connected = (missing: string[]) =>
+  const connected = (missing: string[], needed = true) =>
     detail({
       entry: entry({
         id: 'mcp:abc',
@@ -2555,6 +2555,7 @@ describe('what a sign-in was allowed', () => {
         permissions: {
           allowed: [{ name: 'agents', label: 'Agents' }],
           not_allowed: missing.map((label) => ({ name: label, label })),
+          needed,
         },
       },
     });
@@ -2598,6 +2599,25 @@ describe('what a sign-in was allowed', () => {
     expect(screen.queryByText(/Not allowed/)).toBeNull();
     expect(screen.queryByRole('button', { name: /Sign in again/ })).toBeNull();
   });
+
+  it.each([
+    [true, 'warning'],
+    [false, 'neutral'],
+  ])(
+    'warns only when the chosen access needs what is missing (%s)',
+    async (needed, tone) => {
+      show('/settings/apps/item?id=mcp%3Aabc', {
+        integrationDetail: vi.fn(async () =>
+          connected(['Pages write'], needed),
+        ),
+      });
+      const line = await screen.findByText(/Not allowed: Pages write/);
+      expect(line.closest('[data-tone]')).toHaveAttribute('data-tone', tone);
+      expect(
+        screen.getByRole('button', { name: 'Sign in again to allow more' }),
+      ).toBeVisible();
+    },
+  );
 
   it('keeps a long list short, with all of it one click away', async () => {
     show('/settings/apps/item?id=mcp%3Aabc', {

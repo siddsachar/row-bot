@@ -13198,6 +13198,8 @@ class AppPermissions(WireModel):
     """What its sign-in was given, and what it asked for and wasn't: scope names and their words, never a token."""
     allowed: list[AppPermission] = Field(max_length=200)
     not_allowed: list[AppPermission] = Field(max_length=200)
+    # The access chosen for it needs something that's missing; an app that only looks things up needs no changes.
+    needed: bool = True
 
 
 class AppViewsAbout(WireModel):
