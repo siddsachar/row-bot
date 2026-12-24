@@ -886,9 +886,24 @@ export interface ClientTransport {
     body: Wire.SettingChangeUndoRequest,
     signal?: AbortSignal,
   ): Promise<Wire.SettingChangeUndoResult>;
+  usedMemories?(
+    conversation: string,
+    message_id: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.UsedMemoriesView>;
+  holdUsedMemoryForReview?(
+    conversation: string,
+    body: Wire.UsedMemoryHoldRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.UsedMemoryHoldResult>;
+  undoHoldUsedMemory?(
+    conversation: string,
+    body: Wire.UsedMemoryHoldRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.UsedMemoryHoldResult>;
   forgetSavedMemory?(
     conversation: string,
-    body: Wire.SavedMemoryUndoRequest,
+    body: Wire.SavedMemoryForgetRequest,
     signal?: AbortSignal,
   ): Promise<Wire.SavedMemoryUndoResult>;
   restoreSavedMemory?(

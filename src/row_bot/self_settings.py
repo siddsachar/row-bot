@@ -857,7 +857,7 @@ def _prepare_search_model(setting: Setting, value: str) -> Change:
     config = get_embedding_config()
     if config.get("provider") != "local":
         raise SettingRefused("Documents and memory are searched with a cloud model, so there's nothing to "
-                             "download. [Search model](/settings/documents#embedding) chooses.")
+                             "download. [Search model](/settings/models#search-model) chooses.")
     status = get_local_embedding_status(config=config)
     if status["state"] in {"ready", "cached", "loading"}:
         raise SettingRefused(f"The search model ({status['label']}) is already downloaded.")
@@ -1794,7 +1794,7 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("speech_model", "Talk", "voice", "Voice", "talk", "download",
             "'recommended' (the faster model that suits this computer) or a model's name; downloads it and Talk "
             "listens with it", _prepare_speech_model),
-    Setting("search_model", "Search model", "documents", "Documents", "embedding", "download",
+    Setting("search_model", "Search model", "models", "Models", "search-model", "download",
             "'now' downloads the local model that searches documents and memory, when it isn't there",
             _prepare_search_model),
     # No Settings row to point at: Payments is a preview's page, kept out of Settings search.

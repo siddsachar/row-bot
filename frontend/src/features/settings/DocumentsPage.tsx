@@ -4,14 +4,14 @@ import type { SettingsSnapshot } from '../../api/types';
 import { useClientState } from '../../runtime';
 import { KNOWLEDGE_DOCUMENTS_HREF } from '../knowledge/document-words';
 import { DangerAction, SettingsDangerZone, SettingsGroup } from './anatomy';
+import { SearchModelMoved } from './SearchModelSetting';
 import {
-  DocumentEmbeddingSnapshot,
   DocumentModelSetting,
   type SettingsMutationIO,
 } from './SettingsSnapshotPanels';
 
 /**
- * Settings › Documents: what reads documents and the search model. The
+ * Settings › Documents: what reads documents, and how search is. The
  * documents themselves are in Knowledge › Documents (C1), one link away.
  */
 export default function DocumentsPage({
@@ -48,7 +48,8 @@ export default function DocumentsPage({
               models={models}
             />
           </SettingsGroup>
-          <DocumentEmbeddingSnapshot snapshot={snapshot} mutation={mutation} />
+          {/* The search model serves memories too: it's set in Models (A1). */}
+          <SearchModelMoved snapshot={snapshot} />
         </>
       ) : (
         snapshotState

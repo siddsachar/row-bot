@@ -1471,6 +1471,21 @@ DEFERRED_INDEX = (
 )
 
 
+# The same sentences beside the search model's own Download and Repair: no page to go to.
+_IN_PLACE = {
+    words: words.replace(f" in {SEARCH_MODEL_PLACE}", "")
+    for words in (MODEL_GONE, MODEL_NOT_YET, MODEL_PARTLY_DOWNLOADED, _INDEX_FAILURE_WORDS["local_model_failed"])
+}
+
+
+def _in_place(documents: dict[str, Any]) -> dict[str, Any]:
+    """*documents* as Settings shows it: its memory index sits beside the buttons its words name."""
+    index = documents.get("memory_index")
+    if not index:
+        return documents
+    return {**documents, "memory_index": {**index, "detail": _IN_PLACE.get(index["detail"], index["detail"])}}
+
+
 def memory_index_for(root: Path) -> dict[str, str]:
     """The memory index as Settings says it, with the selected local search model's files taken into account."""
     config = _mapping(_read_json(root / "embedding_config.json", default={}))
@@ -2061,7 +2076,7 @@ def read_settings_snapshot(
         "tracker": _tracker(root, tools, registered),
         "knowledge": _knowledge(root, tools, registered),
         "wiki": _wiki(root),
-        "documents": _documents(root),
+        "documents": _in_place(_documents(root)),
         "tools": _tools(tools, tool_configs, global_config, registered),
         "accounts": _accounts(root, tools, tool_configs, registered),
         "utilities": _utilities(tools, registered),
