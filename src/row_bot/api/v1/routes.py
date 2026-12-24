@@ -3654,6 +3654,17 @@ def create_router(
         await readable_conversation(conversation_id)
         return await respond(request, dto.ConversationComposer, result)
 
+    @router.post("/conversations/{conversation_id}/attachments/fit")
+    async def attachment_fit(conversation_id: str, request: Request) -> JSONResponse:
+        """How much of each draft file the chat's model would see (H1), for the composer's tiles. Read only."""
+        await session(request, lane="view")
+        body = await _body(request, dto.AttachmentFitRequest, 16 * 1024)
+        await readable_conversation(conversation_id)
+        from row_bot.application.attachment_context import attachment_fit as fit
+
+        result = await call(fit, conversation_id, list(body.attachment_refs), body.model_ref or None)
+        return await respond(request, dto.AttachmentFitView, result)
+
     @router.post("/conversations/{conversation_id}/setting-changes/undo")
     async def undo_setting_change(conversation_id: str, request: Request) -> JSONResponse:
         """The person's Undo on a setting Row-Bot changed: their own action, so nothing is asked."""

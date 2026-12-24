@@ -24,10 +24,12 @@ IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp"}
 DATA_EXTENSIONS = {".csv", ".tsv", ".xlsx", ".xls", ".json", ".jsonl"}
 TEXT_EXTENSIONS = {
     ".txt", ".md", ".py", ".js", ".ts", ".html", ".css", ".xml", ".yaml",
-    ".yml", ".toml", ".ini", ".cfg", ".log", ".sh", ".bat", ".ps1", ".sql",
+    ".yml", ".toml", ".ini", ".cfg", ".log", ".sh", ".bat", ".ps1", ".sql", ".htm",
     ".r", ".java", ".c", ".cpp", ".h", ".cs", ".go", ".rs", ".rb", ".php",
     ".swift", ".kt", ".lua", ".pl",
 }
+# Word and EPUB, read as Documents reads them (H1); an old Word file (.doc) is refused in words that help.
+DOCUMENT_EXTENSIONS = {".docx", ".epub", ".doc"}
 CHARS_PER_TOKEN_APPROX = 3  # used only for file-size char budgets
 
 
@@ -82,23 +84,34 @@ def _with_workspace_hint(header: str, body: str, f: dict) -> str:
 
 @dataclass
 class _Pieces:
-    """A PDF's pages or a text file's lines, kept whole, so a cut (its own, or the total budget's) always ends
-    on one and says which are missing, and where workspace_read_file reads on from. A cut that said "showing
-    first 137,625 of 137,832 chars" of a part already cut once had the model believe it read the whole file."""
+    """A PDF's pages, a text file's lines, a Word file's paragraphs or an EPUB's sections, kept whole, so a cut
+    (its own, or the total budget's) always ends on one and says which are missing, and where
+    workspace_read_file reads on from. A cut that said "showing first 137,625 of 137,832 chars" of a part
+    already cut once had the model believe it read the whole file."""
 
     name: str
-    pdf: bool
-    pieces: list[tuple[int, str]]  # (page or line number, its text)
-    total: int  # pages in the PDF, or lines in the file
+    pdf: bool  # pages or sections, each with its own heading: joined by a blank line when read on
+    pieces: list[tuple[int, str]]  # (page, line, paragraph or section number, its text)
+    total: int  # pages in the PDF, lines in the file, paragraphs or sections
     hint: str  # the workspace path and how to read it, or ""
     path: str  # the workspace path, or "" when no copy was saved
     shown: int = 0  # the last page or line shown, after render()
     partial: bool = False  # only the start of the first one fitted
+    unit: str = ""  # "page", "line", "paragraph" or "section"; "" is the PDF's or text file's own
+    label: str = ""  # "Word document" or "EPUB"; "" is "PDF" or "file"
+
+    def __post_init__(self) -> None:
+        self.unit = self.unit or ("page" if self.pdf else "line")
+        self.label = self.label or ("PDF" if self.pdf else "file")
+
+    def _count(self) -> str:
+        return f"{self.total} pages" if self.unit == "page" else f"{self.total:,} {self.unit}s"
 
     def render(self, limit: int) -> str:
         joiner = "\n" if self.pdf else ""
         whole = joiner.join(text for _, text in self.pieces)
-        head = f"[Attached PDF: {self.name}, {self.total} pages]" if self.pdf else f"[Attached file: {self.name}]"
+        counted = self.pdf or self.unit == "section"
+        head = f"[Attached {self.label}: {self.name}" + (f", {self._count()}]" if counted else "]")
         if len(whole) + len(head) + len(self.hint) + 2 <= limit:
             self.shown, self.partial = self.total, False
             return _join(head, self.hint, whole)
@@ -120,7 +133,7 @@ class _Pieces:
 
     def _missing(self, first: int) -> tuple[str, bool]:
         """What isn't shown, from *first* on ("pages 22–32", "the rest of line 1 and lines 2–9"), and if plural."""
-        unit = "page" if self.pdf else "line"
+        unit = self.unit
         later = first + 1 if self.partial else first
         span = (f"{unit} {later:,}" if later == self.total else f"{unit}s {later:,}–{self.total:,}"
                 ) if later <= self.total else ""
@@ -129,14 +142,13 @@ class _Pieces:
         return (f"the rest of {unit} {first:,}" + (f" and {span}" if span else "")), bool(span)
 
     def _head(self, first: int) -> str:
-        unit = "page" if self.pdf else "line"
+        unit = self.unit
         if self.partial:
             shown = f"only the start of {unit} {first:,} is shown here"
         else:
             shown = f"{unit}s 1–{self.shown:,} are shown here" if self.shown > 1 else f"{unit} 1 is shown here"
         missing, plural = self._missing(first)
-        kind = f"PDF: {self.name}, {self.total} pages" if self.pdf else f"file: {self.name}, {self.total:,} lines"
-        return f"[Attached {kind}; {shown}, {missing} {'are' if plural else 'is'} not]"
+        return f"[Attached {self.label}: {self.name}, {self._count()}; {shown}, {missing} {'are' if plural else 'is'} not]"
 
     def _end(self, first: int) -> str:
         missing, plural = self._missing(first)
@@ -156,9 +168,41 @@ class _Pieces:
     def warning(self) -> str:
         if self.shown >= self.total and not self.partial:
             return ""
-        if self.pdf:
+        if self.unit == "page":
             return f"📎 {self.name}: {self.total} pages, only the first {self.shown} shown"
-        return f"📎 {self.name}: {self.total:,} lines, only the first {self.shown:,} shown"
+        return f"📎 {self.name}: {self._count()}, only the first {self.shown:,} shown"
+
+    def cut(self) -> dict | None:
+        """What the composer's tile says of this file (H1): the unit, the last one shown and the total; None
+        when all of it is shown."""
+        if self.shown >= self.total and not self.partial:
+            return None
+        return {"unit": self.unit, "shown": self.shown, "total": self.total, "partial": self.partial}
+
+
+def _document_pieces(f: dict, data: bytes, suffix: str) -> _Pieces | str:
+    """A Word file's paragraphs or an EPUB's sections, as Documents and workspace_read_file read them, or the
+    words that say why it can't be read."""
+    from row_bot.document_text import (
+        OLD_WORD_REFUSAL, DocumentTextError, docx_paragraphs, epub_sections, section_heading,
+    )
+
+    name = str(f.get("name") or "")
+    label = "EPUB" if suffix == ".epub" else "Word document"
+    if suffix == ".doc":
+        return _with_workspace_hint(f"[Attached file: {name} — {OLD_WORD_REFUSAL}]", "", f)
+    try:
+        if suffix == ".epub":
+            pieces = [(number, f"{section_heading(number, section)}\n{section.text}")
+                      for number, section in enumerate(epub_sections(data), 1)]
+        else:
+            pieces = [(number, f"{text}\n") for number, text in enumerate(docx_paragraphs(data), 1)]
+    except DocumentTextError as exc:
+        return _with_workspace_hint(f"[Attached {label}: {name} — {exc}]", "", f)
+    if not pieces:
+        return _with_workspace_hint(f"[Attached {label}: {name}]", "(No text found)", f)
+    return _Pieces(name, suffix == ".epub", pieces, len(pieces), _workspace_hint(f), _workspace_path(f),
+                   unit="section" if suffix == ".epub" else "paragraph", label=label)
 
 
 def _join(head: str, hint: str, body: str) -> str:
@@ -209,6 +253,24 @@ def process_attached_files(
 
     *files* is a list of ``{"name": str, "data": bytes}`` dicts.
     """
+    context_parts, images_b64, warnings, _pieces = _prepare(files, vision_svc, attached_data_cache, model_name)
+    return "\n\n".join(context_parts), images_b64, warnings
+
+
+def attachment_cuts(files: list[dict], model_name: str | None = None) -> list[dict | None]:
+    """For each of *files*, in order, how much of it *model_name* would see if they were sent together: a
+    ``_Pieces.cut()``, or None when all of it is shown or it isn't cut by pages, lines, paragraphs or sections
+    (a picture, a table's preview). No picture is described: nothing here calls a model."""
+    _parts, _images, _warnings, pieces = _prepare(files, None, {}, model_name)
+    return [pieces[index].cut() if index in pieces else None for index in range(len(files))]
+
+
+def _prepare(
+    files: list[dict],
+    vision_svc: VisionService | None,
+    attached_data_cache: dict[str, bytes],
+    model_name: str | None,
+) -> tuple[list[str], list[str], list[str], dict[int, _Pieces]]:
     budget = file_budget(model_name)
     context_parts: list[str] = []
     pieces: dict[int, _Pieces] = {}  # context_parts' index -> its pages or lines
@@ -289,6 +351,13 @@ def process_attached_files(
                     f,
                 ))
 
+        elif suffix in DOCUMENT_EXTENSIONS:
+            part = _document_pieces(f, data, suffix)
+            if isinstance(part, _Pieces):
+                pieces[len(context_parts)] = part
+                part = part.render(budget)
+            context_parts.append(part)
+
         elif suffix in TEXT_EXTENSIONS:
             try:
                 text = data.decode("utf-8", errors="replace")
@@ -330,4 +399,4 @@ def process_attached_files(
                 context_parts[idx] = part[:cap] + f"\n[Cut here to fit: the rest of this attachment isn't shown. {then}]"
     warnings.extend(warning for warning in (item.warning() for item in pieces.values()) if warning)
 
-    return "\n\n".join(context_parts), images_b64, warnings
+    return context_parts, images_b64, warnings, pieces
