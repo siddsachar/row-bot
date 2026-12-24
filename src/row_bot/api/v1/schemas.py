@@ -10272,6 +10272,14 @@ class ApprovalSetup(WireModel):
     folders: list[ApprovalFolderChoice] = Field(default_factory=list, max_length=8)
 
 
+class SettingAction(WireModel):
+    """An action Row-Bot would take (no 'before'): its card asks "{after}?" with this verb, and says these."""
+
+    verb: str = Field(min_length=1, max_length=40)  # The button: "Run", "Restart".
+    doing: str = Field(min_length=1, max_length=160)  # Once approved: "Running the Dream Cycle…".
+    declined: str = Field(min_length=1, max_length=240)  # Once declined: "The Dream Cycle didn't run."
+
+
 class SettingChange(WireModel):
     """A change to one of Row-Bot's settings, in words: the row's name, where it is, what it was and becomes."""
 
@@ -10281,6 +10289,8 @@ class SettingChange(WireModel):
     href: str = Field(default="", max_length=200, pattern=r"^(/settings/[A-Za-z0-9/?=&#._:-]{0,189})?$")
     before: str = Field(default="", max_length=240)
     after: str = Field(min_length=1, max_length=240)
+    # Set for an action (run, open, restart), never guessed: its card reads as that action, not "Change …?".
+    action: SettingAction | None = None
 
 
 class ApprovalPrice(WireModel):
