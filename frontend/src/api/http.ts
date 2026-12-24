@@ -1297,6 +1297,9 @@ export class HttpTransport implements ClientTransport {
   wikiStatus(folderGrant?: string, signal?: AbortSignal) {
     return wire.getWikiStatus(this.base, this.session(), folderGrant, signal);
   }
+  wikiCopies(signal?: AbortSignal) {
+    return wire.getWikiCopies(this.base, this.session(), signal);
+  }
   openWikiFolder(signal?: AbortSignal) {
     return wire.openWikiFolder(this.base, this.session(), signal);
   }

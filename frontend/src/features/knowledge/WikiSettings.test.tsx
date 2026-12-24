@@ -7,7 +7,7 @@ import {
 } from '@testing-library/react';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { clientError } from '../../api/errors';
-import type { WikiSettingsSnapshot } from '../../api/types';
+import type { WikiCopies, WikiSettingsSnapshot } from '../../api/types';
 import WikiSettings, {
   WikiSettingsSession,
   type WikiReview,
@@ -452,21 +452,23 @@ it('names each article a sync left as it is, and why', async () => {
 });
 
 it('says where older copies with the person’s own notes are', async () => {
-  const snapshot: WikiSettingsSnapshot = {
-    availability: 'available',
-    enabled: true,
-    vault_path: 'C:/Synthetic/Vault',
-    path_state: 'available',
-    articles: 1,
-    conversations: 0,
-    older_copies: {
-      folder: 'wiki/.row-bot-recovery',
-      count: 1,
-      items: [{ article: 'person/Ada.md', file: 'notes.retained' }],
-    },
-  };
-  render(
-    <WikiSettings compact session={setup().session} snapshot={snapshot} />,
+  const { io, session } = setup();
+  let answer = (_copies: WikiCopies) => {};
+  io.copies = vi.fn(
+    () => new Promise<WikiCopies>((resolve) => (answer = resolve)),
+  );
+  render(<WikiSettings compact session={session} />);
+  // The page doesn't wait for them: an old vault can have thousands.
+  await screen.findByText(/1 saved articles/);
+  await act(async () =>
+    answer({
+      schema_version: 1,
+      older: {
+        folder: 'wiki/.row-bot-recovery',
+        count: 1,
+        items: [{ article: 'person/Ada.md', file: 'notes.retained' }],
+      },
+    }),
   );
   fireEvent.click(await screen.findByText(/1 older copy has notes of yours/));
   expect(screen.getByText('wiki/.row-bot-recovery')).toBeVisible();

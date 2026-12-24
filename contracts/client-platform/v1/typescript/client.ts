@@ -7009,7 +7009,6 @@ export type WikiSettingsSnapshot = {
   "availability": "available" | "unavailable";
   "conversations": number;
   "enabled": boolean;
-  "older_copies"?: WikiOlderCopies | null;
   "path_state": "available" | "missing" | "not_local" | "unavailable";
   "tidy"?: WikiTidySummary | null;
   "vault_path": string;
@@ -10682,6 +10681,10 @@ export type WikiArticlePage = {
   "schema_version": 1;
   "scope_id": string;
   "total": number;
+};
+export type WikiCopies = {
+  "older"?: WikiOlderCopies | null;
+  "schema_version": 1;
 };
 export type WikiOpenFolderResult = {
   "status": "opened" | "unavailable" | "not_found" | "denied";
@@ -23395,7 +23398,6 @@ const wireDefs: Record<string, any> = {
 "availability": {"enum":["available","unavailable"],"title":"Availability","type":"string"},
 "conversations": {"minimum":0,"title":"Conversations","type":"integer"},
 "enabled": {"title":"Enabled","type":"boolean"},
-"older_copies": {"anyOf":[{"$ref":"#/$defs/WikiOlderCopies"},{"type":"null"}],"default":null},
 "path_state": {"enum":["available","missing","not_local","unavailable"],"title":"Path State","type":"string"},
 "tidy": {"anyOf":[{"$ref":"#/$defs/WikiTidySummary"},{"type":"null"}],"default":null},
 "vault_path": {"maxLength":4096,"title":"Vault Path","type":"string"},
@@ -30931,6 +30933,16 @@ const wireSchemas: Record<string, any> = {
 "title": "WikiArticlePage",
 "type": "object",
 },
+"WikiCopies": {
+"additionalProperties": false,
+"properties": {
+"older": {"anyOf":[{"$ref":"#/$defs/WikiOlderCopies"},{"type":"null"}],"default":null},
+"schema_version": {"const":1,"title":"Schema Version","type":"integer"},
+},
+"required": ["schema_version"],
+"title": "WikiCopies",
+"type": "object",
+},
 "WikiOpenFolderResult": {
 "additionalProperties": false,
 "properties": {
@@ -32183,6 +32195,8 @@ export const claimFolder = (base: string, proof: SessionProof, body: FolderGrant
   jsonRequest(base, '/resources/folder-selection/claim', 'FolderGrantView', proof, 'POST', validateWire('FolderGrantClaim', body), undefined, signal);
 export const getWikiStatus = (base: string, proof: SessionProof, folder_grant?: string, signal?: AbortSignal): Promise<WikiStatus> =>
   jsonRequest(base, '/settings/wiki' + query({folder_grant}), 'WikiStatus', proof, 'GET', undefined, undefined, signal);
+export const getWikiCopies = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<WikiCopies> =>
+  jsonRequest(base, '/settings/wiki/copies', 'WikiCopies', proof, 'GET', undefined, undefined, signal);
 export const openWikiFolder = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<WikiOpenFolderResult> =>
   jsonRequest(base, '/settings/wiki/open-folder', 'WikiOpenFolderResult', proof, 'POST', undefined, undefined, signal);
 export const getWikiArticles = (base: string, proof: SessionProof, folder_grant: string, cursor?: string, signal?: AbortSignal): Promise<WikiArticlePage> =>

@@ -994,14 +994,22 @@ def prune_recovery_copies(*, everything: bool = False, manifest: dict | None = N
     return removed
 
 
-_older_copies: dict[str, tuple[int, int, str, wiki_notes.OwnText]] = {}
+_older_copies: dict[str, tuple[int, int, str, str, wiki_notes.OwnText]] = {}
+_older_copies_lock = threading.Lock()  # The first look can open thousands of files: a second one waits for it.
 _OLDER_COPY_BYTES = 2 * 1024 * 1024
 
 
 def older_own_copies(vault: pathlib.Path) -> list[tuple[str, str]]:
     """Copies kept before 5.6 that hold a person's own text their article no longer has, newest first, as
     (article, copy's file name). Reads only: a sync before 5.6 left that text in the copy alone.
+
+    The first look in a process opens every copy, so nothing a page waits for may call it.
     """
+    with _older_copies_lock:
+        return _find_older_copies(vault)
+
+
+def _find_older_copies(vault: pathlib.Path) -> list[tuple[str, str]]:
     root = vault / "wiki"
     folder = root / ".row-bot-recovery"
     found: list[tuple[int, str, str]] = []
@@ -1025,18 +1033,19 @@ def older_own_copies(vault: pathlib.Path) -> list[tuple[str, str]]:
             stat = path.stat()
             seen = _older_copies.get(str(path))
             if seen is None or seen[:2] != (stat.st_mtime_ns, stat.st_size):
-                original, own = "", wiki_notes.OwnText()
+                original, identifier, own = "", "", wiki_notes.OwnText()
                 sidecar = json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
                 if "row_bot_only" not in sidecar and stat.st_size <= _OLDER_COPY_BYTES:
                     original = str(sidecar.get("original") or "")
-                    own = _own_text_of_copy(path.read_text(encoding="utf-8"))
-                seen = _older_copies[str(path)] = (stat.st_mtime_ns, stat.st_size, original, own)
-            _, _, original, own = seen
+                    text = path.read_text(encoding="utf-8")
+                    own = _own_text_of_copy(text)
+                    identifier = str((_parse_entity_text(text) or {}).get("id") or "") if own else ""
+                seen = _older_copies[str(path)] = (stat.st_mtime_ns, stat.st_size, original, identifier, own)
+            _, _, original, identifier, own = seen
             if not own:
                 continue
-            identifier = (_parse_entity_text(path.read_text(encoding="utf-8")) or {}).get("id")
             # A renamed memory's article has another name now.
-            now = {original, *(relative for relative, entry in files.items() if entry.get("entity_id") == identifier)}
+            now = {original, *(relative for relative, entry in files.items() if identifier and entry.get("entity_id") == identifier)}
             if all(own.missing_from(article(relative)) for relative in now):
                 found.append((stat.st_mtime_ns, original, path.name))
         except (OSError, ValueError, AttributeError):

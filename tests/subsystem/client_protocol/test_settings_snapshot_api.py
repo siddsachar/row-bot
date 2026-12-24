@@ -15,7 +15,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from row_bot.api.v1.routes import create_client_platform_app
-from row_bot.api.v1.schemas import SettingsSnapshot, TrackerEntryPage
+from row_bot.api.v1.schemas import SettingsSnapshot, TrackerEntryPage, WikiCopies
 from row_bot.api.v1.security import ClientSecurity
 from tests.subsystem.client_protocol.test_protocol_application import _isolated_service
 from tests.subsystem.client_protocol.test_protocol_security import bootstrap
@@ -375,7 +375,16 @@ def test_snapshot_reports_the_wiki_vault_tidy_once_it_ran(api):
     assert tidy.review == ["wiki/person/Erin.md"]
 
 
-def test_snapshot_says_where_older_copies_with_the_persons_notes_are(api):
+_opened: list[str] | None = None
+
+
+def _note_opened(event: str, args: tuple) -> None:
+    if _opened is not None and event == "open":
+        _opened.append(str(args[0]))
+
+
+def test_older_copies_with_the_persons_notes_are_a_read_of_their_own_and_settings_opens_none(api):
+    global _opened
     client, headers, data, _ = api
     wiki = data / "saved-vault" / "wiki"
     _write(wiki / ".row-bot-ownership.json", {"version": 1, "files": {}, "naming": 2})
@@ -387,7 +396,20 @@ def test_snapshot_says_where_older_copies_with_the_persons_notes_are(api):
                                            "retained": f"{name}.retained"})
         (recovery / f"{name}.retained").write_text(text, encoding="utf-8")
 
-    older = SettingsSnapshot.model_validate(client.get(BASE, headers=headers).json()).wiki.older_copies
+    # A vault can have thousands, so Settings neither opens them nor calls itself changed because of them.
+    sys.addaudithook(_note_opened)
+    _opened = []
+    try:
+        before = client.get(BASE, headers=headers).json()
+        opened, _opened = _opened, None
+        assert opened and not [name for name in opened if name.endswith((".retained", ".candidate"))]
+        _opened = []
+        older = WikiCopies.model_validate(client.get("/api/v1/settings/wiki/copies", headers=headers).json()).older
+        assert [name for name in _opened if name.endswith("notes.retained")]
+    finally:
+        _opened = None
+    (recovery / "notes.retained").unlink()
+    assert client.get(BASE, headers=headers).json()["revision"] == before["revision"]
 
     assert (older.folder, older.count) == ("wiki/.row-bot-recovery", 1)
     assert [(copy.article, copy.file) for copy in older.items] == [("person/Ada.md", "notes.retained")]

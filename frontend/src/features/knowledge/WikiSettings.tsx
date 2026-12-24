@@ -6,6 +6,7 @@ import { clientError } from '../../api/errors';
 import type { ClientPlatform } from '../../platform';
 import { pickSettingsFolder } from '../settings/settings-folder';
 import type {
+  WikiCopies,
   WikiOlderCopies,
   WikiSettingsSnapshot,
   WikiTidySummary,
@@ -96,6 +97,7 @@ export function createWikiSettingsSession(
   };
   return new WikiSettingsSession({
     status: (signal) => controller.wikiStatus(folderGrant, signal),
+    copies: (signal) => controller.wikiCopies(signal),
     articles: (cursor, signal) =>
       controller.wikiArticles(requireGrant(), cursor, signal),
     article: (article, signal) =>
@@ -158,6 +160,7 @@ type Payload = {
 };
 export interface WikiSettingsIO {
   status(signal: AbortSignal): Promise<WikiStatus>;
+  copies?(signal: AbortSignal): Promise<WikiCopies>;
   articles(cursor: string | undefined, signal: AbortSignal): Promise<WikiPage>;
   article(id: string, signal: AbortSignal): Promise<WikiArticleReview>;
   review(
@@ -199,6 +202,7 @@ interface State {
   openStatus: string;
   /** When Check vault sync last read the vault, so a check always shows. */
   checkedAt: string;
+  copies: WikiCopies | null;
 }
 const initial = (): State => ({
   status: null,
@@ -216,6 +220,7 @@ const initial = (): State => ({
   authorizedFolder: '',
   openStatus: '',
   checkedAt: '',
+  copies: null,
 });
 const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
@@ -238,6 +243,15 @@ export class WikiSettingsSession {
     this.state = { ...this.state, ...patch };
     this.listeners.forEach((fn) => fn());
   }
+  /** The notes older copies hold: slow in an old vault, so nothing waits for it. */
+  loadCopies = async (signal: AbortSignal) => {
+    try {
+      const copies = await this.io.copies?.(signal);
+      if (copies && !signal.aborted) this.set({ copies });
+    } catch {
+      // Told the next time the page is opened.
+    }
+  };
   hasRetained = () =>
     !this.disposed &&
     Boolean(
@@ -557,6 +571,12 @@ export default function WikiSettings({
     if (!session.getSnapshot().status && !session.getSnapshot().busy)
       void session.load();
   }, [session]);
+  // Read again after a sync: it may have put notes back.
+  useEffect(() => {
+    const reader = new AbortController();
+    void session.loadCopies(reader.signal);
+    return () => reader.abort();
+  }, [session, snapshot?.vault_path, state.result]);
   const locked = state.busy || Boolean(state.pending);
   const syncWords = state.busy
     ? 'Working…'
@@ -822,8 +842,8 @@ export default function WikiSettings({
         className="settings-knowledge-wiki-panel"
       >
         {snapshot?.tidy && <WikiTidyNotice tidy={snapshot.tidy} />}
-        {snapshot?.older_copies && (
-          <WikiOlderCopiesNotice copies={snapshot.older_copies} />
+        {state.copies?.older && (
+          <WikiOlderCopiesNotice copies={state.copies.older} />
         )}
         <div className="settings-group-surface">
           {snapshot && state.status && (
@@ -919,8 +939,8 @@ export default function WikiSettings({
         </div>
       </header>
       {snapshot?.tidy && <WikiTidyNotice tidy={snapshot.tidy} />}
-      {snapshot?.older_copies && (
-        <WikiOlderCopiesNotice copies={snapshot.older_copies} />
+      {state.copies?.older && (
+        <WikiOlderCopiesNotice copies={state.copies.older} />
       )}
       {snapshot && <WikiSnapshotSummary snapshot={snapshot} />}
       <div className="actions settings-wiki-actions">

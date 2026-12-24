@@ -1301,6 +1301,11 @@ class WikiOlderCopies(WireModel):
     items: list[WikiOlderCopy] = Field(max_length=50)
 
 
+class WikiCopies(WireModel):
+    schema_version: Literal[1]
+    older: WikiOlderCopies | None = None
+
+
 class WikiSettingsSnapshot(WireModel):
     availability: Literal["available", "unavailable"]
     enabled: bool
@@ -1309,7 +1314,6 @@ class WikiSettingsSnapshot(WireModel):
     articles: int = Field(ge=0)
     conversations: int = Field(ge=0)
     tidy: WikiTidySummary | None = None
-    older_copies: WikiOlderCopies | None = None
 
 
 class DocumentEmbeddingSettingsSnapshot(WireModel):
