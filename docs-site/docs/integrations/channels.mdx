@@ -86,7 +86,7 @@ When work starts from a channel and a child agent asks for approval, Row-Bot sen
 - If Telegram refuses a bot token, send `/mybots` to @BotFather, choose your bot, then **API Token**, and copy it again. If Row-Bot can't reach Telegram to check it, the token is saved anyway and the channel's start says whether it works.
 - If Telegram starts but its command menu cannot be registered, polling remains available and the menu failure is logged as non-fatal.
 - If a channel cannot start, check its fields and the public link. Automatic tunnel startup runs outside the UI event loop, so a slow tunnel helper should report status without freezing app startup.
-- If a channel stopped, Monitor offers **Restart _channel_** for it.
+- If a channel stopped, Monitor offers **Restart _channel_** for it. You can also ask Row-Bot in a chat ("restart Telegram"); it asks as the chat's approval level says. A restart stops the channel and starts it again as it's set up: its settings, paired accounts and who may message it stay the same, and nothing is sent. Row-Bot restarts only a channel that's meant to be running; one you stopped stays stopped until you start it.
 - If inbound messages fail, verify webhook URLs and platform permissions.
 - If Slack refuses a bot token, copy the **Bot User OAuth Token** again from your app's **OAuth & Permissions** page; a token from another app or workspace, or one revoked by reinstalling, is refused. If Row-Bot can't reach Slack to check it, the token is saved anyway and the channel's start says whether it works.
 - If a plain reply in a Slack thread gets no answer, mention Row-Bot in the thread, or add the optional message events described in [Conversations](#conversations).
