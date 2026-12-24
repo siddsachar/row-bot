@@ -654,6 +654,29 @@ it('a stopped setup stays on its page when what it saved is gone', async () => {
   expect(screen.queryByText("Couldn't open this")).toBeNull();
 });
 
+it.each([
+  ['https://*.elevenlabs.io', 'What you ask goes to elevenlabs.io.'],
+  [
+    'https://*.datadoghq.com or *.datadoghq.eu',
+    'What you ask goes to datadoghq.com or datadoghq.eu.',
+  ],
+])(
+  'names the service before a region is chosen (%s)',
+  async (destination, said) => {
+    const waiting = plan();
+    waiting.consent.destinations = [destination];
+    show('/settings/apps/item?id=mcp%3Acurated%3Anotion', {
+      integrationDetail: vi.fn(async () => detail()),
+      reviewInstallPlan: vi.fn(async () => waiting),
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
+    const consent = await screen.findByRole('dialog', {
+      name: 'Connect Notion',
+    });
+    expect(within(consent).getByText(said)).toBeVisible();
+  },
+);
+
 it('connects after one consent, follows the plan, and shows the access chosen there rather than asking again', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   const running = plan({
