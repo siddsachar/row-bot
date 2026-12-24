@@ -176,7 +176,10 @@ test('document processing copies are set aside for 30 days and can be put back',
   await shoot(page, info, 'storage-document-copies-check');
 
   await check.getByRole('button', { name: /^Set aside \d+ MB$/ }).click();
-  await expect(check).toContainText(/They’re deleted on/);
+  await expect(check).toContainText(/Set aside until \d+ \w+ \d{4}/);
+  await expect(check).toContainText(
+    /Then (it’s|they’re) deleted; until then you can put (it|each one) back below\./,
+  );
   await expect(recovery).toHaveCount(0);
   const ours = check
     .getByRole('group', { name: 'Set aside' })
@@ -185,6 +188,14 @@ test('document processing copies are set aside for 30 days and can be put back',
   await expect(ours).toHaveCount(1);
   await expect(ours).toContainText('Deleted on');
   await shoot(page, info, 'storage-document-copies-held');
+
+  // Delete now asks first; Keep them deletes nothing.
+  await check.getByRole('button', { name: 'Delete now' }).click();
+  await expect(check).toContainText(/They can’t be put back after this\./);
+  await shoot(page, info, 'storage-document-copies-delete-confirm');
+  await check.getByRole('button', { name: 'Keep them' }).click();
+  await expect(check).not.toContainText(/can’t be put back/);
+  await expect(ours).toHaveCount(1);
 
   await ours.first().getByRole('button', { name: 'Put back' }).click();
   await expect(ours).toHaveCount(0);

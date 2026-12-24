@@ -646,6 +646,8 @@ function DocumentCopies({
   const held = plan?.held ?? [];
   const until = plan?.deleted_on ? dateWords(plan.deleted_on) : '';
   const note = plan ? outcomeNote(plan) : '';
+  const single =
+    done?.goes.length === 1 && /^1 /.test(done.goes[0]?.words ?? '');
   return (
     <div
       className="storage-free-up"
@@ -654,13 +656,17 @@ function DocumentCopies({
     >
       {done ? (
         <SettingsItem
-          label={done.goes.length ? 'Set aside' : 'Nothing was set aside'}
+          label={
+            done.goes.length
+              ? `Set aside until ${until}`
+              : 'Nothing was set aside'
+          }
           icon={<CheckCircle2 size={16} aria-hidden />}
           tone="accent"
           bind={false}
           help={
             done.goes.length
-              ? `Set aside ${goesWords(done)}. They’re deleted on ${until}; until then you can put each back below.`
+              ? `${goesWords(done)}. Then ${single ? 'it’s' : 'they’re'} deleted; until then you can put ${single ? 'it' : 'each one'} back below.`
               : 'They were already gone, or still in use.'
           }
         />
@@ -677,7 +683,10 @@ function DocumentCopies({
           <ul className="storage-copy-list">
             {goes.map((item) =>
               item.optional ? (
-                <li key={item.kind ?? item.words}>
+                <li
+                  key={item.kind ?? item.words}
+                  className="storage-copy-ticked"
+                >
                   <label className="storage-copy-option">
                     <input
                       type="checkbox"
@@ -773,7 +782,7 @@ function DocumentCopies({
           </ul>
           {note && <p role="status">{note}</p>}
           {confirmDelete ? (
-            <div className="downloads-location-plan-actions">
+            <div className="downloads-location-plan-actions storage-held-confirm">
               <span>
                 Delete {diskWords(plan?.held_bytes ?? 0)} now? They can’t be put
                 back after this.

@@ -296,9 +296,11 @@ it('sets document processing copies aside for 30 days, a recovery copy only when
     'recovery',
   ]);
   expect(
-    await within(check).findByText('Set aside', { exact: true }),
+    await within(check).findByText('Set aside until 23 Jan 2027'),
   ).toBeInTheDocument();
-  expect(check).toHaveTextContent(/They’re deleted on 23 Jan 2027/);
+  expect(check).toHaveTextContent(
+    /Then they’re deleted; until then you can put each one back below\./,
+  );
   const held = within(check).getByRole('group', { name: 'Set aside' });
   expect(held).toHaveTextContent(
     'Processing copy of a finished document · 45 MB',

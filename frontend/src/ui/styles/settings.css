@@ -4655,6 +4655,11 @@ a.settings-row-open:hover {
   margin: 0;
   padding-left: var(--space-4);
 }
+/* A tickable line has its tick box where the others have their bullet. */
+.storage-copy-list > .storage-copy-ticked {
+  list-style: none;
+  margin-left: calc(-1 * var(--space-4));
+}
 .storage-copy-option {
   display: inline-flex;
   align-items: flex-start;
@@ -4684,6 +4689,18 @@ a.settings-row-open:hover {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
+}
+.storage-free-up .button {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+/* The question takes the line, and the buttons go under it when it's narrow. */
+.storage-held-confirm {
+  flex-wrap: wrap;
+  align-items: center;
+}
+.storage-held-confirm > span {
+  flex: 1 1 16rem;
 }
 .downloads-location-path {
   overflow-wrap: anywhere;
