@@ -247,7 +247,7 @@ def test_a_project_search_never_widens_while_its_documents_are_read_or_unreadabl
         ("upload_seeds", "reading"), ("upload_paused", "waiting")]
     waiting = _search(_chat_in(seeds), "contract")
     assert waiting.startswith("Nothing was searched: this project's documents are waiting to be read.")
-    assert "Settings › Documents" in waiting
+    assert "Knowledge › Documents" in waiting
 
     acme = _project(client, headers, "Acme")
     assert _add(client, headers, acme, ["doc-acme"]).status_code == 200
@@ -399,6 +399,51 @@ def test_knowledges_documents_list_names_the_open_projects_using_each_one(servic
     assert listed.status_code == 200, listed.text
     using = {item["id"]: [project["name"] for project in item["projects"]] for item in listed.json()["items"]}
     assert using == {"doc-garden": ["Garden", "Writing"], "doc-acme": []}
+
+
+def _listed(client, headers, **params) -> dict:
+    page = client.get("/api/v1/knowledge/documents", headers=headers, params=params)
+    assert page.status_code == 200, page.text
+    return page.json()
+
+
+def test_a_projects_documents_are_found_in_a_library_longer_than_one_page(service, knowledge) -> None:
+    client = _client(service)
+    _, headers = bootstrap(client)
+    project = _project(client, headers, "Launch")
+    other = _project(client, headers, "Other")
+    # The project's own are the oldest, so the whole library's first page has none of them.
+    for name in ("Launch plan.pdf", "Launch notes.md", "Launch scan.pdf"):
+        knowledge._job(name.lower().split(".")[0].replace(" ", "-"), name, "failed" if "scan" in name else "queued")
+    for number in range(60):
+        knowledge._job(f"filler-{number}", f"Launch filler {number}.txt", "failed" if number % 2 else "queued")
+    with closing(sqlite3.connect(knowledge.db)) as conn, conn:
+        conn.execute("UPDATE document_jobs SET updated_at = CASE WHEN id LIKE 'filler-%' THEN '2026-12-20' ELSE "
+                     "'2026-12-01' END")
+    mine = ["launch-plan", "launch-notes", "launch-scan"]
+    assert _add(client, headers, project, mine).status_code == 200
+    assert _add(client, headers, other, ["filler-1"]).status_code == 200
+    assert not set(mine) & {item["id"] for item in _listed(client, headers)["items"]}
+
+    page = _listed(client, headers, project=project)
+    assert ({item["id"] for item in page["items"]}, page["total"], page["next_cursor"]) == (set(mine), 3, None)
+    # Review's failed ones, and the header search.
+    failed = _listed(client, headers, project=project, status="failed")
+    assert ([item["name"] for item in failed["items"]], failed["total"]) == (["Launch scan.pdf"], 1)
+    assert [item["name"] for item in _listed(client, headers, project=project, query="launch n")["items"]] == [
+        "Launch notes.md"]
+
+    # Pages and their total count the project's alone, and a cursor belongs to its project.
+    first = _listed(client, headers, project=project, limit=2)
+    rest = _listed(client, headers, project=project, limit=2, cursor=first["next_cursor"])
+    assert (first["total"], rest["total"], rest["next_cursor"]) == (3, 3, None)
+    assert {item["id"] for item in first["items"] + rest["items"]} == set(mine)
+    assert client.get("/api/v1/knowledge/documents", headers=headers,
+                      params={"project": other, "limit": 2, "cursor": first["next_cursor"]}).status_code == 410
+
+    # General: in no open project. The two the fixture read, and every filler but one.
+    assert _listed(client, headers, project="general")["total"] == 2 + 59
+    assert _listed(client, headers, project="no-such-project")["total"] == 0
 
 
 def test_a_reviewed_upload_waiting_to_be_read_says_so_in_knowledge_and_the_project(service, knowledge) -> None:

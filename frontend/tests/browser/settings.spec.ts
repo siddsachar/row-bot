@@ -701,7 +701,7 @@ test('Document processing reviews the selected conversation and runs the admitte
   const setup = await page.request.post('/__p4_fixture/document-processing', {
     headers,
   });
-  expect(setup.ok()).toBe(true);
+  expect(setup.ok(), await setup.text()).toBe(true);
   const { conversation_id, pending_knowledge_embeddings, person_saved } =
     await setup.json();
   expect(Number.isSafeInteger(pending_knowledge_embeddings)).toBe(true);
@@ -1165,8 +1165,9 @@ test('Knowledge adds memory, searches the library, retains editor drafts, and co
   await page.getByRole('link', { name: 'Your memories', exact: true }).click();
   // `/?tab=knowledge` under the /app-v2 base: with or without its slash.
   await expect(page).toHaveURL(/\/app-v2\/?\?tab=knowledge$/);
-  // Phase 13: Add memory opens a blank editor (closing it keeps nothing).
-  await page.getByRole('button', { name: 'Add memory', exact: true }).click();
+  // Phase 13: + Add › Memory opens a blank editor (closing it keeps nothing).
+  await page.getByRole('button', { name: 'Add', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Memory', exact: true }).click();
   const adding = page.getByRole('dialog', { name: 'Add memory', exact: true });
   await expect(adding.getByRole('textbox', { name: 'Subject' })).toHaveValue(
     '',
@@ -1182,11 +1183,14 @@ test('Knowledge adds memory, searches the library, retains editor drafts, and co
     );
   });
   await page
-    .getByRole('combobox', { name: 'Search memories', exact: true })
+    .getByRole('combobox', {
+      name: 'Search memories and documents',
+      exact: true,
+    })
     .fill('Phase 4 knowledge 002');
   expect((await searched).ok()).toBe(true);
   await page
-    .getByRole('listbox', { name: 'Matching memories', exact: true })
+    .getByRole('listbox', { name: 'Matches', exact: true })
     .getByRole('option', { name: /^Phase 4 knowledge 002/ })
     .click();
   let inspector = page.getByRole('dialog', {
@@ -2377,6 +2381,7 @@ test.describe('Knowledge settings', () => {
     ).toBeVisible();
 
     // Status and memory type filters.
+    await page.getByRole('radio', { name: 'Memories', exact: true }).click();
     await page.getByRole('radio', { name: 'List', exact: true }).click();
     const list = page.getByRole('table', {
       name: 'Knowledge entities',
@@ -2421,10 +2426,13 @@ test.describe('Knowledge settings', () => {
     // Search reads the whole library: these words sit past the part of the
     // description the map loads.
     await page
-      .getByRole('combobox', { name: 'Search memories', exact: true })
+      .getByRole('combobox', {
+        name: 'Search memories and documents',
+        exact: true,
+      })
       .fill('tail needle');
     await page
-      .getByRole('listbox', { name: 'Matching memories', exact: true })
+      .getByRole('listbox', { name: 'Matches', exact: true })
       .getByRole('option', { name: /^Phase 4 knowledge 104/ })
       .click();
     const inspector = page.getByRole('dialog', {
@@ -2486,6 +2494,7 @@ test.describe('Knowledge settings', () => {
     }
 
     // Bulk deletion stays destructive: the reviewed selection needs a confirm.
+    await page.getByRole('radio', { name: 'Memories', exact: true }).click();
     await page.getByRole('radio', { name: 'List', exact: true }).click();
     const memoryColumn = list.getByRole('button', {
       name: 'Memory',

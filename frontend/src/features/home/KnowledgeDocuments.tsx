@@ -38,6 +38,7 @@ import DocumentPage from './DocumentPage';
 import {
   batchTitle,
   KNOWLEDGE_DOCUMENTS_HREF,
+  SEARCH_MODEL_HREF,
 } from '../knowledge/document-words';
 import { useDocumentSettings } from '../knowledge/document-settings';
 import { DocumentModelSetting } from '../settings/SettingsSnapshotPanels';
@@ -50,7 +51,7 @@ export type KnowledgeDocumentsProps = {
   projectNames: Readonly<Record<string, string>>;
   /** The document chosen in the header search, to show first. */
   focusId?: string | null;
-  /** Grows by one each time + Add › Documents is chosen: open the file picker. */
+  /** Grows by one each time + Add › Documents is chosen, from 0: open the file picker. */
   addRequest?: number;
 };
 
@@ -67,19 +68,7 @@ export const knowledgeDocumentsReady: boolean = true;
 
 export { KNOWLEDGE_DOCUMENTS_HREF };
 
-/** Where the search model is chosen and downloaded. */
-const SEARCH_MODEL_HREF = '/settings/models#search-model';
-
 type Summary = DocumentSummaryPage['items'][number];
-
-/** Whether a document belongs to the Knowledge scope. */
-function inScope(item: Summary, scope: string) {
-  if (!scope) return true;
-  const projects = item.projects ?? [];
-  return scope === 'general'
-    ? projects.length === 0
-    : projects.some((project) => project.id === scope);
-}
 
 type QueueOwner = NonNullable<
   ReturnType<
@@ -249,25 +238,32 @@ export default function KnowledgeDocuments({
     };
   }, []);
 
-  // + Add › Documents: open the file picker.
-  const seenRequest = useRef(addRequest);
+  // + Add › Documents: open the file picker, also when it opened this view.
+  const seenRequest = useRef(0);
   useEffect(() => {
     if (addRequest === seenRequest.current) return;
     seenRequest.current = addRequest;
+    if (!addRequest) return;
     root.current
       ?.querySelector<HTMLInputElement>('.document-dropzone-input')
       ?.click();
   }, [addRequest]);
 
-  // The document chosen in the header search: bring its row into view, open.
+  // The document chosen in the header search: bring its row into view, open,
+  // once the list has it. Only once: a list that reads itself again stays put.
+  const [reads, setReads] = useState(0);
+  const focused = useRef<string | null>(null);
   useEffect(() => {
-    if (!focusId) return;
+    if (!focusId) focused.current = null;
+    if (!focusId || focused.current === focusId) return;
     const row = root.current?.querySelector<HTMLElement>(
       `[data-document-id="${CSS.escape(focusId)}"]`,
     );
-    row?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
-    row?.querySelector('details')?.setAttribute('open', '');
-  }, [focusId, changes]);
+    if (!row) return;
+    focused.current = focusId;
+    row.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+    row.querySelector('details')?.setAttribute('open', '');
+  }, [focusId, reads]);
 
   const queueMoved = useEffectEvent(readAgain);
   useEffect(() => {
@@ -426,26 +422,13 @@ export default function KnowledgeDocuments({
   };
   // The list in scope; the intro follows the whole library, unfiltered.
   const load = useCallback(
-    async (
+    (
       query?: string,
       status?: string,
       cursor?: string,
       signal?: AbortSignal,
-    ) => {
-      const page = await controller.savedDocuments(
-        query,
-        status,
-        cursor,
-        signal,
-      );
-      if (!scope) return page;
-      const items = page.items.filter((item) => inScope(item, scope));
-      return {
-        ...page,
-        items,
-        total: page.next_cursor ? null : items.length,
-      };
-    },
+    ): Promise<DocumentSummaryPage> =>
+      controller.savedDocuments(query, status, cursor, signal, scope),
     [controller, scope],
   );
   const loaded = useCallback(
@@ -453,6 +436,7 @@ export default function KnowledgeDocuments({
       page: DocumentSummaryPage,
       filter: { query?: string; status?: string },
     ) => {
+      setReads((value) => value + 1);
       if (!filter.query && !filter.status && !scope)
         setEmpty(page.availability === 'available' && page.total === 0);
     },
@@ -592,24 +576,31 @@ export default function KnowledgeDocuments({
  * Review › documents that need the person: the ones Row-Bot couldn't read,
  * each with Retry. Renders nothing while none do.
  */
-export function KnowledgeDocumentsReview({ scope }: KnowledgeDocumentsProps) {
+export function KnowledgeDocumentsReview({
+  scope,
+  onOpen,
+}: KnowledgeDocumentsProps & {
+  /** Show Documents in place; without it, a link does. */
+  onOpen?: () => void;
+}) {
   const { controller, documentQueueOwner } = useRuntime();
   const queue = documentQueueOwner?.get();
   const [failed, setFailed] = useState<readonly Summary[]>([]);
+  // Those past the first page: Documents lists them all.
+  const [more, setMore] = useState(0);
   const [reads, setReads] = useState(0);
   useEffect(() => {
     const abort = new AbortController();
-    void controller.savedDocuments('', 'failed', undefined, abort.signal).then(
-      (page) => {
-        if (!abort.signal.aborted)
-          setFailed(
-            page.items.filter(
-              (item) => item.record_state !== 'removed' && inScope(item, scope),
-            ),
-          );
-      },
-      () => undefined,
-    );
+    void controller
+      .savedDocuments('', 'failed', undefined, abort.signal, scope)
+      .then(
+        (page) => {
+          if (abort.signal.aborted) return;
+          setFailed(page.items);
+          setMore(page.next_cursor ? (page.total ?? 0) - page.items.length : 0);
+        },
+        () => undefined,
+      );
     return () => abort.abort();
   }, [controller, scope, reads]);
   if (!failed.length) return null;
@@ -643,7 +634,19 @@ export function KnowledgeDocumentsReview({ scope }: KnowledgeDocumentsProps) {
           </li>
         ))}
       </ul>
-      <AppLink to={KNOWLEDGE_DOCUMENTS_HREF}>Open Documents</AppLink>
+      {more > 0 && (
+        <p>
+          And {plural(more, 'more document', 'more documents')} Row-Bot couldn't
+          read.
+        </p>
+      )}
+      {onOpen ? (
+        <Button variant="ghost" className="settings-link" onClick={onOpen}>
+          Open Documents
+        </Button>
+      ) : (
+        <AppLink to={KNOWLEDGE_DOCUMENTS_HREF}>Open Documents</AppLink>
+      )}
     </section>
   );
 }
@@ -667,16 +670,13 @@ export function useDocumentMatches(
     const abort = new AbortController();
     const timer = window.setTimeout(() => {
       void controller
-        .savedDocuments(term, undefined, undefined, abort.signal)
+        .savedDocuments(term, undefined, undefined, abort.signal, scope)
         .then(
           (page) => {
             if (abort.signal.aborted) return;
             setMatches(
               page.items
-                .filter(
-                  (item) =>
-                    item.record_state !== 'removed' && inScope(item, scope),
-                )
+                .filter((item) => item.record_state !== 'removed')
                 .slice(0, 8)
                 .map((item) => ({
                   id: item.id,

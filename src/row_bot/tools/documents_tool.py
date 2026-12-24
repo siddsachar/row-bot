@@ -47,7 +47,7 @@ class DocumentsTool(BaseTool):
             # Never a wider search than the project's (5.6 P4): nothing of its own can be searched now.
             if scope.why == "waiting":
                 return ("Nothing was searched: this project's documents are waiting to be read. The person "
-                        "starts reading them in Settings › Documents. Every chat in the project searches only its "
+                        "starts reading them in Knowledge › Documents. Every chat in the project searches only its "
                         "own documents.")
             if scope.why == "reading":
                 return ("Nothing was searched: this project's documents are still being read. Every chat in the "

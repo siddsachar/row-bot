@@ -2100,11 +2100,13 @@ export interface ClientTransport {
     cursor?: string,
     signal?: AbortSignal,
   ): Promise<Wire.EntitySummaryPage>;
+  /** `project`: one project's documents, 'general' for those in none, or '' for all. */
   savedDocuments?(
     query?: string,
     status?: string,
     cursor?: string,
     signal?: AbortSignal,
+    project?: string,
   ): Promise<Wire.DocumentSummaryPage>;
   documentDetail?(
     documentId: string,

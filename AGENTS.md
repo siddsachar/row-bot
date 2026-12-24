@@ -276,6 +276,8 @@ jobs with `ROW_BOT_TEST_SHARD=k/N`.
 - Designer/UI: reuse the React client primitives in `frontend/src/ui` and
   deterministic export/snapshot checks; run `npm --prefix frontend run check`
   for client changes; report manual visual checks when needed.
+- App catalog: a release ships its catalog files as one signed pack (`integrations/pack.py`); list a new
+  catalog file in `pack.PARTS`. The owner signs it locally (`scripts/catalog_pack.py`), never in CI.
 - Installers/release: never add signing secrets to CI. Windows signing is
   local-only (Certum SimplySign, `scripts/release_windows.ps1`); macOS
   notarization is automated in `release.yml` with the existing Apple secrets.

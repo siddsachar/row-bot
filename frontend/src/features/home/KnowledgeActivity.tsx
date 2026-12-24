@@ -1,12 +1,15 @@
 import { useEffect, useState, type ReactNode } from 'react';
+import { Moon } from 'lucide-react';
 import type {
   KnowledgeMemoryChangePage,
   KnowledgeRecallPage,
 } from '../../api/types';
 import { clientError } from '../../api/errors';
 import { Button } from '../../ui/primitives';
-import { humanizeToken } from '../../ui/format';
-import { When } from './home-format';
+import type { KnowledgeDreamState } from './KnowledgeHome';
+import type { DreamJournalEntry } from './MonitorHome';
+import { humanizeToken, relativeTime } from '../../ui/format';
+import { When, plural } from './home-format';
 
 // A machine code ("needs_review", "high_authority_update") reads as words;
 // free text (an extraction's explanation) is left as written (U59).
@@ -84,18 +87,132 @@ function ActivityLog<P extends { availability: string }>({
   );
 }
 
+/** One Dream Cycle run, as Monitor's journal records it. */
+export type KnowledgeDreamRun = Pick<
+  DreamJournalEntry,
+  | 'timestamp'
+  | 'summary'
+  | 'merges'
+  | 'enrichments'
+  | 'inferred_relations'
+  | 'errors'
+>;
+
+export function dreamLabel(dream: KnowledgeDreamState) {
+  if (!dream.available) return 'Dream unavailable';
+  if (!dream.enabled) return 'Dream disabled';
+  if (dream.state === 'reviewing') return 'Checking Dream Cycle…';
+  if (dream.state === 'running') return 'Dreaming…';
+  if (dream.state === 'error') return 'Retry Dream';
+  if (dream.state === 'success') return 'Dream again';
+  return 'Run Dream Cycle';
+}
+
+function dreamWhen(dream: KnowledgeDreamState, lastRun?: string | null) {
+  if (!dream.available) return 'Dream Cycle is unavailable.';
+  if (!dream.enabled) return 'Dream Cycle is off in Settings.';
+  return lastRun
+    ? `Dream Cycle last ran ${relativeTime(lastRun)}.`
+    : 'Dream Cycle has not run yet.';
+}
+
+/** How many runs Activity lists, newest first. */
+const DREAM_RUNS = 10;
+
+/** Dream Cycle: when it last ran, a way to run it now, and its recent runs. */
+function DreamCycle({
+  dream,
+  lastRun,
+  runs,
+  onRun,
+}: {
+  dream: KnowledgeDreamState;
+  lastRun?: string | null;
+  runs?: readonly KnowledgeDreamRun[];
+  onRun: () => void;
+}) {
+  const busy = dream.state === 'reviewing' || dream.state === 'running';
+  const recent = [...(runs ?? [])]
+    .sort((left, right) => right.timestamp.localeCompare(left.timestamp))
+    .slice(0, DREAM_RUNS);
+  return (
+    <section className="knowledge-activity-log" aria-label="Dream Cycle">
+      <h4>Dream Cycle</h4>
+      <div className="knowledge-dream-row">
+        <p id="knowledge-dream-last">
+          {dreamWhen(dream, lastRun)} Overnight it merges repeated memories,
+          fills in details and links related ones.
+        </p>
+        <Button
+          className="small knowledge-dream-action"
+          disabled={!dream.available || !dream.enabled || busy}
+          data-state={
+            busy ? 'accent' : dream.state === 'error' ? 'danger' : undefined
+          }
+          aria-describedby="knowledge-dream-last"
+          onClick={onRun}
+        >
+          <Moon size={14} aria-hidden />
+          {dreamLabel(dream)}
+        </Button>
+      </div>
+      {recent.length > 0 && (
+        <ol className="knowledge-activity-list" aria-label="Dream Cycle runs">
+          {recent.map((run, index) => {
+            const counts = [
+              run.merges.length && plural(run.merges.length, 'merge'),
+              run.enrichments.length &&
+                plural(
+                  run.enrichments.length,
+                  'memory filled in',
+                  'memories filled in',
+                ),
+              run.inferred_relations.length &&
+                plural(run.inferred_relations.length, 'new link'),
+              run.errors.length && plural(run.errors.length, 'problem'),
+            ].filter(Boolean);
+            return (
+              <li key={`${run.timestamp}:${index}`}>
+                <strong>{run.summary || 'Dream Cycle ran'}</strong>
+                <span className="knowledge-activity-meta">
+                  <When value={run.timestamp} fallback="Unknown time" />
+                  {counts.length
+                    ? ` · ${counts.join(' · ')}`
+                    : ' · nothing to change'}
+                </span>
+                {run.errors.map((error) => (
+                  <p key={error}>{error}</p>
+                ))}
+              </li>
+            );
+          })}
+        </ol>
+      )}
+    </section>
+  );
+}
+
 /**
- * What changed in memory and what recall used, newest first (B264: moved
- * from Settings › Memory).
+ * What changed in memory, what recall used and what Dream Cycle tidied,
+ * newest first (B264: moved from Settings › Memory).
  */
 export default function KnowledgeActivity({
   loadChanges,
   loadRecalls,
   refreshKey,
+  dream,
+  dreamLastRun,
+  dreamRuns,
+  onDream,
 }: {
   loadChanges?: (signal?: AbortSignal) => Promise<KnowledgeMemoryChangePage>;
   loadRecalls?: (signal?: AbortSignal) => Promise<KnowledgeRecallPage>;
   refreshKey: string;
+  dream: KnowledgeDreamState;
+  dreamLastRun?: string | null;
+  /** Monitor's Dream Cycle journal; undefined while it hasn't been read. */
+  dreamRuns?: readonly KnowledgeDreamRun[];
+  onDream: () => void;
 }) {
   return (
     <section
@@ -105,10 +222,16 @@ export default function KnowledgeActivity({
       <header className="knowledge-view-head">
         <h3 id="knowledge-activity-title">Activity</h3>
         <p>
-          Recent changes to saved memories, and what recall chose to use in
-          conversations.
+          Recent changes to saved memories, what recall chose to use in
+          conversations, and Dream Cycle's overnight tidy-ups.
         </p>
       </header>
+      <DreamCycle
+        dream={dream}
+        lastRun={dreamLastRun}
+        runs={dreamRuns}
+        onRun={onDream}
+      />
       {loadChanges && (
         <ActivityLog
           title="Memory changes"

@@ -435,6 +435,14 @@ def document_links(project_id: str) -> list[dict[str, Any]]:
 PROJECTS_SHOWN = 20
 
 
+def documents_in_projects(project_id: str = "") -> frozenset[str]:
+    """The documents in the open project *project_id*, or in any open project, for Knowledge's documents list."""
+    with closing(_connect()) as conn:
+        return frozenset(str(row["document_id"]) for row in conn.execute(
+            "SELECT DISTINCT d.document_id FROM chat_project_documents d JOIN chat_projects p ON p.id = d.project_id "
+            "WHERE p.deleted_at = '' AND p.archived_at = '' AND (? = '' OR p.id = ?)", (project_id, project_id)))
+
+
 def projects_using(document_ids: Iterable[str]) -> dict[str, list[dict[str, str]]]:
     """The open projects each of *document_ids* is in, by name (at most ``PROJECTS_SHOWN`` each), for
     Knowledge's documents list; documents in no open project are left out."""
