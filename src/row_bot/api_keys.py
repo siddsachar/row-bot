@@ -13,8 +13,7 @@ from row_bot.data_paths import get_row_bot_data_dir
 logger = logging.getLogger(__name__)
 
 # Store data in the active Row-Bot data directory.
-DATA_DIR = get_row_bot_data_dir()
-DATA_DIR.mkdir(parents=True, exist_ok=True)
+DATA_DIR = get_row_bot_data_dir(create=False)  # made by the first save, not at import
 
 KEYS_PATH = DATA_DIR / "api_keys.json"
 _METADATA_VERSION = 2
@@ -106,6 +105,7 @@ def set_cloud_config(key: str, value: object) -> None:
     cfg = get_cloud_config()
     cfg[key] = value
     try:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
         with open(_CLOUD_CONFIG_PATH, "w") as f:
             json.dump(cfg, f, indent=2)
     except OSError:

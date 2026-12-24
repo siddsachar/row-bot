@@ -32,6 +32,7 @@ def projection_stack(tmp_path, monkeypatch, reload_for_data_dir):
     from row_bot import embedding_config, wiki_vault
 
     (kg,) = reload_for_data_dir(tmp_path / "data", "row_bot.knowledge_graph")
+    kg._get_conn().close()  # set up on first use, as the app's start-up does (the import opens nothing)
     embedding = CountingEmbedding()
     fingerprint = {"version": 1, "provider": "fake", "model": "review-v1", "dimension": 3, "normalize": True}
     config = {"batch_size": 32}

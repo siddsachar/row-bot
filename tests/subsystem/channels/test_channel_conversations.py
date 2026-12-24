@@ -26,6 +26,7 @@ WA_CHAT = "15550002222@s.whatsapp.net"
 @pytest.fixture
 def store(tmp_path, reload_for_data_dir):
     tasks, threads = reload_for_data_dir(tmp_path / "data", "row_bot.tasks", "row_bot.threads")
+    threads._ensure_thread_db()  # noqa: SLF001 -- set up on first use, as the app's start-up does
     return SimpleNamespace(tasks=tasks, threads=threads)
 
 
