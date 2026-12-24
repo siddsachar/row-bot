@@ -785,6 +785,44 @@ class KnowledgeRecallDecision(WireModel):
     )
 
 
+class KnowledgeMemoryConversation(WireModel):
+    # Linked only while it exists and isn't incognito; a deleted chat keeps the name the memory remembers.
+    id: str = Field(pattern=r"^[A-Za-z0-9:_.-]{0,128}$")
+    name: str = Field(max_length=256)
+    state: Literal["present", "deleted", "private", "unknown"]
+
+
+class KnowledgeMemoryDocument(WireModel):
+    id: str = Field(pattern=r"^[A-Za-z0-9_-]{0,128}$")
+    name: str = Field(max_length=256)
+    state: Literal["present", "removed", "unknown"]
+
+
+class KnowledgeMemoryUse(WireModel):
+    timestamp: str = Field(max_length=128)
+    surface: str = Field(max_length=64)
+    conversation: KnowledgeMemoryConversation | None
+
+
+class KnowledgeMemoryProvenance(WireModel):
+    schema_version: Literal[1]
+    availability: Literal["available", "missing", "unavailable"]
+    entity_id: str = Field(pattern=r"^[A-Za-z0-9:_-]{0,128}$")
+    revision: str = Field(max_length=64)
+    origin: Literal["chat", "document", "import", "manual", "dream_cycle", "review", "wiki", "other"]
+    conversation: KnowledgeMemoryConversation | None
+    message_index: int | None = Field(ge=0, le=2147483647)
+    document: KnowledgeMemoryDocument | None
+    app_label: str = Field(max_length=128)
+    project_id: str = Field(pattern=r"^[A-Za-z0-9_-]{0,128}$")
+    learned_at: str = Field(max_length=128)
+    changed_at: str = Field(max_length=128)
+    recall_count: int | None = Field(ge=0, le=9007199254740991)
+    last_recalled_at: str = Field(max_length=128)
+    uses_availability: Literal["available", "missing", "unavailable", "corrupt"]
+    uses: list[KnowledgeMemoryUse] = Field(max_length=5)
+
+
 class KnowledgeRecallPage(WireModel):
     schema_version: Literal[1]
     availability: Literal["available", "missing", "unavailable", "corrupt"]
@@ -9146,6 +9184,13 @@ class SaveWorkflowWebhookSource(WireModel):
     revision: str = Field(min_length=1, max_length=128)
 
 
+class SaveMemoryExportSource(WireModel):
+    """Memories as a .zip of Markdown files with memories.json and a report (5.6 F3). The scope is Knowledge's:
+    empty for every memory, "general" for memories of no project, or one project's id for only its memories."""
+    kind: Literal["memory_export"]
+    scope: str = Field(default="", pattern=r"^(|general|[A-Za-z0-9_-]{1,128})$")
+
+
 class SaveContentSource(WireModel):
     """Something the chat shows that only the page holds: a code block's text or a chart's picture."""
     kind: Literal["content"]
@@ -9157,7 +9202,7 @@ class SaveOfferRequest(WireModel):
     """Ask for one file to save, the one way every Download and Export button saves (5.3.3)."""
     source: Annotated[
         Union[SavePageSource, SaveDeliverySource, SaveDesignExportSource, SaveWorkflowWebhookSource,
-              SaveContentSource],
+              SaveMemoryExportSource, SaveContentSource],
         Field(discriminator="kind"),
     ]
 
@@ -10238,6 +10283,14 @@ class ApprovalSetup(WireModel):
     folders: list[ApprovalFolderChoice] = Field(default_factory=list, max_length=8)
 
 
+class SettingAction(WireModel):
+    """An action Row-Bot would take (no 'before'): its card asks "{after}?" with this verb, and says these."""
+
+    verb: str = Field(min_length=1, max_length=40)  # The button: "Run", "Restart".
+    doing: str = Field(min_length=1, max_length=160)  # Once approved: "Running the Dream Cycle…".
+    declined: str = Field(min_length=1, max_length=240)  # Once declined: "The Dream Cycle didn't run."
+
+
 class SettingChange(WireModel):
     """A change to one of Row-Bot's settings, in words: the row's name, where it is, what it was and becomes."""
 
@@ -10247,6 +10300,8 @@ class SettingChange(WireModel):
     href: str = Field(default="", max_length=200, pattern=r"^(/settings/[A-Za-z0-9/?=&#._:-]{0,189})?$")
     before: str = Field(default="", max_length=240)
     after: str = Field(min_length=1, max_length=240)
+    # Set for an action (run, open, restart), never guessed: its card reads as that action, not "Change …?".
+    action: SettingAction | None = None
 
 
 class ApprovalPrice(WireModel):

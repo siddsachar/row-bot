@@ -185,6 +185,9 @@ def _result(done: str, shot: Any, thread_id: str) -> str:
     if shot is None:
         model_view.forget(thread_id)
         return done
+    from row_bot.agent_budget import note_result_picture
+
+    note_result_picture(shot.image)  # A screenshot or wait that polls: a change on screen is progress.
     sees = model_view.model_sees_images()
     window = shot.window
     head = (f'{done}\n{window.shown} · "{window.title[:90]}" · screenshot {shot.size[0]}×{shot.size[1]}'

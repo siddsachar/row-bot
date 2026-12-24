@@ -8284,6 +8284,17 @@ def create_router(
             asdict(await call(read_saved_entity_detail, entity_id)),
         )
 
+    @router.get("/knowledge/entities/{entity_id}/provenance")
+    async def saved_entity_provenance(entity_id: str, request: Request) -> JSONResponse:
+        await session(request, lane="view")
+        from row_bot.knowledge_views import read_memory_provenance
+
+        return await respond(
+            request,
+            dto.KnowledgeMemoryProvenance,
+            asdict(await call(read_memory_provenance, entity_id)),
+        )
+
     @router.get("/knowledge/recalls")
     async def knowledge_recalls(request: Request) -> JSONResponse:
         await session(request)
@@ -13598,6 +13609,14 @@ def create_router(
             except TaskSettingsError as exc:
                 raise ProtocolError(exc.code, _STATUS.get(exc.code, 422)) from exc
             name = "workflow-webhook.json"
+        elif source.kind == "memory_export":
+            from row_bot.application.memory_export import MemoryExportError, build_memory_export
+
+            try:
+                exported = await call(build_memory_export, scope=source.scope, validate=validate)
+            except MemoryExportError as exc:
+                raise ProtocolError(exc.code, _STATUS.get(exc.code, 503)) from exc
+            name, data = exported.file_name, exported.data
         else:
             try:
                 data = base64.b64decode(source.content_base64, validate=True)
