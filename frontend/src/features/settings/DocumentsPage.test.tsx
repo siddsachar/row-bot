@@ -20,7 +20,7 @@ import DocumentsPage from './DocumentsPage';
 const owner = <T,>(value: T) => ({ get: () => value });
 
 /** The page over a small synthetic library whose removals really remove. */
-function open() {
+function open(vault = false) {
   const removed = new Set<string>();
   const batches = { status: 'running' };
   const state = {
@@ -36,6 +36,7 @@ function open() {
   const controller = {
     getSnapshot: () => state,
     subscribe: () => () => {},
+    wikiStatus: vi.fn(async () => ({ enabled: vault })),
     savedDocuments: vi.fn(
       async () =>
         ({
@@ -164,6 +165,23 @@ it('removes a document where it is listed, then shows it as Removed without a re
     await screen.findByText('Removed report.pdf and 2 memories from it.'),
   ).toBeVisible();
 });
+
+it.each([true, false])(
+  'says the wiki vault keeps its own copy only when it is on (%s)',
+  async (vault) => {
+    const { row } = open(vault);
+    await row();
+    await act(async () => {});
+    fireEvent.click(screen.getByRole('button', { name: 'Remove report.pdf' }));
+    const ask = await screen.findByRole('alertdialog', {
+      name: 'Remove report.pdf?',
+    });
+    expect(ask).toHaveTextContent('Row-Bot keeps a recovery copy.');
+    expect(
+      ask.textContent?.includes('Your wiki vault keeps its own copy.'),
+    ).toBe(vault);
+  },
+);
 
 it('keeps the document when the person changes their mind', async () => {
   const { transport, row } = open();

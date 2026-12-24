@@ -88,6 +88,21 @@ export default function DocumentsPage({
       mounted.current = false;
     };
   }, []);
+  // With the wiki vault on, a removed document's copy in the vault stays there.
+  const [vault, setVault] = useState(false);
+  useEffect(() => {
+    if (!session) return;
+    const abort = new AbortController();
+    void controller.wikiStatus(undefined, abort.signal).then(
+      (status) => {
+        if (!abort.signal.aborted) setVault(status.enabled);
+      },
+      // Not known: the dialog says what is always true.
+      () => undefined,
+    );
+    return () => abort.abort();
+  }, [controller, session]);
+  const vaultKeeps = vault ? ' Your wiki vault keeps its own copy.' : '';
   const queueMoved = useEffectEvent(readAgain);
   useEffect(() => {
     if (!queue) return;
@@ -116,7 +131,8 @@ export default function DocumentsPage({
       title: `Remove ${label}?`,
       description: listOnly
         ? 'It never reached search, so it only leaves this list. Row-Bot keeps any copy it made.'
-        : 'It leaves search, and the memories Row-Bot took from it are deleted. Row-Bot keeps a recovery copy.',
+        : 'It leaves search, and the memories Row-Bot took from it are deleted. Row-Bot keeps a recovery copy.' +
+          vaultKeeps,
       confirmLabel: 'Remove',
       onConfirm: () => void removals?.remove(id, label),
     });
@@ -149,7 +165,7 @@ export default function DocumentsPage({
     overlay?.open({
       kind: 'alert',
       title: `Remove ${label}?`,
-      description: `${changed ? 'Your documents changed, so nothing was removed yet. ' : ''}${count === 1 ? 'It leaves search, and the memories Row-Bot took from it are deleted. Row-Bot keeps a recovery copy.' : 'They leave search, and the memories Row-Bot took from them are deleted. Row-Bot keeps recovery copies.'}`,
+      description: `${changed ? 'Your documents changed, so nothing was removed yet. ' : ''}${count === 1 ? 'It leaves search, and the memories Row-Bot took from it are deleted. Row-Bot keeps a recovery copy.' : 'They leave search, and the memories Row-Bot took from them are deleted. Row-Bot keeps recovery copies.'}${vaultKeeps}`,
       confirmLabel: 'Remove all',
       onConfirm: () =>
         void removals.remove(null, label, count).then((again) => {

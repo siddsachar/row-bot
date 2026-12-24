@@ -3353,6 +3353,16 @@ export class ClientController {
         signal,
       );
     });
+    // The rows say so at once: until the lists are read again they would
+    // still show, and carry when dragged, the project each chat left.
+    const moved = new Set(conversationIds);
+    const place = (row: import('./types').ConversationView) =>
+      moved.has(row.id) ? { ...row, project_id: project || null } : row;
+    const typed = this.state.typedConversations;
+    this.update({
+      conversations: this.state.conversations.map(place),
+      typedConversations: typed && { ...typed, rows: typed.rows.map(place) },
+    });
     void this.loadMoreConversations(true);
     return result;
   };
