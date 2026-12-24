@@ -82,7 +82,7 @@ def _search(kg, monkeypatch, scores: dict[frozenset, float], mean: float = 0.45)
     searched: list[str] = []
     graph: dict[str, list[dict]] = {}
 
-    def semantic_search(text, top_k=5, threshold=0.5, *, for_auto_recall=False, stats=None):
+    def semantic_search(text, top_k=5, threshold=0.5, *, for_auto_recall=False, stats=None, accept=None, calibrated_min=0.0):
         entities = graph.get("entities") or []
         if not any(kg._entity_text(entity) == text for entity in entities):
             entities = graph["entities"] = kg.list_entities(limit=10_000)
@@ -93,7 +93,7 @@ def _search(kg, monkeypatch, scores: dict[frozenset, float], mean: float = 0.45)
         hits = [{**entity, "score": scores.get(frozenset((query["id"], entity["id"])), mean)}
                 for entity in entities]
         hits.sort(key=lambda hit: -hit["score"])
-        return [hit for hit in hits if hit["score"] >= threshold][:top_k]
+        return [hit for hit in filter(accept, hits) if hit["score"] >= threshold][:top_k]
 
     monkeypatch.setattr(kg, "semantic_search", semantic_search)
     return searched

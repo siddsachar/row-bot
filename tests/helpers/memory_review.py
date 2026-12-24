@@ -106,7 +106,7 @@ def memory_review_stack(tmp_path, monkeypatch, reload_for_data_dir):
     kg._skip_reindex = True
     pairs: dict[frozenset, float] = {}
 
-    def semantic_search(query, top_k=5, threshold=0.5, *, for_auto_recall=False, stats=None):
+    def semantic_search(query, top_k=5, threshold=0.5, *, for_auto_recall=False, stats=None, accept=None, calibrated_min=0.0):
         """Memories are close only when a test says so (``near(a, b)``); the mean is 0.40."""
         if stats is not None:
             stats["mean"] = 0.40
@@ -119,7 +119,7 @@ def memory_review_stack(tmp_path, monkeypatch, reload_for_data_dir):
                     other = kg.get_entity(other_id)
                     if other is not None:
                         hits.append({**other, "score": score})
-        return sorted(hits, key=lambda hit: -hit["score"])[:top_k]
+        return sorted(filter(accept, hits), key=lambda hit: -hit["score"])[:top_k]
 
     def near(first: dict, second: dict, score: float = 0.92) -> None:
         pairs[frozenset((first["id"], second["id"]))] = score

@@ -179,10 +179,23 @@
       "title": "Origin",
       "type": "string"
     },
-    "project_id": {
-      "pattern": "^[A-Za-z0-9_-]{0,128}$",
-      "title": "Project Id",
-      "type": "string"
+    "project_ids": {
+      "anyOf": [
+        {
+          "items": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9:_-]+$",
+            "type": "string"
+          },
+          "maxItems": 10000,
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Project Ids"
     },
     "recall_count": {
       "anyOf": [
@@ -236,7 +249,7 @@
     "message_index",
     "document",
     "app_label",
-    "project_id",
+    "project_ids",
     "learned_at",
     "changed_at",
     "recall_count",

@@ -29,6 +29,7 @@ from __future__ import annotations
 import bisect
 import errno
 import hashlib
+import itertools
 import json
 import os
 import pathlib
@@ -38,7 +39,7 @@ import sqlite3
 import time
 import uuid
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from copy import deepcopy
@@ -586,8 +587,41 @@ def _fts_match_query(query: str) -> str:
     return " OR ".join(f'"{term}"' for term in unique_terms)
 
 
-def fts_search_entities(query: str, limit: int = 20) -> list[dict]:
-    """Return no-touch lexical candidates from the optional FTS5 index."""
+def _entities_by_id(entity_ids: list[str]) -> dict[str, dict]:
+    """These entities in one read, by id; one that is gone is missing."""
+    found: dict[str, dict] = {}
+    conn = _get_conn()
+    try:
+        for start in range(0, len(entity_ids), 500):
+            chunk = entity_ids[start:start + 500]
+            marks = ",".join("?" * len(chunk))
+            found.update((row["id"], dict(row))
+                         for row in conn.execute(f"SELECT * FROM entities WHERE id IN ({marks})", chunk))
+    finally:
+        conn.close()
+    return found
+
+
+def _first_accepted(rows: Iterable[Any], limit: int, entity_id: Callable[[Any], str],
+                    accept: Callable[[Any, dict], bool]) -> list[tuple[Any, dict]]:
+    """The first *limit* of *rows* (best first) that *accept* takes with their entity, each with that entity.
+    Entities are read in blocks that grow, so a few left out cost one read, and thousands not one read each."""
+    rows, found, size = iter(rows), [], max(32, limit * 4)
+    while len(found) < limit and (block := list(itertools.islice(rows, size))):
+        entities = _entities_by_id([entity_id(row) for row in block])
+        for row in block:
+            entity = entities.get(entity_id(row))
+            if entity is not None and accept(row, entity):
+                found.append((row, entity))
+                if len(found) == limit:
+                    break
+        size = min(size * 4, 5000)
+    return found
+
+
+def fts_search_entities(query: str, limit: int = 20, *, accept: Callable[[dict], bool] | None = None) -> list[dict]:
+    """Return no-touch lexical candidates from the optional FTS5 index: the best *limit* (that *accept* takes,
+    when given)."""
     match_query = _fts_match_query(query)
     if not match_query:
         return []
@@ -604,8 +638,12 @@ def fts_search_entities(query: str, limit: int = 20) -> list[dict]:
             ORDER BY bm25_score
             LIMIT ?
             """,
-            (match_query, limit),
-        ).fetchall()
+            (match_query, limit if accept is None else -1),
+        )
+        if accept is None:
+            found = [(row, get_entity(row["entity_id"])) for row in rows.fetchall()]
+        else:
+            found = _first_accepted(rows, limit, lambda row: row["entity_id"], lambda _row, entity: accept(entity))
     except sqlite3.OperationalError as exc:
         logger.debug("Memory FTS search skipped: %s", exc)
         return []
@@ -613,9 +651,8 @@ def fts_search_entities(query: str, limit: int = 20) -> list[dict]:
         conn.close()
 
     hits: list[dict] = []
-    total = max(1, len(rows))
-    for rank, row in enumerate(rows):
-        entity = get_entity(row["entity_id"])
+    total = max(1, len(found))
+    for rank, (row, entity) in enumerate(found):
         if not entity:
             continue
         bm25_norm = 1.0 - (rank / total)
@@ -2067,20 +2104,40 @@ def _reference_memory_vectors(embedding, fingerprint: dict, dimension: int) -> n
 
 
 def semantic_search(query: str, top_k: int = 5, threshold: float = 0.5, *, for_auto_recall: bool = False,
-                    stats: dict | None = None) -> list[dict]:
+                    stats: dict | None = None, accept: Callable[[dict], bool] | None = None,
+                    calibrated_min: float = 0.0) -> list[dict]:
     """The memories closest in meaning to *query*. With ``stats``, also sets ``stats["mean"]``: the query's
     mean similarity to every memory, the level an unrelated memory scores at with this embedding model.
+
+    With ``accept``, the closest of the memories it takes: one it leaves out never uses up a place. The caller's own
+    ``calibrated_min`` (how far above that mean a memory must be) then ends the search there.
 
     For auto-recall on a profile of fewer than ``SMALL_PROFILE_MEMORIES`` memories it also sets
     ``stats["baseline"]``, ``{"sum", "count"}`` of the query's similarities to every memory and to a fixed set
     of everyday reference memories: a memory's own score taken out, the rest is the unrelated level it is
     measured against."""
     with _generation_access():
-        return _search_vector_generation(query, top_k, threshold, for_auto_recall=for_auto_recall, stats=stats)
+        return _search_vector_generation(query, top_k, threshold, for_auto_recall=for_auto_recall, stats=stats,
+                                         accept=accept, calibrated_min=calibrated_min)
+
+
+def _closest_accepted(metadata: dict, scored: list[tuple[int, np.ndarray]], limit: int, threshold: float,
+                      accept: Callable[[dict], bool]) -> list[dict]:
+    """The *limit* best-scoring memories that *accept* takes; *scored* is each segment's start and scores."""
+    ids, hashes = metadata["ids"], metadata["source_hashes"]
+    offsets = np.concatenate([np.arange(start, start + len(scores)) for start, scores in scored])
+    scores = np.concatenate([scores for _start, scores in scored])
+    near = np.flatnonzero(scores >= threshold)
+    near = near[np.lexsort((offsets[near], -scores[near]))]
+    rows = ((int(offsets[row]), float(scores[row])) for row in near if ids[offsets[row]] is not None)
+    found = _first_accepted(rows, limit, lambda row: ids[row[0]],
+                            lambda row, entity: accept(entity) and _vector_covers(hashes[row[0]], entity))
+    return [{**entity, "score": round(score, 4)} for (_offset, score), entity in found]
 
 
 def _search_vector_generation(query: str, top_k: int, threshold: float, *, for_auto_recall: bool,
-                              stats: dict | None = None) -> list[dict]:
+                              stats: dict | None = None, accept: Callable[[dict], bool] | None = None,
+                              calibrated_min: float = 0.0) -> list[dict]:
     from row_bot.flat_vector_storage import best_rows, inner_products
 
     status, loaded = _vector_readiness()
@@ -2129,6 +2186,7 @@ def _search_vector_generation(query: str, top_k: int, threshold: float, *, for_a
     # segments; each segment is searched deep enough to skip them.
     replaced = metadata.get("dead") or []
     candidates = []
+    scored: list[tuple[int, np.ndarray]] = []
     similarity_sum, similarity_count = 0.0, 0
     live_count = sum(identifier is not None for identifier in metadata["ids"])
     small = stats is not None and for_auto_recall and live_count < SMALL_PROFILE_MEMORIES
@@ -2143,6 +2201,9 @@ def _search_vector_generation(query: str, top_k: int, threshold: float, *, for_a
                 live = [metadata["ids"][segment["start"] + position] is not None for position in range(vectors.count)]
                 baseline_sum += float(np.sum(similarities[live], dtype=np.float64))
                 baseline_count += sum(live)
+        if accept is not None:
+            scored.append((segment["start"], similarities))
+            continue
         skipped = (bisect.bisect_left(replaced, segment["start"] + segment["count"])
                    - bisect.bisect_left(replaced, segment["start"]))
         for position in best_rows(similarities, limit + skipped):
@@ -2167,6 +2228,11 @@ def _search_vector_generation(query: str, top_k: int, threshold: float, *, for_a
             # Measured against the other memories alone; a single memory then has nothing to stand above.
             logger.debug("Reference memories for recall calibration were not embedded", exc_info=True)
         stats["baseline"] = {"sum": baseline_sum, "count": baseline_count}
+    if accept is not None:
+        mean = similarity_sum / similarity_count if similarity_count else 1.0
+        if calibrated_min and mean < 1.0:
+            threshold = max(threshold, mean + calibrated_min * (1.0 - mean) - 0.0001)  # Scores are rounded below.
+        return _closest_accepted(metadata, scored, limit, threshold, accept) if scored else []
     results = []
     for score, position in candidates:
         entity = get_entity(metadata["ids"][position])
@@ -3436,22 +3502,24 @@ def entities_with_property(key: str, values: list[str]) -> list[dict]:
 def list_entities(
     entity_type: str | None = None,
     limit: int = 50,
+    accept: Callable[[dict], bool] | None = None,
 ) -> list[dict]:
-    """List entities, optionally filtered by type."""
+    """List entities, optionally filtered by type: the newest *limit* (that *accept* takes, when given)."""
     conn = _get_conn()
     if entity_type:
         entity_type = entity_type.lower().strip()
         rows = conn.execute(
             "SELECT * FROM entities WHERE entity_type = ? ORDER BY updated_at DESC LIMIT ?",
-            (entity_type, limit),
-        ).fetchall()
+            (entity_type, limit if accept is None else -1),
+        )
     else:
         rows = conn.execute(
             "SELECT * FROM entities ORDER BY updated_at DESC LIMIT ?",
-            (limit,),
-        ).fetchall()
+            (limit if accept is None else -1,),
+        )
+    entities = list(itertools.islice(filter(accept, map(dict, rows)), limit))
     conn.close()
-    return [dict(r) for r in rows]
+    return entities
 
 
 def iter_entities_snapshot(
@@ -3552,8 +3620,10 @@ def search_entities(
     query: str,
     entity_type: str | None = None,
     limit: int = 20,
+    accept: Callable[[dict], bool] | None = None,
 ) -> list[dict]:
-    """Keyword search across subject, description, aliases, and tags."""
+    """Keyword search across subject, description, aliases, and tags: the newest *limit* (that *accept* takes, when
+    given)."""
     conn = _get_conn()
     sql = (
         "SELECT * FROM entities WHERE "
@@ -3567,23 +3637,25 @@ def search_entities(
         params.append(entity_type)
 
     sql += " ORDER BY updated_at DESC LIMIT ?"
-    params.append(limit)
+    params.append(limit if accept is None else -1)
 
-    rows = conn.execute(sql, params).fetchall()
+    entities = list(itertools.islice(filter(accept, map(dict, conn.execute(sql, params))), limit))
     conn.close()
-    return [dict(r) for r in rows]
+    return entities
 
 
 def find_by_subject(
     entity_type: str | None,
     subject: str,
+    accept: Callable[[dict], bool] | None = None,
 ) -> dict | None:
     """Find an entity by normalised subject (and optionally type).
 
     Deterministic SQL lookup — no embedding similarity.  Also checks
     the ``aliases`` field for alternative name matches.
 
-    Returns the most recently updated match, or None.
+    Returns the most recently updated match (that *accept* takes, when
+    given), or None.
     """
     conn = _get_conn()
     if entity_type is not None:
@@ -3615,6 +3687,8 @@ def find_by_subject(
                     matches.append(row)
                     break
 
+    if accept is not None:
+        matches = [row for row in matches if accept(row)]
     if not matches:
         return None
     # For the canonical "User" entity, prefer person type
@@ -4031,11 +4105,13 @@ def to_mermaid(
     entity_id: str | None = None,
     hops: int = 2,
     max_nodes: int = 30,
+    leave_out: Collection[str] = (),
 ) -> str:
     """Generate a Mermaid graph diagram.
 
-    If *entity_id* is given, shows the local subgraph.  Otherwise shows
-    the full graph (capped at *max_nodes* most-connected entities).
+    If *entity_id* is given, shows the local subgraph, without the entities
+    in *leave_out*.  Otherwise shows the full graph (capped at *max_nodes*
+    most-connected entities).
 
     Returns a Mermaid string like::
 
@@ -4047,7 +4123,7 @@ def to_mermaid(
 
     if entity_id and entity_id in g:
         sub = get_subgraph(entity_id, hops=hops)
-        nodes = sub["nodes"][:max_nodes]
+        nodes = [n for n in sub["nodes"] if n["id"] not in leave_out][:max_nodes]
         node_ids = {n["id"] for n in nodes}
         for n in nodes:
             label = _mermaid_safe(f"{n.get('subject', '?')} ({n.get('entity_type', '?')})")
@@ -4241,7 +4317,8 @@ def _field_keyword_score(entity: dict, query: str) -> tuple[float, str]:
     return 0.0, ""
 
 
-def _keyword_candidate_hits(query: str, limit: int, stamps: dict[str, str]) -> list[dict]:
+def _keyword_candidate_hits(query: str, limit: int, stamps: dict[str, str],
+                            accept: Callable[[dict], bool] | None = None) -> list[dict]:
     """Return keyword candidates scored by matched field strength."""
     conn = _get_conn()
     rows = conn.execute("SELECT * FROM entities ORDER BY updated_at DESC").fetchall()
@@ -4267,7 +4344,7 @@ def _keyword_candidate_hits(query: str, limit: int, stamps: dict[str, str]) -> l
         hits.append(entity)
 
     hits.sort(key=lambda m: m["score"], reverse=True)
-    return hits[:limit]
+    return list(itertools.islice(filter(accept, hits), limit))
 
 
 def _merge_recall_candidate(result_by_id: dict[str, dict], candidate: dict) -> None:
@@ -4318,6 +4395,7 @@ def _expand_graph_recall_candidates(
     *,
     hops: int,
     stamps: dict[str, str],
+    accept: Callable[[dict], bool] | None = None,
 ) -> None:
     if not seeds or hops <= 0:
         return
@@ -4325,7 +4403,7 @@ def _expand_graph_recall_candidates(
     g = _ensure_graph()
     for seed in seeds:
         for nbr in get_neighbors(seed["id"], hops=hops):
-            if nbr["id"] == seed["id"]:
+            if nbr["id"] == seed["id"] or (accept is not None and not accept(nbr)):
                 continue
 
             connecting_rels = []
@@ -4387,11 +4465,15 @@ def retrieve_memory_candidates(
     max_results: int = 20,
     include_keyword: bool = True,
     diagnostics: dict[str, object] | None = None,
+    accept: Callable[[dict], bool] | None = None,
 ) -> list[dict]:
     """Retrieve recall candidates without mutating ``recalled_at``.
 
     This is the safe path for auto-recall policy: candidates can be inspected,
     validated, and rejected without reinforcing memories the model never sees.
+
+    A memory *accept* leaves out is left out of every step before that step keeps its best, so it never takes a
+    place, and no link names it. The mean similarity is still taken over every memory.
     """
     query = (query or "").strip()
     if not query:
@@ -4417,6 +4499,7 @@ def retrieve_memory_candidates(
             threshold=threshold,
             for_auto_recall=True,
             stats=similarity,
+            accept=accept,
         )
         if diagnostics is not None:
             diagnostics["semantic_status"] = "used" if seeds else "no_matches"
@@ -4460,7 +4543,7 @@ def retrieve_memory_candidates(
 
     if include_keyword:
         try:
-            for entity in fts_search_entities(query, limit=max(10, max_results)):
+            for entity in fts_search_entities(query, limit=max(10, max_results), accept=accept):
                 field_score, matched_field = _field_keyword_score(entity, query)
                 bm25_score = float(entity.get("bm25_score", 0) or 0)
                 lexical_score = max(field_score, bm25_score * 0.65)
@@ -4483,7 +4566,7 @@ def retrieve_memory_candidates(
             pass
 
         try:
-            for entity in _keyword_candidate_hits(query, max(10, max_results), stamps):
+            for entity in _keyword_candidate_hits(query, max(10, max_results), stamps, accept):
                 _merge_recall_candidate(result_by_id, entity)
         except Exception:
             pass
@@ -4498,7 +4581,7 @@ def retrieve_memory_candidates(
         key=lambda s: s.get("score", 0),
         reverse=True,
     )[:max(8, top_k)]
-    _expand_graph_recall_candidates(result_by_id, expansion_seeds, hops=hops, stamps=stamps)
+    _expand_graph_recall_candidates(result_by_id, expansion_seeds, hops=hops, stamps=stamps, accept=accept)
 
     result = sorted(result_by_id.values(), key=lambda m: m.get("score", 0), reverse=True)
     return result[:max_results]
@@ -4587,9 +4670,12 @@ def consolidate_duplicates(threshold: float = 0.90) -> int:
 
     Returns the number of entities removed.
     """
+    from row_bot.project_memory import Scopes
+
     all_entities = list_entities(limit=100_000)
     if len(all_entities) < 2:
         return 0
+    scopes = Scopes()
 
     # Group by normalised subject
     groups: dict[str, list[dict]] = defaultdict(list)
@@ -4607,12 +4693,14 @@ def consolidate_duplicates(threshold: float = 0.90) -> int:
             if e1["id"] in deleted_ids:
                 continue
             for e2 in entities[i + 1:]:
-                if e2["id"] in deleted_ids:
+                if e2["id"] in deleted_ids or not scopes.may_merge(e1, e2):
                     continue
+                place = scopes.place(e1)
 
                 text1 = f"{e1['entity_type']} {e1['subject']} {e1['description']}"
                 try:
-                    hits = semantic_search(text1, top_k=5, threshold=threshold)
+                    hits = semantic_search(text1, top_k=5, threshold=threshold,
+                                           accept=lambda hit, place=place: scopes.place(hit) == place)
                 except Exception:
                     continue
 

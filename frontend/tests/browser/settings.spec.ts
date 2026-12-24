@@ -236,12 +236,20 @@ async function openAdvancedSettings(page: Page, name: string) {
   await expect(page).toHaveURL(/[?&]edit=1$/);
 }
 
+/** Knowledge › Documents (C1), reached as a person does: Settings › Documents › Open Documents. */
+const KNOWLEDGE_DOCUMENTS = '/app-v2/?tab=knowledge&view=documents';
+
 async function openDocumentsFromHome(page: Page) {
   await openSettingsRouteFromHome(page, {
     linkName: 'Documents',
     path: '/app-v2/settings/documents',
     headingName: 'Documents',
   });
+  await page
+    .getByRole('link', { name: 'Open Documents', exact: true })
+    .first()
+    .click();
+  await expect(page).toHaveURL(/[?&]view=documents/);
   await expect(
     page.getByRole('region', { name: 'Document uploads', exact: true }),
   ).toBeVisible();
@@ -693,7 +701,7 @@ test('Document processing reviews the selected conversation and runs the admitte
   const setup = await page.request.post('/__p4_fixture/document-processing', {
     headers,
   });
-  expect(setup.ok()).toBe(true);
+  expect(setup.ok(), await setup.text()).toBe(true);
   const { conversation_id, pending_knowledge_embeddings, person_saved } =
     await setup.json();
   expect(Number.isSafeInteger(pending_knowledge_embeddings)).toBe(true);
@@ -830,7 +838,9 @@ test('Document processing reviews the selected conversation and runs the admitte
   await page
     .getByRole('button', { name: 'Refresh queue', exact: true })
     .click();
-  // The row states the batch status in words beside its actions.
+  // A finished upload folds away under Finished (C1); its row states the
+  // batch status in words beside its actions.
+  await page.getByText(/^Finished · \d+$/).click();
   await expect(
     page
       .locator('.document-batch-row')
@@ -875,7 +885,7 @@ test('Document upload retains selected files and stages exact streamed bytes pau
     'X-Fixture-Token': process.env.ROW_BOT_BROWSER_CONTROL_TOKEN!,
     Origin: new URL(process.env.ROW_BOT_BROWSER_BASE_URL!).origin,
   };
-  await page.goto('/app-v2/settings/documents');
+  await page.goto(KNOWLEDGE_DOCUMENTS);
   const upload = page.getByRole('region', {
     name: 'Document uploads',
     exact: true,
@@ -974,7 +984,7 @@ test('Document queue reviews pause resume cancellation and clearing while preser
     expect(response.ok()).toBe(true);
     return response.json();
   };
-  await page.goto('/app-v2/settings/documents');
+  await page.goto(KNOWLEDGE_DOCUMENTS);
   const queue = page.getByRole('region', {
     name: 'Document ingestion queue',
     exact: true,
@@ -1030,6 +1040,8 @@ test('Document queue reviews pause resume cancellation and clearing while preser
   await queue
     .getByRole('button', { name: 'Refresh queue', exact: true })
     .click();
+  // A finished upload waits under Finished (C1), where it can be cleared.
+  await queue.getByText(/^Finished · \d+$/).click();
   await queue.getByLabel('Select Synthetic queue.txt', { exact: true }).check();
   await queue
     .getByRole('button', { name: 'Clear selected finished', exact: true })
@@ -1171,11 +1183,14 @@ test('Knowledge adds memory, searches the library, retains editor drafts, and co
     );
   });
   await page
-    .getByRole('combobox', { name: 'Search memories', exact: true })
+    .getByRole('combobox', {
+      name: 'Search memories and documents',
+      exact: true,
+    })
     .fill('Phase 4 knowledge 002');
   expect((await searched).ok()).toBe(true);
   await page
-    .getByRole('listbox', { name: 'Matching memories', exact: true })
+    .getByRole('listbox', { name: 'Matches', exact: true })
     .getByRole('option', { name: /^Phase 4 knowledge 002/ })
     .click();
   let inspector = page.getByRole('dialog', {
@@ -1991,6 +2006,65 @@ test('MCP connection setup survives navigation and turns the owned fake session 
   await turnOff(page);
 });
 
+test('A document from before 4.6.0 is removed from its row, and says where its vault copy stays', async ({
+  page,
+}, info) => {
+  const headers = {
+    'X-Fixture-Token': process.env.ROW_BOT_BROWSER_CONTROL_TOKEN!,
+    Origin: new URL(process.env.ROW_BOT_BROWSER_BASE_URL!).origin,
+  };
+  const seeded = await page.request.post('/__p4_fixture/old-document', {
+    headers,
+  });
+  expect(seeded.ok()).toBe(true);
+  const target = await seeded.json();
+  const both = async (name: string) => {
+    for (const appearance of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: appearance });
+      await assertNoOverflow(page);
+      await screenshot(page, info, `${name}-${appearance}`);
+      await accessibility(page, info, `${name}-${appearance}`);
+    }
+  };
+  await page.goto(KNOWLEDGE_DOCUMENTS);
+  const row = await findDocumentRow(page, target);
+  await expect(page.getByText('1 match', { exact: true })).toBeVisible();
+  await expect(row).toContainText('Added before 4.6.0');
+  await both('old-document-row');
+  await page
+    .getByRole('button', { name: 'Remove all documents…', exact: true })
+    .click();
+  const askAll = page.getByRole('alertdialog', {
+    name: /^Remove (your only document|all \d+ documents)\?$/,
+  });
+  await expect(askAll).toContainText('from before version 4.6.0');
+  await both('old-document-remove-all-ask');
+  await askAll.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await row
+    .getByRole('button', { name: `Remove ${target.name}`, exact: true })
+    .click();
+  const ask = page.getByRole('alertdialog', {
+    name: `Remove ${target.name}?`,
+    exact: true,
+  });
+  await expect(ask).toContainText('where it stays until you delete it');
+  await both('old-document-ask');
+  await ask.getByRole('button', { name: 'Remove', exact: true }).click();
+  await expect(
+    page.getByText(
+      `Removed ${target.name} and 1 memory from it. Its wiki vault copy is in the vault's raw/.row-bot-retired folder until you delete it.`,
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await screenshot(page, info, 'old-document-removed-dark');
+  await expect(row).toHaveCount(0);
+  const copies = await page.request.get(
+    `/__p4_fixture/old-document/${encodeURIComponent(target.name)}`,
+    { headers },
+  );
+  expect(await copies.json()).toEqual({ in_raw: false, set_aside: 1 });
+});
+
 test('A document is removed from its row, and one that stopped part way is finished there', async ({
   page,
 }, info) => {
@@ -2002,13 +2076,12 @@ test('A document is removed from its row, and one that stopped part way is finis
   });
   expect(seeded.ok()).toBe(true);
   const target = await seeded.json();
-  await page.goto('/app-v2/settings/documents');
+  await page.goto(KNOWLEDGE_DOCUMENTS);
   let row = await findDocumentRow(page, target);
-  await expect(row).toContainText('Completed');
+  await expect(row).toContainText('Read in full');
   // Removing every document says how many, and can still be called off.
-  await page.getByText('Danger zone', { exact: true }).click();
   await page
-    .getByRole('button', { name: 'Remove all documents', exact: true })
+    .getByRole('button', { name: 'Remove all documents…', exact: true })
     .click();
   const askAll = page.getByRole('alertdialog', {
     name: /^Remove (your only document|all \d+ documents)\?$/,
@@ -2065,7 +2138,7 @@ test('A document is removed from its row, and one that stopped part way is finis
   // The open page says so at once: Removed, with nothing left to remove (S5).
   row = await findDocumentRow(page, target, { removed: true });
   await expect(row).toContainText('Removed');
-  await expect(row).not.toContainText('Completed');
+  await expect(row).not.toContainText('Read in full');
   for (const appearance of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: appearance });
     await expect(row).toContainText('Removed');
@@ -2330,10 +2403,13 @@ test.describe('Knowledge settings', () => {
     // Search reads the whole library: these words sit past the part of the
     // description the map loads.
     await page
-      .getByRole('combobox', { name: 'Search memories', exact: true })
+      .getByRole('combobox', {
+        name: 'Search memories and documents',
+        exact: true,
+      })
       .fill('tail needle');
     await page
-      .getByRole('listbox', { name: 'Matching memories', exact: true })
+      .getByRole('listbox', { name: 'Matches', exact: true })
       .getByRole('option', { name: /^Phase 4 knowledge 104/ })
       .click();
     const inspector = page.getByRole('dialog', {
@@ -2381,7 +2457,7 @@ test.describe('Knowledge settings', () => {
     await expect(
       page
         .getByRole('region', { name: 'Memory changes', exact: true })
-        .getByText('Mark needs review', { exact: true }),
+        .getByText('Waiting for your review', { exact: true }),
     ).toBeVisible();
     for (const appearance of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme: appearance });

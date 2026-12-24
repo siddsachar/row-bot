@@ -15,6 +15,7 @@ The search index lives at ``~/.row-bot/memory_vectors/``.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 
 import row_bot.knowledge_graph as _kg
 
@@ -135,8 +136,9 @@ def get_memory(memory_id: str) -> dict | None:
     return _entity_to_memory(entity) if entity else None
 
 
-def list_memories(category: str | None = None, limit: int = 50) -> list[dict]:
-    return _entities_to_memories(_kg.list_entities(entity_type=category, limit=limit))
+def list_memories(category: str | None = None, limit: int = 50,
+                  accept: Callable[[dict], bool] | None = None) -> list[dict]:
+    return _entities_to_memories(_kg.list_entities(entity_type=category, limit=limit, accept=accept))
 
 
 def search_memories(query: str, category: str | None = None, limit: int = 20) -> list[dict]:
@@ -147,8 +149,8 @@ def semantic_search(query: str, top_k: int = 5, threshold: float = 0.5) -> list[
     return _entities_to_memories(_kg.semantic_search(query, top_k=top_k, threshold=threshold))
 
 
-def find_by_subject(category: str | None, subject: str) -> dict | None:
-    entity = _kg.find_by_subject(entity_type=category, subject=subject)
+def find_by_subject(category: str | None, subject: str, accept: Callable[[dict], bool] | None = None) -> dict | None:
+    entity = _kg.find_by_subject(entity_type=category, subject=subject, accept=accept)
     return _entity_to_memory(entity) if entity else None
 
 

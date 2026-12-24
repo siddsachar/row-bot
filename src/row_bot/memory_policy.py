@@ -526,6 +526,7 @@ def build_auto_recall(
     retrieve_ms = 0.0
     try:
         import row_bot.knowledge_graph as kg
+        from row_bot import project_memory
 
         retrieve_started = perf_counter()
         if kg.count_entities() <= 0:
@@ -534,6 +535,9 @@ def build_auto_recall(
         retrieval_diagnostics: dict[str, object] = {}
         open_request = bool(_OPEN_REQUEST.search(latest))
         plan_request = not open_request and bool(_PLAN_REQUEST.search(latest))
+        # A project's chat recalls its own memories and general memory, never another project's (P5).
+        project_id = project_memory.chat_project(thread_id)
+        scopes = project_memory.Scopes()
         candidates = kg.retrieve_memory_candidates(
             query,
             top_k=AUTO_RECALL_OPEN_TOP_K if open_request else 10,
@@ -542,6 +546,7 @@ def build_auto_recall(
             max_results=24,
             include_keyword=True,
             diagnostics=retrieval_diagnostics,
+            accept=scopes.accept(project_id),
         )
         retrieve_ms = (perf_counter() - retrieve_started) * 1000.0
         trace.update(retrieval_diagnostics)
@@ -572,10 +577,6 @@ def build_auto_recall(
     rejected: list[dict] = []
 
     semantic_ran = retrieval_diagnostics.get("semantic_status") in {"used", "no_matches"}
-    # A project's chat recalls its own memories and general memory, never another project's (P5).
-    from row_bot import project_memory
-
-    project_id = project_memory.chat_project(thread_id)
     raw_mean = retrieval_diagnostics.get("semantic_mean")
     semantic_mean = float(raw_mean) if isinstance(raw_mean, (int, float)) else None
     raw_baseline = retrieval_diagnostics.get("semantic_baseline")
@@ -586,10 +587,7 @@ def build_auto_recall(
         tier = _memory_tier(candidate, props)
         score, rank, debug = _candidate_score(candidate, query, semantic_ran=semantic_ran, semantic_mean=semantic_mean,
                                               semantic_baseline=semantic_baseline)
-        if project_memory.left_out(candidate, project_id):
-            rejected.append({**debug, "reason": "other_project"})
-            continue
-        if project_memory.own(candidate, project_id):
+        if scopes.own(candidate, project_id):
             rank += project_memory.OWN_PROJECT_BOOST
         if status in {"archived", "contradicted", "needs_review"}:
             rejected.append({**debug, "reason": f"status_{status}"})

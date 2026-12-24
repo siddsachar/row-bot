@@ -43,7 +43,7 @@ def world(tmp_path, monkeypatch, reload_for_data_dir):
 
 def _meaning(kg, monkeypatch, scores: dict[str, float], *, mean: float = 0.4):
     """Matching by meaning, faked: these memories at these similarities."""
-    def semantic_search(query, top_k=5, threshold=0.5, *, for_auto_recall=False, stats=None):
+    def semantic_search(query, top_k=5, threshold=0.5, *, for_auto_recall=False, stats=None, accept=None, calibrated_min=0.0):
         if stats is not None:
             stats["mean"] = mean
         hits = []
@@ -52,7 +52,7 @@ def _meaning(kg, monkeypatch, scores: dict[str, float], *, mean: float = 0.4):
                 entity = kg.get_entity(entity_id)
                 entity["score"] = score
                 hits.append(entity)
-        return hits[:top_k]
+        return list(filter(accept, hits))[:top_k]
 
     monkeypatch.setattr(kg, "semantic_search", semantic_search)
 
@@ -175,7 +175,7 @@ def test_a_projects_chat_updating_a_general_memory_keeps_it_general(world, reloa
     assert kept["description"] == "The user's office is in Leeds, on Park Row."
     assert "chat_project_id" not in _props(kept)
     # Still recalled from another project's chat.
-    assert not project_memory.left_out(kept, world["client"])
+    assert not project_memory.Scopes().left_out(kept, world["client"])
 
 
 def test_deleting_a_project_makes_its_memories_general_once_undo_ends(world):

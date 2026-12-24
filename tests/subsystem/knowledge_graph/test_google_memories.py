@@ -224,7 +224,8 @@ def test_a_memory_from_google_in_a_projects_chat_keeps_the_project_and_goes_when
     memory = knowledge_graph.get_entity(from_mail)
     assert memory["source"] == "google:111,222"
     assert json.loads(memory["properties"])["chat_project_id"] == client
-    assert not project_memory.left_out(memory, client) and project_memory.left_out(memory, other)
+    scopes = project_memory.Scopes()
+    assert not scopes.left_out(memory, client) and scopes.left_out(memory, other)
 
     assert google_content.forget_google_data(account="222")["memories"] == 1
     assert _source(from_mail) is None

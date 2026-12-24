@@ -100,6 +100,10 @@ def store(night, clock, monkeypatch, reload_for_data_dir):
     """The Dream Cycle's fixtures with the vault on inside the data folder, and the app's file log at full detail."""
     _threads, kg, evolution, dream, model = night
     wiki, _policy = reload_for_data_dir(None, "row_bot.wiki_vault", "row_bot.memory_policy")
+    from row_bot.application import memory_import, memory_review  # Before the clock: they keep it at import.
+
+    for module in (memory_import, memory_review):
+        monkeypatch.setattr(module, "_now", lambda: clock[0])
     monkeypatch.setattr("time.time", lambda: clock[0])
     wiki.set_vault_path(str(data() / "vault"))
     wiki.set_enabled(True)
@@ -123,7 +127,6 @@ def test_a_forgotten_word_is_nowhere_in_the_data_folder_after_thirty_days(store,
     from row_bot import memory_policy, wiki_vault
     from row_bot.application import memory_review
 
-    monkeypatch.setattr(memory_review, "_now", lambda: clock[0])
     marina = learned(kg, "place", "Zanzibarquux marina", "Zanzibarquux marina by the lake.", 1)
     again = learned(kg, "place", "The marina", "Zanzibarquux marina is near the lake.", 2)
     fee = learned(kg, "fact", "Berth fee", "The zanzibarquux berth costs 10 pounds.", 3)

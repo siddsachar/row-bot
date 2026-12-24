@@ -36,6 +36,7 @@ import {
   GENERAL,
   availabilityCopy,
   inProject,
+  leftOutWords,
   nothingInScope,
   useProjectChoices,
 } from './MemoriesView';
@@ -93,6 +94,7 @@ export default function PhoneKnowledge(
     onExportMemories,
     onMemorySettings,
     onSearchSettings,
+    searchStatus,
     initialDocument,
     dream,
     dreamLastRun,
@@ -122,6 +124,7 @@ export default function PhoneKnowledge(
     () => (project ? nodes.filter((node) => inProject(node, project)) : nodes),
     [nodes, project],
   );
+  const leftOut = leftOutWords(nodes, project);
   // One control with the desktop's Scope: the same choices, in its words.
   const projects = useProjectChoices(nodes, project, projectNames);
   const loadReview = useMemo(
@@ -283,6 +286,12 @@ export default function PhoneKnowledge(
           options={views}
         />
       )}
+      {available &&
+        (view === 'memories' || view === 'documents') &&
+        searchStatus}
+      {available && view === 'memories' && leftOut && shown.length > 0 && (
+        <p className="phone-memory-note">{leftOut}</p>
+      )}
       {available && view === 'memories' && (
         <PhoneMemoryList
           nodes={shown}
@@ -290,7 +299,7 @@ export default function PhoneKnowledge(
           // Memories elsewhere but none here: say so.
           none={
             project && snapshot.total_entities > 0
-              ? nothingInScope(project, projectNames)
+              ? leftOut || nothingInScope(project, projectNames)
               : undefined
           }
           sources={snapshot.sources}

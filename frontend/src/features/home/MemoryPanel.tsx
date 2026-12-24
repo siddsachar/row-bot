@@ -46,8 +46,8 @@ export type KnowledgeNodeDetail = {
   source_context?: string[];
   source_bucket?: string;
   source_label?: string;
-  /** The project whose chats taught it; empty for general memory. */
-  project_id?: string;
+  /** The projects whose chats or documents taught it; none is general. */
+  project_ids?: string[] | null;
   created_at?: string;
   last_user_modified_at?: string;
   last_evolved_at?: string;
@@ -334,11 +334,21 @@ export default function MemoryPanel({
                 <dd>{source}</dd>
               </div>
             )}
-            {value?.project_id && (
+            {value?.project_ids === null && (
+              <div>
+                <dt>Learned in</dt>
+                <dd>Can’t be read right now</dd>
+              </div>
+            )}
+            {!!value?.project_ids?.length && (
               <div>
                 <dt>Learned in</dt>
                 <dd className="knowledge-detail-project">
-                  <span>{projectNames?.[value.project_id] ?? 'A project'}</span>
+                  <span>
+                    {value.project_ids
+                      .map((id) => projectNames?.[id] ?? 'A project')
+                      .join(', ')}
+                  </span>
                   {onLifecycle && (
                     <IconButton
                       size="sm"

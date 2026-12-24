@@ -219,7 +219,9 @@ def test_passive_upload_review_has_no_initialization_or_provider_work(tmp_path,m
 
 @pytest.mark.parametrize("files",[[{"name":"C:/private/input.txt","size_bytes":7}],
     [{"name":"example.txt","size_bytes":True}],[{"name":"example.exe","size_bytes":7}],
-    [{"name":"example.txt","size_bytes":256*1024*1024+1}]])
+    [{"name":"example.txt","size_bytes":256*1024*1024+1}],
+    # An old Word file can't be read (H1), so it isn't added only to fail.
+    [{"name":"minutes.doc","size_bytes":7}]])
 def test_rejects_unsafe_or_unbounded_upload_metadata(files):
     from row_bot.application import document_upload_commands as api
     with pytest.raises(Exception,match="invalid_document_upload"):

@@ -7,6 +7,8 @@ export conversations, and report vault statistics.
 
 from __future__ import annotations
 
+from pathlib import PurePath
+
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
@@ -42,6 +44,66 @@ class _ExportConversationInput(BaseModel):
 # ── Tool functions ───────────────────────────────────────────────────────────
 
 _ARTICLE_CHARS = 40_000
+# The vault's own lists of every memory, by file name: they name and quote other projects' memories.
+_LISTS = frozenset({"index", "_index"})
+
+
+class _ChatReader:
+    """What the wiki shows the chat this runs in: in a project's chat, articles about other projects' memories
+    stay out, as those memories do (P5). The person's own notes in the vault are everyone's."""
+
+    def __init__(self) -> None:
+        from row_bot import project_memory
+        from row_bot.tool_outputs import current_thread_id
+
+        self.project_id = project_memory.chat_project(current_thread_id() or "")
+        self.everything = self.project_id == ""
+        self._scopes = project_memory.Scopes()
+
+    def recallable(self, entity: dict) -> bool:
+        return not self._scopes.left_out(entity, self.project_id)
+
+    def may_show(self, entity_id: str) -> bool:
+        """Whether an article may be shown: one that is about no memory, or about one this chat may recall. A memory
+        that's gone can't be placed, so its article is left out."""
+        import row_bot.knowledge_graph as kg
+
+        if self.everything or not entity_id:
+            return True
+        entity = kg.get_entity(entity_id)
+        return entity is not None and self.recallable(entity)
+
+    def _left_out_links(self, entity_id: str) -> set[str]:
+        import row_bot.knowledge_graph as kg
+
+        if self.everything or not entity_id:
+            return set()
+        return {str(link["peer_subject"]) for link in kg.get_relations(entity_id)
+                if not self.recallable(kg.get_entity(link["peer_id"]) or {})}
+
+    def without_left_out_links(self, text: str, entity_id: str) -> str:
+        """The article without the connections that name a memory this chat leaves out."""
+        names = self._left_out_links(entity_id)
+        head, heading, links = text.partition("\n## Connections\n")
+        if not names or not heading:
+            return text
+        return head + heading + "".join(line for line in links.splitlines(keepends=True)
+                                        if "→" not in line or not any(name in line for name in names))
+
+    def snippet(self, result: dict) -> str:
+        """The words around the match, or nothing when they name a memory this chat leaves out."""
+        names = self._left_out_links(result.get("entity_id", ""))
+        return "" if any(name in result["snippet"] for name in names) else result["snippet"]
+
+
+def _article_id(text: str) -> str:
+    """The memory an article is about, from its front matter; empty for the person's own note."""
+    if "---" not in text:
+        return ""
+    for line in text.partition("---")[2].partition("---")[0].splitlines():
+        if line.startswith("id: "):
+            return line[4:].strip().strip('"')
+    return ""
 
 
 def _search_wiki(query: str, max_results: int = 10) -> str:
@@ -51,14 +113,20 @@ def _search_wiki(query: str, max_results: int = 10) -> str:
     if not wiki_vault.is_enabled():
         return "Wiki vault is not enabled. Enable it in Settings › Memory › Wiki Vault."
 
-    results = wiki_vault.search_vault(query, max_results=max_results)
+    reader = _ChatReader()
+    if reader.everything:
+        results = wiki_vault.search_vault(query, max_results=max_results)
+    else:
+        results = [found for found in wiki_vault.search_vault(query, max_results=100_000)
+                   if PurePath(found["path"]).stem not in _LISTS and reader.may_show(found["entity_id"])][:max_results]
     if not results:
         return f"No wiki articles found matching '{query}'."
 
     lines = [f"Found {len(results)} result(s):\n"]
     for r in results:
         lines.append(f"**{r['title']}** ({r['path']})")
-        lines.append(f"  …{r['snippet']}…")
+        if snippet := reader.snippet(r):
+            lines.append(f"  …{snippet}…")
         lines.append("")
     return "\n".join(lines)
 
@@ -70,7 +138,17 @@ def _read_article(subject: str) -> str:
     if not wiki_vault.is_enabled():
         return "Wiki vault is not enabled. Enable it in Settings › Memory › Wiki Vault."
 
-    content = wiki_vault.read_article(subject)
+    reader = _ChatReader()
+    if reader.everything:
+        content = wiki_vault.read_article(subject)
+    else:
+        import row_bot.knowledge_graph as kg
+
+        # Two projects can each have a memory of this name: read the one this chat may recall.
+        entity = kg.find_by_subject(None, subject, accept=reader.recallable)
+        content = None if subject.strip().casefold() in _LISTS else wiki_vault.read_article(entity["id"] if entity else subject)
+        entity_id = _article_id(content or "")
+        content = reader.without_left_out_links(content, entity_id) if content and reader.may_show(entity_id) else None
     if content is None:
         return f"No wiki article found for '{subject}'. The entity may not exist or may be too sparse for a full article."
     from row_bot.tool_outputs import bounded
