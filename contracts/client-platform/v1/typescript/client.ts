@@ -5400,6 +5400,7 @@ export type SaveDesignExportSource = {
 };
 export type SaveMemoryExportSource = {
   "kind": "memory_export";
+  "scope"?: string;
 };
 export type SavePageSource = {
   "kind": "page";
@@ -20446,9 +20447,10 @@ const wireDefs: Record<string, any> = {
 },
 "SaveMemoryExportSource": {
 "additionalProperties": false,
-"description": "Every memory, as a .zip of Markdown files with memories.json and a report (5.6 F3).",
+"description": "Memories as a .zip of Markdown files with memories.json and a report (5.6 F3). The scope is Knowledge's:\nempty for every memory, \"general\" for memories of no project, or one project's id for only its memories.",
 "properties": {
 "kind": {"const":"memory_export","title":"Kind","type":"string"},
+"scope": {"default":"","pattern":"^(|general|[A-Za-z0-9_-]{1,128})$","title":"Scope","type":"string"},
 },
 "required": ["kind"],
 "title": "SaveMemoryExportSource",

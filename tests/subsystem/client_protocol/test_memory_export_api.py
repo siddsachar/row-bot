@@ -37,6 +37,23 @@ def test_memories_are_offered_as_a_zip_this_session_saves_once(service, projecti
     assert kg.get_entity(saved["id"]) == before
 
 
+def test_a_project_scoped_export_offers_only_that_projects_memories(service, projection_stack):
+    kg = projection_stack[0]
+    ours = kg.save_entity("fact", "Ours", "In project A.", source="extraction", properties={"chat_project_id": "proj-a"})
+    kg.save_entity("fact", "Theirs", "In project B.", source="extraction", properties={"chat_project_id": "proj-b"})
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        offer = client.post("/api/v1/saves", headers=headers,
+                            json={"source": {"kind": "memory_export", "scope": "proj-a"}})
+        assert offer.status_code == 200, offer.text
+        download = client.get(f"/api/v1/attachments/{offer.json()['reference']}", headers=headers)
+        archive = zipfile.ZipFile(io.BytesIO(download.content))
+        assert [item["id"] for item in json.loads(archive.read("memories.json"))["memories"]] == [ours["id"]]
+        bad = client.post("/api/v1/saves", headers=headers,
+                          json={"source": {"kind": "memory_export", "scope": "../proj"}})
+        assert bad.status_code == 422
+
+
 def test_an_unreadable_memory_store_is_refused_not_offered_empty(service, projection_stack, monkeypatch):
     from row_bot.application import memory_export
 

@@ -40,6 +40,7 @@ MAX_EXPORT_BYTES = 96 * 1024 * 1024
 MAX_LINKS_PER_MEMORY = 50
 MAX_RELATIONS = 200_000
 MAX_LEFT_OUT_NAMED = 200
+GENERAL = "general"  # Knowledge's scope for memories of no project.
 _BATCH = 256
 _COLUMNS = ("id", "entity_type", "subject", "description", "aliases", "tags", "properties", "source",
             "created_at", "updated_at")
@@ -252,12 +253,20 @@ def markdown(memory: dict[str, Any]) -> str:
     return "\n".join(lines) + f"\n\n# {heading}\n\n" + (body + "\n" if body else "")
 
 
-def _report(*, made_at: str, exported: int, left_out: list[tuple[str, str]],
-            left_out_count: int, by_type: dict[str, int]) -> str:
+def _scope_words(scope: str) -> str:
+    if scope == GENERAL:
+        return "Only general memory: memories that belong to no project."
+    if scope:
+        return f"Only the memories learned in one project (`{scope}`)."
+    return "Every memory, from every project and general memory."
+
+
+def _report(*, made_at: str, scope: str, exported: int, left_out: list[tuple[str, str]],
+            left_out_count: int, unreadable_elsewhere: int, by_type: dict[str, int]) -> str:
     lines = [
         "# Row-Bot memory export",
         "",
-        f"Made on this computer on {made_at}.",
+        f"Made on this computer on {made_at}. {_scope_words(scope)}",
         "",
         f"- **{exported}** memories, one Markdown file each in `memories/`, and all of them in `memories.json`.",
     ]
@@ -279,22 +288,33 @@ def _report(*, made_at: str, exported: int, left_out: list[tuple[str, str]],
         lines += [f"- `{identifier}`: {reason}" for identifier, reason in left_out[:MAX_LEFT_OUT_NAMED]]
         if left_out_count > MAX_LEFT_OUT_NAMED:
             lines.append(f"- and {left_out_count - MAX_LEFT_OUT_NAMED} more.")
+    if unreadable_elsewhere:
+        lines += ["", f"{unreadable_elsewhere} memories couldn't be read, so this export couldn't tell whether "
+                  "they belong here. Export all memories to see them listed."]
     return "\n".join(lines) + "\n"
 
 
 # Building ------------------------------------------------------------------------------------------------
 
 
-def build_memory_export(*, validate: Callable[[], None] = lambda: None,
+def build_memory_export(*, scope: str = "", validate: Callable[[], None] = lambda: None,
                         now: Callable[[], datetime] = datetime.now) -> MemoryExport:
-    """The whole export, from one read-only snapshot of the memory store, read three times in batches: once to
-    choose what fits, once for ``memories.json``, once for the Markdown files. No memory's text is held longer
-    than it takes to write it."""
+    """The export, from one read-only snapshot of the memory store, read three times in batches: once to choose
+    what fits, once for ``memories.json``, once for the Markdown files. No memory's text is held longer than it
+    takes to write it.
+
+    *scope* is Knowledge's: ``""`` every memory, ``"general"`` only memories of no project, or a project's id for
+    exactly that project's memories. Links to a memory outside the scope are left out, so no other project's
+    memory is named in it.
+    """
+    if not isinstance(scope, str) or not (scope in {"", GENERAL} or _PROJECT.fullmatch(scope)):
+        raise MemoryExportError("invalid_command")
     validate()
     made = now()
     conn = _open_store()
     left_out: list[tuple[str, str]] = []
     left_out_count = 0
+    unreadable_elsewhere = 0
     by_type: dict[str, int] = {}
     subjects: dict[str, str] = {}  # The memories that fit, by id: their links name them.
     buffer = io.BytesIO()
@@ -313,9 +333,14 @@ def build_memory_export(*, validate: Callable[[], None] = lambda: None,
                 try:
                     memory = _memory(row)
                 except ValueError:
+                    if scope:
+                        unreadable_elsewhere += 1
+                        continue
                     left_out_count += 1
                     identifier = row["id"] if isinstance(row["id"], str) and _ID.fullmatch(row["id"]) else "unnamed"
                     left_out.append((identifier, "it couldn't be read"))
+                    continue
+                if scope and memory["project_id"] != ("" if scope == GENERAL else scope):
                     continue
                 # Its file and its entry in memories.json, with room for its front matter and links.
                 size = 2 * len(memory["content"].encode()) + 8192
@@ -335,8 +360,9 @@ def build_memory_export(*, validate: Callable[[], None] = lambda: None,
             for memory in chosen() if conn is not None else ():
                 archive.writestr(file_name_for(memory), markdown(memory))
             archive.writestr("export-report.md", _report(
-                made_at=made.isoformat(timespec="minutes"), exported=len(subjects), left_out=left_out,
-                left_out_count=left_out_count, by_type=by_type))
+                made_at=made.isoformat(timespec="minutes"), scope=scope, exported=len(subjects),
+                left_out=left_out, left_out_count=left_out_count, unreadable_elsewhere=unreadable_elsewhere,
+                by_type=by_type))
     finally:
         if conn is not None:
             conn.close()

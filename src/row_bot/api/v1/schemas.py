@@ -9174,8 +9174,10 @@ class SaveWorkflowWebhookSource(WireModel):
 
 
 class SaveMemoryExportSource(WireModel):
-    """Every memory, as a .zip of Markdown files with memories.json and a report (5.6 F3)."""
+    """Memories as a .zip of Markdown files with memories.json and a report (5.6 F3). The scope is Knowledge's:
+    empty for every memory, "general" for memories of no project, or one project's id for only its memories."""
     kind: Literal["memory_export"]
+    scope: str = Field(default="", pattern=r"^(|general|[A-Za-z0-9_-]{1,128})$")
 
 
 class SaveContentSource(WireModel):

@@ -112,6 +112,41 @@ def test_five_thousand_memories_export_whole_and_the_size_bound_names_what_is_le
     assert "and 4700 more." in report
 
 
+def test_an_export_scoped_to_a_project_holds_no_other_projects_memories(kg):
+    ours = kg.save_entity("project", "Launch plan", "Ship in March.", source="extraction",
+                          properties={"chat_project_id": "proj-a"})
+    theirs = kg.save_entity("fact", "Other client secret", "Budget is 40k.", source="extraction",
+                            properties={"chat_project_id": "proj-b"})
+    general = kg.save_entity("person", "Sam", "My sister.", source="live")
+    kg.add_relation(ours["id"], theirs["id"], "mentions")
+    kg.add_relation(ours["id"], general["id"], "owned_by")
+    insert(kg, [("broken-one", "fact", "Broken", "x", "", "", "{not json", "live", "c", "u")])
+
+    result, archive = build(scope="proj-a")
+
+    everything = b"".join(archive.read(name) for name in archive.namelist()).decode()
+    assert result.exported == 1 and [item["id"] for item in json.loads(archive.read("memories.json"))["memories"]] == [ours["id"]]
+    assert "Other client secret" not in everything and theirs["id"] not in everything
+    assert "Sam" not in everything and "broken-one" not in everything
+    assert json.loads(archive.read("memories.json"))["memories"][0]["link_count"] == 0
+    report = archive.read("export-report.md").decode()
+    assert "Only the memories learned in one project (`proj-a`)." in report
+    assert "1 memories couldn't be read" in report
+
+    result, archive = build(scope="general")
+    assert [item["id"] for item in json.loads(archive.read("memories.json"))["memories"]] == [general["id"]]
+
+    result, _ = build()
+    assert result.exported == 3 and result.left_out == 1
+
+
+@pytest.mark.parametrize("scope", ["../x", "proj a", "x" * 129, None])
+def test_a_scope_that_is_not_knowledges_is_refused(kg, scope):
+    with pytest.raises(export.MemoryExportError) as refused:
+        export.build_memory_export(scope=scope)
+    assert refused.value.code == "invalid_command"
+
+
 def test_an_unreadable_memory_is_left_out_and_named(kg):
     kg.save_entity("fact", "Fine memory", "Readable.", source="live")
     insert(kg, [("broken-one", "fact", "Broken", "x", "", "", "{not json", "live", "c", "u")])

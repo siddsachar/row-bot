@@ -13569,7 +13569,7 @@ def create_router(
             from row_bot.application.memory_export import MemoryExportError, build_memory_export
 
             try:
-                exported = await call(build_memory_export, validate=validate)
+                exported = await call(build_memory_export, scope=source.scope, validate=validate)
             except MemoryExportError as exc:
                 raise ProtocolError(exc.code, _STATUS.get(exc.code, 503)) from exc
             name, data = exported.file_name, exported.data
