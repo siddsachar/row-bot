@@ -39,13 +39,15 @@ Each way is one server the vendor itself publishes. Its recipe, every host it an
 | --- | --- |
 | `kind` | `hosted`, `local`, `account` or `channel`. |
 | `endpoint`, `regions` | A hosted way's https address, and `{"label", "endpoint"}` for each region when there are several, the default first. |
+| `also` | Other addresses of the default region, such as the one the vendor's Registry record gives. A connection there is the same way, but nobody is asked to choose it. |
 | `read_endpoint` | The vendor's own address that can only look things up, when it has one. |
 | `package` | A local way's reference, such as `npm:@vendor/server`. |
 | `recipe` | The id of the reviewed recipe in `recommended_servers.json` that connects it. |
 | `auth`, `client` | How it signs in, and how the vendor knows Row-Bot: `cimd` (Row-Bot's published client details), `dcr` (it registers itself), `row_bot_app`, `own_app` (the person registers one) or `admin` (an admin allows it first). Leave `client` empty when nobody has checked. |
-| `scopes` | What its sign-in can allow: `name`, a plain `label`, and `reads` (it only looks things up) or `spends` (it uses the account's credits). A scope with neither changes something. |
+| `scopes` | What its sign-in can allow: `name`, a plain `label`, and `reads` (it only looks things up) or `spends` (it uses the account's credits). A scope with neither changes something. `tools` names the tools it lets work, or how their names start, when the scope's name isn't in theirs. Only from the vendor's documentation. |
 | `tools` | What its tools are about, in a few words each. |
 | `lead` | The way the app's card opens. At most one, and it must be `active` or `beta` and for a `person`. |
+| `makes` | `true` when the app's main job is making things (speech, pictures), so its sign-in starts on what that needs instead of looking things up. Only where the vendor's documentation makes it clear. |
 | `audience` | `person`, or `admin` for tools that only administrators use. |
 | `lifecycle`, `since`, `successor`, `note` | `active`, `beta`, `early_access`, `deprecated` or `archived`, since when, the reference of the way that replaces it, and what to know first. A deprecated or archived way needs a successor or a note. |
 | `reviewed` | The date someone last checked it against the vendor's pages. |

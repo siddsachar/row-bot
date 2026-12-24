@@ -429,3 +429,32 @@ def test_a_region_is_chosen_by_name_and_only_that_address_is_signed_in_to(owner,
             assert found["steps"][[s["type"] for s in found["steps"]].index("sign_in")]["sign_in"]["method"] == "oauth_cimd"
     finally:
         secret_store._set_backend_for_tests(None)
+
+
+ELEVENLABS_RECORD = {"server": {"name": "io.elevenlabs/mcp", "title": "ElevenLabs", "version": "1.0.0",
+                                "description": "Manage ElevenLabs voice agents and generate speech, music, sound effects, images, and video.",
+                                "remotes": [{"type": "streamable-http", "url": "https://api.us.elevenlabs.io/v1/mcp"}]},
+                     "_meta": {"io.modelcontextprotocol.registry/official": {"status": "active", "isLatest": True}}}
+
+
+def test_an_app_connected_from_the_registry_is_one_card_and_never_asked_for_its_region_again(owner, monkeypatch, tmp_path):
+    from row_bot.mcp_client import marketplace
+    from tests.helpers.registry import search_catalog, use_registry
+    entries = marketplace.registry_entries({"servers": [ELEVENLABS_RECORD]})
+    use_registry(monkeypatch, tmp_path, entries)
+    cards = [row for row in search_catalog(kind="app", query="elevenlabs")["items"] if "elevenlabs" in row["name"].casefold()]
+    assert [row["id"] for row in cards] == ["mcp:curated:elevenlabs-mcp"]
+    assert {found["source"] for found in cards[0]["attributions"]} == {"recommended", "official"}
+    detail, plan = api.read_item(owner_id="owner", item_id="mcp:curated:elevenlabs-mcp")
+    assert [way["id"] for way in detail["about"]["ways"]] == ["mcp:curated:elevenlabs-mcp"]
+    assert any(step["type"] == "inputs" for step in plan["steps"])  # Not connected yet: the region is asked.
+    # Connected before ElevenLabs was a known app, from the Registry's record at its own address.
+    document = json.loads(config.CONFIG_PATH.read_text())
+    document["servers"]["ElevenLabs"] = {"enabled": True, "transport": "streamable_http", "url": "https://api.us.elevenlabs.io/v1/mcp",
+        "source": {"marketplace": "official", "id": "io.elevenlabs/mcp@1.0.0", "registry_name": "io.elevenlabs/mcp"}, "tools": {"include": []}}
+    config.CONFIG_PATH.write_text(json.dumps(document))
+    facts.invalidate()
+    detail, plan = api.read_item(owner_id="owner", item_id="mcp:curated:elevenlabs-mcp")
+    assert detail["entry"]["installed"] and detail["entry"]["id"] != "mcp:curated:elevenlabs-mcp"
+    assert not plan or not any(step["type"] == "inputs" for step in plan["steps"])
+    assert [way["id"] for way in detail["about"]["ways"]] == [detail["entry"]["id"]]  # Yours, not a second one to set up.

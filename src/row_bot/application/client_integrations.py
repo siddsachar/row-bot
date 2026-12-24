@@ -402,18 +402,25 @@ def _resolve(owner_id: str, item_id: str, revision: str, validate: Callable[[], 
 
 
 def _already_added(row: dict, installed: list[dict] | None = None) -> dict | None:
-    """The connection saved from this catalog entry (any version of a Registry entry), if there is one.
+    """The connection saved from this catalog entry (any version of a Registry entry), or one that already uses the
+    same reviewed hosted way whatever listing it came from (ElevenLabs from the Registry), if there is one.
     ``installed``: what is set up here, when the caller has already read it."""
     if row["kind"] != "mcp" or row["lifecycle"] != "available":
         return None
+    from row_bot.integrations import apps
+    way, same = apps.way_at(row["id"], row["canonical_identity"]), None
     source, _, entry_id = row["id"].removeprefix("mcp:").partition(":")
     name = entry_id.rpartition("@")[0] if source == "official" else ""
     for item in facts.inventory()[0] if installed is None else installed:
         if item["kind"] == "mcp" and item["lifecycle"] != "available" and item["target"] in (None, {"kind": "standalone"}):
-            saved = plans._saved(item["target"], item["owner_ref"])[1].get("source") or {}
+            cfg = plans._saved(item["target"], item["owner_ref"])[1]
+            saved = cfg.get("source") or {}
             if saved.get("marketplace") == source and (saved.get("id") == entry_id or name and saved.get("registry_name") == name):
                 return item
-    return None
+            # Two recipes at one address (a token, a sign-in) stay two ways.
+            if same is None and way is not None and way.kind == "hosted" and not source == saved.get("marketplace") == "curated" and (apps.way_of(cfg) or (None, None))[1] is way:
+                same = item
+    return same
 
 
 def _yours(row: dict, installed: list[dict]) -> str:
@@ -452,11 +459,12 @@ def _ways(row: dict) -> list[dict]:
     found, seen = [], set()
     for row in sorted((facts.finish(r) for r in rows), key=lambda r: catalog.way_order(r, app)):
         way = entry(row)
-        identity = row["canonical_identity"] or way["id"]
+        # One server listed twice (a recipe and the Registry's record of one of its addresses) is one way.
+        known = {row["canonical_identity"] or way["id"], *(i for i in row["identities"] if i.startswith("mcp:endpoint:"))}
         opens = _yours(row, installed)
-        if identity in seen or opens in seen:
+        if known & seen or opens in seen:
             continue
-        seen.update((identity, opens))
+        seen.update((*known, opens))
         found.append({"id": opens, "name": way["name"], "method": way["method"], "verified": way["verified"],
                       "label": way["label"], "publisher": way["publisher"], "supported": way["compatibility"] != "unsupported"})
     for index_, way in enumerate(found[:24]):
