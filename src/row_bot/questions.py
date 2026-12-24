@@ -399,7 +399,8 @@ def ask_person(questions: list[Any]) -> str:
     # The tool runs again from the top when the turn resumes; its own interrupt then returns the answer.
     answer = interrupt(item)
     if computer is not None:
-        computer.person_step(thread_id, None)
+        # Only a person's answer (or Skip) means they may have used the computer meanwhile.
+        computer.person_step(thread_id, None, answered=outcome(answer) in {"answered", "skipped"})
     return result(item, answer)
 
 

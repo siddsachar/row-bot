@@ -3549,14 +3549,15 @@ button.conversation-waiting-chip:hover {
   }
 }
 /* A table wider than its box (a phone, a narrow panel or window) scrolls
-   sideways with its first column kept in view (R30). */
+   sideways with its first column kept in view (R30), edged with a line as
+   plain as the table's own, so what scrolls under it reads as hidden. */
 .markdown-table-scroll[data-sideways] th:first-child,
 .markdown-table-scroll[data-sideways] td:first-child {
   position: sticky;
   left: 0;
   z-index: 1;
   background: var(--surface);
-  box-shadow: inset -1px 0 0 var(--border-hairline);
+  box-shadow: inset -1px 0 0 var(--border-subtle);
 }
 .markdown-table-scroll[data-sideways] tbody tr:hover td:first-child {
   background: color-mix(in srgb, var(--surface-hover) 55%, var(--surface));
@@ -3573,7 +3574,7 @@ button.conversation-waiting-chip:hover {
     left: 0;
     z-index: 1;
     background: var(--surface);
-    box-shadow: inset -1px 0 0 var(--border-hairline);
+    box-shadow: inset -1px 0 0 var(--border-subtle);
   }
   .markdown-table-scroll tbody tr:hover td:first-child {
     background: color-mix(in srgb, var(--surface-hover) 55%, var(--surface));
@@ -4880,6 +4881,64 @@ button.attachment-tile-face:hover {
   flex: none;
   color: var(--text-muted);
   font-size: var(--text-12);
+}
+/* A phone with more than one wait (5.6): a watch on one line, a tap opens
+   its card; a problem stays under its line; more than two fold into a count. */
+.waits-compact {
+  display: grid;
+  gap: 0;
+  padding: 0;
+}
+.waits-compact-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 36px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.waits-compact-row > svg {
+  flex: none;
+  color: var(--text-muted);
+}
+.waits-compact-row:focus-visible,
+.waits-show:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+.waits-compact-problem {
+  min-width: 0;
+  padding: 0 0 4px 22px;
+  color: var(--status-warning-text);
+  font-size: var(--text-12);
+}
+/* Its card under its line: the line already shows the icon and name. */
+.watch-card.is-bare {
+  padding: 0 0 4px 22px;
+}
+.watch-card.is-bare .watch-body {
+  flex-basis: 100%;
+}
+.waits-count .waits-label {
+  color: var(--text-secondary);
+}
+.waits-show {
+  flex: none;
+  min-height: 36px;
+  padding: 0 8px;
+  border: 0;
+  background: none;
+  color: var(--text-link);
+  font: inherit;
+  font-size: var(--text-13);
+  cursor: pointer;
 }
 /* A watch (B4): its label, what it used, its last check and its controls. */
 .watch-card {

@@ -5441,9 +5441,8 @@ export type SettingsChoice = {
 };
 export type SettingsComputerUseSnapshot = {
   "available": boolean;
-  "disclosure_acknowledged": boolean;
-  "disclosure_text": string;
   "enabled": boolean | null;
+  "install_note": string;
   "mac_permissions"?: SettingsMacPermissions | null;
   "platform": "windows" | "macos" | "unsupported";
   "remediation": string;
@@ -20463,9 +20462,8 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "available": {"title":"Available","type":"boolean"},
-"disclosure_acknowledged": {"title":"Disclosure Acknowledged","type":"boolean"},
-"disclosure_text": {"maxLength":2400,"title":"Disclosure Text","type":"string"},
 "enabled": {"anyOf":[{"type":"boolean"},{"type":"null"}],"title":"Enabled"},
+"install_note": {"maxLength":400,"title":"Install Note","type":"string"},
 "mac_permissions": {"anyOf":[{"$ref":"#/$defs/SettingsMacPermissions"},{"type":"null"}],"default":null},
 "platform": {"enum":["macos","unsupported","windows"],"title":"Platform","type":"string"},
 "remediation": {"maxLength":256,"title":"Remediation","type":"string"},
@@ -20474,7 +20472,7 @@ const wireDefs: Record<string, any> = {
 "status_message": {"maxLength":256,"title":"Status Message","type":"string"},
 "system_binary_configured": {"title":"System Binary Configured","type":"boolean"},
 },
-"required": ["available","disclosure_acknowledged","disclosure_text","enabled","platform","remediation","runtime_state","screen_actions_available","status_message","system_binary_configured"],
+"required": ["available","enabled","install_note","platform","remediation","runtime_state","screen_actions_available","status_message","system_binary_configured"],
 "title": "SettingsComputerUseSnapshot",
 "type": "object",
 },

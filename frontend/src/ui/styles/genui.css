@@ -1031,7 +1031,7 @@ button.genui-product-photo:focus-visible {
   left: 0;
   z-index: 1;
   background: var(--genui-fill, var(--surface));
-  box-shadow: inset -1px 0 0 var(--border-hairline);
+  box-shadow: inset -1px 0 0 var(--border-subtle);
 }
 .genui-compare[data-sideways] tr[data-differs] th {
   background: color-mix(

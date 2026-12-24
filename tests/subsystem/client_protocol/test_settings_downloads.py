@@ -189,7 +189,7 @@ def test_sensevoice_is_measured_in_its_folder(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(("system", "machine", "size"), [
-    ("Windows", "AMD64", 27_036_874), ("Windows", "ARM64", 25_389_149), ("Darwin", "arm64", 65_050_031)])
+    ("Windows", "AMD64", 32_739_105), ("Windows", "ARM64", 30_478_891), ("Darwin", "arm64", 70_933_892)])
 def test_cua_drivers_size_is_known_before_it_is_installed_and_its_download_says_how_far(
         tmp_path, monkeypatch, system, machine, size):
     from row_bot.computer_use import readiness
@@ -197,7 +197,6 @@ def test_cua_drivers_size_is_known_before_it_is_installed_and_its_download_says_
     from row_bot.mcp_client import requirements
 
     monkeypatch.setattr(readiness, "platform", SimpleNamespace(system=lambda: system, machine=lambda: machine))
-    monkeypatch.setattr(readiness, "require_cua_disclosure", lambda: None)
     monkeypatch.setattr(requirements, "runtimes_dir", lambda: tmp_path / "runtimes")
     assert _row("computer_use.install") == {"field": "computer_use.install", "total_bytes": size, "done_bytes": 0,
                                             "running": False}

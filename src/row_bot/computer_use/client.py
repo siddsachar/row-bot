@@ -13,10 +13,12 @@ from __future__ import annotations
 import base64
 import binascii
 import io
+import logging
 import math
 import os
 import platform
 import re
+import threading
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -24,6 +26,8 @@ from typing import Any, Callable, Protocol
 
 from row_bot.mcp_client.results import RawCallResult, raw_call_result
 from row_bot.mcp_client.runtime import PrivateMcpSession
+
+logger = logging.getLogger(__name__)
 
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
 MAX_IMAGE_DIMENSION = 4096
@@ -43,19 +47,26 @@ ACTION_TOOLS = frozenset({
     "double_click",
     "right_click",
     "type_text",
+    "set_value",
     "press_key",
     "hotkey",
     "scroll",
     "drag",
+    "invoke_menu",
 })
 INTERNAL_TOOLS = frozenset({"health_report", "check_permissions", "start_session", "end_session"})
+# Reading windows has a deadline of its own: with Paint's colour dialog open, Cua's get_window_state didn't answer
+# for over two minutes (21 Dec), where it otherwise answers in a second or gives up on an app itself after 4 s.
+READ_TOOLS = frozenset({"list_apps", "list_windows", "get_window_state"})
+READ_TIMEOUT_SECONDS = 30.0
 # Screen recording (F2) runs only through ``CuaClient.call_recording`` on a client of its own.
 RECORDING_TOOLS = frozenset({"start_recording", "stop_recording", "get_recording_state"})
 
 
 class CuaTransport(Protocol):
     def open(self) -> None: ...
-    def call_raw(self, tool_name: str, arguments: dict[str, Any] | None = None) -> Any: ...
+    def call_raw(self, tool_name: str, arguments: dict[str, Any] | None = None, *,
+                 timeout: float | None = None) -> Any: ...
     def close(self) -> None: ...
 
 
@@ -73,6 +84,8 @@ class CuaElement:
     # In a dialog open inside the window (a XAML app's "Save your work?", a Mac sheet), or listed after it: Cua
     # leaves unnamed containers out, so where the dialog ends doesn't always show.
     in_dialog: bool = False
+    # Cua marks a password field itself (``is_password``), whatever its label says.
+    password: bool = False
 
 
 @dataclass(frozen=True)
@@ -106,6 +119,11 @@ class CuaResponse:
     is_error: bool = False
     error_code: str = ""
 
+
+# Cua's own arrow on screen moves in a short fixed glide and doesn't pause after a click (S4). Its default
+# ("steady", at least 600 ms a move, then an 80 ms dwell) was most of the 2.3 s each click took on Windows:
+# Cua's click waits for the glide to land. Buddy's spark already shows where Row-Bot will click before it does.
+QUICK_CURSOR = {"timing": "fixed", "glide_duration_ms": 150, "dwell_after_click_ms": 0}
 
 # Cua's own usage reporting and update check are always off (5.6): set after the copy below, so neither the
 # person's own environment nor Cua's global setting turns them back on. DO_NOT_TRACK wins over Cua's other switches.
@@ -289,6 +307,7 @@ def parse_cua_result(result: Any) -> CuaResponse:
             enabled=_flag(item, "enabled"),
             in_web_content=bool(item.get("in_web_content")),
             in_dialog=index in in_dialogs,
+            password=item.get("is_password") is True,
         ))
     controls = [element for element in elements if element.role.casefold().removeprefix("ax") not in _PLAIN_TEXT]
     if not dialog_rows and len(controls) <= _MESSAGE_CONTROLS and not any(item.in_web_content for item in elements):
@@ -313,6 +332,80 @@ def parse_cua_result(result: Any) -> CuaResponse:
     )
 
 
+# Cua's log line: "<time> WARN|ERROR <target>: <message>", coloured when it thinks it writes to a terminal.
+_COLOUR = re.compile(r"\x1b\[[0-9;]*m")
+_CUA_LOG_LINE = re.compile(r"^\S+\s+(WARN|ERROR)\s+([A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z0-9_]+)*):")
+# Lines kept for each target from one Cua process; then one line that the rest were left out.
+MOST_CUA_LOG_LINES = 5
+_WORD = {"WARN": "warning", "ERROR": "error"}
+
+
+def cua_log_line(line: str) -> tuple[str, str] | None:
+    """A Cua stderr line's level and the code that wrote it, if it is a warning or an error.
+
+    The message is never kept: it can name a window or hold what is on the screen."""
+
+    found = _CUA_LOG_LINE.match(_COLOUR.sub("", line).strip())
+    if found is None or len(found.group(2)) > 100:
+        return None
+    return found.group(1), found.group(2)
+
+
+class CuaLog:
+    """Cua's own warnings and errors in Row-Bot's log (S12): ``stream`` is Cua's stderr.
+
+    Only the level and the code that wrote each line are logged, never its text, and at most
+    ``MOST_CUA_LOG_LINES`` lines for each from one Cua process."""
+
+    def __init__(self) -> None:
+        read_end, write_end = os.pipe()
+        self.stream = os.fdopen(write_end, "w", encoding="utf-8")
+        self.thread = threading.Thread(target=self._read, args=(os.fdopen(read_end, encoding="utf-8",
+                                                                          errors="replace"),),
+                                       name="cua-log", daemon=True)
+        self.thread.start()
+
+    @staticmethod
+    def _read(source: Any) -> None:
+        counts: dict[tuple[str, str], int] = {}
+        with source:
+            for line in source:
+                kept = cua_log_line(line)
+                if kept is None:
+                    continue
+                level, target = kept
+                counts[kept] = counts.get(kept, 0) + 1
+                severity = logging.ERROR if level == "ERROR" else logging.WARNING
+                if counts[kept] <= MOST_CUA_LOG_LINES:
+                    logger.log(severity, "Cua Driver %s in %s", _WORD[level], target)
+                elif counts[kept] == MOST_CUA_LOG_LINES + 1:
+                    logger.log(severity, "Cua Driver: further %ss in %s are not logged", _WORD[level], target)
+
+
+class _LoggedCuaSession:
+    """A Cua connection whose stderr goes to a ``CuaLog``."""
+
+    def __init__(self, session: Any) -> None:
+        self._session = session
+
+    def open(self) -> None:
+        log = CuaLog()
+        self._session.errlog = log.stream
+        try:
+            self._session.open()
+        finally:
+            # Cua holds its own copy: closing Row-Bot's end now ends the reader when Cua exits.
+            self._session.errlog = None
+            log.stream.close()
+
+    def call_raw(self, tool_name: str, arguments: dict[str, Any] | None = None, *,
+                 timeout: float | None = None) -> Any:
+        return self._session.call_raw(tool_name, arguments, timeout=timeout)
+
+    def close(self) -> None:
+        self._session.close()
+
+
 class CuaClient:
     """One private Cua MCP connection with a hard tool allowlist."""
 
@@ -322,7 +415,7 @@ class CuaClient:
         *,
         session_id: str | None = None,
         transport_factory: Callable[[str, str, dict[str, str]], CuaTransport] | None = None,
-        contract_version: str = "0.20.0",
+        contract_version: str = "0.64.4",
     ) -> None:
         self.executable = str(Path(executable))
         self.session_id = session_id or f"row-bot-{uuid.uuid4().hex}"
@@ -330,11 +423,13 @@ class CuaClient:
         self.launch_profile = cua_launch_profile()
         self.contract_version = str(contract_version)
         self._transport: CuaTransport | None = None
+        self._pid = 0
         # A folder to put first on Cua's PATH (the screen recording's ffmpeg); empty for every other client.
         self.path_prefix = ""
 
     def _default_transport(self, executable: str, _session_id: str, env: dict[str, str]) -> CuaTransport:
-        return PrivateMcpSession(command=executable, args=list(self.launch_profile.argv), env=env, timeout=120.0)
+        return _LoggedCuaSession(PrivateMcpSession(command=executable, args=list(self.launch_profile.argv), env=env,
+                                                   timeout=120.0))
 
     @property
     def started(self) -> bool:
@@ -343,23 +438,46 @@ class CuaClient:
     def start(self) -> None:
         if self._transport is not None:
             return
-        from row_bot.computer_use.readiness import require_cua_disclosure
-
-        require_cua_disclosure()
         transport = self._transport_factory(
             self.executable, self.session_id, build_cua_environment(self.session_id, path_prefix=self.path_prefix),
         )
         transport.open()
         self._transport = transport
         try:
-            self.call_internal("start_session", {"session": self.session_id})
+            self.call_internal("start_session", {"session": self.session_id, "cursor_motion": QUICK_CURSOR})
         except BaseException:
             self.close()
             raise
 
+    def process_id(self) -> int:
+        """The Cua Driver process this client started (Windows lets it bring a window forward when Row-Bot's own
+        window allows it): a process this one started, running this executable with this client's session in its
+        environment; 0 when there is none, or it can't be told."""
+
+        if self._transport is None:
+            return 0
+        if self._pid:
+            return self._pid
+        try:
+            import psutil
+
+            executable = os.path.normcase(os.path.realpath(self.executable))
+            for child in psutil.Process().children(recursive=True):
+                try:
+                    if (os.path.normcase(os.path.realpath(child.exe())) == executable
+                            and child.environ().get("ROW_BOT_CUA_SESSION_ID") == self.session_id):
+                        self._pid = int(child.pid)
+                        break
+                except psutil.Error:
+                    continue
+        except Exception as exc:
+            logger.debug("Couldn't find Cua Driver's process (%s)", type(exc).__name__)
+        return self._pid
+
     def close(self, *, graceful: bool = True) -> None:
         transport = self._transport
         self._transport = None
+        self._pid = 0
         if transport is None:
             return
         if graceful:
@@ -373,6 +491,8 @@ class CuaClient:
         if self._transport is None:
             self.start()
         assert self._transport is not None
+        if tool_name in READ_TOOLS:  # A read that doesn't answer in time raises TimeoutError.
+            return parse_cua_result(self._transport.call_raw(tool_name, arguments, timeout=READ_TIMEOUT_SECONDS))
         return parse_cua_result(self._transport.call_raw(tool_name, arguments))
 
     def call(self, tool_name: str, arguments: dict[str, Any] | None = None) -> CuaResponse:

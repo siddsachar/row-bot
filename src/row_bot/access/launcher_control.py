@@ -27,6 +27,8 @@ _NONCE_RE = re.compile(r"^[A-Za-z0-9_-]{22,128}$")
 _MAX_REPLAY_NONCES = 256
 _NONCE_TTL_SECONDS = 300.0
 _MAX_LINK_BODY = 8192
+_MAX_PID_BODY = 64
+_MAX_PID = 0xFFFFFFFF
 _launch_secret = ""
 
 
@@ -92,6 +94,7 @@ class LauncherControlServer:
         relaunch_launcher: Callable[[], None] | None = None,
         quit_launcher: Callable[[], None] | None = None,
         stage: Callable[[bool], bool] | None = None,
+        allow_foreground: Callable[[int], bool] | None = None,
         secret: str | None = None,
         now: Callable[[], float] = time.monotonic,
     ) -> None:
@@ -104,6 +107,9 @@ class LauncherControlServer:
         self.quit_launcher = quit_launcher
         # Buddy's stage windows (WP2): the server opens them while computer use runs, with the secret.
         self.stage = stage
+        # Computer use (Windows): the app window, while it is the one in front, lets Cua Driver's process bring
+        # the app Row-Bot works in forward; with the secret, and only for a process the server started.
+        self.allow_foreground = allow_foreground
         self.secret = secret or secrets.token_urlsafe(32)
         self.open_token = secrets.token_urlsafe(32)
         self.quit_token = secrets.token_urlsafe(32)
@@ -201,6 +207,7 @@ class LauncherControlServer:
                         (lambda: controller.stage(False)) if controller.stage else None,
                         controller.secret,
                     ),
+                    "/v1/allow-foreground": (controller.allow_foreground, controller.secret),
                 }
                 callback, token = routes.get(self.path, (None, ""))
                 if callback is None:
@@ -224,6 +231,9 @@ class LauncherControlServer:
                     return
                 if self.path == "/v1/open-link":
                     self._open_link(content_length)
+                    return
+                if self.path == "/v1/allow-foreground":
+                    self._allow_foreground(content_length)
                     return
                 if content_length not in {0}:
                     self._respond(400, {"ok": False, "error": "body_not_allowed"})
@@ -275,6 +285,26 @@ class LauncherControlServer:
                 else:
                     self._respond(409, {"ok": False, "error": "launcher_quitting"})
 
+            def _allow_foreground(self, content_length: int) -> None:
+                # Exactly {"pid": <a process id>}, nothing else; answered in place.
+                pid = None
+                if 0 < content_length <= _MAX_PID_BODY:
+                    try:
+                        payload = json.loads(self.rfile.read(content_length).decode("utf-8"))
+                    except (UnicodeDecodeError, ValueError):
+                        payload = None
+                    value = payload.get("pid") if isinstance(payload, dict) and set(payload) == {"pid"} else None
+                    if type(value) is int and 0 < value <= _MAX_PID:
+                        pid = value
+                if pid is None:
+                    self._respond(400, {"ok": False, "error": "invalid_pid"})
+                    return
+                assert controller.allow_foreground is not None
+                if controller.allow_foreground(pid):
+                    self._respond(202, {"ok": True, "accepted": True})
+                else:
+                    self._respond(409, {"ok": False, "error": "foreground_refused"})
+
         self._httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self._httpd.daemon_threads = True
         self._thread = threading.Thread(
@@ -319,11 +349,25 @@ def request_launcher_relaunch(
     return _request_launcher("/v1/relaunch", environ=environ, timeout=timeout)
 
 
+def request_allow_foreground(
+    pid: int,
+    *,
+    environ: Mapping[str, str] | None = None,
+    timeout: float = 1.0,
+) -> LauncherControlResult:
+    """Ask the owning launcher to have the app window, while it is the one in front, let process *pid* (Cua
+    Driver's) set the foreground window once (Windows' ``AllowSetForegroundWindow``). Refused (``REJECTED``) when
+    the window isn't in front or *pid* isn't a process the server started; ``UNAVAILABLE`` with no launcher."""
+    body = json.dumps({"pid": int(pid)}, separators=(",", ":")).encode("utf-8")
+    return _request_launcher("/v1/allow-foreground", environ=environ, timeout=timeout, body=body)
+
+
 def _request_launcher(
     path: str,
     *,
     environ: Mapping[str, str] | None,
     timeout: float,
+    body: bytes = b"",
 ) -> LauncherControlResult:
     env = os.environ if environ is None else environ
     secret = launch_secret() if environ is None else str(env.get(LAUNCH_SECRET_ENV) or "")
@@ -338,7 +382,7 @@ def _request_launcher(
         return LauncherControlResult(LauncherControlStatus.UNAVAILABLE, True)
     request = urllib.request.Request(
         f"http://127.0.0.1:{port}{path}",
-        data=b"",
+        data=body,
         method="POST",
         headers={
             "Authorization": f"Bearer {secret}",
@@ -434,6 +478,7 @@ __all__ = [
     "LauncherControlResult",
     "LauncherControlServer",
     "LauncherControlStatus",
+    "request_allow_foreground",
     "request_launcher_relaunch",
     "request_launcher_restart",
     "request_open_link",

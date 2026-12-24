@@ -51,6 +51,61 @@ function show(
 
 beforeEach(() => sessionStorage.clear());
 
+it('right after the first run, shows no count and no To do chips until goals are picked (P2-4)', async () => {
+  const finished: OnboardingSnapshot = {
+    ...snapshot,
+    setup_complete: true,
+    needs_model: false,
+    completed_steps: ['models'],
+    steps: [
+      ...snapshot.steps,
+      { id: 'knowledge', title: 'Knowledge', description: 'Memory.' },
+    ],
+    intents: [
+      ...snapshot.intents,
+      { id: 'knowledge', label: 'Memory and knowledge' },
+    ],
+  };
+  let current = finished;
+  const send = vi.fn(async (command) => {
+    current = { ...finished, profile: command.profile };
+    return {
+      schema_version: 1 as const,
+      command_id: command.command_id,
+      status: 'completed' as const,
+      snapshot: current,
+    };
+  });
+  show(
+    vi.fn(async () => current),
+    send,
+  );
+  const list = await screen.findByRole('list');
+
+  expect(screen.queryByRole('progressbar')).toBeNull();
+  expect(screen.queryByText(/of 3 done/)).toBeNull();
+  expect(screen.getByText(/Every area is optional\./)).toBeVisible();
+  const items = within(list).getAllByRole('listitem');
+  expect(items.map((item) => item.getAttribute('data-status'))).toEqual([
+    'done',
+    'todo',
+    'todo',
+  ]);
+  expect(within(list).queryByText('To do')).toBeNull();
+  expect(within(items[0]).getByText('Done')).toBeVisible();
+  // Every area keeps its way in and its ⋯ actions.
+  expect(
+    within(items[1]).getByRole('button', { name: 'More actions for Voice' }),
+  ).toBeVisible();
+
+  fireEvent.click(screen.getByRole('checkbox', { name: /Chat assistant/ }));
+
+  expect(
+    await screen.findByRole('progressbar', { name: '1 of 3 done' }),
+  ).toBeInTheDocument();
+  expect(screen.getByText(/^1 of 3 done\./)).toBeVisible();
+});
+
 it('loads progress passively and shows no first-model step once a model exists', async () => {
   const { send } = show(
     vi.fn(async () => ({

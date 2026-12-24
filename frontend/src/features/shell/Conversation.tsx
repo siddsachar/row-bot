@@ -3836,12 +3836,13 @@ export default function Conversation({
     ? (state.conversations.find((item) => item.id === forkedFrom.id)?.title ??
       forkedFrom.title)
     : '';
-  // A known host runs this Row-Bot (U3, U10): its very first chat suggests one
-  // message, and after an answer the phone card shows until dismissed.
+  // A known host runs this Row-Bot (U10): after an answer in its first chat
+  // the phone card shows until dismissed.
   const onHostedServer = Boolean(
     state.handshake?.application_capabilities?.includes('hosted'),
   );
-  const firstChat = onHostedServer && Boolean(id) && firstChatPending();
+  // The first run marks the chat it opens (U3, P2-2).
+  const firstChat = Boolean(id) && firstChatPending();
   // Any message in it, typed or tapped, ends the first chat's suggestion.
   useEffect(() => {
     if (firstChat && items.length) clearFirstChat();
@@ -4256,8 +4257,9 @@ export default function Conversation({
             leading={headerLeading}
             incognito={incognito}
             workingOn={workingOn}
+            // A phone's Waiting strip already says it, under the chat.
             waiting={
-              id ? (
+              id && !phone ? (
                 <WaitingChip
                   conversationId={id}
                   waits={waits.waits}
@@ -4868,7 +4870,11 @@ export default function Conversation({
             />
             {/* Conversation details list the waits while they show. */}
             {!detailsShown && (
-              <WaitsStrip conversationId={id ?? ''} waits={waits} />
+              <WaitsStrip
+                conversationId={id ?? ''}
+                waits={waits}
+                compact={phone}
+              />
             )}
             <div
               className="composer-field"

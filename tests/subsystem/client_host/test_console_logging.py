@@ -18,7 +18,7 @@ import pytest
 
 from row_bot.access.setup_code import prepare_setup_code_at_start
 from row_bot.access.store import AccessStore
-from row_bot.console_logging import console_handlers, route_console_by_level
+from row_bot.console_logging import console_handlers, quiet_console_below_warning, route_console_by_level
 
 pytestmark = pytest.mark.subsystem
 
@@ -85,7 +85,42 @@ def test_in_the_image_a_json_command_keeps_stdout_to_itself(tmp_path) -> None:
 
     assert result.stdout.startswith("{"), result.stdout + result.stderr
     assert json.loads(result.stdout)["checks"]
-    assert "INFO: launcher.process_start" in result.stderr
+    assert "launcher.process_start" not in result.stderr
+
+
+@pytest.mark.parametrize("image", ["1", "0"], ids=["image", "desktop"])
+def test_an_invitation_is_printed_alone_and_the_launch_is_still_logged(tmp_path, image) -> None:
+    """First run P2-7: `row-bot access invite` printed `INFO: launcher.process_start ...` before the invitation.
+    Its launch lines go to launcher.log; the console has the invitation alone."""
+    result = _row_bot_in_the_image(
+        tmp_path, "import os, sys; os.environ['ROW_BOT_CONTAINERIZED'] = sys.argv[1]; "
+        "from row_bot.launcher import main; main(sys.argv[2:])",
+        image, "access", "invite", "--layout", "desktop", "--origin", "http://127.0.0.1:8080",
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.startswith("Invitation: ")
+    assert "/connect?invitation=" in result.stdout
+    assert result.stderr == ""
+    assert "launcher.process_start" in (tmp_path / "data" / "launcher.log").read_text(encoding="utf-8")
+
+
+def test_a_terminal_commands_warnings_still_reach_the_console(capsys) -> None:
+    said = logging.getLogger("row_bot.tests.quiet")
+    said.propagate = False
+    console = logging.StreamHandler(sys.stderr)
+    console.setFormatter(logging.Formatter("%(levelname)s: %(message)s"))
+    said.addHandler(console)
+    said.setLevel(logging.DEBUG)
+    try:
+        quiet_console_below_warning(said)
+        for line in EVERY_LEVEL:
+            level, message = line.split(": ", 1)
+            said.log(logging.getLevelName(level), message)
+    finally:
+        said.removeHandler(console)
+
+    assert capsys.readouterr().err.splitlines() == EVERY_LEVEL[2:]
 
 
 # `row-bot serve` up to the point it would hold the data folder's lock and start the server.

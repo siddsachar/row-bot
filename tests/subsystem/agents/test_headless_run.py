@@ -541,3 +541,57 @@ def test_sigterm_stops_a_run_that_still_writes_what_it_did(monkeypatch, tmp_path
     assert problems(trajectory) == []
     assert [step["message"] for step in trajectory["steps"] if step["source"] == "user"][0] == "Build it"
     assert signal.getsignal(signal.SIGTERM) == before, "the process's own handler is back"
+
+
+@pytest.mark.parametrize("card", [call("delete_file", "d1", path="old.txt"),
+                                  call("ask_person", "q1", questions=[QUESTION])], ids=["an approval", "a question"])
+def test_the_time_limit_ends_a_turn_that_went_on_after_a_card_and_the_run_still_writes_what_it_did(monkeypatch,
+                                                                                                   tmp_path, card):
+    """T23 (23 Dec): a turn resumed after a card (any tool's: a refused delete, a question nobody answered)
+    ignored --timeout and ran on until the benchmark's runner killed it, which lost its trajectory."""
+    from types import SimpleNamespace
+
+    from row_bot.headless import run as run_module
+
+    class _Timer:
+        """--timeout's timer, run out by hand by the build."""
+
+        def __init__(self, seconds, run_out):
+            self.daemon, self.run_out = False, run_out
+            timers.append(self)
+
+        def start(self):
+            pass
+
+        def cancel(self):
+            pass
+
+    timers: list[_Timer] = []
+    built: list[str] = []
+
+    @tool
+    def build(step: str) -> str:
+        """Run one step of the build (the run's --timeout runs out during the first)."""
+        built.append(step)
+        timers[0].run_out()
+        return f"{step}: still building"
+
+    monkeypatch.setattr(run_module, "threading", SimpleNamespace(Event=__import__("threading").Event, Timer=_Timer))
+    model = ScriptedModel(responses=[asks(card),
+                                     asks(call("build", "b1", step="one")), asks(call("build", "b2", step="two")),
+                                     asks(call("build", "b3", step="three")), says("Built.")], seen=[])
+    turns = AgentTurns(monkeypatch, model, [*TOOLS, build], approval_mode=APPROVALS["ask"])
+    monkeypatch.setattr(run_module, "_setup", lambda options, data_dir: turns.model_ref)
+    monkeypatch.setattr(run_module, "_new_conversation", lambda model_ref, options: turns.thread_id)
+    out = tmp_path / "out"
+    options = RunOptions(task="Clean up, then build", workspace=tmp_path, model="test-model", approval="ask",
+                         timeout=180, output_dir=out)
+
+    result = run_module.run(options, data_dir=tmp_path / "data", throwaway=False)
+
+    assert built == ["one"], "nothing more ran once the time was up"
+    assert (result.status, result.exit_code) == ("budget", EXIT_BUDGET)
+    assert result.reason == "the run's --timeout of 180 seconds ran out"
+    assert json.loads((out / "summary.json").read_text(encoding="utf-8"))["status"] == "budget"
+    trajectory = json.loads((out / "trajectory.json").read_text(encoding="utf-8"))
+    assert problems(trajectory) == []
