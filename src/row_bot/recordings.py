@@ -545,13 +545,20 @@ def end_turn(conversation_id: str, turn: str, started: set[str] | frozenset[str]
     return len(records)
 
 
-def stop_all(*, by: StoppedBy = "quit", timeout: float = 15.0) -> int:
-    """Stop every recording and wait (bounded) for their videos to be saved, one being saved already included."""
+def stop_running(*, by: StoppedBy = "quit") -> list[Recording]:
+    """Ask every recording to stop; those whose videos aren't saved yet, one being saved already included."""
 
     with _LOCK:
         records = [record for record in _RECORDS.values() if record.status in {"recording", "saving"}]
     for record in records:
         stop(record.recording_id, by=by)
+    return records
+
+
+def stop_all(*, by: StoppedBy = "quit", timeout: float = 15.0) -> int:
+    """Stop every recording and wait (bounded) for their videos to be saved."""
+
+    records = stop_running(by=by)
     deadline = time.monotonic() + timeout
     for record in records:
         wait(record, max(0.0, deadline - time.monotonic()))
