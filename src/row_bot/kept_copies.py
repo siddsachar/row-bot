@@ -180,9 +180,10 @@ def sweep() -> int:
                 removed += 1
     _sweep_receipts()
     _sweep_vault()
-    from row_bot import memory_traces
+    from row_bot import knowledge_graph, memory_traces
 
     memory_traces.clean_up()  # Last: what the copies that just went held is gone now.
+    knowledge_graph.compact_once()
     return removed
 
 

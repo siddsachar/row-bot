@@ -12,6 +12,7 @@ import logging
 from pathlib import Path
 import re
 import sqlite3
+from types import SimpleNamespace
 
 from langchain_core.messages import AIMessage, HumanMessage
 import pytest
@@ -297,6 +298,118 @@ def test_a_read_error_changes_nothing(store, monkeypatch, unreadable):
     assert (data() / memory_traces.DREAMS).read_bytes() == before and old_ids(kg) == {boat["id"]}
 
 
+@pytest.mark.parametrize(("name", "damaged", "readable"), [
+    (memory_traces.DREAMS, [{"merges": 5}], False),
+    (memory_traces.CHANGES, [{"entity_ids": 5, "details": 3}], True),
+    (memory_traces.RECALLS, [{"top_scores": 5}], True)])
+def test_a_damaged_record_never_fails_a_delete(store, name, damaged, readable):
+    kg, *_ = store
+    boat = learned(kg, "fact", "Boat", "The boat is called zanzibarquux.", 1)
+    dog = _memory(kg, "fact", "Dog", "The dog is called Miso.", 2)
+    old_table(kg, (boat["id"], "zanzibarquux"), (dog["id"], "Miso"))
+    dreamt(enriched(boat))
+    (data() / name).write_text(json.dumps(damaged), encoding="utf-8")
+
+    assert kg.delete_entity(boat["id"])
+
+    assert files_with_the_word() == set() and old_ids(kg) == {dog["id"]}  # Every other record is cleaned.
+    assert memory_traces.clean_up() is readable and rows(name) == damaged
+
+
+def test_an_error_nobody_foresaw_leaves_that_record_and_no_other(store, monkeypatch):
+    kg, *_ = store
+    boat = learned(kg, "fact", "Boat", "The boat is called zanzibarquux.", 1)
+    old_table(kg, (boat["id"], "zanzibarquux"))
+    dreamt(enriched(boat))
+
+    def broken(*_args):
+        raise TypeError("zanzibarquux")
+
+    monkeypatch.setattr(memory_traces, "_blank_dream", broken)
+    assert kg.delete_entity(boat["id"]) and memory_traces.clean_up() is False
+    assert files_with_the_word() == {memory_traces.DREAMS} and old_ids(kg) == set()
+
+
+class Renumbering(sqlite3.Connection):
+    """SQLite may give the rows of a table other rowids when it compacts a database; this one always does."""
+
+    def execute(self, sql, *args):
+        done = super().execute(sql, *args)
+        if sql == "VACUUM":
+            triggers = [tuple(row) for row in super().execute(
+                "SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'entities'")]
+            for trigger, _sql in triggers:
+                super().execute(f"DROP TRIGGER {trigger}")
+            super().execute("UPDATE entities SET rowid = -rowid")
+            for _name, statement in triggers:
+                super().execute(statement)
+            self.commit()
+        return done
+
+
+def deleted_long_ago(kg, *entities: dict) -> None:
+    """Deleted the way versions before 5.6 did: the words stay in the file's unused space."""
+    with sqlite3.connect(kg.DB_PATH) as conn:
+        conn.execute("PRAGMA foreign_keys=ON")
+        conn.execute("PRAGMA secure_delete=OFF")
+        conn.executemany("DELETE FROM entities WHERE id = ?", [(entity["id"],) for entity in entities])
+    conn.close()
+
+
+def many(kg, count=60) -> list[dict]:
+    return [_memory(kg, "fact", f"Zanzibarquux {n}", f"A zanzibarquux secret {n}. " + "And more. " * 40, 1)
+            for n in range(count)]
+
+
+@pytest.mark.parametrize("renumbered", [False, True])
+def test_words_deleted_by_an_earlier_version_leave_memory_db_at_the_sweep(store, monkeypatch, renumbered):
+    kg, *_ = store
+    first, gone = _memory(kg, "fact", "Dog", "The dog is called Miso.", 1), many(kg)
+    last = _memory(kg, "fact", "Cat", "The cat is called Tosca.", 2)
+    deleted_long_ago(kg, *gone)
+    assert memory_traces.clean_up() and "memory.db" in files_with_the_word()  # In no table, yet in the file.
+    if renumbered:
+        connect = sqlite3.connect
+        monkeypatch.setattr(kg.sqlite3, "connect", lambda *args, **options: connect(
+            *args, **{"factory": Renumbering, **options}))
+
+    kept_copies.sweep()
+
+    assert files_with_the_word() == set()
+    for memory, word in ((first, "Miso"), (last, "Tosca")):
+        assert [hit["id"] for hit in kg.fts_search_entities(word)] == [memory["id"]]
+    assert kg._lexical_projection_current()
+    kg.update_entity(last["id"], "The cat is called Aida.")  # The index follows the memory's rowid.
+    assert kg.fts_search_entities("Tosca") == [] and len(kg.fts_search_entities("Aida")) == 1
+    assert kg.delete_entity(first["id"]) and kg.fts_search_entities("Miso") == []
+
+
+@pytest.mark.parametrize("held_up", ["read", "disk"])
+def test_compacting_waits_for_the_next_sweep_and_then_happens_once(store, monkeypatch, held_up):
+    kg, *_ = store
+    deleted_long_ago(kg, *many(kg))
+    with monkeypatch.context() as now:
+        if held_up == "disk":
+            now.setattr(kg.shutil, "disk_usage", lambda _path: SimpleNamespace(free=0))
+            kept_copies.sweep()
+            assert "memory.db" in files_with_the_word()
+        else:
+            connect = sqlite3.connect
+            now.setattr(kg.sqlite3, "connect", lambda *args, **options: connect(*args, **{**options, "timeout": 0}))
+            reader = connect(kg.DB_PATH)
+            reader.execute("BEGIN")
+            reader.execute("SELECT COUNT(*) FROM entities").fetchone()
+            kept_copies.sweep()
+            assert "memory.db" in files_with_the_word()
+            reader.close()
+
+    kept_copies.sweep()
+    assert files_with_the_word() == set()
+
+    monkeypatch.setattr(kg.shutil, "disk_usage", lambda _path: pytest.fail("compacted again"))
+    assert kg.compact_once()
+
+
 def test_a_review_that_can_be_undone_holds_its_memories_text(store, clock):
     kg, *_ = store
     boat = learned(kg, "fact", "Boat", "The boat is called zanzibarquux.", 1)
@@ -431,3 +544,18 @@ def test_errors_an_earlier_version_kept_lose_their_message(store):
         "Compare error", "Enrich error", "Insights LLM call failed", "Infer error",
         "Decay error: OperationalError SQLITE_BUSY at knowledge_graph.py:12",
         "Saved knowledge has pending projection repair"]
+
+
+def test_merging_duplicates_cleans_up_once(store, monkeypatch):
+    kg, *_ = store
+    boats = [_memory(kg, "fact", "Boat", f"The boat is called zanzibarquux{'.' * n}", n + 1) for n in range(4)]
+    old_table(kg, *((boat["id"], "zanzibarquux") for boat in boats))
+    monkeypatch.setattr(kg, "semantic_search", lambda *_args, **_options: boats)
+    cleaned = []
+    tidy = kg.drop_deleted_text
+    monkeypatch.setattr(kg, "drop_deleted_text", lambda there: cleaned.append(len(there)) or tidy(there))
+
+    assert kg.consolidate_duplicates() == 3
+
+    [left] = kg.list_entities(limit=10)
+    assert cleaned == [1] and old_ids(kg) == {left["id"]}

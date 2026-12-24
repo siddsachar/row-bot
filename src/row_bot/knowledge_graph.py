@@ -27,11 +27,13 @@ Public API is consumed by ``memory.py`` (thin backward-compatible wrapper),
 from __future__ import annotations
 
 import bisect
+import errno
 import hashlib
 import json
 import os
 import pathlib
 import re
+import shutil
 import sqlite3
 import time
 import uuid
@@ -502,6 +504,23 @@ def _clear_fts_index() -> None:
         conn.close()
 
 
+def _write_fts_rows(conn: sqlite3.Connection) -> None:
+    """The search index written anew from the saved memories; each entry has its memory's rowid."""
+    conn.execute(f"DELETE FROM {_FTS_TABLE}")
+    conn.execute(f"""INSERT INTO {_FTS_TABLE}(rowid,entity_id,subject,aliases,tags,description)
+        SELECT rowid,id,subject,aliases,tags,description FROM entities""")
+
+
+def _fts_rows_match(conn: sqlite3.Connection) -> bool:
+    """Whether every search entry has its memory's rowid and words."""
+    return not conn.execute("""SELECT EXISTS(
+        SELECT 1 FROM entities e LEFT JOIN entities_fts f ON f.rowid=e.rowid
+        WHERE f.entity_id IS NOT e.id OR f.subject IS NOT e.subject
+            OR f.aliases IS NOT e.aliases OR f.tags IS NOT e.tags
+            OR f.description IS NOT e.description
+    ) OR (SELECT COUNT(*) FROM entities)!=(SELECT COUNT(*) FROM entities_fts)""").fetchone()[0]
+
+
 def rebuild_fts_index(*, validate: Callable[[], None] | None = None) -> int:
     """Reconcile lexical rows in one source transaction, or report failure."""
     conn = _get_conn()
@@ -511,9 +530,7 @@ def rebuild_fts_index(*, validate: Callable[[], None] | None = None) -> int:
             validate()
         if not _ensure_fts(conn):
             raise KnowledgeProjectionIncomplete("Memory lexical indexing is unavailable")
-        conn.execute(f"DELETE FROM {_FTS_TABLE}")
-        conn.execute(f"""INSERT INTO {_FTS_TABLE}(rowid,entity_id,subject,aliases,tags,description)
-            SELECT rowid,id,subject,aliases,tags,description FROM entities""")
+        _write_fts_rows(conn)
         count = conn.execute("SELECT COUNT(*) FROM entities").fetchone()[0]
         conn.execute("UPDATE knowledge_projection_state SET lexical_error=NULL WHERE singleton=1")
         if validate is not None:
@@ -531,13 +548,7 @@ def _lexical_projection_current() -> bool:
         conn.execute("BEGIN")
         if _projection_state(conn)["lexical_error"] is not None:
             return False
-        mismatch = conn.execute("""SELECT EXISTS(
-            SELECT 1 FROM entities e LEFT JOIN entities_fts f ON f.rowid=e.rowid
-            WHERE f.entity_id IS NOT e.id OR f.subject IS NOT e.subject
-                OR f.aliases IS NOT e.aliases OR f.tags IS NOT e.tags
-                OR f.description IS NOT e.description
-        ) OR (SELECT COUNT(*) FROM entities)!=(SELECT COUNT(*) FROM entities_fts)""").fetchone()[0]
-        return not mismatch
+        return _fts_rows_match(conn)
     except sqlite3.DatabaseError:
         return False
     finally:
@@ -2818,11 +2829,49 @@ def drop_deleted_text(there: set[str]) -> None:
         if _has_table(conn, _FTS_TABLE):
             conn.execute(f"INSERT INTO {_FTS_TABLE}({_FTS_TABLE}) VALUES('optimize')")
             conn.commit()
-        # The write-ahead log still holds the pages as they were, for as long as anything has the database open.
-        if conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
-            raise sqlite3.OperationalError("memory.db is being read")
+        _empty_write_ahead_log(conn)
     finally:
         conn.close()
+
+
+#: memory.db's ``user_version`` once it has been compacted. In the file, so a restored older copy is compacted too.
+_COMPACTED = 1
+
+
+def compact_once() -> bool:
+    """Rewrite memory.db once: versions before 5.6 left the words of deleted memories in its unused space, and only
+    later deletes are overwritten. False, and logged, when the database was busy or the disk short; it is done
+    only once it succeeded, so the next sweep tries again.
+
+    ``VACUUM`` may give the memories other rowids, and the search index goes by them: it is checked in the same step.
+    """
+    try:
+        conn = _get_conn()
+        try:
+            if conn.execute("PRAGMA user_version").fetchone()[0] >= _COMPACTED:
+                return True
+            # The new copy is written beside the old one before it replaces it.
+            if shutil.disk_usage(os.path.dirname(DB_PATH)).free < 3 * os.path.getsize(DB_PATH):
+                raise OSError(errno.ENOSPC, "not enough free space")
+            conn.execute("VACUUM")
+            conn.execute("BEGIN IMMEDIATE")
+            if _has_table(conn, _FTS_TABLE) and not _fts_rows_match(conn):
+                _write_fts_rows(conn)
+            conn.commit()
+            _empty_write_ahead_log(conn)
+            conn.execute(f"PRAGMA user_version={_COMPACTED}")
+            return True
+        finally:
+            conn.close()
+    except Exception as error:
+        logger.warning("memory.db keeps the words of memories deleted long ago until the next sweep (%s)", error)
+        return False
+
+
+def _empty_write_ahead_log(conn: sqlite3.Connection) -> None:
+    """The write-ahead log still holds the pages as they were, for as long as anything has the database open."""
+    if conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
+        raise sqlite3.OperationalError("memory.db is being read")
 
 
 def _empty_old_table(conn: sqlite3.Connection) -> None:
@@ -4528,6 +4577,7 @@ def delete_all_entities() -> int:
     return count
 
 
+@memory_traces.together()
 def consolidate_duplicates(threshold: float = 0.90) -> int:
     """Scan all entities and merge near-duplicates by subject.
 

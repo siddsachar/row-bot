@@ -68,12 +68,16 @@ def clean_up(*, releasing: str = "") -> bool:
         logger.warning("Old records of deleted memories stay until the next sweep (%s)", type(error).__name__)
         return False
     done = True
+    journals = ((DREAMS, _blank_dream), (CHANGES, _blank_change), (RECALLS, _blank_recall))
     with LOCK:
         try:
             merged = _merges(_read(DREAMS))
         except (OSError, ValueError):
             merged = {}  # Its own turn below says so.
-        for name, blank in ((DREAMS, _blank_dream), (CHANGES, _blank_change), (RECALLS, _blank_recall)):
+        except Exception as error:  # Damaged, yet JSON: no reason for a delete to fail.
+            logger.warning("%s isn't as expected, so it was left as it is (%s)", DREAMS, type(error).__name__)
+            merged, done, journals = {}, False, journals[1:]
+        for name, blank in journals:
             try:
                 rows = _read(name)
                 # Every row, not the first that changes: any() would stop there.
@@ -83,6 +87,9 @@ def clean_up(*, releasing: str = "") -> bool:
                 logger.warning("%s isn't readable, so it was left as it is", name)
             except OSError as error:
                 logger.warning("%s keeps old text until the next sweep (%s)", name, type(error).__name__)
+                done = False
+            except Exception as error:
+                logger.warning("%s isn't as expected, so it was left as it is (%s)", name, type(error).__name__)
                 done = False
     try:
         kg.drop_deleted_text(there)
