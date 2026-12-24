@@ -47,7 +47,7 @@ def test_a_forget_says_which_notes_stay_and_settings_lists_and_deletes_them(serv
         body, run_headers = command(headers, reviewed, reviewed["review_id"])
         assert client.post(f"{BASE}/commands", headers=run_headers, json=body).json()["status"] == "completed"
 
-        kept = client.get("/api/v1/settings/snapshot", headers=headers).json()["wiki"]["kept_notes"]
+        kept = client.get("/api/v1/settings/wiki/copies", headers=headers).json()["notes"]
         assert kept["count"] == 1
         [note] = kept["items"]
         assert (note["name"], note["folder"], note["file"], note["whole"]) == ("Ada", "Kept notes", "Ada.md", False)
@@ -59,7 +59,7 @@ def test_a_forget_says_which_notes_stay_and_settings_lists_and_deletes_them(serv
         for _ in range(2):  # Twice is once.
             assert client.delete(url, headers=headers).json() == {"id": note["id"], "status": "deleted"}
         assert not file.exists()
-        assert client.get("/api/v1/settings/snapshot", headers=headers).json()["wiki"]["kept_notes"] is None
+        assert client.get("/api/v1/settings/wiki/copies", headers=headers).json()["notes"] is None
 
 
 def test_a_chat_is_forgotten_only_with_its_review_and_undo_puts_it_back(service, projection_stack):
