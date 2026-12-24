@@ -73,12 +73,21 @@ export function scopeWords(
     : `learned in ${projectNames[project] ?? 'this project'}`;
 }
 
+/** What a scope with no memories says, on a computer and a phone. */
+export function nothingInScope(
+  project: string,
+  projectNames: Readonly<Record<string, string>>,
+) {
+  return project === GENERAL
+    ? 'No general memories yet.'
+    : `Nothing learned in ${projectNames[project] ?? 'this project'} yet.`;
+}
+
 /**
- * The project filter's choices on a phone (P11; the desktop has Scope):
- * every memory, general memory, each project that taught a loaded one (with
- * its count), and a project opened from its page that has none loaded. A
- * deleted project's memories are general once its Undo ends, so every id
- * here has a name unless the list is still loading.
+ * The scopes Knowledge offers, the same on a computer and a phone:
+ * everything, general memory, and every project, with how many of the loaded
+ * memories it taught. A deleted project's memories are general once its Undo
+ * ends, so every id here has a name unless the list is still loading.
  */
 export function useProjectChoices(
   nodes: readonly KnowledgeGraphNode[],
@@ -90,27 +99,38 @@ export function useProjectChoices(
     for (const node of nodes)
       if (node.project_id)
         counts.set(node.project_id, (counts.get(node.project_id) ?? 0) + 1);
-    const taught = [...counts]
-      .map(([id, count]) => ({
-        id,
-        count,
-        name: projectNames[id] ?? 'A project',
-      }))
-      .sort((left, right) => left.name.localeCompare(right.name));
+    const ids = new Set([...Object.keys(projectNames), ...counts.keys()]);
+    if (project && project !== GENERAL) ids.add(project);
+    const choices = [
+      { value: '', name: 'Everything', label: 'Everything' },
+      {
+        value: GENERAL,
+        name: 'General, no project',
+        label: 'General, no project',
+      },
+      ...[...ids]
+        .map((id) => {
+          const name =
+            projectNames[id] ?? (id === project ? 'This project' : 'A project');
+          const count = counts.get(id);
+          return {
+            value: id,
+            name,
+            label: count
+              ? `${name} · ${plural(count, 'memory', 'memories')}`
+              : name,
+          };
+        })
+        .sort((left, right) => left.name.localeCompare(right.name)),
+    ];
     return {
       /** Without projects there is nothing to choose between. */
-      offered: taught.length > 0 || Boolean(project),
-      choices: [
-        { value: '', label: 'All memories' },
-        { value: GENERAL, label: 'General memory' },
-        ...taught.map((item) => ({
-          value: item.id,
-          label: `${item.name} · ${item.count.toLocaleString()}`,
-        })),
-        ...(project && project !== GENERAL && !counts.has(project)
-          ? [{ value: project, label: projectNames[project] ?? 'This project' }]
-          : []),
-      ],
+      offered: ids.size > 0 || Boolean(project),
+      choices,
+      /** The chosen scope's name, without its count. */
+      current:
+        choices.find((choice) => choice.value === project)?.name ??
+        'Everything',
     };
   }, [nodes, project, projectNames]);
 }
@@ -472,9 +492,9 @@ export default function MemoriesView({
       {visibleNodes.length === 0 &&
         (scopedOut ? (
           <div className="knowledge-stage-message">
-            <strong>Nothing {scopeWords(project, projectNames)} yet</strong>
+            <strong>{nothingInScope(project, projectNames)}</strong>
             <Button className="small" onClick={onShowEverything}>
-              Show every memory
+              Show all
             </Button>
           </div>
         ) : (

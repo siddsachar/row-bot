@@ -1351,11 +1351,18 @@ describe('memories learned in a project (5.6 P5)', () => {
     // Other memories exist: not "No memories yet", and another choice is a tap away.
     expect(screen.getByText('Nothing learned in Garden yet.')).toBeVisible();
     expect(screen.queryByText('No memories yet')).toBeNull();
-    await user.click(screen.getByRole('button', { name: 'Project: Garden' }));
+    await user.click(screen.getByRole('button', { name: 'Scope: Garden' }));
     expect(
       screen.getAllByRole('menuitem').map((item) => item.textContent),
-    ).toEqual(['All memories', 'General memory', 'Writing · 1', 'Garden']);
-    await user.click(screen.getByRole('menuitem', { name: 'Writing · 1' }));
+    ).toEqual([
+      'Everything',
+      'General, no project',
+      'Garden',
+      'Writing · 1 memory',
+    ]);
+    await user.click(
+      screen.getByRole('menuitem', { name: 'Writing · 1 memory' }),
+    );
     expect(phoneRows()).toEqual(['Alpha project']);
   });
 
@@ -1368,25 +1375,27 @@ describe('memories learned in a project (5.6 P5)', () => {
       />,
     );
     expect(phoneRows()).toHaveLength(3);
-    await user.click(
-      screen.getByRole('button', { name: 'Project: All memories' }),
-    );
+    await user.click(screen.getByRole('button', { name: 'Scope: Everything' }));
     expect(
       screen.getAllByRole('menuitem').map((item) => item.textContent),
-    ).toEqual(['All memories', 'General memory', 'Writing · 1']);
-    await user.click(screen.getByRole('menuitem', { name: 'Writing · 1' }));
+    ).toEqual(['Everything', 'General, no project', 'Writing · 1 memory']);
+    await user.click(
+      screen.getByRole('menuitem', { name: 'Writing · 1 memory' }),
+    );
     expect(phoneRows()).toEqual(['Alpha project']);
     expect(screen.getByText('Learned in Writing')).toBeVisible();
 
-    await user.click(screen.getByRole('button', { name: 'Project: Writing' }));
-    await user.click(screen.getByRole('menuitem', { name: 'General memory' }));
+    await user.click(screen.getByRole('button', { name: 'Scope: Writing' }));
+    await user.click(
+      screen.getByRole('menuitem', { name: 'General, no project' }),
+    );
     expect(phoneRows()).toEqual(['User', 'Quiet preference']);
     await user.click(screen.getByRole('button', { name: 'Show all' }));
     expect(phoneRows()).toHaveLength(3);
 
-    // While every memory is general there is nothing to choose between.
-    rerender(<KnowledgeHome {...props({ projectNames: names })} />);
-    expect(screen.queryByRole('button', { name: /^Project:/ })).toBeNull();
+    // Without projects there is nothing to choose between.
+    rerender(<KnowledgeHome {...props()} />);
+    expect(screen.queryByRole('button', { name: /^Scope:/ })).toBeNull();
   });
 
   it('has no Scope while every memory is general and there are no projects', () => {
@@ -1407,10 +1416,29 @@ describe('memories learned in a project (5.6 P5)', () => {
       screen.getByRole('combobox', { name: 'Scope' }),
       'p-empty',
     );
-    expect(screen.getByText('Nothing learned in Garden yet')).toBeVisible();
-    await user.click(screen.getByRole('button', { name: 'Show every memory' }));
+    expect(screen.getByText('Nothing learned in Garden yet.')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Show all' }));
     expect(screen.getByRole('combobox', { name: 'Scope' })).toHaveValue('');
     expect(listedMemories()).toHaveLength(3);
+  });
+
+  it('says so when no memory is general', async () => {
+    const user = userEvent.setup();
+    const taught = {
+      ...populated,
+      nodes: populated.nodes.map((node) => ({
+        ...node,
+        project_id: 'p-writing',
+      })),
+    };
+    render(
+      <KnowledgeHome {...props({ snapshot: taught, projectNames: names })} />,
+    );
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: 'Scope' }),
+      'general',
+    );
+    expect(screen.getByText('No general memories yet.')).toBeVisible();
   });
 
   it("opens on one project's memories from its project page", () => {

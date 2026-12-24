@@ -46,11 +46,11 @@ import KnowledgeDocuments, {
 import KnowledgeSearch from './KnowledgeSearch';
 import MemoriesView, {
   BULK_LIMIT,
-  GENERAL,
   MemoryFilters,
   availabilityCopy,
   inProject,
   useMemoryFilters,
+  useProjectChoices,
 } from './MemoriesView';
 import MemoryPanel, { type MemoryDetailRecord } from './MemoryPanel';
 import PhoneKnowledge from './PhoneKnowledge';
@@ -98,23 +98,9 @@ function ScopePicker({
   nodes: readonly KnowledgeGraphNode[];
   projectNames: Readonly<Record<string, string>>;
 }) {
-  const projects = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const node of nodes)
-      if (node.project_id)
-        counts.set(node.project_id, (counts.get(node.project_id) ?? 0) + 1);
-    const ids = new Set([...Object.keys(projectNames), ...counts.keys()]);
-    if (value && value !== GENERAL) ids.add(value);
-    return [...ids]
-      .map((id) => ({
-        id,
-        count: counts.get(id) ?? 0,
-        name: projectNames[id] ?? (id === value ? 'This project' : 'A project'),
-      }))
-      .sort((left, right) => left.name.localeCompare(right.name));
-  }, [nodes, projectNames, value]);
+  const { offered, choices } = useProjectChoices(nodes, value, projectNames);
   // Without projects there is nothing to scope to.
-  if (!projects.length && !value) return null;
+  if (!offered) return null;
   return (
     <label className="knowledge-scope">
       <span>Scope</span>
@@ -123,13 +109,9 @@ function ScopePicker({
         value={value}
         onChange={(event) => onChange(event.currentTarget.value)}
       >
-        <option value="">Everything</option>
-        <option value={GENERAL}>General, no project</option>
-        {projects.map((item) => (
-          <option key={item.id} value={item.id}>
-            {item.count
-              ? `${item.name} · ${plural(item.count, 'memory', 'memories')}`
-              : item.name}
+        {choices.map((choice) => (
+          <option key={choice.value} value={choice.value}>
+            {choice.label}
           </option>
         ))}
       </Select>
