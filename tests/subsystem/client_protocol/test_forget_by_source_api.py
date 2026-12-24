@@ -59,3 +59,33 @@ def test_a_chat_is_forgotten_only_with_its_review_and_undo_puts_it_back(service,
 
         unknown = client.post(f"{BASE}/commands/{uuid4()}/undo", headers=headers)
         assert unknown.status_code == 410 and unknown.json()["code"] == "knowledge_undo_expired"
+
+
+def test_a_kept_copy_is_listed_and_deleted_now_only_by_a_signed_session(service, projection_stack):
+    kg = projection_stack[0]
+    ours = kg.save_entity("fact", "Clinic visit", "Learned in chat A.", source="extraction",
+                          properties={"source_thread_id": "chat-a"})
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        reviewed = client.post(f"{BASE}/review", headers=headers, json={
+            "action": "knowledge.forget_source", "catalog_revision": "0" * 64, "targets": [], "source": SOURCE}).json()
+        body, run_headers = command(headers, reviewed, reviewed["review_id"])
+        assert client.post(f"{BASE}/commands", headers=run_headers, json=body).status_code == 200
+
+        copies = client.get("/api/v1/knowledge/forget-copies", headers=headers,
+                            params={"kind": "chat", "source_id": "chat-a"})
+        assert copies.status_code == 200, copies.text
+        assert [copy["command_id"] for copy in copies.json()["copies"]] == [body["command_id"]]
+        assert copies.json()["copies"][0]["forgotten_count"] == 1 and "Clinic" not in copies.text
+
+        assert client.delete(f"{BASE}/commands/{body['command_id']}/copy").status_code in {401, 403}
+        assert client.get("/api/v1/knowledge/forget-copies", headers=headers,
+                          params={"kind": "chat", "source_id": "chat-a"}).json()["copies"]
+        deleted = client.delete(f"{BASE}/commands/{body['command_id']}/copy", headers=headers)
+        assert deleted.status_code == 200, deleted.text
+        assert deleted.json() == {"command_id": body["command_id"], "status": "deleted"}
+        assert client.get("/api/v1/knowledge/forget-copies", headers=headers,
+                          params={"kind": "chat", "source_id": "chat-a"}).json()["copies"] == []
+        final = client.post(f"{BASE}/commands/{body['command_id']}/undo", headers=headers)
+        assert final.status_code == 410 and final.json()["code"] == "knowledge_undo_expired"
+        assert kg.get_entity(ours["id"]) is None

@@ -29,7 +29,7 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Iterable
 
-from row_bot import file_replace, profile_restore
+from row_bot import file_replace, kept_copies, profile_restore
 from row_bot.profile_restore import SECRET_ENTRIES, SECRET_NAMES, is_outside, kept_in_place, outside_profile
 
 FORMAT = "row-bot-backup"
@@ -109,9 +109,9 @@ def _files(data_dir: Path, outside: dict) -> list[Path]:
                 continue  # the workspace and this backup's own folder, when they sit in the data folder
             if any(part.endswith(("-wal", "-shm")) for part in relative.parts):
                 continue
-            # What the person forgot (knowledge_graph.FORGET_FOLDER, 5.6 F2): its 30-day copy is only for Undo,
-            # and a backup that kept it would outlive the 30 days.
-            if relative.parts[0] == "knowledge_forget":
+            # What the person removed (5.6 F2): its 30-day copy is only for Undo, and a backup that kept it
+            # would outlive the 30 days.
+            if relative.parts[0] in kept_copies.FOLDERS:
                 continue
             if relative.parts[0] == "media" and (_UPLOAD_STAGING.fullmatch(path.name)
                                                  or _LIVE_PIECE.fullmatch(path.name)):
