@@ -82,7 +82,7 @@ def pending(layout: InstallLayout) -> bool:
 def clear(layout: InstallLayout) -> None:
     if layout.root is None:
         return
-    with install_layout.state_lock(layout.root):
+    with install_layout.state_lock(layout.root, "clear the old-install note"):
         state = install_layout.read_state(layout.root)
         if state is not None and STATE_KEY in state.extra:
             state.extra.pop(STATE_KEY, None)

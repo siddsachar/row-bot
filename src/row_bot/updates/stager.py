@@ -761,7 +761,7 @@ class Stager:
 def mark_ready(layout: install_layout.InstallLayout, version: str, *, staged_at: str) -> None:
     """Set ``ready`` in ``state.json`` (and nothing else)."""
     assert layout.root is not None
-    with install_layout.state_lock(layout.root):
+    with install_layout.state_lock(layout.root, "mark ready"):
         state = install_layout.load_state(layout.root, layout.kind)
         if state is None:
             if layout.version is None:

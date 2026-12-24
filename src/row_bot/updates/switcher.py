@@ -164,7 +164,7 @@ def switch_to_ready(
     """
     if not layout.self_updating or layout.root is None:
         raise SwitchError("this install does not update itself")
-    with install_layout.state_lock(layout.root):
+    with install_layout.state_lock(layout.root, "switch"):
         state = install_layout.load_state(layout.root, layout.kind)
         if state is None or not state.ready:
             raise SwitchError("no update is ready")
@@ -232,7 +232,7 @@ def rollback(layout: InstallLayout, *, restart_reason: str | None = None) -> str
     """Repair: make ``previous`` active again (it starts at the next launch)."""
     if not layout.self_updating or layout.root is None:
         raise SwitchError("this install does not update itself")
-    with install_layout.state_lock(layout.root):
+    with install_layout.state_lock(layout.root, "repair"):
         state = install_layout.load_state(layout.root, layout.kind)
         if state is None or not state.previous or state.previous == state.active:
             raise SwitchError("there is no earlier version to go back to")
@@ -259,7 +259,7 @@ def clear_restart_reason(layout: InstallLayout) -> None:
     """The relaunch didn't happen: the person's own restart is a normal start."""
     if not layout.self_updating or layout.root is None:
         return
-    with install_layout.state_lock(layout.root):
+    with install_layout.state_lock(layout.root, "clear restart reason"):
         state = install_layout.read_state(layout.root)
         if state is not None and RESTART_REASON_KEY in state.extra:
             state.extra.pop(RESTART_REASON_KEY, None)
@@ -279,7 +279,7 @@ def consume_restart_reason(
     if not current.self_updating or current.root is None:
         return None
     # The launcher clears pending_verification in the same moments: under the lock neither undoes the other.
-    with install_layout.state_lock(current.root):
+    with install_layout.state_lock(current.root, "take the restart marker"):
         state = install_layout.read_state(current.root)
         if state is None or RESTART_REASON_KEY not in state.extra:
             return None

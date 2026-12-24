@@ -381,7 +381,7 @@ _state_lock_held = threading.local()
 
 
 @contextlib.contextmanager
-def state_lock(root: Path, *, wait: float = STATE_LOCK_WAIT_SECONDS) -> Iterator[None]:
+def state_lock(root: Path, operation: str, *, wait: float = STATE_LOCK_WAIT_SECONDS) -> Iterator[None]:
     """Hold ``R/.updates/state.lock`` while reading, changing and writing ``state.json``.
 
     The launcher (clearing ``pending_verification``) and the app it started
@@ -389,7 +389,10 @@ def state_lock(root: Path, *, wait: float = STATE_LOCK_WAIT_SECONDS) -> Iterator
     same moments, each from what it read: without the lock one write undid the
     other. Held with ``msvcrt.locking`` / ``fcntl.flock`` across processes and
     threads, waited for up to *wait* seconds; after that the change goes ahead
-    unlocked rather than block a start. Nested use in one thread is a no-op.
+    unlocked rather than block a start, logged once naming *operation*. The
+    lock is the OS's, on an open handle: it ends with the process that held
+    it, however that ended, and the file left behind holds nothing. Nested
+    use in one thread is a no-op.
     """
     if getattr(_state_lock_held, "depth", 0):
         _state_lock_held.depth += 1
@@ -422,7 +425,7 @@ def state_lock(root: Path, *, wait: float = STATE_LOCK_WAIT_SECONDS) -> Iterator
                 break
             except OSError:
                 if time.monotonic() >= deadline:
-                    logger.warning("state.json stayed locked for %.0fs; changing it anyway", wait)
+                    logger.warning("state.json stayed locked for %.0fs; %s changes it unlocked", wait, operation)
                     handle.close()
                     handle = None
                     break
@@ -581,7 +584,7 @@ def mark_verified(layout: InstallLayout) -> bool:
     """Clear ``pending_verification`` because the running version became ready."""
     if not layout.self_updating or layout.root is None or layout.version is None:
         return False
-    with state_lock(layout.root):
+    with state_lock(layout.root, "verify"):
         state = load_state(layout.root, layout.kind)
         if state is None or state.active != layout.version:
             return False
@@ -764,7 +767,7 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
     if args.command == "begin-launch":
-        with state_lock(args.root):
+        with state_lock(args.root, "begin-launch"):
             state = load_state(args.root, args.kind)
             if state is None:
                 return 1
