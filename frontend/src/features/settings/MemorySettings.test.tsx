@@ -180,6 +180,8 @@ it('Delete all reads the saved catalog itself and runs the reviewed deletion', a
       unsynced_count: 1,
       whole: [],
       whole_count: 0,
+      away: [],
+      away_count: 0,
     },
   };
   const maintenance: KnowledgeMaintenanceIO = {

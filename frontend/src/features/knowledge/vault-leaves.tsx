@@ -19,7 +19,7 @@ export function VaultLeaves({
   gone: 'forgotten' | 'deleted';
 }) {
   if (!leaves) return null;
-  const { notes, unsynced, whole } = leaves;
+  const { notes, unsynced, whole, away } = leaves;
   return (
     <>
       {notes.length > 0 && (
@@ -41,6 +41,12 @@ export function VaultLeaves({
           Row-Bot can’t tell your notes from the {gone} text in its copies of
           these wiki articles, so the copies stay in your vault until you delete
           them in Settings › Memory: {named(whole, leaves.whole_count)}.
+        </p>
+      )}
+      {away.length > 0 && (
+        <p>
+          These wiki vault folders aren’t connected now, so the {gone} text
+          stays there until they are back: {named(away, leaves.away_count)}.
         </p>
       )}
     </>

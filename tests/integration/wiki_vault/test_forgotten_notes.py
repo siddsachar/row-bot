@@ -116,7 +116,7 @@ def test_the_memorys_text_goes_after_thirty_days_and_the_notes_stay(ada, where):
     _learn_more(ada)
     reviewed = _review(ada)
     assert reviewed["vault"] == {"notes": ["Ada"], "unsynced": [], "whole": [], "notes_count": 1,
-                                 "unsynced_count": 0, "whole_count": 0, "folder": "Kept notes"}
+                                 "unsynced_count": 0, "whole_count": 0, "away": [], "away_count": 0, "folder": "Kept notes"}
 
     _run(ada, reviewed)
 
@@ -339,8 +339,8 @@ def test_the_copies_can_go_today(ada):
     _forget(ada)
     assert _holding(ada["vault"], [TEXT])
 
-    assert ada["wiki_vault"].copies_left([ada["id"]]) == ada["wiki_vault"].CopiesLeft([], [], [])
-    assert ada["wiki_vault"].delete_copies_now([ada["id"]]) == ada["wiki_vault"].CopiesLeft([], [], [])
+    assert ada["wiki_vault"].copies_left([ada["id"]]) == ada["wiki_vault"].CopiesLeft([], [], [], [])
+    assert ada["wiki_vault"].delete_copies_now([ada["id"]]) == ada["wiki_vault"].CopiesLeft([], [], [], [])
 
     assert _holding(ada["vault"], [TEXT]) == [] and NOTE in _notes(ada)["Ada.md"]
 
@@ -363,7 +363,31 @@ def test_a_copy_that_cannot_go_today_is_told_apart_from_one_that_stays(ada, monk
     assert (left.stay, left.failed, left.away) == ([], ["Ada"], [])
     assert _holding(ada["vault"], [TEXT])
 
-    assert wiki.delete_copies_now([ada["id"]]) == wiki.CopiesLeft([], [], [])
+    assert wiki.delete_copies_now([ada["id"]]) == wiki.CopiesLeft([], [], [], [])
+    assert _holding(ada["vault"], [TEXT]) == []
+
+
+def test_a_copy_that_cannot_be_opened_is_reported(ada, monkeypatch):
+    wiki = ada["wiki_vault"]
+    _forget(ada)
+    monkeypatch.setattr(wiki, "_known_copies", {})  # As in an app that has just started.
+    with monkeypatch.context() as held:
+        opened, read = Path.open, Path.read_bytes
+
+        def locked(real):
+            def open_one(path, *args, **kwargs):
+                if path.suffix == ".candidate":
+                    raise PermissionError("open in another app")
+                return real(path, *args, **kwargs)
+            return open_one
+
+        held.setattr(Path, "open", locked(opened))
+        held.setattr(Path, "read_bytes", locked(read))
+        assert wiki.copies_left([ada["id"]]).failed == ["a copy Row-Bot can’t open"]
+        assert "a copy Row-Bot can’t open" in wiki.delete_copies_now([ada["id"]]).failed
+    assert _holding(ada["vault"], [TEXT])
+
+    assert wiki.delete_copies_now([ada["id"]]) == wiki.CopiesLeft([], [], [], [])
     assert _holding(ada["vault"], [TEXT]) == []
 
 
@@ -377,7 +401,7 @@ def test_a_copy_that_cannot_be_split_is_named_before_it_is_kept_today(ada):
 
     named = wiki.copies_left([ada["id"]])
 
-    assert named == wiki.CopiesLeft(["Ada"], [], [])
+    assert named == wiki.CopiesLeft(["Ada"], [], [], [])
     assert before == {path: path.read_bytes() for path in ada["vault"].rglob("*") if path.is_file()}
     assert wiki.delete_copies_now([ada["id"]]) == named
 
@@ -388,7 +412,7 @@ def test_a_memory_saved_again_keeps_its_copies(ada):
     _undo(ada, command_id)
     before = _holding(ada["vault"], [TEXT])
 
-    assert ada["wiki_vault"].delete_copies_now([ada["id"]]) == ada["wiki_vault"].CopiesLeft([], [], [])
+    assert ada["wiki_vault"].delete_copies_now([ada["id"]]) == ada["wiki_vault"].CopiesLeft([], [], [], [])
 
     assert before and _holding(ada["vault"], [TEXT]) == before
 
@@ -432,6 +456,95 @@ def test_a_saved_memorys_copy_goes_once_its_notes_are_all_in_the_article(ada):
     _thirty_days_later(ada["vault"])
 
     assert _holding(ada["vault"], [TEXT]) == [] and NOTE in ada["path"].read_text(encoding="utf-8")
+
+
+CODE = "Gate 4417."
+
+
+def _with_a_short_memory(ada):
+    """Code, too short for an article: its text is in its kind's list, and in that list's copies."""
+    short = _learned(ada["kg"], "Code", CODE)
+    ada["wiki_vault"].rebuild_vault()
+    return short["id"]
+
+
+def test_deleting_the_copies_now_takes_a_short_memorys_text_from_the_lists_copies(ada):
+    ids = [ada["id"], _with_a_short_memory(ada)]
+    _forget(ada)
+    assert any(".row-bot-recovery" in name for name in _holding(ada["vault"], [CODE]))
+    wiki = ada["wiki_vault"]
+
+    assert wiki.copies_left(ids) == wiki.delete_copies_now(ids) == wiki.CopiesLeft([], [], [], [])
+
+    assert _holding(ada["vault"], [CODE, TEXT]) == []
+
+
+def test_a_lists_copy_from_before_56_goes_after_thirty_days(ada):
+    _with_a_short_memory(ada)
+    _forget(ada)
+    for sidecar in (ada["vault"] / "wiki" / ".row-bot-recovery").glob("*.json"):
+        note = json.loads(sidecar.read_text(encoding="utf-8"))
+        sidecar.write_text(json.dumps({name: note[name] for name in ("original", "expected_hash", "retained")}),
+                           encoding="utf-8")
+
+    _thirty_days_later(ada["vault"])
+
+    assert _holding(ada["vault"], [CODE]) == []
+
+
+def test_a_list_edited_by_hand_stays_and_is_named(ada):
+    short = _with_a_short_memory(ada)
+    path = ada["vault"] / "wiki" / "person" / "_index.md"
+    path.write_text(path.read_text(encoding="utf-8") + f"\n{NOTE}\n", encoding="utf-8")
+    assert _review(ada)["vault"]["unsynced"] == ["the list of kind “person”"]
+    _forget(ada)
+
+    left = ada["wiki_vault"].delete_copies_now([ada["id"], short])
+
+    assert (left.stay, left.edited, left.failed) == ([], ["the list of kind “person”"], [])
+    assert NOTE in path.read_text(encoding="utf-8")
+
+
+def test_an_article_that_was_not_taken_back_goes_with_the_copies(ada, monkeypatch):
+    with monkeypatch.context() as failed:
+        failed.setattr(ada["kg"], "_wiki_delete_entity", lambda entity: None)
+        _forget(ada)
+    assert ada["path"].is_file()
+
+    assert ada["wiki_vault"].delete_copies_now([ada["id"]]) == ada["wiki_vault"].CopiesLeft([], [], [], [])
+
+    assert _holding(ada["vault"], [TEXT]) == []
+
+
+def test_a_folder_that_is_not_there_is_named_until_its_copies_would_be_over(ada, tmp_path):
+    wiki = ada["wiki_vault"]
+    _forget(ada)
+    ada["vault"].rename(tmp_path / "unplugged")
+    name = ada["vault"].name
+    entity = {"id": ada["id"], "entity_type": "person", "subject": "Ada"}
+
+    assert wiki.copies_left([ada["id"]]).away == wiki.delete_copies_now([ada["id"]]).away == [name]
+    assert wiki.deletion_leaves([entity])["away"] == [name]
+
+    # Its drive is there, so the folder was moved or deleted: it isn't named for ever.
+    seen = wiki._CONFIG_PATH.with_name("wiki_vaults_seen.json")
+    seen.write_text(json.dumps({folder: at - 31 * 86400 for folder, at in json.loads(
+        seen.read_text(encoding="utf-8")).items()}), encoding="utf-8")
+    assert wiki.copies_left([ada["id"]]).away == wiki.deletion_leaves([entity])["away"] == []
+
+    (tmp_path / "unplugged").rename(ada["vault"])
+    assert wiki.delete_copies_now([ada["id"]]) == wiki.CopiesLeft([], [], [], [])
+    assert _holding(ada["vault"], [TEXT]) == []
+
+
+def test_a_folder_on_a_missing_drive_is_always_named(ada, tmp_path):
+    wiki = ada["wiki_vault"]
+    wiki.set_vault_path(str(tmp_path / "drive" / "Notes"))
+    _forget(ada)
+    assert wiki.copies_left([ada["id"]]).away == []
+    (tmp_path / "drive").rename(tmp_path / "taken out")
+
+    assert wiki.copies_left([ada["id"]]).away == ["Notes"]
 
 
 def test_the_clean_up_reaches_a_vault_turned_off_and_a_folder_used_before(ada, tmp_path):

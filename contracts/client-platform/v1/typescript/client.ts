@@ -2837,6 +2837,8 @@ export type KnowledgeTypeCount = {
   "kind": string;
 };
 export type KnowledgeVaultLeaves = {
+  "away": Array<string>;
+  "away_count": number;
   "folder": string;
   "notes": Array<string>;
   "notes_count": number;
@@ -16053,8 +16055,10 @@ const wireDefs: Record<string, any> = {
 },
 "KnowledgeVaultLeaves": {
 "additionalProperties": false,
-"description": "What of the wiki vault stays when the reviewed memories go, by name: a person's own notes (in ``folder``),\narticles with edits no sync took, and those with a copy whose text can't be told apart.",
+"description": "What of the wiki vault stays when the reviewed memories go, by name: a person's own notes (in ``folder``),\narticles with edits no sync took, those with a copy whose text can't be told apart, and vault folders that\naren't connected (``away``).",
 "properties": {
+"away": {"items":{"maxLength":512,"type":"string"},"maxItems":5,"title":"Away","type":"array"},
+"away_count": {"maximum":9007199254740991,"minimum":0,"title":"Away Count","type":"integer"},
 "folder": {"maxLength":64,"title":"Folder","type":"string"},
 "notes": {"items":{"maxLength":512,"type":"string"},"maxItems":5,"title":"Notes","type":"array"},
 "notes_count": {"maximum":9007199254740991,"minimum":0,"title":"Notes Count","type":"integer"},
@@ -16063,7 +16067,7 @@ const wireDefs: Record<string, any> = {
 "whole": {"items":{"maxLength":512,"type":"string"},"maxItems":5,"title":"Whole","type":"array"},
 "whole_count": {"maximum":9007199254740991,"minimum":0,"title":"Whole Count","type":"integer"},
 },
-"required": ["folder","notes","notes_count","unsynced","unsynced_count","whole","whole_count"],
+"required": ["away","away_count","folder","notes","notes_count","unsynced","unsynced_count","whole","whole_count"],
 "title": "KnowledgeVaultLeaves",
 "type": "object",
 },

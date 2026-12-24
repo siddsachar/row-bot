@@ -175,10 +175,40 @@ def _vaults_written() -> list[pathlib.Path]:
 
 
 def _vaults_away() -> list[pathlib.Path]:
-    """Folders Row-Bot wrote to that aren't there now. One never chosen, the default, was never written if missing."""
-    default = os.path.normcase(str(_DEFAULT_CONFIG["vault_path"]))
+    """Folders Row-Bot wrote to that aren't there now. The default one was never written unless it was seen."""
+    default, seen = os.path.normcase(str(_DEFAULT_CONFIG["vault_path"])), _vaults_seen()
     return [folder for folder in _vaults_known()
-            if os.path.normcase(str(folder)) != default and not folder.is_dir()]
+            if not folder.is_dir() and (os.path.normcase(str(folder)) != default or str(folder) in seen)]
+
+
+def _away_with_copies() -> list[str]:
+    """The names of folders that aren't there now and may still hold deleted memories' text. One whose drive is
+    missing may; one gone from a drive that is there was moved or deleted, and is named for 30 days."""
+    recent, seen = time.time() - RECOVERY_KEEP_DAYS * 86400, _vaults_seen()
+    return list(dict.fromkeys(folder.name or str(folder) for folder in _vaults_away()
+                              if not folder.parent.is_dir() or seen.get(str(folder), 0) > recent))
+
+
+def _vaults_seen() -> dict[str, float]:
+    """When Row-Bot last found each folder it wrote to. Kept apart from the settings: a Settings page open
+    meanwhile would find those changed."""
+    try:
+        seen = json.loads(_CONFIG_PATH.with_name("wiki_vaults_seen.json").read_text(encoding="utf-8"))
+        return {str(folder): float(at) for folder, at in seen.items()}
+    except (OSError, ValueError, TypeError, AttributeError):
+        return {}
+
+
+def _note_vaults_seen() -> None:
+    """Once a day at most, for each folder that is there."""
+    from row_bot.providers.config import write_provider_metadata
+    seen, now = _vaults_seen(), time.time()
+    new = {str(folder): now for folder in _vaults_written() if not 0 <= now - seen.get(str(folder), 0) < 86400}
+    if new:
+        try:
+            write_provider_metadata(_CONFIG_PATH.with_name("wiki_vaults_seen.json"), {**seen, **new})
+        except OSError:
+            logger.debug("When the vault folders were last there wasn't written down", exc_info=True)
 
 
 def _owe_deletion(folders: Iterable[pathlib.Path], entity: dict) -> None:
@@ -1054,6 +1084,7 @@ def delete_entity_md(entity: dict, *, only_if_entity_absent: bool = False,
                 return
         if away:
             _owe_deletion(away, entity)
+        _note_vaults_seen()
         for folder in folders:
             with _in_vault(folder):
                 manifest = _manifest_for_write(**strict) if enabled and folder == current else _read_manifest()
@@ -1119,6 +1150,8 @@ class _Copy:
     note: dict[str, Any]  # What was written down beside it; empty when nothing was.
     entity_id: str | None
     aside: float  # When it was put aside.
+    subject: str = ""
+    kind: str = ""  # A list of memories rather than an article: which kind of memory it lists.
 
     @classmethod
     def of(cls, path: pathlib.Path, aside: float | None = None) -> _Copy:
@@ -1142,27 +1175,33 @@ class _Copy:
             if not isinstance(note, dict):
                 raise ValueError("Invalid recovery note")
             aside = sidecar.stat().st_mtime  # The copy itself keeps the time it was written.
-        identifier = note.get("entity_id")
-        if not identifier:
+        identifier, subject, kind = note.get("entity_id"), "", ""
+        if not identifier and note.get("original"):
+            kind = _list_kind(str(note["original"]))
+        if not identifier and not kind:
             with path.open(encoding="utf-8", errors="replace") as handle:
-                found = _COPY_ID.search(handle.read(4096).partition("\n# ")[0])
+                head = handle.read(4096)
+            found = _COPY_ID.search(head.partition("\n# ")[0])
+            if not found and not note and head.startswith(_AUTO_HEADER.strip()):
+                title = re.match(r"\s*# (.+)", head[len(_AUTO_HEADER.strip()):])
+                kind = title.group(1).strip().lower() if title else ""
             if found:
                 try:
                     identifier = json.loads(found.group(1))
                 except ValueError:
                     identifier = found.group(1).strip("\"'")
+                title = re.search(r"^# (.+)", head, re.MULTILINE)
+                subject = title.group(1).strip() if title else ""
         return cls(path, note, str(identifier) if identifier else None,
-                   path.stat().st_mtime if aside is None else aside)
+                   path.stat().st_mtime if aside is None else aside, subject, kind)
 
     def name(self) -> str:
         """Its article's name, as a person knows it."""
+        if self.kind:
+            return _list_name(self.kind)
         if self.note.get("original"):
             return pathlib.PurePosixPath(str(self.note["original"])).stem
-        try:
-            parsed = _parse_entity_text(self.path.read_text(encoding="utf-8", errors="replace")) or {}
-        except OSError:
-            parsed = {}
-        return str(parsed.get("subject") or self.path.name)
+        return self.subject or self.path.name
 
     def unedited_candidate(self) -> bool:
         name = self.path.name.removeprefix("own-")
@@ -1194,7 +1233,7 @@ class _Copy:
 
     def _own(self) -> tuple[wiki_notes.OwnText, list[str]]:
         if self.path.suffix == ".retained":
-            if self.note.get("row_bot_only") is True:
+            if self.note.get("row_bot_only") is True or self.kind:  # No sync ever takes a list.
                 return wiki_notes.OwnText(), []
             if "own" in self.note:
                 return wiki_notes.OwnText.load(self.note["own"]), []
@@ -1225,6 +1264,28 @@ class _Copy:
             self.path.with_suffix(".json").unlink(missing_ok=True)
 
 
+def _list_kind(relative: str) -> str:
+    """Which kind of memory a list Row-Bot writes is for; empty for an article."""
+    path = pathlib.PurePosixPath(relative)
+    return path.parent.name or "all" if path.name in {"_index.md", "index.md"} else ""
+
+
+def _list_name(kind: str) -> str:
+    return f"the list of kind “{kind}”"
+
+
+def _names_in_list(data: bytes) -> set[str]:
+    """The short memories whose whole text a list holds."""
+    return {name for name in re.findall(r"^- \*\*(.+?)\*\*(?::|[ \t]*$)",
+                                        wiki_notes.normal(data.decode("utf-8", errors="replace")), re.MULTILINE)}
+
+
+def _candidates_in_use(manifest: dict) -> set[str]:
+    """File names of the staged copies that are a published file's, or a waiting one's, other name."""
+    return {str(entry.get("candidate") or "").rpartition("/")[2] for section in ("files", "conflicts", "pending")
+            for entry in (manifest.get(section) or {}).values() if isinstance(entry, dict)}
+
+
 _known_copies: dict[str, tuple[tuple[tuple[int, int], ...], float | None, _Copy]] = {}
 
 
@@ -1244,8 +1305,9 @@ def _notes_unrecorded(path: pathlib.Path) -> tuple[wiki_notes.OwnText, list[str]
     return wiki_notes.read_copy(text)
 
 
-def _copies() -> Iterator[_Copy]:
-    """Every copy in the recovery folder, and the hashed articles the naming tidy moved out."""
+def _copies(unread: list[pathlib.Path] | None = None) -> Iterator[_Copy]:
+    """Every copy in the recovery folder, and the hashed articles the naming tidy moved out. *unread* collects those
+    that can't be opened, so nobody can say whose they are."""
     folder = get_vault_path() / "wiki" / ".row-bot-recovery"
     found = [(path, None) for path in folder.iterdir()
              if path.suffix in {".retained", ".candidate"}] if folder.is_dir() else []
@@ -1261,6 +1323,8 @@ def _copies() -> Iterator[_Copy]:
             if not path.is_symlink() and path.is_file():
                 yield _Copy.of(path, moved)
         except (OSError, ValueError):
+            if unread is not None:
+                unread.append(path)
             logger.debug("Recovery copy %s left in place", path.name, exc_info=True)
 
 
@@ -1299,7 +1363,7 @@ def _set_notes_aside(manifest: dict, copy: _Copy) -> bool:
               "copies": sorted({*(saved.get("copies") or []), copy.path.name})}
     if both != had or lines != had_unsure or not saved:
         subject = str((_parse_entity_text(copy.path.read_text(encoding="utf-8")) or {}).get("subject")
-                      or pathlib.PurePosixPath(copy.article()).stem)
+                      or copy.name())
         data = wiki_notes.notes_file(subject, both, lines).encode("utf-8")
         old = _notes_path(saved["notes"]) if saved.get("notes") else None
         # A file the person changed, moved or deleted since stays that way: what is new goes in another.
@@ -1382,7 +1446,7 @@ def _forget_conflicts(manifest: dict, gone: Collection[str]) -> bool:
 def prune_recovery_copies(*, everything: bool = False, manifest: dict | None = None,
                           only: Collection[str] = ()) -> int:
     """Remove copies older than ``RECOVERY_KEEP_DAYS`` (all of them with ``everything``; now those of the memories
-    in *only*). Called with the export lock held; returns how many files went.
+    in *only*, and of the lists, which may hold their text). Called with the export lock held; returns how many files went.
 
     A saved memory's copy goes only if all of the person's own text in it is in the article now: before 5.6 a sync
     left that text in the copy alone. A deleted memory's copy goes once the person's own text is in the notes
@@ -1414,8 +1478,9 @@ def prune_recovery_copies(*, everything: bool = False, manifest: dict | None = N
     owned = _articles_of(manifest)
 
     def now(copy: _Copy) -> Iterator[str]:
-        for relative in {*(name for name, _ in owned.get(str(copy.entity_id), ())), *([str(copy.note["original"])] if copy.note.get("original")
-                                                                else [])}:
+        for relative in {*(name for name, _ in owned.get(str(copy.entity_id), ())), str(copy.note.get("original") or "")}:
+            if not relative:
+                continue
             path = _wiki_path(relative)
             if path.is_file() and not (copy.path.suffix == ".candidate" and os.path.samefile(path, copy.path)):
                 yield path.read_text(encoding="utf-8", errors="replace")
@@ -1424,7 +1489,7 @@ def prune_recovery_copies(*, everything: bool = False, manifest: dict | None = N
         try:
             if f".row-bot-recovery/{copy.path.name}" in named:
                 continue
-            due = everything or copy.entity_id in only or copy.aside <= cutoff
+            due = everything or copy.entity_id in only or bool(only and copy.kind) or copy.aside <= cutoff
             if copy.entity_id is not None and copy.entity_id not in saved:
                 changed |= _set_notes_aside(manifest, copy)
             elif not due or not copy.nothing_lost(now(copy)):
@@ -1460,6 +1525,7 @@ def prune_recovery_copies(*, everything: bool = False, manifest: dict | None = N
 def clean_up_vaults() -> None:
     """The 30-day clean-up of every folder Row-Bot wrote to, whatever is exported and with the vault off too. Run by
     the kept copies' sweep."""
+    _note_vaults_seen()
     try:
         _settle_deletions()
     except Exception as error:  # Still owed: tried again at the next sweep.
@@ -1478,85 +1544,128 @@ def clean_up_vaults() -> None:
 
 @dataclass(frozen=True)
 class CopiesLeft:
-    """What the vault keeps, or still has, of deleted memories' recovery copies, by article name."""
+    """Where deleted memories' text is still in the vault, by article name (a folder's own name for ``away``)."""
 
-    stay: list[str]  # Kept whole: the person's text can't be told apart from the memory's.
-    failed: list[str]  # Should be gone and isn't: a file open in another app, say.
-    away: list[str]  # Folders that aren't there now (an unplugged drive): theirs go when the folder is back.
+    stay: list[str]  # Copies kept whole: the person's text can't be told apart from the memory's.
+    edited: list[str]  # Articles and lists with an edit no sync took: they are the person's to delete.
+    failed: list[str]  # Should be gone and isn't, or can't be read: a file open in another app, say.
+    away: list[str]  # Folders that aren't there now (an unplugged drive): theirs go once they are back.
+
+
+def _where_left(gone: Collection[str], subjects: Collection[str], manifest: dict, *, after: bool
+                ) -> tuple[dict[str, None], dict[str, None], dict[str, None]]:
+    """Of the folder worked in, what stays whole, what is edited, and what couldn't be read or (*after* a deletion)
+    is still there. *subjects* are the saved memories'."""
+    stay: dict[str, None] = {}
+    edited: dict[str, None] = {}
+    failed: dict[str, None] = {}
+    for relative, entry in manifest["files"].items():
+        path, listed = _wiki_path(relative), _list_kind(relative)
+        if entry.get("managed") is False or not path.is_file() or not (entry.get("entity_id") in gone or listed):
+            continue
+        name = _list_name(listed) if listed else path.stem
+        try:
+            data = path.read_bytes()
+            if listed and _names_in_list(data) <= set(subjects):
+                continue
+            if _digest(data) != entry["hash"]:
+                edited[name] = None
+            elif after:
+                failed[name] = None
+        except OSError:
+            failed[name] = None
+    in_use = _candidates_in_use(manifest)
+    unread: list[pathlib.Path] = []
+    for copy in _copies(unread):
+        if copy.entity_id not in gone and not copy.kind or copy.path.name in in_use:
+            continue
+        try:
+            if copy.kind:
+                if _names_in_list(copy.path.read_bytes()) <= set(subjects):
+                    continue
+                if not copy.nothing_lost(()):
+                    raise wiki_notes.NotTaken(wiki_notes.UNREADABLE)
+            else:
+                copy.notes()
+            if after:
+                failed[copy.name()] = None
+        except wiki_notes.NotTaken:
+            stay[copy.name()] = None
+        except (OSError, ValueError):
+            failed[copy.name()] = None
+    if any(path.name not in in_use for path in unread):
+        failed["a copy Row-Bot can’t open"] = None
+    return stay, edited, failed
 
 
 def copies_left(entity_ids: Collection[str]) -> CopiesLeft:
     """What :func:`delete_copies_now` would leave, for the dialog before it. Reads only."""
     wanted = {str(identifier) for identifier in entity_ids}
     stay: dict[str, None] = {}
+    edited: dict[str, None] = {}
     failed: dict[str, None] = {}
     folders = _vaults_written()
-    if folders:
-        wanted -= {str(entity["id"]) for entity in saved_entities_read_only("id")}
-    for folder in folders:
+    saved = list(saved_entities_read_only("id, subject")) if folders else []
+    gone, subjects = wanted - {str(entity["id"]) for entity in saved}, {str(entity["subject"]) for entity in saved}
+    for folder in folders if gone else ():
         with _in_vault(folder):
-            for copy in _copies():
-                if copy.entity_id not in wanted:
-                    continue
-                try:
-                    copy.notes()
-                except wiki_notes.NotTaken:
-                    stay[copy.name()] = None
-                except (OSError, ValueError):
-                    failed[copy.name()] = None
-    return CopiesLeft(list(stay), list(failed), [folder.name for folder in _vaults_away()])
+            for found, here in zip((stay, edited, failed), _where_left(gone, subjects, _read_manifest(), after=False)):
+                found.update(here)
+    return CopiesLeft(list(stay), list(edited), list(failed), _away_with_copies() if wanted else [])
 
 
 def delete_copies_now(entity_ids: Collection[str]) -> CopiesLeft:
     """Delete the vault's copies of deleted memories today rather than in 30 days, the person's own notes set aside
-    first. A memory that is saved again keeps its copies. Safe to call twice."""
+    first, and Row-Bot's old lists, which held short memories' text. An article still in place goes too. A memory
+    that is saved again keeps its copies. Safe to call twice."""
     wanted = {str(identifier) for identifier in entity_ids}
     stay: dict[str, None] = {}
+    edited: dict[str, None] = {}
     failed: dict[str, None] = {}
     for folder in _vaults_written():
         with _export_lock, _in_vault(folder):
             gone = wanted - _saved_ids()
+            if not gone:
+                continue
+            manifest = _read_manifest()
+            for identifier in gone & {str(entry.get("entity_id")) for entry in manifest["files"].values()}:
+                _retire_deleted(manifest, identifier)
             prune_recovery_copies(only=gone)
-            for copy in _copies():
-                if copy.entity_id not in gone:
-                    continue
-                try:
-                    copy.notes()
-                    failed[copy.name()] = None
-                except wiki_notes.NotTaken:
-                    stay[copy.name()] = None
-                except (OSError, ValueError):
-                    failed[copy.name()] = None
-    return CopiesLeft(list(stay), list(failed), [folder.name for folder in _vaults_away()])
+            subjects = {str(entity["subject"]) for entity in saved_entities_read_only("subject")}
+            for found, here in zip((stay, edited, failed), _where_left(gone, subjects, _read_manifest(), after=True)):
+                found.update(here)
+    return CopiesLeft(list(stay), list(edited), list(failed), _away_with_copies() if wanted else [])
 
 
 def deletion_leaves(entities: Iterable[dict]) -> dict[str, list[str]]:
     """What of the vault stays when these memories are deleted, for the dialog that asks, by article name: ``notes``
     those that hold a person's own text, ``unsynced`` those with an edit no sync took (they stay where they are),
-    ``whole`` those with a copy whose text can't be told apart. Reads only."""
-    subjects: dict[str, str] = {}
-    kinds: dict[str, set[str]] = {}
-    for entity in entities:
-        subjects[str(entity["id"])] = str(entity.get("subject") or "")
-        if entity.get("subject"):
-            kinds.setdefault(_entity_type(entity), set()).add(str(entity["subject"]))
+    ``whole`` those with a copy whose text can't be told apart, ``away`` folders that aren't there now. Reads only."""
+    subjects = {str(entity["id"]): str(entity.get("subject") or "") for entity in entities}
+    names = {name for name in subjects.values() if name}
     notes: dict[str, None] = {}
     unsynced: dict[str, None] = {}
     whole: dict[str, None] = {}
     if not subjects:
-        return {"notes": [], "unsynced": [], "whole": []}
+        return {"notes": [], "unsynced": [], "whole": [], "away": []}
     for folder in _vaults_written():
         with _in_vault(folder):
             manifest = _read_manifest()
             for relative, entry in manifest["files"].items():
-                identifier = entry.get("entity_id")
-                if identifier not in subjects or entry.get("managed") is False:
+                identifier, listed = entry.get("entity_id"), _list_kind(relative)
+                if identifier not in subjects and not listed or entry.get("managed") is False:
                     continue
                 path = _wiki_path(relative)
                 if not path.is_file():
                     continue
-                if _digest(path.read_bytes()) != entry["hash"]:
-                    unsynced[path.stem] = None
+                data = path.read_bytes()
+                if _digest(data) != entry["hash"]:
+                    if not listed:
+                        unsynced[path.stem] = None
+                    elif _names_in_list(data) & names:  # A short memory's whole text, in a list edited by hand.
+                        unsynced[_list_name(listed)] = None
+                    continue
+                if listed:
                     continue
                 try:
                     if entry.get("own") or "wrote" not in entry and not _row_bot_only(path, entry) \
@@ -1564,24 +1673,21 @@ def deletion_leaves(entities: Iterable[dict]) -> dict[str, list[str]]:
                         notes[subjects[identifier]] = None
                 except wiki_notes.NotTaken:
                     whole[path.stem] = None
-            for kind, names in kinds.items():  # A list with a short memory's text, edited by hand.
-                relative = f"{kind}/_index.md"
-                entry, path = manifest["files"].get(relative), _wiki_path(relative)
-                if entry and entry.get("managed") is not False and path.is_file() \
-                        and _digest(path.read_bytes()) != entry["hash"] \
-                        and any(name in path.read_text(encoding="utf-8", errors="replace") for name in names):
-                    unsynced[f"the list of kind “{kind}”"] = None
+            in_use = _candidates_in_use(manifest)
             for copy in _copies():
-                if copy.entity_id not in subjects:
+                if copy.path.name in in_use or copy.entity_id not in subjects and not copy.kind:
                     continue
                 try:
-                    if any(copy.notes()):
-                        notes[subjects[copy.entity_id]] = None
+                    if copy.kind:
+                        if _names_in_list(copy.path.read_bytes()) & names and not copy.nothing_lost(()):
+                            whole[copy.name()] = None
+                    elif any(copy.notes()):
+                        notes[subjects[str(copy.entity_id)]] = None
                 except wiki_notes.NotTaken:
                     whole[copy.name()] = None
                 except (OSError, ValueError):
                     continue
-    return {"notes": list(notes), "unsynced": list(unsynced), "whole": list(whole)}
+    return {"notes": list(notes), "unsynced": list(unsynced), "whole": list(whole), "away": _away_with_copies()}
 
 
 @dataclass(frozen=True)
@@ -1601,7 +1707,8 @@ def kept_notes() -> list[KeptNotes]:
     found: list[KeptNotes] = []
     folders = _vaults_written()
     current = get_vault_path()
-    saved = {str(entity["id"]) for entity in saved_entities_read_only("id")} if folders else set()
+    entities = list(saved_entities_read_only("id, subject")) if folders else []
+    saved, subjects = {str(entity["id"]) for entity in entities}, {str(entity["subject"]) for entity in entities}
     for vault in folders:
         def add(path: pathlib.Path, name: str, whole: bool) -> None:
             relative = path.relative_to(vault).as_posix()
@@ -1615,11 +1722,17 @@ def kept_notes() -> list[KeptNotes]:
                 for path in sorted(folder.glob("*.md")) if folder.is_dir() else ():
                     if path.is_file() and not path.is_symlink():
                         add(path, path.stem, False)
-                copies = [copy for copy in _copies() if copy.entity_id is not None and copy.entity_id not in saved]
+                in_use = _candidates_in_use(_read_manifest())
+                copies = [copy for copy in _copies() if copy.path.name not in in_use
+                          and (copy.kind or copy.entity_id is not None and copy.entity_id not in saved)]
             except (OSError, ValueError):
                 continue
             for copy in copies:
                 try:
+                    if copy.kind:
+                        if copy.nothing_lost(()) or _names_in_list(copy.path.read_bytes()) <= subjects:
+                            continue
+                        raise wiki_notes.NotTaken(wiki_notes.UNREADABLE)
                     copy.notes()
                 except wiki_notes.NotTaken:
                     add(copy.path, copy.name(), True)

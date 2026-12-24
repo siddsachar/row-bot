@@ -48,8 +48,23 @@
     },
     "KnowledgeVaultLeaves": {
       "additionalProperties": false,
-      "description": "What of the wiki vault stays when the reviewed memories go, by name: a person's own notes (in ``folder``),\narticles with edits no sync took, and those with a copy whose text can't be told apart.",
+      "description": "What of the wiki vault stays when the reviewed memories go, by name: a person's own notes (in ``folder``),\narticles with edits no sync took, those with a copy whose text can't be told apart, and vault folders that\naren't connected (``away``).",
       "properties": {
+        "away": {
+          "items": {
+            "maxLength": 512,
+            "type": "string"
+          },
+          "maxItems": 5,
+          "title": "Away",
+          "type": "array"
+        },
+        "away_count": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "title": "Away Count",
+          "type": "integer"
+        },
         "folder": {
           "maxLength": 64,
           "title": "Folder",
@@ -106,9 +121,11 @@
         "notes",
         "unsynced",
         "whole",
+        "away",
         "notes_count",
         "unsynced_count",
-        "whole_count"
+        "whole_count",
+        "away_count"
       ],
       "title": "KnowledgeVaultLeaves",
       "type": "object"
