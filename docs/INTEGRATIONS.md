@@ -107,7 +107,9 @@ delivery, combined-search fields and catalog updates.
 Settings › Apps (MCP servers, packages and the built-in accounts and channels,
 one card per app) and Settings › Skills each list the person's own items first,
 then featured ones, then everything, searched locally as they type. Only an
-explicit **Search online catalogs** fans out to eligible catalogs. Official
+explicit **Refresh catalogs** (for skills, **Search online catalogs**) fans out to
+eligible catalogs. Only skill catalogs are sent the words; app and plugin
+catalogs are whole lists. Official
 Registry search always uses the local mirror; a catalog **Update** (Apps ›
 Advanced › Catalogs, or the optional schedule) is the only other time a catalog
 is contacted. Server eligibility remains authoritative. Source/publisher and

@@ -224,8 +224,9 @@ Existing preview references remain owner-bound; setup, secrets, approvals,
 profiles, idempotency and durability stay behind existing owners.
 
 Settings › Apps and Settings › Skills read local results as the person types
-(`GET /api/v1/integrations/items`); **Search online catalogs** is the one explicit
-online search. Item pages show full-width detail and run setup as server plans.
+(`GET /api/v1/integrations/items`). **Refresh catalogs** gets the app and plugin
+lists again and sends no words of the search; for skills, **Search online
+catalogs** does send them. Item pages show full-width detail and run setup as server plans.
 Client AbortSignals and generation/identity checks suppress late search and
 inspection output after navigation. Apps › Advanced › Catalogs shows provenance,
 age, update state, opt-in brokers and exact unavailable-source reasons. Setup and

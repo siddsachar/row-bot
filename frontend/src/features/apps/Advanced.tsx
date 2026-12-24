@@ -309,8 +309,8 @@ export default function Advanced() {
         <div className="app-section">
           <p className="settings-help">
             Row-Bot searches copies kept {place.on}. Updating fetches the latest
-            copy; what you type leaves {place.again} only when you choose Search
-            online catalogs in an Apps search.
+            copy. What you type leaves {place.again} only when you choose Search
+            online catalogs while looking for skills.
           </p>
           <ul className="catalog-list">
             {listed.map((source) => (
