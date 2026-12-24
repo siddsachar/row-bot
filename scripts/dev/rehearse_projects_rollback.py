@@ -5,10 +5,14 @@ data folder this branch has changed and still show every chat. This script copie
 ``make_large_profile.py`` and opens it in turn:
 
 1. with this branch: every chat listed, search, open, recall; projects made and chats moved where this branch
-   has them (its own ``row_bot.chat_projects``), with the timings of a 500-chat move;
-2. with the old checkout (its own ``src`` and ``.venv``): the same reads, the same chats listed, and one turn
-   with a scripted model on loopback;
-3. with this branch again: every project membership still there.
+   has them (its own ``row_bot.chat_projects``), with the timings of a 500-chat move; and, where it has them,
+   what else 5.6 writes for a project: documents linked (one always included), memories learned in it, a
+   workflow saved in it and a paused Keep going run on one of its chats;
+2. with the old checkout (its own ``src`` and ``.venv``): the same reads, the same chats, documents and
+   workflows listed, that project data read back as ordinary data, and one turn with a scripted model on
+   loopback;
+3. with this branch again: every project membership, document link, memory's project, workflow's project and
+   the paused run still there.
 
     uv run python scripts/dev/rehearse_projects_rollback.py --profile D:/scratch/large --old-checkout D:/scratch/v552
 
@@ -122,6 +126,22 @@ def _reads(results: dict) -> None:
     results["transcript_rows"] = shown
     results["categories"] = sorted(by_kind)
     results["recall_hits"] = len(knowledge_graph.fts_search_entities("garden", limit=20))
+    results["documents_listed"] = _timed(results, "list_every_document", _documents)
+    from row_bot import tasks
+
+    results["workflows_listed"] = sorted(task["id"] for task in tasks.list_tasks())
+
+
+def _documents() -> int:
+    from row_bot import knowledge_views
+
+    count, cursor = 0, None
+    while True:
+        page = knowledge_views.list_saved_documents(cursor=cursor, limit=100)
+        count += len(page.items)
+        cursor = page.next_cursor
+        if not cursor:
+            return count
 
 
 def _projects(results: dict) -> None:
@@ -142,6 +162,89 @@ def _projects(results: dict) -> None:
     _timed(results, "move_500_chats", lambda: chat_projects.move_conversations(bulk, made[2]["id"]))
     memberships.update({conversation_id: made[2]["id"] for conversation_id in bulk})
     results["projects"] = {"made": [project["id"] for project in made], "memberships": memberships}
+    results["project_data"] = _project_data(made[0]["id"], listed[0])
+
+
+def _properties(entity: dict) -> dict:
+    raw = entity.get("properties") or {}
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return {}
+    return dict(raw) if isinstance(raw, dict) else {}
+
+
+def _project_data(project_id: str, conversation_id: str) -> dict:
+    """What 5.6 writes for a project beyond its chats, made through this branch's own code where it has it."""
+    import sqlite3
+    from contextlib import closing
+
+    from row_bot import goals, knowledge_graph, project_memory, tasks
+    from row_bot.data_paths import get_row_bot_data_dir
+
+    data: dict = {"project": project_id}
+    try:
+        from row_bot import project_documents
+    except ImportError:
+        project_documents = None
+    jobs = get_row_bot_data_dir(create=False) / "document_ingestion" / "jobs.db"
+    if project_documents is not None and jobs.is_file():
+        with closing(sqlite3.connect(jobs)) as conn:
+            ids = [row[0] for row in conn.execute(
+                "SELECT document_id FROM document_records ORDER BY document_id LIMIT 3")]
+        if ids:
+            project_documents.add(project_id, ids)
+            from row_bot import chat_projects
+
+            chat_projects.set_always_include(project_id, ids[0], True)
+            data["documents"] = chat_projects.document_links(project_id)
+    tagged = {}
+    for entity in knowledge_graph.list_entities(limit=40):
+        if len(tagged) == 5:
+            break
+        properties = project_memory.tag(_properties(entity), project_id, entity.get("subject", ""))
+        if properties.get(project_memory.KEY) != project_id:
+            continue  # the person's own record stays general
+        knowledge_graph.update_entity(entity["id"], entity.get("description") or "", properties=properties)
+        tagged[entity["id"]] = entity.get("subject", "")
+    data["memories"] = tagged
+    data["workflow"] = tasks.create_task(name="Weekly writing notes", prompts=["Summarise this week's drafts."],
+                                         chat_project_id=project_id)
+    goals.start_goal(conversation_id, "Draft the chapter outline", done_means="An outline with five parts")
+    paused = goals.pause_goal(conversation_id)
+    data["goal"] = {"conversation": conversation_id, "id": paused["id"], "status": paused["status"]}
+    return data
+
+
+def _project_data_now(made: dict) -> dict:
+    """The project data *made* in the first phase as the Row-Bot running now reads it."""
+    from row_bot import goals, knowledge_graph, tasks
+
+    now: dict = {}
+    if "documents" in made:
+        try:
+            from row_bot import chat_projects
+        except ImportError:
+            now["documents"] = "none in this build"
+        else:
+            now["documents"] = chat_projects.document_links(made["project"])
+    memories = {}
+    for entity_id, subject in made["memories"].items():
+        entity = knowledge_graph.get_entity(entity_id)
+        recalled = {hit["id"] for hit in knowledge_graph.fts_search_entities(subject, limit=50)} if subject else set()
+        memories[entity_id] = {"found": entity is not None, "recalled": entity_id in recalled,
+                               "project": _properties(entity or {}).get("chat_project_id", "")}
+    now["memories"] = memories
+    task = tasks.get_task(made["workflow"]) or {}
+    now["workflow"] = {"found": bool(task), "name": task.get("name", ""),
+                       "project": task.get("chat_project_id", "")}
+    goal = goals.get_current_goal(made["goal"]["conversation"], include_terminal=True) or {}
+    now["goal"] = {"id": goal.get("id", ""), "status": goal.get("status", "")}
+    limit_reached = getattr(goals, "turn_limit_reached", None)
+    if goal and limit_reached is not None:
+        now["goal"]["old_limit_reached"] = bool(limit_reached(goal)) or bool(goals.time_limit_reached(goal))
+    return now
 
 
 def _memberships(results: dict) -> None:
@@ -225,6 +328,10 @@ def run_phase(phase: str, out: Path) -> None:
     _reads(results)
     if phase == "new-before":
         _projects(results)
+    else:
+        first = json.loads((out.parent / "new-before.json").read_text(encoding="utf-8"))
+        if isinstance(first.get("projects"), dict):
+            results["project_data_now"] = _project_data_now(first["project_data"])
     if phase == "old":
         _turn(results)
     if phase == "new-after":
@@ -233,6 +340,31 @@ def run_phase(phase: str, out: Path) -> None:
 
 
 # ── The rehearsal ──────────────────────────────────────────────────────────────────────────────────────────────
+
+
+def _project_data_checks(made: dict, old: dict, after: dict, old_workflows: list[str]) -> dict[str, bool]:
+    """The project data the first phase made, as the old build read it and as this branch finds it again."""
+    project = made["project"]
+    memories = made["memories"]
+    checks = {
+        "old reads the project's memories and recalls them": bool(memories) and all(
+            seen["found"] and seen["recalled"] for seen in old["memories"].values()),
+        "old reads the project's workflow": (
+            old["workflow"]["found"] and made["workflow"] in old_workflows
+            and old["workflow"]["name"] == "Weekly writing notes"),
+        "old sees the paused Keep going run, with no limit reached": (
+            old["goal"]["id"] == made["goal"]["id"] and old["goal"]["status"] == made["goal"]["status"] == "paused"
+            and old["goal"].get("old_limit_reached") is False),
+        "memories keep their project after the round trip": all(
+            seen["found"] and seen["project"] == project for seen in after["memories"].values()),
+        "workflow keeps its project after the round trip": after["workflow"]["project"] == project,
+        "paused run intact after the round trip": after["goal"] == {"id": made["goal"]["id"], "status": "paused"},
+    }
+    if "documents" in made:
+        checks["document links intact after the round trip"] = (
+            bool(made["documents"]) and after["documents"] == made["documents"]
+            and any(link["always_include"] for link in made["documents"]))
+    return checks
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -273,7 +405,12 @@ def main(argv: list[str] | None = None) -> int:
         "new lists every chat again": after["listed"] == before["listed"],
         "memberships intact after the round trip": (
             not isinstance(projects, dict) or after.get("memberships_now") == projects["memberships"]),
+        "old lists every document": rolled["documents_listed"] == before["documents_listed"],
+        "old lists every workflow": rolled["workflows_listed"] == after["workflows_listed"],
     }
+    if isinstance(projects, dict):
+        checks.update(_project_data_checks(before["project_data"], rolled["project_data_now"],
+                                           after["project_data_now"], rolled["workflows_listed"]))
     report = {"profile": str(profile), "copy": str(copy), "old_checkout": str(old), "checks": checks,
               "projects": projects if not isinstance(projects, dict) else f"{len(projects['memberships'])} chats moved",
               "chats_listed": len(before["listed"]),
