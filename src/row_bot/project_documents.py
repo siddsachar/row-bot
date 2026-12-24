@@ -1,0 +1,191 @@
+"""A project's documents (5.6 Projects P4): documents from Knowledge that every chat in the project searches.
+
+The links live in threads.db (``chat_projects``' ``chat_project_documents``); the documents stay in Knowledge,
+and this module reads their names and state from ``document_ingestion/jobs.db`` (read only). A document removed
+from Knowledge leaves every project at once: it is no longer listed, searched or named, whatever its link says.
+
+In a project chat, ``documents`` searches only the project's documents (when it has some), and the project's
+block in the prompt names them; documents set to **Always include** go in full within a share of the window
+(10% on a small one, 20% on a large one, Projects plan section 5), and the block says which didn't fit.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+import sqlite3
+from contextlib import closing
+from dataclasses import dataclass, field
+from typing import Any
+
+from row_bot import chat_projects
+from row_bot.data_paths import get_row_bot_data_dir
+
+logger = logging.getLogger(__name__)
+
+# A document still being read, by its job's status; a record means it was read.
+_READING = {"staging", "queued", "indexing", "searchable", "extracting"}
+_FAILED = {"failed", "cancelled"}
+SMALL_WINDOW_SHARE = 0.10
+LARGE_WINDOW_SHARE = 0.20
+# Row-Bot's rough characters per token, as the context bar counts them.
+CHARS_PER_TOKEN = 3.5
+
+
+@dataclass(frozen=True)
+class ProjectDocument:
+    id: str
+    name: str
+    state: str  # "ready", "reading" or "failed"
+    always_include: bool
+    added_at: str
+
+
+@dataclass(frozen=True)
+class AlwaysIncluded:
+    """What goes in full into a project chat's prompt: (name, text) pairs, and the names that didn't fit."""
+
+    texts: tuple[tuple[str, str], ...] = ()
+    left_out: tuple[str, ...] = ()
+    reading: tuple[str, ...] = field(default=())
+
+
+def _catalog(document_ids: list[str]) -> dict[str, dict[str, Any]]:
+    """Each known document's name and state, by id; ids Knowledge doesn't hold (or no longer holds) are absent."""
+    path = get_row_bot_data_dir(create=False) / "document_ingestion" / "jobs.db"
+    if not document_ids or not path.is_file():
+        return {}
+    found: dict[str, dict[str, Any]] = {}
+    marks = ",".join("?" for _ in document_ids)
+    try:
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as conn:
+            for document_id, name in conn.execute(
+                    f"SELECT document_id, original_name FROM document_records WHERE document_id IN ({marks})",
+                    document_ids):
+                found[str(document_id)] = {"name": str(name), "state": "ready"}
+            for job_id, name, status in conn.execute(
+                    f"SELECT id, original_name, status FROM document_jobs WHERE id IN ({marks})", document_ids):
+                if str(job_id) in found:
+                    continue
+                if status in _READING:
+                    found[str(job_id)] = {"name": str(name), "state": "reading"}
+                elif status in _FAILED:
+                    found[str(job_id)] = {"name": str(name), "state": "failed"}
+                # Completed with no record: removed from Knowledge. A duplicate was resolved when it was added.
+    except sqlite3.Error:
+        logger.warning("Couldn't read the documents' state for a project", exc_info=True)
+        return {}
+    return found
+
+
+def resolve(document_ids: list[str]) -> list[str]:
+    """The documents to link for *document_ids*: an upload skipped as a duplicate becomes the document Knowledge
+    already holds with the same content; ids Knowledge doesn't know are dropped."""
+    path = get_row_bot_data_dir(create=False) / "document_ingestion" / "jobs.db"
+    if not document_ids or not path.is_file():
+        return []
+    resolved: list[str] = []
+    try:
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as conn:
+            for document_id in document_ids:
+                if conn.execute("SELECT 1 FROM document_records WHERE document_id = ?", (document_id,)).fetchone():
+                    resolved.append(document_id)
+                    continue
+                job = conn.execute("SELECT status, content_sha256 FROM document_jobs WHERE id = ?",
+                                   (document_id,)).fetchone()
+                if job is None:
+                    continue
+                status, digest = job
+                if status == "skipped_duplicate" and digest:
+                    original = conn.execute("SELECT document_id FROM document_records WHERE content_sha256 = ? "
+                                            "ORDER BY document_id LIMIT 1", (digest,)).fetchone()
+                    if original:
+                        resolved.append(str(original[0]))
+                elif status in _READING or status in _FAILED:
+                    resolved.append(document_id)
+    except sqlite3.Error:
+        logger.warning("Couldn't check the documents to add to a project", exc_info=True)
+        raise chat_projects.ChatProjectError("dependency_unavailable") from None
+    return list(dict.fromkeys(resolved))
+
+
+def add(project_id: str, document_ids: list[str]) -> int:
+    """Link documents from Knowledge to a project; returns how many were new."""
+    ids = chat_projects._document_ids(document_ids)  # noqa: SLF001 - the same bounds as the store's
+    chat_projects.require_open_project(project_id)
+    resolved = resolve(ids)
+    if not resolved:
+        raise chat_projects.ChatProjectError("not_found")
+    return chat_projects.link_documents(project_id, resolved)
+
+
+def listed(project_id: str) -> list[ProjectDocument]:
+    """A project's documents Knowledge still holds, in the order they were added."""
+    links = chat_projects.document_links(project_id)
+    catalog = _catalog([link["document_id"] for link in links])
+    return [ProjectDocument(link["document_id"], catalog[link["document_id"]]["name"],
+                            catalog[link["document_id"]]["state"], link["always_include"], link["added_at"])
+            for link in links if link["document_id"] in catalog]
+
+
+def view(project_id: str) -> dict[str, Any]:
+    """The client's view of a project's documents, with a revision that changes with any of them."""
+    if chat_projects.get_project(project_id) is None:
+        raise chat_projects.ChatProjectError("not_found")
+    items = [{"id": item.id, "name": item.name, "state": item.state, "always_include": item.always_include,
+              "added_at": item.added_at} for item in listed(project_id)]
+    digest = hashlib.sha256(repr(sorted((item["id"], item["state"], item["always_include"]) for item in items))
+                            .encode("utf-8")).hexdigest()
+    return {"schema_version": 1, "project_id": project_id, "revision": digest, "items": items,
+            "limit": chat_projects.DOCUMENTS_MAX}
+
+
+def search_scope(conversation_id: str) -> tuple[frozenset[str] | None, int]:
+    """(document ids, count) a chat's ``documents`` search is limited to: its project's documents, or
+    (None, 0) outside a project or when the project has none (then every saved document is searched)."""
+    project_id = chat_projects.project_of(conversation_id) if conversation_id else ""
+    if not project_id:
+        return None, 0
+    documents = listed(project_id)
+    if not documents:
+        return None, 0
+    return frozenset(item.id for item in documents), len(documents)
+
+
+def window_share(context_window: int | None) -> int:
+    """How many characters the always-included documents may take together on this window."""
+    from row_bot.chat_project_prompt import SMALL_WINDOW_TOKENS
+
+    tokens = int(context_window or 0) or 32_768
+    share = SMALL_WINDOW_SHARE if tokens <= SMALL_WINDOW_TOKENS else LARGE_WINDOW_SHARE
+    return int(tokens * share * CHARS_PER_TOKEN)
+
+
+def always_included(documents: list[ProjectDocument], *, context_window: int | None) -> AlwaysIncluded:
+    """The project's Always include documents that fit this window together, in the order they were added; the
+    ones too long for the room left, and the ones still being read, are named instead."""
+    from row_bot.document_index import document_text
+
+    room = window_share(context_window)
+    texts: list[tuple[str, str]] = []
+    left_out: list[str] = []
+    reading: list[str] = []
+    for document in documents:
+        if not document.always_include:
+            continue
+        if document.state != "ready":
+            reading.append(document.name)
+            continue
+        try:
+            text = document_text(document.id, limit=room)
+        except Exception:
+            logger.warning("Couldn't read an always-included document", exc_info=True)
+            text = None
+        if text is None:
+            reading.append(document.name)
+        elif len(text) > room:
+            left_out.append(document.name)
+        else:
+            texts.append((document.name, text))
+            room -= len(text)
+    return AlwaysIncluded(tuple(texts), tuple(left_out), tuple(reading))

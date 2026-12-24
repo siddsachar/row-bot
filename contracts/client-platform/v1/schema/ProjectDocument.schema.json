@@ -1,0 +1,45 @@
+{
+  "additionalProperties": false,
+  "description": "A document from Knowledge in a project (5.6 P4): searched by its chats, or sent in full (Always include).",
+  "properties": {
+    "added_at": {
+      "maxLength": 64,
+      "title": "Added At",
+      "type": "string"
+    },
+    "always_include": {
+      "title": "Always Include",
+      "type": "boolean"
+    },
+    "id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9:_-]+$",
+      "title": "Id",
+      "type": "string"
+    },
+    "name": {
+      "maxLength": 256,
+      "title": "Name",
+      "type": "string"
+    },
+    "state": {
+      "enum": [
+        "ready",
+        "reading",
+        "failed"
+      ],
+      "title": "State",
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "name",
+    "state",
+    "always_include",
+    "added_at"
+  ],
+  "title": "ProjectDocument",
+  "type": "object"
+}
