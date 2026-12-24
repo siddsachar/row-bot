@@ -65,15 +65,6 @@ export { KNOWLEDGE_DOCUMENTS_HREF };
 
 type Summary = DocumentSummaryPage['items'][number];
 
-/** Whether a document belongs to the Knowledge scope. */
-function inScope(item: Summary, scope: string) {
-  if (!scope) return true;
-  const projects = item.projects ?? [];
-  return scope === 'general'
-    ? projects.length === 0
-    : projects.some((project) => project.id === scope);
-}
-
 type QueueOwner = NonNullable<
   ReturnType<
     NonNullable<ReturnType<typeof useRuntime>['documentQueueOwner']>['get']
@@ -416,26 +407,13 @@ export default function KnowledgeDocuments({
   };
   // The list in scope; the intro follows the whole library, unfiltered.
   const load = useCallback(
-    async (
+    (
       query?: string,
       status?: string,
       cursor?: string,
       signal?: AbortSignal,
-    ) => {
-      const page = await controller.savedDocuments(
-        query,
-        status,
-        cursor,
-        signal,
-      );
-      if (!scope) return page;
-      const items = page.items.filter((item) => inScope(item, scope));
-      return {
-        ...page,
-        items,
-        total: page.next_cursor ? null : items.length,
-      };
-    },
+    ): Promise<DocumentSummaryPage> =>
+      controller.savedDocuments(query, status, cursor, signal, scope),
     [controller, scope],
   );
   const loaded = useCallback(
@@ -573,20 +551,21 @@ export function KnowledgeDocumentsReview({
   const { controller, documentQueueOwner } = useRuntime();
   const queue = documentQueueOwner?.get();
   const [failed, setFailed] = useState<readonly Summary[]>([]);
+  // Those past the first page: Documents lists them all.
+  const [more, setMore] = useState(0);
   const [reads, setReads] = useState(0);
   useEffect(() => {
     const abort = new AbortController();
-    void controller.savedDocuments('', 'failed', undefined, abort.signal).then(
-      (page) => {
-        if (!abort.signal.aborted)
-          setFailed(
-            page.items.filter(
-              (item) => item.record_state !== 'removed' && inScope(item, scope),
-            ),
-          );
-      },
-      () => undefined,
-    );
+    void controller
+      .savedDocuments('', 'failed', undefined, abort.signal, scope)
+      .then(
+        (page) => {
+          if (abort.signal.aborted) return;
+          setFailed(page.items);
+          setMore(page.next_cursor ? (page.total ?? 0) - page.items.length : 0);
+        },
+        () => undefined,
+      );
     return () => abort.abort();
   }, [controller, scope, reads]);
   if (!failed.length) return null;
@@ -620,6 +599,12 @@ export function KnowledgeDocumentsReview({
           </li>
         ))}
       </ul>
+      {more > 0 && (
+        <p>
+          And {plural(more, 'more document', 'more documents')} Row-Bot couldn't
+          read.
+        </p>
+      )}
       {onOpen ? (
         <Button variant="ghost" className="settings-link" onClick={onOpen}>
           Open Documents
@@ -650,16 +635,13 @@ export function useDocumentMatches(
     const abort = new AbortController();
     const timer = window.setTimeout(() => {
       void controller
-        .savedDocuments(term, undefined, undefined, abort.signal)
+        .savedDocuments(term, undefined, undefined, abort.signal, scope)
         .then(
           (page) => {
             if (abort.signal.aborted) return;
             setMatches(
               page.items
-                .filter(
-                  (item) =>
-                    item.record_state !== 'removed' && inScope(item, scope),
-                )
+                .filter((item) => item.record_state !== 'removed')
                 .slice(0, 8)
                 .map((item) => ({
                   id: item.id,

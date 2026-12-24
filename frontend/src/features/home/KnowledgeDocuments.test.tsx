@@ -396,13 +396,14 @@ it('shows only the documents in the chosen scope', async () => {
       throw new Error('offline');
     }),
     wikiStatus: vi.fn(async () => ({ enabled: false })),
+    // The server narrows the list to the project, so a long library misses none.
     savedDocuments: vi.fn(
-      async () =>
+      async (_query, _status, _cursor, _signal, project?: string) =>
         ({
           schema_version: 1,
           revision: 'one',
           availability: 'available',
-          total: 2,
+          total: project ? 1 : 2,
           next_cursor: null,
           items: [
             {
@@ -420,20 +421,24 @@ it('shows only the documents in the chosen scope', async () => {
               searchability: 'unknown',
               projects: [{ id: 'garden', name: 'Garden' }],
             },
-            {
-              id: 'out',
-              name: 'recipes.md',
-              status: 'completed',
-              stage: 'finalize',
-              record_state: 'saved',
-              index_current: null,
-              index_total: null,
-              extraction_current: null,
-              extraction_total: null,
-              updated_at: '',
-              truncated: false,
-              searchability: 'unknown',
-            },
+            ...(project
+              ? []
+              : [
+                  {
+                    id: 'out',
+                    name: 'recipes.md',
+                    status: 'completed',
+                    stage: 'finalize',
+                    record_state: 'saved',
+                    index_current: null,
+                    index_total: null,
+                    extraction_current: null,
+                    extraction_total: null,
+                    updated_at: '',
+                    truncated: false,
+                    searchability: 'unknown',
+                  },
+                ]),
           ],
         }) as DocumentSummaryPage,
     ),
@@ -453,4 +458,6 @@ it('shows only the documents in the chosen scope', async () => {
   expect(await screen.findByText('plan.pdf')).toBeVisible();
   expect(screen.queryByText('recipes.md')).toBeNull();
   expect(screen.getByText('Documents in Garden')).toBeVisible();
+  expect(screen.getByText('1 match')).toBeVisible();
+  expect(controller.savedDocuments.mock.lastCall?.[4]).toBe('garden');
 });

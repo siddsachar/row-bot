@@ -16,6 +16,7 @@ import stat
 import re
 import sqlite3
 import time
+from collections.abc import Collection
 from typing import Any, Literal
 
 from row_bot.data_paths import get_memory_db_path, get_row_bot_data_dir, get_threads_db_path
@@ -1645,18 +1646,26 @@ def read_memory_provenance(entity_id: str) -> MemoryProvenance:
     )
 
 
+# Knowledge's scope outside any project.
+GENERAL = "general"
+
+
 def list_saved_documents(
     *,
     query: str = "",
     status: str | None = None,
     cursor: str | None = None,
     limit: int = 50,
+    project: str = "",
+    linked: Collection[str] = (),
 ) -> DocumentSummaryPage:
     """Read saved jobs, records, and legacy markers without probing live indexes.
 
     Newest first. ``removed`` filters like a status: a removed document keeps its job's old one.
+    With a *project*, only its documents, whose ids are *linked*; with ``GENERAL``, only those not *linked* to any.
+    The total and the cursor count what is left.
     """
-    term, key, offset, expected = _parameters("documents", query, status, cursor, limit)
+    term, key, offset, expected = _parameters("documents", query, (status, project or None), cursor, limit)
     if status is not None and status not in _STATUSES | {"unknown", "removed"}:
         raise KnowledgeViewError("invalid_knowledge_query")
     root = get_row_bot_data_dir(create=False)
@@ -1665,8 +1674,9 @@ def list_saved_documents(
         return _document_page_unavailable(expected)
     database = root / "document_ingestion" / "jobs.db"
     if not database.is_file() and marker_availability == "available":
+        # Known only by name, so none is in a project.
         return _legacy_document_page(
-            markers, term, status, key, offset, expected, limit
+            markers if project in ("", GENERAL) else [], term, status, key, offset, expected, limit
         )
     marker_json = json.dumps(markers, ensure_ascii=True, separators=(",", ":"))
     sql = """
@@ -1709,7 +1719,8 @@ def list_saved_documents(
               WHEN status IN
               ('staging','queued','indexing','searchable','extracting','completed','failed','cancelled','skipped_duplicate')
               THEN status ELSE 'unknown' END)=?)
-              AND (?='' OR instr(lower(name),lower(?))>0)) matched
+              AND (?='' OR instr(lower(name),lower(?))>0)
+              AND (?='' OR (catalog.id IN (SELECT value FROM json_each(?)))=?)) matched
         FROM catalog ORDER BY legacy_order, updated_at DESC, catalog_order
     """
     required = {
@@ -1743,7 +1754,8 @@ def list_saved_documents(
         database,
         required,
         removal_projection,
-        (marker_json, status, status, term, term),
+        (marker_json, status, status, term, term, project, json.dumps(sorted(linked)),
+         int(project != GENERAL)),
         _document,
         DocumentSummaryPage,
         key,

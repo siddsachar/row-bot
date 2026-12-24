@@ -8440,10 +8440,13 @@ def create_router(
         status: str | None = None,
         cursor: str | None = None,
         limit: int = 50,
+        project: str = "",
     ) -> JSONResponse:
         await session(request)
-        from row_bot.knowledge_views import list_saved_documents
+        from row_bot.chat_projects import documents_in_projects
+        from row_bot.knowledge_views import GENERAL, list_saved_documents
 
+        linked = await call(documents_in_projects, "" if project == GENERAL else project) if project else ()
         page = asdict(
             await call(
                 list_saved_documents,
@@ -8451,6 +8454,8 @@ def create_router(
                 status=status,
                 cursor=cursor,
                 limit=limit,
+                project=project,
+                linked=linked,
             )
         )
         try:

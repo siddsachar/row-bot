@@ -32,7 +32,7 @@ const item = (id: string, name: string, more = {}) =>
     ...more,
   }) as DocumentSummaryPage['items'][number];
 
-function open(items: DocumentSummaryPage['items']) {
+function open(items: DocumentSummaryPage['items'], more = {}) {
   const state = {
     conversations: [],
     handshake: { client_session_id: 'session', models: [] },
@@ -44,19 +44,27 @@ function open(items: DocumentSummaryPage['items']) {
       throw new Error('offline');
     },
     wikiStatus: async () => ({ enabled: false }),
-    savedDocuments: async (query = '', status = '') => {
+    savedDocuments: async (
+      query = '',
+      status = '',
+      _cursor?: string,
+      _signal?: AbortSignal,
+      project = '',
+    ) => {
       const found = items.filter(
         (each) =>
           each.name.toLowerCase().includes(query.toLowerCase()) &&
-          (!status || each.status === status),
+          (!status || each.status === status) &&
+          (!project || each.projects?.some(({ id }) => id === project)),
       );
       return {
         schema_version: 1,
         revision: 'one',
         availability: 'available',
+        // A page holds two; the rest are only counted.
         total: found.length,
-        next_cursor: null,
-        items: found,
+        next_cursor: found.length > 2 ? 'next' : null,
+        items: found.slice(0, 2),
       };
     },
   };
@@ -76,7 +84,7 @@ function open(items: DocumentSummaryPage['items']) {
     >
       <MemoryRouter>
         <OverlayProvider>
-          <KnowledgeHome {...props({ cleanUp: <p>Clean-up</p> })} />
+          <KnowledgeHome {...props({ cleanUp: <p>Clean-up</p>, ...more })} />
         </OverlayProvider>
       </MemoryRouter>
     </RuntimeContext.Provider>,
@@ -143,4 +151,42 @@ it("Review lists a document Row-Bot couldn't read, and leads to Documents", asyn
     within(needs).getByRole('button', { name: 'Open Documents' }),
   );
   expect(screen.getByRole('radio', { name: 'Documents' })).toBeChecked();
+});
+
+it('the header search finds a document of the scope past the first page', async () => {
+  const user = userEvent.setup();
+  const garden = { projects: [{ id: 'garden', name: 'Garden' }] };
+  open(
+    [
+      item('one', 'plan a.pdf'),
+      item('two', 'plan b.pdf'),
+      item('three', 'plan c.pdf', garden),
+    ],
+    { initialProject: 'garden', projectNames: { garden: 'Garden' } },
+  );
+  await user.type(
+    screen.getByRole('combobox', { name: 'Search memories and documents' }),
+    'plan',
+  );
+  expect(
+    await screen.findByRole('option', { name: /plan c\.pdf/ }),
+  ).toBeVisible();
+  expect(screen.queryByRole('option', { name: /plan a\.pdf/ })).toBeNull();
+});
+
+it("Review counts the documents Row-Bot couldn't read past the first page", async () => {
+  const user = userEvent.setup();
+  open(
+    ['a', 'b', 'c', 'd'].map((id) =>
+      item(id, `${id}.pdf`, { status: 'failed' }),
+    ),
+  );
+  await openView(user, 'Review');
+  const needs = await screen.findByRole('region', {
+    name: 'Documents that need you',
+  });
+  expect(within(needs).getAllByRole('listitem')).toHaveLength(2);
+  expect(
+    within(needs).getByText("And 2 more documents Row-Bot couldn't read."),
+  ).toBeVisible();
 });
