@@ -462,6 +462,24 @@ it('empty profile: the greeting, "All quiet", the Ask box and three quick starts
   expect(screen.queryByText(/caught up/i)).toBeNull();
 });
 
+it('Buddy’s dot says Reconnecting with the app, never all calm, and calm again after (R12)', async () => {
+  const props = {
+    buddy: <img alt="Buddy" src="data:," />,
+    loadApprovals: vi.fn().mockResolvedValue(approvals()),
+    loadAttention: attention(),
+    loadHealth: health(check({})),
+  };
+  const dot = () =>
+    screen.getByRole('img', { name: 'Buddy' }).closest('.overview-buddy');
+  const view = show({ ...props, reconnecting: true });
+  await vi.waitFor(() => expect(summary()).toBe('All quiet.'));
+  expect(dot()).toHaveAttribute('data-state', 'reconnecting');
+  view.unmount();
+  show(props);
+  await vi.waitFor(() => expect(summary()).toBe('All quiet.'));
+  expect(dot()).toHaveAttribute('data-state', 'calm');
+});
+
 it('busy profile: Needs you right under the Ask box, then Recent and Today', async () => {
   show({
     conversations: [
