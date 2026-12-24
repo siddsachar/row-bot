@@ -3088,6 +3088,10 @@ export class ClientController {
     this.query(() => this.transport.knowledgeEditor?.(entity, signal));
   knowledgeEntityDetail = (entity: string, signal?: AbortSignal) =>
     this.query(() => this.transport.knowledgeEntityDetail?.(entity, signal));
+  knowledgeEntityProvenance = (entity: string, signal?: AbortSignal) =>
+    this.query(() =>
+      this.transport.knowledgeEntityProvenance?.(entity, signal),
+    );
   knowledgeRecalls = (signal?: AbortSignal) =>
     this.query(() => this.transport.knowledgeRecalls?.(signal));
   knowledgeChangeLog = (signal?: AbortSignal) =>

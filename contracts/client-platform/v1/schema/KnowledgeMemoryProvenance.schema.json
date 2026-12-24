@@ -1,0 +1,249 @@
+{
+  "$defs": {
+    "KnowledgeMemoryConversation": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^[A-Za-z0-9:_.-]{0,128}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 256,
+          "title": "Name",
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "present",
+            "deleted",
+            "private",
+            "unknown"
+          ],
+          "title": "State",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "state"
+      ],
+      "title": "KnowledgeMemoryConversation",
+      "type": "object"
+    },
+    "KnowledgeMemoryDocument": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^[A-Za-z0-9_-]{0,128}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 256,
+          "title": "Name",
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "present",
+            "removed",
+            "unknown"
+          ],
+          "title": "State",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "state"
+      ],
+      "title": "KnowledgeMemoryDocument",
+      "type": "object"
+    },
+    "KnowledgeMemoryUse": {
+      "additionalProperties": false,
+      "properties": {
+        "conversation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/KnowledgeMemoryConversation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "surface": {
+          "maxLength": 64,
+          "title": "Surface",
+          "type": "string"
+        },
+        "timestamp": {
+          "maxLength": 128,
+          "title": "Timestamp",
+          "type": "string"
+        }
+      },
+      "required": [
+        "timestamp",
+        "surface",
+        "conversation"
+      ],
+      "title": "KnowledgeMemoryUse",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "app_label": {
+      "maxLength": 128,
+      "title": "App Label",
+      "type": "string"
+    },
+    "availability": {
+      "enum": [
+        "available",
+        "missing",
+        "unavailable"
+      ],
+      "title": "Availability",
+      "type": "string"
+    },
+    "changed_at": {
+      "maxLength": 128,
+      "title": "Changed At",
+      "type": "string"
+    },
+    "conversation": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/KnowledgeMemoryConversation"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "document": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/KnowledgeMemoryDocument"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "entity_id": {
+      "pattern": "^[A-Za-z0-9:_-]{0,128}$",
+      "title": "Entity Id",
+      "type": "string"
+    },
+    "last_recalled_at": {
+      "maxLength": 128,
+      "title": "Last Recalled At",
+      "type": "string"
+    },
+    "learned_at": {
+      "maxLength": 128,
+      "title": "Learned At",
+      "type": "string"
+    },
+    "message_index": {
+      "anyOf": [
+        {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Message Index"
+    },
+    "origin": {
+      "enum": [
+        "chat",
+        "document",
+        "import",
+        "manual",
+        "dream_cycle",
+        "review",
+        "wiki",
+        "other"
+      ],
+      "title": "Origin",
+      "type": "string"
+    },
+    "project_id": {
+      "pattern": "^[A-Za-z0-9_-]{0,128}$",
+      "title": "Project Id",
+      "type": "string"
+    },
+    "recall_count": {
+      "anyOf": [
+        {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Recall Count"
+    },
+    "revision": {
+      "maxLength": 64,
+      "title": "Revision",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "uses": {
+      "items": {
+        "$ref": "#/$defs/KnowledgeMemoryUse"
+      },
+      "maxItems": 5,
+      "title": "Uses",
+      "type": "array"
+    },
+    "uses_availability": {
+      "enum": [
+        "available",
+        "missing",
+        "unavailable",
+        "corrupt"
+      ],
+      "title": "Uses Availability",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "availability",
+    "entity_id",
+    "revision",
+    "origin",
+    "conversation",
+    "message_index",
+    "document",
+    "app_label",
+    "project_id",
+    "learned_at",
+    "changed_at",
+    "recall_count",
+    "last_recalled_at",
+    "uses_availability",
+    "uses"
+  ],
+  "title": "KnowledgeMemoryProvenance",
+  "type": "object"
+}

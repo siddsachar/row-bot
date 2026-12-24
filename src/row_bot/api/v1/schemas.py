@@ -774,6 +774,44 @@ class KnowledgeRecallDecision(WireModel):
     )
 
 
+class KnowledgeMemoryConversation(WireModel):
+    # Linked only while it exists and isn't incognito; a deleted chat keeps the name the memory remembers.
+    id: str = Field(pattern=r"^[A-Za-z0-9:_.-]{0,128}$")
+    name: str = Field(max_length=256)
+    state: Literal["present", "deleted", "private", "unknown"]
+
+
+class KnowledgeMemoryDocument(WireModel):
+    id: str = Field(pattern=r"^[A-Za-z0-9_-]{0,128}$")
+    name: str = Field(max_length=256)
+    state: Literal["present", "removed", "unknown"]
+
+
+class KnowledgeMemoryUse(WireModel):
+    timestamp: str = Field(max_length=128)
+    surface: str = Field(max_length=64)
+    conversation: KnowledgeMemoryConversation | None
+
+
+class KnowledgeMemoryProvenance(WireModel):
+    schema_version: Literal[1]
+    availability: Literal["available", "missing", "unavailable"]
+    entity_id: str = Field(pattern=r"^[A-Za-z0-9:_-]{0,128}$")
+    revision: str = Field(max_length=64)
+    origin: Literal["chat", "document", "import", "manual", "dream_cycle", "review", "wiki", "other"]
+    conversation: KnowledgeMemoryConversation | None
+    message_index: int | None = Field(ge=0, le=2147483647)
+    document: KnowledgeMemoryDocument | None
+    app_label: str = Field(max_length=128)
+    project_id: str = Field(pattern=r"^[A-Za-z0-9_-]{0,128}$")
+    learned_at: str = Field(max_length=128)
+    changed_at: str = Field(max_length=128)
+    recall_count: int | None = Field(ge=0, le=9007199254740991)
+    last_recalled_at: str = Field(max_length=128)
+    uses_availability: Literal["available", "missing", "unavailable", "corrupt"]
+    uses: list[KnowledgeMemoryUse] = Field(max_length=5)
+
+
 class KnowledgeRecallPage(WireModel):
     schema_version: Literal[1]
     availability: Literal["available", "missing", "unavailable", "corrupt"]
