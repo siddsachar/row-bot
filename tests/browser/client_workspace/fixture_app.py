@@ -11770,6 +11770,7 @@ def r11_document_copies(state: str, x_fixture_token: str = Header(default="")) -
     """R11: ``old``: a finished document's 6 MB processing copy and a removed document's 4 MB recovery copy, as a
     5.5 install keeps them. ``clear``: none, and nothing set aside. Either way the page's sizes are summed again."""
     predecessor._authorize(x_fixture_token)
+    import hashlib
     import json
     import shutil
 
@@ -11778,6 +11779,9 @@ def r11_document_copies(state: str, x_fixture_token: str = Header(default="")) -
 
     service = DocumentJobService()
     job_id, removal_id = "a1" * 16, "b1" * 16
+    # The document's own saved source: without it, its processing copy may be the last one and stays.
+    source, content = service.root / "completed" / job_id / "field-guide.pdf", b"%PDF-1"
+    content_sha256 = hashlib.sha256(content).hexdigest()
     with service._connect() as conn:
         conn.execute("DELETE FROM document_records WHERE document_id=?", (job_id,))
         conn.execute("DELETE FROM document_jobs WHERE id=?", (job_id,))
@@ -11785,7 +11789,8 @@ def r11_document_copies(state: str, x_fixture_token: str = Header(default="")) -
         conn.execute("DELETE FROM document_removals WHERE id=?", (removal_id,))
         conn.commit()
     conn.close()
-    for folder in (service.root / "work" / job_id, service.root / "retired" / removal_id, document_copies.held_root()):
+    for folder in (service.root / "work" / job_id, service.root / "retired" / removal_id, source.parent,
+                   document_copies.held_root()):
         shutil.rmtree(folder, ignore_errors=True)
     if state == "old":
         now = "2026-12-01T00:00:00+00:00"
@@ -11795,17 +11800,20 @@ def r11_document_copies(state: str, x_fixture_token: str = Header(default="")) -
             conn.execute("INSERT INTO document_jobs (id,batch_id,sequence,original_name,stored_name,staged_path,"
                          "content_sha256,size_bytes,extension,status,stage,created_at,updated_at) "
                          "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                         (job_id, "r11-batch", 1, "field-guide.pdf", "field-guide.pdf", "staged", "0" * 64, 6, ".pdf",
-                          "completed", "finalize", now, now))
+                         (job_id, "r11-batch", 1, "field-guide.pdf", "field-guide.pdf", str(source), content_sha256,
+                          len(content), ".pdf", "completed", "finalize", now, now))
             conn.execute("INSERT INTO document_records (document_id,original_name,stored_name,staged_path,"
                          "content_sha256,size_bytes,searchable_at) VALUES (?,?,?,?,?,?,?)",
-                         (job_id, "field-guide.pdf", "field-guide.pdf", "staged", "0" * 64, 6, now))
+                         (job_id, "field-guide.pdf", "field-guide.pdf", str(source), content_sha256, len(content),
+                          now))
             conn.execute("INSERT INTO document_removals (id,target,snapshot,result,created_at,updated_at) "
                          "VALUES (?,?,?,?,?,?)", (removal_id, "c1" * 16,
                                                   json.dumps({"record": {"original_name": "old-budget.xlsx"}}),
                                                   json.dumps({"status": "complete"}), now, now))
             conn.commit()
         conn.close()
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_bytes(content)
         for folder, size in ((service.root / "work" / job_id, 6_000_000),
                              (service.root / "retired" / removal_id, 4_000_000)):
             folder.mkdir(parents=True, exist_ok=True)
