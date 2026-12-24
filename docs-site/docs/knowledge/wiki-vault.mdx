@@ -24,6 +24,12 @@ Row-Bot keeps a record of the articles it wrote and only ever updates or moves t
 
 When you edit an article in the vault, **Sync vault edits** brings the change back to the memory. If the memory changed in Row-Bot too, **Resolve versions** lets you choose between the database version and the vault version. Correct important facts in Knowledge first when you can, so the graph remains the source of truth.
 
+The title's text, the name, kind, tags and status go into the memory. Everything else you write stays in the article only, and Row-Bot keeps it there each time it updates the file: your own properties, text above the title, and text or sections below **Connections**.
+
+Some edits can't be saved in a memory: a line you add, change or remove in **Connections**, a title line that no longer matches the `subject` property, or a changed value in one of Row-Bot's own properties. Row-Bot then leaves the whole file exactly as you wrote it, doesn't mark it synced, and lists the article and the reason under the sync result. To keep a note near the connections, put it below the list under a heading of its own.
+
+Before 5.6, a sync could drop text you had written around a memory. If the vault still has a copy with such notes, **Wiki vault** in Settings says so and shows where: the copies are in `wiki/.row-bot-recovery`. Open one in a text editor and copy your notes back into the article. Row-Bot never deletes a copy that holds your own text by itself.
+
 ## Privacy
 
 The vault is local, but it is deliberately easy to open in other software or sync with a third-party folder. Treat the destination as an export boundary. Review it before placing it in cloud storage, a shared repository, or a publishing system.

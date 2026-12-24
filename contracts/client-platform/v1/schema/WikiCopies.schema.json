@@ -1,0 +1,80 @@
+{
+  "$defs": {
+    "WikiOlderCopies": {
+      "additionalProperties": false,
+      "description": "Copies from before 5.6 with a person's own text that their article no longer has.",
+      "properties": {
+        "count": {
+          "minimum": 1,
+          "title": "Count",
+          "type": "integer"
+        },
+        "folder": {
+          "maxLength": 512,
+          "title": "Folder",
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/WikiOlderCopy"
+          },
+          "maxItems": 50,
+          "title": "Items",
+          "type": "array"
+        }
+      },
+      "required": [
+        "folder",
+        "count",
+        "items"
+      ],
+      "title": "WikiOlderCopies",
+      "type": "object"
+    },
+    "WikiOlderCopy": {
+      "additionalProperties": false,
+      "properties": {
+        "article": {
+          "maxLength": 512,
+          "title": "Article",
+          "type": "string"
+        },
+        "file": {
+          "maxLength": 128,
+          "title": "File",
+          "type": "string"
+        }
+      },
+      "required": [
+        "article",
+        "file"
+      ],
+      "title": "WikiOlderCopy",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "older": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/WikiOlderCopies"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "schema_version": {
+      "const": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema_version"
+  ],
+  "title": "WikiCopies",
+  "type": "object"
+}
