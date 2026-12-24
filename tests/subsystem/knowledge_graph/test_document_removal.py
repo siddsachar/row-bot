@@ -613,6 +613,42 @@ def test_documents_from_before_the_library_are_rebuilt_from_the_old_index_and_st
     assert docs.rebuild_vector_store_from_vault() == 2 and "old manual.pdf" not in search()
 
 
+def test_text_from_the_index_comes_across_whole_to_a_search_model_with_another_vector_size(stack, search, monkeypatch):
+    """Most people rebuild right after they change the search model."""
+    docs, index = stack["docs"], stack["index"]
+    now = index.active_embedding_metadata()
+    before = {**now, "model": "an earlier search model", "dimension": 8}
+    pages = [f"Synthetic page {number} " + "word " * 250 for number in range(40)]
+    lost = document(stack, "lost.txt")
+    lost["raw"].write_text(" ".join(f"Synthetic word {number}" for number in range(400)), encoding="utf-8")
+
+    class EarlierModel:
+        def embed_documents(self, texts):
+            return [[1.0] * 8 for _ in texts]
+
+    with monkeypatch.context() as earlier:
+        earlier.setattr(docs, "get_embedding_model", lambda config=None: EarlierModel())
+        for module in (docs, index):
+            earlier.setattr(module, "active_embedding_metadata", lambda config=None: before)
+        assert docs.rebuild_vector_store_from_vault() == 1
+        docs.PROCESSED_FILES_PATH.write_text('["old manual.pdf"]', encoding="utf-8")
+        save_index_of_old_versions(stack, {"old manual.pdf": pages})
+    text = text_of(stack, lost["job"].id)
+    lost["raw"].unlink()
+    kept(stack, lost).unlink()
+    with pytest.raises(index.DocumentSearchUnavailable):
+        search()  # Neither is found until the rebuild.
+
+    assert docs.rebuild_vector_store_from_vault() == 2
+    assert search() == [lost["job"].stored_name, "old manual.pdf"]
+    assert len(text) > 3 and text_of(stack, lost["job"].id) == text
+    (old,) = [entry["document_id"] for entry in index.read_corpus_manifest(docs.DOCUMENT_INDEX_DIR)["documents"]
+              if entry["original_name"] == "old manual.pdf"]
+    assert text_of(stack, old) == [(page, number, number) for number, page in enumerate(pages)]
+    for document_id in (lost["job"].id, old):
+        assert published(stack, document_id)[1]["embedding"]["dimension"] == now["dimension"] != 8
+
+
 @pytest.mark.parametrize("old_index", ["has none of it", "can't be read"])
 def test_an_old_document_the_old_index_cant_give_back_stops_the_rebuild(stack, search, old_index):
     docs = stack["docs"]
