@@ -437,6 +437,6 @@ it('says before a forget which notes and files stay in the vault, only when some
     /Text synced from the vault into these memories goes too: Harbour\./,
   );
   expect(confirm).toHaveTextContent(
-    /aren’t connected now, so Row-Bot takes the forgotten text out of them once they are back: USB vault\./,
+    /aren’t connected now, so Row-Bot takes the forgotten text out of them once they are back, except from articles with edits you haven’t synced: USB vault\./,
   );
 });

@@ -1728,6 +1728,8 @@ def deletion_leaves(entities: Iterable[dict]) -> dict[str, list[str]]:
             for copy in _copies():
                 if copy.path.name in in_use or copy.entity_id not in subjects and not copy.kind:
                     continue
+                if copy.entity_id in sections:  # Its article went with a forget; "delete now" takes the copy.
+                    synced[subjects[str(copy.entity_id)]] = None
                 try:
                     if copy.kind:
                         if _names_in_list(copy.path.read_bytes()) & names and not copy.nothing_lost(()):
@@ -1738,7 +1740,10 @@ def deletion_leaves(entities: Iterable[dict]) -> dict[str, list[str]]:
                     whole[copy.name()] = None
                 except (OSError, ValueError):
                     continue
-    return {"notes": list(notes), "unsynced": list(unsynced), "whole": list(whole), "away": _away_with_copies(),
+    away = _away_with_copies()
+    if away:  # Nobody can look there now.
+        synced.update(dict.fromkeys(name for identifier, name in subjects.items() if identifier in sections))
+    return {"notes": list(notes), "unsynced": list(unsynced), "whole": list(whole), "away": away,
             "synced": list(synced)}
 
 

@@ -642,9 +642,21 @@ def test_a_section_an_older_version_synced_is_said_to_go(alone):
     reviewed = _review(alone)
     assert reviewed["vault"]["synced"] == ["Ada"] and reviewed["vault"]["notes"] == []
 
+    entity = kg.get_entity(alone["id"])
     _run(alone, reviewed)
+    leaves = alone["wiki_vault"].deletion_leaves
+    assert leaves([entity])["synced"] == ["Ada"], "the copies still have it"
     _thirty_days_later(alone["vault"])
     assert _holding(alone["vault"], [TEXT, NOTE]) == []
+    assert leaves([entity])["synced"] == []
+
+
+def test_a_section_is_said_to_go_when_the_folder_is_away(alone, tmp_path):
+    entity = {**alone["kg"].get_entity(alone["id"]), "description": f"{TEXT}\n\n## My notes\n\n{NOTE}"}
+    _forget(alone)
+    alone["vault"].rename(tmp_path / "unplugged")
+
+    assert alone["wiki_vault"].deletion_leaves([entity])["synced"] == ["Ada"]
 
 
 def test_a_folder_on_a_missing_drive_is_always_named(ada, tmp_path):
