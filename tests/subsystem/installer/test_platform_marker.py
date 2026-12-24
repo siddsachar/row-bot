@@ -46,6 +46,7 @@ PLATFORM_SENSITIVE = frozenset({
     "row_bot.process_cancellation",
     "row_bot.providers.claude_install",
     "row_bot.secret_store",
+    "row_bot.server_loop",
     "row_bot.terminal_pty",
     "row_bot.tools.shell_tool",
     "row_bot.updater",
