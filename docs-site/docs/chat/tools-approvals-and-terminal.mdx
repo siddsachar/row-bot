@@ -118,7 +118,9 @@ A setting Row-Bot would change, such as the Dream Cycle hours or turning on a to
 
 Row-Bot changes part of a text file in place: it replaces exact text and leaves the rest of the file, its encoding and its line endings as they were. If the text isn't there, or is there more than once, nothing changes and Row-Bot is told which edit failed. Several edits of one file are all made, or none.
 
-Writing a whole file says how many lines it had and has now. A write that would drop more than a third of a long file (and at least 50 lines, or about 8,000 characters) stops and leaves the file alone, unless Row-Bot says the file is meant to be that short. Neither asks inside the workspace. Both come with **Write files**, one of the file tools' allowed operations in **Settings › System**.
+Writing a whole file says how many lines it had and has now. A write that would drop more than a third of a long file (and at least 50 lines, or about 8,000 characters) stops and leaves the file alone, unless Row-Bot says the file is meant to be that short. Both come with **Write files**, one of the file tools' allowed operations in **Settings › System**.
+
+Changing a file that is already there goes through your approval level, inside the workspace too: replacing it, editing it, adding to it, copying another file over it, or exporting a PDF over it. Its card says what happens, such as **Replace thesis.txt in the workspace?** with "What is there now is replaced." Under **Auto** the reviewer decides first, so a web page that tells Row-Bot to overwrite a file doesn't get its way. A new file asks only under **Ask**. Under **Block**, nothing is saved or changed. **Allow in this chat** on a new file's card never covers replacing or editing one.
 
 ### Files Outside The Workspace
 

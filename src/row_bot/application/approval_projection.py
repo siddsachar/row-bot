@@ -260,9 +260,17 @@ def _setting_change_card(change: Mapping[str, Any]) -> dict[str, Any] | None:
     if not label or not after:
         return None
     href = _text(change.get("href"), 200)
-    return {"label": label, "where": _text(change.get("where"), 200),
+    card = {"label": label, "where": _text(change.get("where"), 200),
             "href": href if _SETTINGS_HREF.fullmatch(href) else "",
             "before": _text(change.get("before"), 240), "after": after}
+    action = change.get("action")
+    if isinstance(action, Mapping) and not card["before"]:
+        # An action (nothing it was): its card asks "{after}?" with its own verb, never one guessed from words.
+        words = {"verb": _text(action.get("verb"), 40), "doing": _text(action.get("doing"), 160),
+                 "declined": _text(action.get("declined"), 240)}
+        if all(words.values()):
+            card["action"] = words
+    return card
 
 
 def _sandbox_keep_card(keep: Any) -> dict[str, Any] | None:

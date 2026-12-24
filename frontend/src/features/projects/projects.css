@@ -183,6 +183,19 @@
 .project-move-option[aria-current='true'] {
   color: var(--text-muted);
 }
+/* On a phone: rows as tall as the + sheet's, ruled apart. */
+.project-move.is-phone ul {
+  max-height: none;
+}
+.project-move.is-phone .project-move-option {
+  gap: 12px;
+  min-height: 56px;
+  padding: 8px 4px;
+  font-size: var(--text-15);
+}
+.project-move.is-phone li + li .project-move-option {
+  box-shadow: 0 -1px 0 var(--border-hairline);
+}
 .project-move-option .project-move-current {
   margin-left: auto;
   color: var(--text-muted);
@@ -353,6 +366,21 @@
 .project-instructions-form {
   display: grid;
   gap: var(--space-2);
+}
+/* The starting settings, picked in the card (P10): one column, as narrow as the card. */
+.project-defaults-form {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+.project-defaults-form .field {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.project-defaults-form .field > small {
+  color: var(--text-muted);
+  font-size: var(--type-size-metadata);
 }
 .project-instructions-form textarea {
   min-height: 140px;
@@ -550,6 +578,36 @@
 }
 .navigation .button.nav-all-projects {
   justify-self: end;
+}
+/* Each project's New chat (P10), shown on hover or focus as a chat row's actions are. */
+.nav-project-item {
+  position: relative;
+}
+.navigation .nav-project-item > .nav-project-new-chat {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  color: var(--text-muted);
+  opacity: 0;
+  transform: translateY(-50%);
+}
+.navigation .nav-project-item > .nav-project-new-chat:hover {
+  color: var(--text-primary);
+}
+.nav-project-item:hover > .nav-project-new-chat,
+.nav-project-item:focus-within > .nav-project-new-chat {
+  opacity: 1;
+}
+.nav-project-item:is(:hover, :focus-within) > .nav-project .nav-row-label {
+  padding-inline-end: 28px;
+}
+@media (hover: none) {
+  .navigation .nav-project-item > .nav-project-new-chat {
+    opacity: 1;
+  }
+  .nav-project-item > .nav-project .nav-row-label {
+    padding-inline-end: 28px;
+  }
 }
 .navigation .nav-section-header .nav-project-new {
   margin-inline-end: 2px;

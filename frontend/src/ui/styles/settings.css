@@ -4649,6 +4649,59 @@ a.settings-row-open:hover {
   gap: var(--space-2);
   margin-top: var(--space-2);
 }
+.storage-copy-list {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding-left: var(--space-4);
+}
+/* A tickable line has its tick box where the others have their bullet. */
+.storage-copy-list > .storage-copy-ticked {
+  list-style: none;
+  margin-left: calc(-1 * var(--space-4));
+}
+.storage-copy-option {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+.storage-copy-option small,
+.storage-held-item small {
+  display: block;
+  color: var(--text-muted);
+}
+.storage-held {
+  display: grid;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--border-subtle);
+}
+.storage-held h4 {
+  margin: 0;
+  font-size: inherit;
+}
+.storage-held .storage-copy-list {
+  list-style: none;
+  padding-left: 0;
+}
+.storage-held-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.storage-free-up .button {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+/* The question takes the line, and the buttons go under it when it's narrow. */
+.storage-held-confirm {
+  flex-wrap: wrap;
+  align-items: center;
+}
+.storage-held-confirm > span {
+  flex: 1 1 16rem;
+}
 .downloads-location-path {
   overflow-wrap: anywhere;
 }

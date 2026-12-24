@@ -246,37 +246,45 @@ test('ordinary queued messages support edit and removal before one accepted disp
   if (cleanupFailure) throw cleanupFailure.error;
 });
 
-test('one hundred sixty token events preserve acknowledgement progress and Stop authority', async ({
-  page,
-}, testInfo) => {
-  const conversation = await newConversation(page);
-  await composer(page).fill('burst fixture');
-  await page.getByRole('button', { name: 'Send', exact: true }).click();
-  await expect(
-    page
-      .locator('.message-text')
-      .filter({ hasText: 'Burst complete; waiting for Stop.' }),
-  ).toBeVisible();
-  const call = (await fixtureState(page)).calls.at(-1)!;
-  await page.getByRole('button', { name: 'Stop', exact: true }).click();
-  await expect
-    .poll(
-      async () =>
-        (await fixtureState(page)).calls.find(
-          (item) => item.barrier_id === call.barrier_id,
-        )?.quiesced,
-    )
-    .toBe(true);
-  await expect(
-    page.getByRole('button', { name: 'Send', exact: true }),
-  ).toBeVisible();
-  await writeEvidence(testInfo, 'burst-stop-control', {
-    conversation,
-    generation: call.generation_id,
-    tokens: 160,
-    quiesced: true,
-  });
-});
+test(
+  'one hundred sixty token events preserve acknowledgement progress and Stop authority',
+  { tag: '@phone' },
+  async ({ page }, testInfo) => {
+    const conversation = await newConversation(page);
+    await composer(page).fill('burst fixture');
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    await expect(
+      page
+        .locator('.message-text')
+        .filter({ hasText: 'Burst complete; waiting for Stop.' }),
+    ).toBeVisible();
+    const call = (await fixtureState(page)).calls.at(-1)!;
+    await page.getByRole('button', { name: 'Stop', exact: true }).click();
+    await expect
+      .poll(
+        async () =>
+          (await fixtureState(page)).calls.find(
+            (item) => item.barrier_id === call.barrier_id,
+          )?.quiesced,
+      )
+      .toBe(true);
+    // The composer is the person's again: Stop gone, and what they write next
+    // can be sent (a phone shows Send only once there are words, Talk before).
+    await expect(
+      page.getByRole('button', { name: 'Stop', exact: true }),
+    ).toHaveCount(0);
+    await composer(page).fill('After Stop');
+    await expect(
+      page.getByRole('button', { name: 'Send', exact: true }),
+    ).toBeEnabled();
+    await writeEvidence(testInfo, 'burst-stop-control', {
+      conversation,
+      generation: call.generation_id,
+      tokens: 160,
+      quiesced: true,
+    });
+  },
+);
 
 test('ordinary conversation streams, settles once and restores its unsent draft', async ({
   page,

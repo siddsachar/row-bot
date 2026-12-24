@@ -11,7 +11,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ClientController } from '../../api/controller';
 import { FixtureTransport } from '../../api/fixtures';
-import type { ProjectView } from '../../api/types';
+import type { ClientTransport, ProjectView } from '../../api/types';
 import { createFakePlatform } from '../../platform/fake';
 import { RuntimeContext } from '../../runtime';
 import { OverlayProvider } from '../../ui/overlays';
@@ -86,7 +86,17 @@ function AdoptButton({ project, chat }: { project: string; chat: string }) {
 
 async function setup(
   prepare?: (transport: FixtureTransport) => void,
-  { path = '/', page = null }: { path?: string; page?: React.ReactNode } = {},
+  {
+    path = '/',
+    page = null,
+    onNewProjectChat,
+    onNewIncognitoChat,
+  }: {
+    path?: string;
+    page?: React.ReactNode;
+    onNewProjectChat?: (projectId: string) => void;
+    onNewIncognitoChat?: () => void;
+  } = {},
 ) {
   const transport = new FixtureTransport({ conversationCount: 3 });
   prepare?.(transport);
@@ -100,7 +110,12 @@ async function setup(
         value={{ controller, platform: createFakePlatform() }}
       >
         <OverlayProvider>
-          <Navigation showBuddy={false} />
+          <Navigation
+            showBuddy={false}
+            onNewChat={() => undefined}
+            onNewProjectChat={onNewProjectChat}
+            onNewIncognitoChat={onNewIncognitoChat}
+          />
           <Routes>
             <Route path="/projects/:projectId" element={<ProjectPage />} />
             <Route path="*" element={page} />
@@ -616,14 +631,14 @@ it("a chat's own settings become its project's defaults, with Undo (5.6 P3)", as
     name: 'New chats start with',
   });
   expect(within(card).getByText('Your usual settings')).toBeVisible();
-  // How to change them is one quiet line, shown on request.
-  const how = within(card).getByText(/^In a chat in this project, choose/);
-  expect(how).not.toBeVisible();
+  // Change says the other way too: copy a chat's settings from its menu.
   await user.click(within(card).getByRole('button', { name: 'Change' }));
-  expect(how).toBeVisible();
-  expect(how).toHaveTextContent(
-    "In a chat in this project, choose ⋯ › Use this chat's settings for new chats.",
+  expect(
+    within(card).getByText(/^Chats already in the project keep/),
+  ).toHaveTextContent(
+    "Chats already in the project keep their own settings. You can also copy a chat's: in its ⋯ menu, choose Use this chat's settings for new chats.",
   );
+  await user.click(within(card).getByRole('button', { name: 'Cancel' }));
 
   render(
     <MemoryRouter>
@@ -655,6 +670,189 @@ it("a chat's own settings become its project's defaults, with Undo (5.6 P3)", as
 
   fireEvent.click(screen.getByRole('button', { name: 'Undo the change' }));
   await waitFor(() => expect(transport.projectsData[0].defaults).toEqual({}));
+});
+
+/** The models a chat picks from, as the handshake lists them. */
+function withModels(transport: FixtureTransport) {
+  const connect = transport.connect.bind(transport);
+  transport.connect = async (signal) => ({
+    ...(await connect(signal)),
+    models: [
+      {
+        provider_id: 'fixture',
+        model_ref: 'model:fixture:fixture-model',
+        label: 'Fixture model',
+        available: true,
+      },
+      {
+        provider_id: 'fixture',
+        model_ref: 'model:fixture:slow',
+        label: 'Slow model',
+        available: false,
+      },
+    ] as Awaited<ReturnType<FixtureTransport['connect']>>['models'],
+  });
+  // Your code folders: one there, one removed.
+  (transport as ClientTransport).library = async () =>
+    ({
+      items: [
+        { resource_id: 'f-essays', name: 'Essays', available: true },
+        { resource_id: 'f-gone', name: 'Old site', available: false },
+      ],
+      next_cursor: null,
+    }) as unknown as Awaited<
+      ReturnType<NonNullable<ClientTransport['library']>>
+    >;
+}
+
+it("a project's card sets what new chats start with, from the lists a chat picks from (5.6 P10)", async () => {
+  const user = userEvent.setup();
+  const { transport } = await setup(
+    (fixture) => {
+      withModels(fixture);
+      fixture.projectsData.push(project('p-writing', 'Writing'));
+    },
+    { path: '/projects/p-writing' },
+  );
+  const card = await screen.findByRole('region', {
+    name: 'New chats start with',
+  });
+  const change = () => within(card).getByRole('button', { name: 'Change' });
+  await user.click(change());
+  const form = within(card).getByRole('form', {
+    name: 'New chats start with',
+  });
+  // It opens on its first choice.
+  expect(within(form).getByRole('button', { name: 'Model' })).toHaveFocus();
+  // Each setting is the app's picker: its listbox's choices, by name.
+  const options = async (name: string) => {
+    await user.click(within(card).getByRole('button', { name }));
+    const list = screen.getByRole('listbox', { name });
+    const names = within(list)
+      .getAllByRole('option')
+      .map((option) => option.getAttribute('aria-label') ?? option.textContent);
+    await user.keyboard('{Escape}');
+    return names;
+  };
+  const pick = async (name: string, choice: RegExp) => {
+    await user.click(within(card).getByRole('button', { name }));
+    await user.click(screen.getByRole('option', { name: choice }));
+  };
+  // Hands-off is never a starting level: it's turned on in each chat.
+  const levels = await options('Approval');
+  expect(levels).toEqual([
+    'Your usual level',
+    expect.stringMatching(/^Ask/),
+    expect.stringMatching(/^Auto/),
+    expect.stringMatching(/^Block/),
+  ]);
+  // Only folders that are there, as a chat offers.
+  await waitFor(async () =>
+    expect(await options('Code folder')).toEqual(['None', 'Essays']),
+  );
+  expect(await options('Agent')).toContain('General Assistant');
+
+  // Cancel keeps everything as it was.
+  await pick('Approval', /^Block/);
+  await user.click(within(form).getByRole('button', { name: 'Cancel' }));
+  expect(transport.projectsData[0].defaults).toEqual({});
+  expect(change()).toHaveFocus();
+
+  await user.click(change());
+  await user.click(within(card).getByRole('button', { name: 'Model' }));
+  // An unavailable model isn't offered.
+  expect(screen.queryByRole('option', { name: /Slow model/ })).toBeNull();
+  await user.click(screen.getByRole('option', { name: /Fixture model/ }));
+  const again = within(card).getByRole('form', {
+    name: 'New chats start with',
+  });
+  await pick('Agent', /^General Assistant/);
+  await pick('Approval', /^Ask/);
+  await pick('Code folder', /^Essays/);
+  await user.click(within(again).getByRole('button', { name: 'Save' }));
+
+  await waitFor(() => expect(within(card).queryByRole('form')).toBeNull());
+  expect(transport.projectsData[0].defaults).toMatchObject({
+    model_ref: 'model:fixture:fixture-model',
+    agent_profile_id: 'builtin:general',
+    approval_mode: 'approve',
+    workspace_id: 'f-essays',
+  });
+  expect(within(card).getByText('Fixture model')).toBeVisible();
+  expect(within(card).getByRole('button', { name: 'Change' })).toHaveFocus();
+});
+
+it("a project's card says when its model can't run now, and keeps it in the picker (5.6 P10)", async () => {
+  const user = userEvent.setup();
+  await setup(
+    (fixture) => {
+      withModels(fixture);
+      fixture.projectsData.push({
+        ...project('p-writing', 'Writing'),
+        defaults: { provider_id: 'fixture', model_ref: 'model:fixture:slow' },
+      });
+    },
+    { path: '/projects/p-writing' },
+  );
+  const card = await screen.findByRole('region', {
+    name: 'New chats start with',
+  });
+  await waitFor(() =>
+    expect(within(card).getByText('Slow model (not available)')).toBeVisible(),
+  );
+  await user.click(within(card).getByRole('button', { name: 'Change' }));
+  await user.click(within(card).getByRole('button', { name: 'Model' }));
+  expect(
+    screen.getByRole('option', { name: /slow \(not available\)/ }),
+  ).toBeVisible();
+});
+
+it('a chat starts in a project from its sidebar row, or from New chat ▾ (5.6 P10)', async () => {
+  const user = userEvent.setup();
+  const started = vi.fn();
+  const { nav } = await setup(
+    (fixture) =>
+      fixture.projectsData.push(
+        project('p-writing', 'Writing'),
+        project('p-garden', 'Garden'),
+      ),
+    { onNewProjectChat: started },
+  );
+  await user.click(
+    await within(nav).findByRole('button', { name: 'New chat in Writing' }),
+  );
+  expect(started).toHaveBeenLastCalledWith('p-writing');
+
+  await user.click(
+    within(nav).getByRole('button', { name: 'New chat options' }),
+  );
+  await user.click(
+    screen.getByRole('menuitem', { name: /New chat in a project…/ }),
+  );
+  const dialog = await screen.findByRole('dialog', {
+    name: 'New chat in a project',
+  });
+  await user.click(within(dialog).getByRole('button', { name: 'Garden' }));
+  expect(started).toHaveBeenLastCalledWith('p-garden');
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(started).toHaveBeenCalledTimes(2);
+});
+
+it('New chat ▾ offers a project only once there is one (5.6 P10)', async () => {
+  const user = userEvent.setup();
+  const { nav } = await setup(undefined, {
+    onNewProjectChat: vi.fn(),
+    onNewIncognitoChat: vi.fn(),
+  });
+  await user.click(
+    within(nav).getByRole('button', { name: 'New chat options' }),
+  );
+  expect(
+    screen.getByRole('menuitem', { name: /New incognito chat/ }),
+  ).toBeVisible();
+  expect(
+    screen.queryByRole('menuitem', { name: /New chat in a project/ }),
+  ).toBeNull();
 });
 
 it('a project with two chats offers to run them from one chat, quietly (5.6 P9)', async () => {
