@@ -162,7 +162,7 @@ def test_the_persons_stop_ends_the_turns_recording(chat):
 
     events = conversation.send("Record the sign-up.", stop_event=stop)
 
-    assert ("done", "never") not in events, "the turn stopped before its answer"
+    assert ("done", "never") not in events, "the answer came after the Stop, which came during the model call"
     record = _only(conversation)
     assert stop.is_set() and (record.status, record.stopped_by) == ("saved", "turn_ended")
 

@@ -5329,6 +5329,14 @@ def _is_unparsed_tool_call_error(exc: BaseException) -> bool:
     return "error parsing tool call" in text or ("xml syntax error" in text and "status code: -1" in text)
 
 
+def _refuse_when_stopped() -> None:
+    """Before each model call: a turn stopped since its events were last read asks the model nothing more. Not
+    every run has a cancellation scope, whose HTTP clients refuse a stopped request themselves (``row-bot run``)."""
+    stop_event = _current_stop_event_var.get()
+    if stop_event is not None and stop_event.is_set():
+        raise TaskStoppedError("Stopped before the model call.")
+
+
 class _AgentModelCall:
     """The Agent graph's model: it binds the tools once, then makes each provider call (WP A4b).
 
@@ -5372,6 +5380,7 @@ class _AgentModelCall:
         }
 
         def call(messages: list, config: dict) -> Any:
+            _refuse_when_stopped()
             if resumed is not None:
                 messages, _created, _inputs, prepared = _prepare_agent_request(resumed, config)
                 _remember_request_estimate(config, getattr(prepared, "raw_estimated_input_tokens", 0))
@@ -5402,6 +5411,7 @@ class _AgentModelCall:
                     retry = _request_after_overflow(exc, config)
                     if retry is None:
                         raise
+                _refuse_when_stopped()
                 sent, run_config = retry, config
                 if turn is not None:
                     run_config, ledger_id = _learning_ledger_config(config)
@@ -10026,14 +10036,6 @@ def resume_invoke_agent(enabled_tool_names: list[str], config: dict, approved: b
     return result
 
 
-def _latest_ai_text_from_state(agent, config: dict) -> str:
-    msg = _latest_ai_message_from_state(agent, config)
-    if msg is None:
-        return ""
-    text = _content_to_str(getattr(msg, "content", ""))
-    return text if text.strip() else ""
-
-
 def _joined_visible_answer(parts: list[str]) -> str:
     text = "".join(str(part or "") for part in parts)
     return text if text.strip() else ""
@@ -10071,9 +10073,13 @@ def _invoked_output_limit_notice(message: Any, text: str) -> str:
     return _output_limit_notice(provider_stop_reason(getattr(message, "response_metadata", None)), text)
 
 
-def _latest_ai_message_from_state(agent, config: dict):
+def _latest_ai_message_from_state(agent, config: dict, *, stopped: bool = False):
+    """This turn's latest reply. After a Stop, only one the chat keeps: the latest state also holds what the step
+    the Stop ended had written, which the next turn drops (an answer that came after the Stop was sent as done)."""
     try:
         state = agent.get_state(config)
+        if stopped and state and getattr(state, "config", None):
+            state = agent.get_state(state.config)  # At its own checkpoint, without unfinished steps.
     except Exception:
         return None
     if not state or not getattr(state, "values", None):
@@ -11025,13 +11031,13 @@ def _stream_graph(agent, input_data, config: dict,
             yield ("interrupt", all_interrupts)
             return
 
-    latest_ai_message = _latest_ai_message_from_state(agent, config)
+    latest_ai_message = _latest_ai_message_from_state(agent, config, stopped=_stopped_by_user)
 
     visible_answer = _joined_visible_answer(full_answer)
     answer_streamed = bool(visible_answer)
     if not visible_answer:
-        fallback_text = _latest_ai_text_from_state(agent, config)
-        if fallback_text:
+        fallback_text = _content_to_str(getattr(latest_ai_message, "content", ""))
+        if fallback_text.strip():
             full_answer.append(fallback_text)
             visible_answer = _joined_visible_answer(full_answer)
 
