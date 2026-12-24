@@ -37,7 +37,7 @@ def use_directory(monkeypatch: pytest.MonkeyPatch, folder: Path, *extra: dict) -
     raw["apps"] = [app for app in raw["apps"] if app["id"] not in ids] + list(extra)
     path = folder / "apps.json"
     path.write_text(json.dumps(raw), encoding="utf-8")
-    caches = (apps.catalog, apps.digest, apps._name_index)
+    caches = (apps.catalog, apps.digest, apps._name_index, apps._topics)
     monkeypatch.setattr(apps, "_PATH", path)
     for cached in caches:
         cached.cache_clear()
