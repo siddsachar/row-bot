@@ -1707,8 +1707,11 @@ test('Models catalog recovers an expired page cursor only when requested', async
         .or(row.getByText(/^In your models · /))
         .first(),
     ).toBeVisible();
+  // One provider's sheet with nothing kept says how to load its list (C1).
   if (!kept.length)
-    await expect(models.getByText('No matching models')).toBeVisible();
+    await expect(
+      models.getByText('No models listed yet. Refresh the list to load them.'),
+    ).toBeVisible();
   await assertNoOverflow(page);
   await screenshot(page, info, 'saved-models-empty');
   await accessibility(page, info, 'saved-models-empty');

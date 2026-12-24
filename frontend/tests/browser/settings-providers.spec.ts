@@ -344,6 +344,19 @@ async function routeModelsListed(sheet: Locator, tab: 'Codex' | 'Official') {
   await panel.getByRole('listitem').first().scrollIntoViewIfNeeded();
 }
 
+// Specs share one server: the C1 tests take back the lists they saved, so a
+// later spec's Models catalog doesn't open on ChatGPT's few models first.
+test.afterEach(async ({ page }, info) => {
+  if (!info.title.endsWith('(C1)')) return;
+  const response = await page.request.post('/__c1_fixture/chatgpt-off', {
+    headers: {
+      'X-Fixture-Token': process.env.ROW_BOT_BROWSER_CONTROL_TOKEN!,
+      Origin: new URL(process.env.ROW_BOT_BROWSER_BASE_URL!).origin,
+    },
+  });
+  expect(response.ok()).toBe(true);
+});
+
 test('ChatGPT is one card with two ways in, Codex first, and the official plan notice shows once (C1)', async ({
   page,
 }, info) => {
