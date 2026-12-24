@@ -1421,6 +1421,106 @@ def _read_document(document_id: str, remembered_name: str) -> MemoryDocument:
     return MemoryDocument(document_id, saved_name, "removed" if removed else "present")
 
 
+FORGET_LIMIT = 5000  # Memories one forget-by-source may take; more is refused, never cut.
+_FORGET_SOURCE_ID = re.compile(r"[A-Za-z0-9:_.-]{1,128}")
+
+
+def _prop(path: str) -> str:
+    # json_extract on text that isn't JSON is an error in SQLite: read it only from valid JSON.
+    return f"(CASE WHEN json_valid(properties) THEN json_extract(properties,'{path}') END)"
+
+
+@dataclass(frozen=True)
+class SourceSelection:
+    """What forgetting one chat or one document takes, as one store holds it now (5.6 F2).
+
+    ``entities`` and ``links`` are full rows. A chat's memories are those first learned in it; its ``links`` are
+    links learned only in it between memories that stay. A document's are the facts read from it, never its own
+    memory in the graph (the hub that stands for it while it is in the library), with the links read from it
+    that don't touch the hub. ``kept_elsewhere``: memories learned elsewhere and only updated here, which stay.
+    ``unrecorded``: for a chat, memories Row-Bot saved before 5.6, which record no chat at all.
+    """
+
+    kind: Literal["chat", "document"]
+    source_id: str
+    entities: tuple[dict[str, Any], ...]
+    links: tuple[dict[str, Any], ...]
+    kept_elsewhere: int
+    unrecorded: int
+    revision: str
+
+
+def source_selection(conn: sqlite3.Connection, kind: str, source_id: str) -> SourceSelection:
+    """The selection on *conn*, read inside the caller's transaction: the passive review and the write both use
+    this, so what is forgotten is exactly what was counted."""
+    if kind not in {"chat", "document"} or not isinstance(source_id, str) or not _FORGET_SOURCE_ID.fullmatch(
+            source_id):
+        raise KnowledgeViewError("invalid_knowledge_query")
+    conn.row_factory = sqlite3.Row
+    if kind == "chat":
+        entities = conn.execute(
+            f"SELECT * FROM entities WHERE {_prop('$.source_thread_id')}=? ORDER BY id LIMIT ?",
+            (source_id, FORGET_LIMIT + 1)).fetchall()
+        kept = conn.execute(
+            f"SELECT COUNT(*) FROM entities WHERE {_prop('$.source_context.thread_id')}=?"
+            f" AND COALESCE({_prop('$.source_thread_id')},'')<>?", (source_id, source_id)).fetchone()[0]
+        unrecorded = conn.execute(
+            f"SELECT COUNT(*) FROM entities WHERE source IN ('live','manual','chat') AND"
+            f" {_prop('$.source_thread_id')} IS NULL AND {_prop('$.source_context.actor')}='manual'"
+            f" AND {_prop('$.source_context.surface')} IS NULL").fetchone()[0]
+        links = conn.execute(
+            f"SELECT * FROM relations WHERE {_prop('$.source_thread_ids[0]')}=?"
+            f" AND (CASE WHEN json_valid(properties) THEN json_array_length(properties,'$.source_thread_ids') END)=1"
+            f" ORDER BY id LIMIT ?", (source_id, FORGET_LIMIT * 4 + 1)).fetchall()
+    else:
+        hub = "(entity_type='media' AND " + _prop("$.source_context.kind") + "='document')"
+        learned = f"(source='document:'||? OR {_prop('$.source_context.document_id')}=?)"
+        entities = conn.execute(
+            f"SELECT * FROM entities WHERE {learned} AND NOT {hub} ORDER BY id LIMIT ?",
+            (source_id, source_id, FORGET_LIMIT + 1)).fetchall()
+        hubs = {row[0] for row in conn.execute(f"SELECT id FROM entities WHERE {learned} AND {hub}",
+                                               (source_id, source_id))}
+        links = [row for row in conn.execute(
+            "SELECT * FROM relations WHERE source='document:'||? ORDER BY id LIMIT ?",
+            (source_id, FORGET_LIMIT * 4 + 1)) if row["source_id"] not in hubs and row["target_id"] not in hubs]
+        kept, unrecorded = 0, 0
+    if len(entities) > FORGET_LIMIT or len(links) > FORGET_LIMIT * 4:
+        raise KnowledgeViewError("knowledge_forget_too_many")
+    rows = tuple(dict(row) for row in entities)
+    forgotten = {row["id"] for row in rows}
+    # A link to a forgotten memory goes with it (and comes back with it): only the others are listed here.
+    link_rows = tuple(dict(row) for row in links
+                      if row["source_id"] not in forgotten and row["target_id"] not in forgotten)
+    digest = hashlib.sha256(json.dumps([kind, source_id], ensure_ascii=True).encode())
+    for row in (*rows, *link_rows):
+        digest.update(json.dumps(row, sort_keys=True, ensure_ascii=True, separators=(",", ":"),
+                                 default=str).encode())
+        digest.update(b"\n")
+    return SourceSelection(kind, source_id, rows, link_rows, int(kept), int(unrecorded), digest.hexdigest())
+
+
+def read_source_selection(kind: str, source_id: str) -> tuple[str, SourceSelection | None]:
+    """The selection from a passive read-only snapshot: (availability, selection)."""
+    found: list[SourceSelection] = []
+    refused: list[KnowledgeViewError] = []
+
+    def select(conn, _tables):
+        try:
+            found.append(source_selection(conn, kind, source_id))
+        except KnowledgeViewError as error:
+            refused.append(error)  # The read itself is fine: say why, not "unavailable".
+        return "SELECT 1 matched"
+
+    page = _read(get_memory_db_path(create_parent=False), {"entities": "id properties source",
+                 "relations": "id source_id target_id properties source"}, select, (),
+                 lambda _row: _RawValue(""), _RawPage, "forget-source", 0, None, 1)
+    if refused:
+        raise refused[0]
+    if page.availability != "available":
+        return page.availability, None
+    return "available", found[0]
+
+
 def _empty_provenance(availability: str, entity_id: str = "") -> MemoryProvenance:
     return MemoryProvenance(
         1, availability, entity_id, "", "other", None, None, None, "", "", "", "", None, "",

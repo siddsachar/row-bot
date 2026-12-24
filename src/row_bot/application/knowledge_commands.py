@@ -30,7 +30,8 @@ _FIELDS = {'entity_type': 64, 'subject': 256, 'description': 32768, 'aliases': 4
 _COLUMNS = {**_FIELDS, 'id': 128, 'properties': 65536, 'source': 4096, 'created_at': 128, 'updated_at': 128}
 _KINDS = {'knowledge.create', 'knowledge.edit', 'knowledge.archive', 'knowledge.restore', 'knowledge.resolve',
           'knowledge.make_general'}
-_MAINTENANCE_KINDS = {'knowledge.delete', 'knowledge.delete.bulk', 'knowledge.delete_all'}
+_MAINTENANCE_KINDS = {'knowledge.delete', 'knowledge.delete.bulk', 'knowledge.delete_all', 'knowledge.forget_source'}
+_FORGET_KINDS = {'chat', 'document'}
 
 
 def _error(code='knowledge_unavailable'):
@@ -313,9 +314,24 @@ def execute_knowledge_command(command: dict, *, owner_id: str, authority_id: str
     return public_receipt(result)
 
 
+def _forget_source(value) -> dict:
+    if (not isinstance(value, dict) or set(value) != {'kind', 'id'} or value['kind'] not in _FORGET_KINDS
+            or not isinstance(value['id'], str) or not re.fullmatch(r'[A-Za-z0-9:_.-]{1,128}', value['id'])):
+        raise _error('invalid_knowledge_command')
+    return {'kind': value['kind'], 'id': value['id']}
+
+
 def _maintenance_intent(kind: str, payload: dict) -> dict:
     if kind not in _MAINTENANCE_KINDS or not isinstance(payload, dict):
         raise _error('invalid_knowledge_command')
+    if kind == 'knowledge.forget_source':
+        # Forget by source (5.6 F2): the catalog revision is the selection's, and the source names it.
+        if set(payload) != {'catalog_revision', 'targets', 'source'} or payload.get('targets') != []:
+            raise _error('invalid_knowledge_command')
+        catalog_revision = payload.get('catalog_revision')
+        if not isinstance(catalog_revision, str) or not re.fullmatch(r'[a-f0-9]{64}', catalog_revision):
+            raise _error('invalid_knowledge_command')
+        return {'catalog_revision': catalog_revision, 'targets': [], 'source': _forget_source(payload['source'])}
     if set(payload) != {'catalog_revision', 'targets'}:
         raise _error('invalid_knowledge_command')
     catalog_revision = payload.get('catalog_revision')
@@ -347,6 +363,10 @@ def _maintenance_intent(kind: str, payload: dict) -> dict:
 def read_knowledge_maintenance_review(kind: str, payload: dict, *, validate: Callable[[], None]) -> dict:
     validate()
     intent = _maintenance_intent(kind, deepcopy(payload))
+    if kind == 'knowledge.forget_source':
+        review = _forget_review(intent)
+        validate()
+        return review
     page = knowledge_views.list_saved_entities(limit=1)
     if page.availability not in {'available', 'missing'} or page.revision != intent['catalog_revision']:
         raise _error('knowledge_changed')
@@ -371,6 +391,37 @@ def read_knowledge_maintenance_review(kind: str, payload: dict, *, validate: Cal
     return review
 
 
+def _forget_review(intent: dict) -> dict:
+    """The count first: what forgetting this chat or document takes, from a passive snapshot. Its catalog revision
+    is the selection's own, so the run forgets exactly this or refuses (``knowledge_changed``)."""
+    source = intent['source']
+    try:
+        availability, selection = knowledge_views.read_source_selection(source['kind'], source['id'])
+    except knowledge_views.KnowledgeViewError as error:
+        raise _error('knowledge_forget_too_many' if error.code == 'knowledge_forget_too_many'
+                     else 'invalid_knowledge_command') from None
+    if availability == 'missing':
+        selection = knowledge_views.SourceSelection(source['kind'], source['id'], (), (), 0, 0,
+                                                    hashlib.sha256(b'missing').hexdigest())
+    elif availability != 'available' or selection is None:
+        raise _error()
+    review = {
+        'schema_version': 1,
+        'action': 'knowledge.forget_source',
+        'catalog_revision': selection.revision,
+        'targets': [],
+        'source': source,
+        'entity_count': len(selection.entities),
+        'link_count': len(selection.links),
+        'kept_elsewhere_count': selection.kept_elsewhere,
+        'unrecorded_count': selection.unrecorded,
+        'subjects': [str(row.get('subject') or '')[:256] for row in selection.entities[:5]],
+        'side_effects': ['entities', 'relations', 'lexical_index', 'vector_index', 'managed_wiki_files'],
+    }
+    review['action_digest'] = _digest(review)
+    return review
+
+
 def _maintenance_public(saved: dict) -> dict:
     command_id = _uuid(saved.get('command_id'))
     status = saved.get('status')
@@ -390,6 +441,9 @@ def _maintenance_public(saved: dict) -> dict:
         'cleanup': saved.get('cleanup', {}),
         'code': saved.get('code'),
     }
+    if saved.get('action') == 'knowledge.forget_source':
+        result['links_deleted_count'] = int(saved.get('links_deleted') or 0)
+        result['undo_until'] = saved.get('undo_until') if isinstance(saved.get('undo_until'), str) else None
     if result['action'] not in _MAINTENANCE_KINDS:
         raise _error('knowledge_operation_unavailable')
     if not isinstance(result['cleanup'], dict):
@@ -429,9 +483,10 @@ def execute_knowledge_maintenance_command(
     payload = command.get('payload')
     if kind not in _MAINTENANCE_KINDS or not isinstance(payload, dict):
         raise _error('invalid_knowledge_command')
-    if set(payload) != {'catalog_revision', 'targets', 'action_digest', 'review_id'}:
+    names = {'catalog_revision', 'targets'} | ({'source'} if kind == 'knowledge.forget_source' else set())
+    if set(payload) != names | {'action_digest', 'review_id'}:
         raise _error('invalid_knowledge_command')
-    intent = _maintenance_intent(kind, {key: payload[key] for key in ('catalog_revision', 'targets')})
+    intent = _maintenance_intent(kind, {key: payload[key] for key in names})
     if admissions.read_command_metadata(owner_id, command_id) is not None:
         try:
             admissions.claim_command(owner_id, key, command, 'knowledge:maintenance')
@@ -456,12 +511,18 @@ def execute_knowledge_maintenance_command(
     try:
         from row_bot import knowledge_graph as kg
 
-        outcome = kg.delete_reviewed_entities(
-            {item['entity_id']: item['revision'] for item in intent['targets']},
-            catalog_revision=intent['catalog_revision'],
-            delete_all=kind == 'knowledge.delete_all',
-            validate=validate,
-        )
+        if kind == 'knowledge.forget_source':
+            # The kept copy for Undo is named by the command, so its receipt finds it again.
+            outcome = kg.forget_reviewed_source(
+                intent['source']['kind'], intent['source']['id'], selection_revision=intent['catalog_revision'],
+                hold_id=UUID(command_id).hex, validate=validate)
+        else:
+            outcome = kg.delete_reviewed_entities(
+                {item['entity_id']: item['revision'] for item in intent['targets']},
+                catalog_revision=intent['catalog_revision'],
+                delete_all=kind == 'knowledge.delete_all',
+                validate=validate,
+            )
         partial = bool(outcome['stale'] or outcome['missing'] or 'failed' in outcome['cleanup'].values())
         result = {
             'command_id': command_id,
@@ -479,3 +540,20 @@ def execute_knowledge_maintenance_command(
         result = initial
     saved = admissions.complete_command(owner_id, key, result)
     return _maintenance_public(saved)
+
+
+def undo_forget_source(*, command_id: str, validate: Callable[[], None]) -> dict:
+    """Undo a forget-by-source for 30 days: put back exactly what it kept (rows, links and recall stamps). It is
+    found by the forget's command id, from any of the person's windows; twice is once."""
+    validate()
+    command_id = _uuid(command_id)
+    from row_bot import knowledge_graph as kg
+
+    try:
+        result = kg.bring_back_forgotten(UUID(command_id).hex, validate=validate)
+    except ValueError as error:
+        code = str(error)
+        raise _error(code if code in {'knowledge_undo_expired', 'knowledge_operation_unavailable'}
+                     else 'knowledge_operation_unavailable') from None
+    validate()
+    return {'command_id': command_id, **result}
