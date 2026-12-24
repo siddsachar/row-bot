@@ -2120,6 +2120,36 @@ describe('memories learned in a project (5.6 P5)', () => {
     expect(listedMemories()).toHaveLength(3);
   });
 
+  it('a phone filters by project from a button beside the search, and the line above clears it (P11)', async () => {
+    windowWidth(390);
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <KnowledgeHome
+        {...props({ snapshot: inWriting, projectNames: names })}
+      />,
+    );
+    expect(phoneRows()).toHaveLength(3);
+    await user.click(
+      screen.getByRole('button', { name: 'Project: All memories' }),
+    );
+    expect(
+      screen.getAllByRole('menuitem').map((item) => item.textContent),
+    ).toEqual(['All memories', 'General memory', 'Writing · 1']);
+    await user.click(screen.getByRole('menuitem', { name: 'Writing · 1' }));
+    expect(phoneRows()).toEqual(['Alpha project']);
+    expect(screen.getByText('Learned in Writing')).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: 'Project: Writing' }));
+    await user.click(screen.getByRole('menuitem', { name: 'General memory' }));
+    expect(phoneRows()).toEqual(['User', 'Quiet preference']);
+    await user.click(screen.getByRole('button', { name: 'Show all' }));
+    expect(phoneRows()).toHaveLength(3);
+
+    // While every memory is general there is nothing to choose between.
+    rerender(<KnowledgeHome {...props({ projectNames: names })} />);
+    expect(screen.queryByRole('button', { name: /^Project:/ })).toBeNull();
+  });
+
   it('has no Project filter while every memory is general', async () => {
     const user = userEvent.setup();
     render(<KnowledgeHome {...props({ projectNames: names })} />);
