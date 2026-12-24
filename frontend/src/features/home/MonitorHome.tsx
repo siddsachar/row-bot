@@ -89,6 +89,13 @@ export type DreamJournalEntry = {
     evidence: string;
   }>;
   errors: string[];
+  /** How many older memories a newer one replaced. */
+  replaced?: number;
+  links_weakened?: number;
+  links_removed?: number;
+  insights?: number;
+  /** What it got ready for the next day. */
+  prepared?: number;
 };
 
 export type MonitorLogEntry = {

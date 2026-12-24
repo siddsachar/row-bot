@@ -19,6 +19,7 @@ import {
   type SegmentedOption,
 } from '../../ui/primitives';
 import KnowledgeActivity from './KnowledgeActivity';
+import { dreamSays } from './activity-words';
 import KnowledgeDocuments, {
   KnowledgeDocumentsReview,
   knowledgeDocumentsReady,
@@ -88,6 +89,7 @@ export default function PhoneKnowledge(
     onImport,
     onDocuments,
     cleanUp,
+    cleanUpWaiting,
     onExportMemories,
     onMemorySettings,
     onSearchSettings,
@@ -112,8 +114,7 @@ export default function PhoneKnowledge(
   const view = phoneView(shellView);
   const [dreamError, setDreamError] = useState('');
   // A run that ended is Activity's first row: its words are said, not repeated.
-  const runListed =
-    !dreamError && !!dreamRuns?.some((run) => run.summary === dream.message);
+  const says = dreamSays(dream, dreamRuns);
   const [opened, setOpened] = useState<MemorySummary | null>(null);
   const available = snapshot?.availability === 'available';
   const nodes = snapshot?.nodes ?? NO_NODES;
@@ -321,6 +322,7 @@ export default function PhoneKnowledge(
               onOpen={setOpened}
               onEdit={onEdit}
               onLifecycle={onLifecycle}
+              suggestionsWaiting={cleanUpWaiting}
             />
           )}
           {cleanUp}
@@ -333,10 +335,14 @@ export default function PhoneKnowledge(
         <>
           {(dreamError || dream.message) && (
             <p
-              className={runListed ? 'visually-hidden' : 'phone-memory-note'}
+              className={
+                says.listed && !dreamError
+                  ? 'visually-hidden'
+                  : 'phone-memory-note'
+              }
               role={dreamError || dream.state === 'error' ? 'alert' : 'status'}
             >
-              {dreamError || dream.message}
+              {dreamError || says.text}
             </p>
           )}
           <KnowledgeActivity

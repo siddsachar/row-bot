@@ -8,7 +8,7 @@ facts. Nothing here establishes live-account compatibility.
 
 | Source | Contract and current discovery policy |
 | --- | --- |
-| Vendor recommendations | Local metadata: 156 recipes (139 hosted endpoints, 17 local commands), each with its own review date. 50 are written by hand in `recommended_servers.json`; 106 are written from a vendor's reviewed way in `apps.json`. 27 hosted endpoints' URL and sign-in method were checked against vendor documentation on 4 October 2026, live accounts untested. Eight (GitHub's two hosted ways, Notion, Linear, Sentry, Supabase, Stripe, Context7) were validated live with Row-Bot on Windows on 5 to 8 October 2026 and are marked `tested_with_row_bot`. Sign-in is declared only where any client can sign in or an API key header is documented. Developer fixtures are explicit `examples` or imports, never normal recommendations. |
+| Vendor recommendations | Local metadata: 218 recipes (190 hosted endpoints, 28 local commands), each with its own review date. 50 are written by hand in `recommended_servers.json`; 168 are written from a vendor's reviewed way in `apps.json`. 27 hosted endpoints' URL and sign-in method were checked against vendor documentation on 4 October 2026, live accounts untested. Eight (GitHub's two hosted ways, Notion, Linear, Sentry, Supabase, Stripe, Context7) were validated live with Row-Bot on Windows on 5 to 8 October 2026 and are marked `tested_with_row_bot`. Sign-in is declared only where any client can sign in or an API key header is documented. Developer fixtures are explicit `examples` or imports, never normal recommendations. |
 | Featured skills | Local `skills.json`: 40 skills referenced at pinned commits in 17 official and maintainer repositories, each under an OSI licence checked at that commit (proprietary, unlicensed and share-alike skills were left out). Opens Skills Discover; adding one reads the pinned folder from GitHub after consent. |
 | Official MCP Registry | A full local mirror of every latest v0.1 record, shipped as a compressed snapshot and indexed on this computer. Search sends no request. Only an explicit **Update** or **Update all** in Apps › Advanced › Catalogs (or **Update catalogs automatically**, off by default) reads the Registry, as `updated_since` deltas. Preview and new configuration publication recheck the exact name/version and recipe against current status. |
 | ClawHub skills | Documented public v1 search/list/detail/download. Complete pinned bundles and publisher identity remain owned by Skills Hub. Installation rechecks current moderation and the exact version. Summaries are shown as plain text; downloads, stars and the official flag pass through as publisher signals. |
@@ -44,9 +44,9 @@ supported by this implementation; no shared desktop secret is shipped.
 
 ## Registry mirror: snapshot, index and updates
 
-`registry_snapshot.jsonl.xz` is packaged with the application: every latest
-Registry record (40,103 captured on 6 October 2026), normalized and sorted by name,
-as xz-compressed JSON lines. A header records the source, capture time, the newest
+`registry_snapshot.jsonl.xz` is packaged with the application: the latest
+Registry records (98,794 of the 104,616 captured on 24 December 2026; see "What is
+left out"), normalized and sorted by name, as xz-compressed JSON lines. A header records the source, capture time, the newest
 `updatedAt` (the update watermark), the record count and the SHA-256 of the
 records; the loader refuses a changed digest, schema or oversized file. The same
 records and capture time always produce the same bytes.
@@ -66,16 +66,49 @@ GitHub repository the snapshot names, its stars, last push, archived flag, fork
 parent and licence; per Registry record, its first publish time and version count.
 Release preparation writes it with `scripts/build_catalog_signals.py` (the manual
 **Catalog signals** workflow runs it with the workflow's own read-only
-`GITHUB_TOKEN`). The app only reads the file; without it, search ranks without
-stars. A user's catalog update refreshes Registry records, not signals.
+`GITHUB_TOKEN`). It is JSON lines too. At start-up Row-Bot copies it, once per
+release, into a small SQLite file under `catalogs/` and looks names up there, so
+it never holds them all in memory; without it, search ranks without stars. A
+user's catalog update refreshes Registry records, not signals.
 
 At start-up Row-Bot builds a local SQLite FTS5 index under `catalogs/` in the data
 folder when it is missing, a release ships a newer snapshot or other signals. Searching only reads
-that index; it never builds, writes or contacts the Registry. Records that cannot
-be reviewed (for example more than 16 declared remotes) stay listed with a reason
-and no recipe, so they can never be imported. SVG icons are dropped at
-normalization. Registry metadata is CC0; that does not license packages or imply
-endorsement.
+that index; it never builds, writes or contacts the Registry. Records pass from
+the snapshot, or from the old index and an update's changes, into the new index
+one at a time, so building it takes no more memory as the Registry grows. A
+snapshot's digest is only known after its last record, so the new index replaces
+the old one only after the whole snapshot was checked.
+
+What the Registry may cost a person's computer has a budget, checked with the
+directory (`scripts/catalog_pack.py measure`): megabytes in the installer, index
+size on disk, processor time and peak memory, measured by building the index as at a
+first start, and the number of servers. The checks warn from 80% of a budget on,
+and signing refuses a catalog over one. SVG icons are dropped at normalization.
+Registry metadata is CC0; that does not license packages or imply endorsement.
+
+### What is left out
+
+Two kinds of record are left out of Row-Bot's copy (`integrations/registry_rules.py`):
+
+- A record Row-Bot can't set up: it is deprecated, names no address or package,
+  or needs something Row-Bot can't express (more than 16 declared remotes, for
+  example).
+- A record whose publisher already lists one that connects exactly alike: the
+  same transport and address or package, the same headers and variables, and the
+  same questions (their name, where the answer goes, whether it is required or
+  secret, its default and choices). Only versions and the wording of a question
+  may differ, and the wording counts too when the answer is part of the address
+  or the command. The first one published stays, and is also found by the others'
+  titles. Their descriptions are not searched. Someone who connected one that is
+  left out finds that connection when they open the one that stayed.
+
+A record the app directory refers to, or one by the vendor of an app in it,
+always stays, listed with the reason when it can't be set up. Nothing is left out
+for being unpopular. `scripts/trim_catalog.py` applies this to a release's
+snapshot and signals, and a person's own Registry update applies it to what
+changed, so a record left out doesn't come back with an update. A server left out
+can still be added from its link, if Row-Bot can run it. If a publisher later
+removes the record that stayed, the others are back with the next release.
 
 ## The signed catalog pack
 

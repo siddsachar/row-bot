@@ -40,6 +40,7 @@ import type {
 } from './KnowledgeHome';
 import KnowledgeReview from './KnowledgeReview';
 import KnowledgeActivity from './KnowledgeActivity';
+import { dreamSays } from './activity-words';
 import KnowledgeDocuments, {
   KnowledgeDocumentsReview,
   knowledgeDocumentsReady,
@@ -51,6 +52,7 @@ import MemoriesView, {
   availabilityCopy,
   inProject,
   useMemoryFilters,
+  useNarrowStage,
   useProjectChoices,
 } from './MemoriesView';
 import MemoryPanel, { type MemoryDetailRecord } from './MemoryPanel';
@@ -161,6 +163,7 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
     dreamRuns,
     onDream,
     cleanUp,
+    cleanUpWaiting,
     searchStatus,
     onExportMemories,
     onMemorySettings,
@@ -210,6 +213,7 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
     'loading' | 'ready' | 'failed'
   >('loading');
   const [stage, setStage] = useState<HTMLDivElement | null>(null);
+  const narrowStage = useNarrowStage(stage);
   const [documentFocus, setDocumentFocus] = useState<string | null>(null);
   const [documentAdds, setDocumentAdds] = useState(0);
   // A link to one document opens Documents on it.
@@ -468,6 +472,7 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
   // must not throw a review's suggestions and edits away. Nor must a window
   // that crosses the phone's width: both layouts show this one clean-up, whose
   // host element moves between them.
+  const says = dreamSays(dream, dreamRuns);
   const reviewShown = available && shownView === 'review';
   const [reviewOpened, setReviewOpened] = useState(false);
   if (reviewShown && !reviewOpened) setReviewOpened(true);
@@ -476,6 +481,7 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
   const cleanUpOnce =
     reviewOpened && cleanUp ? createPortal(cleanUp, cleanUpHost) : null;
 
+  const typesInFilters = shownView === 'list' && narrowStage;
   if (phone)
     return (
       <>
@@ -506,6 +512,7 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
         className="knowledge-home"
         aria-labelledby="knowledge-home-title"
         data-view={shownView}
+        data-types-in-filters={typesInFilters || undefined}
       >
         <h2 id="knowledge-home-title" className="visually-hidden">
           Knowledge
@@ -591,7 +598,11 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
                       },
                     ]}
                   />
-                  <MemoryFilters filters={filters} sources={snapshot.sources} />
+                  <MemoryFilters
+                    filters={filters}
+                    sources={snapshot.sources}
+                    types={typesInFilters}
+                  />
                 </>
               )}
             </div>
@@ -641,6 +652,7 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
                     onOpen={openMemory}
                     onEdit={onEdit}
                     onLifecycle={onLifecycle}
+                    suggestionsWaiting={cleanUpWaiting}
                   />
                 )}
                 {cleanUpSlot}
@@ -682,6 +694,7 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
               snapshot={snapshot}
               view={shownView === 'list' ? 'list' : 'graph'}
               filters={filters}
+              typesInFilters={typesInFilters}
               projectNames={projectNames}
               selectedId={selectedId}
               onSelect={(id) => void select(id)}
@@ -702,7 +715,12 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
           )}
           {(dream.message || dreamError) && (
             <p
-              className="knowledge-dream-status"
+              // Activity's first run says it already: announced, not repeated.
+              className={
+                says.listed && !dreamError && shownView === 'activity'
+                  ? 'visually-hidden'
+                  : 'knowledge-dream-status'
+              }
               data-tone={
                 dream.state === 'error' || dreamError
                   ? 'danger'
@@ -712,7 +730,7 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
               }
               role={dream.state === 'error' || dreamError ? 'alert' : 'status'}
             >
-              {dreamError || dream.message}
+              {dreamError || says.text}
             </p>
           )}
           <p className="visually-hidden" aria-live="polite">

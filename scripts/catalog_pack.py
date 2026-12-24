@@ -1,6 +1,7 @@
 """Sign, check and describe the app catalog a release ships (row_bot/integrations/pack.py).
 
-    python scripts/catalog_pack.py check                    the directory checks: every part loads, and is recent
+    python scripts/catalog_pack.py check                    the directory checks: every part loads, is recent and in budget
+    python scripts/catalog_pack.py measure                  what the Registry costs a computer, against the budget
     python scripts/catalog_pack.py sign --key <file>        sign the parts for this version and its candidates (release machine only)
     python scripts/catalog_pack.py verify                   what the release gate runs: signed, whole, recent, for this version
     python scripts/catalog_pack.py develop                  mark the catalog as a development one, between releases
@@ -24,6 +25,7 @@ import lzma
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tempfile
 import time
@@ -33,10 +35,24 @@ from packaging.version import InvalidVersion, Version
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
 from row_bot.integrations import pack  # noqa: E402
+from row_bot.mcp_client.registry_snapshot import MAX_BYTES, MAX_RECORDS  # noqa: E402
 
 MAX_AGE_DAYS = 14  # What is signed was refreshed for this release.
 MAX_RELEASE_AGE_DAYS = 30  # What is released: a signature outlasts a run of release candidates, not a season.
 MIN_PASSPHRASE = 12
+# What the Registry's copy may cost a person's computer, on the release machine. A release over budget isn't signed:
+# leave records out, make them cheaper, or raise the number here in a reviewed pull request.
+BUDGET = {
+    "files_mb": (16, "MB in the installer (the snapshot and its signals)"),
+    "index_mb": (120, "MB on disk once Row-Bot has built its search index"),
+    "build_seconds": (60, "seconds of processor time to build that index, once per release, in the background"),
+    "peak_mb": (160, "MB of memory at the most while building it"),
+    # Past these the app refuses to read the snapshot at all.
+    "servers": (MAX_RECORDS, "servers"),
+    "unpacked_mb": (MAX_BYTES // 1_000_000, "MB of records once unpacked"),
+}
+#: From this share of a budget on, a check that passes still says so.
+WARN = 0.8
 
 
 class Refused(Exception):
@@ -64,10 +80,8 @@ def base_version(version: str) -> str:
 
 def part_schema(name: str, data: bytes) -> int:
     """The schema a part declares (0 when its format declares none)."""
-    if name.endswith(".jsonl.xz"):
+    if name.endswith(".xz"):  # JSON lines, of which the first is the header.
         value = json.loads(lzma.decompress(data).partition(b"\n")[0])
-    elif name.endswith(".xz"):
-        value = json.loads(lzma.decompress(data))
     else:
         value = json.loads(data)
     return int(value.get("schema_version", 0)) if isinstance(value, dict) else 0
@@ -175,10 +189,67 @@ def read_key(path: Path, passphrase: str):
     return private
 
 
-def check(*, now: float | None = None) -> list[str]:
-    """What stops this catalog from shipping: a part that doesn't load, or one that isn't this release's."""
+def measure() -> dict[str, float]:
+    """What the shipped Registry costs: its index is built as at a first start, in a process and a folder of its own."""
+    parts = [pack.part(name) for name in ("registry_snapshot.jsonl.xz", "registry_signals.json.xz")]
+    with tempfile.TemporaryDirectory(prefix="row-bot-budget-") as scratch:
+        done = subprocess.run([sys.executable, str(Path(__file__).resolve()), "build-index", *map(str, parts)],  # noqa: S603
+                              env={**os.environ, "ROW_BOT_DATA_DIR": scratch}, capture_output=True, text=True,
+                              encoding="utf-8", check=False, timeout=900)
+        if done.returncode:
+            raise Refused(f"the search index could not be built from this catalog: {done.stderr.strip()[-500:]}")
+        index_bytes = sum(path.stat().st_size for path in Path(scratch).rglob("*") if path.is_file())
+    built = json.loads(done.stdout.splitlines()[-1])
+    with lzma.open(parts[0], "rb") as stream:
+        servers = json.loads(stream.readline())["count"]
+        built |= {"servers": servers, "unpacked_mb": sum(len(chunk) for chunk in iter(lambda: stream.read(1 << 20), b"")) / 1e6}
+    return {"files_mb": sum(path.stat().st_size for path in parts) / 1e6, "index_mb": index_bytes / 1e6, **built}
+
+
+def build_index(snapshot: Path, signals: Path) -> dict[str, float]:
+    """In ``measure``'s own process: build the index from these files, and say what it took and its peak memory.
+    Processor time, not the clock's: another program running on the release machine mustn't refuse a catalog."""
+    from row_bot.integrations import index
+    from row_bot.mcp_client import registry_signals, registry_snapshot
+    registry_snapshot.SHIPPED, registry_signals.SHIPPED = snapshot, signals
+    started = time.process_time()
+    index.ensure()
+    return {"build_seconds": time.process_time() - started, "peak_mb": peak_memory() / 1e6}
+
+
+def peak_memory() -> int:
+    """The most memory this program has held, in bytes: its own, never that of the process that started it.
+    Linux's ``ru_maxrss`` keeps the starter's peak through ``exec``, so a build started from a large process would
+    look as large; ``VmHWM`` belongs to the new program. macOS gives a new program a task, and so a count, of its own."""
+    if sys.platform == "win32":
+        import psutil
+        return psutil.Process().memory_info().peak_wset
+    if sys.platform == "darwin":
+        import resource
+        return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    status = Path("/proc/self/status").read_text(encoding="utf-8")
+    return int(re.search(r"^VmHWM:\s*(\d+) kB$", status, re.MULTILINE)[1]) * 1024
+
+
+def _figure(value: float) -> str:
+    return f"{value:,.1f}".removesuffix(".0")
+
+
+def over_budget(cost: Mapping[str, float]) -> list[str]:
+    return [f"the Registry costs {_figure(cost[key])} {what}; the budget is {limit:,} (BUDGET in scripts/catalog_pack.py)"
+            for key, (limit, what) in BUDGET.items() if cost[key] > limit]
+
+
+def near_budget(cost: Mapping[str, float]) -> list[str]:
+    return [f"{cost[key] / limit:.0%} of the budget: {_figure(cost[key])} of {limit:,} {what}"
+            for key, (limit, what) in BUDGET.items() if WARN * limit <= cost[key] <= limit]
+
+
+def check(*, now: float | None = None, warn: Callable[[str], None] = lambda line: print("Warning: " + line)) -> list[str]:
+    """What stops this catalog from shipping: a part that doesn't load, or one that isn't this release's. A cost near
+    its budget is only warned about."""
     from row_bot.integrations import apps, brokers, icons, sources
-    from row_bot.mcp_client import marketplace, registry_snapshot
+    from row_bot.mcp_client import marketplace, registry_signals, registry_snapshot
     now, problems = time.time() if now is None else now, []
     if names := windows_line_endings(pack.shipped):  # First: a signed catalog's files don't match with them either.
         return [_line_endings_problem(names)]
@@ -195,11 +266,13 @@ def check(*, now: float | None = None) -> list[str]:
             problems.append(f"{label} does not load: {exc}")
     try:
         snapshot = registry_snapshot.read_snapshot()
-        signals = json.loads(lzma.decompress(pack.part("registry_signals.json.xz").read_bytes()))
+        signals = registry_signals.read_header(pack.part("registry_signals.json.xz"))
     except (OSError, ValueError, EOFError, lzma.LZMAError) as exc:
         return [*problems, f"the Registry snapshot or its signals do not load: {exc}"]
     if not snapshot["complete"]:
         problems.append("the Registry snapshot is not complete")
+    if "left_out" not in snapshot:
+        problems.append("the Registry snapshot still has the records a release leaves out (scripts/trim_catalog.py)")
     if signals.get("snapshot_digest") != snapshot["digest"]:
         problems.append("the quality signals were read for another Registry snapshot (scripts/build_catalog_signals.py)")
     for label, captured in (("Registry snapshot is", snapshot["captured_at"]),
@@ -209,7 +282,14 @@ def check(*, now: float | None = None) -> list[str]:
             problems.append(f"the {label} {age:.0f} days old; a release ships them at most {MAX_AGE_DAYS} days old")
     from scripts import catalog_review
     failures, _warnings = catalog_review.problems(catalog_review.directory(), datetime.fromtimestamp(now, timezone.utc).date())
-    return [*problems, *failures]
+    problems += failures
+    try:
+        cost = measure()
+        for line in near_budget(cost):
+            warn(line)
+        return problems + over_budget(cost)
+    except Refused as exc:
+        return [*problems, str(exc)]
 
 
 def sign(key: Path, passphrase: str, *, now: float | None = None) -> dict:
@@ -275,6 +355,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("check")
+    commands.add_parser("measure")
+    building = commands.add_parser("build-index")  # What ``measure`` starts.
+    building.add_argument("snapshot", type=Path)
+    building.add_argument("signals", type=Path)
     commands.add_parser("sign").add_argument("--key", type=Path, required=True, help="the encrypted key file")
     commands.add_parser("verify").add_argument("--version", default="", help="default: src/row_bot/version.py's")
     commands.add_parser("develop")
@@ -285,7 +369,15 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "check":
             if problems := check():
                 raise Refused("this catalog can't ship yet:\n  - " + "\n  - ".join(problems))
-            print("The app catalog is complete and recent")
+            print("The app catalog is complete, recent and in budget")
+        elif args.command == "measure":
+            cost = measure()
+            for key, (limit, what) in BUDGET.items():
+                print(f"{_figure(cost[key]):>9} of {limit:7,} {what}" + (" (near it)" if WARN * limit <= cost[key] <= limit else ""))
+            if problems := over_budget(cost):
+                raise Refused("over budget:\n  - " + "\n  - ".join(problems))
+        elif args.command == "build-index":
+            print(json.dumps(build_index(args.snapshot, args.signals)))
         elif args.command == "sign":
             guard_key_file(args.key)
             manifest = sign(args.key, getpass.getpass("Passphrase of the catalog key: "))

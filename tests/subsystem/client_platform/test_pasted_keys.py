@@ -4,13 +4,12 @@ Real admission, checkpoint, draft and queue owners; the model is a scripted stre
 """
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
 from langchain_core.messages import AIMessage
 
 from tests.contracts.client_platform.test_headless_lifecycle import command, platform  # noqa: F401
 from tests.helpers.client_platform_fakes import CheckpointCommit, ScriptedAgentStream, StreamBarrier, fixture_id
+from tests.helpers.data_folder import read_every_file
 
 pytestmark = pytest.mark.subsystem
 
@@ -45,17 +44,11 @@ def _answered(label: str, *before):
     return (*before, CheckpointCommit((AIMessage(content="Noted.", id=native),), native), ("done", "Noted."))
 
 
-def _stored() -> bytes:
-    """Every byte this profile keeps on disk: history, drafts, queue, memory and their logs.
-
-    A SQLite ``-shm`` file is only the write-ahead log's index (the rows are in the
-    database and its ``-wal``), and Windows refuses to read it while a connection
-    holds its locks, so it is left out.
-    """
+def _stored(*, turn_running: bool = False) -> bytes:
+    """Every byte this profile keeps on disk: history, drafts, queue, memory and their logs."""
     from row_bot.data_paths import get_row_bot_data_dir
 
-    return b"".join(path.read_bytes() for path in Path(get_row_bot_data_dir()).rglob("*")
-                    if path.is_file() and not path.name.endswith("-shm"))
+    return b"".join(read_every_file(get_row_bot_data_dir(), turn_running=turn_running).values())
 
 
 def _user_rows(service) -> list[dict]:
@@ -107,7 +100,7 @@ def test_a_key_sent_while_a_reply_runs_waits_in_the_queue_without_it(platform): 
                  {"steering_id": fixture_id("queued"), "text": f"Also {OPENROUTER_KEY}"})
         _, staged = client_queue._staged(CONVERSATION)
         assert [message.content for message in staged["messages"]] == [f"Also {OPENROUTER_REMOVED}"]
-        assert OPENROUTER_KEY.encode() not in _stored(), "not even while it waits"
+        assert OPENROUTER_KEY.encode() not in _stored(turn_running=True), "not even while it waits"
     finally:
         barrier.release.set()
     assert platform.registry.get(first["execution_id"]).producer_done.wait(10)

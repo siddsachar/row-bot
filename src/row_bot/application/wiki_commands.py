@@ -10,6 +10,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import stat
@@ -22,6 +23,8 @@ from row_bot.application import knowledge_commands as common
 from row_bot.data_paths import get_memory_db_path
 from row_bot.file_ownership import directory_identity
 from row_bot.runtime import admissions
+
+logger = logging.getLogger(__name__)
 
 _ACTIONS = {"wiki.configure", "wiki.publish", "wiki.rebuild", "wiki.import", "wiki.sync"}
 _FILE_BYTES = 2 * 1024 * 1024
@@ -353,6 +356,7 @@ def read_wiki_receipt(*, owner_id: str, authority_id: str, command_id: str, scop
             or saved.get("code") not in {None, "wiki_conflict", "wiki_outcome_uncertain"}):
         raise common._error("wiki_operation_unavailable")
     result = {key: saved[key] for key in ("command_id", "status", "action", "count", "conflicts", "code")}
+    result["left"] = saved.get("left") or []
     validate()
     return result
 
@@ -397,7 +401,7 @@ def execute_wiki_command(command: dict, *, owner_id: str, authority_id: str, key
     authority()
     proof = {"scope": _receipt_scope(owner_id, authority_id, scope)}
     result = {"command_id": command_id, "status": "partial", "action": action, "count": 0,
-              "conflicts": 0, "code": "wiki_outcome_uncertain", "_wiki": proof}
+              "conflicts": 0, "code": "wiki_outcome_uncertain", "left": [], "_wiki": proof}
     try:
         prior = admissions.claim_command(owner_id, key, command, "wiki", initial_result=result)
     except admissions.AdmissionError as caught:
@@ -445,11 +449,14 @@ def execute_wiki_command(command: dict, *, owner_id: str, authority_id: str, key
                         for article in review["articles"]:
                             authority()
                             row = _article(scope, article["article_id"])
-                            ok = wiki.import_from_vault(row["entity_id"], wiki._wiki_path(row["relative"]),
+                            problem = wiki.sync_article(row["entity_id"], wiki._wiki_path(row["relative"]),
                                 expected_db_revision=article["db_revision"], expected_vault_hash=article["vault_hash"],
                                 validate=authority)
-                            result["count"] += int(ok)
-                            result["conflicts"] += int(not ok)
+                            if problem is None:
+                                result["count"] += 1
+                            else:
+                                result["conflicts"] += 1
+                                result["left"].append({"title": row["title"], "reason": problem})
             result.update(status="completed", code="wiki_conflict" if result["conflicts"] else None)
             if action != "wiki.configure":
                 authority()
@@ -457,7 +464,11 @@ def execute_wiki_command(command: dict, *, owner_id: str, authority_id: str, key
                 manifest["wiki_command"] = {"owner_id": owner_id, "key": key, "result": result}
                 wiki._write_manifest(manifest, validate=authority)
         admissions.complete_command(owner_id, key, result)
-    except Exception:
+    except Exception as caught:
+        # The person sees only that the outcome isn't sure; the log says what stopped it.
+        logger.warning("%s stopped early: %d done, %d left (%s)", action, result["count"], result["conflicts"],
+                       caught if isinstance(caught, common.ClientPlatformError) else type(caught).__name__,
+                       exc_info=not isinstance(caught, common.ClientPlatformError))
         if error is not None:
             raise error
         return receipt()

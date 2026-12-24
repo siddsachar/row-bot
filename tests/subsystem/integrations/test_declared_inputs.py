@@ -8,7 +8,7 @@ import pytest
 
 from row_bot import secret_store
 from row_bot.application import client_integrations as api
-from row_bot.integrations import facts, inputs, plans
+from row_bot.integrations import facts, index, inputs, plans
 from row_bot.mcp_client import auth, config, marketplace
 from row_bot.runtime import admissions
 from tests.subsystem.mcp.test_capability_catalog_controls import owner  # noqa: F401
@@ -328,6 +328,35 @@ def work_iq(owner, monkeypatch, tmp_path):
     secret_store._set_backend_for_tests(None)
 
 
+def test_a_server_added_from_a_record_a_release_leaves_out_opens_from_the_one_it_keeps(owner, monkeypatch, tmp_path):
+    from row_bot.mcp_client import registry_signals, registry_snapshot
+    from scripts.trim_catalog import trim
+    from tests.helpers.registry import use_registry
+    key = {"name": "X-Api-Key", "description": "Your key", "isRequired": True, "isSecret": True}
+
+    def listed(name, host):
+        return {"server": {"name": "org.hub/" + name, "title": name.title(), "version": "1.0.0", "description": "Fixture", "remotes": [
+                    {"type": "streamable-http", "url": "https://hub.example.test/mcp", "headers": [{"name": "X-Api-Host", "value": host}, key]}]},
+                "_meta": {"io.modelcontextprotocol.registry/official": {"status": "active"}}}
+    servers = {name: listed(name, host) for name, host in (("first", "jobs"), ("again", "jobs"), ("other", "video"))}
+    monkeypatch.setattr(marketplace, "_fetch_json", lambda url, timeout=0: servers["again"])
+    monkeypatch.setattr(auth, "discover_sign_in", lambda url: {"required": False, "metadata": False, "dcr": False})
+    use_registry(monkeypatch, tmp_path, marketplace.registry_entries({"servers": list(servers.values())}),
+                 records={"org.hub/first": (10, 1), "org.hub/again": (20, 1), "org.hub/other": (30, 1)})
+    secret_store._set_backend_for_tests(MemoryKeyring())
+    item = "mcp:official:org.hub/{}@1.0.0"
+    _, plan = api.read_item(owner_id="owner", item_id=item.format("again"))
+    added = api.start_plan(context(), plan_id=str(uuid4()), item_id=item.format("again"), digest=plan["digest"])
+    assert added["pause"] == "inputs" and added["installed_id"], added
+    plans.cancel(context(), added["plan_id"])
+
+    assert trim(registry_snapshot.SHIPPED, registry_signals.SHIPPED)["same_address"] == 1
+    index.ensure()
+    assert {entry.name for entry in index.rows()} == {"First", "Other"}
+    opened = {name: api.read_item(owner_id="owner", item_id=item.format(name))[0]["entry"]["id"] for name in ("first", "other")}
+    assert opened == {"first": added["installed_id"], "other": item.format("other")}
+
+
 def _start_work_iq():
     item_id = "mcp:official:com.microsoft/workiq-admintools@1.0.0"
     _, plan = api.read_item(owner_id="owner", item_id=item_id)
@@ -522,3 +551,17 @@ def test_two_vendors_whose_regions_are_whole_hosts_stay_two_apps():
     one, two = install("mcp.one.example.com", "mcp.one.example.org"), install("mcp.two.example.com", "mcp.two.example.org")
     assert sources.mcp_identity(one) != sources.mcp_identity(two)
     assert sources.mcp_identity(one) == sources.mcp_identity({"transport": "streamable_http", "url": "https://mcp.one.example.com/mcp"})
+
+
+def test_chargebees_three_data_centers_are_the_only_addresses_it_can_reach(owner):
+    facts.invalidate()
+    _, plan = api.read_item(owner_id="owner", item_id="mcp:curated:chargebee-mcp")
+    asked = {i["key"]: i for s in plan["steps"] if s["type"] == "inputs" for i in s["inputs"]}
+    install = next(e.install for e in marketplace.CURATED_STARTER_CATALOG if e.id == "chargebee-mcp")
+    built = {label: inputs.resolve({**install, "input_values": {"site": "acme", "region": choice}}, {}, partial=True)["url"]
+             for label, choice in zip(asked["region"]["choice_labels"], asked["region"]["choices"], strict=True)}
+    assert built == {"US": "https://acme.mcp.chargebee.com/data_lookup_agent", "EU": "https://acme.mcp.eu.chargebee.com/data_lookup_agent",
+                     "AU": "https://acme.mcp.au.chargebee.com/data_lookup_agent"}
+    for typed in ("mcp.us", "", "evil", "mcp.eu.evil"):  # A choice, never free text.
+        with pytest.raises(inputs.InputError):
+            inputs.values(inputs.check(install["inputs"]), {"site": "acme", "region": typed or "MCP"})
