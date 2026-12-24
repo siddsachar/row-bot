@@ -12832,7 +12832,7 @@ IntegrationKind = Literal["skill", "mcp", "plugin", "builtin"]
 AccessPresetId = Literal["read_only", "ask", "full"]
 NextActionKind = Literal["connect", "add", "install", "set_up", "continue_setup", "sign_in", "add_key", "install_runtime", "open_app",
                          "turn_on", "fix", "retry", "try", "delete_data", "turn_off", "remove", "update", "none"]
-PlanIntent = Literal["connect", "add", "turn_on", "fix", "access", "settings", "turn_off", "remove", "update"]
+PlanIntent = Literal["connect", "add", "turn_on", "fix", "access", "settings", "sign_in", "turn_off", "remove", "update"]
 ToolState = Literal["use", "ask", "off"]
 ToolOverrides = dict[Annotated[str, StringConstraints(min_length=1, max_length=512)], ToolState]
 
@@ -13065,6 +13065,8 @@ class PlanInput(WireModel):
     template: str = Field(max_length=256)
     default: str = Field(max_length=1024)
     choices: list[str] = Field(max_length=64)
+    # What each choice is called ("EU"), in the same order; empty when the choices read well themselves.
+    choice_labels: list[str] = Field(default_factory=list, max_length=64)
     help_url: str = Field(max_length=2048)
     description: str = Field(default="", max_length=512)
     format: Literal["string", "number", "boolean", "filepath"] = "string"
@@ -13216,6 +13218,19 @@ class IntegrationWay(WireModel):
     recommended: bool = False
 
 
+class AppPermission(WireModel):
+    name: str = Field(max_length=256)
+    label: str = Field(max_length=128)
+
+
+class AppPermissions(WireModel):
+    """What its sign-in was given, and what it asked for and wasn't: scope names and their words, never a token."""
+    allowed: list[AppPermission] = Field(max_length=200)
+    not_allowed: list[AppPermission] = Field(max_length=200)
+    # The access chosen for it needs something that's missing; an app that only looks things up needs no changes.
+    needed: bool = True
+
+
 class AppViewsAbout(WireModel):
     on: bool
     everywhere: bool
@@ -13234,6 +13249,8 @@ class IntegrationAbout(WireModel):
     signed_in: bool
     requirements: list[IntegrationRequirement] = Field(max_length=16)
     access: PlanAccess | None
+    # None: not signed in, the service named no permissions, or an earlier Row-Bot signed in.
+    permissions: AppPermissions | None = None
     package: str = Field(max_length=256)
     files: list[IntegrationFile] = Field(max_length=100)
     profiles: list[Annotated[str, StringConstraints(max_length=80)]] = Field(max_length=32)

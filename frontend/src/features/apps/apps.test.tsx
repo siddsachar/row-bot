@@ -8,7 +8,7 @@ import {
   within,
 } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ClientController } from '../../api/controller';
 import type {
   IntegrationDetail,
@@ -653,6 +653,29 @@ it('a stopped setup stays on its page when what it saved is gone', async () => {
   );
   expect(screen.queryByText("Couldn't open this")).toBeNull();
 });
+
+it.each([
+  ['https://*.elevenlabs.io', 'What you ask goes to elevenlabs.io.'],
+  [
+    'https://*.datadoghq.com or *.datadoghq.eu',
+    'What you ask goes to datadoghq.com or datadoghq.eu.',
+  ],
+])(
+  'names the service before a region is chosen (%s)',
+  async (destination, said) => {
+    const waiting = plan();
+    waiting.consent.destinations = [destination];
+    show('/settings/apps/item?id=mcp%3Acurated%3Anotion', {
+      integrationDetail: vi.fn(async () => detail()),
+      reviewInstallPlan: vi.fn(async () => waiting),
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
+    const consent = await screen.findByRole('dialog', {
+      name: 'Connect Notion',
+    });
+    expect(within(consent).getByText(said)).toBeVisible();
+  },
+);
 
 it('connects after one consent, follows the plan, and shows the access chosen there rather than asking again', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -2536,3 +2559,99 @@ it.each([
     ).toHaveLength(offered ? 1 : 0);
   },
 );
+
+describe('what a sign-in was allowed', () => {
+  const connected = (missing: string[], needed = true) =>
+    detail({
+      entry: entry({
+        id: 'mcp:abc',
+        kind: 'mcp',
+        installed: true,
+        lifecycle: 'installed',
+        readiness: 'ready',
+      }),
+      plan: null,
+      about: {
+        ...detail().about,
+        signed_in: true,
+        access,
+        permissions: {
+          allowed: [{ name: 'agents', label: 'Agents' }],
+          not_allowed: missing.map((label) => ({ name: label, label })),
+          needed,
+        },
+      },
+    });
+
+  it('names what the service left out, and signs in again to ask for it', async () => {
+    const start = vi.fn(async () =>
+      plan({
+        plan_id: 'b1b1b1b1-0000-4000-8000-000000000011',
+        intent: 'sign_in',
+        state: 'running',
+      }),
+    );
+    const review = vi.fn(async () => plan({ intent: 'sign_in' }));
+    show('/settings/apps/item?id=mcp%3Aabc', {
+      integrationDetail: vi.fn(async () => connected(['Make speech'])),
+      reviewInstallPlan: review,
+      startInstallPlan: start,
+      installPlan: vi.fn(() => new Promise(() => undefined)),
+    });
+    expect(await screen.findByText(/Not allowed: Make speech/)).toBeVisible();
+    fireEvent.click(screen.getByText('Allowed when you signed in'));
+    expect(screen.getByText('Agents')).toBeVisible();
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Sign in again to allow more' }),
+    );
+    await waitFor(() => expect(start).toHaveBeenCalled());
+    expect(review).toHaveBeenCalledWith(
+      expect.objectContaining({ intent: 'sign_in' }),
+    );
+    // Nothing chosen for its tools is sent: what was accepted stays as it is.
+    expect(start).toHaveBeenCalledWith(
+      expect.not.objectContaining({ preset: expect.anything() }),
+    );
+  });
+
+  it('asks for nothing when everything was allowed', async () => {
+    show('/settings/apps/item?id=mcp%3Aabc', {
+      integrationDetail: vi.fn(async () => connected([])),
+    });
+    expect(await screen.findByText('Allowed when you signed in')).toBeVisible();
+    expect(screen.queryByText(/Not allowed/)).toBeNull();
+    expect(screen.queryByRole('button', { name: /Sign in again/ })).toBeNull();
+  });
+
+  it.each([
+    [true, 'warning'],
+    [false, 'neutral'],
+  ])(
+    'warns only when the chosen access needs what is missing (%s)',
+    async (needed, tone) => {
+      show('/settings/apps/item?id=mcp%3Aabc', {
+        integrationDetail: vi.fn(async () =>
+          connected(['Pages write'], needed),
+        ),
+      });
+      const line = await screen.findByText(/Not allowed: Pages write/);
+      expect(line.closest('[data-tone]')).toHaveAttribute('data-tone', tone);
+      expect(
+        screen.getByRole('button', { name: 'Sign in again to allow more' }),
+      ).toBeVisible();
+    },
+  );
+
+  it('keeps a long list short, with all of it one click away', async () => {
+    show('/settings/apps/item?id=mcp%3Aabc', {
+      integrationDetail: vi.fn(async () =>
+        connected(['One', 'Two', 'Three', 'Four', 'Five']),
+      ),
+    });
+    expect(
+      await screen.findByText(/Not allowed: One, Two, Three and 2 more/),
+    ).toBeVisible();
+    fireEvent.click(screen.getByText('Not allowed'));
+    expect(screen.getByText('Five')).toBeVisible();
+  });
+});

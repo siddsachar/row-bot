@@ -31,8 +31,9 @@ SECRET = "synthetic-client-secret-0123"
 class FakeAuthorizationServer:
     """The MCP endpoint and its authorization service, behind one fake transport."""
 
-    def __init__(self, *, signs_in=True, cimd=False, dcr=False, scopes=None):
+    def __init__(self, *, signs_in=True, cimd=False, dcr=False, scopes=None, grants=None):
         self.signs_in, self.cimd, self.dcr, self.scopes = signs_in, cimd, dcr, scopes
+        self.grants = grants  # What it says the person allowed; None says nothing (RFC 6749: as asked).
         self.seen: list[httpx.Request] = []
         self.issued = "synthetic-access-token"
 
@@ -58,7 +59,8 @@ class FakeAuthorizationServer:
             return httpx.Response(201, json={**body, "client_id": "registered-client"})
         if url == ISSUER + "/token":
             return httpx.Response(200, json={"access_token": self.issued, "token_type": "Bearer", "expires_in": 3600,
-                                             "refresh_token": "synthetic-refresh"})
+                                             "refresh_token": "synthetic-refresh",
+                                             **({"scope": self.grants} if self.grants is not None else {})})
         return httpx.Response(404)
 
     def form(self, path: str) -> dict:
@@ -452,6 +454,149 @@ def test_looking_things_up_asks_only_for_reads_and_allowing_changes_signs_in_onc
         plans.cancel(context(), changing)  # A sign-in left waiting would hold the test process for its 5 minutes.
     saved = config.read_saved_configuration().document["servers"]["Notes"]
     assert "read_only" not in saved["auth"] and api.read_item(owner_id="owner", item_id=item_id())[0]["about"]["access"]["preset"] == "ask"
+
+
+def sign_in_and_allow(plan_id, **start):
+    """Run a plan through its browser sign-in and the choice of access, to its end."""
+    api.start_plan(context(), plan_id=plan_id, item_id=item_id(), **start)
+    query = approve(until_waiting(plan_id))
+    signed_in(plan_id)
+    done = plans.resume(context(), plan_id)
+    if done["pause"] == "access":
+        access = next(s for s in done["steps"] if s["type"] == "access")["access"]
+        done = plans.resume(context(tools_digest=access["tools_digest"]), plan_id)
+    assert done["state"] == "completed", done
+    return query, done
+
+
+def shown():
+    return api.read_item(owner_id="owner", item_id=item_id())[0]["about"]["permissions"]
+
+
+def test_a_sign_in_the_person_allowed_in_part_says_what_is_missing_and_signing_in_again_allows_it(hosted, monkeypatch):
+    """Live (ElevenLabs): connected, with no speech, and nothing said whether it was ever allowed. The names asked for
+    and granted are kept with the connection (never a token), and the page's Sign in again asks once more."""
+    from types import SimpleNamespace
+
+    from row_bot.integrations import apps
+    way = SimpleNamespace(scopes=(SimpleNamespace(name="text_to_speech", label="Make speech", reads=False),))
+    monkeypatch.setattr(apps, "way_of", lambda cfg: (None, way) if cfg.get("url") == MCP else None, raising=False)
+    server = hosted(dcr=True, scopes=["agents", "text_to_speech", "offline_access"], grants="agents")
+    assert shown() is None  # Not signed in yet.
+    _, plan = api.read_item(owner_id="owner", item_id=item_id())
+    sign_in_and_allow(str(uuid4()), digest=plan["digest"], preset="ask")
+    assert shown() == {"allowed": [{"name": "agents", "label": "Agents"}],
+                       "not_allowed": [{"name": "text_to_speech", "label": "Make speech"}], "needed": True}
+    text = config.CONFIG_PATH.read_text(encoding="utf-8")
+    assert "text_to_speech" in text and "synthetic-access-token" not in text and "synthetic-refresh" not in text
+
+    first = config.read_saved_configuration().document["servers"]["Notes"]
+    _, again = api.read_item(owner_id="owner", item_id=item_id(), intent="sign_in")
+    server.grants = "agents,text_to_speech"  # Allowed this time; some services separate names with commas.
+    query, done = sign_in_and_allow(str(uuid4()), digest=again["digest"], intent="sign_in")
+    assert query["scope"] == ["agents text_to_speech offline_access"] and done["message"] == "Signed in again."
+    assert [p["label"] for p in shown()["allowed"]] == ["Agents", "Make speech"] and not shown()["not_allowed"]
+    saved = config.read_saved_configuration().document["servers"]["Notes"]
+    assert saved["tools"] == first["tools"] and saved["enabled"] is True  # What was accepted stays, and it stays on.
+
+
+def test_signing_in_again_works_when_a_read_only_app_has_a_tool_switched_off(hosted):
+    """A sign-in made to look things up, with access set tool by tool: signing in again keeps both, and finishes."""
+    hosted(dcr=True, scopes=["read:jira", "write:jira"])
+    _, plan = api.read_item(owner_id="owner", item_id=item_id())
+    sign_in_and_allow(str(uuid4()), digest=plan["digest"], preset="read_only", overrides={"get_record": "off"})
+    before = config.read_saved_configuration().document["servers"]["Notes"]["tools"]
+    _, again = api.read_item(owner_id="owner", item_id=item_id(), intent="sign_in")
+    query, _ = sign_in_and_allow(str(uuid4()), digest=again["digest"], intent="sign_in")
+    assert query["scope"] == ["read:jira"]
+    assert config.read_saved_configuration().document["servers"]["Notes"]["tools"] == before
+
+
+def tools():
+    return config.read_saved_configuration().document["servers"]["Notes"]["tools"]
+
+
+def sign_in_again():
+    _, again = api.read_item(owner_id="owner", item_id=item_id(), intent="sign_in")
+    return sign_in_and_allow(str(uuid4()), digest=again["digest"], intent="sign_in")[0]["scope"]
+
+
+def missing():
+    found = shown()
+    return [p["name"] for p in found["not_allowed"]], found["needed"]
+
+
+def test_signing_in_again_asks_for_changes_that_were_asked_for_and_not_allowed(hosted):
+    """Changes asked for, and only the reads allowed: the sign-in only reads, but it wasn't asked for reads only. The
+    button that offers to allow more has to ask for more."""
+    server = hosted(dcr=True, scopes=["read:jira", "write:jira"], grants="read:jira")
+    _, plan = api.read_item(owner_id="owner", item_id=item_id())
+    plan_id = str(uuid4())
+    api.start_plan(context(), plan_id=plan_id, item_id=item_id(), digest=plan["digest"], preset="ask")
+    assert approve(until_waiting(plan_id))["scope"] == ["read:jira write:jira"]
+    signed_in(plan_id)
+    access = next(s for s in plans.resume(context(), plan_id)["steps"] if s["type"] == "access")["access"]
+    refused = plans.resume(context(tools_digest=access["tools_digest"]), plan_id)
+    assert "allowed read access only. Choose Read only for now." in next(s for s in refused["steps"] if s["type"] == "access")["message"]
+    assert plans.resume(context(tools_digest=access["tools_digest"]), plan_id, preset="read_only")["state"] == "completed"
+    assert missing() == (["write:jira"], False)  # It only looks things up now, so nothing it needs is missing.
+    accepted = tools()
+    assert sign_in_again() == ["read:jira write:jira"]
+    assert missing() == (["write:jira"], False) and tools() == accepted  # Allowed in part again: it still says so.
+    server.grants = "read:jira write:jira"
+    assert sign_in_again() == ["read:jira write:jira"]
+    assert missing() == ([], False) and tools() == accepted  # The tools stay as chosen: it still changes nothing.
+
+
+def test_signing_in_again_asks_for_as_much_when_the_access_was_set_to_read_only_since(hosted):
+    server = hosted(dcr=True, scopes=["read:jira", "write:jira", "admin:jira"], grants="read:jira write:jira")
+    _, plan = api.read_item(owner_id="owner", item_id=item_id())
+    sign_in_and_allow(str(uuid4()), digest=plan["digest"], preset="ask")
+    assert missing() == (["admin:jira"], True)  # What it may do needs it.
+    detail, change = api.read_item(owner_id="owner", item_id=item_id(), intent="access")
+    done = api.start_plan(context(tools_digest=detail["about"]["access"]["tools_digest"]), plan_id=str(uuid4()),
+                          item_id=item_id(), intent="access", digest=change["digest"], preset="read_only")
+    assert done["state"] == "completed", done
+    accepted = tools()
+    assert sign_in_again() == ["read:jira write:jira admin:jira"]
+    assert missing() == (["admin:jira"], False) and tools() == accepted
+    server.grants = None  # Everything asked for.
+    assert sign_in_again() == ["read:jira write:jira admin:jira"]
+    assert missing() == ([], False) and tools() == accepted
+
+
+def test_a_read_only_app_that_was_refused_a_read_still_needs_it(hosted):
+    hosted(dcr=True, scopes=["read:jira", "search:jira", "write:jira"], grants="read:jira")
+    _, plan = api.read_item(owner_id="owner", item_id=item_id())
+    sign_in_and_allow(str(uuid4()), digest=plan["digest"], preset="read_only")
+    assert missing() == (["search:jira"], True)
+    assert sign_in_again() == ["read:jira search:jira"]  # Asked for reads only, so it still is.
+
+
+def test_a_token_a_service_puts_among_its_scopes_is_never_saved(hosted):
+    server = hosted(dcr=True, scopes=["agents"])
+    server.grants = f"agents {server.issued}"
+    _, plan = api.read_item(owner_id="owner", item_id=item_id())
+    sign_in_and_allow(str(uuid4()), digest=plan["digest"], preset="ask")
+    assert [p["name"] for p in shown()["allowed"]] == ["agents"]
+    assert server.issued not in config.CONFIG_PATH.read_text(encoding="utf-8")
+
+
+def test_scopes_kept_for_another_sign_in_are_not_shown(hosted):
+    """An older Row-Bot keeps the record without reading it: after it signs in again, the names are another sign-in's."""
+    hosted(dcr=True, scopes=["agents"])
+    _, plan = api.read_item(owner_id="owner", item_id=item_id())
+    sign_in_and_allow(str(uuid4()), digest=plan["digest"], preset="ask")
+    document = config.read_saved_configuration().document
+    document["servers"]["Notes"]["sign_in_scopes"]["credential_ref"] = "0" * 32
+    config.CONFIG_PATH.write_text(json.dumps(document), encoding="utf-8")
+    facts.invalidate()
+    assert shown() is None
+
+
+def test_signing_in_again_is_offered_only_for_an_app_that_is_signed_in(hosted):
+    hosted(dcr=True)
+    assert api.read_item(owner_id="owner", item_id=item_id(), intent="sign_in")[1] is None
 
 
 def test_a_choice_to_make_changes_asks_for_everything_and_a_read_only_setting_follows_the_choice(hosted):
