@@ -645,6 +645,10 @@ class DocumentVectorStoreFacade:
                     document_ids is None or str(entry["document_id"]) in document_ids):
                 visible_entries.append(entry)
         legacy_searched = document_ids is None and self.legacy_root.exists()
+        if document_ids is not None and not visible_entries:
+            # A project's documents with no index to read: say so; never search the others instead.
+            raise DocumentSearchUnavailable(
+                "document_index_unreadable", "Row-Bot couldn't read the index of this project's documents.")
         if not visible_entries and not legacy_searched:
             # An empty library has nothing to search: no embedding model is loaded, or needed (where it isn't
             # downloaded, its error made small models call the tool again and again, L2v).

@@ -41,7 +41,15 @@ class DocumentsTool(BaseTool):
         from row_bot.embedding_providers import LocalEmbeddingUnavailable, SearchModelError
         from row_bot.memory_policy import fallback_next_action
 
-        document_ids, count = _project_scope()
+        scope = _project_scope()
+        document_ids, count = scope.ids, scope.count
+        if document_ids is not None and not document_ids:
+            # Never a wider search than the project's (5.6 P4): nothing of its own can be searched now.
+            if scope.why == "reading":
+                return ("Nothing was searched: this project's documents are still being read. Every chat in the "
+                        "project searches only its own documents.")
+            return ("Nothing was searched: this project's documents are no longer in Knowledge, or couldn't be "
+                    "read. Every chat in the project searches only its own documents.")
         try:
             docs = self.post_process(self.get_retriever(document_ids=document_ids).invoke(query))
         except (DocumentSearchUnavailable, LocalEmbeddingUnavailable, SearchModelError) as exc:
@@ -67,16 +75,16 @@ class DocumentsTool(BaseTool):
         return retriever
 
 
-def _project_scope() -> tuple[frozenset[str] | None, int]:
-    """The documents this chat's project limits the search to, or (None, 0) to search every saved document."""
+def _project_scope():
+    """The documents this chat's project limits the search to (``project_documents.SearchScope``)."""
     from row_bot import project_documents
     from row_bot.chat_project_prompt import current_conversation_id
 
     try:
         return project_documents.search_scope(current_conversation_id())
     except Exception:
-        # Never a wider search than the project's by mistake: an unreadable project searches nothing.
-        return frozenset(), 0
+        # Never a wider search than the project's by mistake: a project that can't be read searches nothing.
+        return project_documents.SearchScope(frozenset(), 0, "removed")
 
 
 registry.register(DocumentsTool())

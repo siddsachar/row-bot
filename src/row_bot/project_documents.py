@@ -140,16 +140,31 @@ def view(project_id: str) -> dict[str, Any]:
             "limit": chat_projects.DOCUMENTS_MAX}
 
 
-def search_scope(conversation_id: str) -> tuple[frozenset[str] | None, int]:
-    """(document ids, count) a chat's ``documents`` search is limited to: its project's documents, or
-    (None, 0) outside a project or when the project has none (then every saved document is searched)."""
+@dataclass(frozen=True)
+class SearchScope:
+    """What a chat's ``documents`` search may read. ``ids`` None: every saved document (outside a project, or a
+    project with no documents set). Otherwise only those ids, never more; empty when none can be searched now,
+    with ``why`` ("removed" or "reading") and ``count``, the project's documents it would otherwise search."""
+
+    ids: frozenset[str] | None = None
+    count: int = 0
+    why: str = ""
+
+
+def search_scope(conversation_id: str) -> SearchScope:
+    """The scope of *conversation_id*'s ``documents`` search: its project's documents that were read, when the
+    project has documents set. It never widens: a project whose documents were all removed from Knowledge, or
+    are all still being read, searches nothing (and the tool says why), never every saved document."""
     project_id = chat_projects.project_of(conversation_id) if conversation_id else ""
-    if not project_id:
-        return None, 0
+    if not project_id or not chat_projects.document_links(project_id):
+        return SearchScope()
     documents = listed(project_id)
     if not documents:
-        return None, 0
-    return frozenset(item.id for item in documents), len(documents)
+        return SearchScope(frozenset(), 0, "removed")
+    ready = frozenset(item.id for item in documents if item.state == "ready")
+    if not ready:
+        return SearchScope(frozenset(), len(documents), "reading")
+    return SearchScope(ready, len(ready))
 
 
 def window_share(context_window: int | None) -> int:
