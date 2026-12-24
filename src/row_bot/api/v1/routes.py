@@ -13565,6 +13565,14 @@ def create_router(
             except TaskSettingsError as exc:
                 raise ProtocolError(exc.code, _STATUS.get(exc.code, 422)) from exc
             name = "workflow-webhook.json"
+        elif source.kind == "memory_export":
+            from row_bot.application.memory_export import MemoryExportError, build_memory_export
+
+            try:
+                exported = await call(build_memory_export, scope=source.scope, validate=validate)
+            except MemoryExportError as exc:
+                raise ProtocolError(exc.code, _STATUS.get(exc.code, 503)) from exc
+            name, data = exported.file_name, exported.data
         else:
             try:
                 data = base64.b64decode(source.content_base64, validate=True)

@@ -9173,6 +9173,13 @@ class SaveWorkflowWebhookSource(WireModel):
     revision: str = Field(min_length=1, max_length=128)
 
 
+class SaveMemoryExportSource(WireModel):
+    """Memories as a .zip of Markdown files with memories.json and a report (5.6 F3). The scope is Knowledge's:
+    empty for every memory, "general" for memories of no project, or one project's id for only its memories."""
+    kind: Literal["memory_export"]
+    scope: str = Field(default="", pattern=r"^(|general|[A-Za-z0-9_-]{1,128})$")
+
+
 class SaveContentSource(WireModel):
     """Something the chat shows that only the page holds: a code block's text or a chart's picture."""
     kind: Literal["content"]
@@ -9184,7 +9191,7 @@ class SaveOfferRequest(WireModel):
     """Ask for one file to save, the one way every Download and Export button saves (5.3.3)."""
     source: Annotated[
         Union[SavePageSource, SaveDeliverySource, SaveDesignExportSource, SaveWorkflowWebhookSource,
-              SaveContentSource],
+              SaveMemoryExportSource, SaveContentSource],
         Field(discriminator="kind"),
     ]
 
