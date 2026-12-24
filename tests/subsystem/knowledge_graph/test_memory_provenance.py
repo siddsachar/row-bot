@@ -11,6 +11,8 @@ import pytest
 from row_bot import knowledge_views as views
 from tests.fixtures.knowledge_graph import fresh_knowledge_graph
 
+pytestmark = pytest.mark.platform
+
 
 @pytest.fixture
 def store(tmp_path, monkeypatch, reload_for_data_dir):
