@@ -2744,7 +2744,8 @@ it.each([
         snapshot={{
           ...snapshot.documents,
           document_vectors: { state: 'stale', detail: 'Rebuild it.' },
-          local_runtime: { state: 'missing', detail: 'Not downloaded yet.' },
+          // Its files are here (a missing model is what the memory index would say instead).
+          local_runtime: { state: 'failed', detail: "It didn't load." },
           memory_index: { state, detail: 'Its help.' },
         }}
         mutation={mutation}
@@ -2753,8 +2754,8 @@ it.each([
     fireEvent.click(screen.getByText('Advanced'));
     const memory = screen.getByText('Its help.').parentElement!;
     expect(within(memory).getByText(words)).toBeVisible();
-    // The search model is downloaded, not built; the document index here needs a rebuild.
-    expect(screen.getAllByText('Not downloaded')[0]).toBeVisible();
+    // The search model is loaded, not built; the document index here needs a rebuild.
+    expect(screen.getAllByText("Couldn't load")[0]).toBeVisible();
     expect(screen.getAllByText('Needs a rebuild')[0]).toBeVisible();
     expect(document.body).not.toHaveTextContent(
       /not_checked|Memory index: |Local model: |Document index: /,
@@ -2784,6 +2785,8 @@ it.each([
       .getByText('Memory index')
       .closest<HTMLElement>('[data-setting-anchor]')!;
     expect(row).toHaveTextContent(detail);
+    expect(row).toHaveTextContent('Needs its search model');
+    expect(row).not.toHaveTextContent('Not built yet');
     expect(
       within(row)
         .queryAllByRole('button')

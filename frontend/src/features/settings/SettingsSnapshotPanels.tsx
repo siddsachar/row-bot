@@ -7155,7 +7155,10 @@ export function DocumentEmbeddingSnapshot({
             status={
               local ? (
                 <StatusLine tone={healthTone(memoryIndex.state)}>
-                  {healthWords(memoryIndex.state)}
+                  {/* Built or not, it can't be searched by meaning until the model is back. */}
+                  {modelMissing
+                    ? 'Needs its search model'
+                    : healthWords(memoryIndex.state)}
                 </StatusLine>
               ) : undefined
             }
