@@ -712,12 +712,8 @@ async def _run_startup_sequence():
     # The chat and memory databases are set up on first use, not at import: here, before recovery and the
     # first request read them (a failure is logged, as it was at import).
     with _startup_phase("data_stores"):
-        from row_bot import knowledge_graph, threads
-        await asyncio.to_thread(threads._init_thread_db)  # noqa: SLF001
-        try:
-            await asyncio.to_thread(knowledge_graph._ensure_db)  # noqa: SLF001
-        except Exception:
-            logger.exception("Memory database set-up failed")
+        from row_bot.application.data_stores import open_data_stores
+        await asyncio.to_thread(open_data_stores)
 
     from row_bot.application.lifecycle import application_lifecycle
     with _startup_phase("client_platform_recovery"):

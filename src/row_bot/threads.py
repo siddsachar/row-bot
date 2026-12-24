@@ -24,7 +24,7 @@ from row_bot.application.live_updates import publishes as _publishes_live
 logger = logging.getLogger(__name__)
 
 # Importing the module creates and opens nothing: the folders and the database are made on first use
-# (``_init_thread_db``, the checkpointer's first read or write, and the writers below).
+# (``_ensure_thread_db``, the checkpointer's first read or write, and the writers below).
 DATA_DIR = get_row_bot_data_dir(create=False)
 
 _THREAD_UI_DIR = DATA_DIR / "thread_ui"
@@ -259,11 +259,20 @@ def _init_thread_db(*, raise_on_error: bool = False):
             raise
 
 
-def _ensure_thread_db() -> None:
-    """Set up the schema once per database a process opens; again only if the file is gone."""
+_thread_db_lock = threading.RLock()
+
+
+def _ensure_thread_db(*, raise_on_error: bool = True) -> None:
+    """Set up the schema once per database a process opens; again only if the file is gone.
+
+    One thread sets it up; the others wait for it rather than running the same migration beside it.
+    """
     if str(DB_PATH) in _initialised_dbs and pathlib.Path(DB_PATH).exists():
         return
-    _init_thread_db(raise_on_error=True)
+    with _thread_db_lock:
+        if str(DB_PATH) in _initialised_dbs and pathlib.Path(DB_PATH).exists():
+            return
+        _init_thread_db(raise_on_error=raise_on_error)
 
 def _list_threads(*, include_details: bool = False):
     _ensure_thread_db()
@@ -2343,8 +2352,8 @@ class _ManagedSqliteConnection:
                 if self._closed:
                     raise sqlite3.ProgrammingError("Cannot operate on a closed database.")
                 if self._conn is None:
-                    if self._path == DB_PATH and str(DB_PATH) not in _initialised_dbs:
-                        _init_thread_db()
+                    if self._path == DB_PATH:
+                        _ensure_thread_db(raise_on_error=False)
                     pathlib.Path(self._path).parent.mkdir(parents=True, exist_ok=True)
                     self._conn = sqlite3.connect(self._path, check_same_thread=False)
         return self._conn
