@@ -3173,6 +3173,27 @@ class SettingsDownloadsView(WireModel):
     downloads: list[SettingsDownload] = Field(max_length=8)
 
 
+class SearchHealthAction(WireModel):
+    """The setting that fixes it; a Download there still shows its size and asks."""
+
+    kind: Literal["download", "retry", "rebuild", "add_key", "turn_on"]
+    label: str = Field(max_length=32)
+    href: str = Field(max_length=128)
+
+
+class SearchHealthView(WireModel):
+    """Whether memories and documents can be searched by meaning: one state, its cause first."""
+
+    schema_version: Literal[1]
+    state: Literal["ready", "needs_model", "downloading", "loading", "model_failed", "needs_key", "index_failed",
+                   "needs_rebuild", "memory_paused", "catching_up"]
+    line: str = Field(max_length=256)
+    detail: str = Field(max_length=512)
+    # How far the search model's download is; only while it runs.
+    percent: int | None = Field(default=None, ge=0, le=100)
+    action: SearchHealthAction | None = None
+
+
 class SpeechModelInstallRequest(WireModel):
     model_id: SpeechModelId
     # The size the Download button showed; the download starts only while it still holds.

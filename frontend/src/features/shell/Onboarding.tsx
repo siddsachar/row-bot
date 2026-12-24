@@ -587,7 +587,7 @@ export function OnboardingCenter({ owner }: { owner: Owner }) {
                   Import from Hermes or OpenClaw
                 </Link>
                 <span aria-hidden>·</span>
-                <Link to="/settings/documents">
+                <Link to="/settings/models#search-model">
                   Set up private knowledge embeddings
                 </Link>
               </p>
