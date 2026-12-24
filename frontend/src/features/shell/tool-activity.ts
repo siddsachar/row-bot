@@ -597,15 +597,16 @@ export function computerPause(
 }
 
 /**
- * A video a model watched itself on the person's key (5.6 W4): the step's
- * row names that model and the watch's approximate cost ("Astra · about
- * $0.11"), read from its result's first line.
+ * A video a model watched itself on the person's key or plan (5.6 W4, W8):
+ * the step's row names that model and the watch's approximate cost ("Astra ·
+ * about $0.11", "Gemini · at least $0.002", "Astra · uses your ChatGPT
+ * plan"), read from its result's first line.
  */
 export function videoWatchCost(name: string, summary: string): string | null {
   const key = bareName(name).toLowerCase().replace(/\s+/g, '_');
   if (key !== 'watch_video') return null;
   const found =
-    /^(\S+) watched .*?: \d+ reads?, ((?:about|under) \$\d+\.\d\d)/m.exec(
+    /^(\S+) watched .*?: \d+ reads?, ((?:about|under|at least) \$\d+\.\d+|uses your ChatGPT plan), sent to /m.exec(
       splitApproval(summary).body,
     );
   return found ? `${found[1]} · ${found[2]}` : null;

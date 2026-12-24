@@ -41,8 +41,9 @@ def test_a_yes_turns_astra_on_with_what_it_sends_and_costs_and_undo_puts_the_fra
                               "href": "/settings/models#video-watch",
                               "before": "Row-Bot's frames (on this computer)",
                               "after": "GPT-6.3 Astra (your OpenAI key)", "tier": "preference"}
-    assert card["description"].endswith("Sends the stretches it watches, picture and sound, to OpenAI, about $0.20 "
-                                        "a minute with sound. Each watch shows its cost.")
+    assert card["description"].endswith("Sends the stretches it watches, picture and sound, to OpenAI, from about "
+                                        "$0.20 a minute with sound; looking closer costs more. Each watch shows its "
+                                        "cost.")
     assert chat["vision"].watch_route == "astra"
     assert answer.splitlines()[0] == "Videos are now watched with GPT-6.3 Astra (your OpenAI key)."
     assert self_settings.BY_ID["video_watch_route"].current().canonical == "astra"
@@ -89,8 +90,10 @@ def test_settings_offers_frames_and_each_connected_route_with_its_cost(chat):
     options = video_watch_routes.settings_options()
 
     assert [(option["value"], option["available"]) for option in options] == [("frames", True), ("astra", True)]
-    assert options[1]["hint"] == ("Sends the stretches it watches, picture and sound, to OpenAI, about $0.20 a minute "
-                                  "with sound.")
+    assert options[1]["hint"] == ("Sends the stretches it watches, picture and sound, to OpenAI, from about $0.20 a "
+                                  "minute with sound; looking closer costs more.")
+    # The Settings row's own line: what the person must know, short enough for two lines on a phone.
+    assert options[1]["summary"] == "From about $0.20 a minute; looking closer costs more."
     chat["key"] = ""
     with pytest.raises(ValueError, match="model_configuration_unavailable"):
         update_model_surface("vision", "watch_route", route="astra", validate=lambda: None)

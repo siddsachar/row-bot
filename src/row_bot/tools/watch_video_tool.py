@@ -143,7 +143,7 @@ def _native(route: Any, ffmpeg: Any, path: str, folder: Path, key: str, media: A
     watched = route.watch(video_watch_routes.Watching(ffmpeg, path, folder, key, media.label, info, start, end,
                                                       question, fps=fps))
     return _watched(route, watched, f"{media.label} ({clock(info.duration)}, {info.width}×{info.height}, "
-                                    f"{'with sound' if info.has_audio else 'no sound'})")
+                                    f"{'with sound' if info.has_audio else 'no sound'})", sound=info.has_audio)
 
 
 def _native_link(route: Any, link: str, start: float, end: float, fps: float, question: str) -> str:
@@ -161,16 +161,19 @@ def _native_link(route: Any, link: str, start: float, end: float, fps: float, qu
     return _watched(route, watched, "the YouTube link")  # No URL: the activity row's summary drops links.
 
 
-def _watched(route: Any, watched: Any, what: str) -> str:
-    from row_bot import video_watch_routes
-
+def _watched(route: Any, watched: Any, what: str, *, sound: bool = False) -> str:
     count = len(watched.reads)
     lines = [f"{route.short} watched {what}: {count} read{'s' if count != 1 else ''}, "
-             f"{video_watch_routes.dollars(watched.cost)}, sent to {route.company}.",
+             f"{route.costs(watched.cost, at_least=watched.at_least)}, sent to {route.company}.",
              *(f"{route.short} {read[0].lower()}{read[1:]}" for read in watched.reads)]
     if watched.note:
         lines.append(watched.note)
-    lines.append(f"What it saw and heard: {watched.answer}")
+    if not route.hears:  # Pictures only (the ChatGPT plan): what was said or played in it wasn't heard.
+        if sound:
+            lines.append("Its sound wasn't used, so nothing in it was heard.")
+        lines.append(f"What it saw: {watched.answer}")
+    else:
+        lines.append(f"What it saw and heard: {watched.answer}")
     return "\n".join(lines)
 
 

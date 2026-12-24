@@ -8253,11 +8253,13 @@ class ModelContextState(WireModel):
 
 
 class VideoWatchRouteOption(WireModel):
-    """One "Watch videos with" choice: what it sends and its approximate price, or the key it still needs."""
+    """One "Watch videos with" choice: what it sends and its approximate price, or the key it still needs; *summary*
+    is the Settings row's one short line, the hint the whole of it."""
 
     value: str = Field(max_length=32)
     label: str = Field(max_length=80)
     hint: str = Field(default="", max_length=256)
+    summary: str = Field(default="", max_length=120)
     available: bool
     provider: str | None = Field(default=None, max_length=64)
 
@@ -11456,6 +11458,9 @@ class TranscriptRow(WireModel):
     tool_call_ids: list[str] = Field(default_factory=list, max_length=256)
     tool_call_id: str = Field(default="", max_length=256)
     tool_calls_ref: str | None = Field(default=None, max_length=256)
+    # A saved answer that replaced a live row this session: that row's id, so a client keeps the answer in its
+    # place as it settles. Absent on a row read in afresh (and from servers before 5.6).
+    live_row_id: str | None = Field(default=None, max_length=1024)
     render_revision: Revision | None = None
     content_status: Literal["inline", "lazy", "oversized"] | None = None
     content_ref: str | None = Field(default=None, max_length=256)

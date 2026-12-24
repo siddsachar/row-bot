@@ -1182,6 +1182,57 @@ it('opens the Browser pane by itself once when a turn starts using the browser',
   expect(opened()).toHaveLength(0);
 });
 
+it.each([
+  ['keeps', 'assistant:live:pass:one'],
+  ['draws anew', undefined],
+])(
+  '%s a streamed answer’s message as its saved row replaces it, as the server says (live_row_id)',
+  async (keeps, liveRowId) => {
+    activeConversation();
+    const asked = {
+      id: 'user:submission:asked',
+      message_id: 'asked',
+      role: 'user',
+      blocks: [{ type: 'text', text: 'Show me the clip.' }],
+    };
+    const answer = [{ type: 'text', text: 'Here is the clip.' }];
+    mock.state.projection = {
+      rows: [
+        asked,
+        { id: 'assistant:live:pass:one', role: 'assistant', blocks: answer },
+      ],
+      generation: mock.state.projection?.generation ?? null,
+    } as unknown as Snapshot;
+    let rendered!: ReturnType<typeof conversation>;
+    await act(async () => {
+      rendered = conversation();
+    });
+    const streamed = screen.getByText('Here is the clip.').closest('article');
+
+    mock.state.projection = {
+      rows: [
+        asked,
+        {
+          id: 'assistant:checkpoint:a',
+          message_id: 'a',
+          role: 'assistant',
+          blocks: answer,
+          live_row_id: liveRowId,
+        },
+      ],
+      generation: null,
+    } as unknown as Snapshot;
+    await act(async () => {
+      rendered.rerender(<Conversation onPanel={vi.fn()} />);
+    });
+
+    const saved = screen.getByText('Here is the clip.').closest('article');
+    expect(saved).not.toBeNull();
+    // The same element: what it shows (a video playing in it) carries on.
+    expect(saved === streamed).toBe(keeps === 'keeps');
+  },
+);
+
 it("draws a long turn's first steps once, though they are saved above the rows here", async () => {
   activeConversation();
   const step = (call: string) => ({
