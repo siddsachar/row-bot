@@ -694,7 +694,7 @@ def _prepare_pause_payments(setting: Setting, value: str) -> Change:
     return _change(setting, None, Value("paused", "Pause payments"), apply, title="Pause payments",
                    description="Pause every payment at once: nothing pays, and every payment not yet sent stops. "
                                "Only you resume them, in Settings › Payments.",
-                   cancelled="Payments weren't paused.")
+                   cancelled="Payments weren't paused.", action=Action("Pause", "Pausing payments…"))
 
 
 def _chat_apps() -> dict[str, str]:

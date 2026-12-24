@@ -80,6 +80,17 @@ def test_hands_off_pauses_without_asking(on, level, person):  # noqa: F811
     assert decisions == ["Approval: allowed by Hands-off"] and payments.is_paused()
 
 
+def test_the_pause_is_asked_as_itself(on, level, person):  # noqa: F811
+    # "Pause payments?" with a Pause button; declined, it says what Row-Bot hears.
+    person["answer"] = False
+
+    assert self_settings.change("pause_payments", "now") == "Payments weren't paused."
+    [card] = person["cards"]
+    assert card["change"]["after"] == "Pause payments" and card["change"]["before"] == ""
+    assert card["change"]["action"] == {"verb": "Pause", "doing": "Pausing payments…",
+                                        "declined": "Payments weren't paused."}
+
+
 def test_a_declined_pause_leaves_payments_as_they_were(on, level, person):  # noqa: F811
     waiting = _waiting()
     person["answer"] = False
