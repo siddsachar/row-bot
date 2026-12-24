@@ -5,6 +5,8 @@ import base64
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+import subprocess
+import sys
 
 import pytest
 
@@ -109,6 +111,16 @@ def test_the_cost_is_measured_on_a_first_build_of_the_shipped_files(tmp_path, mo
     pack.shipped("registry_snapshot.jsonl.xz").write_bytes(b"not a snapshot")
     with pytest.raises(release.Refused, match="could not be built"):
         release.measure()
+
+
+@pytest.mark.slow
+def test_a_build_started_from_a_large_process_is_charged_only_its_own_memory():
+    """A release run from a big process (a test worker, an editor) was refused for memory the build never used."""
+    child = "import scripts.catalog_pack as release; print(release.peak_memory())"
+    starter = ("import subprocess, sys; held = b'x' * 400_000_000; "
+               f"print(subprocess.run([sys.executable, '-c', {child!r}], capture_output=True, text=True, check=True).stdout)")
+    done = subprocess.run([sys.executable, "-c", starter], cwd=release.ROOT, capture_output=True, text=True, check=True, timeout=120)
+    assert 5e6 < int(done.stdout) < 200e6
 
 
 @pytest.mark.parametrize("signed_at", ["9.8.7", "9.8.7-rc.1", "9.8.7-beta.2"])

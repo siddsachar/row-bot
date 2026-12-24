@@ -214,14 +214,21 @@ def build_index(snapshot: Path, signals: Path) -> dict[str, float]:
     registry_snapshot.SHIPPED, registry_signals.SHIPPED = snapshot, signals
     started = time.process_time()
     index.ensure()
-    seconds = time.process_time() - started
+    return {"build_seconds": time.process_time() - started, "peak_mb": peak_memory() / 1e6}
+
+
+def peak_memory() -> int:
+    """The most memory this program has held, in bytes: its own, never that of the process that started it.
+    Linux's ``ru_maxrss`` keeps the starter's peak through ``exec``, so a build started from a large process would
+    look as large; ``VmHWM`` belongs to the new program. macOS gives a new program a task, and so a count, of its own."""
     if sys.platform == "win32":
         import psutil
-        peak = psutil.Process().memory_info().peak_wset
-    else:
+        return psutil.Process().memory_info().peak_wset
+    if sys.platform == "darwin":
         import resource
-        peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * (1 if sys.platform == "darwin" else 1024)
-    return {"build_seconds": seconds, "peak_mb": peak / 1e6}
+        return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    status = Path("/proc/self/status").read_text(encoding="utf-8")
+    return int(re.search(r"^VmHWM:\s*(\d+) kB$", status, re.MULTILINE)[1]) * 1024
 
 
 def _figure(value: float) -> str:

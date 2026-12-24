@@ -527,7 +527,7 @@ class Native(Source):
 
     def search(self, search: Search) -> Found:
         from row_bot.application import plugin_commands
-        if search.refresh:  # Search online catalogs: the index is read again (no words of the search are sent).
+        if search.refresh:  # Refresh catalogs: the index is read again (no words of the search are sent).
             from row_bot.plugins import marketplace
             marketplace.fetch_index(force_refresh=True)
         found, cursor = Found(), None
