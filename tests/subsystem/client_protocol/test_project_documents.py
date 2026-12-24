@@ -20,7 +20,7 @@ from langchain_core.embeddings import Embeddings
 from tests.subsystem.client_protocol.test_protocol_application import _client, service
 from tests.subsystem.client_protocol.test_protocol_security import bootstrap
 
-pytestmark = pytest.mark.subsystem
+pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
 
 WORDS = ("tomato", "contract", "glaze", "invoice")
 META = {"provider": "fake", "model": "keywords", "dimension": len(WORDS) + 1}
