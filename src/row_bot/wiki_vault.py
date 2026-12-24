@@ -1091,7 +1091,9 @@ def export_entity(entity: dict) -> pathlib.Path | None:
 def delete_entity_md(entity: dict, *, only_if_entity_absent: bool = False,
                      validate: Callable[[], None] | None = None) -> None:
     """Retire the unchanged generated copies belonging to the deleted ID, in every folder Row-Bot wrote them to and
-    with the vault off too. The person's own text in them goes to the notes folder at once."""
+    with the vault off too. The person's own text in them goes to the notes folder at once. In a folder that isn't
+    there now it is done once the folder is back; when that is the vault in use, and its drive is missing, this also
+    raises OSError, so nobody reports the deletion as finished."""
     strict = {"validate": validate} if validate is not None else {}
     with _export_lock:
         enabled = is_enabled()
@@ -1117,6 +1119,8 @@ def delete_entity_md(entity: dict, *, only_if_entity_absent: bool = False,
             with _in_vault(folder):
                 manifest = _manifest_for_write(**strict) if enabled and folder == current else _read_manifest()
                 _retire_deleted(manifest, str(entity["id"]), **strict)
+        if enabled and current in away and not current.is_dir() and (current.exists() or not current.parent.is_dir()):
+            raise OSError("The wiki vault's folder isn't there now")
 
 
 def _retire_deleted(manifest: dict, identifier: str, **strict: Any) -> None:

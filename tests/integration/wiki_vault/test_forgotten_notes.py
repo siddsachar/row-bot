@@ -559,6 +559,27 @@ def test_copies_deleted_today_in_a_folder_that_is_away_go_when_it_is_back(ada, t
     assert NOTE in _notes(ada)["Ada.md"]
 
 
+def test_a_forget_with_the_vaults_drive_missing_is_not_called_finished(ada, tmp_path):
+    from row_bot import kept_copies
+    wiki = ada["wiki_vault"]
+    drive = tmp_path / "drive"
+    wiki.set_vault_path(str(drive / "Notes"))
+    wiki.rebuild_vault()
+    drive.rename(tmp_path / "taken out")
+
+    assert _review(ada)["vault"]["away"] == ["Notes"]
+    entity = ada["kg"].get_entity(ada["id"])
+    assert ada["kg"].delete_entity(ada["id"])
+    with pytest.raises(OSError):
+        wiki.delete_entity_md(entity, only_if_entity_absent=True)
+    assert not drive.exists()
+
+    (tmp_path / "taken out").rename(drive)
+    kept_copies.sweep()
+    wiki.delete_copies_now([ada["id"]])
+    assert _holding(drive, [TEXT]) == _holding(ada["vault"], [TEXT]) == []
+
+
 def test_an_empty_folder_where_a_drive_was_mounted_counts_as_away(ada, tmp_path):
     wiki = ada["wiki_vault"]
     _forget(ada)
