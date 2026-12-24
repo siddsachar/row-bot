@@ -2,17 +2,24 @@
 
 from __future__ import annotations
 
+import contextlib
 import contextvars
+import functools
 import hashlib
 import hmac
+import inspect
 import json
 import secrets
 import threading
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Annotated, Any, Mapping, NotRequired, TypedDict
 
 from langgraph.channels.untracked_value import UntrackedValue
 from langgraph.prebuilt.chat_agent_executor import AgentState
+from langgraph.types import Command
+from langchain_core.callbacks.base import BaseCallbackManager
+from langchain_core.callbacks.manager import BaseRunManager
 from langchain_core.runnables import RunnableConfig
 
 from row_bot.agent_settings import AgentRuntimeSettings, load_agent_runtime_settings
@@ -96,6 +103,32 @@ _REGISTRY_LOCK = threading.RLock()
 _PROCESS_DIGEST_KEY = secrets.token_bytes(32)
 _REPEAT_REGISTRY: dict[str, tuple[bytes, int, bool]] = {}
 _FINALIZATION_CLAIMS: set[str] = set()
+# Turns whose graph run resumed from an interrupt (an approval, a question): the paused tool runs again from its
+# start, so its first call after the resume is the same call, not a repeat of it.
+_RESUMED_TURNS: set[str] = set()
+# A turn that ends normally leaves its entry; the oldest go first past this many turns in one process.
+_REPEAT_REGISTRY_TURNS = 512
+
+# Calls a model makes again with the same arguments while it waits for something outside the turn: a helper
+# agent, a process, an encode, a sandbox install or reply, a page, the screen. Each of these waits a while per
+# call or reads something that changes by itself, so a run of them is waiting, not a loop: they are never
+# blocked, and one between two identical calls of another tool starts that run again. Only a run of
+# ``POLLING_REPEAT_LIMIT`` identical ones ends the turn, so a poll that never changes can't run to the turn's
+# round ceiling (``agent_settings.MAX_ROUNDS``).
+POLLING_TOOL_NAMES = frozenset({
+    "agent_wait",  # waits up to its timeout for a helper
+    "check_process",  # a process started with run_command or start_process: its own output says to check it
+    "read_terminal",  # the person's terminal, which changes by itself
+    "run_command",  # re-running a check (a health URL, CI status) while waiting; waits up to 10 minutes itself
+    "developer_prepare_sandbox",  # "call developer_prepare_sandbox again to wait for it": waits 2 minutes a call
+    "browser_wait_for",  # waits up to 90 seconds for text on a page
+})
+POLLING_REPEAT_LIMIT = 50
+# Tools that wait only in some of their actions.
+POLLING_TOOL_ACTIONS: Mapping[str, frozenset[str]] = {
+    "computer": frozenset({"screenshot", "wait"}),  # looking, and waiting up to 10 seconds; never input
+    "edit_video": frozenset({"status"}),  # waits up to 60 seconds for an edit
+}
 
 
 def _strict_nonnegative_int(value: Any, field: str, *, positive: bool = False) -> int:
@@ -171,6 +204,115 @@ def activate_execution_budget(value: Mapping[str, Any]) -> ExecutionBudgetState:
     return budget
 
 
+def _restore_budget_id(token: contextvars.Token[str]) -> None:
+    try:
+        _ACTIVE_BUDGET_ID.reset(token)
+    except ValueError:  # Closed from another context (a generator finished elsewhere): leave none active.
+        _ACTIVE_BUDGET_ID.set("")
+
+
+@contextlib.contextmanager
+def execution_budget_scope(budget_id: str) -> Iterator[str]:
+    """Make *budget_id* the active turn's for the block, and put back what was active before.
+
+    LangGraph runs each node and tool in a copy of the context it starts the step from, so a budget activated
+    inside a model hook never reaches the tools. Set here, by the caller of a graph run, every node and tool of
+    the run inherits it: the exact-repeat stop and the tools that end a turn write to this turn's entry."""
+
+    token = _ACTIVE_BUDGET_ID.set(str(budget_id or ""))
+    try:
+        yield str(budget_id or "")
+    finally:
+        _restore_budget_id(token)
+
+
+def iterate_in_execution_budget(iterator: Iterator[Any], budget_id: str) -> Iterator[Any]:
+    """Each step of *iterator* in the turn's budget scope, and none between them: its consumer, and whatever the
+    consumer runs between two items, never sees the turn's id. Closing this closes *iterator* in the scope."""
+
+    try:
+        while True:
+            with execution_budget_scope(budget_id):
+                try:
+                    item = next(iterator)
+                except StopIteration:
+                    return
+            yield item
+    finally:
+        close = getattr(iterator, "close", None)
+        if callable(close):
+            with execution_budget_scope(budget_id):
+                close()
+
+
+def begin_graph_run(agent: Any, input_data: Any, config: Mapping[str, Any] | None, *_args: Any,
+                    **_kwargs: Any) -> str:
+    """The budget id of the turn a graph run (``agent.stream(input_data, config)``) goes on with: the new turn's,
+    from its input, or the checkpointed one a resume or a continued turn keeps. Empty when there is none (a graph
+    without budgets). A resume (a ``Command``) runs the paused tool call again from its start, so that call's
+    next request is the same one, not a repeat of it."""
+
+    raw = input_data.get("execution_budget") if isinstance(input_data, Mapping) else None
+    if raw is None:
+        try:
+            state = agent.get_state(config)
+        except Exception:
+            return ""
+        values = getattr(state, "values", None)
+        raw = values.get("execution_budget") if isinstance(values, Mapping) else None
+    try:
+        budget_id = validate_execution_budget(raw)["budget_id"]
+    except InvalidExecutionBudget:
+        return ""
+    if isinstance(input_data, Command):
+        with _REGISTRY_LOCK:
+            _RESUMED_TURNS.add(budget_id)
+    return budget_id
+
+
+def enter_graph_run(agent: Any, input_data: Any, config: Mapping[str, Any] | None) -> str:
+    """Activate the budget of the turn this graph run goes on with (``begin_graph_run``) in the caller's context,
+    for a runner decorated with ``runs_in_execution_budget()``, which puts back what was active when it ends."""
+
+    budget_id = begin_graph_run(agent, input_data, config)
+    _ACTIVE_BUDGET_ID.set(budget_id)
+    return budget_id
+
+
+def runs_in_execution_budget(
+    resolve: Callable[..., str] | None = None,
+) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+    """Run the decorated graph runner in its turn's budget scope, and put back what was active before when it
+    returns, raises or is closed.
+
+    *resolve* takes the runner's arguments and gives the budget id (``begin_graph_run`` fits a runner called as
+    ``(agent, input_data, config, ...)``). Without it the runner starts with the caller's id and activates its
+    turn's itself, once it has made the turn's budget (``enter_graph_run``). A generator runner has the scope for
+    each of its steps only (``iterate_in_execution_budget``), so its consumer never sees the turn's id."""
+
+    def decorate(function: Callable[..., Any]) -> Callable[..., Any]:
+        if inspect.isgeneratorfunction(function):
+            if resolve is None:
+                raise TypeError("A generator runner needs a resolver for its budget id")
+
+            @functools.wraps(function)
+            def steps(*args: Any, **kwargs: Any) -> Iterator[Any]:
+                budget_id = resolve(*args, **kwargs)
+                return (yield from iterate_in_execution_budget(function(*args, **kwargs), budget_id))
+
+            return steps
+
+        @functools.wraps(function)
+        def call(*args: Any, **kwargs: Any) -> Any:
+            budget_id = resolve(*args, **kwargs) if resolve is not None else current_execution_budget_id()
+            with execution_budget_scope(budget_id):
+                return function(*args, **kwargs)
+
+        return call
+
+    return decorate
+
+
 def pre_model_budget_hook(
     state: Mapping[str, Any],
     config: RunnableConfig = None,
@@ -218,9 +360,19 @@ def post_model_budget_hook(
     return {"execution_budget": budget}
 
 
+def _framework_argument(value: Any) -> bool:
+    """What LangChain hands a tool function besides the model's arguments: the run's config (for a ``config``
+    parameter) or its callback manager. Both are new on every call, so they never make two calls differ."""
+
+    if isinstance(value, (BaseCallbackManager, BaseRunManager)):
+        return True
+    return isinstance(value, Mapping) and isinstance(value.get("callbacks"), BaseCallbackManager)
+
+
 def _call_digest(tool_name: str, arguments: Mapping[str, Any] | None) -> bytes:
+    given = {key: value for key, value in dict(arguments or {}).items() if not _framework_argument(value)}
     payload = json.dumps(
-        [str(tool_name or ""), dict(arguments or {})],
+        [str(tool_name or ""), given],
         sort_keys=True,
         separators=(",", ":"),
         ensure_ascii=False,
@@ -229,13 +381,42 @@ def _call_digest(tool_name: str, arguments: Mapping[str, Any] | None) -> bytes:
     return hmac.new(_PROCESS_DIGEST_KEY, payload, hashlib.sha256).digest()
 
 
+def is_polling_request(tool_name: str, arguments: Mapping[str, Any] | None) -> bool:
+    """A call that waits for something outside the turn (``POLLING_TOOL_NAMES``, ``POLLING_TOOL_ACTIONS``, and a
+    sandbox's reply read with an empty message): never blocked as a repeat."""
+
+    name = str(tool_name or "")
+    if name in POLLING_TOOL_NAMES:
+        return True
+    given = dict(arguments or {})
+    action = str(given.get("action") or "").strip().casefold()
+    if action and action in POLLING_TOOL_ACTIONS.get(name, frozenset()):
+        return True
+    # sandbox(action="send") with no message reads the sandbox chat's reply, waiting up to 2 minutes for it.
+    return name == "sandbox" and action == "send" and not str(given.get("message") or "").strip()
+
+
+def _remember(active_id: str, entry: tuple[bytes, int, bool]) -> None:
+    _REPEAT_REGISTRY.pop(active_id, None)
+    _REPEAT_REGISTRY[active_id] = entry
+    while len(_REPEAT_REGISTRY) > _REPEAT_REGISTRY_TURNS:
+        oldest = next(iter(_REPEAT_REGISTRY))
+        _REPEAT_REGISTRY.pop(oldest, None)
+        _RESUMED_TURNS.discard(oldest)
+
+
 def register_exact_tool_request(
     tool_name: str,
     arguments: Mapping[str, Any] | None,
     *,
     budget_id: str = "",
 ) -> str:
-    """Return ``allow``, ``block``, or ``terminal`` without persisting inputs."""
+    """Return ``allow``, ``block``, or ``terminal`` without persisting inputs.
+
+    The same call (tool and arguments) a fourth time in a row in one turn is blocked, and a fifth ends the turn.
+    A polling call (``is_polling_request``) is never blocked: only the ``POLLING_REPEAT_LIMIT``th identical one in
+    a row ends the turn. The paused call that runs again when a turn resumes from an interrupt is the same call,
+    not a repeat."""
 
     active_id = str(budget_id or current_execution_budget_id() or "")
     if not active_id:
@@ -243,16 +424,22 @@ def register_exact_tool_request(
     digest = _call_digest(tool_name, arguments)
     with _REGISTRY_LOCK:
         previous = _REPEAT_REGISTRY.get(active_id)
-        count = previous[1] + 1 if previous and hmac.compare_digest(previous[0], digest) else 1
         terminal = bool(previous and previous[2])
-        if count >= 5 or terminal:
-            _REPEAT_REGISTRY[active_id] = (digest, count, True)
+        same = bool(previous and hmac.compare_digest(previous[0], digest))
+        replayed = active_id in _RESUMED_TURNS
+        _RESUMED_TURNS.discard(active_id)
+        if terminal:
+            _remember(active_id, (digest, (previous[1] + 1) if same else 1, True))
             return "terminal"
-        if count == 4:
-            _REPEAT_REGISTRY[active_id] = (digest, count, False)
-            return "block"
-        _REPEAT_REGISTRY[active_id] = (digest, count, False)
-        return "allow"
+        if same and replayed:
+            return "allow"
+        polling = is_polling_request(tool_name, arguments)
+        count = previous[1] + 1 if same else 1
+        if count >= (POLLING_REPEAT_LIMIT if polling else 5):
+            _remember(active_id, (digest, count, True))
+            return "terminal"
+        _remember(active_id, (digest, count, False))
+        return "block" if count == 4 and not polling else "allow"
 
 
 def end_turn_without_progress(budget_id: str = "") -> bool:
@@ -312,6 +499,7 @@ def clear_execution_budget_runtime(budget_id: str) -> None:
     with _REGISTRY_LOCK:
         _REPEAT_REGISTRY.pop(str(budget_id or ""), None)
         _FINALIZATION_CLAIMS.discard(str(budget_id or ""))
+        _RESUMED_TURNS.discard(str(budget_id or ""))
 
 
 def reset_agent_budget_test_state() -> None:
@@ -320,4 +508,5 @@ def reset_agent_budget_test_state() -> None:
     with _REGISTRY_LOCK:
         _REPEAT_REGISTRY.clear()
         _FINALIZATION_CLAIMS.clear()
+        _RESUMED_TURNS.clear()
     _ACTIVE_BUDGET_ID.set("")

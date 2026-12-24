@@ -63,6 +63,8 @@ from row_bot.agent_budget import (
     InvalidExecutionBudget,
     ModelCallRefused,
     RowBotAgentState,
+    begin_graph_run,
+    enter_graph_run,
     exact_repeat_block_payload,
     framework_recursion_limit,
     new_execution_budget,
@@ -70,6 +72,7 @@ from row_bot.agent_budget import (
     pre_model_budget_hook,
     register_exact_tool_request,
     remaining_iterations,
+    runs_in_execution_budget,
     validate_execution_budget,
 )
 from row_bot.agent_settings import load_agent_runtime_settings
@@ -7849,6 +7852,7 @@ def _observe_child_update(config: dict | None, update: Any) -> None:
         logger.debug("Could not show a helper agent's step", exc_info=True)
 
 
+@runs_in_execution_budget()
 def _invoke_agent_graph(user_input: str, enabled_tool_names: list[str], config: dict,
                         *, stop_event: threading.Event | None = None) -> str | dict:
     """Invoke the ReAct agent and return the final answer text.
@@ -7938,6 +7942,7 @@ def _invoke_agent_graph(user_input: str, enabled_tool_names: list[str], config: 
     if stop_event and stop_event.is_set():
         raise TaskStoppedError("Task stopped before execution")
     config, initial_input = _new_agent_graph_input(user_input, config, agent=agent)
+    enter_graph_run(agent, initial_input, config)  # every node and tool of the run sees this turn's budget
     _learning_begin_turn(config.get("configurable"))  # closed by invoke_agent
 
     # Use node-level streaming so we can check stop_event between nodes
@@ -9820,6 +9825,7 @@ def _resume_stream_agent_turn(enabled_tool_names: list[str], config: dict, appro
     yield from _memory_recall_warning_events(config)
 
 
+@runs_in_execution_budget()
 def _resume_invoke_agent_graph(enabled_tool_names: list[str], config: dict, approved: bool,
                                *, interrupt_ids: list[str] | None = None,
                                resume_values: Mapping[str, Any] | None = None,
@@ -9881,6 +9887,7 @@ def _resume_invoke_agent_graph(enabled_tool_names: list[str], config: dict, appr
         ) from exc
 
     resume_val = _resume_value(approved, interrupt_ids, resume_values)
+    enter_graph_run(agent, Command(resume=resume_val), config)  # the checkpointed turn's budget
 
     _learning_begin_turn(config.get("configurable"), resumed=True)  # closed by resume_invoke_agent
     try:
@@ -10368,6 +10375,7 @@ def _log_stream_completion(
         logger.info("stream completion diagnostics=%s", diagnostics)
 
 
+@runs_in_execution_budget(begin_graph_run)  # each step sees the turn's budget; whoever reads the events doesn't
 def _stream_graph(agent, input_data, config: dict,
                   *, stop_event: threading.Event | None = None,
                   phase_timings: dict[str, Any] | None = None):
