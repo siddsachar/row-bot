@@ -95,10 +95,15 @@ def item_id(name="Notes"):
     return next(row for row in facts.inventory()[0] if row["name"] == name)["id"]
 
 
+def asks(plan):
+    """What the sign-in page the person is sent to asks for."""
+    url = next(s for s in plan["steps"] if s["type"] == "sign_in")["sign_in"]["authorization_url"]
+    return parse_qs(urlsplit(url).query)
+
+
 def approve(plan):
     """The person allows access in their browser: the provider calls Row-Bot back with a code."""
-    url = next(s for s in plan["steps"] if s["type"] == "sign_in")["sign_in"]["authorization_url"]
-    query = parse_qs(urlsplit(url).query)
+    query = asks(plan)
     client_mcp_auth.accept_callback(state=query["state"][0], code="synthetic-code")
     return query
 
@@ -119,7 +124,8 @@ def until_waiting(plan_id, kind="sign_in", ctx=None):
         if step["sign_in"]["authorization_url"]:
             return plan
         time.sleep(0.02)
-    raise AssertionError("no authorization page")
+    raise AssertionError(f"no authorization page: the plan is {plan['state']} ({plan['pause']}: {plan['message']}), "
+                         f"its {kind} step {step['state']}")
 
 
 def test_adding_an_app_while_another_waits_for_its_sign_in_says_why_it_cannot_yet(hosted):
@@ -626,8 +632,8 @@ def test_looking_things_up_leaves_out_using_credits_unless_it_is_ticked(hosted, 
                        spends=["agents"])
     plan_id = str(uuid4())
     api.start_plan(context(), plan_id=plan_id, item_id=item_id(), digest=plan["digest"], preset="read_only")
-    try:
-        assert approve(until_waiting(plan_id))["scope"] == ["voices"]
+    try:  # Not approved: an approval can finish before the cancel, and then the next plan has no sign-in to do.
+        assert asks(until_waiting(plan_id))["scope"] == ["voices"]
     finally:
         plans.cancel(context(), plan_id)
     _, plan = api.read_item(owner_id="owner", item_id=item_id())
