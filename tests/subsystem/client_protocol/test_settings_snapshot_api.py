@@ -375,6 +375,24 @@ def test_snapshot_reports_the_wiki_vault_tidy_once_it_ran(api):
     assert tidy.review == ["wiki/person/Erin.md"]
 
 
+def test_snapshot_says_where_older_copies_with_the_persons_notes_are(api):
+    client, headers, data, _ = api
+    wiki = data / "saved-vault" / "wiki"
+    _write(wiki / ".row-bot-ownership.json", {"version": 1, "files": {}, "naming": 2})
+    article = '---\nid: "ada"\ntype: person\nsubject: "Ada"\nsource: live\n---\n\n# Ada\n\nKeeps the records.\n'
+    links = "\n\n## Connections\n\n- knows → [[Bob]]\n"
+    recovery = wiki / ".row-bot-recovery"
+    for name, text in {"plain": article + links, "notes": article + links + "\n## My notes\n\nCall first.\n"}.items():
+        _write(recovery / f"{name}.json", {"original": "person/Ada.md", "expected_hash": "0" * 64,
+                                           "retained": f"{name}.retained"})
+        (recovery / f"{name}.retained").write_text(text, encoding="utf-8")
+
+    older = SettingsSnapshot.model_validate(client.get(BASE, headers=headers).json()).wiki.older_copies
+
+    assert (older.folder, older.count) == ("wiki/.row-bot-recovery", 1)
+    assert [(copy.article, copy.file) for copy in older.items] == [("person/Ada.md", "notes.retained")]
+
+
 def test_snapshot_is_closed_masked_and_does_not_write(api):
     client, headers, data, _ = api
     before = _tree(data)

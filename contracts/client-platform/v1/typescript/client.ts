@@ -6917,6 +6917,10 @@ export type WikiArticle = {
   "vault_hash": string;
   "vault_text": string;
 };
+export type WikiArticleLeft = {
+  "reason": "unreadable" | "title" | "details" | "connection" | "both_changed" | "changed_meanwhile" | "failed";
+  "title": string;
+};
 export type WikiArticleSummary = {
   "article_id": string;
   "db_revision": string | null;
@@ -6959,6 +6963,15 @@ export type WikiImportPayload = {
   "review_id": string;
   "revision": string;
 };
+export type WikiOlderCopies = {
+  "count": number;
+  "folder": string;
+  "items": Array<WikiOlderCopy>;
+};
+export type WikiOlderCopy = {
+  "article": string;
+  "file": string;
+};
 export type WikiPublishCommand = {
   "client_session_id": string;
   "command_id": string;
@@ -6996,6 +7009,7 @@ export type WikiSettingsSnapshot = {
   "availability": "available" | "unavailable";
   "conversations": number;
   "enabled": boolean;
+  "older_copies"?: WikiOlderCopies | null;
   "path_state": "available" | "missing" | "not_local" | "unavailable";
   "tidy"?: WikiTidySummary | null;
   "vault_path": string;
@@ -10677,6 +10691,7 @@ export type WikiReceipt = {
   "command_id": string;
   "conflicts": number;
   "count": number;
+  "left"?: Array<WikiArticleLeft>;
   "status": "completed" | "partial";
 };
 export type WikiReview = {
@@ -23187,6 +23202,17 @@ const wireDefs: Record<string, any> = {
 "title": "WikiArticle",
 "type": "object",
 },
+"WikiArticleLeft": {
+"additionalProperties": false,
+"description": "An edited article a sync left as it is, and why.",
+"properties": {
+"reason": {"enum":["both_changed","changed_meanwhile","connection","details","failed","title","unreadable"],"title":"Reason","type":"string"},
+"title": {"maxLength":256,"title":"Title","type":"string"},
+},
+"required": ["reason","title"],
+"title": "WikiArticleLeft",
+"type": "object",
+},
 "WikiArticleSummary": {
 "additionalProperties": false,
 "properties": {
@@ -23271,6 +23297,28 @@ const wireDefs: Record<string, any> = {
 "title": "WikiImportPayload",
 "type": "object",
 },
+"WikiOlderCopies": {
+"additionalProperties": false,
+"description": "Copies from before 5.6 with a person's own text that their article no longer has.",
+"properties": {
+"count": {"minimum":1,"title":"Count","type":"integer"},
+"folder": {"maxLength":512,"title":"Folder","type":"string"},
+"items": {"items":{"$ref":"#/$defs/WikiOlderCopy"},"maxItems":50,"title":"Items","type":"array"},
+},
+"required": ["count","folder","items"],
+"title": "WikiOlderCopies",
+"type": "object",
+},
+"WikiOlderCopy": {
+"additionalProperties": false,
+"properties": {
+"article": {"maxLength":512,"title":"Article","type":"string"},
+"file": {"maxLength":128,"title":"File","type":"string"},
+},
+"required": ["article","file"],
+"title": "WikiOlderCopy",
+"type": "object",
+},
 "WikiPublishCommand": {
 "additionalProperties": false,
 "properties": {
@@ -23346,6 +23394,7 @@ const wireDefs: Record<string, any> = {
 "availability": {"enum":["available","unavailable"],"title":"Availability","type":"string"},
 "conversations": {"minimum":0,"title":"Conversations","type":"integer"},
 "enabled": {"title":"Enabled","type":"boolean"},
+"older_copies": {"anyOf":[{"$ref":"#/$defs/WikiOlderCopies"},{"type":"null"}],"default":null},
 "path_state": {"enum":["available","missing","not_local","unavailable"],"title":"Path State","type":"string"},
 "tidy": {"anyOf":[{"$ref":"#/$defs/WikiTidySummary"},{"type":"null"}],"default":null},
 "vault_path": {"maxLength":4096,"title":"Vault Path","type":"string"},
@@ -30896,6 +30945,7 @@ const wireSchemas: Record<string, any> = {
 "command_id": {"format":"uuid","title":"Command Id","type":"string"},
 "conflicts": {"maximum":100000,"minimum":0,"title":"Conflicts","type":"integer"},
 "count": {"maximum":100000,"minimum":0,"title":"Count","type":"integer"},
+"left": {"items":{"$ref":"#/$defs/WikiArticleLeft"},"maxItems":50,"title":"Left","type":"array"},
 "status": {"enum":["completed","partial"],"title":"Status","type":"string"},
 },
 "required": ["action","code","command_id","conflicts","count","status"],

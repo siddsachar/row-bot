@@ -5,7 +5,11 @@ import type { ClientController } from '../../api';
 import { clientError } from '../../api/errors';
 import type { ClientPlatform } from '../../platform';
 import { pickSettingsFolder } from '../settings/settings-folder';
-import type { WikiSettingsSnapshot, WikiTidySummary } from '../../api/types';
+import type {
+  WikiOlderCopies,
+  WikiSettingsSnapshot,
+  WikiTidySummary,
+} from '../../api/types';
 import {
   Button,
   Disclosure,
@@ -128,12 +132,22 @@ export function createWikiSettingsSession(
     openFolder: (signal) => controller.openWikiFolder(signal),
   });
 }
+type LeftReason =
+  | 'unreadable'
+  | 'title'
+  | 'details'
+  | 'connection'
+  | 'both_changed'
+  | 'changed_meanwhile'
+  | 'failed';
 export interface WikiResult {
   command_id: string;
   status: 'completed' | 'partial';
   action: WikiAction;
   count: number;
   conflicts: number;
+  /** The articles a sync left as they are, and why. */
+  left?: { title: string; reason: LeftReason }[];
   code: string | null;
 }
 type Payload = {
@@ -477,6 +491,22 @@ export class WikiSettingsSession {
   };
 }
 
+/** Why a sync left an edited article as it is, and what to do about it. */
+const leftReasons: Record<LeftReason, string> = {
+  connection:
+    'a line in Connections was changed, added or removed. Row-Bot can’t save connections from the vault: undo that line, or write it below the list under a heading of its own.',
+  title:
+    'its title line no longer matches the name in “subject”. Change both to rename the memory.',
+  details:
+    'one of Row-Bot’s own properties was changed, and it can’t save that. Undo it, or add a property of your own.',
+  unreadable:
+    'Row-Bot couldn’t read it. Check that the properties at the top and the title line are still there.',
+  both_changed:
+    'the memory changed in Row-Bot too. Use Resolve versions to choose one.',
+  changed_meanwhile: 'it changed while Row-Bot was reading it. Sync it again.',
+  failed: 'something went wrong. Try again; the log has the details.',
+};
+
 const labels: Record<WikiAction, string> = {
   'wiki.configure': 'Save wiki configuration',
   'wiki.publish': 'Publish this entity',
@@ -575,6 +605,18 @@ export default function WikiSettings({
       {state.openStatus && <p role="status">{state.openStatus}</p>}
       {state.error && <p role="alert">{state.error}</p>}
       {!compact && <p role="status">Sync status: {syncWords}</p>}
+      {!state.busy && Boolean(state.result?.left?.length) && (
+        <div role="group" aria-label="Articles left as they are">
+          <p>Left exactly as you wrote them, and not synced:</p>
+          <ul>
+            {state.result?.left?.map((article, index) => (
+              <li key={index}>
+                <strong>{article.title}</strong>: {leftReasons[article.reason]}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {state.checkedAt && !state.busy && (
         <p className="settings-help" aria-live="polite">
           Checked at{' '}
@@ -780,6 +822,9 @@ export default function WikiSettings({
         className="settings-knowledge-wiki-panel"
       >
         {snapshot?.tidy && <WikiTidyNotice tidy={snapshot.tidy} />}
+        {snapshot?.older_copies && (
+          <WikiOlderCopiesNotice copies={snapshot.older_copies} />
+        )}
         <div className="settings-group-surface">
           {snapshot && state.status && (
             <SettingsItem
@@ -874,6 +919,9 @@ export default function WikiSettings({
         </div>
       </header>
       {snapshot?.tidy && <WikiTidyNotice tidy={snapshot.tidy} />}
+      {snapshot?.older_copies && (
+        <WikiOlderCopiesNotice copies={snapshot.older_copies} />
+      )}
       {snapshot && <WikiSnapshotSummary snapshot={snapshot} />}
       <div className="actions settings-wiki-actions">
         <Button disabled={locked} onClick={() => void session.check()}>
@@ -987,6 +1035,41 @@ function WikiTidyNotice({ tidy }: { tidy: WikiTidySummary }) {
       <IconButton label="Dismiss" size="sm" onClick={dismiss}>
         <X size={14} aria-hidden />
       </IconButton>
+    </div>
+  );
+}
+
+/** Notes a sync before 5.6 left in a copy alone: where they are, so they can be put back. */
+function WikiOlderCopiesNotice({ copies }: { copies: WikiOlderCopies }) {
+  return (
+    <div className="settings-wiki-tidy">
+      <Disclosure
+        summary={
+          <>
+            {copies.count.toLocaleString()} older{' '}
+            {copies.count === 1 ? 'copy has' : 'copies have'} notes of yours
+            that the article lost ·{' '}
+            <span className="settings-wiki-tidy-toggle">Show where</span>
+          </>
+        }
+      >
+        <p>
+          Before 5.6, a sync could drop text you wrote around a memory. These
+          copies still have it, in <code>{copies.folder}</code> in the vault.
+          Open one in a text editor and copy your notes back into the article.
+          Row-Bot won’t delete these copies.
+        </p>
+        <ul>
+          {copies.items.map((copy) => (
+            <li key={copy.file}>
+              <code>{copy.article}</code>: <code>{copy.file}</code>
+            </li>
+          ))}
+        </ul>
+        {copies.count > copies.items.length && (
+          <p>The newest {copies.items.length} are listed.</p>
+        )}
+      </Disclosure>
     </div>
   );
 }

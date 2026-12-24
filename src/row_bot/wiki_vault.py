@@ -39,7 +39,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
 
-from row_bot import file_replace
+from row_bot import file_replace, wiki_notes
 from row_bot.data_paths import get_row_bot_data_dir, under_present_name
 
 logger = logging.getLogger(__name__)
@@ -363,8 +363,13 @@ def _write_manifest(manifest: dict, *, validate: Callable[[], None] | None = Non
     file_replace.replace(temporary, _manifest_path())
 
 
-def _stage(content: str, entity: dict | None = None, *, existing: dict | None = None, validate: Callable[[], None] | None = None) -> dict:
-    """Retain candidates privately until a complete publication is ready."""
+def _stage(content: str, entity: dict | None = None, *, existing: dict | None = None, validate: Callable[[], None] | None = None,
+           wrote: dict | None = None, own: wiki_notes.OwnText | None = None) -> dict:
+    """Retain candidates privately until a complete publication is ready.
+
+    *wrote* records Row-Bot's own lines and *own* the person's text among them. A candidate without any is named
+    by its hash, so the clean-up can tell that nobody wrote in it since.
+    """
     data = content.encode("utf-8")
     content_hash = _digest(data)
     relative = (existing or {}).get("candidate", "")
@@ -375,14 +380,17 @@ def _stage(content: str, entity: dict | None = None, *, existing: dict | None = 
     if not reusable:
         if validate is not None:
             validate()
-        relative = f".row-bot-recovery/{uuid.uuid4().hex}.candidate"
+        name = uuid.uuid4().hex if own else f"{content_hash[:16]}-{uuid.uuid4().hex[:16]}"
+        relative = f".row-bot-recovery/{name}.candidate"
         path = _wiki_path(relative)
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("xb") as handle:
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
-    entry = {"hash": content_hash, "candidate": relative}
+    entry = {"hash": content_hash, "candidate": relative, "wrote": wrote or {}}
+    if own:
+        entry["own"] = own.saved()
     if entity is not None:
         entry.update(entity_id=str(entity["id"]), subject=entity.get("subject", ""),
                      source_revision=_source_revision(entity),
@@ -390,7 +398,31 @@ def _stage(content: str, entity: dict | None = None, *, existing: dict | None = 
     return entry
 
 
-def _retain_existing(path: pathlib.Path, expected: str, *, validate: Callable[[], None] | None = None) -> bool:
+def _row_bot_only(path: pathlib.Path, entry: dict) -> bool:
+    """Whether a file still holds only what Row-Bot wrote: False when a person's text is in it or may be."""
+    try:
+        data = path.read_bytes()
+        if _digest(data) != entry["hash"]:
+            return False
+        if "wrote" in entry:
+            return not entry.get("own") and not entry.get("edited")
+        # Exported before 5.6, which didn't record whose text a synced article holds.
+        if not entry.get("entity_id"):
+            return True  # An index: a sync never takes one.
+        parsed = _parse_entity_text(data.decode("utf-8"))
+        if parsed is None:
+            return False
+        if entry.get("source_revision"):
+            # A sync gave the memory a new save time; an export writes the one it records.
+            return bool(entry.get("source_updated_at")) and parsed["updated_at"] == entry["source_updated_at"]
+        # Adopted from 4.9, which stamped each file with its memory's save time.
+        saved_at = datetime.fromisoformat(str(parsed["updated_at"]))
+        return path.stat().st_mtime - saved_at.timestamp() <= 2
+    except (OSError, ValueError):
+        return False
+
+
+def _retain_existing(path: pathlib.Path, entry: dict, *, validate: Callable[[], None] | None = None) -> bool:
     """Move the current name into recovery before inspecting or replacing it.
 
     Even an external atomic replacement racing this rename is retained. Restoring
@@ -398,11 +430,12 @@ def _retain_existing(path: pathlib.Path, expected: str, *, validate: Callable[[]
     """
     if validate is not None:
         validate()
+    expected = entry["hash"]
     backup = _wiki_path(f".row-bot-recovery/{uuid.uuid4().hex}.retained")
     backup.parent.mkdir(parents=True, exist_ok=True)
     backup.with_suffix(".json").write_text(json.dumps({
         "original": path.relative_to(get_vault_path() / "wiki").as_posix(),
-        "expected_hash": expected, "retained": backup.name,
+        "expected_hash": expected, "retained": backup.name, "row_bot_only": _row_bot_only(path, entry),
     }), encoding="utf-8")
     if validate is not None:
         validate()
@@ -436,7 +469,7 @@ def _publish(manifest: dict, staged: dict[str, dict], *, validate: Callable[[], 
                 manifest["files"][relative] = entry
                 published += 1
                 continue
-            if old is None or old.get("managed") is False or not _retain_existing(target, old["hash"], **strict):
+            if old is None or old.get("managed") is False or not _retain_existing(target, old, **strict):
                 conflicts.append(relative)
                 continue
         # link is atomic no-replace; an external creator wins the name.
@@ -485,7 +518,7 @@ def _retire(manifest: dict, relatives: set[str], *, validate: Callable[[], None]
         path = _wiki_path(relative)
         if not path.exists():
             manifest["files"].pop(relative)
-        elif _retain_existing(path, entry["hash"], **({"validate": validate} if validate is not None else {})):
+        elif _retain_existing(path, entry, **({"validate": validate} if validate is not None else {})):
             manifest["files"].pop(relative)
             removed += 1
     if validate is not None:
@@ -498,8 +531,8 @@ def _retire(manifest: dict, relatives: set[str], *, validate: Callable[[], None]
 # Markdown rendering
 # ═════════════════════════════════════════════════════════════════════════════
 
-def _render_frontmatter(entity: dict) -> str:
-    """Build YAML frontmatter for an entity."""
+def _render_frontmatter(entity: dict, own_details: str = "") -> str:
+    """Build YAML frontmatter for an entity, with the person's own properties after Row-Bot's."""
     props = entity.get("properties", "{}")
     if isinstance(props, str):
         try:
@@ -521,8 +554,11 @@ def _render_frontmatter(entity: dict) -> str:
     if tags:
         tag_list = [t.strip() for t in tags.split(",") if t.strip()]
         lines.append(f"tags: [{', '.join(repr(t) for t in tag_list)}]")
+    theirs = {name for name, _block in wiki_notes.detail_blocks(own_details)}
     if props:
         for k, v in props.items():
+            if k in theirs:
+                continue  # Two properties of one name would break the article in other apps.
             lines.append(f"{k}: {json.dumps(v)}")
     # The recall stamp is read at export time; a recall itself never re-exports.
     import row_bot.knowledge_graph as kg
@@ -532,20 +568,18 @@ def _render_frontmatter(entity: dict) -> str:
     lines.append(f"source: {entity.get('source', 'live')}")
     lines.append(f"created: {entity.get('created_at', '')}")
     lines.append(f"updated: {entity.get('updated_at', '')}")
+    if own_details:
+        lines.append(own_details)
     lines.append("---")
     return "\n".join(lines)
 
 
-def _render_relations_section(entity_id: str, names: dict[str, str]) -> str:
-    """Build a markdown section listing an entity's relations as wiki-links."""
+def _connection_lines(entity_id: str, names: dict[str, str]) -> list[str]:
+    """An entity's relations as wiki-links, one line each."""
     import row_bot.knowledge_graph as kg
-    rels = kg.get_relations(entity_id, direction="both")
 
-    if not rels:
-        return ""
-
-    lines = ["\n## Connections\n"]
-    for r in rels:
+    lines = []
+    for r in kg.get_relations(entity_id, direction="both"):
         peer = r.get("peer_subject", "?")
         link = _wiki_link(r["peer_id"], peer, names) if r.get("peer_id") else f"[[{peer}]]"
         direction = r.get("direction", "outgoing")
@@ -554,7 +588,7 @@ def _render_relations_section(entity_id: str, names: dict[str, str]) -> str:
             lines.append(f"- {rtype} → {link}")
         else:
             lines.append(f"- {link} → {rtype}")
-    return "\n".join(lines)
+    return lines
 
 
 def render_entity_md(entity: dict, names: dict[str, str] | None = None) -> str:
@@ -563,26 +597,93 @@ def render_entity_md(entity: dict, names: dict[str, str] | None = None) -> str:
     ``names`` maps entity IDs to article file names for links; by default the
     names the ownership manifest records.
     """
-    if names is None:
-        names = _article_names(_read_manifest())
-    parts = [
-        _AUTO_HEADER,
-        _render_frontmatter(entity),
-        "",
-        f"# {entity.get('subject', 'Unnamed')}",
-        "",
-    ]
+    return _render_article(entity, _article_names(_read_manifest()) if names is None else names)[0]
+
+
+def _render_article(entity: dict, names: dict[str, str], own: wiki_notes.OwnText | None = None) -> tuple[str, dict]:
+    """An article with the person's *own* text where they wrote it, and the record of Row-Bot's lines in it."""
+    own = own or wiki_notes.OwnText()
+    details = _render_frontmatter(entity, own.details)
+    links = _connection_lines(entity["id"], names)
+    parts = [_AUTO_HEADER, details, ""]
+    if own.above:
+        parts += [own.above, ""]
+    parts += [f"# {entity.get('subject', 'Unnamed')}", ""]
 
     desc = entity.get("description", "")
     if desc:
         parts.append(desc)
         parts.append("")
 
-    rels = _render_relations_section(entity["id"], names)
-    if rels:
-        parts.append(rels)
+    if links:
+        parts.append("\n## Connections\n")
+        if own.lead:
+            parts += [own.lead, ""]
+        parts += links
+        if own.below:
+            parts += ["", own.below]
+    else:
+        for note in (own.lead, own.below):
+            if note:
+                parts += [note, ""]
 
-    return "\n".join(parts) + "\n"
+    theirs = {name for name, _block in wiki_notes.detail_blocks(own.details)}
+    wrote = wiki_notes.record(details.removeprefix("---\n").removesuffix("\n---"), links)
+    wrote["details"] = {name: mark for name, mark in wrote["details"].items() if name not in theirs}
+    return "\n".join(parts) + "\n", wrote
+
+
+def _articles_of(manifest: dict) -> dict[str, list[tuple[str, dict]]]:
+    """Each memory's articles as the manifest records them."""
+    found: dict[str, list[tuple[str, dict]]] = {}
+    for relative, entry in manifest["files"].items():
+        if entry.get("entity_id") and entry.get("managed") is not False:
+            found.setdefault(entry["entity_id"], []).append((relative, entry))
+    return found
+
+
+def _own_text(entity: dict, articles: Iterable[tuple[str, dict]], names: dict[str, str]) -> wiki_notes.OwnText:
+    """The person's text an export of *entity* has to carry over from its *articles*."""
+    own = wiki_notes.OwnText()
+    for relative, entry in articles:
+        if "wrote" in entry:
+            own = own.join(wiki_notes.OwnText.load(entry.get("own")))
+            continue
+        # Before 5.6 a sync recorded none of it: read it from the article, unless that is all Row-Bot's.
+        path = _wiki_path(relative)
+        if not path.is_file() or _row_bot_only(path, entry):
+            continue
+        data = path.read_bytes()
+        if _digest(data) == entry["hash"]:  # An edit since stays where it is: the export won't replace it.
+            own = own.join(_read_own_text(data.decode("utf-8"), entity, entry, names, strict=False)[1])
+    return own
+
+
+def _read_own_text(text: str, entity: dict, entry: dict, names: dict[str, str], *,
+                   strict: bool) -> tuple[str, wiki_notes.OwnText]:
+    """An article's text for the memory and the person's own, read against what its export wrote."""
+    wrote = entry.get("wrote") or _wrote_before(text, entity, names)
+    from row_bot.memory_evolution import get_properties
+
+    parsed = _parse_entity_text(text) or {}
+    return wiki_notes.read(
+        text, subjects=[str(name) for name in (parsed.get("subject"), entity.get("subject"), entry.get("subject")) if name],
+        description=str(entity.get("description") or ""), links=wrote["links"], details=wrote.get("details"),
+        saved=get_properties(entity), known=wiki_notes.OwnText.load(entry.get("own")), strict=strict)
+
+
+def _wrote_before(text: str, entity: dict, names: dict[str, str]) -> dict:
+    """The record of Row-Bot's lines for an article whose export made none: its connections; no properties."""
+    saved = {wiki_notes.link_key(line) for line in _connection_lines(entity["id"], names)}
+    return {"details": None,
+            "links": [line for line in wiki_notes.normal(text).split("\n") if wiki_notes.link_key(line) in saved]}
+
+
+def _stage_article(entity: dict, manifest: dict, names: dict[str, str], own: wiki_notes.OwnText, relative: str, *,
+                   validate: Callable[[], None] | None = None) -> dict:
+    content, wrote = _render_article(entity, names, own)
+    return _stage(content, entity, existing=manifest["files"].get(relative), wrote=wrote, own=own,
+                  **({"validate": validate} if validate is not None else {}))
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -706,7 +807,10 @@ def _export_entity_projection(entity: dict, *, rollups: dict[str, tuple[str, str
     strict = {"validate":validate} if validate is not None else {}
     revision = _source_revision(entity)
     manifest = _manifest_for_write(**strict)
-    sparse = len(entity.get("description", "") or "") < _MIN_CONTENT_LENGTH
+    names = _article_names(manifest)
+    own = _own_text(entity, _articles_of(manifest).get(str(entity["id"]), ()), names)
+    # A person's own text keeps the article, however short the memory gets.
+    sparse = len(entity.get("description", "") or "") < _MIN_CONTENT_LENGTH and not own
     path = relative = None
     if sparse:
         etype = _entity_type(entity)
@@ -722,8 +826,8 @@ def _export_entity_projection(entity: dict, *, rollups: dict[str, tuple[str, str
         # A renamed memory gets a new readable name; its old file retires below.
         relative = _article_relative(entity, manifest)
         path = _wiki_path(relative)
-        _, conflicts = _publish(manifest, {relative: _stage(render_entity_md(entity, _article_names(manifest)), entity,
-                                                          existing=manifest["files"].get(relative), **strict)}, **strict)
+        _, conflicts = _publish(manifest, {relative: _stage_article(entity, manifest, names, own, relative, **strict)},
+                                **strict)
         if conflicts:
             logger.warning("Wiki export retained conflicting article: %s", relative)
             return WikiProjectionOutcome(False, "conflict", None, revision)
@@ -845,8 +949,9 @@ RECOVERY_KEEP_DAYS = 30
 
 def prune_recovery_copies(*, everything: bool = False, manifest: dict | None = None) -> int:
     """Remove recovery copies of Row-Bot's own, unedited output older than ``RECOVERY_KEEP_DAYS`` (all of
-    them with ``everything``). A copy of a file the person edited is always kept, and so is a copy the
-    ownership manifest still names. Called with the export lock held; returns how many files went.
+    them with ``everything``). A copy that holds a person's text, or that can't be told, is always kept: before
+    5.6 a sync left such text in the copy alone. So is a copy the ownership manifest still names. Called with
+    the export lock held; returns how many files went.
 
     Every replaced or retired article used to stay in ``.row-bot-recovery`` for good, so the folder grew
     with each save and kept the text of deleted memories (memory audit, Nov 2026).
@@ -863,24 +968,93 @@ def prune_recovery_copies(*, everything: bool = False, manifest: dict | None = N
         try:
             if path.is_symlink() or not path.is_file():
                 continue
-            if not everything and path.stat().st_mtime > cutoff:
+            # A retained file keeps the time it was written; the note beside it has the time it was put aside.
+            sidecar = path.with_suffix(".json")
+            aside = sidecar if path.suffix == ".retained" and sidecar.is_file() else path
+            if not everything and aside.stat().st_mtime > cutoff:
                 continue
             if path.suffix == ".candidate":
                 if f".row-bot-recovery/{path.name}" in named:
                     continue
+                # Its name is the hash it was written with; an edit in place changed the candidate too. With a
+                # second name for the same file (the article or its retained copy), nothing is lost here.
+                if path.stat().st_nlink < 2 and not path.name.startswith(f"{_digest(path.read_bytes())[:16]}-"):
+                    continue
                 path.unlink()
                 removed += 1
             elif path.suffix == ".retained":
-                sidecar = path.with_suffix(".json")
-                expected = json.loads(sidecar.read_text(encoding="utf-8")).get("expected_hash") if sidecar.is_file() else None
-                if not expected or _digest(path.read_bytes()) != expected:
-                    continue  # The person edited it, or it can't be told: kept.
+                saved = json.loads(sidecar.read_text(encoding="utf-8")) if sidecar.is_file() else {}
+                if saved.get("row_bot_only") is not True or _digest(path.read_bytes()) != saved.get("expected_hash"):
+                    continue  # The person wrote in it, or it can't be told: kept.
                 path.unlink()
                 sidecar.unlink()
                 removed += 1
         except (OSError, ValueError):
             logger.debug("Recovery copy %s left in place", path.name, exc_info=True)
     return removed
+
+
+_older_copies: dict[str, tuple[int, int, str, wiki_notes.OwnText]] = {}
+_OLDER_COPY_BYTES = 2 * 1024 * 1024
+
+
+def older_own_copies(vault: pathlib.Path) -> list[tuple[str, str]]:
+    """Copies kept before 5.6 that hold a person's own text their article no longer has, newest first, as
+    (article, copy's file name). Reads only: a sync before 5.6 left that text in the copy alone.
+    """
+    root = vault / "wiki"
+    folder = root / ".row-bot-recovery"
+    found: list[tuple[int, str, str]] = []
+    try:
+        copies = [path for path in folder.glob("*.retained") if path.is_file() and not path.is_symlink()]
+        files = json.loads((root / ".row-bot-ownership.json").read_text(encoding="utf-8"))["files"] if copies else {}
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+    live: dict[str, str] = {}
+
+    def article(relative: str) -> str:
+        if relative not in live:
+            try:
+                live[relative] = (root / relative).read_text(encoding="utf-8")
+            except (OSError, UnicodeError):
+                live[relative] = ""
+        return live[relative]
+
+    for path in copies:
+        try:
+            stat = path.stat()
+            seen = _older_copies.get(str(path))
+            if seen is None or seen[:2] != (stat.st_mtime_ns, stat.st_size):
+                original, own = "", wiki_notes.OwnText()
+                sidecar = json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
+                if "row_bot_only" not in sidecar and stat.st_size <= _OLDER_COPY_BYTES:
+                    original = str(sidecar.get("original") or "")
+                    own = _own_text_of_copy(path.read_text(encoding="utf-8"))
+                seen = _older_copies[str(path)] = (stat.st_mtime_ns, stat.st_size, original, own)
+            _, _, original, own = seen
+            if not own:
+                continue
+            identifier = (_parse_entity_text(path.read_text(encoding="utf-8")) or {}).get("id")
+            # A renamed memory's article has another name now.
+            now = {original, *(relative for relative, entry in files.items() if entry.get("entity_id") == identifier)}
+            if all(own.missing_from(article(relative)) for relative in now):
+                found.append((stat.st_mtime_ns, original, path.name))
+        except (OSError, ValueError, AttributeError):
+            continue
+    return [(original, name) for _, original, name in sorted(found, reverse=True)]
+
+
+_OUR_LINK = re.compile(r"- [^\s\[]+ → \[\[[^\]]+\]\]|- \[\[[^\]]+\]\] → [^\s\[]+")
+
+
+def _own_text_of_copy(text: str) -> wiki_notes.OwnText:
+    """The person's text a copy shows by its place; a line that looks like Row-Bot's own connection doesn't."""
+    parsed = _parse_entity_text(text)
+    if parsed is None:
+        return wiki_notes.OwnText()
+    links = [line for line in wiki_notes.normal(text).split("\n") if _OUR_LINK.fullmatch(line.strip())]
+    return wiki_notes.read(text, subjects=[str(parsed["subject"])], description="", links=links, details=None,
+                           strict=False)[1]
 
 
 def clear_wiki_folder() -> int:
@@ -915,6 +1089,9 @@ def rebuild_vault(*, cancelled: Callable[[], bool] | None = None,
         by_type: dict[str, list[dict]] = {}
         articles: dict[str, str] = {}
         claimed: set[str] = set()
+        owned = _articles_of(manifest)
+        old_names = _article_names(manifest)
+        own: dict[str, wiki_notes.OwnText] = {}
         total = exported = sparse = 0
         # Choose every article name first, so each article links to the names
         # this rebuild publishes.
@@ -932,12 +1109,14 @@ def rebuild_vault(*, cancelled: Callable[[], bool] | None = None,
                 "id": entity["id"], "subject": entity.get("subject", ""),
                 "entity_type": etype, "description": description[:_MIN_CONTENT_LENGTH],
             })
-            if len(description) >= _MIN_CONTENT_LENGTH:
+            if text := _own_text(entity, owned.get(str(entity["id"]), ()), old_names):
+                own[str(entity["id"])] = text
+            if len(description) >= _MIN_CONTENT_LENGTH or text:
                 articles[str(entity["id"])] = _article_relative(entity, manifest, claimed)
                 exported += 1
             else:
                 sparse += 1
-        names = {**_article_names(manifest),
+        names = {**old_names,
                  **{identifier: relative.rpartition("/")[2][:-3] for identifier, relative in articles.items()}}
         for entity in kg.iter_entities_snapshot():
             if validate is not None:
@@ -947,8 +1126,8 @@ def rebuild_vault(*, cancelled: Callable[[], bool] | None = None,
                         "types": len(by_type), "orphans_removed": 0, "cancelled": True}
             relative = articles.get(str(entity["id"]))
             if relative is not None:
-                staged[relative] = _stage(render_entity_md(entity, names), entity,
-                                          existing=manifest["files"].get(relative), **strict)
+                staged[relative] = _stage_article(entity, manifest, names,
+                                                  own.get(str(entity["id"]), wiki_notes.OwnText()), relative, **strict)
         for etype, entities in by_type.items():
             relative = f"{etype}/_index.md"
             staged[relative] = _stage(_render_type_index(etype, entities, names),
@@ -1213,11 +1392,12 @@ def _tidy_vault(manifest: dict, *, validate: Callable[[], None] | None = None) -
         names = {**_article_names(manifest),
                  **{identifier: relative.rpartition("/")[2][:-3] for identifier, relative in plan.publish.items()}}
         staged = {}
+        owned = _articles_of(manifest)
         for entity_id, relative in plan.publish.items():
             entity = kg.get_entity(entity_id)
             if entity is not None:
-                staged[relative] = _stage(render_entity_md(entity, names), entity,
-                                          existing=manifest["files"].get(relative), **strict)
+                own = _own_text(entity, owned.get(entity_id, ()), names)
+                staged[relative] = _stage_article(entity, manifest, names, own, relative, **strict)
         published, conflicts = _publish(manifest, staged, **strict)
         report["tidied"] += published
         review.extend({"relative": relative, "reason": "conflict"} for relative in conflicts)
@@ -1499,28 +1679,21 @@ def parse_entity_md(filepath: str | pathlib.Path) -> dict | None:
 
 def _parse_entity_text(text: str) -> dict | None:
     """Parse exactly one captured version, without reopening an editor's file."""
-    text = text.replace("\r\n", "\n").replace("\r", "\n")
-
-    # Strip auto-header comment if present (Thoth was the app's earlier name)
-    text = re.sub(r"<!--\s*(?:Auto-generated|Managed) by (?:Row-Bot|Thoth)[^>]*-->\s*", "", text, count=1)
-
-    # Parse YAML frontmatter (between --- delimiters)
-    fm_match = re.match(r"^---\s*\n(.*?)\n---\s*\n", text, re.DOTALL)
-    if not fm_match:
+    parts = wiki_notes.split_article(text)
+    if parts is None:
         return None
-
-    fm_text = fm_match.group(1)
-    body = text[fm_match.end():]
+    fm_text, body = parts
 
     # Simple line-by-line YAML parsing (no pyyaml dependency)
     fm: dict[str, Any] = {}
-    for line in fm_text.split("\n"):
-        line = line.strip()
-        if not line or ":" not in line:
+    for key, block in wiki_notes.detail_blocks(fm_text):
+        if not key:
             continue
-        key, _, value = line.partition(":")
-        key = key.strip()
-        value = value.strip()
+        listed = wiki_notes.list_value(block)
+        if listed is not None:
+            fm[key] = listed
+            continue
+        value = block.split("\n", 1)[0].partition(":")[2].strip()
         # Handle quoted strings
         quoted_string = value.startswith('"') and value.endswith('"')
         if quoted_string:
@@ -1556,11 +1729,11 @@ def _parse_entity_text(text: str) -> dict | None:
 
     # The description: the text after the "# Subject" line, up to "## Connections". An article without its
     # heading is not read (None), rather than saved as an empty memory.
-    heading = re.search(r"^# .*$", body, re.MULTILINE)
+    heading = wiki_notes.find_title(body, [str(fm.get("subject", ""))]) or re.search(r"^# .*$", body, re.MULTILINE)
     if heading is None:
         return None
     rest = body[heading.end():]
-    connections = re.search(r"^## Connections\b", rest, re.MULTILINE)
+    connections = re.search(r"^## Connections[ \t]*$", rest, re.MULTILINE)
     description = (rest[:connections.start()] if connections else rest).strip()
 
     known = {
@@ -1665,6 +1838,27 @@ def import_from_vault(
     review; either version changing afterwards rejects the import. Returns True
     on success, False on failure.
     """
+    return sync_article(entity_id, filepath, expected_db_revision=expected_db_revision,
+                        expected_vault_hash=expected_vault_hash, validate=validate) is None
+
+
+SyncProblem = Literal["unreadable", "title", "details", "connection", "both_changed", "changed_meanwhile", "failed"]
+
+
+def sync_article(
+    entity_id: str, filepath: str | pathlib.Path, *,
+    expected_db_revision: str | None = None, expected_vault_hash: str | None = None,
+    validate: Callable[[], None] | None = None,
+) -> SyncProblem | None:
+    """Take an article's edit into its memory: None once taken, else why the article was left as it is.
+
+    An edit Row-Bot can neither save nor carry over to the next export leaves the file, the memory and the
+    manifest untouched, so the article still counts as edited.
+    """
+    def left(problem: SyncProblem) -> SyncProblem:
+        logger.warning("Wiki sync left the article of memory %s as it is (%s)", entity_id, problem)
+        return problem
+
     authority_error: Exception | None = None
     def authority() -> None:
         nonlocal authority_error
@@ -1681,23 +1875,30 @@ def import_from_vault(
         relative = path.relative_to(get_vault_path() / "wiki").as_posix()
         path = _wiki_path(relative)
         with _export_lock:
-            baseline = _manifest_for_write(**strict)["files"].get(relative)
+            manifest = _manifest_for_write(**strict)
+            baseline = manifest["files"].get(relative)
+            names = _article_names(manifest)
         if baseline and baseline.get("entity_id") != entity_id:
-            return False
+            return left("changed_meanwhile")
         imported_bytes = path.read_bytes()
         imported_hash = _digest(imported_bytes)
         if (expected_db_revision is None) != (expected_vault_hash is None):
-            return False
+            return left("failed")
         if expected_vault_hash is not None and expected_vault_hash != imported_hash:
-            return False
-        parsed = _parse_entity_text(imported_bytes.decode("utf-8"))
+            return left("changed_meanwhile")
+        text = imported_bytes.decode("utf-8")
+        parsed = _parse_entity_text(text)
         if _digest(path.read_bytes()) != imported_hash:
-            return False
-    except (OSError, ValueError, UnicodeError):
-        return False
+            return left("changed_meanwhile")
+    except UnicodeError:
+        return left("unreadable")
+    except (OSError, ValueError) as error:
+        if authority_error is not None:
+            raise authority_error
+        logger.warning("Wiki sync could not read an article (%s)", type(error).__name__)
+        return left("failed")
     if not parsed or parsed.get("id") != entity_id:
-        logger.warning("import_from_vault: parse failed or ID mismatch for %s", filepath)
-        return False
+        return left("unreadable")
 
     import row_bot.knowledge_graph as kg
     import row_bot.memory_evolution as memory_evo
@@ -1708,13 +1909,21 @@ def import_from_vault(
             baseline = {"entity_id": entity_id, "managed": False,
                         "source_revision": ""}
         if not existing or baseline is None:
-            return False
+            return left("changed_meanwhile")
         current_revision = _source_revision(existing)
         if expected_db_revision is not None and expected_db_revision != current_revision:
-            return False
+            return left("both_changed")
+        try:
+            description, own = _read_own_text(text, existing, baseline, names, strict=True)
+        except wiki_notes.NotTaken as refused:
+            return left(refused.reason)
+        article_status = (parsed.get("properties") or {}).get("status")
+        if (parsed["entity_type"] not in {*kg.VALID_ENTITY_TYPES, existing.get("entity_type")}
+                or article_status and article_status not in memory_evo.VALID_STATUSES):
+            return left("details")  # Neither is a kind or a status a memory can have.
         if current_revision != baseline.get("source_revision"):
             if expected_db_revision is None:
-                return False
+                return left("both_changed")
             # Preserve the reviewed database version before accepting the vault.
             with _export_lock:
                 authority()
@@ -1746,7 +1955,7 @@ def import_from_vault(
             entity_id,
             subject=parsed.get("subject"),
             entity_type=parsed.get("entity_type"),
-            description=parsed.get("description"),
+            description=description,
             aliases=parsed.get("aliases"),
             tags=parsed.get("tags"),
             source=parsed.get("source"),
@@ -1756,12 +1965,13 @@ def import_from_vault(
             **strict,
         )
         if updated is None:
-            return False
+            return left("both_changed")
         # Accept precisely the imported bytes; a subsequent edit remains pending.
         with _export_lock:
             authority()
             manifest = _read_manifest()
-            accepted = dict(baseline, hash=imported_hash,
+            accepted = dict(baseline, hash=imported_hash, edited=True, own=own.saved(),
+                            wrote=baseline.get("wrote") or _wrote_before(text, existing, names),
                             source_revision=_source_revision(updated),
                             source_updated_at=updated["updated_at"],
                             subject=updated.get("subject", ""))
@@ -1780,9 +1990,9 @@ def import_from_vault(
         )
         logger.info("Imported vault changes for entity %s (%s)",
                      entity_id, parsed.get("subject"))
-        return True
+        return None
     except Exception as exc:
         if authority_error is not None:
             raise authority_error
         logger.error("import_from_vault failed for %s: %s", entity_id, exc)
-        return False
+        return "failed"

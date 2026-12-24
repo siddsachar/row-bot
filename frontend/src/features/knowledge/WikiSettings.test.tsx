@@ -427,6 +427,53 @@ it('reports the one-time vault tidy until it is dismissed', async () => {
   expect(screen.queryByText(/Tidied 660 articles/)).toBeNull();
 });
 
+it('names each article a sync left as it is, and why', async () => {
+  const { io, session } = setup();
+  vi.mocked(io.execute).mockImplementation(
+    async (action, _payload, _review, commandId) => ({
+      command_id: commandId,
+      status: 'completed',
+      action,
+      count: 1,
+      conflicts: 1,
+      code: 'wiki_conflict',
+      left: [{ title: 'Garden plan', reason: 'connection' }],
+    }),
+  );
+  render(<WikiSettings session={session} />);
+  await screen.findByText('Reviewed article');
+  act(() => session.select(articleId, true));
+  await act(() => session.start('wiki.sync'));
+  const left = await screen.findByRole('group', {
+    name: 'Articles left as they are',
+  });
+  expect(left).toHaveTextContent('Left exactly as you wrote them');
+  expect(left).toHaveTextContent(/Garden plan: a line in Connections/);
+});
+
+it('says where older copies with the person’s own notes are', async () => {
+  const snapshot: WikiSettingsSnapshot = {
+    availability: 'available',
+    enabled: true,
+    vault_path: 'C:/Synthetic/Vault',
+    path_state: 'available',
+    articles: 1,
+    conversations: 0,
+    older_copies: {
+      folder: 'wiki/.row-bot-recovery',
+      count: 1,
+      items: [{ article: 'person/Ada.md', file: 'notes.retained' }],
+    },
+  };
+  render(
+    <WikiSettings compact session={setup().session} snapshot={snapshot} />,
+  );
+  fireEvent.click(await screen.findByText(/1 older copy has notes of yours/));
+  expect(screen.getByText('wiki/.row-bot-recovery')).toBeVisible();
+  expect(screen.getByText('person/Ada.md')).toBeVisible();
+  expect(screen.getByText('notes.retained')).toBeVisible();
+});
+
 it('shows when Check vault sync last read the vault, even when nothing changed', async () => {
   const { io, session } = setup(false);
   render(<WikiSettings session={session} />);

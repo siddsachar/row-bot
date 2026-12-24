@@ -1144,6 +1144,7 @@ def _wiki(root: Path) -> dict[str, Any]:
         "articles": articles,
         "conversations": conversations,
         "tidy": _wiki_tidy(vault) if vault is not None and path_state == "available" else None,
+        "older_copies": _wiki_older_copies(vault) if vault is not None and path_state == "available" else None,
     }
 
 
@@ -1162,6 +1163,20 @@ def _wiki_tidy(vault: Path) -> dict[str, Any] | None:
         "moved": len(moved),
         "folder": _text(report.get("folder"), 512),
         "review": [_text(_mapping(item).get("relative"), 512) for item in review[:50]],
+    }
+
+
+def _wiki_older_copies(vault: Path) -> dict[str, Any] | None:
+    """Copies in the vault that hold a person's own text their article lost before 5.6."""
+    from row_bot.wiki_vault import older_own_copies
+
+    found = older_own_copies(vault)
+    if not found:
+        return None
+    return {
+        "folder": "wiki/.row-bot-recovery",
+        "count": len(found),
+        "items": [{"article": _text(article, 512), "file": _text(name, 128)} for article, name in found[:50]],
     }
 
 
