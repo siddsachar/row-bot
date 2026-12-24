@@ -4471,7 +4471,7 @@ button.attachment-tile-face:hover {
     --tile-remove-overhang: 14px;
   }
   .attachment-tile[data-keep] {
-    --tile-keep-room: 66px;
+    --tile-keep-room: 78px;
   }
 }
 @media (hover: none), (pointer: coarse) {
