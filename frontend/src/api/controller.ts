@@ -3991,6 +3991,12 @@ export class ClientController {
       return this.transport.executeKnowledgeMaintenance(command, signal);
     });
   };
+  undoKnowledgeForget = (command: string) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.undoKnowledgeForget)
+        throw clientError({ code: 'unsupported_command' });
+      return this.transport.undoKnowledgeForget(command, signal);
+    });
   knowledgeRelations = (
     entity: string,
     cursor?: string,

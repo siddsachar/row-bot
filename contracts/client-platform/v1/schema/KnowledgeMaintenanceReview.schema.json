@@ -20,6 +20,31 @@
       ],
       "title": "KnowledgeDeleteTarget",
       "type": "object"
+    },
+    "KnowledgeForgetSource": {
+      "additionalProperties": false,
+      "description": "One chat or one document whose memories are forgotten (5.6 F2).",
+      "properties": {
+        "id": {
+          "pattern": "^[A-Za-z0-9:_.-]{1,128}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "chat",
+            "document"
+          ],
+          "title": "Kind",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "id"
+      ],
+      "title": "KnowledgeForgetSource",
+      "type": "object"
     }
   },
   "additionalProperties": false,
@@ -28,7 +53,8 @@
       "enum": [
         "knowledge.delete",
         "knowledge.delete.bulk",
-        "knowledge.delete_all"
+        "knowledge.delete_all",
+        "knowledge.forget_source"
       ],
       "title": "Action",
       "type": "string"
@@ -47,6 +73,20 @@
       "maximum": 9007199254740991,
       "minimum": 0,
       "title": "Entity Count",
+      "type": "integer"
+    },
+    "kept_elsewhere_count": {
+      "default": 0,
+      "maximum": 9007199254740991,
+      "minimum": 0,
+      "title": "Kept Elsewhere Count",
+      "type": "integer"
+    },
+    "link_count": {
+      "default": 0,
+      "maximum": 9007199254740991,
+      "minimum": 0,
+      "title": "Link Count",
       "type": "integer"
     },
     "review_id": {
@@ -75,6 +115,26 @@
       "title": "Side Effects",
       "type": "array"
     },
+    "source": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/KnowledgeForgetSource"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "subjects": {
+      "items": {
+        "maxLength": 256,
+        "type": "string"
+      },
+      "maxItems": 5,
+      "title": "Subjects",
+      "type": "array"
+    },
     "targets": {
       "items": {
         "$ref": "#/$defs/KnowledgeDeleteTarget"
@@ -82,6 +142,13 @@
       "maxItems": 100,
       "title": "Targets",
       "type": "array"
+    },
+    "unrecorded_count": {
+      "default": 0,
+      "maximum": 9007199254740991,
+      "minimum": 0,
+      "title": "Unrecorded Count",
+      "type": "integer"
     }
   },
   "required": [
