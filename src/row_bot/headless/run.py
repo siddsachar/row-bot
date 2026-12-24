@@ -349,7 +349,7 @@ def drive(thread_id: str, model_ref: str, options: RunOptions, result: RunResult
                     waiting = _consume(events, result)
                     if not waiting or result.status != "running" or stop.is_set():
                         break
-                    events = _answer(agent, tools, config, waiting, result)
+                    events = _answer(agent, tools, config, waiting, result, stop)
                 else:
                     result.stop("refused", f"the turn still waited for a person after {MAX_ANSWERS} answers")
                 if stop.is_set():
@@ -447,8 +447,9 @@ def _consume(events: Iterable[tuple[str, Any]], result: RunResult) -> list[dict[
 
 
 def _answer(agent: Any, tools: list[str], config: dict[str, Any], waiting: list[dict[str, Any]],
-            result: RunResult) -> Iterable[tuple[str, Any]]:
-    """Resume a turn that waits for a person: its question first (nobody answered), else its approvals (no)."""
+            result: RunResult, stop: threading.Event) -> Iterable[tuple[str, Any]]:
+    """Resume a turn that waits for a person: its question first (nobody answered), else its approvals (no).
+    The resumed turn keeps the run's *stop* (its --timeout, T23), as the turn it resumes had it."""
 
     from row_bot import questions
 
@@ -458,12 +459,13 @@ def _answer(agent: Any, tools: list[str], config: dict[str, Any], waiting: list[
     if any(questions.is_question(item) for item in waiting):
         result.unanswered_questions += 1
         return agent.resume_stream_agent(tools, config, False,
-                                         resume_values=questions.resume_values(waiting, questions.no_person()))
+                                         resume_values=questions.resume_values(waiting, questions.no_person()),
+                                         stop_event=stop)
     for item in waiting:
         result.refused_actions.append({"tool": str(item.get("tool") or item.get("tool_name") or ""),
                                        "what": str(item.get("description") or item.get("summary") or "")[:300]})
     ids = [str(item["__interrupt_id"]) for item in waiting if item.get("__interrupt_id")]
-    return agent.resume_stream_agent(tools, config, False, interrupt_ids=ids or None)
+    return agent.resume_stream_agent(tools, config, False, interrupt_ids=ids or None, stop_event=stop)
 
 
 # ── Output ───────────────────────────────────────────────────────────────────

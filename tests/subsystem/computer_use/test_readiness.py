@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from row_bot.computer_use import readiness as readiness_module
-from row_bot.computer_use.readiness import DISCLOSURE_TEXT, ReadinessCode, acknowledge_disclosure, cancel_disclosure, configure_system_cua, disclosure_acknowledged, readiness, verify_system_cua
+from row_bot.computer_use.readiness import ReadinessCode, configure_system_cua, install_note, readiness, verify_system_cua
 from row_bot.mcp_client import requirements
 
 
@@ -40,7 +40,6 @@ def test_the_settings_test_opens_calculator_as_the_persons_own_action(tmp_path, 
     from tests.fixtures.fake_desktop import FakeBar, FakeControl, FakeDesktop, FakeWindow
 
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
-    acknowledge_disclosure()
     desktop = FakeDesktop()
     desktop.launchable["Calculator"] = lambda _desktop: FakeWindow(
         3101, 801, "ApplicationFrameHost.exe", "Calculator", (100, 100, 400, 600),
@@ -68,60 +67,22 @@ def test_the_settings_test_opens_calculator_as_the_persons_own_action(tmp_path, 
     assert service.status_snapshot()["thread_id"] == "busy-chat"
 
 
-def test_disclosure_acknowledgement_is_local_and_versioned(tmp_path, monkeypatch) -> None:
+def test_computer_use_asks_for_no_notice_and_says_its_telemetry_is_off(tmp_path, monkeypatch) -> None:
+    """S12 (owner D2): Row-Bot runs Cua with its telemetry off, so a fresh data folder goes straight to Install."""
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
-    cancel_disclosure()
-    assert disclosure_acknowledged() is False
-    assert readiness(enabled=True).code is ReadinessCode.DISCLOSURE_REQUIRED
-    acknowledge_disclosure()
-    assert disclosure_acknowledged() is True
-
-
-def test_old_notice_acknowledgement_requires_consent_again(tmp_path, monkeypatch) -> None:
-    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
-    (tmp_path / "computer_use_settings.json").write_text(
-        '{"acknowledged_notice_version": 1}',
-        encoding="utf-8",
-    )
-    assert disclosure_acknowledged() is False
-    assert readiness(enabled=True).code is ReadinessCode.DISCLOSURE_REQUIRED
-
-
-def test_notice_says_row_bot_switches_cuas_telemetry_off() -> None:
-    lowered = DISCLOSURE_TEXT.casefold()
-    for expected in (
-        "on by default upstream",
-        "row-bot switches it off every time it starts cua",
-        "whatever your own environment or cua's settings say",
-        "cua sends no usage data",
-        "update check",
-    ):
-        assert expected in lowered
-    assert "posthog" not in lowered
+    monkeypatch.setattr(readiness_module.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(readiness_module.platform, "machine", lambda: "AMD64")
+    # A notice accepted on an older Row-Bot changes nothing.
+    (tmp_path / "computer_use_settings.json").write_text('{"acknowledged_notice_version": 2}', encoding="utf-8")
+    assert readiness(enabled=True).code is ReadinessCode.NOT_INSTALLED
+    note = install_note()
+    assert "Cua Driver 0.64.4" in note and "telemetry and update check off" in note
 
 
 def test_linux_is_unavailable_without_import_or_process_failure(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
-    acknowledge_disclosure()
     monkeypatch.setattr(readiness_module.platform, "system", lambda: "Linux")
     assert readiness(enabled=True).code is ReadinessCode.UNSUPPORTED
-
-
-def test_system_override_version_check_cannot_run_before_disclosure(tmp_path, monkeypatch) -> None:
-    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
-    binary = tmp_path / "cua-driver.exe"
-    binary.write_bytes(b"fake")
-    configure_system_cua(str(binary), enabled=True)
-    cancel_disclosure()
-    called = []
-    monkeypatch.setattr(readiness_module.subprocess, "run", lambda *_args, **_kwargs: called.append(True))
-    try:
-        verify_system_cua()
-    except PermissionError:
-        pass
-    else:
-        raise AssertionError("disclosure was not enforced")
-    assert called == []
 
 
 def test_verified_system_override_must_match_exact_reviewed_version(tmp_path, monkeypatch) -> None:
@@ -131,10 +92,9 @@ def test_verified_system_override_must_match_exact_reviewed_version(tmp_path, mo
     binary = tmp_path / "cua-driver.exe"
     binary.write_bytes(b"fake")
     configure_system_cua(str(binary), enabled=True)
-    acknowledge_disclosure()
     class _Completed:
         returncode = 0
-        stdout = "cua-driver 0.20.0"
+        stdout = "cua-driver 0.64.4"
         stderr = ""
     monkeypatch.setenv("CUA_DRIVER_RS_TELEMETRY_ENABLED", "true")
     started: list[dict] = []
@@ -154,11 +114,10 @@ def test_successful_system_diagnostics_do_not_require_calculator_test(tmp_path, 
     binary = tmp_path / "cua-driver.exe"
     binary.write_bytes(b"fake")
     configure_system_cua(str(binary), enabled=True)
-    acknowledge_disclosure()
 
     class _Completed:
         returncode = 0
-        stdout = "cua-driver 0.20.0"
+        stdout = "cua-driver 0.64.4"
         stderr = ""
 
     monkeypatch.setattr(readiness_module.subprocess, "run", lambda *_args, **_kwargs: _Completed())
@@ -176,10 +135,9 @@ def test_successful_managed_diagnostics_do_not_require_calculator_test(tmp_path,
     monkeypatch.setattr(readiness_module.platform, "system", lambda: "Windows")
     monkeypatch.setattr(readiness_module.platform, "machine", lambda: "AMD64")
     monkeypatch.setattr(requirements, "runtimes_dir", lambda: tmp_path / "runtimes")
-    acknowledge_disclosure()
     asset = readiness_module.selected_asset()
     assert asset is not None
-    version_root = requirements.runtimes_dir() / "cua-driver" / "0.20.0"
+    version_root = requirements.runtimes_dir() / "cua-driver" / "0.64.4"
     executable = version_root / "cua-driver.exe"
     executable.parent.mkdir(parents=True)
     executable.write_bytes(b"reviewed")
@@ -187,7 +145,7 @@ def test_successful_managed_diagnostics_do_not_require_calculator_test(tmp_path,
         "cua-driver",
         {
             "installed": True,
-            "version": "0.20.0",
+            "version": "0.64.4",
             "archive_sha256": asset["sha256"],
             "root": str(version_root),
             "executable_path": str(executable),
@@ -230,12 +188,11 @@ def test_failed_managed_doctor_rolls_back_to_retained_known_good(tmp_path, monke
     monkeypatch.setattr(readiness_module.platform, "system", lambda: "Windows")
     monkeypatch.setattr(readiness_module.platform, "machine", lambda: "AMD64")
     monkeypatch.setattr(requirements, "runtimes_dir", lambda: tmp_path / "runtimes")
-    acknowledge_disclosure()
     asset = readiness_module.selected_asset()
     assert asset is not None
     runtime_root = requirements.runtimes_dir() / "cua-driver"
     old_root = runtime_root / "0.7.1"
-    new_root = runtime_root / "0.20.0"
+    new_root = runtime_root / "0.64.4"
     old_root.mkdir(parents=True)
     new_root.mkdir()
     old_executable = old_root / "cua-driver.exe"
@@ -244,7 +201,7 @@ def test_failed_managed_doctor_rolls_back_to_retained_known_good(tmp_path, monke
     new_executable.write_bytes(b"new")
     requirements._write_manifest("cua-driver", {
         "installed": True,
-        "version": "0.20.0",
+        "version": "0.64.4",
         "archive_sha256": asset["sha256"],
         "root": str(new_root),
         "executable_path": str(new_executable),
@@ -284,10 +241,9 @@ def test_macos_legacy_flattened_bundle_requires_repair_before_diagnostics(tmp_pa
     monkeypatch.setattr(readiness_module.platform, "system", lambda: "Darwin")
     monkeypatch.setattr(readiness_module.platform, "machine", lambda: "arm64")
     monkeypatch.setattr(requirements, "runtimes_dir", lambda: tmp_path / "runtimes")
-    acknowledge_disclosure()
     asset = readiness_module.selected_asset()
     assert asset is not None
-    version_root = requirements.runtimes_dir() / "cua-driver" / "0.20.0"
+    version_root = requirements.runtimes_dir() / "cua-driver" / "0.64.4"
     executable = version_root / "Contents" / "MacOS" / "cua-driver"
     executable.parent.mkdir(parents=True)
     executable.write_bytes(b"reviewed")
@@ -295,7 +251,7 @@ def test_macos_legacy_flattened_bundle_requires_repair_before_diagnostics(tmp_pa
         "cua-driver",
         {
             "installed": True,
-            "version": "0.20.0",
+            "version": "0.64.4",
             "archive_sha256": asset["sha256"],
             "root": str(version_root),
             "executable_path": str(executable),
@@ -315,7 +271,6 @@ def test_macos_cua_install_requests_app_bundle_preservation(tmp_path, monkeypatc
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setattr(readiness_module.platform, "system", lambda: "Darwin")
     monkeypatch.setattr(readiness_module.platform, "machine", lambda: "arm64")
-    acknowledge_disclosure()
     captured = {}
 
     def _install(runtime_id, **kwargs):
@@ -340,10 +295,9 @@ def test_macos_permission_diagnostics_do_not_expose_upstream_internal_hints(
     monkeypatch.setattr(readiness_module.platform, "system", lambda: "Darwin")
     monkeypatch.setattr(readiness_module.platform, "machine", lambda: "arm64")
     monkeypatch.setattr(requirements, "runtimes_dir", lambda: tmp_path / "runtimes")
-    acknowledge_disclosure()
     asset = readiness_module.selected_asset()
     assert asset is not None
-    version_root = requirements.runtimes_dir() / "cua-driver" / "0.20.0"
+    version_root = requirements.runtimes_dir() / "cua-driver" / "0.64.4"
     executable = version_root / "CuaDriver.app" / "Contents" / "MacOS" / "cua-driver"
     executable.parent.mkdir(parents=True)
     executable.write_bytes(b"reviewed")
@@ -351,7 +305,7 @@ def test_macos_permission_diagnostics_do_not_expose_upstream_internal_hints(
         "cua-driver",
         {
             "installed": True,
-            "version": "0.20.0",
+            "version": "0.64.4",
             "archive_sha256": asset["sha256"],
             "root": str(version_root),
             "executable_path": str(executable),

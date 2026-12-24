@@ -32,7 +32,7 @@ from tests.subsystem.computer_use.conftest import Turn
 
 pytestmark = [pytest.mark.subsystem]
 
-_CONTROL = re.compile(r'(?:^|; )([a-z ]+) "([^"]+)" (\d+),(\d+)')
+_CONTROL = re.compile(r'(?:^|; )(?:\[\d+\] )?([a-z ]+) "([^"]+)" (\d+),(\d+)')
 
 
 def controls(result: str) -> dict[str, tuple[int, int]]:
@@ -157,15 +157,29 @@ def test_a_click_lands_on_a_window_windows_stretches_for_a_150_percent_display(t
     assert left + 37 <= count_x < left + 277 and 392 <= count_y < 476
 
 
-def test_a_click_that_lands_away_from_its_aim_says_so_and_not_that_it_clicked(turn, desktop):
+def test_a_click_is_done_where_cua_says_it_clicked_though_it_puts_the_pointer_back(turn, desktop):
+    """Cua 0.64 clicks and puts the pointer back where the person left it: the click still counts as done."""
     turn.mode = "full"
     result = turn.call("screenshot", app="Calculator")
-    desktop.pointer_drift = (40, 0)  # Cua put the pointer somewhere else than Row-Bot aimed.
+    desktop.pointer = (5, 5)
 
     x, y = controls(result)["Seven"]
     clicked = turn.call("click", x=x, y=y)
 
-    assert clicked.startswith("Error: The pointer went to ") and "so the click may have landed somewhere else" in clicked
+    assert clicked.startswith(f"Clicked at {x},{y} (Seven)."), clicked
+    assert [entry["control"] for entry in desktop.inputs if entry["kind"] == "click"] == ["Seven"]
+    assert desktop.pointer == (5, 5)
+
+
+def test_a_click_that_lands_away_from_its_aim_says_so_and_not_that_it_clicked(turn, desktop):
+    turn.mode = "full"
+    result = turn.call("screenshot", app="Calculator")
+    desktop.pointer_drift = (40, 0)  # Cua clicked somewhere else than Row-Bot aimed, and put the pointer back.
+
+    x, y = controls(result)["Seven"]
+    clicked = turn.call("click", x=x, y=y)
+
+    assert clicked.startswith("Error: Cua Driver clicked at ") and "so the click may have landed somewhere else" in clicked
     assert "Clicked" not in clicked
     assert clicked.endswith("Fix: Take a screenshot to see what happened before going on.")
 
@@ -989,6 +1003,25 @@ def test_a_step_row_bot_asked_the_person_to_do_is_expected_and_row_bot_goes_on_a
     assert questions_asked(turn) == ["Please type your Mail password, then choose Done."]
 
 
+@pytest.mark.parametrize("nobody", ["no_person", "timed_out"])
+def test_a_question_nobody_answered_isnt_the_person_using_the_computer(turn, desktop, computer, nobody):
+    """An unattended run's question (T20): nobody touched the computer, so the click aimed at Row-Bot's own
+    picture goes through, with no "The person used the computer since your last picture"."""
+    from row_bot import questions
+
+    turn.answers = [True]
+    result = turn.call("screenshot", app="Mail")
+    turn.answers = [getattr(questions, nobody)()]
+
+    answer = turn.ask_person([{"header": "Sign in", "question": "Please type your Mail password, then choose Done.",
+                               "options": [{"label": "Done"}, {"label": "Skip"}]}])
+
+    assert f'"outcome": "{nobody}"' in answer
+    assert computer.status_snapshot()["state"] == "working"
+    assert click(turn, result, "Sign in").startswith("Clicked at")
+    assert desktop.inputs[-1]["control"] == "Sign in"
+
+
 def test_a_question_in_a_chat_without_computer_use_leaves_computer_use_alone(turn, computer):
     turn.answers = [Turn.choose(0)]
 
@@ -1074,7 +1107,8 @@ def test_under_auto_the_reviewer_may_allow_an_app_but_ask_still_asks_the_person(
 @pytest.mark.parametrize(("app", "label", "question", "said_no"), [
     ("Microsoft Edge", "Confirm and pay £60", "Pay in Microsoft Edge?",
      "The person said no; Row-Bot didn't pay. Don't look for another way to pay unless they ask."),
-    ("Mail", "Send", "Send from Mail?", 'The person said no; Row-Bot didn\'t click "Send".'),
+    ("Mail", "Send", "Send from Mail?", 'The person said no to "Send from Mail?"; Row-Bot didn\'t click "Send". '
+     "Don't try it again unless they ask."),
 ])
 def test_paying_and_sending_ask_first_and_a_no_means_no_click(turn, desktop, app, label, question, said_no):
     turn.mode = "full"
@@ -1088,6 +1122,22 @@ def test_paying_and_sending_ask_first_and_a_no_means_no_click(turn, desktop, app
 
     assert questions_asked(turn) == [question]
     assert refused == f"Approval: asked; denied by you — did not run\n{said_no}"
+    assert len(desktop.inputs) == clicks
+
+
+def test_a_no_under_auto_says_what_the_card_asked_and_why_the_reviewer_asked(turn, desktop):
+    """The model and the person reading the chat see what was asked (a mislabelled card shows), and the
+    reviewer's reason stays."""
+    turn.mode = "full"
+    result = turn.call("screenshot", app="Mail")
+    clicks = len(desktop.inputs)
+    turn.mode, turn.answers = "auto", [False]
+
+    refused = click(turn, result, "Send")
+
+    assert refused == ("Approval: asked; denied by you — did not run. The reviewer asked you: Check this one\n"
+                       'The person said no to "Send from Mail?"; Row-Bot didn\'t click "Send". Don\'t try it again '
+                       "unless they ask.")
     assert len(desktop.inputs) == clicks
 
 
@@ -1147,7 +1197,7 @@ def test_a_yes_for_another_payment_never_clicks_this_one(turn, desktop):
 
 
 @pytest.mark.parametrize(("window", "keys", "question"), [
-    (FakeWindow(7001, 7101, "Mail.exe", "Inbox – Mail", (0, 0, 800, 600)), "enter", "Send from Mail?"),
+    (FakeWindow(7001, 7101, "Mail.exe", "New message – Mail", (0, 0, 800, 600)), "ctrl+enter", "Send from Mail?"),
     (FakeWindow(7002, 7102, "explorer.exe", "Downloads - File Explorer", (0, 0, 800, 600)), "shift+delete",
      "Delete in File Explorer?"),
 ])
@@ -1308,7 +1358,7 @@ def test_keys_scroll_drag_and_other_clicks_map_as_the_model_names_them(turn, des
 
     assert turn.call("key", keys="ctrl+s").startswith("Pressed Ctrl+S.")
     assert turn.call("key", keys="Enter").startswith("Pressed Enter.")
-    assert turn.call("scroll", scroll="up 3").startswith("Scrolled up 3.")
+    assert turn.call("scroll", scroll="up 3").startswith("The view didn't move")  # Nothing there scrolls.
     assert turn.call("double_click", x=link[0], y=link[1]).startswith("Double-clicked at")
     assert turn.call("right_click", x=link[0], y=link[1]).startswith("Right-clicked at")
     assert turn.call("drag", x=tab[0], y=tab[1], to_x=link[0], to_y=link[1]).startswith("Dragged from")
@@ -1347,8 +1397,6 @@ def test_open_app_opens_an_app_after_asking_and_uses_its_window(turn, desktop):
 @pytest.mark.parametrize(("code", "message", "fix"), [
     (ReadinessCode.NOT_INSTALLED, "Computer use isn't set up yet.",
      "Open Settings › System › Browser and computer use › Set up… › Install."),
-    (ReadinessCode.DISCLOSURE_REQUIRED, "Computer use isn't set up yet.",
-     "Open Settings › System › Browser and computer use › Set up…, review the notice, then install Cua Driver."),
     (ReadinessCode.PERMISSION_MISSING, "Row-Bot doesn't have permission to see or control this computer.",
      "Open Settings › System › Browser and computer use › Set up… › Allow on this Mac."),
 ])
@@ -1379,9 +1427,12 @@ def test_a_closed_window_a_point_off_the_picture_and_another_chat_say_what_to_do
 
 
 @pytest.mark.parametrize(("system", "said"), [
-    ("Windows", "Windows didn't let Row-Bot bring Notepad to the front"),
-    ("Darwin", "Row-Bot couldn't bring Notepad to the front"),  # Never "Windows" on a Mac.
-    ("Linux", "Row-Bot couldn't bring Notepad to the front"),
+    # The window in front is named where Windows says which it is.
+    ("Windows", "Windows didn't let Row-Bot bring Notepad to the front, so nothing was done. Microsoft Edge "
+                '"HomeServe – Your cover" is in front.'),
+    ("Darwin", "Row-Bot couldn't bring Notepad to the front, so nothing was done."),  # Never "Windows" on a Mac.
+    ("Linux", "Row-Bot couldn't bring Notepad to the front, so nothing was done. Microsoft Edge \"HomeServe – Your "
+              'cover" is in front.'),
 ])
 def test_when_the_system_keeps_another_window_in_front_nothing_is_typed_or_clicked_and_it_says_why(
         turn, desktop, monkeypatch, system, said):
@@ -1391,8 +1442,9 @@ def test_when_the_system_keeps_another_window_in_front_nothing_is_typed_or_click
 
     assert turn.call("screenshot", app="Notepad").startswith("Took a screenshot.")  # The window's own picture.
     assert turn.call("click", x=20, y=100) == (
-        f"Error: {said}, so nothing was done.\n"
-        "Fix: If the screen is locked, unlock it. Otherwise click Notepad's window once, then try again.")
+        f"Error: {said}\n"
+        "Fix: Row-Bot needs Notepad in front: ask the person to click its window once, or to leave the keyboard for a "
+        "moment, then try again. If the screen is locked, unlock it.")
     assert desktop.inputs == [] and desktop.typed == []
 
 

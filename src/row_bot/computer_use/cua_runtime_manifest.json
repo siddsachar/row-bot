@@ -1,55 +1,34 @@
 {
   "schema_version": 1,
-  "version": "0.20.0",
-  "tag": "cua-driver-rs-v0.20.0",
-  "commit": "bb8c86049cad1bf0853c6d25c03c14875d0d047f",
+  "version": "0.64.4",
+  "tag": "cua-driver-rs-v0.64.4",
+  "commit": "cf3ce28f4a559b3d5a8427a3c8beda16c110566f",
   "license": "MIT",
-  "telemetry_contract": "cua-rs-telemetry-v3-reviewed-by-row-bot-v2",
-  "telemetry_notice_version": 2,
-  "telemetry_endpoint": "https://eu.i.posthog.com/capture/",
-  "telemetry_allowed_categories": [
-    "pseudonymous installation and process-session identifiers",
-    "product, platform, architecture, transport, and install/update lifecycle",
-    "bounded client, provider, model, and agent categories",
-    "tool and operation categories, success, bounded refusal/error class, duration bucket, output type, and output-size bucket",
-    "aggregate session counts and bounded window/desktop modality, capture-scope, browser, cursor, recording, and config-usage flags",
-    "bounded permission-gate state and duration"
-  ],
-  "telemetry_excluded_content": [
-    "prompts",
-    "tool arguments or results",
-    "typed text",
-    "screenshots",
-    "accessibility trees",
-    "application or window names",
-    "URLs",
-    "filenames or paths",
-    "raw cursor identifiers or configuration values",
-    "raw errors"
-  ],
+  "telemetry": "off: Row-Bot starts Cua with CUA_DRIVER_RS_TELEMETRY_ENABLED=false and DO_NOT_TRACK=1, whatever the person's own environment says",
+  "update_check": "off: CUA_DRIVER_RS_UPDATE_CHECK=0",
   "reviewed_service_capabilities": ["verify_state", "invoke_menu"],
-  "release_url": "https://github.com/trycua/cua/releases/tag/cua-driver-rs-v0.20.0",
+  "release_url": "https://github.com/trycua/cua/releases/tag/cua-driver-rs-v0.64.4",
   "assets": {
     "windows-x86_64": {
-      "name": "cua-driver-rs-0.20.0-windows-x86_64.zip",
-      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.20.0/cua-driver-rs-0.20.0-windows-x86_64.zip",
-      "sha256": "bd27528e0d81bf78c03cdd77be28a3ea31899a370eaf06938ad21edac73290bd",
-      "size_bytes": 27036874,
+      "name": "cua-driver-rs-0.64.4-windows-x86_64.zip",
+      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.64.4/cua-driver-rs-0.64.4-windows-x86_64.zip",
+      "sha256": "fee3c0706c567ecec71fa179e7af76f5e742c28cce9d8d44ebccadf76bead18a",
+      "size_bytes": 32739105,
       "executable_candidates": ["cua-driver.exe", "bin/cua-driver.exe"]
     },
     "windows-arm64": {
-      "name": "cua-driver-rs-0.20.0-windows-arm64.zip",
-      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.20.0/cua-driver-rs-0.20.0-windows-arm64.zip",
-      "sha256": "a01686a90725d9c902d558c053a0dd95bd181faff0418d9acb495da63f04a6a1",
-      "size_bytes": 25389149,
+      "name": "cua-driver-rs-0.64.4-windows-arm64.zip",
+      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.64.4/cua-driver-rs-0.64.4-windows-arm64.zip",
+      "sha256": "e79b0e0f4e5b208b324f3c20241296463d9b2820e5d923d34c44f6decd971952",
+      "size_bytes": 30478891,
       "executable_candidates": ["cua-driver.exe", "bin/cua-driver.exe"]
     },
     "macos-universal": {
-      "name": "cua-driver-rs-0.20.0-darwin-universal.tar.gz",
-      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.20.0/cua-driver-rs-0.20.0-darwin-universal.tar.gz",
-      "sha256": "d5e61fecebd9a620e50c2b8b608c8e7e8141f74c6faebc2ae9ef5d0d96cce7b8",
-      "size_bytes": 65050031,
-      "executable_candidates": ["cua-driver-rs-0.20.0-darwin-universal/CuaDriver.app/Contents/MacOS/cua-driver"]
+      "name": "cua-driver-rs-0.64.4-darwin-universal.tar.gz",
+      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.64.4/cua-driver-rs-0.64.4-darwin-universal.tar.gz",
+      "sha256": "68435a040c22039c5a564631ad48bc2d79eaf7050a925eb90becd212e8dd7bd6",
+      "size_bytes": 70933892,
+      "executable_candidates": ["cua-driver-rs-0.64.4-darwin-universal/CuaDriver.app/Contents/MacOS/cua-driver"]
     }
   }
 }

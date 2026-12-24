@@ -220,12 +220,15 @@ class PrivateMcpSession:
         env: dict[str, str] | None = None,
         cwd: str | None = None,
         timeout: float = 120.0,
+        errlog: Any = None,
     ) -> None:
         self.command = str(command)
         self.args = tuple(str(arg) for arg in args)
         self.env = dict(env or {})
         self.cwd = cwd
         self.timeout = float(timeout)
+        # Where the server's stderr goes (a file the child inherits); None: Row-Bot's own stderr.
+        self.errlog = errlog
         self._session: Any = None
         self._exit_stack: AsyncExitStack | None = None
         self._session_lock: asyncio.Lock | None = None
@@ -244,7 +247,8 @@ class PrivateMcpSession:
                 env=dict(self.env),
                 cwd=self.cwd,
             )
-            read_stream, write_stream = await stack.enter_async_context(stdio_client(params))
+            client = stdio_client(params) if self.errlog is None else stdio_client(params, errlog=self.errlog)
+            read_stream, write_stream = await stack.enter_async_context(client)
             session = await stack.enter_async_context(ClientSession(read_stream, write_stream))
             await asyncio.wait_for(session.initialize(), timeout=min(self.timeout, 30.0))
         except BaseException:
@@ -274,13 +278,15 @@ class PrivateMcpSession:
                     raise RuntimeError("Private MCP session is not connected")
                 return await self._session.call_tool(str(tool_name), dict(arguments or {}))
 
-    def call_raw(self, tool_name: str, arguments: dict[str, Any] | None = None) -> Any:
-        """Return the SDK CallToolResult without generic text normalization."""
+    def call_raw(self, tool_name: str, arguments: dict[str, Any] | None = None, *,
+                 timeout: float | None = None) -> Any:
+        """Return the SDK CallToolResult without generic text normalization. *timeout*: this call's own
+        deadline in seconds, instead of the session's."""
 
         scope = current_cancellation_scope()
         if scope is not None and scope.is_cancelled():
             raise concurrent.futures.CancelledError()
-        deadline = time.monotonic() + self.timeout
+        deadline = time.monotonic() + (self.timeout if timeout is None else float(timeout))
         future = _schedule(self._call_raw_async(tool_name, dict(arguments or {}), deadline=deadline))
         unregister = scope.register(self.close, "private_mcp.close") if scope is not None else None
         try:

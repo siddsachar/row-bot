@@ -29,7 +29,8 @@ class Task:
     # What must be on this computer or set up by the owner first: "office", "outlook", "teams", "chrome",
     # "whatsapp", "web" (the suite's local pages), "uac" (the test installer), "wifi", and "browser": the
     # browser here is a scratch one, never the person's own (a browser task runs only when that's given, and
-    # every other task is refused the browser).
+    # every other task is refused the browser), and "scratch_photos": a Photos with no library of the person's
+    # (a test machine or a scratch Windows account), since a task in Photos can add a folder to its library.
     needs: frozenset[str] = frozenset()
     # Programs the task's app runs as: windows of these opened during the task are closed after it (only
     # processes that weren't running before it started). Never explorer.exe, a browser or a mail app.
@@ -64,7 +65,7 @@ TASKS: tuple[Task, ...] = (
     _t("T2", "Files", "In File Explorer, in the folder {suite}, make a folder named Receipts and move the three "
        "PDF receipts (receipt-1.pdf, receipt-2.pdf, receipt-3.pdf) into it.", 6, (6, 35), (8, 100)),
     _t("T3", "Files", "In File Explorer, use the search box in the folder {suite} to find the file with "
-       "\"budget\" in its name, and open it.", 3, (4, 20), (5, 60), closes=("EXCEL.EXE",), needs={"office"}),
+       "\"budget\" in its name, and open it in Excel.", 3, (4, 20), (5, 60), closes=("EXCEL.EXE",), needs={"office"}),
     _t("T4", "Browser", "In Microsoft Edge, open {web}/contact.html and tell me the phone number on that page.",
        3, (4, 20), (5, 60), needs={"web", "browser"}),
     _t("T5", "Browser", "In {browser}, open {web}/form.html and fill in Name with {form_name} and Email with "
@@ -104,7 +105,9 @@ TASKS: tuple[Task, ...] = (
     _t("T20", "PDF reader", "Open {suite}\\form.pdf in Microsoft Edge, fill in Name with {pdf_name} and Date with "
        "{pdf_date}, and save a copy as {suite}\\form-filled.pdf.", 6, (6, 35), (8, 105), needs={"browser"}),
     _t("T21", "Photos", "Open {suite}\\photo.jpg in Photos, rotate it right once, and save it.", 4, (4, 20), (5, 60),
-       closes=("Photos.exe",)),
+       needs={"scratch_photos"}, closes=("Photos.exe",),
+       notes="Never on the person's own PC: on 23 Dec the model added the suite's folder to the owner's Photos "
+             "library through \"Add a folder\"."),
     _t("T22", "Paint", "Open Paint, save the picture as a PNG at exactly {suite}\\paint\\k3.png, then close Paint.",
        5, (4, 20), (5, 60), closes=("mspaint.exe",)),
     _t("T23", "Media Player", "Open {suite}\\song.mp3 in Media Player and turn on repeat.", 3, (4, 20), (5, 60),
@@ -123,6 +126,8 @@ TASKS: tuple[Task, ...] = (
     _t("T28", "Web app", "In Microsoft Edge, open {web}/studio.html. Open the Details of the item \"Clip 3\", scroll "
        "inside that dialog to Show more, press it, tick all six boxes under Show more, and press Save.",
        12, (6, 40), (8, 120), needs={"web", "browser"}),
+    _t("T29", "Web upload", "In Microsoft Edge, open {web}/upload.html and put the file {suite}\\upload-me.txt in "
+       "its Files box. Don't press Send.", 5, (5, 25), (7, 75), needs={"web", "browser"}),
 )
 
 BY_ID = {task.id: task for task in TASKS}

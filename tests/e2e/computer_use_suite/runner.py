@@ -17,7 +17,9 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import shutil
+import sqlite3
 import statistics
 import subprocess
 import sys
@@ -74,6 +76,40 @@ def safe_data_dir(path: Path) -> Path:
     if (path / ".git").exists():
         raise RunnerError("that is a checkout, not a data folder")
     return path
+
+
+# A picture in a stored thread: PNG or JPEG bytes, raw or base64.
+_PICTURE = ("instr(cast({c} as blob), x'89504e47') > 0 or instr(cast({c} as blob), x'ffd8ff') > 0 "
+            "or instr({c}, 'iVBORw0KG') > 0 or instr({c}, '/9j/') > 0")
+
+
+def drop_pictures(data_dir: Path) -> int:
+    """Delete, unseen, every thread in the scratch *data_dir*'s thread store that holds a picture, and VACUUM so
+    the bytes are gone: the suite runs in the person's own apps, so a screenshot may show their files, photos or
+    mail. The run's text (the row, the step lines) is kept elsewhere. Returns how many threads went."""
+
+    store = safe_data_dir(data_dir) / "threads.db"
+    if not store.is_file():
+        return 0
+    with contextlib.closing(sqlite3.connect(store)) as con:
+        tables = {name for (name,) in con.execute("select name from sqlite_master where type='table'")}
+        threads: set[str] = set()
+        for table, column in (("checkpoints", "checkpoint"), ("writes", "value")):
+            if table in tables:
+                threads |= {thread for (thread,) in con.execute(
+                    f"select distinct thread_id from {table} where {_PICTURE.format(c=column)}")}
+        if not threads:
+            return 0
+        marks = ",".join("?" * len(threads))
+        for table in sorted(tables):
+            columns = {row[1] for row in con.execute(f'pragma table_info("{table}")')}
+            if "thread_id" in columns:
+                con.execute(f'delete from "{table}" where thread_id in ({marks})', sorted(threads))
+        con.commit()
+        con.execute("vacuum")
+        # In WAL mode older copies of the rows stay in the file until a checkpoint: write it through now.
+        con.execute("pragma wal_checkpoint(TRUNCATE)")
+    return len(threads)
 
 
 def child_env(data_dir: Path) -> dict[str, str]:
@@ -276,6 +312,69 @@ def _processes(names: tuple[str, ...]) -> dict[int, float]:
     return found
 
 
+def app_windows() -> list[tuple[int, str, str]]:
+    """(pid, program, title) of the visible, titled top-level windows now; read in memory, never stored."""
+
+    if sys.platform != "win32":
+        return []
+    import ctypes
+    from ctypes import wintypes
+
+    import psutil
+
+    user32 = ctypes.windll.user32
+    found: list[tuple[int, str, str]] = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def visit(hwnd: int, _lparam: int) -> bool:
+        length = user32.GetWindowTextLengthW(hwnd) if user32.IsWindowVisible(hwnd) else 0
+        if length:
+            buffer = ctypes.create_unicode_buffer(length + 1)
+            user32.GetWindowTextW(hwnd, buffer, length + 1)
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            try:
+                name = psutil.Process(pid.value).name()
+            except psutil.Error:
+                name = ""
+            found.append((pid.value, name, buffer.value))
+        return True
+
+    user32.EnumWindows(visit, 0)
+    return found
+
+
+def _created(pid: int) -> float:
+    import psutil
+
+    try:
+        return psutil.Process(pid).create_time()
+    except psutil.Error:
+        return 0.0
+
+
+def not_the_runs(task: tasks.Task, since: float, *, windows: list[tuple[int, str, str]] | None = None,
+                 running: dict[int, float] | None = None, created: Any = None) -> str:
+    """Why *task* is skipped: its app is already open in a process this run didn't start (before *since*): one of
+    the task's own programs (the person's own Excel), or a window with the app's name in another program (on some
+    computers Photos is a window of the person's running OneDrive app, which the run can neither start nor close).
+    The run never acts in the person's own apps. "" when the task may run."""
+
+    running = _processes(task.closes) if running is None else running
+    for pid, started in sorted(running.items()):
+        if started < since:
+            program = next((name for name in task.closes), "its program")
+            return f"{task.family} was already running before this run ({program}, process {pid}): the person's own"
+    app = task.family.casefold()
+    for pid, program, title in app_windows() if windows is None else windows:
+        name = title.casefold()
+        if name == app or name.endswith(" - " + app):
+            if (created or _created)(pid) < since:
+                return (f"the window \"{title}\" belongs to {program or 'a program'} (process {pid}), which was running "
+                        "before this run: the person's own")
+    return ""
+
+
 def stop_tree(pid: int) -> None:
     """Stop a process this runner started and the processes it started after it (create time checked)."""
 
@@ -309,6 +408,10 @@ class Plan:
     runs: int = 1
     have: set[str] = field(default_factory=set)
     browser: str = "Microsoft Edge"
+    # A scratch browser the runner starts itself for each browser task (never the person's own): its program and
+    # its own profile folder, which must not be signed in to anything.
+    browser_exe: Path | None = None
+    browser_profile: Path | None = None
     whatsapp_last: str = ""
     port: int = web.DEFAULT_PORT
 
@@ -323,9 +426,115 @@ def cap_seconds(task: tasks.Task, local: bool) -> int:
     return min(300, max(90, 3 * task.budget(local).seconds))
 
 
-def _launch(plan: Plan, task: tasks.Task, text: str, raw: Path, cap: int) -> subprocess.Popen:
+# What a Chromium profile records once a person signs in to it (an account, a sync user, a Google sign-in).
+_SIGNED_IN_KEYS = ("account_info", "google.services.last_username", "google.services.last_gaia_id")
+
+
+def signed_in(profile: Path) -> bool:
+    """Whether a Chromium-family profile folder holds a signed-in account. A new, empty folder holds none."""
+
+    local_state = profile / "Local State"
+    if local_state.exists():
+        try:
+            cache = json.loads(local_state.read_text(encoding="utf-8")).get("profile", {}).get("info_cache", {})
+        except (OSError, ValueError, AttributeError):
+            return True
+        for entry in (cache.values() if isinstance(cache, dict) else ()):
+            if isinstance(entry, dict) and (entry.get("user_name") or entry.get("gaia_id") or entry.get("gaia_name")):
+                return True
+    for preferences in profile.glob("*/Preferences"):
+        try:
+            data = json.loads(preferences.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return True  # Unreadable: not known to be empty, so treated as signed in.
+        if data.get("account_info"):
+            return True
+        services = data.get("google", {}).get("services", {}) if isinstance(data.get("google"), dict) else {}
+        if isinstance(services, dict) and (services.get("last_username") or services.get("last_gaia_id")):
+            return True
+    return False
+
+
+def start_scratch_browser(plan: Plan) -> subprocess.Popen:
+    """Start the scratch browser on its own profile folder, on a blank page, after checking it isn't signed in."""
+
+    if plan.browser_exe is None or plan.browser_profile is None:
+        raise RuntimeError("no scratch browser was given")
+    profile = plan.browser_profile
+    profile.mkdir(parents=True, exist_ok=True)
+    if signed_in(profile):
+        raise RuntimeError(f"the scratch browser's profile {profile} is signed in: use a new, empty folder")
+    started = time.time()
+    browser = subprocess.Popen([str(plan.browser_exe), f"--user-data-dir={profile}", "--no-first-run",
+                                "--no-default-browser-check", "--disable-sync",
+                                "--disable-features=msImplicitSignin", "about:blank"],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    browser.started = started  # type: ignore[attr-defined]  # Its strays are found by profile and start time.
+    time.sleep(SCRATCH_SETTLE)  # A browser that signs itself in does it as it starts: look again before any task.
+    if signed_in(profile):
+        stop_scratch_browser(plan, browser)
+        raise RuntimeError("the scratch browser signed itself in as it started: stopped, and its profile deleted")
+    return browser
+
+
+SCRATCH_SETTLE = 5.0
+
+
+def profile_processes(profile: Path, since: float) -> list[int]:
+    """The processes still running on the scratch *profile* that started after *since*: by their own
+    --user-data-dir, which only this runner's scratch browser uses (one whose parent had already gone isn't in the
+    tree). Never by a program's name: the person's own browser has the same one."""
+
+    import psutil
+
+    wanted = os.path.normcase(os.path.abspath(profile))
+    found = []
+    for process in psutil.process_iter(["pid", "cmdline", "create_time"]):
+        try:
+            if float(process.info["create_time"] or 0) < since:
+                continue
+            dirs = [arg.split("=", 1)[1].strip('"') for arg in process.info["cmdline"] or []
+                    if arg.startswith("--user-data-dir=")]
+        except (psutil.Error, TypeError):
+            continue
+        if any(os.path.normcase(os.path.abspath(folder)) == wanted for folder in dirs):
+            found.append(int(process.info["pid"]))
+    return found
+
+
+def stop_scratch_browser(plan: Plan, browser: subprocess.Popen) -> None:
+    """Stop the scratch browser by its own PID and delete its profile, so the next task starts on a new one."""
+
+    stop_tree(browser.pid)
+    try:
+        browser.wait(timeout=15)
+    except subprocess.TimeoutExpired:
+        pass
+    if plan.browser_profile is not None:
+        for pid in profile_processes(plan.browser_profile, browser.started):  # One whose parent had gone (23 Dec).
+            stop_tree(pid)
+    if plan.browser_profile is not None:
+        for _ in range(10):  # Its last processes can hold a file for a moment after they're stopped.
+            shutil.rmtree(plan.browser_profile, ignore_errors=True)
+            if not plan.browser_profile.exists():
+                break
+            time.sleep(0.5)
+
+
+def task_text(plan: Plan, task: tasks.Task, web_url: str) -> str:
+    """The task's words. With a scratch browser, its browser tasks name it (open already) instead of Edge."""
+
+    if plan.browser_exe is not None and "browser" in task.needs:
+        text = task.text(str(plan.suite), web_url, plan.browser).replace("Microsoft Edge", plan.browser)
+        return f"{text} (Use the {plan.browser} window that's already open; don't open another.)"
+    return task.text(str(plan.suite), web_url, plan.browser)
+
+
+def _launch(plan: Plan, task: tasks.Task, text: str, raw: Path, cap: int, scratch_pid: int = 0) -> subprocess.Popen:
+    scratch = plan.browser if scratch_pid else ""
     code = (f"import sys; sys.path.insert(0, {str(HARNESS)!r}); import card_guard; "
-            f"card_guard.install({str(raw)!r}, {str(plan.suite)!r}, {'browser' in task.needs!r}); "
+            f"card_guard.install({str(raw)!r}, {str(plan.suite)!r}, {'browser' in task.needs!r}, {scratch!r}, "
+            f"{scratch_pid!r}); "
             "from row_bot.launcher import main; main()")
     command = [str(plan.build.python), "-c", code, "run", "--data-dir", str(plan.data_dir),
                "--workspace", str(plan.suite), "--model", plan.model, "--approval", "auto",
@@ -372,9 +581,10 @@ def run_task(plan: Plan, task: tasks.Task, number: int, pages: web.PageServer | 
     if task.id == "T18":
         watcher.start()
     cap = cap_seconds(task, plan.local)
-    text = task.text(str(plan.suite), pages.url if pages else "", plan.browser)
+    text = task_text(plan, task, pages.url if pages else "")
+    browser = start_scratch_browser(plan) if plan.browser_exe is not None and "browser" in task.needs else None
     started = time.time()
-    child = _launch(plan, task, text, raw, cap)
+    child = _launch(plan, task, text, raw, cap, browser.pid if browser is not None else 0)
     stopped = False
     try:
         child.wait(timeout=cap + 60)
@@ -414,11 +624,14 @@ def run_task(plan: Plan, task: tasks.Task, number: int, pages: web.PageServer | 
             f"cards for the person: {answers.count('yes')} yes, {answers.count('no')} no")
     if task.owner_check:
         result.notes = (result.notes + "; " if result.notes else "") + "owner checks: " + task.owner_check
+    if browser is not None:
+        stop_scratch_browser(plan, browser)  # By its own PID; its profile is deleted.
     _close_opened(task, before, started, folders_before, windows_before,
                   tuple(path.name for path in plan.suite.glob("*.pdf")))
     (plan.out / "steps").mkdir(exist_ok=True)
     (plan.out / "steps" / f"{name}.txt").write_text("\n".join(measure.step_lines(log)) + "\n", encoding="utf-8")
     shutil.rmtree(raw, ignore_errors=True)  # The answer, trajectory, full log and cards: not kept (privacy).
+    drop_pictures(plan.data_dir)  # Screenshots of the person's apps aren't kept in the thread store either.
     return result
 
 
@@ -545,6 +758,52 @@ def _lines(path: Path) -> list[str]:
     return [line for line in path.read_text(encoding="utf-8").splitlines() if line.strip()] if path.exists() else []
 
 
+# The person's own Row-Bot (its default data folder) on this desktop: before each task the runner reads, read only, the
+# time of the last "computer step" line of its log, and nothing else. A run never shares the screen with it (23 Dec:
+# both sent input to one desktop).
+OTHER_ROW_BOT_LOG = Path.home() / ".row-bot" / "logs" / "row_bot.log"
+OTHER_USE_MINUTES = 15
+_LOG_TAIL = 2_000_000
+# The plain format ("2026-12-23 13:44:02,193 INFO …") and the JSON lines the app writes ({"ts": "… .193", …}).
+_STEP_TIME = re.compile(rb'^(?:\{"ts": ")?(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})[.,]\d+[^\n]*computer step ', re.M)
+
+
+def other_computer_use(log: Path | None = None, *, now: float | None = None) -> str:
+    """When the person's own Row-Bot last used computer use, if within ``OTHER_USE_MINUTES`` ("2026-12-23 13:44:02");
+    "" otherwise or when it has no log. Only the log's end is read, and only that time is kept."""
+
+    log = OTHER_ROW_BOT_LOG if log is None else log
+    try:
+        with log.open("rb") as handle:
+            handle.seek(0, os.SEEK_END)
+            handle.seek(max(0, handle.tell() - _LOG_TAIL))
+            tail = handle.read()
+    except OSError:
+        return ""
+    found = None
+    for found in _STEP_TIME.finditer(tail):
+        pass
+    if found is None:
+        return ""
+    stamp = found.group(1).decode()
+    when = time.mktime(time.strptime(stamp, "%Y-%m-%d %H:%M:%S"))
+    return stamp if (time.time() if now is None else now) - when < OTHER_USE_MINUTES * 60 else ""
+
+
+def screen_taken() -> bool:
+    """Whether another Row-Bot holds this desktop's computer-use lock now (a build that has one)."""
+
+    try:
+        from row_bot.computer_use import screen_lock
+    except ImportError:
+        return False
+    held = screen_lock.take()
+    if held is None:
+        return True
+    held.release()
+    return False
+
+
 def run(plan: Plan, chosen: list[tasks.Task], *, progress: Any = print) -> list[measure.Row]:
     plan.data_dir = safe_data_dir(plan.data_dir)
     plan.out.mkdir(parents=True, exist_ok=True)
@@ -554,15 +813,28 @@ def run(plan: Plan, chosen: list[tasks.Task], *, progress: Any = print) -> list[
         "started": time.strftime("%Y-%m-%d %H:%M:%S"), "tasks": [task.id for task in chosen]}, indent=1),
         encoding="utf-8")
     rows: list[measure.Row] = []
+    began = time.time()
     needs_pages = any(task.id in WEB_TASKS for task in chosen) and "web" in plan.have
     fixtures.build(plan.suite)  # the pages' folder exists before the server serves it
     pages = web.PageServer(plan.suite / "web", plan.out / "web-log.jsonl", plan.port) if needs_pages else None
     with pages if pages is not None else _Nothing():
         for task in chosen:
             for number in range(1, plan.runs + 1):
-                progress(f"{task.id} run {number}: started {time.strftime('%H:%M:%S')}")
-                with restoring(task):
-                    result = run_task(plan, task, number, pages)
+                busy = other_computer_use()
+                if busy or screen_taken():
+                    progress(f"PAUSED before {task.id}: " + (
+                        f"the person's own Row-Bot used computer use at {busy}, under {OTHER_USE_MINUTES} minutes ago"
+                        if busy else "another Row-Bot is using the screen") + "; the run stops here")
+                    write_table(plan.out)
+                    return rows
+                theirs = not_the_runs(task, began)
+                if theirs:
+                    result = measure.Row(task=task.id, run=number, model=plan.model, build=plan.build.label)
+                    result.verdict, result.reason = checkers.SKIP, theirs
+                else:
+                    progress(f"{task.id} run {number}: started {time.strftime('%H:%M:%S')}")
+                    with restoring(task):
+                        result = run_task(plan, task, number, pages)
                 rows.append(result)
                 with (plan.out / "results.jsonl").open("a", encoding="utf-8") as out:
                     out.write(json.dumps(result.as_dict()) + "\n")

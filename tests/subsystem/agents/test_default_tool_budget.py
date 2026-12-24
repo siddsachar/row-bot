@@ -190,6 +190,7 @@ def test_a_tool_offered_on_demand_runs_when_called_by_its_own_name(plain_chat):
 def test_searching_again_for_a_found_tool_says_to_call_it_and_a_search_loop_ends_the_turn(plain_chat):
     """A qwen3.8:27b run searched for row_bot_docs 118 times, saying each time it would call it. The search
     says how to call what it found; searching again says so plainly; a fifth identical search ends the turn."""
+    from row_bot import agent_budget
     from row_bot.agent_budget import AgentNoProgress, ExecutionBudget, activate_execution_budget, pre_model_budget_hook
 
     def turn_state():
@@ -199,12 +200,16 @@ def test_searching_again_for_a_found_tool_says_to_call_it_and_a_search_loop_ends
     def search_in_a_loop(graph, on_demand):
         search = graph.tools.tools_by_name["tool_search"]
         state = turn_state()
-        activate_execution_budget(state["execution_budget"])
-        replies = [json.loads(search.invoke({"query": "speak", "limit": 1})) for _ in range(5)]
-        with pytest.raises(AgentNoProgress):
-            pre_model_budget_hook(state)
-        activate_execution_budget(turn_state()["execution_budget"])  # the next turn starts afresh
-        return replies, json.loads(search.invoke({"query": "speak", "limit": 1}))
+        before = agent_budget._ACTIVE_BUDGET_ID.set("")  # Both turns end with the test: neither is left active.
+        try:
+            activate_execution_budget(state["execution_budget"])
+            replies = [json.loads(search.invoke({"query": "speak", "limit": 1})) for _ in range(5)]
+            with pytest.raises(AgentNoProgress):
+                pre_model_budget_hook(state)
+            activate_execution_budget(turn_state()["execution_budget"])  # the next turn starts afresh
+            return replies, json.loads(search.invoke({"query": "speak", "limit": 1}))
+        finally:
+            agent_budget._ACTIVE_BUDGET_ID.reset(before)
 
     replies, next_turn = plain_chat.run(search_in_a_loop)
 
