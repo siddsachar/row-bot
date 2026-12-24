@@ -105,6 +105,7 @@ def test_rebuilding_search_works_without_any_processing_copy(library, tmp_path, 
     import row_bot.wiki_vault as wiki_vault
     from tests.subsystem.knowledge_graph.test_document_index_shards import FakeEmbeddings
 
+    monkeypatch.setattr(wiki_vault, "_CONFIG_PATH", tmp_path / "wiki_config.json")  # Its own, not every test's.
     wiki_vault.set_vault_path(str(tmp_path / "vault"))
     wiki_vault.set_enabled(True)
     monkeypatch.setattr(wiki_vault, "is_enabled", lambda: True)  # The providers fixture keeps it off.
@@ -157,6 +158,7 @@ def test_every_type_of_document_keeps_its_source_whole_before_its_processing_cop
     import row_bot.wiki_vault as wiki_vault
 
     if vault == "on":
+        monkeypatch.setattr(wiki_vault, "_CONFIG_PATH", tmp_path / "wiki_config.json")  # Its own, not every test's.
         wiki_vault.set_vault_path(str(tmp_path / "vault"))
         wiki_vault.set_enabled(True)
         monkeypatch.setattr(wiki_vault, "is_enabled", lambda: True)  # The providers fixture keeps it off.

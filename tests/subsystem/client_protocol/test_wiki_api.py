@@ -159,7 +159,7 @@ def test_articles_open_without_import_or_path_disclosure(api, monkeypatch):
     matching = [item for item in page.json()["items"] if item["entity_id"] == entity["id"]]
     assert matching, page.text
     item = matching[0]
-    monkeypatch.setattr(stack["wiki_vault"], "import_from_vault",
+    monkeypatch.setattr(stack["wiki_vault"], "sync_article",
         lambda *_a, **_k: pytest.fail("Passive open imported content"))
     opened = client.get(f"/api/v1/settings/wiki/articles/{item['article_id']}",
         headers=headers, params={"folder_grant": selected})

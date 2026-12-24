@@ -4151,8 +4151,16 @@ export class ClientController {
   };
   wikiStatus = (folderGrant?: string, signal?: AbortSignal) =>
     this.query(() => this.transport.wikiStatus?.(folderGrant, signal));
+  wikiCopies = (signal?: AbortSignal) =>
+    this.query(() => this.transport.wikiCopies?.(signal));
   openWikiFolder = (signal?: AbortSignal) =>
     this.query(() => this.transport.openWikiFolder?.(signal));
+  deleteWikiKeptNote = (note: string) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.deleteWikiKeptNote)
+        throw clientError({ code: 'unsupported_command' });
+      return this.transport.deleteWikiKeptNote(note, signal);
+    });
   wikiArticles = (folderGrant: string, cursor?: string, signal?: AbortSignal) =>
     this.query(() =>
       this.transport.wikiArticles?.(folderGrant, cursor, signal),

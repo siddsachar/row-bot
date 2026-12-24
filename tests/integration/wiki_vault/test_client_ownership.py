@@ -92,7 +92,7 @@ def test_incomplete_rebuild_never_retires_owned_orphans(wiki_stack, monkeypatch,
             raise OSError("synthetic snapshot failure")
         monkeypatch.setattr(kg, "iter_entities_snapshot", broken)
     elif failure == "render":
-        monkeypatch.setattr(wiki, "render_entity_md", lambda *_: (_ for _ in ()).throw(ValueError("synthetic render")))
+        monkeypatch.setattr(wiki, "_render_article", lambda *_: (_ for _ in ()).throw(ValueError("synthetic render")))
     if failure == "cancel":
         assert wiki.rebuild_vault(cancelled=lambda: True)["cancelled"]
     else:

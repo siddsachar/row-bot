@@ -1341,6 +1341,46 @@ class WikiTidySummary(WireModel):
     review: list[Annotated[str, StringConstraints(max_length=512)]] = Field(default_factory=list, max_length=50)
 
 
+class WikiOlderCopy(WireModel):
+    article: str = Field(max_length=512)
+    file: str = Field(max_length=128)
+
+
+class WikiOlderCopies(WireModel):
+    """Copies from before 5.6 with a person's own text that their article no longer has."""
+
+    folder: str = Field(max_length=512)
+    count: int = Field(ge=1)
+    items: list[WikiOlderCopy] = Field(max_length=50)
+
+
+class WikiKeptNote(WireModel):
+    """A file with a person's own notes from a deleted memory's article. ``whole``: the memory's text is in it too,
+    because Row-Bot couldn't tell the two apart."""
+
+    id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    name: str = Field(max_length=256)
+    folder: str = Field(max_length=512)
+    file: str = Field(max_length=256)
+    whole: bool
+
+
+class WikiKeptNotes(WireModel):
+    count: int = Field(ge=1)
+    items: list[WikiKeptNote] = Field(max_length=50)
+
+
+class WikiKeptNoteDeleted(WireModel):
+    id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    status: Literal["deleted"]
+
+
+class WikiCopies(WireModel):
+    schema_version: Literal[1]
+    older: WikiOlderCopies | None = None
+    notes: WikiKeptNotes | None = None
+
+
 class WikiSettingsSnapshot(WireModel):
     availability: Literal["available", "unavailable"]
     enabled: bool
@@ -3600,6 +3640,24 @@ class KnowledgeMaintenanceRequest(WireModel):
     source: KnowledgeForgetSource | None = None
 
 
+class KnowledgeVaultLeaves(WireModel):
+    """What of the wiki vault stays when the reviewed memories go, by name: a person's own notes (in ``folder``),
+    articles with edits no sync took, those with a copy whose text can't be told apart, and vault folders that
+    aren't connected (``away``). ``synced`` names memories with a section a sync may have taken from the vault: it
+    goes with them."""
+    folder: str = Field(max_length=64)
+    notes: list[Annotated[str, StringConstraints(max_length=512)]] = Field(max_length=5)
+    unsynced: list[Annotated[str, StringConstraints(max_length=512)]] = Field(max_length=5)
+    whole: list[Annotated[str, StringConstraints(max_length=512)]] = Field(max_length=5)
+    away: list[Annotated[str, StringConstraints(max_length=512)]] = Field(max_length=5)
+    synced: list[Annotated[str, StringConstraints(max_length=512)]] = Field(max_length=5)
+    notes_count: int = Field(ge=0, le=9007199254740991)
+    unsynced_count: int = Field(ge=0, le=9007199254740991)
+    whole_count: int = Field(ge=0, le=9007199254740991)
+    away_count: int = Field(ge=0, le=9007199254740991)
+    synced_count: int = Field(ge=0, le=9007199254740991)
+
+
 class KnowledgeMaintenanceReview(WireModel):
     schema_version: Literal[1]
     action: KnowledgeMaintenanceAction
@@ -3612,6 +3670,7 @@ class KnowledgeMaintenanceReview(WireModel):
     kept_elsewhere_count: int = Field(default=0, ge=0, le=9007199254740991)
     unrecorded_count: int = Field(default=0, ge=0, le=9007199254740991)
     subjects: list[Annotated[str, StringConstraints(max_length=256)]] = Field(default_factory=list, max_length=5)
+    vault: KnowledgeVaultLeaves | None = None
     side_effects: list[
         Literal[
             "entities",
@@ -4024,6 +4083,16 @@ class WikiImportPayload(WikiImportInput):
     folder_grant: str = Field(min_length=1, max_length=256)
 
 
+class WikiArticleLeft(WireModel):
+    """An edited article a sync left as it is, and why."""
+
+    title: str = Field(max_length=256)
+    reason: Literal[
+        "unreadable", "title", "details", "connection", "both_changed", "changed_meanwhile",
+        "forgotten", "failed"
+    ]
+
+
 class WikiReceipt(WireModel):
     command_id: UUID
     status: Literal["completed", "partial"]
@@ -4031,6 +4100,7 @@ class WikiReceipt(WireModel):
     count: int = Field(ge=0, le=100000)
     conflicts: int = Field(ge=0, le=100000)
     code: Literal["wiki_conflict", "wiki_outcome_uncertain"] | None
+    left: list[WikiArticleLeft] = Field(default_factory=list, max_length=50)
 
 
 class WikiOpenFolderResult(WireModel):
