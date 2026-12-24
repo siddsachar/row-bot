@@ -1,14 +1,24 @@
 {
   "additionalProperties": false,
+  "description": "How many chats moved, and the project each was in before (empty for none), the ones there already\nincluded; a chat that is gone isn't in ``was``.",
   "properties": {
     "moved": {
       "minimum": 0,
       "title": "Moved",
       "type": "integer"
+    },
+    "was": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "maxProperties": 1000,
+      "title": "Was",
+      "type": "object"
     }
   },
   "required": [
-    "moved"
+    "moved",
+    "was"
   ],
   "title": "ProjectMoveResult",
   "type": "object"

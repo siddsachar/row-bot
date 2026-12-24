@@ -84,6 +84,24 @@ def test_the_weekly_engines_run_every_spec_once_in_their_shards(monkeypatch, eng
     assert all(shards)
 
 
+def test_a_browser_tier_refuses_a_spec_that_no_set_runs(tmp_path, monkeypatch, capsys) -> None:
+    ran: list[str] = []
+    monkeypatch.setattr(matrix, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(matrix, "run_commands", lambda commands, **_: ran.extend(spec.name for spec in commands) or 0)
+    specs = tmp_path / "frontend/tests/browser"
+    specs.mkdir(parents=True)
+    for name in ("shell", "compact", "brand-new"):  # in the smoke, in a window of its own, in no set
+        (specs / f"{name}.spec.ts").touch()
+
+    assert matrix.main(["browser-smoke"]) != 0 and ran == []
+    refusal = capsys.readouterr().err
+    assert "brand-new" in refusal and "shell" not in refusal and "compact" not in refusal
+
+    assert matrix.main(["contracts"]) == 0, "other tiers don't run browser specs"
+    (specs / "brand-new.spec.ts").unlink()
+    assert matrix.main(["browser-smoke"]) == 0 and "browser-smoke" in ran
+
+
 def test_changed_tier_selects_tests_by_convention(tmp_path) -> None:
     for folder in ("tests/subsystem/providers", "tests/integration/providers"):
         (tmp_path / folder).mkdir(parents=True)
