@@ -832,6 +832,14 @@
   gap: 4px 16px;
   padding: 10px 0;
 }
+/* What Delete all takes and leaves can be several lines: one column, the buttons below. */
+.settings-page-content .settings-danger-zone .settings-reviewed-action {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.settings-danger-zone .settings-reviewed-action > p {
+  margin: 0;
+}
 .settings-page-content .settings-reviewed-action > .settings-help {
   margin: 0;
 }
@@ -2638,6 +2646,25 @@
 }
 .settings-wiki-tidy code {
   overflow-wrap: anywhere;
+}
+.settings-wiki-notes {
+  display: grid;
+  gap: var(--space-2);
+  padding: 0;
+  list-style: none;
+}
+.settings-wiki-notes li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.settings-wiki-notes li > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.settings-wiki-notes li > button {
+  flex: none;
 }
 
 /* Buddy. */

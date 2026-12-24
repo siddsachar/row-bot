@@ -34,6 +34,7 @@ import type {
   KnowledgeMemoryQuery,
   KnowledgeView,
 } from '../home/KnowledgeHome';
+import { VaultLeaves } from '../knowledge/vault-leaves';
 import type { KnowledgeLifecycleAction } from '../home/KnowledgeReview';
 import type { BackgroundProcessesIo } from '../home/BackgroundProcesses';
 import OverviewHome, { type KnowledgeCounts } from '../home/OverviewHome';
@@ -620,6 +621,11 @@ export default function Home({
         description: one
           ? 'This permanently removes the memory, its connections and its search entries. It cannot be undone.'
           : 'This permanently removes these memories, their connections and their search entries. It cannot be undone.',
+        content: review.vault ? (
+          <div className="stack">
+            <VaultLeaves leaves={review.vault} gone="deleted" />
+          </div>
+        ) : undefined,
         confirmLabel: one
           ? 'Delete memory'
           : `Delete ${memories.length} memories`,

@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime
 import hashlib
 import json
+import sqlite3
 import re
 from uuid import UUID
 
@@ -376,11 +377,17 @@ def read_knowledge_maintenance_review(kind: str, payload: dict, *, validate: Cal
             detail = knowledge_views.read_saved_entity_detail(target['entity_id'])
             if detail.availability != 'available' or detail.revision != target['revision']:
                 raise _error('knowledge_changed')
+    from row_bot import wiki_vault
+
     review = {
         'schema_version': 1,
         'action': kind,
         **intent,
         'entity_count': page.total or 0 if kind == 'knowledge.delete_all' else len(intent['targets']),
+        'vault': _vault_leaves(
+            wiki_vault.saved_entities_read_only() if kind == 'knowledge.delete_all'
+            else [row for row in wiki_vault.saved_entities_read_only()
+                  if row['id'] in {target['entity_id'] for target in intent['targets']}]),
         'side_effects': (
             ['entities', 'relations', 'lexical_index', 'vector_index', 'managed_wiki_files']
             if kind == 'knowledge.delete_all'
@@ -390,6 +397,20 @@ def read_knowledge_maintenance_review(kind: str, payload: dict, *, validate: Cal
     review['action_digest'] = _digest(review)
     validate()
     return review
+
+
+def _vault_leaves(entities) -> dict | None:
+    """What of the wiki vault stays when these memories go, for the dialog to say; None when nothing does."""
+    from row_bot import wiki_vault
+
+    try:
+        leaves = wiki_vault.deletion_leaves(entities)
+    except (OSError, ValueError, sqlite3.Error):
+        raise _error() from None  # Never a dialog that says everything goes when it can't be told.
+    if not any(leaves.values()):
+        return None
+    return {'folder': wiki_vault.NOTES_FOLDER, **{name: [item[:512] for item in items[:5]] for name, items in leaves.items()},
+            **{f'{name}_count': len(items) for name, items in leaves.items()}}
 
 
 def _forget_review(intent: dict) -> dict:
@@ -417,6 +438,7 @@ def _forget_review(intent: dict) -> dict:
         'kept_elsewhere_count': selection.kept_elsewhere,
         'unrecorded_count': selection.unrecorded,
         'subjects': [str(row.get('subject') or '')[:256] for row in selection.entities[:5]],
+        'vault': _vault_leaves(dict(row) for row in selection.entities),
         'side_effects': ['entities', 'relations', 'lexical_index', 'vector_index', 'managed_wiki_files'],
     }
     review['action_digest'] = _digest(review)
