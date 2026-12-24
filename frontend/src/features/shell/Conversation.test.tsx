@@ -1233,6 +1233,55 @@ it.each([
   },
 );
 
+it('keeps a saved answer’s message, shown beside its live row for a moment, once the live row goes', async () => {
+  // Drawn anew, a visual in it would load a second time (main's browser smoke, after #1825).
+  activeConversation();
+  const asked = {
+    id: 'user:submission:asked',
+    message_id: 'asked',
+    role: 'user',
+    blocks: [{ type: 'text', text: 'Draw the water cycle.' }],
+  };
+  const live = {
+    id: 'assistant:live:pass:one',
+    role: 'assistant',
+    blocks: [{ type: 'text', text: 'Drawing it…' }],
+  };
+  const saved = {
+    id: 'assistant:checkpoint:a',
+    message_id: 'a',
+    role: 'assistant',
+    blocks: [{ type: 'text', text: 'Here is the water cycle.' }],
+    live_row_id: live.id,
+  };
+  const show = (rows: object[]) => {
+    mock.state.projection = {
+      rows,
+      generation: null,
+    } as unknown as Snapshot;
+  };
+  show([asked, live]);
+  let rendered!: ReturnType<typeof conversation>;
+  await act(async () => {
+    rendered = conversation();
+  });
+  show([asked, saved, live]);
+  await act(async () => {
+    rendered.rerender(<Conversation onPanel={vi.fn()} />);
+  });
+  const beside = screen
+    .getByText('Here is the water cycle.')
+    .closest('article');
+  expect(beside).not.toBeNull();
+  show([asked, saved]);
+  await act(async () => {
+    rendered.rerender(<Conversation onPanel={vi.fn()} />);
+  });
+  expect(screen.getByText('Here is the water cycle.').closest('article')).toBe(
+    beside,
+  );
+});
+
 it("draws a long turn's first steps once, though they are saved above the rows here", async () => {
   activeConversation();
   const step = (call: string) => ({
