@@ -65,11 +65,15 @@ def test_every_version_file_follows_the_new_release(checkout: Path) -> None:
     assert "const SCREENSHOT_REVISION = '9.8.7';" in screenshot
 
 
-def _steps(monkeypatch, *, fail: str = "") -> list[tuple[list[str], str]]:
-    """The programs a cut would start, with the token each could read; none runs."""
+def _steps(monkeypatch, *, fail: str = "", signed: bool = False) -> list[tuple[list[str], str]]:
+    """The programs a cut would start, with the token each could read; none runs. ``signed``: what the
+    catalog's own check, which comes first, finds."""
     started: list[tuple[list[str], str]] = []
 
     def run(command, **options):
+        if command[2:3] == ["verify"]:
+            assert command[3:] == ["--version", "9.8.7"] and not started
+            return subprocess.CompletedProcess(command, 0 if signed else 1)
         environment = options.get("env")
         started.append(([Path(command[1]).name, *command[2:]],
                         "" if environment is None else environment.get("GITHUB_TOKEN", "")))
@@ -89,6 +93,16 @@ def test_a_cut_refreshes_the_registry_then_its_signals_then_checks_the_catalog(c
                        (["build_catalog_signals.py"], "fixture-token"),
                        (["catalog_pack.py", "develop"], ""), (["catalog_pack.py", "check"], "")]
     assert "catalog_pack.py sign --key" in capsys.readouterr().out  # The owner's step: a cut never signs.
+
+
+def test_a_cut_keeps_a_catalog_already_signed_for_its_version(checkout: Path, monkeypatch, capsys) -> None:
+    """The owner signs once for a version: its next candidate must not refresh what was signed."""
+    monkeypatch.setattr(cut_release, "github_token", lambda: pytest.fail("no signals are read, so no token is needed"))
+    started = _steps(monkeypatch, signed=True)
+    cut_release.main(["9.8.7", "--root", str(checkout), "--no-docs"])
+    assert started == []
+    said = capsys.readouterr().out
+    assert "already signed for this version" in said and "sign --key" not in said
 
 
 def test_a_cut_stops_when_the_registry_cannot_be_read(checkout: Path, monkeypatch) -> None:

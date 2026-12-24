@@ -7,10 +7,11 @@ from pathlib import Path
 
 import pytest
 
-from row_bot.integrations import apps, brokers, catalogs, icons, index, pack, sources
+from row_bot.integrations import catalogs, index, pack
 from row_bot.mcp_client import marketplace, registry_signals, registry_snapshot
 import scripts.catalog_pack as release
-from tests.helpers.catalog_pack import public, throwaway_key, use_package, write_parts, write_signed
+from tests.helpers.catalog_pack import (catalog_readers, public, refuse, throwaway_key, use_package, write_parts,
+                                        write_signed)
 from tests.helpers.registry import search_catalog
 
 pytestmark = pytest.mark.platform
@@ -209,17 +210,9 @@ def test_a_part_behind_a_link_is_refused(package, tmp_path):
 def refused(monkeypatch, tmp_path):
     """The app as it runs when its catalog was refused and none is kept."""
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
-    nothing = pack.Pack("refused", (tmp_path / "nothing").joinpath, reason="pack_signature_invalid")
-    monkeypatch.setattr(pack, "current", lambda: nothing)
-    monkeypatch.setattr(registry_snapshot, "SHIPPED", pack.part("registry_snapshot.jsonl.xz"))
-    monkeypatch.setattr(registry_signals, "SHIPPED", pack.part("registry_signals.json.xz"))
-    monkeypatch.setattr(marketplace, "CATALOG_PATH", pack.part("recommended_servers.json"))
-    monkeypatch.setattr(marketplace, "CURATED_STARTER_CATALOG", marketplace._load_curated_catalog())
-    cached = (apps.catalog, apps.digest, brokers.app_names, icons.marks, sources.featured_skills)
-    for reader in cached:
-        reader.cache_clear()
+    refuse(monkeypatch, tmp_path)
     yield
-    for reader in cached:
+    for reader in catalog_readers():
         reader.cache_clear()
 
 
@@ -229,7 +222,10 @@ def test_a_refused_catalog_says_so_and_never_breaks_the_app(refused):
     page = search_catalog(query="github", sources=["recommended", "official"])
     assert page["total"] == 0
     assert {row["source"]: row["status"] for row in page["sources"]} == {"recommended": "unavailable", "official": "unavailable"}
-    assert all("Update or reinstall Row-Bot" in row["message"] for row in page["sources"])
+    assert all("couldn't check the app catalog" in row["message"] and "Update or reinstall Row-Bot" in row["message"]
+               for row in page["sources"])
+    (skills,) = search_catalog(query="", kind="skill", sources=["featured_skills"])["sources"]
+    assert (skills["status"], skills["message"]) == ("unavailable", page["sources"][0]["message"])
 
 
 def test_a_refused_catalog_keeps_the_registry_mirror_already_built(monkeypatch, tmp_path, refused):

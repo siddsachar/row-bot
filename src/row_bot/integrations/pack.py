@@ -9,7 +9,10 @@ before it reads any part:
   kept copy that still verifies is used instead.
 * ``refused``: there is no such copy. The catalogs are empty; the person's apps are untouched.
 * ``development``: a build that is not a release says so in place of a manifest. The release gate
-  refuses it, and it never counts outside the application folder.
+  refuses it, and it never counts outside the application folder. An installed build accepts it:
+  dry runs, nightly packages and branch images are installed unsigned, and nothing in them tells
+  them from a release. It gives nothing away: whoever can write the marker into the application
+  folder can as well change this module or its keys there.
 
 Nothing here contacts a network.
 """
@@ -264,7 +267,8 @@ def message() -> str:
     """What a catalog says when its files were refused, or "" when it can be read."""
     if current().state != "refused":
         return ""
-    return "Row-Bot's app catalog is damaged. Update or reinstall Row-Bot to restore it. Your connected apps still work."
+    return ("Row-Bot couldn't check the app catalog it came with, so it isn't showing it. Update or reinstall Row-Bot "
+            "to get it back. The apps you connected still work.")
 
 
 def in_ci(environ: Mapping[str, str] = os.environ) -> bool:
