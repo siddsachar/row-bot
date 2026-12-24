@@ -356,7 +356,7 @@ export default function MemoryPanel({
             )}
             {detail?.value?.tier && (
               <div>
-                <dt>Memory type</dt>
+                <dt>Kept as</dt>
                 <dd>{memoryTierLabel(detail.value.tier)}</dd>
               </div>
             )}
@@ -418,7 +418,7 @@ export default function MemoryPanel({
 }
 
 /** The conversation or document a memory was learned from. */
-function SourceLink({
+export function SourceLink({
   context,
   onOpenConversation,
 }: {

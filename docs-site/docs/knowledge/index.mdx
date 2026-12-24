@@ -19,7 +19,7 @@ For the relationship between thread history, memory, documents, the graph, Wiki 
 
 - **Home › Knowledge** is where you see and manage memories.
 - **Settings › Memory** turns memory on or off, shows graph health, configures the [Wiki Vault](/docs/knowledge/wiki-vault), and holds **Delete all memories**.
-- **Settings › Documents** is where you add documents for Row-Bot to search and learn from, and where document search and its embedding model are set. **+ Add › Documents** in Knowledge opens it, and so does **Add documents** when the memory map is empty.
+- **Settings › Documents** is where you add documents for Row-Bot to search and learn from. The search model that finds them is in **Settings › Models**. **+ Add › Documents** in Knowledge opens it, and so does **Add documents** when the memory map is empty.
 
 ## The Header
 
@@ -36,15 +36,15 @@ Choose a view under the header. Knowledge opens on the view you chose last.
 
 - **Memories** shows them as a **Graph** or a **List**:
   - **Graph** draws memories and their connections and lets the layout settle into place. It opens with up to 2,000 memories; **Show all memories** draws up to 5,000. Use **Zoom in**, **Zoom out** and **Fit**, and hide or show memory types from the legend.
-  - **List** shows the whole library, newest first.
+  - **List** shows the whole library, newest first. In a narrow window the legend makes room for the list, and **Filters** hides and shows types instead.
 - **Review** is what needs you. Its count is the memories Row-Bot was unsure about: **Mark as reviewed**, **Edit memory** or **Archive memory** settles each one. Below them, **Clean-up suggestions** reads your memories with your chat model and suggests what to remove, rewrite or merge; nothing changes until you approve it in a list, memory is backed up first, and you can undo the review. A review stays open while you look at Knowledge's other views; leaving Knowledge drops it.
-- **Activity** shows recent recalls (memory used or skipped in a conversation), recent changes, and [Dream Cycle](#dream-cycle) with its last runs.
+- **Activity** shows recent recalls (memory used or skipped in a conversation), recent changes, and [Dream Cycle](#dream-cycle) with its last runs. Each says in plain words what happened; **Details** shows the record as Row-Bot stores it, which helps when you ask for support.
 
-**Filters** narrow the graph and list by source, status and memory type, show or hide you as the central memory, and can hide unconnected memories. The button shows how many filters are on.
+**Filters** narrow the graph and list by source, status and how a memory is kept (**Kept as**, such as core memories, which are always recalled), show or hide you as the central memory, and can hide unconnected memories. The button shows how many filters are on.
 
 ## A Memory's Details
 
-Select a memory to see its description, memory type, status, source, confidence and when it was updated, its connections, where it came from, and its history (created, edited by you, refined by Row-Bot, last recalled). From there:
+Select a memory to see its description, type, how it is kept, status, source, confidence and when it was updated, its connections, where it came from, and its history (created, edited by you, refined by Row-Bot, last recalled). From there:
 
 - **Edit memory** corrects it.
 - **Merge or replace** folds a duplicate into another memory and moves its connections.

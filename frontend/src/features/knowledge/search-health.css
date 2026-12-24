@@ -1,0 +1,34 @@
+/* Knowledge's search pill: whether search works, and the one thing that fixes it. */
+.search-health.status-indicator {
+  display: inline-flex;
+  align-items: baseline;
+  /* In a header row a long line wraps; it never pushes what's beside it. */
+  min-width: 0;
+  max-width: 100%;
+  padding: 5px 12px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 14px;
+  background: var(--surface-raised);
+  font-size: var(--text-12);
+  line-height: var(--leading-12);
+}
+/* Nothing to do: it says so quietly. */
+.search-health.status-indicator[data-state='ready'] {
+  padding-inline: 0;
+  border-color: transparent;
+  background: none;
+  color: var(--text-muted);
+}
+.search-health a {
+  margin-inline-start: 4px;
+  color: var(--text-link);
+  font-weight: 500;
+}
+@media (pointer: coarse) {
+  .search-health a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    margin-block: -8px;
+  }
+}

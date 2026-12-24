@@ -5,6 +5,8 @@ import base64
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+import subprocess
+import sys
 
 import pytest
 
@@ -49,6 +51,7 @@ def machine(monkeypatch, tmp_path, key_file):
     monkeypatch.setattr(icons, "marks", lambda: {"fixture": {}})
     monkeypatch.setattr(sources, "featured_skills", lambda: {"fixture": {}})
     monkeypatch.setattr(release, "release_version", lambda: "9.8.7")
+    monkeypatch.setattr(release, "measure", lambda: dict.fromkeys(release.BUDGET, 1.0))  # Its own test runs it.
     readers = (apps.catalog, apps.digest, brokers.app_names)
     for reader in readers:
         reader.cache_clear()
@@ -65,6 +68,59 @@ def test_a_fresh_catalog_is_signed_for_this_version_and_the_app_accepts_it(machi
     assert pack.resolve().state == "signed"
     again = release.sign(key_file, PASSPHRASE, now=NOW)
     assert again["version"] == manifest["version"] + ".2"
+
+
+@pytest.mark.parametrize("cost", release.BUDGET)
+def test_a_catalog_over_any_budget_is_not_signed(machine, key_file, monkeypatch, cost):
+    limit, what = release.BUDGET[cost]
+    before = pack.shipped_manifest().read_bytes()
+    monkeypatch.setattr(release, "measure", lambda: {**dict.fromkeys(release.BUDGET, 1.0), cost: limit + 1})
+    with pytest.raises(release.Refused) as refusal:
+        release.sign(key_file, PASSPHRASE, now=NOW)
+    assert f"costs {limit + 1:,} {what}; the budget is {limit:,}" in str(refusal.value)
+    assert pack.shipped_manifest().read_bytes() == before
+    monkeypatch.setattr(release, "measure", lambda: {key: limit for key, (limit, _what) in release.BUDGET.items()})
+    assert release.check(now=NOW) == []  # At the budget is in it.
+
+
+def test_a_cost_near_its_budget_is_warned_about_and_still_ships(machine, monkeypatch):
+    monkeypatch.setattr(release, "measure", lambda: {**dict.fromkeys(release.BUDGET, 1.0), "servers": 200_000})
+    warnings = []
+    assert release.check(now=NOW, warn=warnings.append) == []
+    assert warnings == ["80% of the budget: 200,000 of 250,000 servers"]
+
+
+def test_a_snapshot_with_the_records_a_release_leaves_out_is_not_signed(machine, key_file):
+    snapshot = registry_snapshot.read_snapshot()
+    pack.shipped("registry_snapshot.jsonl.xz").write_bytes(registry_snapshot.build_snapshot(
+        snapshot["entries"], captured_at=NOW, watermark=snapshot["watermark"]))
+    with pytest.raises(release.Refused, match="trim_catalog.py"):
+        release.sign(key_file, PASSPHRASE, now=NOW)
+
+
+@pytest.mark.slow
+def test_the_cost_is_measured_on_a_first_build_of_the_shipped_files(tmp_path, monkeypatch, capsys):
+    package = use_package(monkeypatch, tmp_path, throwaway_key())
+    write_parts(package)
+    release.develop(pack.shipped_manifest())
+    monkeypatch.setattr(pack, "current", pack.resolve)
+    cost = release.measure()
+    assert set(cost) == set(release.BUDGET) and not release.over_budget(cost)
+    assert 0 < cost["files_mb"] < 0.1 and 0.01 < cost["index_mb"] < 1 and cost["build_seconds"] > 0 and cost["peak_mb"] > 10
+    assert not (tmp_path / "data" / "catalogs").exists()  # Nothing of the person's was built.
+    pack.shipped("registry_snapshot.jsonl.xz").write_bytes(b"not a snapshot")
+    with pytest.raises(release.Refused, match="could not be built"):
+        release.measure()
+
+
+@pytest.mark.slow
+def test_a_build_started_from_a_large_process_is_charged_only_its_own_memory():
+    """A release run from a big process (a test worker, an editor) was refused for memory the build never used."""
+    child = "import scripts.catalog_pack as release; print(release.peak_memory())"
+    starter = ("import subprocess, sys; held = b'x' * 400_000_000; "
+               f"print(subprocess.run([sys.executable, '-c', {child!r}], capture_output=True, text=True, check=True).stdout)")
+    done = subprocess.run([sys.executable, "-c", starter], cwd=release.ROOT, capture_output=True, text=True, check=True, timeout=120)
+    assert 5e6 < int(done.stdout) < 200e6
 
 
 @pytest.mark.parametrize("signed_at", ["9.8.7", "9.8.7-rc.1", "9.8.7-beta.2"])

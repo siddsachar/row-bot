@@ -17,7 +17,7 @@ import KnowledgeHome, {
   type KnowledgeNodeDetail,
 } from './KnowledgeHome';
 import type { KnowledgeGraphHandle } from './KnowledgeGraphCanvas';
-import type { KnowledgeDreamRun } from './KnowledgeActivity';
+import type { KnowledgeDreamRun } from './activity-words';
 import {
   detail,
   empty,
@@ -266,7 +266,7 @@ describe('knowledge exploration', () => {
       'All sources',
       'From documents',
       'From conversations',
-      'Saved by you',
+      'Saved by you or by Row-Bot',
     ]);
     await user.selectOptions(source, 'extraction');
     expect(listedMemories()).toEqual(['Alpha project']);
@@ -295,6 +295,59 @@ describe('knowledge exploration', () => {
     expect(
       within(filters).getByRole('switch', { name: 'Hide orphans' }),
     ).toBeChecked();
+  });
+
+  it('a narrow list takes the legend’s room, and Filters shows and hides types there', async () => {
+    let resize = (_width: number) => {};
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(private readonly callback: ResizeObserverCallback) {}
+        observe(target: Element) {
+          if (target.className !== 'knowledge-stage') return;
+          resize = (width) =>
+            this.callback(
+              [{ contentRect: { width } } as ResizeObserverEntry],
+              this as unknown as ResizeObserver,
+            );
+        }
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    onTestFinished(() => void vi.unstubAllGlobals());
+    const user = userEvent.setup();
+    render(<KnowledgeHome {...props()} />);
+    const types = () => screen.queryByRole('group', { name: 'Memory types' });
+    act(() => resize(712));
+    expect(types()).toBeInTheDocument(); // The map keeps its legend.
+
+    await user.click(screen.getByRole('radio', { name: 'List' }));
+    expect(types()).toBeNull();
+    const filters = await openFilters(user);
+    const fact = within(filters).getByRole('button', {
+      name: 'Fact, 1 memory',
+    });
+    await user.click(fact);
+    expect(fact).toHaveAttribute('aria-pressed', 'false');
+    expect(listedMemories()).toEqual(['User', 'Quiet preference']);
+    await user.click(
+      within(filters).getByRole('button', { name: 'Show all types' }),
+    );
+    expect(listedMemories()).toHaveLength(3);
+    await user.click(fact);
+    await user.keyboard('{Escape}');
+
+    // Room again: the legend is back, with the same type still hidden.
+    act(() => resize(1100));
+    expect(
+      within(types()!).getByRole('button', { name: 'Fact, 1 memory' }),
+    ).toHaveAttribute('aria-pressed', 'false');
+    expect(
+      within(await openFilters(user)).queryByRole('group', {
+        name: 'Memory types',
+      }),
+    ).toBeNull();
   });
 
   it('search suggests memories by name, then description, and Enter opens the best match', async () => {
@@ -773,6 +826,55 @@ describe('Dream Cycle', () => {
     );
   });
 
+  it('says how the run started here ended, in the words of its row', async () => {
+    const user = userEvent.setup();
+    const summary = '1 merge(s), 0 enrichment(s), 0 inference(s), in 42s';
+    const dream = {
+      available: true,
+      enabled: true,
+      state: 'success' as const,
+      message: 'Dream Cycle completed.',
+      summary,
+    };
+    const { rerender } = render(
+      <KnowledgeHome {...activity({ dream, dreamRuns: [] })} />,
+    );
+    // Its row hasn't been read yet.
+    expect(screen.getByText('Dream Cycle completed.')).toBeVisible();
+    rerender(
+      <KnowledgeHome
+        {...activity({
+          dream,
+          dreamRuns: [
+            {
+              timestamp: '2026-12-24T02:00:00Z',
+              summary,
+              merges: [
+                {
+                  survivor_subject: 'User',
+                  duplicate_subject: 'Me',
+                  score: 0.9,
+                },
+              ],
+              enrichments: [],
+              inferred_relations: [],
+              errors: [],
+            },
+          ],
+        })}
+      />,
+    );
+    // In Activity the row shows it, so it is only announced.
+    expect(screen.getByText('Tidied up: 1 merge.')).toHaveClass(
+      'visually-hidden',
+    );
+    expect(screen.queryByText(summary)).toBeNull();
+    await user.click(screen.getByRole('radio', { name: 'Memories' }));
+    expect(screen.getByText('Tidied up: 1 merge.')).not.toHaveClass(
+      'visually-hidden',
+    );
+  });
+
   it('names every Dream state and explains when it last ran', () => {
     const { rerender } = render(
       <KnowledgeHome
@@ -895,7 +997,7 @@ function optionTexts(select: HTMLElement) {
 
 // Everything Settings › Memory used to hold, now in Knowledge (B264).
 describe('the saved library in Knowledge', () => {
-  it('filters by status and memory type, with counts, and Show everything clears them', async () => {
+  it('filters by status and how a memory is kept, with counts, and Show everything clears them', async () => {
     const user = userEvent.setup();
     render(<KnowledgeHome {...props()} />);
     const filters = await openFilters(user);
@@ -913,9 +1015,9 @@ describe('the saved library in Knowledge', () => {
     expect(listedMemories()).toEqual(['Quiet preference']);
     await user.selectOptions(status, '');
 
-    const tier = within(filters).getByRole('combobox', { name: 'Memory type' });
+    const tier = within(filters).getByRole('combobox', { name: 'Kept as' });
     expect(optionTexts(tier)).toEqual([
-      'All memory types',
+      'Any',
       'Core · always recalled · 1',
       'Long-term knowledge · 0',
       'From a conversation · 1',
@@ -1261,13 +1363,12 @@ describe('the saved library in Knowledge', () => {
     await user.click(screen.getByRole('radio', { name: 'Activity' }));
 
     const changes = screen.getByRole('region', { name: 'Memory changes' });
-    expect(await within(changes).findByText('User modified')).toBeVisible();
-    expect(within(changes).getByText('Alpha project +2 more')).toBeVisible();
-    // Status codes read as words (U59).
     expect(
-      within(changes).getByText('Status: needs review → active'),
+      await within(changes).findByText('You added or changed this'),
     ).toBeVisible();
-    expect(within(changes).getByText('resolve review')).toBeVisible();
+    expect(within(changes).getByText('Alpha project +2 more')).toBeVisible();
+    // What happened, not the codes it is stored as.
+    expect(changes).not.toHaveTextContent(/status|resolve/i);
 
     const recalls = screen.getByRole('region', { name: 'Recall decisions' });
     expect(await within(recalls).findByText('Memory used')).toBeVisible();
@@ -1366,7 +1467,7 @@ describe('memories learned in a project (5.6 P5)', () => {
     expect(phoneRows()).toEqual(['Alpha project']);
   });
 
-  it('a phone filters by project from a button beside the search, and the line above clears it (P11)', async () => {
+  it('a phone filters by project from a button in its header, which names the choice (P11)', async () => {
     windowWidth(390);
     const user = userEvent.setup();
     const { rerender } = render(
@@ -1383,14 +1484,18 @@ describe('memories learned in a project (5.6 P5)', () => {
       screen.getByRole('menuitem', { name: 'Writing · 1 memory' }),
     );
     expect(phoneRows()).toEqual(['Alpha project']);
-    expect(screen.getByText('Learned in Writing')).toBeVisible();
 
-    await user.click(screen.getByRole('button', { name: 'Scope: Writing' }));
+    const chosen = screen.getByRole('button', { name: 'Scope: Writing' });
+    expect(chosen).toHaveTextContent('Writing');
+    await user.click(chosen);
     await user.click(
       screen.getByRole('menuitem', { name: 'General, no project' }),
     );
     expect(phoneRows()).toEqual(['User', 'Quiet preference']);
-    await user.click(screen.getByRole('button', { name: 'Show all' }));
+    await user.click(
+      screen.getByRole('button', { name: 'Scope: General, no project' }),
+    );
+    await user.click(screen.getByRole('menuitem', { name: 'Everything' }));
     expect(phoneRows()).toHaveLength(3);
 
     // Without projects there is nothing to choose between.
@@ -1695,7 +1800,7 @@ describe('the Knowledge header and views', () => {
                   evidence: 'Said so in chat',
                 },
               ],
-              errors: ['One memory could not be read.'],
+              errors: ['Enrich error: one memory could not be read'],
             }),
           ],
         })}
@@ -1705,10 +1810,9 @@ describe('the Knowledge header and views', () => {
     const items = within(runs).getAllByRole('listitem');
     expect(
       items.map((item) => item.querySelector('strong')?.textContent),
-    ).toEqual(['Tidied memories', 'Quiet night']);
+    ).toEqual(['Tidied up', 'Nothing to tidy']);
     expect(items[0]).toHaveTextContent('2 merges · 1 new link · 1 problem');
-    expect(items[0]).toHaveTextContent('One memory could not be read.');
-    expect(items[1]).toHaveTextContent('nothing to change');
+    expect(items[0]).toHaveTextContent("Some memories couldn't be filled in.");
 
     rerender(
       <KnowledgeHome {...props({ initialView: 'activity', dreamRuns: [] })} />,

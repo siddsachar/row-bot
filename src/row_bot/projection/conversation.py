@@ -123,6 +123,8 @@ class _Conversation:
     # (the first, when two live segments bound one message). Readers key the saved row by it, so the answer's
     # place in the chat is kept as it settles. Only in memory: a saved row read in afresh has none.
     live_keys: dict[str, str] = field(default_factory=dict)
+    # Each live row's saved rows when it began, which can't be what it is saved as (None: they weren't read in).
+    live_known: dict[str, frozenset[str] | None] = field(default_factory=dict)
     # The journal: (event, bytes, journal sequence, cuts). A run of one live row's streamed deltas shares one
     # entry: its event is the first delta, carrying the run's whole text, and *cuts* says where each delta's text
     # ends (delta k has revision first + k). Replay gives each delta back as its own event, exactly as published.
@@ -259,6 +261,7 @@ class ConversationProjection:
                 # A message of the person's comes back from the saved chat.
                 state.evicted_live.update(row_id for row_id, row in state.live_rows.items() if row["role"] == "assistant")
                 state.live_rows.clear()
+                state.live_known.clear()
                 state.content_bytes = 0
                 state.checkpoint_revision = ""
                 changed.add(conversation_id)
@@ -343,6 +346,9 @@ class ConversationProjection:
             if event_type == "generation.state":
                 state.generation = copy.deepcopy(payload)
             if next_live is not state.live_rows:  # a delta, or its twin retired in its place
+                for begun in next_live.keys() - state.live_rows.keys():
+                    state.live_known[begun] = (frozenset(row["id"] for row in state.rows)
+                                               if state.checkpoint_revision else None)
                 state.rows = next_rows
                 state.live_rows = next_live
                 state.content_bytes = next_size
@@ -416,6 +422,7 @@ class ConversationProjection:
                 event = self._settle_live_locked(state, conversation_id, *settle, settled_as)
                 if event is not None:
                     events.append(event)
+            self._key_saved_steps_locked(state)  # after the binding just made, which is certain
             if events:
                 events.extend(self._retire_saved_twins_locked(state, conversation_id))
         if events:
@@ -424,6 +431,7 @@ class ConversationProjection:
     def snapshot(self, conversation_id: str) -> dict:
         with self._lock:
             state = self._states.setdefault(conversation_id, _Conversation())
+            self._key_saved_steps_locked(state)
             rows = [{**row, "live_row_id": state.live_keys[row["id"]]} if row["id"] in state.live_keys else row
                     for row in state.rows]
             return copy.deepcopy({"conversation_id": conversation_id, "server_epoch": self.server_epoch,
@@ -496,9 +504,36 @@ class ConversationProjection:
                 events.append(event)
         return events
 
+    @staticmethod
+    def _key_saved_steps_locked(state: _Conversation) -> None:
+        """A step saved while its turn works takes its live row's key (``live_keys``) at once: that live row is
+        left out of every read from then on (``without_saved_steps``), and the step's words were drawn anew. The
+        two are bound only as the turn ends, and never when it is stopped or fails, so they are matched by their
+        whole words, and only when no other step can be meant: one step of this turn, saved since the live row
+        began, and one live row, say exactly this."""
+        live: dict[str, list[str]] = {}
+        for row_id, row in state.live_rows.items():
+            if row["role"] == "assistant" and (text := (_row_text(row) or "").strip()):
+                live.setdefault(text, []).append(row_id)
+        keyed = set(state.live_keys.values())
+        if not any(row_id not in keyed for row_ids in live.values() for row_id in row_ids):
+            return
+        saved: dict[str, list[str]] = {}
+        for row in _turn_rows(state.rows):
+            if row.get("role") == "assistant" and (text := (_row_text(row) or "").strip()) in live:
+                saved.setdefault(text, []).append(row["id"])
+        for text, step_ids in saved.items():
+            open_rows = [row_id for row_id in live[text] if row_id not in keyed]
+            known = state.live_known.get(open_rows[0]) if len(open_rows) == 1 else None
+            since = [step_id for step_id in step_ids if known is not None and step_id not in known
+                     and step_id not in state.live_keys]
+            if len(since) == 1:
+                state.live_keys[since[0]] = open_rows[0]
+
     def _settle_live_locked(self, state: _Conversation, conversation_id: str, row_id: str,
                             adopted: bool, settled_as: str = "") -> dict | None:
         state.evicted_live.discard(row_id)
+        state.live_known.pop(row_id, None)
         if state.live_rows.pop(row_id, None) is None:
             return None
         # The saved row takes the live row's key: the first live row to settle as it keeps it, and a live row

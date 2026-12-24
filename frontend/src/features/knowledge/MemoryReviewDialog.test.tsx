@@ -5,6 +5,7 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
+import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import type {
   MemoryReviewOverview,
@@ -16,7 +17,7 @@ import { OverlayProvider } from '../../ui/overlays';
 import MemoryReviewDialog, { MemoryReview } from './MemoryReviewDialog';
 import type { MemoryReviewIO } from './memory-review-io';
 import KnowledgeHome from '../home/KnowledgeHome';
-import { populated, props } from '../home/knowledge-test-data';
+import { populated, props, windowWidth } from '../home/knowledge-test-data';
 import { wordDiff } from './memory-review-io';
 
 const RUN = 'c'.repeat(32);
@@ -376,6 +377,69 @@ describe('MemoryReview in Knowledge › Review', () => {
   });
 });
 
+describe('the review queue above clean-up suggestions', () => {
+  function Knowledge({ io }: { io: MemoryReviewIO }) {
+    const [waiting, setWaiting] = useState(false);
+    return (
+      <OverlayProvider>
+        <KnowledgeHome
+          {...props({
+            initialView: 'review',
+            onLifecycle: vi.fn(),
+            listMemories: vi.fn(async () => ({
+              schema_version: 1 as const,
+              revision: REVISION,
+              items: [],
+              total: 0,
+              next_cursor: null,
+              availability: 'available' as const,
+            })),
+            cleanUp: <MemoryReview io={io} onWaitingChange={setWaiting} />,
+            cleanUpWaiting: waiting,
+          })}
+        />
+      </OverlayProvider>
+    );
+  }
+
+  it.each([
+    ['a computer', 1440],
+    ['a phone', 375],
+  ])(
+    "doesn't say all is settled while suggestions wait, on %s",
+    async (_, width) => {
+      windowWidth(width);
+      render(<Knowledge io={fakeIO()} />);
+      expect(await screen.findByText('Nothing needs review')).toBeVisible();
+      await startReview();
+      expect(screen.queryByText('Nothing needs review')).toBeNull();
+      expect(screen.queryByText(/settled/)).toBeNull();
+      expect(screen.getByText('No other memories need review.')).toBeVisible();
+    },
+  );
+
+  it('still says so when the review found nothing to change', async () => {
+    render(
+      <Knowledge
+        io={fakeIO({
+          proposals: vi.fn(async () => ({
+            run_id: RUN,
+            revision: REVISION,
+            items: [proposal('fine', { subject: 'Fine as it is' })],
+          })),
+        })}
+      />,
+    );
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Start review' }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Start review' })).toBeNull(),
+    );
+    expect(await screen.findByText('Nothing needs review')).toBeVisible();
+  });
+});
+
 describe('a review left for another Knowledge view', () => {
   type Snapshot = Parameters<typeof KnowledgeHome>[0]['snapshot'];
   function knowledge(io: MemoryReviewIO, snapshot: Snapshot = populated) {
@@ -479,6 +543,51 @@ describe('a review left for another Knowledge view', () => {
     rerender(knowledge(io, null));
     rerender(knowledge(io));
     expectKept(io);
+  });
+
+  it('is the same review when the window crosses the phone width', async () => {
+    const io = fakeIO();
+    const resize = windowWidth(1280);
+    const { unmount } = render(knowledge(io));
+    await editedReview();
+    // Review stays the open view, with the one clean-up in it.
+    for (const width of [390, 1280, 390]) {
+      resize(width);
+      expect(
+        screen.getAllByRole('region', { name: 'Clean-up suggestions' }),
+      ).toHaveLength(1);
+      expect(document.querySelectorAll('.memory-review-inline')).toHaveLength(
+        1,
+      );
+      expectKept(io);
+    }
+    // On the phone too it waits, hidden, behind the other views.
+    view('Memories');
+    expect(
+      screen.queryByRole('region', { name: 'Clean-up suggestions' }),
+    ).toBeNull();
+    resize(1280);
+    expect(
+      screen.queryByRole('region', { name: 'Clean-up suggestions' }),
+    ).toBeNull();
+    view('Review');
+    expectKept(io);
+    unmount();
+    expect(io.discard).toHaveBeenCalledExactlyOnceWith(RUN);
+  });
+
+  it('asks the server nothing on a phone until Review is opened', async () => {
+    const io = fakeIO();
+    const resize = windowWidth(390);
+    render(knowledge(io));
+    resize(1280);
+    resize(390);
+    expect(io.overview).not.toHaveBeenCalled();
+    // A phone counts what waits in the name: "Review (1)".
+    fireEvent.click(screen.getByRole('radio', { name: /^Review/ }));
+    await screen.findByRole('button', { name: 'Start review' });
+    resize(1280);
+    expect(io.overview).toHaveBeenCalledTimes(1);
   });
 
   it('is dropped by leaving Knowledge', async () => {

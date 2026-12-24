@@ -907,9 +907,17 @@ def exchange_codex_device_authorization(
     return _token_set_from_payload(_json_response(response))
 
 
+class CodexRenewalError(RuntimeError):
+    """ChatGPT's sign-in couldn't be renewed; ``ended`` when only signing in again helps."""
+
+    def __init__(self, message: str, *, ended: bool = False) -> None:
+        super().__init__(message)
+        self.ended = ended
+
+
 def refresh_codex_token(refresh_token: str, *, http_client: Any | None = None) -> CodexTokenSet:
     if not str(refresh_token or "").strip():
-        raise RuntimeError("Codex refresh token is missing.")
+        raise CodexRenewalError("Codex refresh token is missing.", ended=True)
     client = http_client or _new_http_client()
     owns_client = http_client is None
     try:
@@ -928,7 +936,9 @@ def refresh_codex_token(refresh_token: str, *, http_client: Any | None = None) -
 
     status_code = int(getattr(response, "status_code", 0) or 0)
     if status_code < 200 or status_code >= 300:
-        raise RuntimeError(f"Codex token refresh failed with HTTP {status_code}: {_safe_error_body(response)}")
+        body = _safe_error_body(response)
+        ended = status_code == 401 or any(word in body.lower() for word in ("invalid_grant", "revoked", "expired"))
+        raise CodexRenewalError(f"Codex token refresh failed with HTTP {status_code}: {body}", ended=ended)
     payload = _json_response(response)
     if not payload.get("refresh_token"):
         payload["refresh_token"] = refresh_token
@@ -962,7 +972,7 @@ def refresh_saved_codex(stale_refresh_token: str, *, http_client: Any | None = N
     except ProviderConfigError as exc:
         if str(exc) != "sign_in_renewal_busy":
             raise
-        raise RuntimeError("ChatGPT's sign-in is being renewed; try again in a moment.") from None
+        raise CodexRenewalError("ChatGPT's sign-in is being renewed; try again in a moment.") from None
     return replace(refreshed, expires_at=refreshed.expires_at or str(saved.get("expires_at") or ""),
                    plan_type=refreshed.plan_type or str(saved.get("plan_type") or current.plan_type))
 

@@ -6,6 +6,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Download,
   FileText,
@@ -39,6 +40,7 @@ import type {
 } from './KnowledgeHome';
 import KnowledgeReview from './KnowledgeReview';
 import KnowledgeActivity from './KnowledgeActivity';
+import { dreamSays } from './activity-words';
 import KnowledgeDocuments, {
   KnowledgeDocumentsReview,
   knowledgeDocumentsReady,
@@ -50,6 +52,7 @@ import MemoriesView, {
   availabilityCopy,
   inProject,
   useMemoryFilters,
+  useNarrowStage,
   useProjectChoices,
 } from './MemoriesView';
 import MemoryPanel, { type MemoryDetailRecord } from './MemoryPanel';
@@ -119,6 +122,15 @@ function ScopePicker({
   );
 }
 
+/** Where the clean-up shows in this layout's Review: its host moves here. */
+function CleanUpSlot({ host }: { host: HTMLElement }) {
+  const place = useCallback(
+    (slot: HTMLDivElement | null) => slot?.append(host),
+    [host],
+  );
+  return <div ref={place} className="knowledge-clean-up" />;
+}
+
 /**
  * Home › Knowledge: one header (scope, search, + Add, ⋯ and the search
  * status) over the views: Memories (graph or list), Documents, Review and
@@ -151,15 +163,20 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
     dreamRuns,
     onDream,
     cleanUp,
+    cleanUpWaiting,
     searchStatus,
     onExportMemories,
     onMemorySettings,
     onSearchSettings,
   } = props;
   const phone = usePhone();
-  const [view, setViewState] = useState<KnowledgeView>(
-    () => initialView ?? storedView() ?? 'graph',
-  );
+  const [view, setViewState] = useState<KnowledgeView>(() => {
+    if (initialView) return initialView;
+    const stored = storedView();
+    // A phone opens on Memories, whatever a computer showed last.
+    if (phone) return stored === 'list' ? 'list' : 'graph';
+    return stored ?? 'graph';
+  });
   // Memories reopens as the graph or the list, whichever was shown last.
   const [memoriesAs, setMemoriesAs] = useState<'graph' | 'list'>(() =>
     view === 'list' ? 'list' : 'graph',
@@ -196,6 +213,7 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
     'loading' | 'ready' | 'failed'
   >('loading');
   const [stage, setStage] = useState<HTMLDivElement | null>(null);
+  const narrowStage = useNarrowStage(stage);
   const [documentFocus, setDocumentFocus] = useState<string | null>(null);
   const [documentAdds, setDocumentAdds] = useState(0);
   // A link to one document opens Documents on it.
@@ -451,19 +469,37 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
   const available = snapshot?.availability === 'available';
   // The clean-up is mounted when Review is first opened and stays, hidden,
   // behind the other views and a failed read: leaving Review for a moment
-  // must not throw a review's suggestions and edits away.
+  // must not throw a review's suggestions and edits away. Nor must a window
+  // that crosses the phone's width: both layouts show this one clean-up, whose
+  // host element moves between them.
+  const says = dreamSays(dream, dreamRuns);
   const reviewShown = available && shownView === 'review';
   const [reviewOpened, setReviewOpened] = useState(false);
   if (reviewShown && !reviewOpened) setReviewOpened(true);
+  const [cleanUpHost] = useState(() => document.createElement('div'));
+  const cleanUpSlot = cleanUp ? <CleanUpSlot host={cleanUpHost} /> : undefined;
+  const cleanUpOnce =
+    reviewOpened && cleanUp ? createPortal(cleanUp, cleanUpHost) : null;
 
+  const typesInFilters = shownView === 'list' && narrowStage;
   if (phone)
     return (
-      <PhoneKnowledge
-        {...props}
-        projectNames={projectNames}
-        project={project}
-        onProjectChange={setProject}
-      />
+      <>
+        <PhoneKnowledge
+          {...props}
+          cleanUp={cleanUpSlot}
+          projectNames={projectNames}
+          project={project}
+          onProjectChange={setProject}
+          view={shownView}
+          // The desktop alone remembers the view it opens on.
+          onViewChange={(next) =>
+            setViewState(next === 'memories' ? memoriesAs : next)
+          }
+          reviewOpened={reviewOpened}
+        />
+        {cleanUpOnce}
+      </>
     );
 
   const hasGraph = available && snapshot.total_entities > 0;
@@ -471,231 +507,250 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
     hasGraph && !filters.filtered && filters.visibleNodes.length === 0;
 
   return (
-    <section
-      className="knowledge-home"
-      aria-labelledby="knowledge-home-title"
-      data-view={shownView}
-    >
-      <h2 id="knowledge-home-title" className="visually-hidden">
-        Knowledge
-      </h2>
-      <header className="knowledge-header">
-        <div className="knowledge-header-row">
-          <ScopePicker
-            value={project}
-            onChange={setProject}
-            nodes={allNodes}
-            projectNames={projectNames}
-          />
-          {hasGraph && (
-            <KnowledgeSearch
+    <>
+      <section
+        className="knowledge-home"
+        aria-labelledby="knowledge-home-title"
+        data-view={shownView}
+        data-types-in-filters={typesInFilters || undefined}
+      >
+        <h2 id="knowledge-home-title" className="visually-hidden">
+          Knowledge
+        </h2>
+        <header className="knowledge-header">
+          <div className="knowledge-header-row">
+            <ScopePicker
+              value={project}
+              onChange={setProject}
               nodes={allNodes}
-              scope={project}
-              onChoose={(node) => focusMemory(node.id)}
-              total={snapshot.total_entities}
-              onSearchAll={
-                snapshot.truncated && !showingAll ? onShowAll : undefined
-              }
-              searchAll={searchAll}
-              onOpenSaved={openMemory}
-              onOpenDocument={openDocument}
+              projectNames={projectNames}
             />
-          )}
-          <span className="knowledge-header-space" />
-          {searchStatus}
-          {adds.length > 0 && (
+            {hasGraph && (
+              <KnowledgeSearch
+                nodes={allNodes}
+                scope={project}
+                onChoose={(node) => focusMemory(node.id)}
+                total={snapshot.total_entities}
+                onSearchAll={
+                  snapshot.truncated && !showingAll ? onShowAll : undefined
+                }
+                searchAll={searchAll}
+                onOpenSaved={openMemory}
+                onOpenDocument={openDocument}
+              />
+            )}
+            <span className="knowledge-header-space" />
+            {searchStatus}
+            {adds.length > 0 && (
+              <Menu
+                label="Add"
+                actions={adds}
+                variant="primary"
+                className="small"
+              >
+                <Plus size={15} aria-hidden />
+                Add
+              </Menu>
+            )}
             <Menu
-              label="Add"
-              actions={adds}
-              variant="primary"
+              label="More Knowledge actions"
+              actions={more}
+              iconOnly
+              variant="ghost"
               className="small"
             >
-              <Plus size={15} aria-hidden />
-              Add
+              <MoreHorizontal size={16} aria-hidden />
             </Menu>
-          )}
-          <Menu
-            label="More Knowledge actions"
-            actions={more}
-            iconOnly
-            variant="ghost"
-            className="small"
-          >
-            <MoreHorizontal size={16} aria-hidden />
-          </Menu>
-        </div>
-        {snapshot && (
-          <div className="knowledge-header-row">
-            <Segmented
-              label="Knowledge view"
-              size="sm"
-              value={
-                browsing ? (shownView === 'list' ? 'list' : 'graph') : shownView
-              }
-              onChange={setView}
-              options={views}
-            />
-            <span className="knowledge-header-space" />
-            {browsing && hasGraph && (
-              <>
-                <Segmented
-                  label="Show memories as"
-                  size="sm"
-                  value={shownView === 'list' ? 'list' : 'graph'}
-                  onChange={setView}
-                  options={[
-                    {
-                      value: 'graph',
-                      label: 'Graph',
-                      icon: <Network size={14} aria-hidden />,
-                    },
-                    {
-                      value: 'list',
-                      label: 'List',
-                      icon: <Rows3 size={14} aria-hidden />,
-                    },
-                  ]}
-                />
-                <MemoryFilters filters={filters} sources={snapshot.sources} />
-              </>
-            )}
           </div>
-        )}
-      </header>
-      <div className="knowledge-stage" ref={setStage}>
-        {error && (
-          <div className="knowledge-stage-message" role="alert">
-            <strong>Knowledge could not be refreshed</strong>
-            <p>{error}</p>
-            <Button className="small" onClick={reload}>
-              Try again
-            </Button>
-          </div>
-        )}
-        {loading && !snapshot && !error && (
-          <p className="knowledge-stage-message" role="status">
-            Loading knowledge graph…
-          </p>
-        )}
-        {snapshot && !available && (
-          <div className="knowledge-stage-message">
-            <strong>Knowledge unavailable</strong>
-            <p>{availabilityCopy(snapshot.availability)}</p>
-            <Button className="small" onClick={reload}>
-              Try again
-            </Button>
-          </div>
-        )}
-        {available && browsing && snapshot.total_entities === 0 && (
-          <EmptyMemories
-            onAdd={onAdd}
-            onImport={onImport}
-            onDocuments={addDocuments}
-          />
-        )}
-        {(reviewShown || reviewOpened) && (
-          <div className="knowledge-view-frame" hidden={!reviewShown}>
-            <div className="knowledge-review-page">
-              {reviewShown && loadReview && onLifecycle && (
-                <KnowledgeReview
-                  load={loadReview}
-                  loadRevision={async (id) =>
-                    (await loadDetail(id)).revision ?? ''
-                  }
-                  refreshKey={snapshot.revision}
-                  onOpen={openMemory}
-                  onEdit={onEdit}
-                  onLifecycle={onLifecycle}
-                />
-              )}
-              {cleanUp}
-              {/* Review is never scoped: a project hides nothing that waits. */}
-              {reviewShown && (
-                <KnowledgeDocumentsReview
-                  scope=""
-                  projectNames={projectNames}
-                />
+          {snapshot && (
+            <div className="knowledge-header-row">
+              <Segmented
+                label="Knowledge view"
+                size="sm"
+                value={
+                  browsing
+                    ? shownView === 'list'
+                      ? 'list'
+                      : 'graph'
+                    : shownView
+                }
+                onChange={setView}
+                options={views}
+              />
+              <span className="knowledge-header-space" />
+              {browsing && hasGraph && (
+                <>
+                  <Segmented
+                    label="Show memories as"
+                    size="sm"
+                    value={shownView === 'list' ? 'list' : 'graph'}
+                    onChange={setView}
+                    options={[
+                      {
+                        value: 'graph',
+                        label: 'Graph',
+                        icon: <Network size={14} aria-hidden />,
+                      },
+                      {
+                        value: 'list',
+                        label: 'List',
+                        icon: <Rows3 size={14} aria-hidden />,
+                      },
+                    ]}
+                  />
+                  <MemoryFilters
+                    filters={filters}
+                    sources={snapshot.sources}
+                    types={typesInFilters}
+                  />
+                </>
               )}
             </div>
-          </div>
-        )}
-        {available && shownView === 'activity' && (
-          <div className="knowledge-view-frame">
-            <KnowledgeActivity
-              loadChanges={loadChangeLog}
-              loadRecalls={loadRecalls}
-              refreshKey={snapshot.revision}
-              dream={dream}
-              dreamLastRun={dreamLastRun}
-              dreamRuns={dreamRuns}
-              onDream={() => void runDream()}
+          )}
+        </header>
+        <div className="knowledge-stage" ref={setStage}>
+          {error && (
+            <div className="knowledge-stage-message" role="alert">
+              <strong>Knowledge could not be refreshed</strong>
+              <p>{error}</p>
+              <Button className="small" onClick={reload}>
+                Try again
+              </Button>
+            </div>
+          )}
+          {loading && !snapshot && !error && (
+            <p className="knowledge-stage-message" role="status">
+              Loading knowledge graph…
+            </p>
+          )}
+          {snapshot && !available && (
+            <div className="knowledge-stage-message">
+              <strong>Knowledge unavailable</strong>
+              <p>{availabilityCopy(snapshot.availability)}</p>
+              <Button className="small" onClick={reload}>
+                Try again
+              </Button>
+            </div>
+          )}
+          {available && browsing && snapshot.total_entities === 0 && (
+            <EmptyMemories
+              onAdd={onAdd}
+              onImport={onImport}
+              onDocuments={addDocuments}
             />
-          </div>
-        )}
-        {available && shownView === 'documents' && (
-          <div className="knowledge-view-frame">
-            <KnowledgeDocuments
-              scope={project}
+          )}
+          {(reviewShown || reviewOpened) && (
+            <div className="knowledge-view-frame" hidden={!reviewShown}>
+              <div className="knowledge-review-page">
+                {reviewShown && loadReview && onLifecycle && (
+                  <KnowledgeReview
+                    load={loadReview}
+                    loadRevision={async (id) =>
+                      (await loadDetail(id)).revision ?? ''
+                    }
+                    refreshKey={snapshot.revision}
+                    onOpen={openMemory}
+                    onEdit={onEdit}
+                    onLifecycle={onLifecycle}
+                    suggestionsWaiting={cleanUpWaiting}
+                  />
+                )}
+                {cleanUpSlot}
+                {/* Review is never scoped: a project hides nothing that waits. */}
+                {reviewShown && (
+                  <KnowledgeDocumentsReview
+                    scope=""
+                    projectNames={projectNames}
+                  />
+                )}
+              </div>
+            </div>
+          )}
+          {available && shownView === 'activity' && (
+            <div className="knowledge-view-frame">
+              <KnowledgeActivity
+                loadChanges={loadChangeLog}
+                loadRecalls={loadRecalls}
+                refreshKey={snapshot.revision}
+                dream={dream}
+                dreamLastRun={dreamLastRun}
+                dreamRuns={dreamRuns}
+                onDream={() => void runDream()}
+              />
+            </div>
+          )}
+          {available && shownView === 'documents' && (
+            <div className="knowledge-view-frame">
+              <KnowledgeDocuments
+                scope={project}
+                projectNames={projectNames}
+                focusId={documentFocus}
+                addRequest={documentAdds}
+              />
+            </div>
+          )}
+          {hasGraph && browsing && (
+            <MemoriesView
+              snapshot={snapshot}
+              view={shownView === 'list' ? 'list' : 'graph'}
+              filters={filters}
+              typesInFilters={typesInFilters}
               projectNames={projectNames}
-              focusId={documentFocus}
-              addRequest={documentAdds}
+              selectedId={selectedId}
+              onSelect={(id) => void select(id)}
+              graphRef={graphRef}
+              graphStatus={graphStatus}
+              onGraphStatus={setGraphStatus}
+              checked={checked}
+              onCheck={checkable ? toggleChecked : undefined}
+              onDeleteChecked={deleteChecked}
+              onClearChecked={() => setChecked(new Set())}
+              onOpenReview={reviewable ? () => setView('review') : undefined}
+              showingAll={showingAll}
+              onShowAll={onShowAll}
+              announce={setAnnouncement}
+              scopedOut={scopedOut}
+              onShowEverything={() => setProject('')}
             />
-          </div>
-        )}
-        {hasGraph && browsing && (
-          <MemoriesView
-            snapshot={snapshot}
-            view={shownView === 'list' ? 'list' : 'graph'}
-            filters={filters}
-            projectNames={projectNames}
-            selectedId={selectedId}
-            onSelect={(id) => void select(id)}
-            graphRef={graphRef}
-            graphStatus={graphStatus}
-            onGraphStatus={setGraphStatus}
-            checked={checked}
-            onCheck={checkable ? toggleChecked : undefined}
-            onDeleteChecked={deleteChecked}
-            onClearChecked={() => setChecked(new Set())}
-            onOpenReview={reviewable ? () => setView('review') : undefined}
-            showingAll={showingAll}
-            onShowAll={onShowAll}
-            announce={setAnnouncement}
-            scopedOut={scopedOut}
-            onShowEverything={() => setProject('')}
-          />
-        )}
-        {(dream.message || dreamError) && (
-          <p
-            className="knowledge-dream-status"
-            data-tone={
-              dream.state === 'error' || dreamError
-                ? 'danger'
-                : dream.state === 'success'
-                  ? 'success'
-                  : 'accent'
-            }
-            role={dream.state === 'error' || dreamError ? 'alert' : 'status'}
-          >
-            {dreamError || dream.message}
+          )}
+          {(dream.message || dreamError) && (
+            <p
+              // Activity's first run says it already: announced, not repeated.
+              className={
+                says.listed && !dreamError && shownView === 'activity'
+                  ? 'visually-hidden'
+                  : 'knowledge-dream-status'
+              }
+              data-tone={
+                dream.state === 'error' || dreamError
+                  ? 'danger'
+                  : dream.state === 'success'
+                    ? 'success'
+                    : 'accent'
+              }
+              role={dream.state === 'error' || dreamError ? 'alert' : 'status'}
+            >
+              {dreamError || says.text}
+            </p>
+          )}
+          <p className="visually-hidden" aria-live="polite">
+            {announcement}
           </p>
-        )}
-        <p className="visually-hidden" aria-live="polite">
-          {announcement}
-        </p>
-        {stage && (
-          <MemoryPanel
-            services={props}
-            container={stage}
-            memory={selectedNode}
-            detail={selectedId ? details[selectedId] : undefined}
-            onClose={() => setSelectedId(null)}
-            onOpenMemory={openMemory}
-            onReload={readDetail}
-          />
-        )}
-      </div>
-    </section>
+          {stage && (
+            <MemoryPanel
+              services={props}
+              container={stage}
+              memory={selectedNode}
+              detail={selectedId ? details[selectedId] : undefined}
+              onClose={() => setSelectedId(null)}
+              onOpenMemory={openMemory}
+              onReload={readDetail}
+            />
+          )}
+        </div>
+      </section>
+      {cleanUpOnce}
+    </>
   );
 }
 

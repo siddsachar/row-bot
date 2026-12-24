@@ -1,5 +1,7 @@
 """The featured app catalog: real routes, sourced facts, findable by name and job, featured first."""
 import json
+from pathlib import Path
+import re
 
 import pytest
 
@@ -77,6 +79,16 @@ def test_discover_opens_on_featured_apps_and_the_top_50_connect_by_name(shipped)
         assert rows and rows[0]["app"] and rows[0]["app"]["id"] == app.id, app.id
 
 
+def test_a_name_made_of_everyday_words_says_whether_it_reads_as_one():
+    """"send a plain text email" once offered Plain. Whoever adds such an app decides, beside it in apps.json:
+    "ordinary_name": true (Plain, Box) or false (Slack, Notion: people who write the word mean the app)."""
+    ordinary = set((Path(__file__).parents[2] / "fixtures" / "ordinary_words.txt").read_text(encoding="utf-8").split())
+    rows = json.loads(apps._PATH.read_text(encoding="utf-8"))["apps"]
+    undecided = [row["name"] for row in rows if "ordinary_name" not in row
+                 and all({word, word.removesuffix("s")} & ordinary for word in re.findall(r"[^\W_]+", row["name"].casefold()))]
+    assert undecided == []
+
+
 def test_a_shared_hosting_subdomain_never_borrows_a_vendor_badge():
     netlify = apps.catalog()[0]["netlify"]
     assert apps.verified(netlify, ["endpoint:netlify-mcp.netlify.app"])  # The endpoint Netlify documents.
@@ -121,10 +133,10 @@ def test_an_app_opens_with_the_way_its_entry_leads_with_and_admins_tools_come_la
 
 @pytest.mark.slow
 def test_a_server_its_vendor_ended_is_listed_after_the_one_that_replaced_it(shipped):
-    """The real Registry still lists PagerDuty's and Browserbase's archived servers."""
-    for app_id, lead in (("pagerduty", "pagerduty-mcp"), ("browserbase", "browserbase-mcp")):
-        shown = ways_shown(app_id)
-        assert shown[0] == lead and len(shown) > 1 and shown[-1].startswith("mcp:official:io.github."), shown
+    """The real Registry still lists Browserbase's archived server."""
+    shown = ways_shown("browserbase")
+    assert shown[0] == "browserbase-mcp" and len(shown) > 1 and shown[-1].startswith("mcp:official:io.github."), shown
+    assert ways_shown("pagerduty") == ["pagerduty-mcp"]  # Its Registry record is the hosted server now, so it is that way.
     assert ways_shown("redis") == ["redis-mcp", "redis-cloud-mcp"]  # The Registry's copy of a reviewed way is that way.
 
 
@@ -168,6 +180,23 @@ def test_elevenlabs_is_known_by_any_of_its_addresses_and_says_what_its_permissio
     assert apps.match(apps.recipe_refs({"url": "https://api.elevenlabs.io.example.test/v1/mcp"})) is None
     assert apps.verified(app, apps.registry_refs("io.elevenlabs/mcp"))
     assert not apps.verified(app, apps.registry_refs("com.example/elevenlabs"))
+
+
+def test_a_host_customers_share_has_a_reviewed_address_of_its_own(tmp_path, monkeypatch):
+    """Without one, nothing there would be the vendor's any more, its own recipe included."""
+    row = {"id": "example", "name": "Example", "publisher": "Example", "category": "data", "summary": "An example.",
+           "refs": ["endpoint:mcp.example.test"], "variants": ["hosted_mcp"]}
+
+    def load(**listed):
+        path = tmp_path / "apps.json"
+        path.write_text(json.dumps({"schema_version": 2, "apps": [{**row, **listed}]}), encoding="utf-8")
+        monkeypatch.setattr(apps, "_PATH", path)
+        return apps.catalog.__wrapped__()[0]["example"]
+    assert load(shared_hosts=["mcp.example.test"], ways=[HOSTED]).shared_hosts == ("mcp.example.test",)
+    for listed in ({"shared_hosts": ["mcp.example.test"]}, {"shared_hosts": ["mcp.example.test"], "ways": [LOCAL]},
+                   {"shared_hosts": ["other.example.test"], "ways": [HOSTED]}):
+        with pytest.raises((ValueError, TypeError)):
+            load(**listed)
 
 
 HOSTED = {"kind": "hosted", "auth": "oauth", "endpoint": "https://mcp.example.test/mcp", "reviewed": "2026-12-24"}

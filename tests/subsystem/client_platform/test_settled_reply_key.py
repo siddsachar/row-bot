@@ -7,13 +7,13 @@ memory only: a saved answer read in afresh has none.
 """
 from __future__ import annotations
 
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, ToolMessage
 import pytest
 
 from row_bot.api.v1.schemas import TranscriptRow
 from row_bot.projection.conversation import ConversationProjection
 from tests.contracts.client_platform.test_headless_lifecycle import platform, submit
-from tests.helpers.client_platform_fakes import CheckpointCommit, ScriptedAgentStream, fixture_id
+from tests.helpers.client_platform_fakes import CheckpointCommit, ScriptedAgentStream, StreamBarrier, fixture_id
 
 # ruff: noqa: F401, F811 -- the imported pytest fixture is requested by name.
 
@@ -117,3 +117,116 @@ def test_a_key_goes_with_its_saved_row():
     projection.install_rows(CHAT, "c4", [ASKED, _saved("answer", "Another clip.")])
 
     assert _keys(projection) == {"user:submission:asked": None, "assistant:checkpoint:answer": None}
+
+
+def _step(message_id: str, text: str) -> dict:
+    return _saved(message_id, text, tool_call_ids=[f"call-{message_id}"])
+
+
+def _step_keys(projection: ConversationProjection) -> dict[str, str | None]:
+    return {row_id.removeprefix("assistant:checkpoint:"): key for row_id, key in _keys(projection).items()
+            if row_id.startswith("assistant:checkpoint:")}
+
+
+def test_each_step_saved_while_its_turn_works_takes_its_own_live_rows_key():
+    projection = ConversationProjection("epoch")
+    projection.install_rows(CHAT, "c1", [ASKED])
+    one = _stream(projection, "one", "Checking.")
+    projection.install_rows(CHAT, "c2", [ASKED, _step("a", "Checking.")])
+    assert _step_keys(projection) == {"a": one}
+
+    # The next step begins with the same words, and then is saved with just those: it is never the first step's.
+    two = _stream(projection, "two", "Checking.")
+    assert _step_keys(projection) == {"a": one}
+    projection.install_rows(CHAT, "c3", [ASKED, _step("a", "Checking."), _step("b", "Checking.")])
+    assert _step_keys(projection) == {"a": one, "b": two}
+
+    # The turn ends, bound or not: each keeps the key it had.
+    projection.settle_live(CHAT, one, adopted=False, settled_as="assistant:checkpoint:a")
+    projection.settle_live(CHAT, two, adopted=False)
+    assert _step_keys(projection) == {"a": one, "b": two}
+
+
+def test_a_live_row_never_keys_a_step_saved_before_it_began_or_of_another_turn():
+    projection = ConversationProjection("epoch")
+    projection.install_rows(CHAT, "c1", [ASKED])
+    # A step whose live row went with its turn's pause; the turn goes on, and its next words begin the same.
+    projection.install_rows(CHAT, "c2", [ASKED, _step("a", "Checking.")])
+    later = _stream(projection, "later", "Checking.")
+    assert _step_keys(projection) == {"a": None}
+    projection.settle_live(CHAT, later, adopted=False)
+
+    # The next turn's live row, begun before the person's message was read in: only that turn's step takes it.
+    begun = _stream(projection, "next", "Done.")
+    again = {**ASKED, "id": "user:submission:again", "message_id": "again"}
+    projection.install_rows(CHAT, "c3", [ASKED, _step("a", "Checking."), _step("late", "Done."), again])
+    assert _step_keys(projection) == {"a": None, "late": None}
+    projection.install_rows(CHAT, "c4", [ASKED, _step("a", "Checking."), _step("late", "Done."), again,
+                                         _step("b", "Done.")])
+    assert _step_keys(projection) == {"a": None, "late": None, "b": begun}
+
+
+def test_steps_that_cannot_be_told_apart_take_no_key():
+    projection = ConversationProjection("epoch")
+    projection.install_rows(CHAT, "c1", [ASKED])
+    _stream(projection, "one", "Checking.")
+    _stream(projection, "two", "Checking.")
+    projection.install_rows(CHAT, "c2", [ASKED, _step("a", "Checking."), _step("b", "Checking.")])
+    assert _step_keys(projection) == {"a": None, "b": None}
+
+    # One live row that says two steps, or more than its step, is neither's.
+    projection = ConversationProjection("epoch")
+    projection.install_rows(CHAT, "c1", [ASKED])
+    _stream(projection, "one", "Checking. Found it.")
+    projection.install_rows(CHAT, "c2", [ASKED, _step("a", "Checking."), _step("b", "Found it.")])
+    assert _step_keys(projection) == {"a": None, "b": None}
+
+
+@pytest.mark.parametrize("ends", ["stopped", "interrupted"])
+@pytest.mark.parametrize("read_first", [True, False])
+def test_a_turn_that_ends_between_a_steps_save_and_its_tool_keeps_each_steps_key(platform, ends, read_first):
+    """Its words were drawn anew, fading in a second time, when the chat was read between a step and its tool."""
+    from row_bot.runtime import admissions
+
+    first, second = fixture_id(f"{ends}-first"), fixture_id(f"{ends}-second")
+    call = {"name": "workspace_list", "args": {}}
+    barrier = StreamBarrier()
+
+    class Steps(ScriptedAgentStream):
+        """Each model step in a segment of its own, as the agent streams it."""
+        def stream(self, text, enabled_tools, config, *, stop_event=None):
+            for event in super().stream(text, enabled_tools, config, stop_event=stop_event):
+                if event[0] == "segment":
+                    event = ("platform_segment", {"segment_id": admissions.start_segment(
+                        config["configurable"]["platform_pass_id"])})
+                yield event
+
+    script = [("segment", None), ("token", "Let me look."),
+              CheckpointCommit((AIMessage(content="Let me look.", id=first, tool_calls=[{**call, "id": "c1"}]),
+                                ToolMessage(content="3 files", tool_call_id="c1", id=fixture_id(f"{ends}-r1")))),
+              ("segment", None), ("token", "Now the notes."),
+              CheckpointCommit((AIMessage(content="Now the notes.", id=second, tool_calls=[{**call, "id": "c2"}]),)),
+              barrier]
+    if ends == "interrupted":
+        script.append(RuntimeError("the tool never started"))
+    handle = platform.registry.get(submit(platform, Steps(tuple(script)), ends)["execution_id"])
+    assert barrier.entered.wait(10)
+    streamed = {event["payload"]["row_id"]: event["payload"]["public_text_delta"]
+                for event in platform.projection.events_since(CHAT, "0")["events"]
+                if event["type"] == "transcript.delta"}
+    expected = {f"assistant:checkpoint:{step}": next(row_id for row_id, text in streamed.items() if text == words)
+                for step, words in ((first, "Let me look."), (second, "Now the notes."))}
+
+    def keys() -> dict[str, str | None]:
+        return {row["id"]: row.get("live_row_id") for row in platform.snapshot(CHAT)["rows"]
+                if row["role"] == "assistant"}
+
+    if read_first:
+        assert keys() == expected
+    if ends == "stopped":
+        platform.stop_conversation(CHAT)
+    barrier.release.set()
+    assert handle.producer_done.wait(10)
+    after = keys()
+    assert {row_id: after.get(row_id) for row_id in expected} == expected
+    assert all(key is None for row_id, key in after.items() if row_id not in expected)

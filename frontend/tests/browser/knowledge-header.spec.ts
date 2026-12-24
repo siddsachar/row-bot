@@ -6,6 +6,7 @@ import {
   screenshot,
   test,
 } from './evidence';
+import { dreams, memoryChanges } from './knowledge-activity-helpers';
 
 // Home › Knowledge's header and views (5.6 B2), end to end on the fixture
 // app: + Add › Memory saves a memory, Review settles one Row-Bot was unsure
@@ -155,5 +156,52 @@ for (const appearance of ['light', 'dark'] as const) {
         .getByRole('radiogroup', { name: 'Show memories as' })
         .getByRole('radio', { name: 'List' }),
     ).toBeChecked();
+  });
+}
+
+for (const appearance of ['light', 'dark'] as const) {
+  test(`Activity says what a Dream Cycle run and each change did (${appearance})`, async ({
+    page,
+  }, info) => {
+    test.skip(phone(info), 'phone-memory.spec.ts covers the phone.');
+    await knowledge(page, 'seeded');
+    await dreams(page, 'finished');
+    await memoryChanges(page);
+    await page.emulateMedia({ colorScheme: appearance });
+    await page.goto('/app-v2/?tab=knowledge&view=activity');
+    const cycle = page.getByRole('region', { name: 'Dream Cycle' });
+    await cycle.getByRole('button', { name: 'Run Dream Cycle' }).click();
+    await page
+      .getByRole('alertdialog', { name: 'Run Dream Cycle now?' })
+      .getByRole('button', { name: 'Run Dream Cycle' })
+      .click();
+    const runs = cycle.getByRole('list', { name: 'Dream Cycle runs' });
+    await expect(runs.getByRole('listitem')).toHaveText([
+      /^Tidied up.*1 merge · 1 new link$/,
+      /^Nothing to tidy/,
+    ]);
+    // Announced, and shown once: as the first run in the list.
+    await expect(
+      page.getByRole('status').filter({ hasText: 'Tidied up' }),
+    ).toHaveClass('visually-hidden');
+    const changes = page.getByRole('region', { name: 'Memory changes' });
+    await expect(changes.getByRole('listitem')).toHaveText([
+      /^You undid a review/,
+      /^You added or changed this/,
+      /^Waiting for your review/,
+      /^Dream Cycle replaced this with a newer memory/,
+      /^You forgot what a document taught.*10 memories$/,
+    ]);
+    await assertNoOverflow(page);
+    await screenshot(page, info, `knowledge-activity-words-${appearance}`);
+    await accessibility(page, info, `knowledge-activity-${appearance}`);
+
+    // The stored values are there for support, on request.
+    await expect(changes).not.toContainText('user_modified');
+    await changes
+      .getByRole('button', { name: 'Details of Memory changes' })
+      .click();
+    await expect(changes).toContainText('user_modified · by manual');
+    await screenshot(page, info, `knowledge-activity-details-${appearance}`);
   });
 }

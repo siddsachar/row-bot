@@ -34,6 +34,17 @@ def received(field: str, done: int) -> None:
             _RUNNING[field] = done
 
 
+def search_model_download() -> tuple[int, int] | None:
+    """The bytes received and the size of the search model's download or repair running now; None when none is."""
+    from row_bot.embedding_config import LOCAL_MODELS, get_embedding_config
+
+    with _LOCK:
+        done = next((_RUNNING[field] for field in ("local_model.download", "local_model.repair")
+                     if field in _RUNNING), None)
+    model = LOCAL_MODELS.get(str(get_embedding_config().get("local_model")))
+    return None if done is None or model is None else (done, int(model["download_bytes"]))
+
+
 def _folder_bytes(folder: Path) -> int:
     """ModelScope tells nobody how far it is, but only ever appends to its files, so they say it.
 
