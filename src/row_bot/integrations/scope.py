@@ -294,10 +294,14 @@ def suggestions(need: str) -> list[dict]:
     listed = [row for row in search(need, "catalog") if row["compatibility"] != "unsupported"]
     backed = [row for row in listed if row["label"] != "community"]
     backed = [row for row in backed if row["match"] != "description"] or backed  # A mention alone never pads the card.
-    if backed:
-        return _once(filter(None, (app_card(row["id"]) for row in backed)))
-    for app in apps.named(need, loosely=True):
+    guessed = apps.named(need, loosely=True)
+    if backed:  # An app perhaps named ("tickets in plain") comes first, never instead of what the words ask for.
+        found = [card for app in guessed if apps.on_topic(app, need) for card in own(app)]
+        return _once([*found, *filter(None, (app_card(row["id"]) for row in backed))])
+    for app in guessed:
         found += own(app)
+    if not found and (task := apps.task_in(need)):  # "send a plain text email" asks to send an email.
+        return suggestions(task)
     return _once(found) or _once(card for name in _brands(need) for card in _community(need, name=name)) or _community(need)
 
 
@@ -341,7 +345,7 @@ def _community(need: str, vendor: App | None = None, name: str = "") -> list[dic
         own_domain = not vendor and not namespace.startswith("io.github.") and index.owner_label(namespace) in asked
         well_kept = not name and sources.standing(listed[0], now) >= sources.BEST_STANDING
         if (own_domain or well_kept) and (card := app_card(row["id"])):
-            kept.append((not own_domain, card))
+            kept.append((not own_domain, {**card, "about": listed[0]["description"][:160]}))
     return [card for _, card in sorted(kept, key=lambda item: item[0])][:MAX_COMMUNITY]
 
 

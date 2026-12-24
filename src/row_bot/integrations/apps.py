@@ -8,6 +8,7 @@ the vendor is decided by rule (``verified``), never by its name.
 """
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, field, fields
 from datetime import date
@@ -129,6 +130,7 @@ class App:
     sources: tuple[str, ...] = ()
     note: str = ""  # What to know before setting it up (an admin it needs, say), on its page.
     see_also: str = ""  # Another app's id the note points to.
+    ordinary_name: bool = False  # Its name reads as everyday words: "make a slide deck" doesn't name Make.
     ways: tuple[Way, ...] = ()  # The vendor's own ways, reviewed; the one a card opens is ``lead``.
 
     def ref(self, *, verified: bool = False) -> dict:
@@ -245,6 +247,7 @@ def catalog() -> tuple[dict[str, App], dict[str, str]]:
                 or (app.icon and not re.fullmatch(r"si:[a-z0-9]{1,64}", app.icon))
                 or (app.featured_rank is not None and (app.featured_rank < 1 or app.featured_rank in ranks))
                 or not _local_check(dict(app.local_check)) or len(app.note) > 256 or not _valid_ways(app)
+                or type(app.ordinary_name) is not bool
                 or (app.see_also and not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", app.see_also))):
             raise ValueError("invalid_app_catalog: " + app.id)
         ranks.add(app.featured_rank)
@@ -432,14 +435,11 @@ def names(app: App | None) -> list[str]:
     return [app.name, *app.synonyms, *app.jobs] if app else []
 
 
-# App names that are ordinary words too: "make a slide deck" doesn't name Make, "tasks in Linear" names Linear.
-ORDINARY_NAMES = frozenset({
-    "blender", "box", "coda", "exa", "front", "granola", "honeycomb", "intercom", "linear", "lucid", "make", "mercury",
-    "neon", "railway", "ramp", "render", "replicate", "resend", "square", "stitch", "stripe", "x"})
 # Words around a name that ask for nothing but the app itself ("connect my Box account").
 _ASKING = frozenset("a account add an app apps connect connection connector for in integration link mcp my of official on "
                     "open plugin please server set the to tool tools up use using with".split())
 _PLACING = frozenset("at from in into my on our using via with".split())
+_FILLER = frozenset("about back find from into keep make more only some than that their them then this what when with your".split())
 _DETERMINERS = frozenset("a an another it me my some sure that the them this us your".split())
 
 
@@ -457,8 +457,42 @@ def _name_index() -> tuple[re.Pattern, dict[str, App], re.Pattern | None, dict[s
         for synonym in app.synonyms:
             owners.setdefault(synonym.casefold(), set()).add(app.id)
     only = {synonym: catalog()[0][next(iter(ids))] for synonym, ids in owners.items()
-            if len(ids) == 1 and len(synonym) > 2 and synonym not in by_name and synonym not in ORDINARY_NAMES}
+            if len(ids) == 1 and len(synonym) > 2 and synonym not in by_name}
     return pattern(by_name) or re.compile(r"(?!)"), by_name, pattern(only), only
+
+
+def _content(*texts: str) -> set[str]:
+    """The telling words of a text, one form for one and many ("meetings", "meeting")."""
+    words = {word for text in texts for word in re.findall(r"[^\W_]{3,}", text.casefold())} - _FILLER - _ASKING
+    return {re.sub(r"(?<=[^s])s$", "", word) for word in words}
+
+
+@cache
+def _topics() -> tuple[dict[str, set[str]], dict[str, set[str]]]:
+    """The words of what each app is for, and of each category's apps together."""
+    each = {app.id: _content(app.summary, *app.synonyms, *app.jobs, *app.example_prompts) for app in catalog()[0].values()}
+    kinds: dict[str, set[str]] = {}
+    for app in catalog()[0].values():
+        kinds.setdefault(app.category, set()).update(each[app.id])
+    return each, kinds
+
+
+def on_topic(app: App, text: str) -> bool:
+    """Whether a text also speaks of what an app is for ("tickets in plain", never "in plain text")."""
+    return bool((_content(text) - _content(app.name)) & _topics()[0][app.id])
+
+
+def task_in(text: str) -> str:
+    """The job of an app that a text asks for among other words: "send an email" in "send a plain text email". Two
+    words at least, since one ("add") says nothing; the most telling one, then the one most apps do."""
+    asked, jobs = _content(text), Counter(job for app in catalog()[0].values() for job in app.jobs)
+    found = [job for job in jobs if job != text and 1 < len(_content(job)) and _content(job) <= asked]
+    return max(found, key=lambda job: (len(_content(job)), jobs[job], job), default="")
+
+
+def _product(app: App, word: str) -> bool:
+    """Whether a synonym is itself a product's name: the directory writes it as one (Google's "Gmail", never "email")."""
+    return any(re.search(rf"(?<=[\w,] ){re.escape(word)}(?!\w)", text) for text in (app.summary, *app.example_prompts))
 
 
 def _called(app: App, text: str, hit: re.Match, loosely: bool) -> bool:
@@ -472,26 +506,34 @@ def _called(app: App, text: str, hit: re.Match, loosely: bool) -> bool:
         return False
     if hit.group() == app.name:
         return bool(before) or loosely
-    return loosely and len(app.name) > 1 and before[-1:] != [] and before[-1] in _PLACING
+    if not loosely or len(app.name) < 2 or before[-1:] and before[-1] in {"a", "an", "another", "some"}:
+        return False  # "a sanity check".
+    if after and on_topic(app, after[0]):  # "craft docs", "my zoom meetings"; not "fathom why".
+        return True
+    if not before or before[-1] not in _PLACING or before[-2:-1] == ["it"] or after and after[0] not in _ASKING:
+        return False  # "model it in clay", "in plain text".
+    return bool((_content(text) - _content(app.name)) & _topics()[1][app.category])
 
 
 def named(text: str, *, loosely: bool = False) -> list[App]:
     """The apps a text calls by name, as whole words: "Canva" is never found in "Canvas". A name that is an
-    ordinary word counts when it is all that is asked for, or when it is written as the name after other words.
-    ``loosely``, for when nothing better was found: also an ordinary name that comes first ("Linear zzqx") or
-    in small letters ("tasks in linear"), and a product that is part of another app ("Jira tickets")."""
+    ordinary word (``ordinary_name`` in the directory) counts when it is all that is asked for, or when it is
+    written as the name after other words: "tickets in Plain", never "a plain text email". ``loosely``, a guess
+    that never replaces what else answers: also an ordinary name that comes first ("Linear zzqx") or in small
+    letters beside what the app is for ("tasks in linear"), and a product that is part of another app ("Jira tickets")."""
     text = str(text or "").replace("_", " ")
     names_, by_name, synonyms, by_synonym = _name_index()
     found: dict[str, App] = {}
     for hit in names_.finditer(text):
         app = by_name[hit.group().casefold()]
-        if app.name.casefold() in ORDINARY_NAMES and not _called(app, text, hit, loosely):
+        if app.ordinary_name and not _called(app, text, hit, loosely):
             continue
         found.setdefault(app.id, app)
     if loosely and synonyms is not None:
         for hit in synonyms.finditer(text):
-            if hit.group()[0].isupper():
-                app = by_synonym[hit.group().casefold()]
+            app = by_synonym[hit.group().casefold()]
+            # A sentence's first word is written large whatever it is: "Upload my video" doesn't name an app.
+            if hit.group()[0].isupper() and (hit.start() or _product(app, hit.group())):
                 found.setdefault(app.id, app)
     return list(found.values())
 

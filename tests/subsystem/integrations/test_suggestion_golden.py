@@ -168,6 +168,39 @@ def test_an_ordinary_word_is_an_app_only_when_it_is_written_as_one(text, found):
     assert [one.id for one in apps.named(text)] == found
 
 
+@pytest.mark.parametrize("need", [
+    "add a keyboard shortcut", "craft a cover letter", "a mural for my wall", "model it in clay", "write a guru guide",
+    "fathom why it broke", "a convex lens", "an expo stand", "a pylon next to the road", "ask the clerk", "a lovable character",
+    "do a sanity check on this", "sort these in plain text", "zoom in on this photo", "Craft a cover letter",
+    "Modelling clay ideas", "Rendering my kitchen plans",
+])
+def test_an_everyday_word_offers_no_app_of_that_name(need):
+    assert scope.suggestions(need) == []
+
+
+@pytest.mark.parametrize(("need", "first"), [
+    ("plain", "Plain"), ("Plain", "Plain"), ("tickets in Plain", "Plain"), ("tickets in plain", "Plain"), ("connect Clay", "Clay"),
+    ("connect clay", "Clay"), ("Craft docs", "Craft"), ("craft docs", "Craft"), ("tasks in linear", "Linear"),
+    ("my Shortcut stories", "Shortcut"), ("the zoom call", "Zoom"), ("Better Stack", "Better Stack"),
+])
+def test_an_app_with_an_everyday_name_is_found_when_the_words_are_about_it(need, first):
+    assert scope.suggestions(need)[0]["name"].startswith(first)
+
+
+@pytest.mark.parametrize("need", ["send an email", "send a plain text email", "Send a plain email to my landlord"])
+def test_an_everyday_word_never_pushes_out_what_the_sentence_asks_for(need):
+    offered = [card["item_id"] for card in scope.suggestions(need)]
+    assert offered[:2] == ["builtin:account:google", "builtin:account:microsoft"]
+    assert not any("plain" in item for item in offered)
+
+
+def test_a_community_servers_own_words_reach_the_model_so_it_can_say_what_it_doesnt_cover(local):
+    answer = json.loads(suggest_apps("play some jazz on my Spotify"))
+    assert answer["community"][0] == {"name": "Spotify MCP", "says": "Play and search Spotify from any assistant, with playlists."}
+    assert "whether to add it is their choice" in answer["next"]
+    assert "community" not in json.loads(suggest_apps("ElevenLabs"))
+
+
 def test_a_product_under_another_apps_name_is_found_when_nothing_else_is(local):
     assert [one.id for one in apps.named("Jira zzqx board", loosely=True)] == ["atlassian"]
     assert apps.named("Jira zzqx board") == []
