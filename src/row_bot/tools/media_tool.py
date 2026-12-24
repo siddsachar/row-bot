@@ -57,7 +57,7 @@ def _looks(kind: str, name: str) -> str:
 
 def _media_find(query: str = "", kind: Literal["", "image", "video", "audio", "character", "style"] = "",
                 limit: int = 20) -> str:
-    from row_bot import media_library
+    from row_bot import chat_file_delete, media_library
 
     if kind in media_library.LOOKS:
         return _looks(kind, query)
@@ -65,12 +65,15 @@ def _media_find(query: str = "", kind: Literal["", "image", "video", "audio", "c
     if not found:
         return "Nothing in the media library matches." if query or kind else "The media library is empty."
     lines = [f"{len(found)} item(s), newest first:"]
+    chats = {item["ref"].rpartition(":")[0] for item in found}
+    back = frozenset().union(*(chat_file_delete.brought_back(chat) for chat in chats))
     for item in found:
+        undone = " · deleted earlier, but the person brought it back with Undo: it is here" if item["ref"] in back else ""
         tags = f" · tags: {', '.join(item['tags'])}" if item["tags"] else ""
         parts = f", {item['parts']} parts" if item["parts"] > 1 else ""
         lines.append(f"- {item['name']} ({item['kind']}{parts}, {_size(item['size'])}{_recorded(item['ref'])}) · "
                      f"{item['ref']} · from "
-                     f"“{item['conversation_title']}” · {item['added_at'][:16].replace('T', ' ')}{tags}")
+                     f"“{item['conversation_title']}” · {item['added_at'][:16].replace('T', ' ')}{tags}{undone}")
     return "\n".join(lines)
 
 

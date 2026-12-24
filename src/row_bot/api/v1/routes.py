@@ -7241,9 +7241,11 @@ def create_router(
     async def deleted_file(hold_id: str, request: Request) -> JSONResponse:
         """What a step deleted, for its card: no item once it can't be undone any more."""
         await session(request, lane="view")
-        from row_bot.chat_file_delete import find
+        from row_bot.chat_file_delete import find, undone
 
-        return await respond(request, dto.ChatFileDeleteResult, {"item": await call(find, hold_id[:32]), "why": ""})
+        item = await call(find, hold_id[:32])
+        return await respond(request, dto.ChatFileDeleteResult, {
+            "item": item, "why": "", "back": item is None and await call(undone, hold_id[:32])})
 
     @router.post("/conversations/{conversation_id}/files/undo-delete")
     async def chat_file_undo_delete(conversation_id: str, request: Request) -> JSONResponse:

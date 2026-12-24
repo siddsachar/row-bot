@@ -7828,6 +7828,7 @@ export type ChatFileDeletePlan = {
   "why"?: string;
 };
 export type ChatFileDeleteResult = {
+  "back"?: boolean;
   "item": DeletedChatFile | null;
   "why"?: string;
 };
@@ -25085,6 +25086,7 @@ const wireSchemas: Record<string, any> = {
 "additionalProperties": false,
 "description": "What a delete or its Undo did: the item, or None and why it wasn't done, in words.",
 "properties": {
+"back": {"default":false,"title":"Back","type":"boolean"},
 "item": {"anyOf":[{"$ref":"#/$defs/DeletedChatFile"},{"type":"null"}]},
 "why": {"default":"","maxLength":600,"title":"Why","type":"string"},
 },

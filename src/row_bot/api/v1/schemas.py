@@ -7991,6 +7991,8 @@ class ChatFileDeleteResult(WireModel):
     """What a delete or its Undo did: the item, or None and why it wasn't done, in words."""
     item: DeletedChatFile | None
     why: str = Field(default="", max_length=600)
+    # A deleted file a step's card asks about: Undo brought it back, and it is still there.
+    back: bool = False
 
 
 class OutputPage(WireModel):

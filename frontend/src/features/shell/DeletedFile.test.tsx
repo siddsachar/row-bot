@@ -263,6 +263,22 @@ it('a step’s card offers Undo while the file can come back, and only says so a
   expect(within(card).queryByRole('button')).toBeNull();
 });
 
+it('a step’s card says its file is back after a reload too', async () => {
+  runtime.deletedFile.mockResolvedValue({ item: null, why: '', back: true });
+  show(
+    <DeletedFileCard
+      holdId="del-0123456789ab"
+      title="Recording 61"
+      live={false}
+    />,
+  );
+  await settle();
+  const card = screen.getByRole('group', {
+    name: 'Brought back “Recording 61”',
+  });
+  expect(within(card).queryByRole('button')).toBeNull();
+});
+
 it('a deleted file says so where it was shown, with nothing to retry', async () => {
   runtime.download.mockRejectedValue({ code: 'not_found' });
   show(

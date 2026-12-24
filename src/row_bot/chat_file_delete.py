@@ -10,7 +10,8 @@ calendar clock and the computer's running clock both say ten minutes passed: eit
 date; a data folder now on another computer). A hold whose record can't be read is kept.
 
 The hold's record says what is happening before it happens: ``moving`` (cut short, everything goes back),
-``held``, or ``ending`` (cut short, the delete is finished).
+``held``, or ``ending`` (cut short, the delete is finished). After Undo the record alone stays, as ``undone``, until
+the same files are deleted again: the step that deleted them, and Row-Bot, can tell they are back.
 
 Nothing still in use is deleted (``in_use``): the refusal names what uses it, never where the file is.
 """
@@ -38,7 +39,7 @@ _RECORD = "hold.json"
 _RETRY_SECONDS = 60.0  # A file held open by another program: tried again after this long.
 _OPEN_ELSEWHERE = "It’s open somewhere. Close it and try again."
 _GONE = "It’s already gone for good: the 10 minutes to undo it are over."
-State = Literal["moving", "held", "ending"]
+State = Literal["moving", "held", "ending", "undone"]
 
 
 class DeleteError(ValueError):
@@ -251,7 +252,7 @@ def _read(folder: Path) -> Hold | None:
     from row_bot.media_library import REF
 
     good = (hold.hold_id == folder.name and hold.conversation_id == folder.parent.parent.name
-            and hold.state in ("moving", "held", "ending") and hold.files
+            and hold.state in ("moving", "held", "ending", "undone") and hold.files
             and all(REF.fullmatch(file["ref"]) and file["ref"].rpartition(":")[0] == hold.conversation_id
                     for file in hold.files))
     return hold if good else None
@@ -286,7 +287,7 @@ def seconds_left(folder: Path, hold: Hold) -> float:
 
 def held_names(conversation_id: str) -> list[dict[str, str]]:
     """The held files' names in one chat, each with its output: a new file doesn't take one."""
-    return [file for _folder, hold in _all(conversation_id) for file in hold.files]
+    return [file for _folder, hold in _all(conversation_id) if hold.state != "undone" for file in hold.files]
 
 
 def view(folder: Path, hold: Hold) -> dict[str, Any]:
@@ -308,6 +309,20 @@ def find(hold_id: str) -> dict[str, Any] | None:
         return None
     return next((view(folder, hold) for folder in _folders() if folder.name == hold_id
                  and (hold := _read(folder)) is not None and hold.state == "held"), None)
+
+
+def undone(hold_id: str) -> bool:
+    """Whether something deleted was brought back with Undo, and is still in its chat."""
+    if not HOLD_ID.fullmatch(hold_id):
+        return False
+    return any(folder.name == hold_id and (hold := _read(folder)) is not None and hold.state == "undone"
+               and (folder.parent.parent / _names(hold.files[0]["ref"])[0]).is_file() for folder in _folders())
+
+
+def brought_back(conversation_id: str) -> frozenset[str]:
+    """The files of one chat that were deleted and then brought back with Undo."""
+    return frozenset(file["ref"] for _folder, hold in _all(conversation_id) if hold.state == "undone"
+                     for file in hold.files)
 
 
 # ── Delete and Undo ─────────────────────────────────────────────────────────
@@ -354,6 +369,9 @@ def delete(ref: str, conversation_id: str) -> dict[str, Any]:
             logger.info("A chat's file couldn't be moved to delete it (%s); it is put back", type(exc).__name__)
             _put_back(folder, hold)
             raise DeleteError(_OPEN_ELSEWHERE) from None
+        for other, earlier in _all(conversation_id):  # An earlier delete's Undo no longer holds.
+            if earlier.state == "undone" and found.refs & {file["ref"] for file in earlier.files}:
+                _drop(other)
         for file in hold.files:  # Its small pictures and copies, made again if it comes back.
             attachments._forget(attachments._managed_root(_media()),
                                 attachments._managed_root(_media()) / conversation_id, file["ref"].rpartition(":")[2])
@@ -361,9 +379,9 @@ def delete(ref: str, conversation_id: str) -> dict[str, Any]:
         return view(folder, hold)
 
 
-def _put_back(folder: Path, hold: Hold) -> bool:
-    """Move a hold's files back into the chat and forget the hold; whether all are back. One that can't move yet
-    stays held as ``moving``, and is tried again."""
+def _put_back(folder: Path, hold: Hold, *, keep: bool = False) -> bool:
+    """Move a hold's files back into the chat and forget the hold (its record stays with *keep*); whether all are
+    back. One that can't move yet stays held as ``moving``, and is tried again."""
     from row_bot import recordings
 
     chat = folder.parent.parent
@@ -380,6 +398,12 @@ def _put_back(folder: Path, hold: Hold) -> bool:
         return False
     if hold.recording_id:
         recordings.set_deleted(hold.recording_id, False)
+    if keep:
+        try:
+            _write(folder, _as(hold, "undone"))
+            return True
+        except OSError:  # They are back all the same; only the mark is missing.
+            logger.info("An Undo couldn't be noted")
     _drop(folder)
     return True
 
@@ -416,7 +440,7 @@ def undo(hold_id: str, conversation_id: str) -> dict[str, Any]:
         if hold is None or hold.state != "held":
             raise DeleteError(_GONE)
         found = view(folder, hold)
-        if not _put_back(folder, hold):
+        if not _put_back(folder, hold, keep=True):
             raise DeleteError(_OPEN_ELSEWHERE)
         return {**found, "seconds_left": 0}
 
@@ -449,11 +473,11 @@ def _end(folder: Path, hold: Hold) -> bool:
 def finish_due() -> None:
     """End every hold whose time is over, and finish what was cut short; then wait for the next."""
     waits: list[float] = []
-    for folder, _hold in _all():
+    for folder, _hold in [pair for pair in _all() if pair[1].state != "undone"]:
         try:
             with _lock():
                 hold = _read(folder)
-                if hold is None:  # Undone, or its chat deleted, meanwhile.
+                if hold is None or hold.state == "undone":  # Undone, or its chat deleted, meanwhile.
                     continue
                 if hold.state == "moving":
                     if not _put_back(folder, hold):

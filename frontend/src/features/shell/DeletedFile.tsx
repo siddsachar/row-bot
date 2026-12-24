@@ -67,12 +67,13 @@ export function DeletedFileCard({
   const announced = useRef(false);
   const held = useHeldFile(file);
   useEffect(() => {
-    if (!controller || back) return;
+    if (!controller) return;
     const abort = new AbortController();
     controller.deletedFile(holdId, abort.signal).then(
       (result) => {
         if (abort.signal.aborted) return;
         const item = result?.item ?? null;
+        setBack(Boolean(result?.back));
         setFile((last) =>
           last && item && last.hold_id === item.hold_id ? last : item,
         );
@@ -85,7 +86,7 @@ export function DeletedFileCard({
       () => undefined,
     );
     return () => abort.abort();
-  }, [controller, holdId, live, back, changes]);
+  }, [controller, holdId, live, changes]);
   async function undo() {
     if (!controller || !file || busy) return;
     setBusy(true);

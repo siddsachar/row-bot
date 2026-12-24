@@ -132,9 +132,30 @@ def test_a_long_recording_is_one_item_and_goes_and_comes_back_whole(files):
     assert (view["problem"], view["media_ref"], view["later_parts"]) == ("deleted", None, [])
 
     files.delete.undo(held["hold_id"], A)
-    assert _on_disk(files.media / A) == before and not (files.media / A / "held").exists()
+    assert _on_disk(files.media / A) == before
     assert recordings.view(recordings.get(record.recording_id))["later_parts"] == refs[1:]
     assert files.delete.held(A) == []
+
+
+def test_an_undo_is_remembered_until_the_same_file_is_deleted_again(files):
+    """Its step's card says it is back after a reload, and Row-Bot, whose chat says it deleted the file, is told."""
+    from row_bot.tools import media_tool
+
+    ref = _add("a.mp4", _mp4(1))
+    first = files.delete.delete(ref, A)["hold_id"]
+    assert not files.delete.undone(first)
+    files.delete.undo(first, A)
+    _restarted(files)
+    files.clocks.passes(100_000)
+    files.delete.resume()
+    assert files.delete.undone(first) and files.delete.find(first) is None
+    assert "brought it back with Undo" in media_tool._media_find()
+
+    second = files.delete.delete(ref, A)["hold_id"]
+    assert not files.delete.undone(first)
+    files.clocks.passes(600)
+    files.delete.finish_due()
+    assert not files.delete.undone(second) and not (files.media / A / "held").exists()
 
 
 def test_every_version_goes_and_a_part_no_record_joins_stays_its_own_item(files):

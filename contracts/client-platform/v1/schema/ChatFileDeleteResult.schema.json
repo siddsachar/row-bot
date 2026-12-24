@@ -71,6 +71,11 @@
   "additionalProperties": false,
   "description": "What a delete or its Undo did: the item, or None and why it wasn't done, in words.",
   "properties": {
+    "back": {
+      "default": false,
+      "title": "Back",
+      "type": "boolean"
+    },
     "item": {
       "anyOf": [
         {

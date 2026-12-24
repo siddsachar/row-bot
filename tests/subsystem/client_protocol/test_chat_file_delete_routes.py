@@ -55,6 +55,8 @@ def test_a_tile_is_deleted_listed_for_undo_and_brought_back(service, chats):
 
         assert post("undo-delete", {"hold_id": done["item"]["hold_id"]})["item"]["title"] == "Logo"
         assert page()["items"][0]["version_count"] == 2 and page()["deleted"] == []
+        asked = client.get(f"/api/v1/deleted-files/{done['item']['hold_id']}", headers=headers).json()
+        assert asked == {"item": None, "why": "", "back": True}
         again = post("undo-delete", {"hold_id": done["item"]["hold_id"]})
         assert again["item"] is None and "gone for good" in again["why"]
 
@@ -75,5 +77,6 @@ def test_a_chat_cant_delete_another_chats_file_and_a_refusal_says_why(service, c
         base = f"/api/v1/conversations/{chat}/files"
         why = client.post(f"{base}/delete-plan", json={"ref": ref}, headers=headers).json()["why"]
         assert "your saved character “maya”" in why
-        assert client.post(f"{base}/delete", json={"ref": ref}, headers=headers).json() == {"item": None, "why": why}
+        refused = client.post(f"{base}/delete", json={"ref": ref}, headers=headers).json()
+        assert (refused["item"], refused["why"]) == (None, why)
     assert media_library.items()[0]["ref"] == ref
