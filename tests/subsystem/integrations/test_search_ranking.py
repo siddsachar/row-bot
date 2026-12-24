@@ -255,7 +255,7 @@ def test_a_listing_without_a_title_gets_the_letter_of_the_name_it_shows(local, m
     assert row["icon"] == "letter:R"  # Not "I" from "io.github.jordanburke/...".
 
 
-@pytest.mark.parametrize("query", ["send email", "calendar"])
+@pytest.mark.parametrize("query", ["send email", "calendar", "read my calendar"])
 def test_an_account_anyone_can_connect_comes_before_a_companys_admin_only_server(local, monkeypatch, query):
     """Microsoft 365 needs a company admin, and its admin server is not what a person asks for; Outlook just works."""
     use_registry(monkeypatch, local, [marketplace.MarketplaceEntry("com.microsoft/workiq-admintools@1.0.0", "Admin MCP Server",
