@@ -219,7 +219,9 @@ class _McpCatalog(Source):
         if canonical:  # A Registry record: its server part when it has no title, its owner as publisher.
             name = canonical.rpartition("/")[2] if name == canonical else name
             publisher = apps.publisher_of(canonical.partition("/")[0])
-        supported = launchable(entry.install)
+        install = entry.install or {}  # As ``facts.mcp_setup`` says of its plan: a key of the person's own still connects.
+        closed = self.id != "recommended" and not install.get("headers") and apps.cannot_sign_in(install.get("url", ""))
+        supported = launchable(entry.install) and not closed
         known = metadata.get("auth_mode") in {"oauth", "api_key", "none"} or not (entry.install or {}).get("url") or bool(
             app and app.auth in {"oauth", "api_key", "none"})
         updated = index.epoch(metadata.get("updated_at", ""))
@@ -233,7 +235,7 @@ class _McpCatalog(Source):
             signals=shipped["signals"], pushed_at=shipped["pushed_at"], archived=shipped["archived"],
             fork_parent=shipped["fork_parent"], fork=shipped["fork"], first_published=shipped["first_published"],
             identities=facts.merge_keys(entry.install, entry.url, name),
-            unsupported="" if supported else "No supported launch recipe is available; use advanced configuration.",
+            unsupported="" if supported else "Row-Bot can't sign in to this app yet." if closed else "No supported launch recipe is available; use advanced configuration.",
             description=entry.description[:2048], source_url=public_url(entry.url), publisher=publisher[:160],
             compatibility="not_inspected" if supported else "unsupported", license=metadata.get("license") or shipped["licence"],
             pin=metadata.get("version_policy", ""), version=str(metadata.get("version", ""))[:128],

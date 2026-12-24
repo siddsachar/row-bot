@@ -71,6 +71,13 @@ def test_a_sign_in_that_can_not_start_is_told_until_it_can_whatever_was_accepted
         assert drift(seen, GOOD) == drift(seen, seen) and drift(seen, seen)[0][0] == "act"
 
 
+def test_a_sign_in_row_bot_does_not_offer_is_settled_until_it_could_work(monkeypatch):
+    monkeypatch.setattr(apps, "cannot_sign_in", lambda url: url == URL)
+    assert drift({**GOOD, "stops": "its sign-in service calls itself `x`"}) == []
+    ((level, what),) = drift(GOOD)
+    assert level == "look" and "could be signed in to now" in what
+
+
 def test_an_app_that_answers_before_its_sign_in_is_fine_where_row_bot_can_start_one():
     assert drift({**GOOD, "status": 200}) == []
     only_recognised = apps.Way(**{**WAY.__dict__, "endpoint": "https://mcp.example.com/new", "also": (URL,)})

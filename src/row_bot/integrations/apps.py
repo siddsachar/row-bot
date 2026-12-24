@@ -339,6 +339,21 @@ def signs_in_at(url: str) -> bool:
                for app in catalog()[0].values() for way in app.ways) if url and "{" not in url else False
 
 
+# Servers whose sign-in Row-Bot can't check safely, so it never offers one there. Microsoft's: their sign-in service
+# names itself with a "{tenantid}" template, which only a token meant for Row-Bot could settle (Microsoft's rule:
+# https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens), and Row-Bot is given one for the server.
+# The weekly catalog check says when one of them could be signed in to after all.
+_CANNOT_SIGN_IN = frozenset({"workiq.svc.cloud.microsoft", "agent365.svc.cloud.microsoft"})
+
+
+def cannot_sign_in(url: str) -> bool:
+    """Whether Row-Bot can't sign in to the server at this address (which may have blanks to fill in), whoever lists it."""
+    try:
+        return (urlsplit(url).hostname or "") in _CANNOT_SIGN_IN
+    except ValueError:
+        return False
+
+
 def sign_in_address(cfg: Mapping[str, Any], read_only: bool) -> str:
     """Where a connection signs in: at its app's read-only address when the person chose to look things up, and at
     its full one when they allow changes later. An address the person typed is never widened for them: only a

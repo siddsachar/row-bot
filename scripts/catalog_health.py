@@ -258,6 +258,7 @@ def cannot_start(url: str, app, way, seen: Mapping) -> str:
 
 def compare_way(url: str, app, way, seen: Mapping, before: Mapping | None) -> list[Finding]:
     """One hosted address against its reviewed way, then against the last accepted run."""
+    from row_bot.integrations import apps as directory
     at, broken = f"{code(url)} ", broken_level(app, way, url)
     link = app.docs_url
 
@@ -282,7 +283,12 @@ def compare_way(url: str, app, way, seen: Mapping, before: Mapping | None) -> li
         found.append(say(CHANGE, "now asks for a sign-in; the directory says it needs none"))
     elif way.auth == "api_key" and status not in {400, 401, 403} and settled.get("status") != status:
         found.append(say(LOOK, f"answered {status} without a key"))
-    if stops := cannot_start(url, app, way, seen):
+    stops = cannot_start(url, app, way, seen)
+    if directory.cannot_sign_in(url):  # Settled: Row-Bot offers no sign-in there. News only when it could.
+        if not stops and seen.get("metadata"):
+            found.append(say(LOOK, "could be signed in to now; Row-Bot still says it can't (apps.cannot_sign_in)"))
+        return found
+    if stops:
         return [*found, say(broken, f"can't be signed in to with Row-Bot: {stops}")]
     if way.auth == "oauth" and status in {200, 401, 403}:
         if not seen.get("metadata"):

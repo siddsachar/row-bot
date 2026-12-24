@@ -197,6 +197,8 @@ def mcp_setup(server: dict, cfg: dict) -> dict:
         # One it can do without (a Redis with no password) is offered, never waited for.
         needed = any(item["secret"] and item["required"] for item in declared)
         mode = "unsupported" if mode == "oauth" else "api_key" if mode in {"unknown", "none"} and needed else mode
+    if not local and mode in {"oauth", "unknown"} and not cfg.get("headers") and apps.cannot_sign_in(str(cfg.get("url") or "")):
+        mode = "unsupported"  # Said before anything starts; a key or header of the person's own still connects.
     destination = "Local process"
     if not local:
         try:
