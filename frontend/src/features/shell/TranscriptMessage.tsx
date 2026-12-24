@@ -49,6 +49,7 @@ import type {
 } from '../../api/types';
 import { clientError } from '../../api/errors';
 import { useRuntime } from '../../runtime';
+import { UsedMemories } from './UsedMemories';
 import {
   Button,
   CopyGlyph,
@@ -1149,6 +1150,17 @@ export const TranscriptMessage = memo(function TranscriptMessage({
             Used a lesson
           </span>
         )}
+        {!!row.used_memories &&
+          hasText &&
+          !failure &&
+          conversationId &&
+          row.message_id && (
+            <UsedMemories
+              count={row.used_memories}
+              conversation={conversationId}
+              messageId={row.message_id}
+            />
+          )}
         {row.cut_short && (
           // The provider stopped this reply at its output token limit.
           <span

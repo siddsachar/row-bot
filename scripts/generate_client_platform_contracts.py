@@ -43,7 +43,7 @@ MODELS = {name: getattr(schemas, name) for name in (
     "NativeTerminalOpenRequest", "NativeTerminalExternalRequest", "NativeTerminalView", "NativeTerminalInput",
     "NativeTerminalResize",
     "NativeTerminalFrame", "NativeTerminalOutput", "NativeTerminalChanged", "NativeTerminalClosed",
-    "StreamReset", "LazyContent", "SearchPage", "ConversationWorkspace", "ConversationComposer", "ConversationComposerQuery", "SlashCommandRead", "SlashCommandResult", "SettingChangeUndoRequest", "SettingChangeUndoResult", "SavedMemoryUndoRequest", "SavedMemoryUndoResult", "GuidePageView", "ResourceChoicePage",
+    "StreamReset", "LazyContent", "SearchPage", "ConversationWorkspace", "ConversationComposer", "ConversationComposerQuery", "SlashCommandRead", "SlashCommandResult", "SettingChangeUndoRequest", "SettingChangeUndoResult", "SavedMemoryUndoRequest", "SavedMemoryUndoResult", "UsedMemory", "UsedMemoriesView", "UsedMemoryHoldRequest", "UsedMemoryHoldResult", "GuidePageView", "ResourceChoicePage",
     "DelegatedRun", "DelegatedActivityView",
     "ContextUsageView", "ConversationOpenView", "ProviderStatusSnapshot", "ProviderLiveSnapshot", "ProviderCatalogRefresh", "ProviderRuntimeProbe", "ClaudeCodeInstallRequest", "ClaudeCodeInstallState", "ClaudeSignInOpenRequest", "ClaudeSignInView", "ClaudeSignInOutput", "CachedModelPage", "ModelsSettingsState", "ModelSurfaceMutation", "ModelContextMutation", "LocalModelContextChoice", "LocalModelContextSettings", "LocalModelThinkingSettings", "LocalModelReplyLimitSettings", "LocalModelSamplingValues", "LocalModelSamplingCard", "LocalModelSamplingSettings", "LocalModelSettingsView", "LocalModelSettingsMutation", "LocalModelReloadRequest", "ModelVisibilityMutation", "ModelVisibilityState", "AgentRuntimeSettingsState", "ModelCatalogSummary", "ModelCameraList", "TaskSummaryPage", "TaskDeliverySnapshot", "ToolCatalogPage",
     "SettingsSnapshot", "SettingsMutationRequest", "SettingsMutationReview", "SettingsMutationCommand", "SettingsMutationReceipt", "TrackerEntryPage", "GitHubAccessSnapshot", "GitHubAccessCommand", "GitHubAccessReceipt", "AccountAuthSnapshot", "AccountAuthCommand", "AccountAuthReceipt",
@@ -654,6 +654,9 @@ OPERATIONS = (
     ("post", "/conversations/{conversation_id}/composer/query", "ConversationComposerQuery", "ConversationComposer"),
     ("post", "/conversations/{conversation_id}/composer/command", "SlashCommandRead", "SlashCommandResult"),
     ("post", "/conversations/{conversation_id}/setting-changes/undo", "SettingChangeUndoRequest", "SettingChangeUndoResult"),
+    ("get", "/conversations/{conversation_id}/used-memories", None, "UsedMemoriesView"),
+    ("post", "/conversations/{conversation_id}/used-memories/hold", "UsedMemoryHoldRequest", "UsedMemoryHoldResult"),
+    ("post", "/conversations/{conversation_id}/used-memories/hold/undo", "UsedMemoryHoldRequest", "UsedMemoryHoldResult"),
     ("post", "/conversations/{conversation_id}/saved-memories/undo", "SavedMemoryUndoRequest", "SavedMemoryUndoResult"),
     ("post", "/conversations/{conversation_id}/saved-memories/redo", "SavedMemoryUndoRequest", "SavedMemoryUndoResult"),
     ("get", "/guides/page", None, "GuidePageView"),
@@ -1085,6 +1088,12 @@ export const readComposerCommand = (base: string, proof: SessionProof, conversat
   jsonRequest(base, `/conversations/${id(conversation)}/composer/command`, 'SlashCommandResult', proof, 'POST', body, undefined, signal);
 export const undoSettingChange = (base: string, proof: SessionProof, conversation: string, body: SettingChangeUndoRequest, signal?: AbortSignal): Promise<SettingChangeUndoResult> =>
   jsonRequest(base, `/conversations/${id(conversation)}/setting-changes/undo`, 'SettingChangeUndoResult', proof, 'POST', validateWire<SettingChangeUndoRequest>('SettingChangeUndoRequest', body), undefined, signal);
+export const getUsedMemories = (base: string, proof: SessionProof, conversation: string, message_id: string, signal?: AbortSignal): Promise<UsedMemoriesView> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/used-memories` + query({message_id}), 'UsedMemoriesView', proof, 'GET', undefined, undefined, signal);
+export const holdUsedMemoryForReview = (base: string, proof: SessionProof, conversation: string, body: UsedMemoryHoldRequest, signal?: AbortSignal): Promise<UsedMemoryHoldResult> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/used-memories/hold`, 'UsedMemoryHoldResult', proof, 'POST', validateWire<UsedMemoryHoldRequest>('UsedMemoryHoldRequest', body), undefined, signal);
+export const undoHoldUsedMemory = (base: string, proof: SessionProof, conversation: string, body: UsedMemoryHoldRequest, signal?: AbortSignal): Promise<UsedMemoryHoldResult> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/used-memories/hold/undo`, 'UsedMemoryHoldResult', proof, 'POST', validateWire<UsedMemoryHoldRequest>('UsedMemoryHoldRequest', body), undefined, signal);
 export const forgetSavedMemory = (base: string, proof: SessionProof, conversation: string, body: SavedMemoryUndoRequest, signal?: AbortSignal): Promise<SavedMemoryUndoResult> =>
   jsonRequest(base, `/conversations/${id(conversation)}/saved-memories/undo`, 'SavedMemoryUndoResult', proof, 'POST', validateWire<SavedMemoryUndoRequest>('SavedMemoryUndoRequest', body), undefined, signal);
 export const restoreSavedMemory = (base: string, proof: SessionProof, conversation: string, body: SavedMemoryUndoRequest, signal?: AbortSignal): Promise<SavedMemoryUndoResult> =>

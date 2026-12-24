@@ -11605,6 +11605,9 @@ class TranscriptRow(WireModel):
     answered_by: Literal["personal_model"] | None = None
     # Learning (preview): its turn recalled a lesson in use ("Used a lesson").
     used_lesson: bool = False
+    # How many saved memories Row-Bot recalled for this reply ("Recalled N memories this turn", G2); 0 for none
+    # and in an incognito chat. The list is read on request, by the reply's message id.
+    used_memories: int = Field(default=0, ge=0, le=64)
 
 
 class Snapshot(WireModel):
@@ -12205,6 +12208,38 @@ class SettingChangeUndoRequest(WireModel):
 
 class SettingChangeUndoResult(WireModel):
     status: Literal["undone", "changed_since", "unavailable"]
+    message: str = Field(max_length=512)
+
+
+class UsedMemory(WireModel):
+    memory_id: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_-]{1,128}$")
+    # As saved now; empty with saved=False when the memory was deleted since.
+    subject: str = Field(max_length=256)
+    entity_type: str = Field(max_length=64)
+    status: Literal["", "active", "needs_review", "superseded", "archived"]
+    saved: bool
+
+
+class UsedMemoriesView(WireModel):
+    """The memories Row-Bot recalled for one reply ("Recalled N memories this turn", G2), from the chat's own record."""
+
+    schema_version: Literal[1]
+    message_id: str = Field(min_length=1, max_length=256)
+    items: list[UsedMemory] = Field(max_length=64)
+
+
+class UsedMemoryHoldRequest(WireModel):
+    """Hold for review (or its Undo) on one memory a reply used: the reply, read again by the server."""
+
+    message_id: str = Field(min_length=1, max_length=256)
+    memory_id: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_-]{1,128}$")
+
+
+class UsedMemoryHoldResult(WireModel):
+    # held (waits in Review) · already (it was waiting there) · restored (Undo put it back as it was)
+    # · gone (deleted since) · unavailable (changed since, or the Undo window ended)
+    status: Literal["held", "already", "restored", "gone", "unavailable"]
+    subject: str = Field(max_length=256)
     message: str = Field(max_length=512)
 
 

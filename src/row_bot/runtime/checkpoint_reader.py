@@ -26,6 +26,9 @@ _PUBLIC_REFERENCE = re.compile(r"^[A-Za-z0-9:_-]{1,256}$")
 PUBLIC_NOTES = frozenset({"continuation", "agent_task", "agent_guidance", "page", "surface", "linked"})
 # A workflow run's line shows at most this many messages left for it, each cut to this many characters.
 MAX_HELD_SHOWN = 10
+# A turn's recalled memories listed under its reply (G2): saved memories' ids, at most this many.
+MAX_TURN_MEMORIES = 64
+_MEMORY_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 HELD_TEXT_CHARS = 4_000
 
 
@@ -80,6 +83,10 @@ class BlobReader:
         # recalled one ("Used a lesson" under its reply). One path check while there is none.
         self._lessons: frozenset[str] | None = None
         self._recalled_lesson = False
+        # The memories the turn being read recalled (its turn context's ids), for "Used N memories" under its
+        # reply (G2); ``turn_memories`` keeps them by that reply's message id.
+        self._recalled_memories: list[str] = []
+        self.turn_memories: dict[str, tuple[str, ...]] = {}
 
     def _read(self, size: int) -> bytes:
         value = self.blob.read(size)
@@ -386,10 +393,17 @@ class BlobReader:
                 if record:
                     if record["role"] == "user":
                         self._recalled_lesson = False
-                    elif (self._recalled_lesson and record["role"] == "assistant" and not record["tool_call_ids"]
+                        self._recalled_memories = []
+                    elif (record["role"] == "assistant" and not record["tool_call_ids"]
                           and not record["tool_ids_lazy"] and not record["note"]):
-                        record["used_lesson"] = True
-                        self._recalled_lesson = False
+                        if self._recalled_lesson:
+                            record["used_lesson"] = True
+                            self._recalled_lesson = False
+                        if self._recalled_memories:
+                            record["used_memories"] = len(self._recalled_memories)
+                            if record["message_id"]:
+                                self.turn_memories[record["message_id"]] = tuple(self._recalled_memories)
+                            self._recalled_memories = []
                     yield index, record
             position = end
         if remembering and not self.duplicate_keys:
@@ -445,22 +459,24 @@ class BlobReader:
         return self._lessons
 
     def _note_turn_context(self, position: int) -> None:
-        """A turn context's recalled memories: does any of them hold a lesson in use?"""
+        """A turn context's recalled memories: the turn's reply lists them (G2), and does any of them hold a
+        lesson in use?"""
 
-        lessons = self.lesson_memories()
-        if not lessons:
-            return
         context = self.fields(position, {"memory_ids"})
         if "memory_ids" not in context:
             return
         ids = self.node(context["memory_ids"])
         if ids.kind != "array":
             return
+        lessons = self.lesson_memories()
         current = ids.body
-        for _ in range(min(ids.size, 64)):
-            if self.text(current, 128) in lessons:
+        for _ in range(min(ids.size, MAX_TURN_MEMORIES)):
+            memory_id = self.text(current, 128)
+            if memory_id in lessons:
                 self._recalled_lesson = True
-                return
+            # A memory without an id is keyed by a digest of its words: nothing to open, so not listed.
+            if _MEMORY_ID.fullmatch(memory_id) and memory_id not in self._recalled_memories:
+                self._recalled_memories.append(memory_id)
             current = self.end(current)
 
     def message(self, position: int) -> dict | None:
@@ -823,6 +839,8 @@ class BlobReader:
             row["answered_by"] = record["answered_by"]
         if record.get("used_lesson"):
             row["used_lesson"] = True
+        if record.get("used_memories"):
+            row["used_memories"] = record["used_memories"]
         content = bytearray()
         for chunk in self.content_chunks(record):
             if len(content) + len(chunk) > maximum:

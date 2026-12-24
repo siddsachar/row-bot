@@ -178,7 +178,7 @@ export function MemorySavedCard({
         </p>
       )}
       {editing && owner && (
-        <ChipEditor
+        <MemoryEditor
           owner={owner}
           onClosed={() => setEditing(false)}
           onMutation={() => setReload((value) => value + 1)}
@@ -188,8 +188,8 @@ export function MemorySavedCard({
   );
 }
 
-/** The editor this chip opened: one dialog, gone again once it closes. */
-function ChipEditor({
+/** The editor a chip or a used memory opened: one dialog, gone again once it closes. */
+export function MemoryEditor({
   owner,
   onClosed,
   onMutation,

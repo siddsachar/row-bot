@@ -1891,6 +1891,13 @@
           "default": false,
           "title": "Used Lesson",
           "type": "boolean"
+        },
+        "used_memories": {
+          "default": 0,
+          "maximum": 64,
+          "minimum": 0,
+          "title": "Used Memories",
+          "type": "integer"
         }
       },
       "required": [
