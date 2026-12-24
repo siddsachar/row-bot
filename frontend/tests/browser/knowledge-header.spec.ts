@@ -346,6 +346,10 @@ test('Documents joins the header’s views, under the longest search line (C1)',
       page.getByRole('link', { name: 'Rebuild', exact: true }),
     ).toBeInViewport({ ratio: 1 });
     await expect(page.getByText('Choose files…')).toBeVisible();
+    // This profile has no library yet: it says what documents are for.
+    await expect(
+      page.getByRole('list', { name: 'Ways to use documents' }),
+    ).toBeVisible();
     await assertNoOverflow(page);
     for (const appearance of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme: appearance });

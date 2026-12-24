@@ -6936,7 +6936,7 @@ def p4_knowledge(state: str, x_fixture_token: str = Header(default="")) -> dict:
          "rejected": [{"reason": "below threshold"}]}
     ] if count else []), encoding="utf-8")
     (predecessor.DATA / "memory_evolution_journal.json").write_text(json.dumps([
-        {"timestamp": "2026-01-02T11:00:00", "action": "mark_needs_review", "actor": "extraction",
+        {"timestamp": "2026-01-02T11:00:00", "action": "set_status", "actor": "extraction",
          "entity_ids": ["p4-entity-000"], "old_status": "active", "new_status": "needs_review",
          "reason": "Synthetic conflict for browser review"}
     ] if count else []), encoding="utf-8")

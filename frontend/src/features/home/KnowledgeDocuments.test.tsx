@@ -20,7 +20,7 @@ import KnowledgeDocuments from './KnowledgeDocuments';
 const owner = <T,>(value: T) => ({ get: () => value });
 
 /** The view over a small synthetic library whose removals really remove. */
-function open(empty = false, vault = false, id = 'one') {
+function open(empty: boolean | 'missing' = false, vault = false, id = 'one') {
   const removed = new Set<string>();
   const batches = { status: 'running' };
   const state = {
@@ -46,8 +46,8 @@ function open(empty = false, vault = false, id = 'one') {
         ({
           schema_version: 1,
           revision: 'one',
-          availability: 'available',
-          total: empty ? 0 : 1,
+          availability: empty === 'missing' ? 'missing' : 'available',
+          total: empty === 'missing' ? null : empty ? 0 : 1,
           next_cursor: null,
           items: (empty
             ? []
@@ -369,20 +369,26 @@ it('keeps a removal of everything that was not confirmed, rather than starting a
   expect(transport.execute).toHaveBeenCalledTimes(1);
 });
 
-it('says what documents are for while the library is empty, with the drop zone and no list', async () => {
-  open(true);
-  expect(
-    await screen.findByText(/Give Row-Bot whole books, manuals and reports/),
-  ).toBeVisible();
-  expect(
-    within(
-      screen.getByRole('list', { name: 'Ways to use documents' }),
-    ).getAllByRole('listitem'),
-  ).toHaveLength(3);
-  expect(
-    screen.queryByRole('button', { name: /^Remove all documents/ }),
-  ).toBeNull();
-});
+it.each([
+  ['empty', true],
+  ['not made yet, as in a new profile', 'missing'],
+] as const)(
+  'says what documents are for while the library is %s, with the drop zone and no list',
+  async (_, empty) => {
+    open(empty);
+    expect(
+      await screen.findByText(/Give Row-Bot whole books, manuals and reports/),
+    ).toBeVisible();
+    expect(
+      within(
+        screen.getByRole('list', { name: 'Ways to use documents' }),
+      ).getAllByRole('listitem'),
+    ).toHaveLength(3);
+    expect(
+      screen.queryByRole('button', { name: /^Remove all documents/ }),
+    ).toBeNull();
+  },
+);
 
 it('shows only the documents in the chosen scope', async () => {
   const state = {
