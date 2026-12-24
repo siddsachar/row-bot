@@ -13,6 +13,7 @@ if TYPE_CHECKING:
 from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass
+from datetime import datetime
 import hashlib
 import json
 import re
@@ -556,4 +557,40 @@ def undo_forget_source(*, command_id: str, validate: Callable[[], None]) -> dict
         raise _error(code if code in {'knowledge_undo_expired', 'knowledge_operation_unavailable'}
                      else 'knowledge_operation_unavailable') from None
     validate()
+    return {'command_id': command_id, **result}
+
+
+def _when(moment: float) -> str:
+    return datetime.fromtimestamp(moment).astimezone().isoformat(timespec='seconds')
+
+
+def read_forget_copies(*, kind: str, source_id: str, validate: Callable[[], None]) -> dict:
+    """What can still be brought back from one chat's or document's forgets: each kept copy's counts and how
+    long it is kept (no dates while a wrong clock makes them nonsense). Never what a copy holds."""
+    validate()
+    from row_bot import knowledge_graph as kg
+    from row_bot.knowledge_views import _FORGET_SOURCE_ID
+
+    if kind not in {'chat', 'document'} or not isinstance(source_id, str) or not _FORGET_SOURCE_ID.fullmatch(
+            source_id):
+        raise _error('invalid_knowledge_query')
+    copies = [{'command_id': str(UUID(item['hold_id'])), 'forgotten_count': item['entity_count'],
+               'link_count': item['link_count'], 'forgotten_at': _when(item['forgotten_at']) if item['dated'] else None,
+               'keep_until': _when(item['undo_until']) if item['dated'] else None} for item in kg.forgotten_copies(kind, source_id)[:50]]
+    validate()
+    return {'schema_version': 1, 'copies': copies}
+
+
+def delete_forget_copy(*, command_id: str, validate: Callable[[], None]) -> dict:
+    """Delete a forget's kept copy now, so what was forgotten is gone today rather than in 30 days. Twice is
+    once; Undo of it is then refused (``knowledge_undo_expired``)."""
+    validate()
+    command_id = _uuid(command_id)
+    from row_bot import knowledge_graph as kg
+
+    try:
+        result = kg.delete_forgotten_copy(UUID(command_id).hex)
+    except ValueError as error:  # Still there (a file held open, say): never reported as deleted.
+        code = str(error)
+        raise _error(code if code == 'knowledge_copy_not_deleted' else 'knowledge_operation_unavailable') from None
     return {'command_id': command_id, **result}

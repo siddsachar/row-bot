@@ -338,14 +338,16 @@ export class FixtureTransport implements ClientTransport {
     if (target && !project) throw { code: 'not_found', status: 404 };
     if (project?.archived) throw { code: 'project_archived', status: 409 };
     let moved = 0;
+    const was: Record<string, string> = {};
     for (const row of this.conversations) {
       if (!body.conversation_ids.includes(row.id)) continue;
+      was[row.id] = row.project_id ?? '';
       if ((row.project_id ?? '') === target) continue;
       row.project_id = target || null;
       row.revision = String(Number(row.revision) + 1);
       moved += 1;
     }
-    return { moved };
+    return { moved, was };
   }
   async deleteProject(
     id: string,

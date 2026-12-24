@@ -300,8 +300,9 @@ def update_project(project_id: str, *, expected_revision: str, **fields: Any) ->
 
 
 @_publishes_live("projects", "conversations")
-def move_conversations(conversation_ids: Iterable[str], project_id: str) -> int:
-    """Move chats into a project (``project_id``), or out of any (``""``), in one write; returns how many moved.
+def move_conversations(conversation_ids: Iterable[str], project_id: str) -> dict[str, str]:
+    """Move chats into a project (``project_id``), or out of any (``""``), in one write; returns the project each
+    chat was in (``""`` for none), the ones there already included: a chat that is gone isn't in it.
 
     Each moved chat's revision goes up, so an open list reads it again and its paging starts afresh.
     """
@@ -314,18 +315,19 @@ def move_conversations(conversation_ids: Iterable[str], project_id: str) -> int:
         if target:
             _refuse_closed(conn.execute("SELECT archived_at FROM chat_projects WHERE id = ? AND deleted_at = ''",
                                         (target,)).fetchone())
-        moved = 0
+        was: dict[str, str] = {}
         for start in range(0, len(ids), 500):
             batch = ids[start:start + 500]
             marks = ",".join("?" for _ in batch)
-            moved += conn.execute(
-                f"UPDATE thread_meta SET chat_project_id = ?, client_revision = client_revision + 1 "
-                f"WHERE thread_id IN ({marks}) AND chat_project_id <> ? AND COALESCE(deleted_at, '') = '' "
-                f"AND COALESCE(thread_type, '') <> 'proactive'",
-                (target, *batch, target)).rowcount
-        if target and moved:
+            where = (f"WHERE thread_id IN ({marks}) AND COALESCE(deleted_at, '') = '' "
+                     f"AND COALESCE(thread_type, '') <> 'proactive'")
+            was.update((str(row[0]), str(row[1] or "")) for row in conn.execute(
+                f"SELECT thread_id, chat_project_id FROM thread_meta {where}", batch))
+            conn.execute(f"UPDATE thread_meta SET chat_project_id = ?, client_revision = client_revision + 1 {where} "
+                         f"AND chat_project_id <> ?", (target, *batch, target))
+        if target and any(before != target for before in was.values()):
             conn.execute("UPDATE chat_projects SET updated_at = ? WHERE id = ?", (_now(), target))
-    return moved
+    return was
 
 
 def join_project_of(conversation_id: str, source_id: str) -> str:
