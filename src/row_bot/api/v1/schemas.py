@@ -11297,7 +11297,10 @@ class ProjectMoveRequest(WireModel):
 
 
 class ProjectMoveResult(WireModel):
+    """How many chats moved, and the project each was in before (empty for none), the ones there already
+    included; a chat that is gone isn't in ``was``."""
     moved: int = Field(ge=0)
+    was: dict[str, str] = Field(max_length=1000)
 
 
 class ProjectDeleteRequest(WireModel):
