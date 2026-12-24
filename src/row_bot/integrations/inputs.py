@@ -21,6 +21,7 @@ KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
 TARGETS = ("header", "env", "argument", "url_variable")
 LIMIT = 32
 _PLACEHOLDER = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]{0,63})\}")
+_HOST = re.compile(r"(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}")
 _HEADER = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}")
 _ENV = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}")
 # Never set from a declaration: they change what runs or where it looks for code and data.
@@ -99,13 +100,14 @@ def label(text: str, keep: tuple[str, ...] = ()) -> str:
 
 def declaration(key: str, *, target: str, name: str, label: str = "", description: str = "", secret: bool = False,
                 required: bool = False, default: str = "", choices: list | tuple = (), help_url: str = "",
-                format: str = "string", flag: str = "") -> dict:
+                format: str = "string", flag: str = "", choice_labels: list | tuple = ()) -> dict:
     """One declared input. ``flag`` is a named argument's own word (``--region``), dropped with an empty value. A
     reviewed recipe may add ``choice_labels``: what each of its ``choices`` is called ("EU" for "api.eu")."""
     return {"key": key, "label": (label or name or key)[:128], "description": description[:512], "secret": bool(secret),
             "required": bool(required), "target": target, "name": name[:128], "default": "" if secret else str(default)[:1024],
             "choices": [str(choice)[:256] for choice in choices][:64], "help_url": help_url[:2048],
-            "format": format if format in {"string", "number", "boolean", "filepath"} else "string", "flag": flag[:128]}
+            "format": format if format in {"string", "number", "boolean", "filepath"} else "string", "flag": flag[:128],
+            **({"choice_labels": [str(choice)[:256] for choice in choice_labels][:64]} if choice_labels else {})}
 
 
 def check(declared: object) -> list[dict]:
@@ -178,14 +180,22 @@ def public_suffix(domain: str) -> bool:
     return "." not in domain or domain in rules or domain in wildcards or domain.partition(".")[2] in wildcards
 
 
+def named_hosts(host: str, declared: list[dict]) -> list[str]:
+    """The hosts a template's whole host is chosen from, when every one of them is written out in the declaration."""
+    item = next((item for item in declared if host == "{" + item["key"] + "}" and item["target"] == "url_variable"), None)
+    found = list(item.get("choices") or []) if item else []
+    return found if found and all(_HOST.fullmatch(name) and not public_suffix(name) for name in found) else []
+
+
 def check_url(template: str, declared: list[dict]) -> None:
     """A URL template may fill path segments, query values or subdomain labels, never the whole host:
-    the destination a person agreed to (``*.example.com``) cannot move."""
+    the destination a person agreed to (``*.example.com``) cannot move. The one whole host allowed is a choice
+    between hosts the declaration itself names (Datadog's ``mcp.datadoghq.com`` or ``mcp.datadoghq.eu``)."""
     parts = urlsplit(template.replace("{", "x").replace("}", "x"))
     host = template.split("://", 1)[-1].split("/", 1)[0].split("?", 1)[0]
     if parts.scheme != "https" or not parts.hostname or "@" in host:
         raise InputError("input_url_unsupported")
-    if "{" in host:
+    if "{" in host and not named_hosts(host, declared):
         fixed = host.rsplit("}", 1)[1]
         labels = fixed.lower().split(".")[1:]
         if (not fixed.startswith(".") or fixed.count(".") < 2 or "{" in fixed or ":" in fixed
@@ -195,6 +205,17 @@ def check_url(template: str, declared: list[dict]) -> None:
     known = {item["key"] for item in declared}
     if any(name not in known for name in _PLACEHOLDER.findall(template)):
         raise InputError("invalid_inputs")
+
+
+def domains(cfg: dict) -> list[str]:
+    """The vendor domains a choice between whole hosts can lead to (``*.datadoghq.com``, ``*.datadoghq.eu``)."""
+    host = str(cfg.get("url") or "").split("://", 1)[-1].partition("/")[0]
+    found = {}
+    for name in named_hosts(host, check(cfg.get("inputs"))):
+        while not public_suffix(name.partition(".")[2]):
+            name = name.partition(".")[2]
+        found["*." + name] = None
+    return list(found)
 
 
 def values(declared: list[dict], given: dict) -> tuple[dict, dict]:

@@ -101,6 +101,8 @@ class Change:
     question: str = ""  # A download's card asks this, as Row-Bot's other download cards do.
     # An action's card asks "{after}?" with this verb, and shows *cancelled* when the person declines.
     action: Action | None = None
+    # False: the card shows before → after, but only the person puts it back (a chat's looser approval level).
+    undoable: bool = True
 
 
 @dataclass(frozen=True)
@@ -1231,9 +1233,9 @@ def _prepare_chat_level(setting: Setting, value: str) -> Change:
         return (f"This chat's approval level is now {_STRICTER[key]} ({_LEVEL_DOES[key]}), from the person's next "
                 "message. Only the person loosens it again, in the chat's level menu.")
 
-    # No Undo (no 'before'): putting the looser level back is the person's own, in the chat's level menu.
-    return _change(setting, None, Value(key, _STRICTER[key]), apply, title="Make this chat stricter",
-                   description=f"{setting.label}: {before.words} → {_STRICTER[key]}")
+    # No Undo: putting the looser level back is the person's own, in the chat's level menu.
+    return replace(_change(setting, before, Value(key, _STRICTER[key]), apply, title="Make this chat stricter"),
+                   undoable=False)
 
 
 def _chat_model_ref() -> str:
@@ -1952,7 +1954,7 @@ _UNDO_WORDS = ("label", "where", "href", "before", "after")
 def undo_line(change: Change) -> str:
     """The call that puts the setting back, with the change in words: for Row-Bot, and for the step's card
     and its Undo button."""
-    if change.before is None:
+    if change.before is None or not change.undoable:
         return ""
     return UNDO_PREFIX + json.dumps({"setting": change.setting, "value": change.before.canonical,
                                      "now": change.after.canonical, "label": change.label, "where": change.where,
