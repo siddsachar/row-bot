@@ -288,11 +288,19 @@ def _payment_hold(*texts: str) -> str | None:
 
 # ── Tool functions ───────────────────────────────────────────────────────────
 
-def _chat_project() -> str:
-    """The project of the chat this tool runs in, or ``""``."""
+def _chat_project() -> str | None:
+    """The project of the chat this tool runs in, or ``""``; None when it can't be read."""
     from row_bot.tool_outputs import current_thread_id
 
     return project_memory.chat_project(current_thread_id() or "")
+
+
+def _left_out_note(scopes: project_memory.Scopes, project_id: str | None) -> str:
+    """What to add when memories were left out because where they belong couldn't be read, or ``""``."""
+    if project_id is None or (project_id and scopes.unreadable):
+        return ("\nNote: some memories were left out, because Row-Bot couldn't read which projects they belong to "
+                "just now. One of them may answer this.")
+    return ""
 
 
 def _saved_in_chat() -> str:
@@ -317,6 +325,10 @@ def _save_memory(category: str, subject: str, content: str, tags: str = "") -> s
 
     # Google's when it is saved in a chat Google's data came into (A1): disconnecting Google deletes it.
     source = saved_memory_source(lambda: bool(_ASKED_TO_REMEMBER.search(_persons_own_words())))
+    project_id = _chat_project()
+    if project_id is None:
+        return ("Error: nothing was saved. Row-Bot couldn't read which project this chat is in, so it couldn't tell "
+                "which chats may recall this. Trying again in a moment may work.")
     try:
         manual_props = memory_evo.merge_properties(
             {},
@@ -327,7 +339,7 @@ def _save_memory(category: str, subject: str, content: str, tags: str = "") -> s
             source_context={"actor": "manual"},
             high_authority=True,
         )
-        project_memory.tag(manual_props, _chat_project(), subject)
+        project_memory.tag(manual_props, project_id, subject)
         if chat_id := _saved_in_chat():
             # The chat it was saved in (5.6 F2): where it came from, and forgetting that chat forgets it.
             manual_props.setdefault("source_thread_id", chat_id)
@@ -369,7 +381,8 @@ def _search_memory(query: str, category: str = "") -> str:
     # In a project's chat, another project's memories stay out of the search (P5).
     project_id = _chat_project()
     scopes = project_memory.Scopes()
-    results = [m for m in results if not scopes.left_out(m, project_id)]
+    found, results = results, [m for m in results if not scopes.left_out(m, project_id)]
+    scopes.drop_links_left_out(results, found, project_id)
     if category:
         cat = category.lower().strip()
         results = [m for m in results
@@ -382,7 +395,7 @@ def _search_memory(query: str, category: str = "") -> str:
         return ("Error: Row-Bot couldn't search the saved memories by meaning, so one may exist that doesn't have these "
                 f"words. {recall_fallback_words(how)}")
     if not results:
-        return "No memories found matching that query."
+        return "No memories found matching that query." + _left_out_note(scopes, project_id)
     kg.touch_recalled([m["id"] for m in results if m.get("id")])
     entries = []
     for m in results:
@@ -418,19 +431,20 @@ def _search_memory(query: str, category: str = "") -> str:
                         for r in m["relations"]]
             entry["connected_via"] = "; ".join(rel_strs)
         entries.append(entry)
-    return compact_json(entries)
+    return compact_json(entries) + _left_out_note(scopes, project_id)
 
 
 def _list_memories(category: str = "") -> str:
     """List stored memories."""
     cat = category if category else None
     project_id = _chat_project()
-    results = memory_db.list_memories(category=cat, limit=500 if project_id else 50)
+    results = memory_db.list_memories(category=cat, limit=50 if project_id == "" else 500)
     # As in a search: another project's memories stay out of a project's chat (P5).
     scopes = project_memory.Scopes()
     results = [m for m in results if not scopes.left_out(m, project_id)][:50]
     if not results:
-        return "No memories stored yet." if not cat else f"No memories in category '{cat}'."
+        return ("No memories stored yet." if not cat else f"No memories in category '{cat}'.") + _left_out_note(
+            scopes, project_id)
     entries = []
     for m in results:
         entries.append({
@@ -441,7 +455,8 @@ def _list_memories(category: str = "") -> str:
             "tags": m["tags"],
             "updated": m["updated_at"][:16],
         })
-    return bounded(compact_json(entries), tool_name="list_memories", max_chars=_LIST_MEMORIES_CHARS)
+    return bounded(compact_json(entries), tool_name="list_memories", max_chars=_LIST_MEMORIES_CHARS) + _left_out_note(
+        scopes, project_id)
 
 
 def _update_memory(
@@ -508,14 +523,19 @@ def _delete_memory(memory_id: str) -> str:
 
 
 def _resolve_entity(name_or_id: str) -> dict | None:
-    """Resolve an entity by subject name (preferred) or hex ID."""
+    """Resolve an entity by subject name (preferred) or hex ID, among those this chat may recall (P5)."""
+    project_id, scopes = _chat_project(), project_memory.Scopes()
+
+    def recallable(entity: dict) -> bool:
+        return not scopes.left_out(entity, project_id)
+
     # Try by name first (most common path for the agent)
-    entity = kg.find_by_subject(entity_type=None, subject=name_or_id)
+    entity = kg.find_by_subject(entity_type=None, subject=name_or_id, accept=recallable)
     if entity:
         return entity
     # Fall back to direct ID lookup
     entity = kg.get_entity(name_or_id)
-    if entity:
+    if entity and recallable(entity):
         return entity
     return None
 
@@ -586,8 +606,6 @@ def _explore_connections(entity_id: str, hops: int = 1) -> str:
         relations = kg.get_relations(resolved_id)
         # As in a search: another project's memories stay out of a project's chat (P5).
         project_id, scopes = _chat_project(), project_memory.Scopes()
-        if scopes.left_out(entity, project_id):
-            return f"Entity '{entity_id}' not found. Use search_memory or list_memories to find the correct name or ID."
         hidden = {n["id"] for n in neighbors if scopes.left_out(n, project_id)}
         neighbors = [n for n in neighbors if n["id"] not in hidden]
         relations = [rel for rel in relations if rel["peer_id"] not in hidden]

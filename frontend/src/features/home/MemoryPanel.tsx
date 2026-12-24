@@ -47,7 +47,7 @@ export type KnowledgeNodeDetail = {
   source_bucket?: string;
   source_label?: string;
   /** The projects whose chats or documents taught it; none is general. */
-  project_ids?: string[];
+  project_ids?: string[] | null;
   created_at?: string;
   last_user_modified_at?: string;
   last_evolved_at?: string;
@@ -332,6 +332,12 @@ export default function MemoryPanel({
               <div>
                 <dt>Source</dt>
                 <dd>{source}</dd>
+              </div>
+            )}
+            {value?.project_ids === null && (
+              <div>
+                <dt>Learned in</dt>
+                <dd>Can’t be read right now</dd>
               </div>
             )}
             {!!value?.project_ids?.length && (

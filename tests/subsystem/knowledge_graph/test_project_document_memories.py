@@ -10,6 +10,7 @@ import io
 import json
 import sqlite3
 import zipfile
+from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -255,6 +256,20 @@ def test_while_the_links_cant_be_read_there_is_no_export(unreadable_links, scope
     with pytest.raises(MemoryExportError) as refused:
         build_memory_export(scope=unreadable_links.get(scope, scope))
     assert refused.value.code == "knowledge_unavailable"
+
+
+def test_while_the_links_cant_be_read_knowledge_says_so_instead_of_general(unreadable_links):
+    from row_bot import knowledge_views
+    from row_bot.api.v1 import schemas
+
+    memory = unreadable_links["kg"].find_by_subject(None, "Mara Ellis")["id"]
+    general = unreadable_links["kg"].save_entity("place", "Leeds", "Where the pears are.")["id"]
+
+    graph = {node.id: node.project_ids for node in knowledge_views.read_knowledge_graph().nodes}
+    assert (graph[memory], graph[general]) == (None, ())
+    for shape, read in ((schemas.KnowledgeEntityDetail, knowledge_views.read_saved_entity_detail),
+                        (schemas.KnowledgeMemoryProvenance, knowledge_views.read_memory_provenance)):
+        assert shape.model_validate_json(json.dumps(asdict(read(memory)))).project_ids is None
 
 
 def test_exploring_connections_in_a_project_leaves_out_another_projects_memories(world):

@@ -141,15 +141,22 @@
       "type": "string"
     },
     "project_ids": {
-      "items": {
-        "maxLength": 128,
-        "minLength": 1,
-        "pattern": "^[A-Za-z0-9:_-]+$",
-        "type": "string"
-      },
-      "maxItems": 500,
-      "title": "Project Ids",
-      "type": "array"
+      "anyOf": [
+        {
+          "items": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9:_-]+$",
+            "type": "string"
+          },
+          "maxItems": 10000,
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Project Ids"
     },
     "recall_count": {
       "anyOf": [

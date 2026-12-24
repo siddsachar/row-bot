@@ -56,13 +56,28 @@ export const GENERAL = 'general';
 type SourceFilter =
   '' | 'manual' | 'extraction' | 'document' | 'wiki' | 'import' | 'other';
 
-/** True when a memory belongs to the project chosen ('' is every memory). */
+/**
+ * True when a memory belongs to the project chosen ('' is every memory). One
+ * whose projects can't be read is in none of them, general memory included.
+ */
 export function inProject(node: KnowledgeGraphNode, project: string) {
+  if (!project) return true;
+  if (node.project_ids === null) return false;
   const projects = node.project_ids ?? [];
-  return (
-    !project ||
-    (project === GENERAL ? !projects.length : projects.includes(project))
-  );
+  return project === GENERAL ? !projects.length : projects.includes(project);
+}
+
+/** What a scope says when it leaves memories out because where they belong can't be read, or ''. */
+export function leftOutWords(
+  nodes: readonly KnowledgeGraphNode[],
+  project: string,
+) {
+  const count = project
+    ? nodes.filter((node) => node.project_ids === null).length
+    : 0;
+  return count
+    ? `${plural(count, 'memory', 'memories')} left out: Row-Bot can’t read which projects ${count === 1 ? 'it belongs' : 'they belong'} to right now.`
+    : '';
 }
 
 /** The words for a project scope: "general memory", "learned in Alpha". */
@@ -494,7 +509,10 @@ export default function MemoriesView({
       {visibleNodes.length === 0 &&
         (scopedOut ? (
           <div className="knowledge-stage-message">
-            <strong>{nothingInScope(project, projectNames)}</strong>
+            <strong>
+              {leftOutWords(allNodes, project) ||
+                nothingInScope(project, projectNames)}
+            </strong>
             <Button className="small" onClick={onShowEverything}>
               Show all
             </Button>
@@ -637,6 +655,12 @@ export default function MemoriesView({
                   : ''}
                 {project ? `, ${scopeWords(project, projectNames)}` : ''}
               </span>
+            </>
+          )}
+          {visibleNodes.length > 0 && leftOutWords(allNodes, project) && (
+            <>
+              <span aria-hidden>·</span>
+              <span>{leftOutWords(allNodes, project)}</span>
             </>
           )}
           {snapshot.truncated && !showingAll && onShowAll && (

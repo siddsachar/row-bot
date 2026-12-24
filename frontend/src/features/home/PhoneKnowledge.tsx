@@ -6,6 +6,7 @@ import {
   GENERAL,
   availabilityCopy,
   inProject,
+  leftOutWords,
   nothingInScope,
   useProjectChoices,
 } from './MemoriesView';
@@ -76,6 +77,8 @@ export default function PhoneKnowledge({
             {project === GENERAL
               ? 'General memory'
               : `Learned in ${projectNames[project] ?? 'this project'}`}
+            {leftOutWords(snapshot.nodes, project) &&
+              `. ${leftOutWords(snapshot.nodes, project)}`}
           </span>
           <Button className="small ghost" onClick={() => onProjectChange('')}>
             Show all

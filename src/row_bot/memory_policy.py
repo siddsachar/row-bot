@@ -610,6 +610,7 @@ def build_auto_recall(
             continue
         scored.append((rank, candidate, debug))
 
+    scopes.drop_links_left_out([candidate for _rank, candidate, _debug in scored + standing], candidates, project_id)
     scored.sort(key=lambda item: item[0], reverse=True)
     scored = _prefer_newer_and_more_specific(scored, rejected)
     if scored:

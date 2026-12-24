@@ -23,8 +23,6 @@ from row_bot.project_memory import Scopes
 
 logger = logging.getLogger(__name__)
 
-# The most projects one memory names: a document can be in many, and its memories with it.
-MEMORY_PROJECTS = 500
 
 
 class KnowledgeViewError(ValueError):
@@ -120,7 +118,8 @@ class EntityDetail:
     can_restore: bool
     can_resolve: bool
     source_label: str  # The app an imported memory came from ("ChatGPT"); empty for any other source.
-    project_ids: tuple[str, ...] = ()  # The projects whose chats or documents taught it; none for general memory.
+    # The projects whose chats or documents taught it: none for general memory, None while they can't be read.
+    project_ids: tuple[str, ...] | None = ()
 
 
 @dataclass(frozen=True)
@@ -223,7 +222,7 @@ class MemoryProvenance:
     message_index: int | None
     document: MemoryDocument | None
     app_label: str  # The app an import came from ("ChatGPT"); empty otherwise.
-    project_ids: tuple[str, ...]
+    project_ids: tuple[str, ...] | None  # None while they can't be read.
     learned_at: str
     changed_at: str
     recall_count: int | None
@@ -247,7 +246,8 @@ class KnowledgeGraphNode:
     status: Literal["active", "needs_review", "superseded", "archived"]
     tier: Literal["core", "semantic", "episodic", "resource"]
     source_label: str  # The app an imported memory came from ("ChatGPT"); empty for any other source.
-    project_ids: tuple[str, ...] = ()  # The projects whose chats or documents taught it; none for general memory.
+    # The projects whose chats or documents taught it: none for general memory, None while they can't be read.
+    project_ids: tuple[str, ...] | None = ()
 
 
 @dataclass(frozen=True)
@@ -852,11 +852,12 @@ def _source_bucket(source: str, props: dict[str, Any]) -> str:
     return "other"
 
 
-def memory_project_ids(entity: dict[str, Any], scopes: Scopes) -> tuple[str, ...]:
-    """The projects a memory belongs to, for a client; at most :data:`MEMORY_PROJECTS`. None are named while that
-    can't be told."""
-    ids = sorted(value for value in scopes.of(entity) or () if re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value))
-    return tuple(ids[:MEMORY_PROJECTS])
+def memory_project_ids(entity: dict[str, Any], scopes: Scopes) -> tuple[str, ...] | None:
+    """The projects a memory belongs to, for a client, every one of them; None while that can't be told."""
+    projects = scopes.of(entity)
+    if projects is None:
+        return None
+    return tuple(sorted(value for value in projects if re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value)))
 
 
 def _source_label(source: str, bucket: str) -> str:

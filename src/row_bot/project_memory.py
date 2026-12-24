@@ -13,7 +13,8 @@ in a project, a memory is never merged with one from anywhere else: the other's 
 thing kept on the memory is the person's own choice to make it general (``properties.chat_project_general``).
 
 When the links can't be read, nobody can tell where a document's memories belong: they are left out of projects'
-chats, merged with nothing and not exported, never taken for general memory.
+chats, merged with nothing and not exported, never taken for general memory. The same goes for a chat whose project
+can't be read: it is not a chat outside projects.
 """
 
 from __future__ import annotations
@@ -34,8 +35,9 @@ OWN_PROJECT_BOOST = 0.05
 _USER_SUBJECTS = frozenset({"user", "me", "the user", "myself"})
 
 
-def chat_project(conversation_id: str) -> str:
-    """The project a chat is in, or ``""`` (also while its project waits for Undo to end)."""
+def chat_project(conversation_id: str) -> str | None:
+    """The project a chat is in, or ``""`` (also while its project waits for Undo to end); None when that can't be
+    read now. None is never "no project": such a chat recalls general memory only, and nothing is saved from it."""
     if not conversation_id:
         return ""
     try:
@@ -43,8 +45,8 @@ def chat_project(conversation_id: str) -> str:
 
         return project_of(conversation_id)
     except Exception:
-        logger.debug("Could not read a chat's project; recalling as outside projects", exc_info=True)
-        return ""
+        logger.warning("Could not read a chat's project; only general memory is recalled in it", exc_info=True)
+        return None
 
 
 def _props(entity: dict[str, Any]) -> dict[str, Any]:
@@ -71,7 +73,7 @@ class Scopes:
 
     def __init__(self) -> None:
         self._documents: dict[str, frozenset[str]] | None = None
-        self._unreadable = False
+        self.unreadable = False  # Whether the links could not be read, once something asked for them.
 
     def of(self, entity: dict[str, Any]) -> frozenset[str] | None:
         """The projects a memory belongs to; empty for general memory, None when that can't be told now."""
@@ -81,26 +83,37 @@ class Scopes:
         source = str(entity.get("source") or "")
         if not source.startswith(_DOCUMENT_SOURCE) or props.get(GENERAL_KEY) or _is_person(entity.get("subject")):
             return projects
-        if self._documents is None and not self._unreadable:
+        if self._documents is None and not self.unreadable:
             from row_bot.chat_projects import document_projects
 
             try:
                 self._documents = document_projects()
             except Exception:
-                self._unreadable = True
+                self.unreadable = True
                 logger.warning("Could not read which projects documents are in", exc_info=True)
         if self._documents is None:
             return None
         return projects | self._documents.get(source.removeprefix(_DOCUMENT_SOURCE), frozenset())
 
-    def left_out(self, entity: dict[str, Any], project_id: str) -> bool:
-        """Whether a chat in *project_id* leaves this memory out: it belongs only to other projects, or may."""
-        if not project_id:
+    def left_out(self, entity: dict[str, Any], project_id: str | None) -> bool:
+        """Whether a chat in *project_id* leaves this memory out: it belongs only to other projects, or may.
+        ``""`` is a chat outside projects, which leaves out nothing; None one whose project can't be read."""
+        if project_id == "":
             return False
         projects = self.of(entity)
         return projects is None or (bool(projects) and project_id not in projects)
 
-    def own(self, entity: dict[str, Any], project_id: str) -> bool:
+    def drop_links_left_out(self, memories: list[dict], candidates: list[dict], project_id: str | None) -> None:
+        """Take from recalled *memories* the links that name a memory a chat in *project_id* leaves out.
+        *candidates* are all the memories found; a link to one that isn't among them goes too."""
+        if project_id == "":
+            return
+        seen = {entity["id"] for entity in candidates if not self.left_out(entity, project_id)}
+        for memory in memories:
+            if memory.get("relations"):
+                memory["relations"] = [link for link in memory["relations"] if link.get("peer_id") in seen]
+
+    def own(self, entity: dict[str, Any], project_id: str | None) -> bool:
         """Whether this memory belongs to *project_id*."""
         return bool(project_id) and project_id in (self.of(entity) or ())
 
@@ -115,6 +128,31 @@ class Scopes:
         if bool(_props(first).get(GENERAL_KEY)) != bool(_props(second).get(GENERAL_KEY)):
             return False
         return documents[0] == documents[1] or projects == frozenset()
+
+    def may_fill(self, entity: dict[str, Any], chat_project_id: str) -> bool:
+        """Whether what a chat in *chat_project_id* says may be written into this memory: a project's chats only
+        into what that project's chats taught, other chats only into general memory. Never into the memory of a
+        document in a project, which moves with the document."""
+        if str(entity.get("source") or "").startswith(_DOCUMENT_SOURCE) and chat_project_id:
+            return False
+        return self.of(entity) == frozenset({chat_project_id} if chat_project_id else ())
+
+    def may_link(self, first: dict[str, Any], second: dict[str, Any], chat_project_id: str) -> bool:
+        """Whether a link a chat in *chat_project_id* shows may join two memories: never two projects', and what a
+        project's chat says only on a memory its chats taught, so that the link stays in the project."""
+        scopes = self.of(first), self.of(second)
+        if None in scopes or (all(scopes) and not scopes[0] & scopes[1]):
+            return False
+        if not chat_project_id:
+            return True
+        return not any(self.left_out(entity, chat_project_id) for entity in (first, second)) and any(
+            memory_project(entity) == chat_project_id
+            and not str(entity.get("source") or "").startswith(_DOCUMENT_SOURCE) for entity in (first, second))
+
+    def seen_wherever(self, entity: dict[str, Any], other: dict[str, Any]) -> bool:
+        """Whether every chat that recalls *entity* may recall *other* too, so *entity*'s text may name it."""
+        projects, others = self.of(entity), self.of(other)
+        return projects is not None and others is not None and (not others or bool(projects) and projects <= others)
 
 
 def tag(properties: dict[str, Any], project_id: str, subject: str) -> dict[str, Any]:

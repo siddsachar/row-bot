@@ -1492,6 +1492,12 @@ def _read_conversations(
                 if extracted:
                     from row_bot.memory_reconcile import ReconcileUnavailable
 
+                    # A project's chat: what is learned there is that project's (P5).
+                    project_id = project_memory.chat_project(tid)
+                    if project_id is None:
+                        journal_entry["errors"].append("A chat's project couldn't be read; the rest waits for the next run")
+                        finished, stopped = False, True
+                        break
                     try:
                         count = _dedup_and_save(
                             extracted,
@@ -1499,8 +1505,7 @@ def _read_conversations(
                             source_context={
                                 "thread_id": tid,
                                 "thread_name": name,
-                                # A project's chat: what is learned there is that project's (P5).
-                                "chat_project_id": project_memory.chat_project(tid) or None,
+                                "chat_project_id": project_id or None,
                             },
                             dated=dated,
                         )

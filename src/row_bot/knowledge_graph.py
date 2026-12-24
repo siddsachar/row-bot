@@ -4220,6 +4220,7 @@ def _expand_graph_recall_candidates(
                     conf = float(edata.get("confidence", 1.0) or 1.0)
                     relation_confidences.append(conf)
                     connecting_rels.append({
+                        "peer_id": seed["id"],
                         "from": seed.get("subject", ""),
                         "to": nbr.get("subject", ""),
                         "type": edata.get("relation_type", "related"),
@@ -4230,6 +4231,7 @@ def _expand_graph_recall_candidates(
                     conf = float(edata.get("confidence", 1.0) or 1.0)
                     relation_confidences.append(conf)
                     connecting_rels.append({
+                        "peer_id": seed["id"],
                         "from": nbr.get("subject", ""),
                         "to": seed.get("subject", ""),
                         "type": edata.get("relation_type", "related"),
@@ -4469,9 +4471,12 @@ def consolidate_duplicates(threshold: float = 0.90) -> int:
 
     Returns the number of entities removed.
     """
+    from row_bot.project_memory import Scopes
+
     all_entities = list_entities(limit=100_000)
     if len(all_entities) < 2:
         return 0
+    scopes = Scopes()
 
     # Group by normalised subject
     groups: dict[str, list[dict]] = defaultdict(list)
@@ -4489,7 +4494,7 @@ def consolidate_duplicates(threshold: float = 0.90) -> int:
             if e1["id"] in deleted_ids:
                 continue
             for e2 in entities[i + 1:]:
-                if e2["id"] in deleted_ids:
+                if e2["id"] in deleted_ids or not scopes.may_merge(e1, e2):
                     continue
 
                 text1 = f"{e1['entity_type']} {e1['subject']} {e1['description']}"

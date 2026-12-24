@@ -39,6 +39,7 @@ import re
 import sys
 import threading
 import uuid
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 
 from row_bot.data_paths import get_row_bot_data_dir
@@ -859,7 +860,8 @@ def _sentence_spans(text: str) -> list[tuple[int, int]]:
 
 
 def _read_conversation(text: str, patterns: dict[str, tuple[re.Pattern, list[str]]],
-                       mention_ids: set[str], found: _Conversations) -> None:
+                       mention_ids: set[str], found: _Conversations,
+                       may_link: Callable[[str, str], bool]) -> None:
     lower = text.lower()
     present = [(pattern, ids) for name, (pattern, ids) in patterns.items() if name in lower]
     if not present:
@@ -914,6 +916,8 @@ def _read_conversation(text: str, patterns: dict[str, tuple[re.Pattern, list[str
         low, high = min(span_a[0], span_b[0]), max(span_a[1], span_b[1])
         if high - low > _PASSAGE_CHARS:
             continue  # named too far apart to be one passage
+        if not may_link(entity_a, entity_b):
+            continue  # what this chat says about them would leave its project
         begin, finish = spans[first][0], spans[last][1]
         if finish - begin > _PASSAGE_CHARS:
             begin = max(begin, low - (_PASSAGE_CHARS - (high - low)) // 2)
@@ -931,7 +935,12 @@ def _read_conversation(text: str, patterns: dict[str, tuple[re.Pattern, list[str
 
 
 def _read_conversations(entities: list[dict], mention_ids: set[str] | frozenset[str] = frozenset()) -> _Conversations:
-    """Read every conversation once: mentions of the *mention_ids* memories, and passages naming two of *entities*."""
+    """Read every conversation once: mentions of the *mention_ids* memories, and passages naming two of *entities*.
+
+    What a project's chat says is evidence only for that project's memories, and what other chats say only for
+    general memory (P5); a memory whose projects can't be told gets none.
+    """
+    from row_bot.chat_projects import projects_of_chats
     from row_bot.threads import _list_threads
     from row_bot.memory_extraction import _get_thread_messages, _format_conversation
 
@@ -940,16 +949,28 @@ def _read_conversations(entities: list[dict], mention_ids: set[str] | frozenset[
         for name in _entity_names(entity):
             names.setdefault(name, set()).add(entity["id"])
     patterns = {name: (_name_pattern(name), sorted(ids)) for name, ids in names.items()}
-    wanted = set(mention_ids)
     found = _Conversations()
     if not patterns:
         return found
+    try:
+        project_of = projects_of_chats()
+    except Exception:
+        logger.warning("Dream could not read which projects chats are in; reading none tonight", exc_info=True)
+        return found
+    by_id = {entity["id"]: entity for entity in entities}
+    scopes = project_memory.Scopes()
+    fillable: dict[str, set[str]] = {}  # A chat's project -> the memories its chats may fill in
     for tid, *_rest in _list_threads() or []:
         try:
             messages = _get_thread_messages(tid)
             if not messages:
                 continue
-            _read_conversation(_format_conversation(messages), patterns, wanted, found)
+            project_id = project_of.get(tid, "")
+            if project_id not in fillable:
+                fillable[project_id] = {entity_id for entity_id in mention_ids
+                                        if scopes.may_fill(by_id[entity_id], project_id)}
+            _read_conversation(_format_conversation(messages), patterns, fillable[project_id], found,
+                               lambda a, b, project_id=project_id: scopes.may_link(by_id[a], by_id[b], project_id))
         except Exception:
             logger.debug("Dream could not read conversation %s", tid, exc_info=True)
     return found
@@ -1030,15 +1051,18 @@ def _validate_enrichment(
     return True
 
 
-def _enrich_prompt(entity: dict, excerpts: list[str]) -> str:
-    """The enrichment prompt: the entity, its known relations and the conversation excerpts."""
+def _enrich_prompt(entity: dict, excerpts: list[str], scopes: project_memory.Scopes | None = None) -> str:
+    """The enrichment prompt: the entity, its known relations and the conversation excerpts. A relation to a memory
+    that not every chat recalling this one may recall is left out: the description could name it."""
     import row_bot.knowledge_graph as kg
     from row_bot.prompts import DREAM_ENRICH_PROMPT
 
     # Build relationship context so the LLM knows entity boundaries
     rel_lines = []
+    scopes = scopes or project_memory.Scopes()
     try:
-        rels = kg.get_relations(entity["id"])
+        rels = [r for r in kg.get_relations(entity["id"])
+                if scopes.seen_wherever(entity, kg.get_entity(r["peer_id"]) or {})]
         for r in rels[:10]:
             arrow = "→" if r["direction"] == "outgoing" else "←"
             rel_lines.append(f"  {arrow} {r['relation_type']} → {r['peer_subject']}")

@@ -1449,6 +1449,55 @@ describe('memories learned in a project (5.6 P5)', () => {
     expect(listedMemories()).toHaveLength(2);
   });
 
+  it('leaves a memory whose projects can’t be read out of every scope, and says so', async () => {
+    const user = userEvent.setup();
+    const unread: KnowledgeGraphSnapshot = {
+      ...populated,
+      nodes: populated.nodes.map((node) => ({
+        ...node,
+        project_ids:
+          node.id === 'alpha' ? null : node.is_user ? [] : ['p-writing'],
+      })),
+    };
+    const words =
+      '1 memory left out: Row-Bot can’t read which projects it belongs to right now.';
+    render(
+      <KnowledgeHome
+        {...props({
+          snapshot: unread,
+          projectNames: { ...names, 'p-trip': 'Trip' },
+          loadDetail: vi.fn(async (id: string) => ({
+            ...detail(id),
+            project_ids: null,
+          })),
+        })}
+      />,
+    );
+    const scope = screen.getByRole('combobox', { name: 'Scope' });
+    expect(listedMemories()).toHaveLength(3);
+    expect(stats()).not.toHaveTextContent('left out');
+
+    await user.selectOptions(scope, 'general');
+    expect(listedMemories()).toEqual(['User']);
+    expect(stats()).toHaveTextContent(words);
+    await user.selectOptions(scope, 'p-writing');
+    expect(listedMemories()).toEqual(['Quiet preference']);
+    // Nothing learned in Trip is certain: the scope doesn't claim it.
+    await user.selectOptions(scope, 'p-trip');
+    expect(screen.getByText(words)).toBeInTheDocument();
+    expect(screen.queryByText('Nothing learned in Trip yet.')).toBeNull();
+
+    await user.selectOptions(scope, '');
+    const inspector = await openMemory(user, 'Alpha project');
+    const learned = await within(inspector).findByText('Learned in');
+    expect(learned.parentElement).toHaveTextContent('Can’t be read right now');
+    expect(
+      within(inspector).queryByRole('button', {
+        name: 'Move to general memory',
+      }),
+    ).toBeNull();
+  });
+
   it('says so when no memory is general', async () => {
     const user = userEvent.setup();
     const taught = {
