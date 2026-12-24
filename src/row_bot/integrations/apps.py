@@ -8,6 +8,7 @@ the vendor is decided by rule (``verified``), never by its name.
 """
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, field, fields
 from datetime import date
@@ -16,6 +17,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import unicodedata
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -347,16 +349,88 @@ def _within(host: str, domains: tuple[str, ...]) -> bool:
     return any(host == domain or host.endswith("." + domain) for domain in domains)
 
 
+# Letters of other alphabets that look like Latin ones (after ``casefold``), and Latin ones accents don't explain.
+_LOOKALIKE = str.maketrans("авсԁеһніјкӏморԛѕтѵԝхуүαβεζηικμνορτυχıłøđħ", "abcdehhijklmopqstvwxyyabezhikmnoptyxilodh")
+_EAST_ASIAN = {"CJK", "HIRAGANA", "KATAKANA", "KATAKANA-HIRAGANA", "IDEOGRAPHIC", "HANGUL", "BOPOMOFO"}  # Written together.
+_ADDED = re.compile(r"^(?:my|the|official)|(?:mcp|server|app|api|ai|hq|official)$")
+
+
+def _words(text: str) -> list[str]:
+    """A name's words with its compatibility forms, invisible characters, accents and trademark signs taken away."""
+    text = re.sub("[\u2122\u00ae\u00a9\u2120\u2117]", "", text)  # Before NFKC, which writes the first as "TM".
+    text = unicodedata.normalize("NFKD", unicodedata.normalize("NFKC", text))
+    return re.findall(r"[^\W_]+", "".join(c for c in text if unicodedata.category(c) not in {"Cf", "Mn", "Me"}))
+
+
+def _latin(letter: str) -> str:
+    small = unicodedata.name(letter, "").removeprefix("LATIN LETTER SMALL CAPITAL ")
+    return small.lower() if len(small) == 1 else letter
+
+
+def plain(text: str) -> str:
+    """A name as it looks, for telling two apart: one run of letters, whatever its case, spacing, accents or alphabet."""
+    return "".join(map(_latin, "".join(_words(text)).casefold().translate(_LOOKALIKE)))
+
+
+def _mixed(word: str) -> bool:
+    """Whether one word's letters come from more than one alphabet ("N\u043etion"): no real name does that to a reader."""
+    kinds = {unicodedata.name(c, "?").split()[0] for c in word if c.isalpha()} - {"MODIFIER"}
+    return len({"EAST" if kind in _EAST_ASIAN else kind for kind in kinds}) > 1
+
+
+@cache
+def _app_names() -> frozenset[str]:
+    """What no server may call itself, alone or among other words: the directory's apps and their publishers, Row-Bot,
+    and the names people trust most here."""
+    known = catalog()[0].values()
+    return frozenset(map(plain, ["Row-Bot", "Anthropic", "Claude", "OpenAI", "Gmail", *(app.name for app in known),
+                                 *(app.publisher for app in known if app.publisher)]))
+
+
+@cache
+def _product_names() -> frozenset[str]:
+    """Products the directory knows under one app and writes as a name ("OneDrive", never "email"). Many are ordinary
+    words too ("Reader", "Drive"), so only a title that says nothing else is one."""
+    known = catalog()[0].values()
+    owners = Counter(synonym for app in known for synonym in set(app.synonyms))
+    return frozenset(plain(synonym) for app in known for synonym in app.synonyms if owners[synonym] == 1 and any(
+        found.group()[0].isupper() for text in (app.summary, *app.example_prompts)
+        for found in re.finditer(rf"(?<=[\w,] ){re.escape(synonym)}(?!\w)", text, re.IGNORECASE)))
+
+
+def documented_tools(cfg: Mapping[str, Any]) -> tuple[str, ...]:
+    """What the reviewed way a connection uses has tools for, in its vendor's own words ("speech", "voices"); none
+    for any other connection. Never another way's: Zoom's chat server has no phone tools to miss."""
+    found = way_of(cfg)
+    return found[1].tools if found else ()
+
+
+def says_an_app(title: str) -> bool:
+    """Whether a name a server gives itself says one of the directory's apps (or Row-Bot), however it is spelled, or
+    hides what it says by mixing alphabets: only an address can make it that app, never its own word for it."""
+    words = _words(title)
+    if any(map(_mixed, words)):
+        return True
+    said = {plain("".join(words[start:end])) for start in range(len(words)) for end in range(start + 1, len(words) + 1)}
+    said |= {_ADDED.sub("", name) for name in said}
+    # "N0tion": a digit written for the letter it looks like, where that makes a name.
+    said |= {name.replace("0", "o").replace("1", one) for name in said if re.search("[a-z]", name) for one in "li"}
+    whole = plain(title)
+    return not _app_names().isdisjoint(said) or not _product_names().isdisjoint({whole, _ADDED.sub("", whole)})
+
+
 def verified(app: App | None, refs: list[str]) -> bool:
     """A record published by the app's vendor, by rule only: its Registry namespace is a
-    vendor domain reversed or ``io.github.<vendor org>``, or its endpoint is a vendor host
-    (under a vendor domain, or an endpoint the vendor's documentation names exactly).
+    vendor domain reversed or ``io.github.<vendor org>``, or its endpoint is a host the
+    directory lists. Another host of a vendor's domain may be any customer's ("x.app.n8n.cloud").
     The Registry itself checks DNS and GitHub ownership of namespaces, so Registry records
     are judged by their namespace alone (callers pass only those refs); the endpoint rule
     is for reviewed recipes and the user's own configurations."""
     if app is None:
         return False
     orgs = {org.lower() for org in app.github_orgs}
+    blanks = (urlsplit(url).hostname or "" for way in app.ways for url in way.addresses())
+    listed = {*app.refs, *("endpoint:" + host for host in blanks if "{" in host)}  # A reviewed recipe with a blank to fill.
     for ref in refs:
         kind, _, value = ref.partition(":")
         if kind == "registry":
@@ -366,7 +440,7 @@ def verified(app: App | None, refs: list[str]) -> bool:
                     return True
             elif _within(".".join(reversed(namespace.split("."))), app.domains):
                 return True
-        elif kind == "endpoint" and (ref in app.refs or _within(value, app.domains)):
+        elif kind == "endpoint" and ref in listed:
             return True
     return False
 
@@ -376,8 +450,11 @@ def recipe_refs(install: dict | None) -> list[str]:
     install = install or {}
     host = urlsplit(str(install.get("url") or "")).hostname
     if host:
-        # A choice between whole hosts is its app's only when every one of them is.
-        chosen = ["endpoint:" + name for name in inputs.named_hosts(host, install.get("inputs") or [])]
+        # A choice between hosts (or a region's part of one) is its app's only when every one of them is.
+        declared = install.get("inputs") or []
+        chosen = ["endpoint:" + name.lower() for name in inputs.named_hosts(host, declared) or next(
+            ([host.replace("{" + item["key"] + "}", choice) for choice in item["choices"]] for item in declared
+             if item.get("choices") and host.count("{") == 1 and "{" + item["key"] + "}" in host), [])]
         return chosen if chosen and len({getattr(match([ref]), "id", None) for ref in chosen}) == 1 else ["endpoint:" + host.lower()]
     command = Path(str(install.get("command") or "")).name.lower().removesuffix(".exe").removesuffix(".cmd")
     kind = {"npx": "npm", "uvx": "pypi", "docker": "oci"}.get(command)
