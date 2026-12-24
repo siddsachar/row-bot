@@ -1184,6 +1184,92 @@ it('shows the shortcut only where it works', async () => {
   expect(button).not.toHaveAttribute('aria-keyshortcuts');
 });
 
+const restart = {
+  label: 'Restart a chat app',
+  where: 'Settings › Channels › Telegram',
+  href: '/settings/channels#telegram',
+  before: '',
+  after: 'Restart Telegram',
+  action: {
+    verb: 'Restart',
+    doing: 'Restarting Telegram…',
+    declined: "Telegram wasn't restarted.",
+  },
+};
+const restartWhy =
+  "Stop Telegram and start it again as it's set up. Its settings, pairing and who may message it stay the same, and nothing is sent.";
+
+it('asks an action as itself: what it does, why, and its own verb', async () => {
+  approval.mockResolvedValue({
+    ...view,
+    action_label: 'row_bot_update_setting',
+    reason: restartWhy,
+    setting_change: restart,
+  });
+  render(<ApprovalCard id="approval-a" />);
+
+  const card = await screen.findByRole('complementary', {
+    name: 'Restart Telegram',
+  });
+  expect(within(card).getByText('Restart Telegram?')).toBeVisible();
+  expect(within(card).getByText(restartWhy)).toBeVisible();
+  expect(card).not.toHaveTextContent('Change');
+  const button = within(card).getByRole('button', { name: 'Restart' });
+  expect(button).toHaveAttribute(
+    'aria-keyshortcuts',
+    'Control+Enter Meta+Enter',
+  );
+  await waitFor(() => expect(button).toBeEnabled());
+
+  await act(async () => {
+    fireEvent.click(button);
+  });
+
+  expect(intent).toHaveBeenCalledWith(
+    'approval-a',
+    'approval.resolve',
+    { decision: 'approve', nonce: 'nonce-a' },
+    '3',
+  );
+  expect(await screen.findByRole('status')).toHaveTextContent(
+    'Restarting Telegram…',
+  );
+});
+
+it('says what an action declined left undone, in its own words', async () => {
+  approval.mockResolvedValue({
+    ...view,
+    action_label: 'row_bot_update_setting',
+    reason: restartWhy,
+    setting_change: restart,
+  });
+  render(<ApprovalCard id="approval-a" />);
+  const notNow = await screen.findByRole('button', { name: 'Not now' });
+  await waitFor(() => expect(notNow).toBeEnabled());
+
+  await act(async () => {
+    fireEvent.click(notNow);
+  });
+
+  expect(await screen.findByRole('status')).toHaveTextContent(
+    "Telegram wasn't restarted.",
+  );
+});
+
+it('shows an action from its streamed hint before the approval loads', async () => {
+  approval.mockReturnValue(new Promise(() => {}));
+  render(
+    <ApprovalCard
+      id="approval-a"
+      hint={{ reason: restartWhy, setting_change: restart }}
+    />,
+  );
+
+  const card = screen.getByRole('complementary', { name: 'Restart Telegram' });
+  expect(within(card).getByText(restartWhy)).toBeVisible();
+  expect(within(card).getByRole('button', { name: 'Restart' })).toBeDisabled();
+});
+
 it('names what a sandbox asks for as its own card does, shows all of it, and says when it changed', async () => {
   approval.mockResolvedValue({
     ...view,

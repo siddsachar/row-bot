@@ -3403,10 +3403,52 @@
       "title": "SandboxAsking",
       "type": "object"
     },
+    "SettingAction": {
+      "additionalProperties": false,
+      "description": "An action Row-Bot would take (no 'before'): its card asks \"{after}?\" with this verb, and says these.",
+      "properties": {
+        "declined": {
+          "maxLength": 240,
+          "minLength": 1,
+          "title": "Declined",
+          "type": "string"
+        },
+        "doing": {
+          "maxLength": 160,
+          "minLength": 1,
+          "title": "Doing",
+          "type": "string"
+        },
+        "verb": {
+          "maxLength": 40,
+          "minLength": 1,
+          "title": "Verb",
+          "type": "string"
+        }
+      },
+      "required": [
+        "verb",
+        "doing",
+        "declined"
+      ],
+      "title": "SettingAction",
+      "type": "object"
+    },
     "SettingChange": {
       "additionalProperties": false,
       "description": "A change to one of Row-Bot's settings, in words: the row's name, where it is, what it was and becomes.",
       "properties": {
+        "action": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SettingAction"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "after": {
           "maxLength": 240,
           "minLength": 1,
