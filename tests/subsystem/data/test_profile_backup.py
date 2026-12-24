@@ -152,6 +152,8 @@ def test_a_backup_leaves_out_every_copy_of_a_removed_documents_text(tmp_path):
     for place in ("retired/0a1b2c/Lease.txt", "held/20261224/recovery/0a1b2c/Lease.txt", "work/9f8e/Lease.txt",
                   "../vault/raw/.row-bot-retired/0123456789abcdef0123456789abcdef/Lease.txt",
                   "../vector_store.retired-0123456789abcdef0123456789abcdef/index.pkl",
+                  "../vector_store.legacy-backup-0123/index.pkl",
+                  "../document_index.rebuild-backup-0123/documents/a/chunks.json",
                   "../document_index.retired-20261224T101500/documents/a/chunks.json"):
         (folder / place).parent.mkdir(parents=True, exist_ok=True)
         (folder / place).write_text("the words of the lease", encoding="utf-8")
@@ -159,7 +161,8 @@ def test_a_backup_leaves_out_every_copy_of_a_removed_documents_text(tmp_path):
     archive = Path(backup.create_backup(data, tmp_path / "Backups")["path"])
 
     with zipfile.ZipFile(archive) as bundle:
-        assert not [name for name in bundle.namelist() if "retired" in name or name.startswith("document_ingestion")]
+        assert not [name for name in bundle.namelist() if "retired" in name or name.startswith(
+            ("document_ingestion", "vector_store", "document_index"))]
         assert not any(b"the words of the lease" in bundle.read(name) for name in bundle.namelist())
 
 
