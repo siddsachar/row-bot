@@ -4696,7 +4696,12 @@ export default function Conversation({
                   </div>
                 )}
               {id && !state.history && (
-                <UnlistedRecordings conversation={id} shown={transcriptCards} />
+                <UnlistedRecordings
+                  conversation={id}
+                  shown={transcriptCards}
+                  turn={generation?.generation_id}
+                  running={Boolean(running)}
+                />
               )}
               {unanswered && (
                 // A stop can land after queued guidance was delivered: say so
