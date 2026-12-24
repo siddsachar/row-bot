@@ -23,6 +23,7 @@ export default function Phase4RetainedSettings({
   accessConnect,
   accessNetwork,
   privacy,
+  diagnostics,
 }: {
   setting: Phase4RetainedSetting;
   snapshot: SettingsSnapshot;
@@ -36,6 +37,8 @@ export default function Phase4RetainedSettings({
   accessNetwork?: ReactNode;
   /** System › Privacy: install stats and what else Row-Bot contacts. */
   privacy?: ReactNode;
+  /** System › Logs: Copy diagnostics (P2-10). */
+  diagnostics?: ReactNode;
 }) {
   if (setting === 'voice')
     return (
@@ -67,6 +70,7 @@ export default function Phase4RetainedSettings({
       connect={accessConnect}
       network={accessNetwork}
       privacy={privacy}
+      diagnostics={diagnostics}
     />
   );
 }

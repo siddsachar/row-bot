@@ -8207,6 +8207,10 @@ export type DeveloperRepositorySnapshot = {
   "workspace_name": string;
   "worktrees": Array<DeveloperWorktreeState>;
 };
+export type DiagnosticsCopy = {
+  "log_lines": number;
+  "text": string;
+};
 export type DictationCapability = {
   "browser_dictation_available": boolean;
   "live_providers"?: Array<LiveVoiceProvider>;
@@ -25546,6 +25550,17 @@ const wireSchemas: Record<string, any> = {
 "title": "DeveloperRepositorySnapshot",
 "type": "object",
 },
+"DiagnosticsCopy": {
+"additionalProperties": false,
+"description": "Copy diagnostics (P2-10), for Settings \u203a System \u203a Logs: the exact text the person sees and may copy. Which\nRow-Bot this is, its providers and switches, and its last warnings and errors, with keys, the home folder and\nemail addresses taken out. Never a chat, prompt, file or memory; only ever copied, never sent.",
+"properties": {
+"log_lines": {"maximum":100,"minimum":0,"title":"Log Lines","type":"integer"},
+"text": {"maxLength":200000,"title":"Text","type":"string"},
+},
+"required": ["log_lines","text"],
+"title": "DiagnosticsCopy",
+"type": "object",
+},
 "DictationCapability": {
 "additionalProperties": false,
 "properties": {
@@ -31385,6 +31400,8 @@ export const getSystemDiagnosis = (base: string, proof: SessionProof, signal?: A
   jsonRequest(base, '/monitor/diagnosis', 'SystemDiagnosis', proof, 'GET', undefined, undefined, signal);
 export const saveSystemDiagnosisSettings = (base: string, proof: SessionProof, body: SystemDiagnosisSettings, signal?: AbortSignal): Promise<SystemDiagnosis> =>
   jsonRequest(base, '/monitor/diagnosis/settings', 'SystemDiagnosis', proof, 'POST', validateWire('SystemDiagnosisSettings', body), undefined, signal);
+export const getDiagnosticsCopy = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<DiagnosticsCopy> =>
+  jsonRequest(base, '/system/diagnostics', 'DiagnosticsCopy', proof, 'GET', undefined, undefined, signal);
 export const getInstallCount = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<InstallCountSnapshot> =>
   jsonRequest(base, '/system/install-count', 'InstallCountSnapshot', proof, 'GET', undefined, undefined, signal);
 export const chooseInstallCount = (base: string, proof: SessionProof, body: InstallCountChoice, signal?: AbortSignal): Promise<InstallCountSnapshot> =>

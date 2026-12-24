@@ -6707,3 +6707,17 @@ ul.sandbox-items-said {
 .chatgpt-route-picker .first-run-other-choice > span {
   flex: 1;
 }
+
+/* Copy diagnostics (P2-10): the exact text, readable and scrollable before it is copied. */
+.diagnostics-preview {
+  max-height: min(50vh, 420px);
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  overflow: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--surface-sunken);
+  font: var(--text-12) / 18px var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

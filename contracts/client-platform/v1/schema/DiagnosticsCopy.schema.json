@@ -1,0 +1,23 @@
+{
+  "additionalProperties": false,
+  "description": "Copy diagnostics (P2-10), for Settings \u203a System \u203a Logs: the exact text the person sees and may copy. Which\nRow-Bot this is, its providers and switches, and its last warnings and errors, with keys, the home folder and\nemail addresses taken out. Never a chat, prompt, file or memory; only ever copied, never sent.",
+  "properties": {
+    "log_lines": {
+      "maximum": 100,
+      "minimum": 0,
+      "title": "Log Lines",
+      "type": "integer"
+    },
+    "text": {
+      "maxLength": 200000,
+      "title": "Text",
+      "type": "string"
+    }
+  },
+  "required": [
+    "text",
+    "log_lines"
+  ],
+  "title": "DiagnosticsCopy",
+  "type": "object"
+}

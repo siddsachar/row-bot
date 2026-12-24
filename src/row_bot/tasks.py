@@ -53,12 +53,12 @@ logger = logging.getLogger(__name__)
 # ── Subtask Depth Tracking ───────────────────────────────────────────────────
 _subtask_depth_var: ContextVar[int] = ContextVar("subtask_depth", default=0)
 # ── Persistence ──────────────────────────────────────────────────────────────
-_DATA_DIR = get_row_bot_data_dir()
-_DATA_DIR.mkdir(parents=True, exist_ok=True)
+# The database is made, repaired and migrated on first use (``_get_conn``), not at import.
+_DATA_DIR = get_row_bot_data_dir(create=False)
 # Two connections switching a new file to WAL at once: SQLite refuses one at once,
 # without waiting ("database is locked"), so connections switch one at a time.
 _WAL_SWITCH_LOCK = threading.Lock()
-_DB_PATH = str(get_tasks_db_path())
+_DB_PATH = str(get_tasks_db_path(create_parent=False))
 _OLD_WF_DB = str(_DATA_DIR / "workflows.db")
 _TASK_CONFIG_PATH = str(_DATA_DIR / "task_config.json")
 _SCHEMA_VERSION = 1
@@ -679,7 +679,36 @@ def _schema_retry(fn: F) -> F:
     return wrapper  # type: ignore[return-value]
 
 
+_ready_lock = threading.RLock()
+_ready_for: str | None = None
+_readying = threading.local()
+
+
+def _ensure_ready() -> None:
+    """Set up, repair and migrate the task database once per path, on first use.
+
+    Importing the module opens nothing: a plain ``import row_bot.tasks`` (a script, a test, a ``--help``)
+    once repaired whatever data folder the environment named. The set-up's own connections come back
+    through ``_get_conn`` and skip this while it runs.
+    """
+    global _ready_for
+    if _ready_for == _DB_PATH or getattr(_readying, "busy", False):
+        return
+    with _ready_lock:
+        if _ready_for == _DB_PATH:
+            return
+        _readying.busy = True
+        try:
+            _init_db()
+            _migrate_from_workflows()
+            _convert_step_workflows_best_effort()
+            _ready_for = _DB_PATH
+        finally:
+            _readying.busy = False
+
+
 def _get_conn() -> sqlite3.Connection:
+    _ensure_ready()
     ensure_task_schema()
     return _raw_conn()
 
@@ -1090,10 +1119,6 @@ def _convert_step_workflows_best_effort() -> None:
     except Exception:
         logger.warning("Saved workflows could not be converted to messages", exc_info=True)
 
-
-_init_db()
-_migrate_from_workflows()
-_convert_step_workflows_best_effort()
 
 
 # ── Template Variables ───────────────────────────────────────────────────────
@@ -2876,6 +2901,7 @@ def _load_task_config() -> dict:
 
 
 def _save_task_config(data: dict) -> None:
+    pathlib.Path(_TASK_CONFIG_PATH).parent.mkdir(parents=True, exist_ok=True)
     with open(_TASK_CONFIG_PATH, "w") as f:
         json.dump(data, f, indent=2)
 
@@ -4609,6 +4635,7 @@ def set_global_approval_mode(mode: str) -> None:
     except (FileNotFoundError, json.JSONDecodeError):
         pass
     data["safety_mode"] = normalized
+    pathlib.Path(_RETRY_CONFIG_PATH).parent.mkdir(parents=True, exist_ok=True)
     with open(_RETRY_CONFIG_PATH, "w") as f:
         json.dump(data, f, indent=2)
 

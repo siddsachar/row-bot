@@ -8,6 +8,7 @@ def fresh_knowledge_graph(tmp_path: Path, monkeypatch, reload_for_data_dir):
     (kg,) = reload_for_data_dir(tmp_path / "row-bot-data", "row_bot.knowledge_graph")
     kg._skip_reindex = True
     monkeypatch.setattr(kg, "semantic_search", lambda *_args, **_kwargs: [])
+    kg._get_conn().close()  # set up on first use, as the app's start-up does (the import opens nothing)
     return kg
 
 

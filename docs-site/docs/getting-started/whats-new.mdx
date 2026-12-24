@@ -1,41 +1,45 @@
 ---
-title: "What's New In 5.3"
-description: "The highlights of Row-Bot 5.3 with links to each guide, and what to know before upgrading from 5.2."
+title: "What's new in 5.6"
+description: "The highlights of Row-Bot 5.6 with links to each guide, what to know before upgrading from 5.5.2, and summaries of 5.5 and 5.4."
 ---
 
-# What's New In 5.3
+# What's new in 5.6
 
-Row-Bot 5.3 puts its browser inside the app and rebuilds computer use. It also adds pages and questions, incognito chats, Outlook, several X accounts, reviewed approvals and Hands-off, and background work. This page lists the highlights and links to the guide for each one. The full list is in the [release notes](https://github.com/siddsachar/row-bot/releases).
-
-## Row-Bot Does More Without Being Asked
-
-You don't need to name a feature. Ask in your own words:
-- a plan, checklist, comparison or numbers to track becomes a [page](/docs/chat/#pages);
-- a choice only you can make comes as a [question](/docs/chat/#questions);
-- research on several things goes to [helpers](/docs/profiles-goals-agents/#delegated-agents);
-- a file server or watcher runs [in the background](/docs/chat/tools-approvals-and-terminal#background-processes);
-- "keep me on track" gets a plan and a weekly check-in [workflow](/docs/guides/workflows).
-
-A new chat also starts faster. Row-Bot sends about 40% less to the model before your first message, and with a ChatGPT plan the shared start of each chat comes from the provider's cache.
+Row-Bot 5.6 adds projects, so related chats share instructions, defaults and memory, and one chat can run a whole project. It also brings Keep going, Google Drive, Docs, Sheets and Tasks, several Google accounts, buttons for questions in Slack and Discord, and a smaller tool list that makes each turn quicker and cheaper.
 
 ## Highlights
 
-- **Row-Bot's browser, in the app.** A Browser pane beside the chat shows the page live, with tabs, Take control and Stop. See [Row-Bot's Browser](/docs/chat/tools-approvals-and-terminal#row-bots-browser).
-- **Computer use, rebuilt.** Row-Bot works in an app with your mouse and keyboard while you watch. A Stop bar shows on screen, and Esc ends it. See [Computer Use](/docs/computer-use/).
-- **Pages and questions.** Plans you approve step by step, checklists that remember ticks, and questions with options in a card. See [Pages](/docs/chat/#pages) and [Questions](/docs/chat/#questions).
-- **Incognito chats.** Nothing in them is read for memory. See [Incognito Chats](/docs/chat/#incognito-chats).
-- **Approvals: Ask, Auto, Hands-off, Block.** Auto's reviewer approves what you asked for, and Hands-off asks nothing. **Always ask me** keeps a step or an app asking you whatever the level. See [Approvals](/docs/chat/tools-approvals-and-terminal#approvals).
-- **Outlook and several X accounts.** Outlook works through your own Microsoft app. Each X post names its account. See [Accounts](/docs/integrations/accounts).
-- **Background work.** Servers and long jobs keep running and show in the chat. Video editing, sending files to your devices and code folders work from any device. See [Background Processes](/docs/chat/tools-approvals-and-terminal#background-processes).
-- **Workflows.** Monthly schedules, timezones, missed-run handling, a code folder per workflow, and Always ask me steps. See [Workflows](/docs/guides/workflows).
-- **Claude with your Claude plan,** through your own Claude Code. See [Settings › Providers](/docs/settings/providers).
+- **Projects.** Group related chats in **Projects** in the sidebar. A project's instructions reach every chat in it, new chats start with its model, agent, approval level and code folder, and what its chats teach Row-Bot stays with that project. **Run from one chat** makes a coordinator chat that plans the work and starts the other chats, with a board on the project's page. See [Projects](/docs/projects/).
+- **Keep going.** Choose **∞** beside Send, or type `/keepgoing` and what you want done, and Row-Bot works until it's done. One row above the composer shows the time, the tokens and what it costs, and Row-Bot drafts a **Done when** line you can edit. There is no turn or time limit. See [Keep going](/docs/profiles-goals-agents/#keep-going).
+- **Row-Bot watches videos.** Ask about a moment in a video in the chat, in your workspace or one Row-Bot recorded, and a model that sees images watches that stretch: the frames with their times and what is said then. With YouTube on, a YouTube link is read as its transcript.
+- **More of Google.** Google now works through Google's own servers. Gmail and Calendar carry on, and **Drive**, **Docs**, **Sheets** and **Tasks** are new, each off until you choose it. Use **Add another account** for more Google accounts; with several, each change says which account it uses. You can sign in from a phone or another computer by pasting back the address Google lands on. See [Accounts](/docs/integrations/accounts).
+- **Learning waits for enough of your work.** A change counts as better only when its test drew on 6 chats or more. On fewer it says **Too small a test to tell** and stays in **Testing**, and the same rule decides when Learning switches method.
+- **Google never trains Learning.** From the moment Google content enters a chat, Learning stops using that chat. **Disconnect** deletes what Row-Bot kept from Google.
+- **Sign in to GitHub with a code.** Nothing to install and no token to paste. See [Accounts](/docs/integrations/accounts).
+- **Chat apps.** Slack and Discord ask Row-Bot's questions with buttons. Telegram pairs with **Get pairing code for Telegram**, like the other chat apps. For text messages, **Find my Twilio numbers** lists the numbers your account can text from. Approval cards in chat apps change only after Row-Bot has the answer, and the pictures and clips a turn made go with its reply (up to ten of each). See [Chat apps](/docs/integrations/channels).
+- **Add apps from a link.** An install link (`row-bot://add-app`) on an app's site opens Settings › Apps with the app filled in under **Add from link or file**; nothing is fetched until you choose **Continue**. See [Settings › Apps](/docs/settings/apps).
+- **Computer use gives the computer back.** When Row-Bot moves on to other work, the pill goes away and your mouse is yours again. On Windows, an app that stops responding is left alone at once, and a password field is never typed into. Models that see images get the screen picture after each step again. See [Computer use](/docs/computer-use/).
+- **Shopping.** **Buy** on a product card fills the shop's basket and, with Payments off (the default), stops at checkout: choose **Open checkout** and pay there yourself. A product priced in another currency than your budget says so.
+- **Safer by default.** Row-Bot never deletes its workspace, your home folder or a drive root, at any approval level, Hands-off included. Deleting a folder takes one card. A read-only command that reaches outside the workspace asks first, like the file tools. See [Approvals](/docs/chat/tools-approvals-and-terminal#approvals).
+- **Quicker, cheaper turns.** A plain chat now offers the model about 45 tools instead of 57, with about 14% less text, and fetches the others when a task needs them.
+- **Models.** New Claude models show up the same day, and recent ones offer **Extra high** thinking. OrcaRouter joins the API-key providers. With Ollama or Row-Bot's own local models, the first wait says **Loading the model…** or **Reading your message…**. See [Reasoning controls](/docs/chat/reasoning-controls).
+- **Voice.** Live voice reads out a helper's answer that arrives after your turn, and the microphone you chose is the one that listens. See [Voice and Buddy](/docs/voice-and-buddy/).
 
-## Before You Upgrade From 5.2
+## Before you upgrade from 5.5.2
 
-- **It arrives in the background.** Row-Bot 5.2.1 downloads 5.3 and offers **Restart now**. From 5.1 or 5.0, install 5.2 first with the full installer.
-- **Claude needs setting up again.** The old Claude sign-in is removed on first start. Install and sign in to Claude Code, then choose your Claude plan in Settings › Providers.
-- **Auto may ask a little more.** It now asks about anything that doesn't clearly match your request. Choose Hands-off for a chat or workflow that should never ask.
-- **Workflow schedules keep their times,** in this computer's timezone. Runs missed while Row-Bot was closed are still skipped unless you change that.
-- **Your X account** becomes your first account the next time Row-Bot reaches X.
-- **Windows** may ask once about `Row-Bot Server` in Windows Firewall.
-- **A job started with `&` inside a command** now stops when that command finishes. Ask Row-Bot to start a server instead.
+- **Goal mode is now Keep going.** The goal card and its turn and time limits are gone, and so is **Goal turn limit** in Settings › Models. An unfinished goal carries on with no limit and says so once. `/goal` still works. With a paid model, watch the cost in the Keep going row.
+- **Account words changed.** Connected is now **Signed in**, Not connected **Not signed in**, Needs reconnecting **Sign-in expired**, and Reconnect **Sign in again**.
+- **Google keeps working without signing in again.** Gmail and Calendar carry on. Google's server for each product must be on in your Google Cloud project: if one isn't, its row says so the first time it's used, with a **Turn on** link. Moving an event to another calendar is no longer offered. A Google sign-in from before 5.6 shows **Signed in** without the address until you sign in again.
+- **Disconnecting Google deletes more.** It deletes the Google results Row-Bot kept, and Google-only memories unless you untick that box. Past chats that hold Google results leave Learning.
+- **Some actions ask that didn't.** A read-only command that reaches outside the workspace now asks under **Ask** and goes to Auto's reviewer. Deleting the workspace, a code folder, your home folder or a drive root is refused at every level.
+- **Pictures cost a little more on paid image models.** A model that sees images gets the page or screen picture after each browser or computer action again, about 1,000 to 1,400 image tokens per step. On a plan it counts toward your usage; local models pay nothing.
+- **Row-Bot's browser on Edge no longer signs in to your Microsoft account by itself.** Sign in once in Row-Bot's browser if a site needs it.
+- **Wiki rebuild and stats moved** from the chat to Settings › Knowledge.
+- **Telegram's user ID is optional.** An existing set-up keeps working.
+- **Projects add to your chat store.** Going back to 5.5.2 keeps every chat; project memories are then recalled in every chat.
+
+## Earlier releases
+
+**5.5** (5.5.0, 13 December; 5.5.1, 16 December; 5.5.2, 22 December). Replies can draw charts, tables and choices, and shopping answers come as product cards. Money always asks you. Change settings by asking in the chat. Buddy shows on screen where Row-Bot will click before it acts, and computer use types and draws on Windows. Google connects in three steps, Outlook with Row-Bot's own app, and Slack ready-made. Row-Bot can coordinate several chats.
+
+**5.4** (5.4.0, 29 November; 5.4.1, 7 December). Talk with Row-Bot hands-free, or use Live voice with your own key. Learning from your corrections is on for everyone. A Video Studio with storyboards. A phone layout without the drawer. Sandboxes in chat let Row-Bot try things without touching your data, and local models that see get your pictures.

@@ -189,6 +189,13 @@ test.describe(`${PHONE.name}: every composer control by touch`, () => {
       await newConversation(page);
       const talk = page.getByRole('button', { name: 'Talk', exact: true });
       await expect(talk).toHaveAttribute('aria-disabled', 'true');
+      // It looks held, not pressed: a dimmed glyph with no fill or edge, as an idle icon is.
+      expect(
+        await talk.evaluate((el) => {
+          const style = getComputedStyle(el);
+          return [style.backgroundColor, style.borderTopColor];
+        }),
+      ).toEqual(['rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0)']);
       // Once the host's voice has been read.
       await expect(talk).toHaveAttribute(
         'title',

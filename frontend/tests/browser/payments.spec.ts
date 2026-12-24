@@ -293,7 +293,15 @@ for (const [size, viewport] of [
     await page.goto('/app-v2/settings/activity');
     await expect(region).toBeVisible({ timeout: 15_000 });
     await oneRow();
+    // A phone's chips scroll sideways: the edge that hides one fades, and a
+    // desktop's row, with room for all, fades nowhere.
+    if (size === 'phone') await expect(shows).toHaveClass(/alog-clip-end/);
+    else await expect(shows).not.toHaveClass(/alog-clip/);
     await region.getByRole('radio', { name: 'Payments' }).click();
+    if (size === 'phone') {
+      await expect(shows).toHaveClass(/alog-clip-start/);
+      await expect(shows).not.toHaveClass(/alog-clip-end/);
+    }
     await expect(region.getByText('£35.99 to anker.com')).toBeVisible();
     for (const outcome of ['You approved', 'Paid by your allowance', 'Blocked'])
       await expect(
