@@ -316,14 +316,16 @@ test('a watch that could not be put away when its workflow was saved keeps its c
   await assertNoOverflow(page);
   await screenshot(page, info, 'watch-unstopped-phone-dark');
   await page.emulateMedia({ colorScheme: 'light' });
-  // Open, its card says so in place of the line.
+  // Open, its card (under the line, without the name again) says so instead.
   await line.locator('.waits-compact-row').click();
-  await expect(watch).toContainText('Couldn’t put this watch away. Try again.');
+  await expect(line.locator('.watch-card')).toContainText(
+    'Couldn’t put this watch away. Try again.',
+  );
   await expect(line.locator('.waits-compact-problem')).toHaveCount(0);
 
   // Trying again puts it away.
   await page.unroute('**/api/v1/waits/*/stop');
-  await watch.getByRole('button', { name: 'Dismiss' }).click();
+  await line.getByRole('button', { name: 'Dismiss' }).click();
   await expect(line).toHaveCount(0);
   await expect(strip.locator('.waits-compact-row')).toHaveCount(0);
 });
