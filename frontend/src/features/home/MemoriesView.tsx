@@ -424,15 +424,15 @@ export function MemoryFilters({
             </Select>
           </label>
           <label className="knowledge-filter-row">
-            <span>Memory type</span>
+            <span>Kept as</span>
             <Select
-              aria-label="Memory type"
+              aria-label="Kept as"
               value={filters.tier}
               onChange={(event) =>
                 filters.setTier(event.currentTarget.value as '' | KnowledgeTier)
               }
             >
-              <option value="">All memory types</option>
+              <option value="">Any</option>
               {Object.entries(MEMORY_TIERS).map(([item, words]) => (
                 <option key={item} value={item}>
                   {`${words} · ${(loadedCounts.tiers.get(item) ?? 0).toLocaleString()}`}
@@ -446,6 +446,9 @@ export function MemoryFilters({
               role="group"
               aria-label="Memory types"
             >
+              <span className="knowledge-filter-types-title" aria-hidden>
+                Type
+              </span>
               <TypeSwitches filters={filters} />
             </div>
           )}

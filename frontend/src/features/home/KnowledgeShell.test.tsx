@@ -948,7 +948,7 @@ function optionTexts(select: HTMLElement) {
 
 // Everything Settings › Memory used to hold, now in Knowledge (B264).
 describe('the saved library in Knowledge', () => {
-  it('filters by status and memory type, with counts, and Show everything clears them', async () => {
+  it('filters by status and how a memory is kept, with counts, and Show everything clears them', async () => {
     const user = userEvent.setup();
     render(<KnowledgeHome {...props()} />);
     const filters = await openFilters(user);
@@ -966,9 +966,9 @@ describe('the saved library in Knowledge', () => {
     expect(listedMemories()).toEqual(['Quiet preference']);
     await user.selectOptions(status, '');
 
-    const tier = within(filters).getByRole('combobox', { name: 'Memory type' });
+    const tier = within(filters).getByRole('combobox', { name: 'Kept as' });
     expect(optionTexts(tier)).toEqual([
-      'All memory types',
+      'Any',
       'Core · always recalled · 1',
       'Long-term knowledge · 0',
       'From a conversation · 1',

@@ -54,7 +54,7 @@ describe('memory inspector', () => {
     expect(updated?.textContent).not.toMatch(/\d{4}-\d{2}-\d{2}T/);
     expect(updated).toHaveAttribute('title', expect.stringMatching(/2026/));
     expect(within(body).queryByText('Tier')).toBeNull();
-    expect(fact('Memory type')).toHaveTextContent('From a conversation');
+    expect(fact('Kept as')).toHaveTextContent('From a conversation');
     expect(fact('Source')).toHaveTextContent('From conversations');
     expect(fact('Confidence')).toHaveTextContent('82%');
     // Active is the normal state, so it is not called out.

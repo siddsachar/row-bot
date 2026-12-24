@@ -2532,6 +2532,10 @@
   padding-top: 8px;
   border-top: 1px solid var(--border-hairline);
 }
+.knowledge-filter-types-title {
+  padding: 0 8px 4px;
+  font-size: var(--text-13);
+}
 .knowledge-dream-status {
   position: absolute;
   top: 12px;
