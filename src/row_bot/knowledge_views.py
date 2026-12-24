@@ -1295,7 +1295,7 @@ _PROVENANCE_USES = 5
 _CONVERSATION_ID = re.compile(r"[A-Za-z0-9:_.-]{1,128}")
 
 
-def _origin(source: str, props: dict[str, Any], context: dict[str, Any]) -> str:
+def memory_origin(source: str, context: dict[str, Any]) -> str:
     """Where a memory came from, by who saved it: its source first, then its context's kind and actor."""
     lowered = source.lower()
     kind = str(context.get("kind") or "").lower()
@@ -1456,7 +1456,7 @@ def read_memory_provenance(entity_id: str) -> MemoryProvenance:
     raw_properties, source = json.loads(page.items[0].value)
     props = _safe_properties(raw_properties)
     context = props.get("source_context") if isinstance(props.get("source_context"), dict) else {}
-    origin = _origin(source, props, context)
+    origin = memory_origin(source, context)
 
     learned_in = _conversation_id(props.get("source_thread_id")) or (
         _conversation_id(context.get("thread_id")) if origin == "chat" else ""

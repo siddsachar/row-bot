@@ -5398,6 +5398,9 @@ export type SaveDesignExportSource = {
   "export_id": string;
   "kind": "design_export";
 };
+export type SaveMemoryExportSource = {
+  "kind": "memory_export";
+};
 export type SavePageSource = {
   "kind": "page";
   "page_id": string;
@@ -10010,7 +10013,7 @@ export type SaveOffer = {
   "reference": string;
 };
 export type SaveOfferRequest = {
-  "source": SavePageSource | SaveDeliverySource | SaveDesignExportSource | SaveWorkflowWebhookSource | SaveContentSource;
+  "source": SavePageSource | SaveDeliverySource | SaveDesignExportSource | SaveWorkflowWebhookSource | SaveMemoryExportSource | SaveContentSource;
 };
 export type ScheduledPostCancelled = {
   "cancelled": true;
@@ -20441,6 +20444,16 @@ const wireDefs: Record<string, any> = {
 "title": "SaveDesignExportSource",
 "type": "object",
 },
+"SaveMemoryExportSource": {
+"additionalProperties": false,
+"description": "Every memory, as a .zip of Markdown files with memories.json and a report (5.6 F3).",
+"properties": {
+"kind": {"const":"memory_export","title":"Kind","type":"string"},
+},
+"required": ["kind"],
+"title": "SaveMemoryExportSource",
+"type": "object",
+},
 "SavePageSource": {
 "additionalProperties": false,
 "properties": {
@@ -29315,7 +29328,7 @@ const wireSchemas: Record<string, any> = {
 "additionalProperties": false,
 "description": "Ask for one file to save, the one way every Download and Export button saves (5.3.3).",
 "properties": {
-"source": {"discriminator":{"mapping":{"content":"#/$defs/SaveContentSource","delivery":"#/$defs/SaveDeliverySource","design_export":"#/$defs/SaveDesignExportSource","page":"#/$defs/SavePageSource","workflow_webhook":"#/$defs/SaveWorkflowWebhookSource"},"propertyName":"kind"},"oneOf":[{"$ref":"#/$defs/SaveContentSource"},{"$ref":"#/$defs/SaveDeliverySource"},{"$ref":"#/$defs/SaveDesignExportSource"},{"$ref":"#/$defs/SavePageSource"},{"$ref":"#/$defs/SaveWorkflowWebhookSource"}],"title":"Source"},
+"source": {"discriminator":{"mapping":{"content":"#/$defs/SaveContentSource","delivery":"#/$defs/SaveDeliverySource","design_export":"#/$defs/SaveDesignExportSource","memory_export":"#/$defs/SaveMemoryExportSource","page":"#/$defs/SavePageSource","workflow_webhook":"#/$defs/SaveWorkflowWebhookSource"},"propertyName":"kind"},"oneOf":[{"$ref":"#/$defs/SaveContentSource"},{"$ref":"#/$defs/SaveDeliverySource"},{"$ref":"#/$defs/SaveDesignExportSource"},{"$ref":"#/$defs/SaveMemoryExportSource"},{"$ref":"#/$defs/SavePageSource"},{"$ref":"#/$defs/SaveWorkflowWebhookSource"}],"title":"Source"},
 },
 "required": ["source"],
 "title": "SaveOfferRequest",

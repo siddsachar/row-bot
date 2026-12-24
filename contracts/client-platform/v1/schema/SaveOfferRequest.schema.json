@@ -131,6 +131,22 @@
       "title": "SaveDesignExportSource",
       "type": "object"
     },
+    "SaveMemoryExportSource": {
+      "additionalProperties": false,
+      "description": "Every memory, as a .zip of Markdown files with memories.json and a report (5.6 F3).",
+      "properties": {
+        "kind": {
+          "const": "memory_export",
+          "title": "Kind",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "title": "SaveMemoryExportSource",
+      "type": "object"
+    },
     "SavePageSource": {
       "additionalProperties": false,
       "properties": {
@@ -195,6 +211,7 @@
           "content": "#/$defs/SaveContentSource",
           "delivery": "#/$defs/SaveDeliverySource",
           "design_export": "#/$defs/SaveDesignExportSource",
+          "memory_export": "#/$defs/SaveMemoryExportSource",
           "page": "#/$defs/SavePageSource",
           "workflow_webhook": "#/$defs/SaveWorkflowWebhookSource"
         },
@@ -212,6 +229,9 @@
         },
         {
           "$ref": "#/$defs/SaveWorkflowWebhookSource"
+        },
+        {
+          "$ref": "#/$defs/SaveMemoryExportSource"
         },
         {
           "$ref": "#/$defs/SaveContentSource"
