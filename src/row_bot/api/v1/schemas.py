@@ -577,7 +577,7 @@ class ComputerUseProblem(WireModel):
 
     message: str = Field(max_length=240)
     fix: str = Field(max_length=240)
-    # Setup isn't finished (Cua's notice, its install, a Mac permission): the step shows the setup steps.
+    # Setup isn't finished (turning it on, Cua's install, a Mac permission): the step shows the setup steps.
     setup: bool = False
 
 
@@ -1085,11 +1085,11 @@ class SettingsComputerUseSnapshot(SettingsRuntimeToggleSnapshot):
     # desktop app on this computer offers them (a capability, not a permission).
     screen_actions_available: bool
     platform: Literal["windows", "macos", "unsupported"]
-    disclosure_acknowledged: bool
     system_binary_configured: bool
     status_message: str = Field(max_length=256)
     remediation: str = Field(max_length=256)
-    disclosure_text: str = Field(max_length=2400)
+    # The one line next to Install: which Cua Driver, from where, and that its telemetry is off.
+    install_note: str = Field(max_length=400)
     # On a Mac whose permissions aren't all in effect: each one, live (CU-MAC-GRANTS).
     mac_permissions: SettingsMacPermissions | None = None
 

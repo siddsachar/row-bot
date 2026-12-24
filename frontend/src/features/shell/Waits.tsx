@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   CalendarPlus,
+  ChevronDown,
+  ChevronUp,
   Eye,
   Hourglass,
   Pause,
@@ -167,6 +169,14 @@ function watchResult(wait: WaitView) {
   return `Checked ${clockTime(watch.checked_at)}: ${watch.result || 'No change'}`;
 }
 
+/** A watch's state in a word, for a phone's one-line row. */
+function watchWord(wait: WaitView) {
+  if (wait.status === 'ended') return 'Stopped';
+  if (wait.status === 'paused') return 'Paused';
+  if (wait.watch!.checking) return 'Checking…';
+  return 'Watching';
+}
+
 /** The workflow editor's fields for "Make this a workflow". */
 export function workflowFields(wait: WaitView): TaskEditableFields {
   const draft = wait.watch!.workflow;
@@ -188,10 +198,13 @@ export function WatchCard({
   wait,
   stop,
   control,
+  bare = false,
 }: {
   wait: WaitView;
   stop: (waitId: string) => Promise<void>;
   control: (waitId: string, action: WatchControl['action']) => Promise<string>;
+  /** Under its own line on a phone (CompactWatch): no icon or name again. */
+  bare?: boolean;
 }) {
   const { taskEditSessions } = useRuntime();
   const navigate = useNavigate();
@@ -223,16 +236,24 @@ export function WatchCard({
   const note = atLimit
     ? 'A watch lasts at most 7 days. Make it a workflow to keep checking.'
     : problem;
+  const Card = bare ? 'div' : 'li';
   return (
-    <li
-      className={`waits-item watch-card${watch.trouble ? ' is-trouble' : ''}${ended ? ' is-ended' : ''}`}
+    <Card
+      className={`waits-item watch-card${watch.trouble ? ' is-trouble' : ''}${ended ? ' is-ended' : ''}${bare ? ' is-bare' : ''}`}
     >
-      {paused ? <Pause size={14} aria-hidden /> : <Eye size={14} aria-hidden />}
+      {!bare &&
+        (paused ? (
+          <Pause size={14} aria-hidden />
+        ) : (
+          <Eye size={14} aria-hidden />
+        ))}
       <span className="watch-body">
-        <span className="waits-label">
-          {ended ? 'Stopped watching ' : paused ? 'Paused: ' : 'Watching '}
-          <strong>{wait.label}</strong>
-        </span>
+        {!bare && (
+          <span className="waits-label">
+            {ended ? 'Stopped watching ' : paused ? 'Paused: ' : 'Watching '}
+            <strong>{wait.label}</strong>
+          </span>
+        )}
         <span className="watch-meta">{watchMeta(wait)}</span>
         <span className="watch-result" title={watch.result || undefined}>
           {watchResult(wait)}
@@ -293,7 +314,7 @@ export function WatchCard({
           <X size={14} aria-hidden />
         </IconButton>
       </span>
-    </li>
+    </Card>
   );
 }
 
@@ -350,28 +371,124 @@ export function WaitingChip({
   );
 }
 
+/**
+ * A watch on one line, on a phone with more than one wait: its name and its
+ * state in a word. A tap opens its card under the line; a problem stays in
+ * sight while it's closed.
+ */
+function CompactWatch({
+  wait,
+  open,
+  onToggle,
+  stop,
+  control,
+}: {
+  wait: WaitView;
+  open: boolean;
+  onToggle: () => void;
+  stop: (waitId: string) => Promise<void>;
+  control: (waitId: string, action: WatchControl['action']) => Promise<string>;
+}) {
+  const watch = wait.watch!;
+  const Chevron = open ? ChevronUp : ChevronDown;
+  return (
+    <li
+      className={`waits-item waits-compact${watch.trouble ? ' is-trouble' : ''}`}
+    >
+      <button
+        type="button"
+        className="waits-compact-row"
+        aria-expanded={open}
+        aria-description="Its last check and controls"
+        onClick={onToggle}
+      >
+        {wait.status === 'paused' ? (
+          <Pause size={14} aria-hidden />
+        ) : (
+          <Eye size={14} aria-hidden />
+        )}
+        <span className="waits-label">
+          <strong>{wait.label}</strong>
+        </span>
+        <span className="waits-how">{watchWord(wait)}</span>
+        <Chevron size={14} aria-hidden />
+      </button>
+      {open ? (
+        <WatchCard wait={wait} stop={stop} control={control} bare />
+      ) : (
+        watch.trouble && (
+          <span className="waits-compact-problem">{watchResult(wait)}</span>
+        )
+      )}
+    </li>
+  );
+}
+
 export function WaitsStrip({
   conversationId,
   waits: { waits, ended, stop, control },
+  compact = false,
 }: {
   conversationId: string;
   waits: ReturnType<typeof useWaits>;
+  /** A phone: with more than one wait, each watch takes one line. */
+  compact?: boolean;
 }) {
+  const [open, setOpen] = useState('');
+  const [all, setAll] = useState(false);
   const mine = [...waits, ...ended].filter(
     (wait) => wait.conversation_id === conversationId,
   );
   if (!conversationId || mine.length === 0) return null;
+  const lines = compact && mine.length > 1;
+  // More than two: one line says how many, and a problem stays in sight.
+  const folded = lines && mine.length > 2 && !all;
+  const shown = folded
+    ? mine.filter((wait) => wait.watch?.trouble || wait.wait_id === open)
+    : mine;
   return (
-    <section className="waits-strip" aria-label="Waiting">
+    <section
+      className="waits-strip"
+      aria-label="Waiting"
+      data-compact={lines || undefined}
+    >
       <ul>
-        {mine.map((wait) =>
+        {lines && mine.length > 2 && (
+          <li className="waits-item waits-count">
+            <span className="waits-label">{mine.length} waiting</span>
+            <button
+              type="button"
+              className="waits-show"
+              aria-expanded={all}
+              onClick={() => setAll((value) => !value)}
+            >
+              {all ? 'Hide' : 'Show'}
+            </button>
+          </li>
+        )}
+        {shown.map((wait) =>
           wait.kind === 'watch' && wait.watch ? (
-            <WatchCard
-              key={wait.wait_id}
-              wait={wait}
-              stop={stop}
-              control={control}
-            />
+            lines ? (
+              <CompactWatch
+                key={wait.wait_id}
+                wait={wait}
+                open={open === wait.wait_id}
+                onToggle={() =>
+                  setOpen((current) =>
+                    current === wait.wait_id ? '' : wait.wait_id,
+                  )
+                }
+                stop={stop}
+                control={control}
+              />
+            ) : (
+              <WatchCard
+                key={wait.wait_id}
+                wait={wait}
+                stop={stop}
+                control={control}
+              />
+            )
           ) : (
             <li key={wait.wait_id} className="waits-item">
               <Hourglass size={14} aria-hidden />

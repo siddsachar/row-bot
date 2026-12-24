@@ -1144,6 +1144,57 @@ class ClientPlatformService:
         if settle is not None:
             self.projection.settle_live(conversation_id, settle[0], adopted=settle[1], settled_as=settled_as)
 
+    def _read_in_step(self, conversation_id: str, handle: Any, call_id: str, kind: str) -> None:
+        """A step's saved row read in before the step is shown, so it and its media are drawn in the place they
+        stay. The message that calls a tool is saved before the tool runs, but it reached the chat only on a
+        later read: the step and its pictures were drawn in the live answer, then drawn anew in their saved row.
+        Once at the step's call and once at its result at most (the call can come before its save is written),
+        and only while this chat lacks the row. A read that fails is logged; the step is shown as before.
+
+        Reading the saved tail takes tens of milliseconds in a long chat, so it runs outside the command lock
+        every chat's commands share; only putting its rows in the chat takes that lock, as every other change
+        to the chat does, and only while what was read is still the newest save that isn't in yet."""
+        tried = handle.__dict__.setdefault("step_reads", {}).setdefault(call_id, set())
+        if kind in tried:
+            return
+        tried.add(kind)
+        try:
+            read = self._read_tail(conversation_id)
+            if read is not None:
+                with _COMMAND_LOCK:
+                    self._install_tail(conversation_id, *read)
+        except Exception:  # noqa: BLE001 - never stop the turn's stream for this
+            _LOG.warning("Couldn't read a step's saved row in before showing it", exc_info=True)
+
+    def _read_tail(self, conversation_id: str) -> tuple[str, list[dict], set[str]] | None:
+        """The newest save's last rows, and the row ids it holds that may retire live rows (those rows', and the
+        whole chat's messages from the person when a live one is further up); None when it is already in."""
+        from row_bot import threads
+        from row_bot.runtime.checkpoint_reader import open_checkpoint
+        with threads.checkpoint_mutation(conversation_id):
+            threads.migrate_checkpoint_message_ids(conversation_id)
+            with open_checkpoint(conversation_id) as reader:
+                if not reader or reader.revision == self.projection.snapshot(conversation_id)["checkpoint_revision"]:
+                    return None
+                records = list(reader.records(start=-100))
+                rows = with_run_failures(conversation_id,
+                                         [row for _, row in project_checkpoint_records(reader, records)])
+                saved = {row["id"] for row in rows}
+                if self.projection.live_messages(conversation_id) - saved:
+                    saved |= {f"user:submission:{record['message_id']}" for _, record in reader.records()}
+                return reader.revision, rows, saved
+
+    def _install_tail(self, conversation_id: str, revision: str, rows: list[dict], saved: set[str]) -> None:
+        """Put a read tail in the chat (the caller holds the command lock), unless the chat moved on meanwhile:
+        a newer save (its own refresh brings it in) or this one, already in."""
+        from row_bot import threads
+        with threads.checkpoint_mutation(conversation_id):
+            if (revision != threads.get_latest_checkpoint_revision(conversation_id)
+                    or revision == self.projection.snapshot(conversation_id)["checkpoint_revision"]):
+                return
+            self.projection.install_rows(conversation_id, revision, rows,
+                                         saved=self.projection.live_messages(conversation_id) & saved)
+
     def conversation_changed(self, conversation_id: str, *, reread: bool = False) -> None:
         """A conversation was written outside its own turns (a delegated
         agent's approval notice in its parent, the agent's paused turn), or a
@@ -2423,6 +2474,13 @@ class ClientPlatformService:
                 "status": "accepted"}
 
     def observe_event(self, conversation_id: str, event: tuple, handle: Any) -> None:
+        if event[0] in {"tool_call", "tool_done"}:
+            # Before the command lock: a read in a long chat takes tens of milliseconds, and every chat's commands
+            # wait on that lock. The chat's own checkpoint lock still orders it with its other reads and writes.
+            getter = getattr(event[1], "get", lambda key, default="": default)
+            call_id = str(getter("tool_call_id") or getter("id") or "")
+            if call_id and not self.projection.holds_tool_call(conversation_id, call_id):
+                self._read_in_step(conversation_id, handle, call_id, event[0])
         with _COMMAND_LOCK:
             self._observe_event_locked(conversation_id, event, handle)
         self._voice_follows(conversation_id, event, handle)

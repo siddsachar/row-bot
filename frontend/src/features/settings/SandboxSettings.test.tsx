@@ -131,6 +131,22 @@ it('makes a new sandbox, empty: there is no pack to choose', async () => {
   });
 });
 
+it('suggests the name a new unnamed sandbox will get: Sandbox, then Sandbox 2', async () => {
+  setup({
+    items: [
+      box({ sandbox_id: 'box-1', name: 'Sandbox' }),
+      box({ sandbox_id: 'box-2', name: 'sandbox 2' }),
+    ],
+    sign_ins: [],
+    available: true,
+  });
+  const form = await screen.findByRole('group', { name: 'New sandbox' });
+  expect(within(form).getByLabelText('Name')).toHaveAttribute(
+    'placeholder',
+    'Sandbox 3',
+  );
+});
+
 it('lends a new sandbox only the sign-ins the person switches on, none by default, and shows what each one uses', async () => {
   const { controller } = setup({
     items: [box({ sign_ins: ['OpenRouter'] })],

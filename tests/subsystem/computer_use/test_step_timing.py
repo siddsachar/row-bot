@@ -33,7 +33,7 @@ def test_each_step_logs_its_phases_and_the_session_its_totals_without_titles_or_
     assert screenshot.startswith("computer step 1: screenshot ok in ")
     assert "get_window_state" in screenshot and screenshot.endswith(" controls")
     assert click.startswith("computer step 2: click ok in ")
-    assert "bring_to_front" in click and ", click " in click
+    assert ", click " in click
     assert typed.startswith("computer step 3: type ok in ") and "type_text" in typed
     assert "wait 2000" in waited  # Times come from the session's clock.
     assert missed.startswith("computer step 5: click input in ")

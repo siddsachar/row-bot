@@ -1199,7 +1199,7 @@ def test_system_actions_are_reviewed_passive_and_execute_once(api, monkeypatch, 
     assert calls == [field]
 
 
-def test_computer_use_disclosure_and_check_are_explicit_and_recoverable(
+def test_computer_use_install_note_and_check_are_explicit_and_recoverable(
     api, monkeypatch
 ):
     from row_bot.computer_use import readiness
@@ -1217,33 +1217,17 @@ def test_computer_use_disclosure_and_check_are_explicit_and_recoverable(
 
     monkeypatch.setattr(readiness, "run_cua_diagnostics", check)
     snapshot = client.get(BASE, headers=headers).json()
-    assert (
-        snapshot["system"]["computer_use"]["disclosure_text"]
-        == readiness.DISCLOSURE_TEXT
-    )
+    # No notice to accept (S12): one plain line next to Install says Cua's telemetry is off.
+    assert "telemetry and update check off" in snapshot["system"]["computer_use"]["install_note"]
+    assert "disclosure_acknowledged" not in snapshot["system"]["computer_use"]
     assert snapshot["system"]["computer_use"]["runtime_state"] == "disabled"
     # Left out, not null: a page left open by 5.5.1 refuses a field it doesn't know.
     assert "mac_permissions" not in snapshot["system"]["computer_use"]
     assert calls == []
     assert not (data / "computer_use_settings.json").exists()
 
-    accept = {
-        "settings_revision": snapshot["revision"],
-        "page": "system",
-        "field": "computer_use.disclosure_acknowledged",
-        "value": True,
-    }
-    review = _review(client, headers, accept)
-    assert "Cua Driver notice" in review["value_summary"]
-    assert not (data / "computer_use_settings.json").exists()
-    result = _execute(client, headers, accept, review, str(uuid4()))
-    assert result.status_code == 200, result.text
-    assert result.json()["snapshot"]["system"]["computer_use"][
-        "disclosure_acknowledged"
-    ]
-
     check = {
-        "settings_revision": result.json()["settings_revision"],
+        "settings_revision": snapshot["revision"],
         "page": "system",
         "field": "computer_use.check",
         "value": True,
@@ -1283,11 +1267,7 @@ def test_a_failed_cua_check_says_so_and_logs_why_without_the_user_name(api, monk
     monkeypatch.setattr(readiness, "run_cua_diagnostics", fail)
     monkeypatch.setattr(readiness, "test_local_computer_use", fail)
     snapshot = client.get(BASE, headers=headers).json()
-    accept = {"settings_revision": snapshot["revision"], "page": "system",
-              "field": "computer_use.disclosure_acknowledged", "value": True}
-    accepted = _execute(client, headers, accept, _review(client, headers, accept), str(uuid4()))
-    request = {"settings_revision": accepted.json()["settings_revision"], "page": "system", "field": field,
-               "value": True}
+    request = {"settings_revision": snapshot["revision"], "page": "system", "field": field, "value": True}
     review = _review(client, headers, request)
     caplog.set_level(logging.WARNING, logger="row_bot.application.settings_commands")
 
@@ -1325,8 +1305,7 @@ def test_a_rebuild_refused_by_the_search_model_says_why_and_how_to_fix_it(api, m
                                      "remediation": "Check it in Settings › Models, or save a new one."}
 
 
-def test_system_cua_override_requires_disclosure_and_redacts_path(api, monkeypatch):
-    from row_bot.application.settings_commands import _apply, _intent
+def test_system_cua_override_is_reviewed_and_redacts_its_path(api, monkeypatch):
     from row_bot.computer_use import readiness
 
     client, headers, data, _ = api
@@ -1342,14 +1321,6 @@ def test_system_cua_override_requires_disclosure_and_redacts_path(api, monkeypat
     assert request["value"] not in str(review)
     assert _tree(data) == before
 
-    with pytest.raises(readiness.CuaDisclosureRequired):
-        _apply(_intent(**request), validate=lambda: None)
-    assert _tree(data) == before
-
-    readiness.acknowledge_disclosure()
-    snapshot = client.get(BASE, headers=headers).json()
-    request["settings_revision"] = snapshot["revision"]
-    review = _review(client, headers, request)
     calls = []
 
     def fake_verify():
@@ -1643,7 +1614,7 @@ def _remote_command(remote, headers, handshake, request):
 
 @pytest.mark.parametrize(
     "field",
-    ["tunnel.start_main", "computer_use.check", "computer_use.disclosure_acknowledged"],
+    ["tunnel.start_main", "computer_use.check"],
 )
 def test_every_signed_in_device_sees_the_public_link_and_reviews_system_actions(
     tmp_path, monkeypatch, field
