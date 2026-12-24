@@ -17,6 +17,9 @@ import type { KnowledgeLifecycleAction } from './KnowledgeReview';
 import type { KnowledgeGraphNode, MemorySummary } from './KnowledgeHome';
 import { memoryTierLabel } from './MemoriesView';
 import { When, plural } from './home-format';
+import MemoryProvenance, {
+  type LoadMemoryProvenance,
+} from './MemoryProvenance';
 
 export type KnowledgeNodeRelation = {
   relation_type: string;
@@ -86,6 +89,8 @@ export type MemoryPanelServices = {
     subject: string,
   ) => Promise<boolean>;
   onOpenConversation?: (id: string) => void;
+  /** Where a memory came from and where it was used (5.6 F1). */
+  loadProvenance?: LoadMemoryProvenance;
 };
 
 /** Where an imported memory came from (Knowledge › Import memories). */
@@ -146,7 +151,7 @@ export default function MemoryPanel({
   onReload: (id: string) => Promise<void>;
 }) {
   const { projectNames, onEdit, onMerge, onDelete, onLifecycle } = services;
-  const { onOpenConversation } = services;
+  const { onOpenConversation, loadProvenance } = services;
   const [changing, setChanging] = useState(false);
   // A long summary opened stays open for that memory only.
   const [summaryOpenFor, setSummaryOpenFor] = useState<string | null>(null);
@@ -370,10 +375,19 @@ export default function MemoryPanel({
               </div>
             )}
           </dl>
-          <SourceLink
-            context={detail?.value?.source_context}
-            onOpenConversation={onOpenConversation}
-          />
+          {loadProvenance && value ? (
+            <MemoryProvenance
+              id={memory.id}
+              revision={value.revision ?? ''}
+              load={loadProvenance}
+              onOpenConversation={onOpenConversation}
+            />
+          ) : (
+            <SourceLink
+              context={detail?.value?.source_context}
+              onOpenConversation={onOpenConversation}
+            />
+          )}
           {(!!detail?.value?.aliases?.length ||
             !!detail?.value?.tags?.length) && (
             <p className="knowledge-detail-chips">

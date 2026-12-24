@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
+import type { KnowledgeMemoryProvenance } from '../../api/types';
 import KnowledgeHome, { type KnowledgeNodeDetail } from './KnowledgeHome';
 import {
   blockVisuallyHidden,
@@ -388,5 +389,170 @@ describe('memory inspector', () => {
     );
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(listedMemories()).toEqual(['User', 'Quiet preference']);
+  });
+});
+
+describe('where a memory came from and where it was used (5.6 F1)', () => {
+  const chat = (
+    state: 'present' | 'deleted' | 'private' | 'unknown',
+    id = 'chat-1',
+  ) => ({ id: state === 'present' ? id : '', name: 'Budget planning', state });
+  function provenance(
+    overrides: Partial<KnowledgeMemoryProvenance> = {},
+  ): KnowledgeMemoryProvenance {
+    return {
+      schema_version: 1,
+      availability: 'available',
+      entity_id: 'alpha',
+      revision: 'r1',
+      origin: 'chat',
+      conversation: chat('present'),
+      message_index: 4,
+      document: null,
+      app_label: '',
+      project_id: '',
+      learned_at: '2026-09-01T10:00:00Z',
+      changed_at: '2026-09-19T10:00:00Z',
+      recall_count: 7,
+      last_recalled_at: '2026-09-20T10:00:00Z',
+      uses_availability: 'available',
+      uses: [
+        {
+          timestamp: '2026-09-20T10:00:00Z',
+          surface: 'normal_chat',
+          conversation: chat('present', 'chat-2'),
+        },
+        {
+          timestamp: '2026-09-19T10:00:00Z',
+          surface: 'live_voice',
+          conversation: null,
+        },
+        {
+          timestamp: '2026-09-18T10:00:00Z',
+          surface: 'normal_chat',
+          conversation: chat('private'),
+        },
+      ],
+      ...overrides,
+    };
+  }
+
+  it('says which chat taught it, links to it, and lists its last uses', async () => {
+    const user = userEvent.setup();
+    const onOpenConversation = vi.fn();
+    const loadProvenance = vi.fn(async () => provenance());
+    render(
+      <KnowledgeHome {...props({ loadProvenance, onOpenConversation })} />,
+    );
+    const inspector = await openMemory(user, 'Alpha project');
+    const origin = await within(inspector).findByRole('region', {
+      name: 'Where it came from',
+    });
+    expect(loadProvenance).toHaveBeenCalledWith(
+      'alpha',
+      expect.any(AbortSignal),
+    );
+    expect(origin).toHaveTextContent('Learned in “Budget planning”.');
+    await user.click(
+      within(origin).getByRole('button', {
+        name: 'Open the chat “Budget planning”',
+      }),
+    );
+    expect(onOpenConversation).toHaveBeenCalledWith('chat-1');
+    // The provenance replaces the older source link.
+    expect(
+      within(inspector).queryByRole('button', {
+        name: /Open source conversation/,
+      }),
+    ).toBeNull();
+
+    const used = within(inspector).getByRole('region', {
+      name: 'Where it was used',
+    });
+    expect(used).toHaveTextContent('Recalled 7 times, last');
+    const uses = within(used).getAllByRole('listitem');
+    expect(uses.map((item) => item.querySelector('span')?.textContent)).toEqual(
+      ['“Budget planning”', 'A voice chat', 'An incognito chat'],
+    );
+    await user.click(
+      within(uses[0]).getByRole('button', {
+        name: 'Open the chat “Budget planning”',
+      }),
+    );
+    expect(onOpenConversation).toHaveBeenLastCalledWith('chat-2');
+  });
+
+  it.each([
+    [
+      { conversation: chat('deleted') },
+      'Learned in “Budget planning”, a chat since deleted.',
+    ],
+    [{ conversation: chat('private') }, 'Learned in an incognito chat.'],
+    [
+      {
+        origin: 'document' as const,
+        conversation: null,
+        document: { id: 'd1', name: 'notes.pdf', state: 'removed' as const },
+      },
+      'Learned from “notes.pdf”, since removed from your documents.',
+    ],
+    [
+      { origin: 'import' as const, conversation: null, app_label: 'ChatGPT' },
+      'Imported from ChatGPT.',
+    ],
+    [
+      { origin: 'dream_cycle' as const, conversation: null },
+      'Made by Dream Cycle from other memories.',
+    ],
+    [
+      { origin: 'manual' as const, conversation: null },
+      'Saved by you or by Row-Bot.',
+    ],
+  ])(
+    'names its source plainly, without a link it can’t keep: %#',
+    async (overrides, words) => {
+      const user = userEvent.setup();
+      render(
+        <KnowledgeHome
+          {...props({
+            loadProvenance: vi.fn(async () => provenance(overrides)),
+            onOpenConversation: vi.fn(),
+          })}
+        />,
+      );
+      const inspector = await openMemory(user, 'Alpha project');
+      const origin = await within(inspector).findByRole('region', {
+        name: 'Where it came from',
+      });
+      expect(origin).toHaveTextContent(words);
+      expect(within(origin).queryByRole('button')).toBeNull();
+    },
+  );
+
+  it('a memory never recalled says so, and a failed read leaves the panel be', async () => {
+    const user = userEvent.setup();
+    let fail = false;
+    const loadProvenance = vi.fn(async () => {
+      if (fail) throw new Error('offline');
+      return provenance({ recall_count: 0, last_recalled_at: '', uses: [] });
+    });
+    render(<KnowledgeHome {...props({ loadProvenance })} />);
+    const inspector = await openMemory(user, 'Alpha project');
+    const used = await within(inspector).findByRole('region', {
+      name: 'Where it was used',
+    });
+    expect(used).toHaveTextContent('Not recalled yet.');
+    expect(within(used).queryByRole('list')).toBeNull();
+
+    fail = true;
+    const quiet = await openMemory(user, 'Quiet preference');
+    expect(
+      await within(quiet).findByText(
+        'Where this memory came from can’t be read right now.',
+      ),
+    ).toBeVisible();
+    expect(
+      within(quiet).getByRole('region', { name: 'Connections' }),
+    ).toBeVisible();
   });
 });
