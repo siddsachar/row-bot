@@ -111,6 +111,21 @@ def test_without_its_search_model_the_index_says_to_download_it(projection_stack
     assert status(kg, None)["state"] == "not_checked"
 
 
+def test_an_index_made_before_the_first_memory_never_says_the_model_was_removed(projection_stack, monkeypatch):
+    """Found live: the first save looks for a duplicate first, which left an empty index, and Settings said the model
+    "isn't on this computer any more" when it had never been there."""
+    from row_bot.application.settings_snapshot import MODEL_NOT_YET
+    from row_bot.embedding_providers import LocalEmbeddingUnavailable
+
+    kg, embedding, _fingerprint, _config = projection_stack
+    embedding.failure = LocalEmbeddingUnavailable("local_model_missing", "The search model isn't downloaded yet.")
+    assert kg.semantic_search("Synthetic fact") == []
+    add(kg)
+    with sqlite3.connect(kg.DB_PATH) as conn:
+        assert conn.execute("SELECT generation FROM knowledge_projection_state").fetchone()[0]  # The empty index.
+    assert status(kg, {"state": "missing"}) == {"state": "missing", "detail": MODEL_NOT_YET}
+
+
 def test_the_retry_waits_longer_each_time_and_never_loads_a_model_that_is_not_here():
     from row_bot.memory_index_retry import BACKOFF_SECONDS, Retrier
 

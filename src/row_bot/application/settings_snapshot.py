@@ -1556,8 +1556,9 @@ def memory_index_status(path: Path, *, model: Mapping[str, str] | None = None) -
                     "detail": "Row-Bot couldn't read the memory index.",
                 }
             state_row = connection.execute(
-                "SELECT generation, vector_error FROM knowledge_projection_state "
-                "WHERE singleton = 1"
+                "SELECT generation, vector_error, "
+                f"{'vector_revision' if 'vector_revision' in state_columns else '1'} "
+                "FROM knowledge_projection_state WHERE singleton = 1"
             ).fetchone()
             pending = int(
                 connection.execute(
@@ -1578,8 +1579,9 @@ def memory_index_status(path: Path, *, model: Mapping[str, str] | None = None) -
     if model_state == "partial":
         return {"state": "missing", "detail": MODEL_PARTLY_DOWNLOADED}
     if model_state == "missing" or (model is not None and cause == "local_model_missing"):
-        # Built once with it, it was removed; never built, it was never downloaded.
-        built = state_row is not None and bool(state_row[0])
+        # Built once with it, it was removed; never built, it was never downloaded. A search before the
+        # first memory leaves an empty index (revision 0), made without the model.
+        built = state_row is not None and bool(state_row[0]) and int(state_row[2] or 0) > 0
         return {"state": "missing", "detail": MODEL_GONE if built else MODEL_NOT_YET}
     if code and code not in _DEFERRED_INDEX_CODES:
         return {
