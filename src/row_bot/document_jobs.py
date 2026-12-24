@@ -1118,6 +1118,22 @@ class DocumentJobService:
             ).fetchone()
         return self.get_removal(str(row["id"])) if row else None
 
+    def removed_stored_names(self) -> set[str]:
+        """Row-Bot's own names (``collision_safe_stored_name``) for every document the person asked to remove,
+        however far the removal got. A document added again has a new name."""
+        with contextlib.closing(self._connect()) as conn:
+            removals = conn.execute("SELECT target, snapshot FROM document_removals").fetchall()
+            stored = {str(row["id"]): str(row["stored_name"])
+                      for row in conn.execute("SELECT id, stored_name FROM document_jobs")}
+        names: set[str] = set()
+        for row in removals:
+            snapshot = json.loads(row["snapshot"])
+            targets = snapshot.get("documents") or [] if row["target"] == "*" else [row["target"]]
+            names.update(stored[str(target)] for target in targets if str(target) in stored)
+            if snapshot.get("record"):
+                names.add(str(snapshot["record"]["stored_name"]))
+        return names - {""}
+
     def begin_removal(self, target: str, snapshot: dict, result: dict, *, removal_id: str) -> dict:
         """Persist recovery information before any removal effects."""
         if not re.fullmatch(r"[a-f0-9]{32}", removal_id):
