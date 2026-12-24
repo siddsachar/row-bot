@@ -759,6 +759,12 @@
   display: grid;
   gap: 16px;
 }
+/* The search gives way first, so the count arriving with the list never pushes New workflow to another line
+   under the pointer. */
+.workflow-header > .home-search {
+  flex: 1 1 160px;
+  max-width: 280px;
+}
 .workflow-header > h1,
 .workflow-editor-view > .home-page-header > h1 {
   margin: 0;

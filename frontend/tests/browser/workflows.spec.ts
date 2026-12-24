@@ -63,6 +63,42 @@ test.beforeEach(async ({ context, page }) => {
   });
 });
 
+test('New workflow stays where it is while the list loads, so a press as the page opens lands', async ({
+  page,
+}, info) => {
+  await seed(page, 'tasks', 'empty');
+  await page.setViewportSize({ width: 1280, height: 900 });
+  // Hold the list back, as a slow start does.
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(/\/api\/v1\/tasks(\?|$)/, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto('/app-v2/?tab=workflows');
+  const create = page.getByRole('button', {
+    name: 'New workflow',
+    exact: true,
+  });
+  await expect(create).toBeVisible();
+  // The app's own font, as a person sees it once it has loaded.
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  const before = await create.boundingBox();
+
+  release();
+  await expect(page.locator('.workflow-header').getByRole('status')).toHaveText(
+    /^\d+ workflows?$/,
+  );
+  expect(await create.boundingBox()).toEqual(before);
+  await screenshot(page, info, 'workflow-header-desktop');
+  await create.click();
+  await expect(
+    page.getByRole('form', { name: 'Create task', exact: true }),
+  ).toBeVisible();
+});
+
 test('Phase 4 workflow create and edit retain saved fields without starting a run', async ({
   page,
 }, info) => {
