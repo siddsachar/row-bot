@@ -651,6 +651,16 @@ def test_documents_saved_states_paths_and_orphans(document_store):
     assert views.list_saved_documents(query="REPORT-2").items[0].id == jobs[2].id
 
 
+def test_each_document_names_the_upload_it_came_in_so_its_row_can_retry_it(document_store):
+    service, jobs = document_store
+    by_id = {item.id: item for item in views.list_saved_documents(limit=100).items}
+    batches = {service.get_job(job.id).batch_id for job in jobs}
+    assert len(batches) == 1 and None not in batches
+    assert {by_id[job.id].batch_id for job in jobs} == batches
+    # A saved record with no job, and a legacy name, came in no upload.
+    assert by_id["orphan"].batch_id is None
+
+
 def test_documents_list_the_newest_first_across_pages(document_store):
     service, jobs = document_store
     days = {jobs[0].id: "2026-12-11", jobs[1].id: "2026-12-15", jobs[2].id: "2026-12-18"}

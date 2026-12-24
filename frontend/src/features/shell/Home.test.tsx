@@ -106,6 +106,7 @@ const mock = vi.hoisted(() => ({
     onboardingCommand: vi.fn(),
     onboarding: vi.fn(),
     knowledgeGraph: vi.fn(),
+    searchHealth: vi.fn(),
     monitorSnapshot: vi.fn(),
     notices: vi.fn(),
     attention: vi.fn(),
@@ -225,6 +226,7 @@ beforeEach(() => {
     availability: 'missing',
     total: 0,
   });
+  mock.controller.searchHealth.mockResolvedValue(undefined);
   mock.controller.monitorSnapshot.mockResolvedValue(monitorSnapshot);
   mock.controller.notices.mockResolvedValue({
     server_epoch: 'epoch',
@@ -516,6 +518,29 @@ it('checks Dream Cycle from one click and opens the irreversible-change confirma
   );
   expect(screen.getByRole('button', { name: 'Run Dream Cycle' })).toBeEnabled();
   expect(mock.controller.executeDreamRun).not.toHaveBeenCalled();
+});
+
+it('says in Knowledge’s header what stops search, with the setting that fixes it (A2)', async () => {
+  mock.controller.searchHealth.mockResolvedValue({
+    schema_version: 1,
+    state: 'needs_model',
+    line: 'Search needs its model (671 MB).',
+    detail: 'Memories are still saved and found by their words.',
+    percent: null,
+    action: {
+      kind: 'download',
+      label: 'Download',
+      href: '/settings/models#search-model-files',
+    },
+  });
+  show('/?tab=knowledge');
+  expect(
+    await screen.findByText('Search needs its model (671 MB).'),
+  ).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Download' })).toHaveAttribute(
+    'href',
+    '/settings/models#search-model-files',
+  );
 });
 
 it('runs the reviewed Dream Cycle only on confirmation and then re-reads knowledge and monitor', async () => {

@@ -31,7 +31,8 @@ def write_parts(package: Path, *, app: str = "Example", captured_at: float = NOW
         "server": {"name": "org.example/one", "version": "1.0.0", "title": app, "description": "Fixture",
                    "remotes": [{"type": "streamable-http", "url": "https://mcp.example.org/mcp"}]},
         "_meta": {"io.modelcontextprotocol.registry/official": {"status": "active", "updatedAt": "2026-12-01T00:00:00Z"}}}]})
-    snapshot = registry_snapshot.build_snapshot(entries, captured_at=captured_at, watermark="2026-12-01T00:00:00Z")
+    snapshot = registry_snapshot.build_snapshot(entries, captured_at=captured_at, watermark="2026-12-01T00:00:00Z",
+                                                left_out={"nothing_to_set_up": 0, "same_address": 0})
     digest = json.loads(lzma.decompress(snapshot).partition(b"\n")[0])["digest"]
     apps = [{"id": "example", "name": app, "publisher": "Example", "category": "developer", "summary": "Fixture",
              "refs": ["registry:org.example"], "variants": ["hosted_mcp"]}]
@@ -77,8 +78,8 @@ def refuse(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
 def catalog_readers() -> tuple:
     """What reads a part of the pack once and remembers it."""
     from row_bot.integrations import apps, brokers, icons, sources
-    return (apps.catalog, apps.digest, apps.way_at, apps._name_index, apps._topics, brokers.app_names, icons.marks,
-            sources.featured_skills)
+    return (apps.catalog, apps.digest, apps.way_at, apps._name_index, apps._topics, apps._shared_hosts, apps._blanks, apps._app_names,
+            apps._product_names, brokers.app_names, icons.marks, sources.featured_skills)
 
 
 def use_package(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, key) -> Path:

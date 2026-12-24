@@ -782,6 +782,7 @@ _STATUS.update(
             "wiki_conflict",
             "wiki_cancelled",
             "wiki_enumeration_incomplete",
+            "wiki_note_not_deleted",
         ),
         409,
     )
@@ -4983,6 +4984,24 @@ def create_router(
         )
         return await respond(request, dto.WikiOpenFolderResult, result)
 
+    @router.get("/settings/wiki/copies")
+    async def wiki_copies(request: Request) -> JSONResponse:
+        """Where older copies with the person's own notes are. Slow the first time, so no other page asks."""
+        current = await session(request)
+        from row_bot.application.settings_snapshot import read_wiki_copies
+
+        result = await call(read_wiki_copies, validate=dispatch_validation(request, current))
+        return await respond(request, dto.WikiCopies, result)
+
+    @router.delete("/settings/wiki/kept-notes/{note_id}")
+    async def wiki_kept_note_delete(note_id: str, request: Request) -> JSONResponse:
+        """Delete one file of the person's own notes from a deleted memory's article."""
+        current = await session(request, lane="mutation")
+        from row_bot.application.wiki_commands import delete_kept_note
+
+        result = await call(delete_kept_note, note_id, validate=dispatch_validation(request, current))
+        return await respond(request, dto.WikiKeptNoteDeleted, result)
+
     @router.get("/settings/wiki/articles")
     async def wiki_articles(
         request: Request, folder_grant: str, cursor: str | None = None, limit: int = 50
@@ -8447,10 +8466,16 @@ def create_router(
         status: str | None = None,
         cursor: str | None = None,
         limit: int = 50,
+        project: str = "",
     ) -> JSONResponse:
         await session(request)
-        from row_bot.knowledge_views import list_saved_documents
+        from row_bot.chat_projects import document_projects
+        from row_bot.knowledge_views import GENERAL, list_saved_documents
 
+        # As the memories learned from them: an archived project keeps its documents, so they aren't general. When
+        # the projects can't be read, the list can't be read either, rather than say a document is in none.
+        belongs = await call(document_projects) if project else {}
+        linked = [item for item, projects in belongs.items() if project == GENERAL or project in projects]
         page = asdict(
             await call(
                 list_saved_documents,
@@ -8458,6 +8483,8 @@ def create_router(
                 status=status,
                 cursor=cursor,
                 limit=limit,
+                project=project,
+                linked=linked,
             )
         )
         try:

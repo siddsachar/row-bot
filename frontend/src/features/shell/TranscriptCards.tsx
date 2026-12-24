@@ -551,7 +551,7 @@ function SettingCard({
   const runtime = useOptionalRuntime();
   const [state, setState] = useState<UndoState>('idle');
   const [note, setNote] = useState('');
-  const { label, before, after, href } = card.change;
+  const { label, before, after, href, action } = card.change;
   const turnedOn = before === 'Off' && after === 'On';
   async function undo() {
     if (!runtime || !conversation || !card.messageId || state === 'busy')
@@ -578,12 +578,25 @@ function SettingCard({
       className="transcript-card"
       data-kind="setting"
       role="group"
-      aria-label={state === 'undone' ? `Undone: ${label}` : `Changed ${label}`}
+      aria-label={
+        state === 'undone'
+          ? `Undone: ${action ? before : label}`
+          : action
+            ? after
+            : `Changed ${label}`
+      }
     >
       <Settings2 className="transcript-card-icon" aria-hidden />
       <div className="transcript-card-text">
         <span>
-          {state === 'undone' ? (
+          {action ? (
+            // An action says what it did, and what undoing it did.
+            state === 'undone' ? (
+              `Undone: ${before}`
+            ) : (
+              after
+            )
+          ) : state === 'undone' ? (
             <>
               Undone: <strong>{label}</strong> is back to {before}
             </>
@@ -607,7 +620,9 @@ function SettingCard({
                 ? 'Changed since: open Settings to change it'
                 : turnedOn
                   ? 'Turn it off again'
-                  : `Undo: back to ${before}`
+                  : action
+                    ? 'Undo'
+                    : `Undo: back to ${before}`
             }
             disabled={
               state === 'busy' ||
@@ -840,13 +855,22 @@ const UNLISTED_AFTER_SECONDS = 5;
  * (the reply that started one isn't loaded, or left no step to show it
  * under), each with Stop: a recording is never running out of sight in its
  * chat. `shown` holds the cards the transcript has (`recording:rec-…`).
+ *
+ * With no card to ask for it, a recording that starts after the chat's list
+ * was read would never show: the list is read again when a turn starts or
+ * ends, and every few seconds while one runs (only a turn starts one).
  */
 export function UnlistedRecordings({
   conversation,
   shown,
+  turn,
+  running = false,
 }: {
   conversation?: string | null;
   shown: ReadonlySet<string>;
+  /** The chat's latest turn, and whether it still runs. */
+  turn?: string;
+  running?: boolean;
 }) {
   const io = useContext(RecordingIoContext);
   // Only a chat's own: never every chat's.
@@ -854,6 +878,13 @@ export function UnlistedRecordings({
     conversation ? io : null,
     conversation ?? undefined,
   );
+  const { refresh } = recordings;
+  useEffect(() => {
+    refresh();
+    if (!running) return;
+    const timer = setInterval(refresh, UNLISTED_AFTER_SECONDS * 1000);
+    return () => clearInterval(timer);
+  }, [refresh, turn, running]);
   const live = recordings.items.filter(
     (view) =>
       recordingLive(view) &&

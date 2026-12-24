@@ -13,6 +13,7 @@ from collections.abc import Callable, Mapping
 import copy
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import sqlite3
@@ -1104,22 +1105,41 @@ def _knowledge(
     return result
 
 
+def _wiki_folder(root: Path, config: Mapping[str, Any]) -> tuple[str, str, Path | None]:
+    vault_path = _text(config.get("vault_path") or str(root / "vault"), 4096)
+    normalized = vault_path.replace("\\", "/")
+    if normalized.startswith("//") or "://" in normalized:
+        return vault_path, "not_local", None
+    vault = Path(vault_path)
+    try:
+        return vault_path, "available" if vault.is_dir() else "missing", vault
+    except OSError:
+        return vault_path, "unavailable", vault
+
+
+def read_wiki_copies(*, validate: Callable[[], None]) -> dict[str, Any]:
+    """Copies in the vault that hold a person's own text their article lost before 5.6. A read of its own, made by
+    the Wiki vault section alone: the first look opens every copy, which can take a minute in an old vault."""
+    from row_bot.wiki_vault import older_own_copies
+
+    validate()
+    root = get_row_bot_data_dir(create=False)
+    _, state, vault = _wiki_folder(root, _mapping(_read_json(root / "wiki_config.json", default={})))
+    found = older_own_copies(vault) if vault is not None and state == "available" else []
+    validate()
+    return {"schema_version": 1, "older": {
+        "folder": "wiki/.row-bot-recovery",
+        "count": len(found),
+        "items": [{"article": _text(article, 512), "file": _text(name, 128)} for article, name in found[:50]],
+    } if found else None, "notes": _wiki_kept_notes()}
+
+
 def _wiki(root: Path) -> dict[str, Any]:
     path = root / "wiki_config.json"
     raw = _read_json(path, default={})
     available = not path.exists() or isinstance(raw, Mapping)
     config = _mapping(raw)
-    vault_path = _text(config.get("vault_path") or str(root / "vault"), 4096)
-    normalized = vault_path.replace("\\", "/")
-    if normalized.startswith("//") or "://" in normalized:
-        path_state = "not_local"
-        vault = None
-    else:
-        vault = Path(vault_path)
-        try:
-            path_state = "available" if vault.is_dir() else "missing"
-        except OSError:
-            path_state = "unavailable"
+    vault_path, path_state, vault = _wiki_folder(root, config)
     articles = conversations = 0
     if vault is not None and path_state == "available":
         try:
@@ -1162,6 +1182,24 @@ def _wiki_tidy(vault: Path) -> dict[str, Any] | None:
         "moved": len(moved),
         "folder": _text(report.get("folder"), 512),
         "review": [_text(_mapping(item).get("relative"), 512) for item in review[:50]],
+    }
+
+
+def _wiki_kept_notes() -> dict[str, Any] | None:
+    """Files with a person's own notes from memories deleted since, in the vault and any folder used before."""
+    from row_bot.wiki_vault import kept_notes
+
+    try:
+        found = kept_notes()
+    except (OSError, ValueError, sqlite3.Error):
+        logging.getLogger(__name__).warning("The kept wiki notes couldn't be listed", exc_info=True)
+        return None
+    if not found:
+        return None
+    return {
+        "count": len(found),
+        "items": [{"id": item.id, "name": _text(item.name, 256), "folder": _text(item.folder, 512),
+                   "file": _text(item.file, 256), "whole": item.whole} for item in found[:50]],
     }
 
 
@@ -1378,7 +1416,7 @@ def _document_vector_status(root: Path, config: Mapping[str, Any]) -> dict[str, 
     if stale:
         return {
             "state": "stale",
-            "detail": "Built with a different search model. Rebuild to search with the current one.",
+            "detail": "Built with a different search model. Rebuild to search by meaning with the current one.",
         }
     if partial:
         return {

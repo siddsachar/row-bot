@@ -105,10 +105,14 @@ def test_rebuilding_search_works_without_any_processing_copy(library, tmp_path, 
     import row_bot.wiki_vault as wiki_vault
     from tests.subsystem.knowledge_graph.test_document_index_shards import FakeEmbeddings
 
+    monkeypatch.setattr(wiki_vault, "_CONFIG_PATH", tmp_path / "wiki_config.json")  # Its own, not every test's.
     wiki_vault.set_vault_path(str(tmp_path / "vault"))
     wiki_vault.set_enabled(True)
     monkeypatch.setattr(wiki_vault, "is_enabled", lambda: True)  # The providers fixture keeps it off.
     client, owner = library
+    for name, value in (("DATA_DIR", owner.data_dir), ("VECTOR_STORE_DIR", owner.data_dir / "vector_store"),
+                        ("PROCESSED_FILES_PATH", owner.data_dir / "processed_files.json")):
+        monkeypatch.setattr(documents, name, value)  # An earlier test may have bound them to its own folder.
     batch = add(client, owner, ["field-guide.txt"], through=work)
     (job,) = owner.list_jobs(batch)
     assert job.status == "completed" and not (owner.work_root / job.id).exists()
@@ -140,7 +144,7 @@ def any_type(monkeypatch):
 
     for extension in list(DocumentLoader.supported_file_types):
         monkeypatch.setitem(DocumentLoader.supported_file_types, extension, _StandInLoader)
-    return sorted(DocumentLoader.supported_file_types)
+    return sorted(set(DocumentLoader.supported_file_types) - {".doc"})  # Refused at upload (H1).
 
 
 @pytest.mark.slow  # Each type the whole way, with the vault off and on.
@@ -154,6 +158,7 @@ def test_every_type_of_document_keeps_its_source_whole_before_its_processing_cop
     import row_bot.wiki_vault as wiki_vault
 
     if vault == "on":
+        monkeypatch.setattr(wiki_vault, "_CONFIG_PATH", tmp_path / "wiki_config.json")  # Its own, not every test's.
         wiki_vault.set_vault_path(str(tmp_path / "vault"))
         wiki_vault.set_enabled(True)
         monkeypatch.setattr(wiki_vault, "is_enabled", lambda: True)  # The providers fixture keeps it off.

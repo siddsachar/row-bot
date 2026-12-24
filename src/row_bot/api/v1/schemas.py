@@ -695,10 +695,12 @@ class DocumentSummary(WireModel):
     truncated: bool
     searchability: Literal["unknown"]
     error_code: str | None = Field(default=None, max_length=64, pattern=r"^[a-z0-9_]+$")
-    # The open projects that use it (5.6 Projects P4), at most 20.
-    projects: list[DocumentProject] = Field(default_factory=list, max_length=20)
+    # The open projects that use it (5.6 Projects P4).
+    projects: list[DocumentProject] = Field(default_factory=list, max_length=10000)
     # A reviewed upload waiting, paused, for the person to start reading it (5.6 Projects P4).
     waiting: bool = False
+    # The upload it came in, so Knowledge › Documents can read it again from its row (C1).
+    batch_id: OpaqueId | None = None
 
 
 class EntitySummaryPage(WireModel):
@@ -761,8 +763,8 @@ class KnowledgeEntityDetail(WireModel):
     can_resolve: bool
     # The app an imported memory came from ("ChatGPT"); empty for any other source.
     source_label: str = Field(max_length=128)
-    # The project whose chats taught it; empty for general memory.
-    project_id: str = Field(default="", pattern=r"^[A-Za-z0-9_-]{0,128}$")
+    # The projects whose chats or documents taught it; empty for general memory, null while they can't be read.
+    project_ids: list[OpaqueId] | None = Field(default_factory=list, max_length=10000)
 
 
 class KnowledgeRecallCandidate(WireModel):
@@ -812,7 +814,7 @@ class KnowledgeMemoryProvenance(WireModel):
     message_index: int | None = Field(ge=0, le=2147483647)
     document: KnowledgeMemoryDocument | None
     app_label: str = Field(max_length=128)
-    project_id: str = Field(pattern=r"^[A-Za-z0-9_-]{0,128}$")
+    project_ids: list[OpaqueId] | None = Field(max_length=10000)
     learned_at: str = Field(max_length=128)
     changed_at: str = Field(max_length=128)
     recall_count: int | None = Field(ge=0, le=9007199254740991)
@@ -1295,6 +1297,46 @@ class WikiTidySummary(WireModel):
     moved: int = Field(ge=0)
     folder: str = Field(max_length=512)
     review: list[Annotated[str, StringConstraints(max_length=512)]] = Field(default_factory=list, max_length=50)
+
+
+class WikiOlderCopy(WireModel):
+    article: str = Field(max_length=512)
+    file: str = Field(max_length=128)
+
+
+class WikiOlderCopies(WireModel):
+    """Copies from before 5.6 with a person's own text that their article no longer has."""
+
+    folder: str = Field(max_length=512)
+    count: int = Field(ge=1)
+    items: list[WikiOlderCopy] = Field(max_length=50)
+
+
+class WikiKeptNote(WireModel):
+    """A file with a person's own notes from a deleted memory's article. ``whole``: the memory's text is in it too,
+    because Row-Bot couldn't tell the two apart."""
+
+    id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    name: str = Field(max_length=256)
+    folder: str = Field(max_length=512)
+    file: str = Field(max_length=256)
+    whole: bool
+
+
+class WikiKeptNotes(WireModel):
+    count: int = Field(ge=1)
+    items: list[WikiKeptNote] = Field(max_length=50)
+
+
+class WikiKeptNoteDeleted(WireModel):
+    id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    status: Literal["deleted"]
+
+
+class WikiCopies(WireModel):
+    schema_version: Literal[1]
+    older: WikiOlderCopies | None = None
+    notes: WikiKeptNotes | None = None
 
 
 class WikiSettingsSnapshot(WireModel):
@@ -2133,8 +2175,14 @@ class SubscriptionProbeStatus(WireModel):
     operation: SubscriptionProbeState | None
 
 
+# The list's id for a document from before 4.6.0 is its name's hash.
 DocumentTarget = Annotated[
-    str, StringConstraints(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
+    str,
+    StringConstraints(
+        min_length=1,
+        max_length=128,
+        pattern=r"^(?:[A-Za-z0-9_-]+|legacy:[0-9a-f]{64})$",
+    ),
 ]
 
 
@@ -2147,6 +2195,8 @@ class DocumentRemovalReview(WireModel):
     document_id: DocumentTarget | None
     source_revision: str = Field(pattern=r"^[0-9a-f]{64}$")
     source_count: int = Field(ge=0, le=9007199254740991)
+    # How many of them Row-Bot knows only by name (from before 4.6.0): it never deletes their vault copies.
+    by_name_count: int = Field(default=0, ge=0, le=9007199254740991)
     retains_copies: Literal[True]
     review_id: str = Field(min_length=1, max_length=128)
     source_command_id: UUID | None = None
@@ -2197,6 +2247,8 @@ class DocumentRemovalOutcome(WireModel):
     retained_kinds: list[
         Literal[
             "raw_copy",
+            "unverified_raw_copy",
+            "shared_raw_copy",
             "document_source",
             "document_index",
             "legacy_index",
@@ -2205,7 +2257,7 @@ class DocumentRemovalOutcome(WireModel):
             "interrupted_source_copies",
             "legacy_index_created_after_request",
         ]
-    ] = Field(max_length=8)
+    ] = Field(max_length=10)
     stages: list[DocumentRemovalStage] = Field(max_length=10)
     stage_counts: DocumentRemovalStageCounts
     failure_codes: list[Annotated[str, StringConstraints(max_length=64)]] = Field(
@@ -2440,8 +2492,8 @@ class KnowledgeGraphNode(WireModel):
     tier: Literal["core", "semantic", "episodic", "resource"]
     # The app an imported memory came from ("ChatGPT"); empty for any other source.
     source_label: str = Field(max_length=128)
-    # The project whose chats taught it; empty for general memory.
-    project_id: str = Field(default="", pattern=r"^[A-Za-z0-9_-]{0,128}$")
+    # The projects whose chats or documents taught it; empty for general memory, null while they can't be read.
+    project_ids: list[OpaqueId] | None = Field(default_factory=list, max_length=10000)
 
 
 class KnowledgeGraphEdge(WireModel):
@@ -3546,6 +3598,24 @@ class KnowledgeMaintenanceRequest(WireModel):
     source: KnowledgeForgetSource | None = None
 
 
+class KnowledgeVaultLeaves(WireModel):
+    """What of the wiki vault stays when the reviewed memories go, by name: a person's own notes (in ``folder``),
+    articles with edits no sync took, those with a copy whose text can't be told apart, and vault folders that
+    aren't connected (``away``). ``synced`` names memories with a section a sync may have taken from the vault: it
+    goes with them."""
+    folder: str = Field(max_length=64)
+    notes: list[Annotated[str, StringConstraints(max_length=512)]] = Field(max_length=5)
+    unsynced: list[Annotated[str, StringConstraints(max_length=512)]] = Field(max_length=5)
+    whole: list[Annotated[str, StringConstraints(max_length=512)]] = Field(max_length=5)
+    away: list[Annotated[str, StringConstraints(max_length=512)]] = Field(max_length=5)
+    synced: list[Annotated[str, StringConstraints(max_length=512)]] = Field(max_length=5)
+    notes_count: int = Field(ge=0, le=9007199254740991)
+    unsynced_count: int = Field(ge=0, le=9007199254740991)
+    whole_count: int = Field(ge=0, le=9007199254740991)
+    away_count: int = Field(ge=0, le=9007199254740991)
+    synced_count: int = Field(ge=0, le=9007199254740991)
+
+
 class KnowledgeMaintenanceReview(WireModel):
     schema_version: Literal[1]
     action: KnowledgeMaintenanceAction
@@ -3558,6 +3628,7 @@ class KnowledgeMaintenanceReview(WireModel):
     kept_elsewhere_count: int = Field(default=0, ge=0, le=9007199254740991)
     unrecorded_count: int = Field(default=0, ge=0, le=9007199254740991)
     subjects: list[Annotated[str, StringConstraints(max_length=256)]] = Field(default_factory=list, max_length=5)
+    vault: KnowledgeVaultLeaves | None = None
     side_effects: list[
         Literal[
             "entities",
@@ -3970,6 +4041,16 @@ class WikiImportPayload(WikiImportInput):
     folder_grant: str = Field(min_length=1, max_length=256)
 
 
+class WikiArticleLeft(WireModel):
+    """An edited article a sync left as it is, and why."""
+
+    title: str = Field(max_length=256)
+    reason: Literal[
+        "unreadable", "title", "details", "connection", "both_changed", "changed_meanwhile",
+        "forgotten", "failed"
+    ]
+
+
 class WikiReceipt(WireModel):
     command_id: UUID
     status: Literal["completed", "partial"]
@@ -3977,6 +4058,7 @@ class WikiReceipt(WireModel):
     count: int = Field(ge=0, le=100000)
     conflicts: int = Field(ge=0, le=100000)
     code: Literal["wiki_conflict", "wiki_outcome_uncertain"] | None
+    left: list[WikiArticleLeft] = Field(default_factory=list, max_length=50)
 
 
 class WikiOpenFolderResult(WireModel):
@@ -7273,6 +7355,8 @@ class RowBotSandboxView(WireModel):
     needs_model: bool = False
     # The person's sign-ins it may use, by name (SB4): copied into its own keychain entry when it was made.
     sign_ins: list[str] = Field(max_length=64)
+    # Those lent to it that it can't use now, and why.
+    sign_in_problems: list[RowBotSignInProblem] = Field(default_factory=list, max_length=64)
     # When it was saved as its starting point (X3), where Reset goes back to; none: Reset goes back to how it began.
     saved_at: float | None = None
     # When the idle pass will delete it, unused for 30 days (S4); set a week before, and none once it's started.
@@ -7306,6 +7390,14 @@ class RowBotSignInView(WireModel):
     provider_id: str = Field(min_length=1, max_length=80)
     name: str = Field(min_length=1, max_length=80)
     how: Literal["copied", "lent", "own_app"] = "copied"
+
+
+class RowBotSignInProblem(WireModel):
+    """A sign-in lent to a sandbox that it can't use: it ``ended``, so the person signs in again, or it was ``unread``
+    just now, when this computer's secret storage couldn't be read."""
+    provider_id: str = Field(min_length=1, max_length=80)
+    name: str = Field(min_length=1, max_length=80)
+    why: Literal["ended", "unread"]
 
 
 class RowBotSandboxPage(WireModel):

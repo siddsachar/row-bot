@@ -14,8 +14,10 @@ one chat can run a whole project.
   from the Library. On a phone, projects are chips above the chats.
 - **Instructions for every chat** - a project's instructions reach every chat in it, and new chats start with its
   model, agent, approval level and code folder. Chats already in it keep their own settings.
-- **Memory that stays with the project** - what Row-Bot learns in a project's chats is recalled there, never in
-  another project's chats. What it knows about you stays general memory, and chats outside projects recall
+- **Documents for a project** - add documents from Knowledge or upload new ones on the project's page. Its chats
+  search only those, and **Always include** sends a short one in full with every message.
+- **Memory that stays with the project** - what Row-Bot learns from a project's chats and documents is recalled
+  there, never in another project's chats. What it knows about you stays general memory, and chats outside projects recall
   everything as before. Knowledge filters memories by project, and **Move to general memory** shares one with every
   chat. To keep a chat out of memory, make it incognito, in a project or not.
 - **Run a project from one chat** - **Run from one chat** makes a coordinator chat that plans the work and starts
@@ -45,6 +47,12 @@ one chat can run a whole project.
   and its actions. Documents, Review, Activity and Scope work there too.
 - **The search model is in Settings › Models** - it finds your memories and your documents, so it moved there from
   Settings › Documents. When search isn't working, Row-Bot says the cause and links to the setting that fixes it.
+
+### Documents
+
+- **Removed documents stay out of search** - with the wiki vault on, rebuilding the document index could bring back
+  documents you had removed, or keep one you removed afterwards. If you use the wiki vault and rebuilt the document
+  index before 5.6, rebuild it once more: documents you removed since then leave search.
 
 ---
 

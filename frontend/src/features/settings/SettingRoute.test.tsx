@@ -391,28 +391,29 @@ it.each([
   },
 );
 
-it("Documents' own rows still open on Documents", async () => {
-  const controller = appsController();
+it.each([
+  '/settings/documents#document-upload',
+  '/settings/documents#your-documents',
+])('the old %s link lands on Knowledge › Documents (C1)', async (path) => {
+  const state = { conversations: [], selectedConversationId: null };
+  const controller = {
+    getSnapshot: () => state,
+    subscribe: () => () => {},
+    settingsSnapshot: () => new Promise(() => {}),
+  } as unknown as ClientController;
   render(
     <RuntimeContext.Provider
-      value={{ controller, platform: {} as ClientPlatform } as never}
+      value={{ controller, platform: {} as ClientPlatform }}
     >
-      <MemoryRouter initialEntries={['/settings/documents#document-upload']}>
+      <MemoryRouter initialEntries={[path]}>
         <Routes>
-          <Route
-            path="settings/:setting/*"
-            element={
-              <>
-                <SettingRoute />
-                <WhereWithRow />
-              </>
-            }
-          />
+          <Route path="/" element={<Where />} />
+          <Route path="settings/:setting/*" element={<SettingRoute />} />
         </Routes>
       </MemoryRouter>
     </RuntimeContext.Provider>,
   );
-  expect(await screen.findByLabelText('Row')).toHaveTextContent(
-    '/settings/documents#document-upload',
+  expect(await screen.findByLabelText('Location')).toHaveTextContent(
+    '/?tab=knowledge&view=documents',
   );
 });

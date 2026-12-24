@@ -874,6 +874,14 @@ class BlobReader:
         return row
 
 
+def tool_that_ran(call: dict[str, Any] | None) -> str:
+    """The tool a stored call ran: a tool found with tool_search is called through tool_invoke, which names it."""
+    name, args = (call or {}).get("name"), (call or {}).get("args")
+    if name == "tool_invoke" and isinstance(args, dict):
+        name = args.get("name")
+    return name if isinstance(name, str) else ""
+
+
 def attachment_blocks(message_id: str, attachments: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The file chips of a message, each with the same id however often it is read."""
     return [{

@@ -17,6 +17,8 @@ export type DocumentRemovalReview = {
   document_id: string | null;
   source_revision: string;
   source_count: number;
+  /** How many of them are from before 4.6.0: their vault copies stay until the person deletes them. */
+  by_name_count?: number;
   retains_copies: true;
   source_command_id?: string;
   removal_id?: string;

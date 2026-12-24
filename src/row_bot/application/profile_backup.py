@@ -27,10 +27,13 @@ import zipfile
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path, PurePosixPath
-from typing import Iterable
+from typing import TYPE_CHECKING, Iterable
 
 from row_bot import file_replace, kept_copies, profile_restore
 from row_bot.profile_restore import SECRET_ENTRIES, SECRET_NAMES, is_outside, kept_in_place, outside_profile
+
+if TYPE_CHECKING:
+    from row_bot.disk_space import Shortfall
 
 FORMAT = "row-bot-backup"
 FORMAT_VERSION = 1
@@ -45,6 +48,7 @@ _UPLOAD_STAGING = re.compile(r"upload_[a-z0-9_]{8}")
 # A running reply's text as it streams (live_content): rewritten every moment, and the finished message is
 # saved with the chat, so a backup never holds it (U11).
 _LIVE_PIECE = re.compile(r"live_[a-z0-9_]{8}")
+_REMOVAL = re.compile(r"[0-9a-f]{32}")
 # A video project's drawn scene clips, music and effects (video_projects.scene_cache): working renders,
 # keyed by what made them, that the next make draws again. The finished videos are in media.
 _SCENE_RENDERS = re.compile(r".+-scenes")
@@ -81,6 +85,13 @@ def _app_version() -> str:
     return __version__
 
 
+def _removed_from_vault(parts: tuple[str, ...]) -> bool:
+    """A removed document's copy in the wiki vault (``raw/.row-bot-retired/<removal>``): what the person asked to be
+    rid of never goes into a backup, as ``document_ingestion`` doesn't."""
+    return any(part == ".row-bot-retired" and _REMOVAL.fullmatch(parts[at + 1])
+               for at, part in enumerate(parts[:-1]))
+
+
 def _files(data_dir: Path, outside: dict) -> list[Path]:
     """Every file a backup holds, in a stable order."""
     chosen: list[Path] = []
@@ -110,6 +121,8 @@ def _files(data_dir: Path, outside: dict) -> list[Path]:
                 continue
             if (relative.parts[0] == "video-projects" and len(relative.parts) > 3
                     and _SCENE_RENDERS.fullmatch(relative.parts[2])):
+                continue
+            if _removed_from_vault(relative.parts):
                 continue
             chosen.append(path)
     return chosen
@@ -210,6 +223,15 @@ def _size(path: Path) -> int:
         return 0
 
 
+def room(data_dir: Path, destination: Path, *, outside: Iterable[Path] = ()) -> Shortfall | None:
+    """None when the disk holding *destination* has room for a backup of the profile now, else the
+    ``disk_space.Shortfall``: at most the profile's own size, since the archive is compressed, plus the margin."""
+    from row_bot import disk_space
+
+    kept = outside_profile(data_dir, (destination, *outside))
+    return disk_space.shortfall(destination, sum(_size(path) for path in _files(data_dir, kept)))
+
+
 def create_backup(data_dir: Path, destination: Path, *, now: datetime | None = None,
                   outside: Iterable[Path] = ()) -> dict:
     """Write one archive of the profile into ``destination`` and return its facts.
@@ -229,10 +251,8 @@ def create_backup(data_dir: Path, destination: Path, *, now: datetime | None = N
         counter += 1
     partial = target.with_suffix(".zip.partial")
     chosen = list(_files(data_dir, kept))
-    from row_bot import disk_space
-
-    # Room first (S6): at most the profile's own size, since the archive is compressed.
-    if disk_space.shortfall(destination, sum(_size(path) for path in chosen)) is not None:
+    # Room first (S6), as ``room`` says: nothing is written when it isn't there.
+    if room(data_dir, destination, outside=outside) is not None:
         raise BackupError("backup_storage_full")
     files = 0
     total = 0

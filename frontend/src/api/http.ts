@@ -1349,8 +1349,14 @@ export class HttpTransport implements ClientTransport {
   wikiStatus(folderGrant?: string, signal?: AbortSignal) {
     return wire.getWikiStatus(this.base, this.session(), folderGrant, signal);
   }
+  wikiCopies(signal?: AbortSignal) {
+    return wire.getWikiCopies(this.base, this.session(), signal);
+  }
   openWikiFolder(signal?: AbortSignal) {
     return wire.openWikiFolder(this.base, this.session(), signal);
+  }
+  deleteWikiKeptNote(note: string, signal?: AbortSignal) {
+    return wire.deleteWikiKeptNote(this.base, this.session(), note, signal);
   }
   wikiArticles(folderGrant: string, cursor?: string, signal?: AbortSignal) {
     return wire.getWikiArticles(
@@ -2842,6 +2848,7 @@ export class HttpTransport implements ClientTransport {
     status?: string,
     cursor?: string,
     signal?: AbortSignal,
+    project = '',
   ) {
     return wire.getSavedDocuments(
       this.base,
@@ -2850,6 +2857,7 @@ export class HttpTransport implements ClientTransport {
       status,
       cursor,
       signal,
+      project,
     );
   }
   cachedTools(

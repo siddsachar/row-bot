@@ -66,6 +66,19 @@ def test_recent_copies_wait_their_thirty_days(wiki_stack):
     assert sorted(copy.name for copy in _recovery(wiki_stack).iterdir()) == before
 
 
+def test_the_thirty_days_start_when_an_old_article_is_put_aside(wiki_stack):
+    wiki, kg = wiki_stack["wiki_vault"], wiki_stack["kg"]
+    alice = _article(wiki_stack)
+    _age(wiki.export_entity(alice), 90)  # Nothing changed for three months.
+    kg.delete_entity(alice["id"])
+
+    with wiki._export_lock:
+        wiki.prune_recovery_copies()
+
+    kept = [copy.read_text(encoding="utf-8") for copy in _recovery(wiki_stack).glob("*.retained")]
+    assert len(kept) == 1 and "Alice has enough synthetic content" in kept[0]
+
+
 def test_delete_all_leaves_no_copy_of_the_deleted_memories(wiki_stack):
     wiki, kg = wiki_stack["wiki_vault"], wiki_stack["kg"]
     for subject in ("Alice", "Bob"):

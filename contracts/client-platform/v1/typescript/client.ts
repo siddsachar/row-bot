@@ -2021,7 +2021,7 @@ export type DocumentRemovalOutcome = {
   "removal_id": string;
   "removed": boolean;
   "retained_copy_count": number;
-  "retained_kinds": Array<"raw_copy" | "document_source" | "document_index" | "legacy_index" | "externally_edited_raw" | "wiki_external_and_recovery_copies" | "interrupted_source_copies" | "legacy_index_created_after_request">;
+  "retained_kinds": Array<"raw_copy" | "unverified_raw_copy" | "shared_raw_copy" | "document_source" | "document_index" | "legacy_index" | "externally_edited_raw" | "wiki_external_and_recovery_copies" | "interrupted_source_copies" | "legacy_index_created_after_request">;
   "stage_counts": DocumentRemovalStageCounts;
   "stages": Array<DocumentRemovalStage>;
   "status": "complete" | "pending" | "partial";
@@ -2073,6 +2073,7 @@ export type DocumentSettingsSnapshot = {
   "processing_model"?: string;
 };
 export type DocumentSummary = {
+  "batch_id"?: string | null;
   "error_code"?: string | null;
   "extraction_current": number | null;
   "extraction_total": number | null;
@@ -2660,7 +2661,7 @@ export type KnowledgeGraphNode = {
   "id": string;
   "is_user": boolean;
   "orphan": boolean;
-  "project_id"?: string;
+  "project_ids"?: Array<string> | null;
   "relation_count": number;
   "revision": string;
   "source": "manual" | "extraction" | "document" | "wiki" | "import" | "other";
@@ -2842,6 +2843,19 @@ export type KnowledgeSupersedePayload = {
 export type KnowledgeTypeCount = {
   "count": number;
   "kind": string;
+};
+export type KnowledgeVaultLeaves = {
+  "away": Array<string>;
+  "away_count": number;
+  "folder": string;
+  "notes": Array<string>;
+  "notes_count": number;
+  "synced": Array<string>;
+  "synced_count": number;
+  "unsynced": Array<string>;
+  "unsynced_count": number;
+  "whole": Array<string>;
+  "whole_count": number;
 };
 export type KnowledgeWritePayload = {
   "entity_id": string | null;
@@ -5346,9 +5360,15 @@ export type RowBotSandboxView = {
   "row_bot_use"?: boolean;
   "sandbox_id": string;
   "saved_at"?: number | null;
+  "sign_in_problems"?: Array<RowBotSignInProblem>;
   "sign_ins": Array<string>;
   "status": "stopped" | "starting" | "running" | "failed";
   "url": string;
+};
+export type RowBotSignInProblem = {
+  "name": string;
+  "provider_id": string;
+  "why": "ended" | "unread";
 };
 export type RowBotSignInView = {
   "how"?: "copied" | "lent" | "own_app";
@@ -6943,6 +6963,10 @@ export type WikiArticle = {
   "vault_hash": string;
   "vault_text": string;
 };
+export type WikiArticleLeft = {
+  "reason": "unreadable" | "title" | "details" | "connection" | "both_changed" | "changed_meanwhile" | "forgotten" | "failed";
+  "title": string;
+};
 export type WikiArticleSummary = {
   "article_id": string;
   "db_revision": string | null;
@@ -6984,6 +7008,26 @@ export type WikiImportPayload = {
   "folder_grant": string;
   "review_id": string;
   "revision": string;
+};
+export type WikiKeptNote = {
+  "file": string;
+  "folder": string;
+  "id": string;
+  "name": string;
+  "whole": boolean;
+};
+export type WikiKeptNotes = {
+  "count": number;
+  "items": Array<WikiKeptNote>;
+};
+export type WikiOlderCopies = {
+  "count": number;
+  "folder": string;
+  "items": Array<WikiOlderCopy>;
+};
+export type WikiOlderCopy = {
+  "article": string;
+  "file": string;
 };
 export type WikiPublishCommand = {
   "client_session_id": string;
@@ -8413,6 +8457,7 @@ export type DocumentRemovalReceipt = {
   "status": "completed" | "partial" | "rejected";
 };
 export type DocumentRemovalReview = {
+  "by_name_count"?: number;
   "document_id": string | null;
   "removal_id"?: string | null;
   "retains_copies": true;
@@ -8754,7 +8799,7 @@ export type KnowledgeEntityDetail = {
   "last_evolved_at": string;
   "last_recalled_at": string;
   "last_user_modified_at": string;
-  "project_id"?: string;
+  "project_ids"?: Array<string> | null;
   "recall_count": number | null;
   "relation_count": number;
   "relations": Array<KnowledgeRelationPreview>;
@@ -8844,6 +8889,7 @@ export type KnowledgeMaintenanceReview = {
   "subjects"?: Array<string>;
   "targets": Array<KnowledgeDeleteTarget>;
   "unrecorded_count"?: number;
+  "vault"?: KnowledgeVaultLeaves | null;
 };
 export type KnowledgeMemoryChangePage = {
   "availability": "available" | "missing" | "unavailable" | "corrupt";
@@ -8861,7 +8907,7 @@ export type KnowledgeMemoryProvenance = {
   "learned_at": string;
   "message_index": number | null;
   "origin": "chat" | "document" | "import" | "manual" | "dream_cycle" | "review" | "wiki" | "other";
-  "project_id": string;
+  "project_ids": Array<string> | null;
   "recall_count": number | null;
   "revision": string;
   "schema_version": 1;
@@ -10716,6 +10762,15 @@ export type WikiArticlePage = {
   "scope_id": string;
   "total": number;
 };
+export type WikiCopies = {
+  "notes"?: WikiKeptNotes | null;
+  "older"?: WikiOlderCopies | null;
+  "schema_version": 1;
+};
+export type WikiKeptNoteDeleted = {
+  "id": string;
+  "status": "deleted";
+};
 export type WikiOpenFolderResult = {
   "status": "opened" | "unavailable" | "not_found" | "denied";
 };
@@ -10725,6 +10780,7 @@ export type WikiReceipt = {
   "command_id": string;
   "conflicts": number;
   "count": number;
+  "left"?: Array<WikiArticleLeft>;
   "status": "completed" | "partial";
 };
 export type WikiReview = {
@@ -14589,12 +14645,12 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "derived_entities_removed": {"maximum":9007199254740991,"minimum":0,"title":"Derived Entities Removed","type":"integer"},
-"document_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9_-]+$","type":"string"},{"type":"null"}],"title":"Document Id"},
+"document_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^(?:[A-Za-z0-9_-]+|legacy:[0-9a-f]{64})$","type":"string"},{"type":"null"}],"title":"Document Id"},
 "failure_codes": {"items":{"maxLength":64,"type":"string"},"maxItems":12,"title":"Failure Codes","type":"array"},
 "removal_id": {"pattern":"^[0-9a-f]{32}$","title":"Removal Id","type":"string"},
 "removed": {"title":"Removed","type":"boolean"},
 "retained_copy_count": {"maximum":9007199254740991,"minimum":0,"title":"Retained Copy Count","type":"integer"},
-"retained_kinds": {"items":{"enum":["document_index","document_source","externally_edited_raw","interrupted_source_copies","legacy_index","legacy_index_created_after_request","raw_copy","wiki_external_and_recovery_copies"],"type":"string"},"maxItems":8,"title":"Retained Kinds","type":"array"},
+"retained_kinds": {"items":{"enum":["document_index","document_source","externally_edited_raw","interrupted_source_copies","legacy_index","legacy_index_created_after_request","raw_copy","shared_raw_copy","unverified_raw_copy","wiki_external_and_recovery_copies"],"type":"string"},"maxItems":10,"title":"Retained Kinds","type":"array"},
 "stage_counts": {"$ref":"#/$defs/DocumentRemovalStageCounts"},
 "stages": {"items":{"$ref":"#/$defs/DocumentRemovalStage"},"maxItems":10,"title":"Stages","type":"array"},
 "status": {"enum":["complete","partial","pending"],"title":"Status","type":"string"},
@@ -14606,7 +14662,7 @@ const wireDefs: Record<string, any> = {
 "DocumentRemovalPayload": {
 "additionalProperties": false,
 "properties": {
-"document_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9_-]+$","type":"string"},{"type":"null"}],"title":"Document Id"},
+"document_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^(?:[A-Za-z0-9_-]+|legacy:[0-9a-f]{64})$","type":"string"},{"type":"null"}],"title":"Document Id"},
 "review_id": {"maxLength":128,"minLength":1,"title":"Review Id","type":"string"},
 "source_revision": {"pattern":"^[0-9a-f]{64}$","title":"Source Revision","type":"string"},
 },
@@ -14700,6 +14756,7 @@ const wireDefs: Record<string, any> = {
 "DocumentSummary": {
 "additionalProperties": false,
 "properties": {
+"batch_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},{"type":"null"}],"default":null,"title":"Batch Id"},
 "error_code": {"anyOf":[{"maxLength":64,"pattern":"^[a-z0-9_]+$","type":"string"},{"type":"null"}],"default":null,"title":"Error Code"},
 "extraction_current": {"anyOf":[{"maximum":9007199254740991,"minimum":0,"type":"integer"},{"type":"null"}],"title":"Extraction Current"},
 "extraction_total": {"anyOf":[{"maximum":9007199254740991,"minimum":0,"type":"integer"},{"type":"null"}],"title":"Extraction Total"},
@@ -14707,7 +14764,7 @@ const wireDefs: Record<string, any> = {
 "index_current": {"anyOf":[{"maximum":9007199254740991,"minimum":0,"type":"integer"},{"type":"null"}],"title":"Index Current"},
 "index_total": {"anyOf":[{"maximum":9007199254740991,"minimum":0,"type":"integer"},{"type":"null"}],"title":"Index Total"},
 "name": {"maxLength":256,"title":"Name","type":"string"},
-"projects": {"items":{"$ref":"#/$defs/DocumentProject"},"maxItems":20,"title":"Projects","type":"array"},
+"projects": {"items":{"$ref":"#/$defs/DocumentProject"},"maxItems":10000,"title":"Projects","type":"array"},
 "record_state": {"enum":["job_only","partial","record_only","removed","saved"],"title":"Record State","type":"string"},
 "searchability": {"const":"unknown","title":"Searchability","type":"string"},
 "stage": {"maxLength":64,"title":"Stage","type":"string"},
@@ -15731,7 +15788,7 @@ const wireDefs: Record<string, any> = {
 "id": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Id","type":"string"},
 "is_user": {"title":"Is User","type":"boolean"},
 "orphan": {"title":"Orphan","type":"boolean"},
-"project_id": {"default":"","pattern":"^[A-Za-z0-9_-]{0,128}$","title":"Project Id","type":"string"},
+"project_ids": {"anyOf":[{"items":{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},"maxItems":10000,"type":"array"},{"type":"null"}],"title":"Project Ids"},
 "relation_count": {"maximum":9007199254740991,"minimum":0,"title":"Relation Count","type":"integer"},
 "revision": {"pattern":"^[0-9a-f]{64}$","title":"Revision","type":"string"},
 "source": {"enum":["document","extraction","import","manual","other","wiki"],"title":"Source","type":"string"},
@@ -16065,6 +16122,26 @@ const wireDefs: Record<string, any> = {
 },
 "required": ["count","kind"],
 "title": "KnowledgeTypeCount",
+"type": "object",
+},
+"KnowledgeVaultLeaves": {
+"additionalProperties": false,
+"description": "What of the wiki vault stays when the reviewed memories go, by name: a person's own notes (in ``folder``),\narticles with edits no sync took, those with a copy whose text can't be told apart, and vault folders that\naren't connected (``away``). ``synced`` names memories with a section a sync may have taken from the vault: it\ngoes with them.",
+"properties": {
+"away": {"items":{"maxLength":512,"type":"string"},"maxItems":5,"title":"Away","type":"array"},
+"away_count": {"maximum":9007199254740991,"minimum":0,"title":"Away Count","type":"integer"},
+"folder": {"maxLength":64,"title":"Folder","type":"string"},
+"notes": {"items":{"maxLength":512,"type":"string"},"maxItems":5,"title":"Notes","type":"array"},
+"notes_count": {"maximum":9007199254740991,"minimum":0,"title":"Notes Count","type":"integer"},
+"synced": {"items":{"maxLength":512,"type":"string"},"maxItems":5,"title":"Synced","type":"array"},
+"synced_count": {"maximum":9007199254740991,"minimum":0,"title":"Synced Count","type":"integer"},
+"unsynced": {"items":{"maxLength":512,"type":"string"},"maxItems":5,"title":"Unsynced","type":"array"},
+"unsynced_count": {"maximum":9007199254740991,"minimum":0,"title":"Unsynced Count","type":"integer"},
+"whole": {"items":{"maxLength":512,"type":"string"},"maxItems":5,"title":"Whole","type":"array"},
+"whole_count": {"maximum":9007199254740991,"minimum":0,"title":"Whole Count","type":"integer"},
+},
+"required": ["away","away_count","folder","notes","notes_count","synced","synced_count","unsynced","unsynced_count","whole","whole_count"],
+"title": "KnowledgeVaultLeaves",
 "type": "object",
 },
 "KnowledgeWritePayload": {
@@ -20503,12 +20580,25 @@ const wireDefs: Record<string, any> = {
 "row_bot_use": {"default":false,"title":"Row Bot Use","type":"boolean"},
 "sandbox_id": {"pattern":"^box-[0-9a-f]{8}$","title":"Sandbox Id","type":"string"},
 "saved_at": {"anyOf":[{"type":"null"},{"type":"number"}],"default":null,"title":"Saved At"},
+"sign_in_problems": {"items":{"$ref":"#/$defs/RowBotSignInProblem"},"maxItems":64,"title":"Sign In Problems","type":"array"},
 "sign_ins": {"items":{"type":"string"},"maxItems":64,"title":"Sign Ins","type":"array"},
 "status": {"enum":["failed","running","starting","stopped"],"title":"Status","type":"string"},
 "url": {"maxLength":200,"title":"Url","type":"string"},
 },
 "required": ["name","pack","pack_name","problem","sandbox_id","sign_ins","status","url"],
 "title": "RowBotSandboxView",
+"type": "object",
+},
+"RowBotSignInProblem": {
+"additionalProperties": false,
+"description": "A sign-in lent to a sandbox that it can't use: it ``ended``, so the person signs in again, or it was ``unread``\njust now, when this computer's secret storage couldn't be read.",
+"properties": {
+"name": {"maxLength":80,"minLength":1,"title":"Name","type":"string"},
+"provider_id": {"maxLength":80,"minLength":1,"title":"Provider Id","type":"string"},
+"why": {"enum":["ended","unread"],"title":"Why","type":"string"},
+},
+"required": ["name","provider_id","why"],
+"title": "RowBotSignInProblem",
 "type": "object",
 },
 "RowBotSignInView": {
@@ -23281,6 +23371,17 @@ const wireDefs: Record<string, any> = {
 "title": "WikiArticle",
 "type": "object",
 },
+"WikiArticleLeft": {
+"additionalProperties": false,
+"description": "An edited article a sync left as it is, and why.",
+"properties": {
+"reason": {"enum":["both_changed","changed_meanwhile","connection","details","failed","forgotten","title","unreadable"],"title":"Reason","type":"string"},
+"title": {"maxLength":256,"title":"Title","type":"string"},
+},
+"required": ["reason","title"],
+"title": "WikiArticleLeft",
+"type": "object",
+},
 "WikiArticleSummary": {
 "additionalProperties": false,
 "properties": {
@@ -23363,6 +23464,52 @@ const wireDefs: Record<string, any> = {
 },
 "required": ["article_ids","folder_grant","review_id","revision"],
 "title": "WikiImportPayload",
+"type": "object",
+},
+"WikiKeptNote": {
+"additionalProperties": false,
+"description": "A file with a person's own notes from a deleted memory's article. ``whole``: the memory's text is in it too,\nbecause Row-Bot couldn't tell the two apart.",
+"properties": {
+"file": {"maxLength":256,"title":"File","type":"string"},
+"folder": {"maxLength":512,"title":"Folder","type":"string"},
+"id": {"pattern":"^[0-9a-f]{64}$","title":"Id","type":"string"},
+"name": {"maxLength":256,"title":"Name","type":"string"},
+"whole": {"title":"Whole","type":"boolean"},
+},
+"required": ["file","folder","id","name","whole"],
+"title": "WikiKeptNote",
+"type": "object",
+},
+"WikiKeptNotes": {
+"additionalProperties": false,
+"properties": {
+"count": {"minimum":1,"title":"Count","type":"integer"},
+"items": {"items":{"$ref":"#/$defs/WikiKeptNote"},"maxItems":50,"title":"Items","type":"array"},
+},
+"required": ["count","items"],
+"title": "WikiKeptNotes",
+"type": "object",
+},
+"WikiOlderCopies": {
+"additionalProperties": false,
+"description": "Copies from before 5.6 with a person's own text that their article no longer has.",
+"properties": {
+"count": {"minimum":1,"title":"Count","type":"integer"},
+"folder": {"maxLength":512,"title":"Folder","type":"string"},
+"items": {"items":{"$ref":"#/$defs/WikiOlderCopy"},"maxItems":50,"title":"Items","type":"array"},
+},
+"required": ["count","folder","items"],
+"title": "WikiOlderCopies",
+"type": "object",
+},
+"WikiOlderCopy": {
+"additionalProperties": false,
+"properties": {
+"article": {"maxLength":512,"title":"Article","type":"string"},
+"file": {"maxLength":128,"title":"File","type":"string"},
+},
+"required": ["article","file"],
+"title": "WikiOlderCopy",
 "type": "object",
 },
 "WikiPublishCommand": {
@@ -26169,7 +26316,8 @@ const wireSchemas: Record<string, any> = {
 "DocumentRemovalReview": {
 "additionalProperties": false,
 "properties": {
-"document_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9_-]+$","type":"string"},{"type":"null"}],"title":"Document Id"},
+"by_name_count": {"default":0,"maximum":9007199254740991,"minimum":0,"title":"By Name Count","type":"integer"},
+"document_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^(?:[A-Za-z0-9_-]+|legacy:[0-9a-f]{64})$","type":"string"},{"type":"null"}],"title":"Document Id"},
 "removal_id": {"anyOf":[{"pattern":"^[0-9a-f]{32}$","type":"string"},{"type":"null"}],"default":null,"title":"Removal Id"},
 "retains_copies": {"const":true,"title":"Retains Copies","type":"boolean"},
 "review_id": {"maxLength":128,"minLength":1,"title":"Review Id","type":"string"},
@@ -26186,7 +26334,7 @@ const wireSchemas: Record<string, any> = {
 "DocumentRemovalReviewRequest": {
 "additionalProperties": false,
 "properties": {
-"document_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9_-]+$","type":"string"},{"type":"null"}],"title":"Document Id"},
+"document_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^(?:[A-Za-z0-9_-]+|legacy:[0-9a-f]{64})$","type":"string"},{"type":"null"}],"title":"Document Id"},
 },
 "required": ["document_id"],
 "title": "DocumentRemovalReviewRequest",
@@ -26849,7 +26997,7 @@ const wireSchemas: Record<string, any> = {
 "last_evolved_at": {"maxLength":128,"title":"Last Evolved At","type":"string"},
 "last_recalled_at": {"maxLength":128,"title":"Last Recalled At","type":"string"},
 "last_user_modified_at": {"maxLength":128,"title":"Last User Modified At","type":"string"},
-"project_id": {"default":"","pattern":"^[A-Za-z0-9_-]{0,128}$","title":"Project Id","type":"string"},
+"project_ids": {"anyOf":[{"items":{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},"maxItems":10000,"type":"array"},{"type":"null"}],"title":"Project Ids"},
 "recall_count": {"anyOf":[{"maximum":9007199254740991,"minimum":0,"type":"integer"},{"type":"null"}],"title":"Recall Count"},
 "relation_count": {"maximum":9007199254740991,"minimum":0,"title":"Relation Count","type":"integer"},
 "relations": {"items":{"$ref":"#/$defs/KnowledgeRelationPreview"},"maxItems":5,"title":"Relations","type":"array"},
@@ -26987,6 +27135,7 @@ const wireSchemas: Record<string, any> = {
 "subjects": {"items":{"maxLength":256,"type":"string"},"maxItems":5,"title":"Subjects","type":"array"},
 "targets": {"items":{"$ref":"#/$defs/KnowledgeDeleteTarget"},"maxItems":100,"title":"Targets","type":"array"},
 "unrecorded_count": {"default":0,"maximum":9007199254740991,"minimum":0,"title":"Unrecorded Count","type":"integer"},
+"vault": {"anyOf":[{"$ref":"#/$defs/KnowledgeVaultLeaves"},{"type":"null"}],"default":null},
 },
 "required": ["action","action_digest","catalog_revision","entity_count","review_id","schema_version","side_effects","targets"],
 "title": "KnowledgeMaintenanceReview",
@@ -27016,14 +27165,14 @@ const wireSchemas: Record<string, any> = {
 "learned_at": {"maxLength":128,"title":"Learned At","type":"string"},
 "message_index": {"anyOf":[{"maximum":2147483647,"minimum":0,"type":"integer"},{"type":"null"}],"title":"Message Index"},
 "origin": {"enum":["chat","document","dream_cycle","import","manual","other","review","wiki"],"title":"Origin","type":"string"},
-"project_id": {"pattern":"^[A-Za-z0-9_-]{0,128}$","title":"Project Id","type":"string"},
+"project_ids": {"anyOf":[{"items":{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},"maxItems":10000,"type":"array"},{"type":"null"}],"title":"Project Ids"},
 "recall_count": {"anyOf":[{"maximum":9007199254740991,"minimum":0,"type":"integer"},{"type":"null"}],"title":"Recall Count"},
 "revision": {"maxLength":64,"title":"Revision","type":"string"},
 "schema_version": {"const":1,"title":"Schema Version","type":"integer"},
 "uses": {"items":{"$ref":"#/$defs/KnowledgeMemoryUse"},"maxItems":5,"title":"Uses","type":"array"},
 "uses_availability": {"enum":["available","corrupt","missing","unavailable"],"title":"Uses Availability","type":"string"},
 },
-"required": ["app_label","availability","changed_at","conversation","document","entity_id","last_recalled_at","learned_at","message_index","origin","project_id","recall_count","revision","schema_version","uses","uses_availability"],
+"required": ["app_label","availability","changed_at","conversation","document","entity_id","last_recalled_at","learned_at","message_index","origin","project_ids","recall_count","revision","schema_version","uses","uses_availability"],
 "title": "KnowledgeMemoryProvenance",
 "type": "object",
 },
@@ -31025,6 +31174,27 @@ const wireSchemas: Record<string, any> = {
 "title": "WikiArticlePage",
 "type": "object",
 },
+"WikiCopies": {
+"additionalProperties": false,
+"properties": {
+"notes": {"anyOf":[{"$ref":"#/$defs/WikiKeptNotes"},{"type":"null"}],"default":null},
+"older": {"anyOf":[{"$ref":"#/$defs/WikiOlderCopies"},{"type":"null"}],"default":null},
+"schema_version": {"const":1,"title":"Schema Version","type":"integer"},
+},
+"required": ["schema_version"],
+"title": "WikiCopies",
+"type": "object",
+},
+"WikiKeptNoteDeleted": {
+"additionalProperties": false,
+"properties": {
+"id": {"pattern":"^[0-9a-f]{64}$","title":"Id","type":"string"},
+"status": {"const":"deleted","title":"Status","type":"string"},
+},
+"required": ["id","status"],
+"title": "WikiKeptNoteDeleted",
+"type": "object",
+},
 "WikiOpenFolderResult": {
 "additionalProperties": false,
 "properties": {
@@ -31042,6 +31212,7 @@ const wireSchemas: Record<string, any> = {
 "command_id": {"format":"uuid","title":"Command Id","type":"string"},
 "conflicts": {"maximum":100000,"minimum":0,"title":"Conflicts","type":"integer"},
 "count": {"maximum":100000,"minimum":0,"title":"Count","type":"integer"},
+"left": {"items":{"$ref":"#/$defs/WikiArticleLeft"},"maxItems":50,"title":"Left","type":"array"},
 "status": {"enum":["completed","partial"],"title":"Status","type":"string"},
 },
 "required": ["action","code","command_id","conflicts","count","status"],
@@ -32156,8 +32327,8 @@ export const getKnowledgeRecalls = (base: string, proof: SessionProof, signal?: 
   jsonRequest(base, '/knowledge/recalls', 'KnowledgeRecallPage', proof, 'GET', undefined, undefined, signal);
 export const getKnowledgeChangeLog = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<KnowledgeMemoryChangePage> =>
   jsonRequest(base, '/knowledge/change-log', 'KnowledgeMemoryChangePage', proof, 'GET', undefined, undefined, signal);
-export const getSavedDocuments = (base: string, proof: SessionProof, search = '', status?: string, cursor?: string, signal?: AbortSignal): Promise<DocumentSummaryPage> =>
-  jsonRequest(base, '/knowledge/documents' + query({query:search, status, cursor}), 'DocumentSummaryPage', proof, 'GET', undefined, undefined, signal);
+export const getSavedDocuments = (base: string, proof: SessionProof, search = '', status?: string, cursor?: string, signal?: AbortSignal, project = ''): Promise<DocumentSummaryPage> =>
+  jsonRequest(base, '/knowledge/documents' + query({query:search, status, cursor, project: project || undefined}), 'DocumentSummaryPage', proof, 'GET', undefined, undefined, signal);
 export const getCachedTools = (base: string, proof: SessionProof, source?: 'core' | 'mcp' | 'plugin' | 'custom', search = '', cursor?: string, signal?: AbortSignal): Promise<ToolCatalogPage> =>
   jsonRequest(base, '/settings/tools' + query({source, query:search, cursor}), 'ToolCatalogPage', proof, 'GET', undefined, undefined, signal);
 export const getSettingsSnapshot = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<SettingsSnapshot> =>
@@ -32287,8 +32458,12 @@ export const claimFolder = (base: string, proof: SessionProof, body: FolderGrant
   jsonRequest(base, '/resources/folder-selection/claim', 'FolderGrantView', proof, 'POST', validateWire('FolderGrantClaim', body), undefined, signal);
 export const getWikiStatus = (base: string, proof: SessionProof, folder_grant?: string, signal?: AbortSignal): Promise<WikiStatus> =>
   jsonRequest(base, '/settings/wiki' + query({folder_grant}), 'WikiStatus', proof, 'GET', undefined, undefined, signal);
+export const getWikiCopies = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<WikiCopies> =>
+  jsonRequest(base, '/settings/wiki/copies', 'WikiCopies', proof, 'GET', undefined, undefined, signal);
 export const openWikiFolder = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<WikiOpenFolderResult> =>
   jsonRequest(base, '/settings/wiki/open-folder', 'WikiOpenFolderResult', proof, 'POST', undefined, undefined, signal);
+export const deleteWikiKeptNote = (base: string, proof: SessionProof, note: string, signal?: AbortSignal): Promise<WikiKeptNoteDeleted> =>
+  jsonRequest(base, `/settings/wiki/kept-notes/${id(note)}`, 'WikiKeptNoteDeleted', proof, 'DELETE', undefined, undefined, signal);
 export const getWikiArticles = (base: string, proof: SessionProof, folder_grant: string, cursor?: string, signal?: AbortSignal): Promise<WikiArticlePage> =>
   jsonRequest(base, '/settings/wiki/articles' + query({folder_grant,cursor}), 'WikiArticlePage', proof, 'GET', undefined, undefined, signal);
 export const getWikiArticle = (base: string, proof: SessionProof, folder_grant: string, article: string, signal?: AbortSignal): Promise<WikiArticle> =>

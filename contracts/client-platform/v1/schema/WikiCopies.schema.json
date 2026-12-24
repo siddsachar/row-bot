@@ -1,0 +1,154 @@
+{
+  "$defs": {
+    "WikiKeptNote": {
+      "additionalProperties": false,
+      "description": "A file with a person's own notes from a deleted memory's article. ``whole``: the memory's text is in it too,\nbecause Row-Bot couldn't tell the two apart.",
+      "properties": {
+        "file": {
+          "maxLength": 256,
+          "title": "File",
+          "type": "string"
+        },
+        "folder": {
+          "maxLength": 512,
+          "title": "Folder",
+          "type": "string"
+        },
+        "id": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 256,
+          "title": "Name",
+          "type": "string"
+        },
+        "whole": {
+          "title": "Whole",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "folder",
+        "file",
+        "whole"
+      ],
+      "title": "WikiKeptNote",
+      "type": "object"
+    },
+    "WikiKeptNotes": {
+      "additionalProperties": false,
+      "properties": {
+        "count": {
+          "minimum": 1,
+          "title": "Count",
+          "type": "integer"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/WikiKeptNote"
+          },
+          "maxItems": 50,
+          "title": "Items",
+          "type": "array"
+        }
+      },
+      "required": [
+        "count",
+        "items"
+      ],
+      "title": "WikiKeptNotes",
+      "type": "object"
+    },
+    "WikiOlderCopies": {
+      "additionalProperties": false,
+      "description": "Copies from before 5.6 with a person's own text that their article no longer has.",
+      "properties": {
+        "count": {
+          "minimum": 1,
+          "title": "Count",
+          "type": "integer"
+        },
+        "folder": {
+          "maxLength": 512,
+          "title": "Folder",
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/WikiOlderCopy"
+          },
+          "maxItems": 50,
+          "title": "Items",
+          "type": "array"
+        }
+      },
+      "required": [
+        "folder",
+        "count",
+        "items"
+      ],
+      "title": "WikiOlderCopies",
+      "type": "object"
+    },
+    "WikiOlderCopy": {
+      "additionalProperties": false,
+      "properties": {
+        "article": {
+          "maxLength": 512,
+          "title": "Article",
+          "type": "string"
+        },
+        "file": {
+          "maxLength": 128,
+          "title": "File",
+          "type": "string"
+        }
+      },
+      "required": [
+        "article",
+        "file"
+      ],
+      "title": "WikiOlderCopy",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "notes": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/WikiKeptNotes"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "older": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/WikiOlderCopies"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "schema_version": {
+      "const": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema_version"
+  ],
+  "title": "WikiCopies",
+  "type": "object"
+}
