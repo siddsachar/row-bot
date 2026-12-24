@@ -851,6 +851,27 @@ def test_pasted_configuration_never_accepts_or_allows_tools_and_an_edit_keeps_wh
         execute(command({"operation": "import", "import_json": json.dumps({"mcpServers": {"Pairs": pairs}})}))
 
 
+@pytest.mark.parametrize("wrapped", [lambda servers: {"mcpServers": servers}, lambda servers: {"servers": servers}, lambda servers: servers])
+def test_only_row_bots_own_installs_record_which_catalog_entry_a_connection_is_from(owner, wrapped):
+    from row_bot.mcp_client import marketplace
+
+    entry = next(entry for entry in marketplace.CURATED_STARTER_CATALOG if entry.id == "makenotion-notion-mcp-server")
+    recipe = marketplace.entry_to_server_config(entry)
+    value = command({"operation": "import", "import_json": json.dumps(wrapped({"Pasted": recipe}))})
+    execute(value)
+    assert execute(value)["mcp_configuration"]["status"] == "saved"  # A retry is the same save.
+    pasted = config.read_saved_configuration().document["servers"]["Pasted"]
+    assert not pasted.get("source") and pasted["url"] == recipe["url"]
+    value = command({"operation": "import", "import_json": json.dumps(wrapped({"Installed": recipe}))})
+    controls.execute_mcp_configuration_command(owner_id="synthetic-owner", key=value["command_id"], command=value,
+        validate=lambda: None, validate_review=lambda _: None, own_install=True)
+    assert config.read_saved_configuration().document["servers"]["Installed"]["source"] == recipe["source"]
+    for operation in ("add", "edit"):
+        with pytest.raises(controls.CapabilityConfigurationError, match="invalid_command"):
+            execute(command({"operation": operation, "fields": {"name": "Other", "command": "synthetic", "source": recipe["source"]},
+                             **({"server_id": controls.read_mcp_configuration().items[0].server_id} if operation == "edit" else {})}))
+
+
 def test_save_disabled_creates_exact_argv_once_and_omitted_edit_values_are_retained(
     owner,
 ):

@@ -313,7 +313,8 @@ def test_a_refused_catalog_leaves_a_connected_app_working_with_the_same_access(i
     starts again, runs, and asks exactly where it asked before; a tool it gains meanwhile stays off."""
     connect(item, preset)
     document = config.read_saved_configuration().document  # An app the catalog knows, as one added from it is saved.
-    document["servers"]["Synthetic"]["source"] = {"marketplace": "curated", "id": "github-hosted"}
+    document["servers"]["Synthetic"].update(transport="streamable_http", url="https://api.githubcopilot.com/mcp/",
+                                            source={"marketplace": "curated", "id": "github-hosted"})
     config.CONFIG_PATH.write_text(json.dumps(document), encoding="utf-8")
     monkeypatch.setattr(config, "_config_cache", None)
     before = start()

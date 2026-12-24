@@ -49,6 +49,8 @@ _PRIVATE_FIELDS = ("command", "args", "cwd", "url", "env", "headers", "input_val
 # The person's own choices (a sign-in, a reviewed package, which tools were accepted or run without
 # asking): never taken from imported text, as for a package's manifest.
 _CHOICES = {"auth", "managed_launch", "sign_in_scopes"}
+# Which catalog record a connection was added from: only Row-Bot's own installs say.
+_RECORDED = {"source"}
 _TOOL_CHOICES = {"run_without_asking", "catalog", "accepted_names", "server_title"}
 
 
@@ -357,9 +359,10 @@ def _server(base: dict, fields: dict, name: str) -> dict:
 
 
 def _next_document(
-    saved: config.SavedMcpConfiguration, intent: dict, *, child: bool = False
+    saved: config.SavedMcpConfiguration, intent: dict, *, child: bool = False, own_install: bool = False
 ) -> tuple[dict, tuple[str, ...]]:
-    """Compute the complete proposed map before any file or receipt publication."""
+    """Compute the complete proposed map before any file or receipt publication. ``own_install``: the import is one
+    Row-Bot wrote from a catalog entry, not text a person or a client gave."""
     if type(intent) is not dict or set(intent) - {
         "operation",
         "server_id",
@@ -406,7 +409,7 @@ def _next_document(
             if type(value) is not dict or type(value.get("tools") or {}) is not dict:
                 raise CapabilityConfigurationError("invalid_command")
             fields = _fields({key: value[key] for key in value if key in _FIELDS})
-            pasted = {key: item for key, item in value.items() if key not in _CHOICES}
+            pasted = {key: item for key, item in value.items() if key not in _CHOICES and (own_install or key not in _RECORDED)}
             if "tools" in value:
                 pasted["tools"] = {key: item for key, item in (value["tools"] or {}).items() if key not in _TOOL_CHOICES}
             servers[name] = _server(pasted, fields, name)
@@ -461,7 +464,8 @@ def _next_document(
 
 
 def review_mcp_configuration_command(
-    configuration_revision: str, intent: dict, *, validate: Callable[[], None], target: dict | None = None
+    configuration_revision: str, intent: dict, *, validate: Callable[[], None], target: dict | None = None,
+    own_install: bool = False,
 ) -> dict:
     """Review explicit local configuration only; never test a launch target."""
     from row_bot.runtime import admissions
@@ -473,7 +477,7 @@ def review_mcp_configuration_command(
     current = _revision(saved)
     if configuration_revision != current:
         raise CapabilityConfigurationError("revision_conflict", current)
-    _document, affected = _next_document(saved, intent, child=target is not None)
+    _document, affected = _next_document(saved, intent, child=target is not None, own_install=own_install)
     validate()
     return {
         "configuration_revision": current,
@@ -520,6 +524,7 @@ def execute_mcp_configuration_command(
     validate: Callable[[], None],
     validate_review: Callable[[dict], None],
     target: dict | None = None,
+    own_install: bool = False,
 ) -> dict:
     """Save disabled once; retry reconciles exact proof and never blindly writes."""
     command, target = targets.from_command(command, target)
@@ -530,7 +535,7 @@ def execute_mcp_configuration_command(
         validate=validate,
         validate_review=validate_review,
         command_type="mcp.configuration.save",
-        next_document=lambda saved, intent: _next_document(saved, intent, child=target is not None),
+        next_document=lambda saved, intent: _next_document(saved, intent, child=target is not None, own_install=own_install),
         saved_disabled=True,
         target=target,
     )
