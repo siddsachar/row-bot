@@ -39,8 +39,8 @@ TEAM_SYNC = {"id": "ev1", "summary": "Team sync", "location": "Room 4",
 @pytest.fixture
 def google(tmp_path, monkeypatch):
     """Signed in to Google, with Google's servers faked in memory and today Mon 16 Nov 2026."""
-    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
     (tmp_path / "data").mkdir()
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
     backend = FakeGoogleWorkspace().install(monkeypatch)
     tool = registry.get_tool("calendar")
     monkeypatch.setattr(tool, "_get_selected_operations", lambda: list(calendar_tool.ALL_OPERATIONS))
