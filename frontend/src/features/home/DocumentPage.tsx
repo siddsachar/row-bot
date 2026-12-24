@@ -207,12 +207,14 @@ export default function DocumentPage({
           aria-label="Document actions"
         >
           {ask && !removed && (
-            <IconButton
-              label="Ask about this"
+            <Button
+              variant="secondary"
+              className="small"
               onClick={() => ask(`About ${item.name}: `)}
             >
               <MessageSquarePlus size={16} aria-hidden />
-            </IconButton>
+              Ask about this
+            </Button>
           )}
           {onRetry && item.status === 'failed' && !removed && (
             <IconButton label="Retry" onClick={() => onRetry(item)}>
