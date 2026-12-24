@@ -48,7 +48,7 @@ _FIELDS = {
 _PRIVATE_FIELDS = ("command", "args", "cwd", "url", "env", "headers", "input_values")
 # The person's own choices (a sign-in, a reviewed package, which tools were accepted or run without
 # asking): never taken from imported text, as for a package's manifest.
-_CHOICES = {"auth", "managed_launch"}
+_CHOICES = {"auth", "managed_launch", "sign_in_scopes"}
 _TOOL_CHOICES = {"run_without_asking", "catalog", "accepted_names"}
 
 

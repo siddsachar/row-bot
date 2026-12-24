@@ -117,6 +117,11 @@ export class WorkspaceImportsSession {
   hasRetained() {
     return !!(this.state.pending || this.state.reviewed || this.operation);
   }
+  /** Something the person still has to see or act on: an import under way or
+   * unconfirmed, or what the last one did. It outlives the "waiting" count. */
+  hasNews = () =>
+    this.state.active &&
+    (this.hasRetained() || !!(this.state.notice || this.state.error));
   dispose() {
     this.read?.abort();
     this.read = null;
@@ -136,12 +141,13 @@ export class WorkspaceImportsSession {
   }
   private async query(
     effect: (signal: AbortSignal) => Promise<Partial<State>>,
+    keepNews = false,
   ) {
     if (!this.state.active || this.state.busy || this.state.pending) return;
     this.read?.abort();
     const abort = new AbortController();
     this.read = abort;
-    this.publish({ reading: true, error: '' });
+    this.publish(keepNews ? { reading: true } : { reading: true, error: '' });
     try {
       const update = await effect(abort.signal);
       if (this.read === abort && !abort.signal.aborted) this.publish(update);
@@ -159,7 +165,12 @@ export class WorkspaceImportsSession {
       }
     }
   }
-  load(io: WorkspaceImportsProps, more = false) {
+  /** Fewer are waiting, because one was imported or set aside: read the list
+   * again, and keep what the last import said, which may not be read yet. */
+  refresh(io: WorkspaceImportsProps) {
+    return this.load(io, false, true);
+  }
+  load(io: WorkspaceImportsProps, more = false, keepNews = false) {
     if (more && (this.state.stale || !this.state.page?.next_cursor))
       return Promise.resolve();
     return this.query(async (signal) => {
@@ -177,10 +188,9 @@ export class WorkspaceImportsSession {
         patch: null,
         reviewed: null,
         stale: false,
-        error: '',
-        notice: '',
+        ...(keepNews ? {} : { error: '', notice: '' }),
       };
-    });
+    }, keepNews);
   }
   select(io: WorkspaceImportsProps, row: WorkspaceImportSummary, offset = 0) {
     return this.query(async (signal) => {
@@ -406,10 +416,13 @@ export default function WorkspaceImports(props: WorkspaceImportsProps) {
   const seenWaiting = useRef(props.waiting);
   useEffect(() => {
     if (seenWaiting.current === props.waiting) return;
+    const fewer = (props.waiting ?? 0) < (seenWaiting.current ?? 0);
     seenWaiting.current = props.waiting;
     const snapshot = session.getSnapshot();
     if (session.scope === props.scope && !snapshot.busy && !snapshot.pending)
-      void session.load(callbacks.current);
+      void (fewer
+        ? session.refresh(callbacks.current)
+        : session.load(callbacks.current));
   }, [session, props.scope, props.waiting]);
   if (!state.active || session.scope !== props.scope)
     return (
