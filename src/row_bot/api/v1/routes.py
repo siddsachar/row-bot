@@ -8146,6 +8146,33 @@ def create_router(
         )
         return await respond(request, dto.KnowledgeForgetUndoReceipt, result)
 
+    @router.get("/knowledge/forget-copies")
+    async def knowledge_forget_copies(request: Request, kind: str, source_id: str) -> JSONResponse:
+        """What can still be brought back from one chat's or document's forgets (5.6 F2)."""
+        current = await session(request, lane="view")
+        from row_bot.application.knowledge_commands import read_forget_copies
+
+        result = await call(
+            read_forget_copies,
+            kind=kind,
+            source_id=source_id,
+            validate=dispatch_validation(request, current),
+        )
+        return await respond(request, dto.KnowledgeForgetCopies, result)
+
+    @router.delete("/knowledge/maintenance/commands/{command_id}/copy")
+    async def knowledge_forget_copy_delete(command_id: UUID, request: Request) -> JSONResponse:
+        """Delete a forget's kept copy now, before its 30 days (5.6 F2)."""
+        current = await session(request, lane="mutation")
+        from row_bot.application.knowledge_commands import delete_forget_copy
+
+        result = await call(
+            delete_forget_copy,
+            command_id=str(command_id),
+            validate=dispatch_validation(request, current),
+        )
+        return await respond(request, dto.KnowledgeForgetCopyDeleted, result)
+
     @router.get("/knowledge/relations")
     async def knowledge_relations(
         request: Request, entity_id: str, cursor: str | None = None, limit: int = 50

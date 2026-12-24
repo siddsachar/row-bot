@@ -3363,7 +3363,7 @@ const CATALOG: Record<string, Entry> = {
     'review',
   ],
   knowledge_undo_expired: [
-    'Undo is no longer available: what was forgotten is kept for 30 days.',
+    'This can’t be brought back now: what was forgotten is kept for 30 days, or until you delete its copy.',
     'review',
   ],
   relation_changed: ['The link changed. Try again.', 'retry', RETRY],

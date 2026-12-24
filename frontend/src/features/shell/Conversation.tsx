@@ -488,7 +488,7 @@ export default function Conversation({
   const learningChat = useChatTeach(id);
   const learningMenuItem = useLearningChatMenu();
   // What Row-Bot learned from this chat, forgotten after a count (5.6 F2).
-  const forgetMenuItem = useForgetChatMenu();
+  const forgetMenuItem = useForgetChatMenu(id);
   const historyReady =
     Boolean(id) && !state.loadingConversation && state.conversation?.id === id;
   // Incognito (N11): its mark in the header, its words in the composer, its
@@ -3164,7 +3164,7 @@ export default function Conversation({
         title: state.conversation?.id === id ? state.conversation.title : '',
         incognito,
       })}
-      forgetMenu={id ? forgetMenuItem({ id, incognito }) : null}
+      forgetMenu={id ? forgetMenuItem({ id, incognito }) : []}
       onOpenSuggestion={(suggestion) => {
         onPanel(suggestion.descriptor);
         controller.dismissSuggestion(suggestion);
@@ -4395,8 +4395,8 @@ export default function Conversation({
                         void projectActions.adoptChatSettings(project, id),
                     }
                   : null;
-              const forget = id ? forgetMenuItem({ id, incognito }) : null;
-              return [move, adopt, item, forget].filter(
+              const forget = id ? forgetMenuItem({ id, incognito }) : [];
+              return [move, adopt, item, ...forget].filter(
                 (entry): entry is MenuAction => entry !== null,
               );
             })()}

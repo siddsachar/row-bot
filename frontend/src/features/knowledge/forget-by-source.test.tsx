@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import type { ClientController } from '../../api/controller';
 import type {
+  KnowledgeForgetCopy,
   KnowledgeMaintenanceReceipt,
   KnowledgeMaintenanceRequest,
   KnowledgeMaintenanceReview,
@@ -36,7 +37,19 @@ function review(
   };
 }
 
-function controllerFor(found: KnowledgeMaintenanceReview) {
+const KEPT: KnowledgeForgetCopy = {
+  command_id: '00000000-0000-4000-8000-0000000000cc',
+  forgotten_count: 7,
+  link_count: 2,
+  forgotten_at: '2026-12-24T10:00:00+00:00',
+  keep_until: '2027-01-23T10:00:00+00:00',
+};
+
+function controllerFor(
+  found: KnowledgeMaintenanceReview,
+  kept: KnowledgeForgetCopy[] = [],
+) {
+  let copies = [...kept];
   const reviewKnowledgeMaintenance = vi.fn(
     async (_body: KnowledgeMaintenanceRequest) => found,
   );
@@ -56,30 +69,44 @@ function controllerFor(found: KnowledgeMaintenanceReview) {
       undo_until: '2027-01-23T10:00:00Z',
     }),
   );
-  const undoKnowledgeForget = vi.fn(async (command: string) => ({
-    command_id: command,
-    status: 'restored' as const,
-    restored_count: found.entity_count,
+  const undoKnowledgeForget = vi.fn(async (command: string) => {
+    copies = copies.filter((copy) => copy.command_id !== command);
+    return {
+      command_id: command,
+      status: 'restored' as const,
+      restored_count: found.entity_count,
+    };
+  });
+  const knowledgeForgetCopies = vi.fn(async () => ({
+    schema_version: 1 as const,
+    copies,
   }));
+  const deleteKnowledgeForgetCopy = vi.fn(async (command: string) => {
+    copies = copies.filter((copy) => copy.command_id !== command);
+    return { command_id: command, status: 'deleted' as const };
+  });
   const controller = {
     subscribe: () => () => {},
     getSnapshot: () => ({}),
     reviewKnowledgeMaintenance,
     executeKnowledgeMaintenance,
     undoKnowledgeForget,
+    knowledgeForgetCopies,
+    deleteKnowledgeForgetCopy,
   } as unknown as ClientController;
   return {
     controller,
     reviewKnowledgeMaintenance,
     executeKnowledgeMaintenance,
     undoKnowledgeForget,
+    deleteKnowledgeForgetCopy,
   };
 }
 
 function Chat({ incognito = false }: { incognito?: boolean }) {
-  const item = useForgetChatMenu()({ id: 'chat-a', incognito });
-  return item ? (
-    <Menu label="Chat menu" actions={[item]} />
+  const items = useForgetChatMenu('chat-a')({ id: 'chat-a', incognito });
+  return items.length > 0 ? (
+    <Menu label="Chat menu" actions={items} />
   ) : (
     <p>No forget item</p>
   );
@@ -200,4 +227,72 @@ it('an incognito chat offers no forget: Row-Bot never learns from it', () => {
   show(io.controller, true);
   expect(screen.getByText('No forget item')).toBeVisible();
   expect(io.reviewKnowledgeMaintenance).not.toHaveBeenCalled();
+});
+
+async function openBringBack(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole('button', { name: 'Chat menu' }));
+  await user.click(
+    await screen.findByRole('menuitem', {
+      name: 'Bring back what Row-Bot forgot from this chat…',
+    }),
+  );
+  return screen.findByRole('dialog', {
+    name: 'Bring back what Row-Bot forgot from this chat?',
+  });
+}
+
+it('offers Bring back only while a copy is kept, and brings it back later', async () => {
+  const io = controllerFor(review(), [KEPT]);
+  show(io.controller);
+  const user = userEvent.setup();
+
+  const dialog = await openBringBack(user);
+  expect(dialog).toHaveTextContent(
+    'Row-Bot keeps a copy of what was forgotten for 30 days, then deletes it.',
+  );
+  expect(dialog).toHaveTextContent('7 memories forgotten on');
+  await user.click(
+    within(dialog).getByRole('button', { name: 'Bring back 7 memories' }),
+  );
+  expect(io.undoKnowledgeForget).toHaveBeenCalledWith(KEPT.command_id);
+  expect(
+    await screen.findByText('Brought back 7 memories from this chat.'),
+  ).toBeVisible();
+
+  // Nothing is kept now, so the menu no longer offers it.
+  await user.click(screen.getByRole('button', { name: 'Chat menu' }));
+  await screen.findByRole('menuitem', {
+    name: 'Forget what Row-Bot learned from this chat…',
+  });
+  expect(
+    screen.queryByRole('menuitem', {
+      name: 'Bring back what Row-Bot forgot from this chat…',
+    }),
+  ).toBeNull();
+});
+
+it('deletes the kept copy now only after asking, so it is gone today', async () => {
+  const io = controllerFor(review(), [KEPT]);
+  show(io.controller);
+  const user = userEvent.setup();
+
+  const dialog = await openBringBack(user);
+  await user.click(
+    within(dialog).getByRole('button', { name: 'Delete the copy now' }),
+  );
+  const ask = await screen.findByRole('alertdialog', {
+    name: 'Delete the copy now?',
+  });
+  expect(ask).toHaveTextContent('can’t be brought back after this.');
+  expect(io.deleteKnowledgeForgetCopy).not.toHaveBeenCalled();
+  await user.click(
+    within(ask).getByRole('button', { name: 'Delete the copy' }),
+  );
+  expect(io.deleteKnowledgeForgetCopy).toHaveBeenCalledWith(KEPT.command_id);
+  expect(
+    await screen.findByText(
+      'Deleted the copy. The 7 memories are gone for good.',
+    ),
+  ).toBeVisible();
+  expect(io.undoKnowledgeForget).not.toHaveBeenCalled();
 });

@@ -2988,6 +2988,23 @@ def _forget_folder() -> pathlib.Path:
     return get_row_bot_data_dir() / FORGET_FOLDER
 
 
+def _source_key(kind: str, source_id: str) -> str:
+    """A kept copy's name starts with its source's key, so one chat's copies are found without opening others'."""
+    return hashlib.sha256(f"{kind}:{source_id}".encode()).hexdigest()[:16]
+
+
+def _held_path(hold_id: str) -> pathlib.Path | None:
+    """The kept copy of one forget, or ``None`` when there is none (it ran out, was deleted or never was)."""
+    folder = _forget_folder()
+    if not folder.is_dir():
+        return None
+    for entry in folder.glob(f"*-{hold_id}.json"):
+        if entry.is_symlink():
+            raise ValueError("knowledge_operation_unavailable")
+        return entry
+    return None
+
+
 def _write_held(path: pathlib.Path, value: dict) -> None:
     import tempfile
 
@@ -3031,7 +3048,7 @@ def forget_reviewed_source(kind: str, source_id: str, *, selection_revision: str
     if not _FORGET_ID.fullmatch(hold_id):
         raise ValueError("invalid_knowledge_maintenance")
     sweep_forget_copies()
-    path = _forget_folder() / f"{hold_id}.json"
+    path = _forget_folder() / f"{_source_key(kind, source_id)}-{hold_id}.json"
     conn = _get_conn()
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -3051,6 +3068,7 @@ def forget_reviewed_source(kind: str, source_id: str, *, selection_revision: str
         _write_held(path, {
             "schema_version": 1, "hold_id": hold_id, "kind": kind, "source_id": source_id,
             "forgotten_at": now, "undo_until": now + FORGET_KEEP_SECONDS, "status": "held",
+            "entity_count": len(selection.entities), "link_count": len(selection.links),
             "entities": list(selection.entities), "relations": [*attached, *selection.links], "recall": recall,
         })
         conn.executemany("DELETE FROM relations WHERE id=?", [(row["id"],) for row in selection.links])
@@ -3089,10 +3107,10 @@ def bring_back_forgotten(hold_id: str, *, validate: Callable[[], None] | None = 
     """Undo a forget-by-source: put back exactly the rows, links and recall stamps it kept. Twice is once."""
     if not isinstance(hold_id, str) or not _FORGET_ID.fullmatch(hold_id):
         raise ValueError("knowledge_operation_unavailable")
-    path = _forget_folder() / f"{hold_id}.json"
+    path = _held_path(hold_id)
+    if path is None:
+        raise ValueError("knowledge_undo_expired")
     try:
-        if path.is_symlink():
-            raise ValueError("knowledge_operation_unavailable")
         held = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         raise ValueError("knowledge_undo_expired") from None
@@ -3101,23 +3119,75 @@ def bring_back_forgotten(hold_id: str, *, validate: Callable[[], None] | None = 
     if not isinstance(held, dict) or held.get("hold_id") != hold_id:
         raise ValueError("knowledge_operation_unavailable")
     if held.get("status") == "restored":
-        return {"status": "restored", "restored_count": len(held.get("entities") or [])}
+        return {"status": "restored", "restored_count": int(held.get("entity_count") or 0)}
     if time.time() > float(held.get("undo_until") or 0):
         raise ValueError("knowledge_undo_expired")
-    restore_entities(held.get("entities") or [], held.get("relations") or [], recall=held.get("recall") or {},
-                     validate=validate)
-    held["status"] = "restored"
-    _write_held(path, held)
+    entities = held.get("entities") or []
+    restore_entities(entities, held.get("relations") or [], recall=held.get("recall") or {}, validate=validate)
+    # Brought back, the memories are in the store again: the copy keeps only a note, so a second Undo is once.
+    _write_held(path, {"schema_version": 1, "hold_id": hold_id, "kind": held.get("kind"),
+                       "source_id": held.get("source_id"), "status": "restored", "entity_count": len(entities)})
     try:
         from row_bot import memory_evolution
 
         memory_evolution.append_journal(
-            "forget_undone", entity_ids=[row["id"] for row in held.get("entities") or []][:200], actor="manual",
+            "forget_undone", entity_ids=[row["id"] for row in entities][:200], actor="manual",
             source=f"{held.get('kind')}:{held.get('source_id')}", reason="The forget was undone",
             details={"hold_id": hold_id})
     except Exception:
         logger.debug("The undo couldn't be journaled", exc_info=True)
-    return {"status": "restored", "restored_count": len(held.get("entities") or [])}
+    return {"status": "restored", "restored_count": len(entities)}
+
+
+def forgotten_copies(kind: str, source_id: str, *, now: float | None = None) -> list[dict[str, Any]]:
+    """The kept copies of one chat's or document's forgets that can still be brought back, newest first. Only
+    their counts and times: what they hold is read by Undo alone."""
+    folder = _forget_folder()
+    if not folder.is_dir():
+        return []
+    moment = time.time() if now is None else now
+    found = []
+    for entry in folder.glob(f"{_source_key(kind, source_id)}-*.json"):
+        try:
+            if entry.is_symlink() or not _FORGET_ID.fullmatch(entry.stem.rpartition("-")[2]):
+                continue
+            held = json.loads(entry.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if (not isinstance(held, dict) or held.get("status") != "held" or held.get("kind") != kind
+                or held.get("source_id") != source_id or moment > float(held.get("undo_until") or 0)):
+            continue
+        found.append({"hold_id": str(held["hold_id"]),
+                      "entity_count": int(held.get("entity_count", len(held.get("entities") or []))),
+                      "link_count": int(held.get("link_count") or 0),
+                      "forgotten_at": float(held.get("forgotten_at") or 0),
+                      "undo_until": float(held["undo_until"])})
+    return sorted(found, key=lambda item: item["forgotten_at"], reverse=True)
+
+
+def delete_forgotten_copy(hold_id: str) -> dict[str, Any]:
+    """Delete a forget's kept copy now, before its 30 days: what was forgotten can't be brought back after this.
+    Twice is once."""
+    if not isinstance(hold_id, str) or not _FORGET_ID.fullmatch(hold_id):
+        raise ValueError("knowledge_operation_unavailable")
+    path = _held_path(hold_id)
+    if path is None:
+        return {"status": "deleted"}
+    try:
+        held = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        held = {}
+    path.unlink(missing_ok=True)
+    try:
+        from row_bot import memory_evolution
+
+        memory_evolution.append_journal(
+            "forget_copy_deleted", entity_ids=[], actor="manual",
+            source=f"{held.get('kind')}:{held.get('source_id')}", reason="The copy kept for Undo was deleted",
+            details={"hold_id": hold_id})
+    except Exception:
+        logger.debug("The copy's deletion couldn't be journaled", exc_info=True)
+    return {"status": "deleted"}
 
 
 def delete_entities_by_source(source: str, *, retry_entities: list[dict] | None = None,

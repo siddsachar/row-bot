@@ -244,6 +244,72 @@ def test_undo_runs_out_after_thirty_days_and_the_copy_is_swept(client):
     assert not copy.exists()
 
 
+def test_a_chats_kept_copies_are_listed_by_counts_alone_and_only_its_own(client):
+    api, kg, _ = client
+    learned(kg, "Trip fact", "chat-a")
+    learned(kg, "Second trip fact", "chat-a")
+    learned(kg, "Other chat fact", "chat-b")
+    ours, _ = run(client, review(client, "chat", "chat-a"))
+    theirs, _ = run(client, review(client, "chat", "chat-b"))
+
+    listed = api.read_forget_copies(kind="chat", source_id="chat-a", validate=lambda: None)
+
+    assert [copy["command_id"] for copy in listed["copies"]] == [ours]
+    copy = listed["copies"][0]
+    assert copy["forgotten_count"] == 2 and copy["link_count"] == 0
+    assert copy["forgotten_at"] < copy["keep_until"]
+    assert "Trip fact" not in json.dumps(listed)  # counts and times, never what the copy holds
+    assert [item["command_id"] for item in api.read_forget_copies(
+        kind="chat", source_id="chat-b", validate=lambda: None)["copies"]] == [theirs]
+    for kind, source_id in (("chat", "../x"), ("folder", "chat-a")):
+        with pytest.raises(Exception) as refused:
+            api.read_forget_copies(kind=kind, source_id=source_id, validate=lambda: None)
+        assert getattr(refused.value, "code", "") == "invalid_knowledge_query"
+
+
+def test_brought_back_the_copy_keeps_no_memory_and_is_no_longer_offered(client):
+    api, kg, _ = client
+    learned(kg, "Private clinic appointment", "chat-a")
+    command_id, _ = run(client, review(client, "chat", "chat-a"))
+
+    api.undo_forget_source(command_id=command_id, validate=lambda: None)
+
+    assert api.read_forget_copies(kind="chat", source_id="chat-a", validate=lambda: None)["copies"] == []
+    note = next(kg._forget_folder().iterdir()).read_text(encoding="utf-8")
+    assert "clinic" not in note  # the memories are in the store again; the note only makes a second Undo once
+    assert api.undo_forget_source(command_id=command_id, validate=lambda: None)["restored_count"] == 1
+
+
+def test_deleting_the_copy_now_makes_the_forget_final_and_touches_no_other(client):
+    api, kg, _ = client
+    gone = learned(kg, "Private clinic appointment", "chat-a")
+    learned(kg, "Other chat fact", "chat-b")
+    ours, _ = run(client, review(client, "chat", "chat-a"))
+    theirs, _ = run(client, review(client, "chat", "chat-b"))
+
+    deleted = api.delete_forget_copy(command_id=ours, validate=lambda: None)
+
+    assert deleted == {"command_id": ours, "status": "deleted"}
+    remaining = [entry.read_text(encoding="utf-8") for entry in kg._forget_folder().iterdir()]
+    assert len(remaining) == 1 and "clinic" not in "".join(remaining)
+    assert api.read_forget_copies(kind="chat", source_id="chat-a", validate=lambda: None)["copies"] == []
+    with pytest.raises(Exception) as final:
+        api.undo_forget_source(command_id=ours, validate=lambda: None)
+    assert getattr(final.value, "code", "") == "knowledge_undo_expired"
+    assert kg.get_entity(gone["id"]) is None
+    # Twice is once, and the other chat's copy still brings its memory back.
+    assert api.delete_forget_copy(command_id=ours, validate=lambda: None)["status"] == "deleted"
+    assert api.undo_forget_source(command_id=theirs, validate=lambda: None)["restored_count"] == 1
+
+
+def test_a_copy_past_its_thirty_days_is_not_offered(client):
+    api, kg, _ = client
+    learned(kg, "Old fact", "chat-a")
+    run(client, review(client, "chat", "chat-a"))
+    later = time.time() + kg.FORGET_KEEP_SECONDS + 60
+    assert kg.forgotten_copies("chat", "chat-a", now=later) == []
+
+
 def test_a_bad_source_is_refused_before_any_read(client):
     api, _, _ = client
     for source in ({"kind": "chat", "id": "../x"}, {"kind": "folder", "id": "x"}, {"kind": "chat"}):
