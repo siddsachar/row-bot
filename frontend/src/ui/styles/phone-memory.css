@@ -143,3 +143,8 @@
   color: var(--text-muted);
   font-size: var(--text-13);
 }
+
+.phone-memory-scope button {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
