@@ -2306,7 +2306,12 @@ export default function Workspace() {
                                 onTryNow={() => void controller.reconnect()}
                               />
                             )}
-                            <Skeleton label="Opening conversation" />
+                            {/* A chat that is opening shows this in its own
+                            transcript: a second one above it would push the
+                            chat down and back up as it opens. */}
+                            {!state.loadingConversation && (
+                              <Skeleton label="Opening conversation" />
+                            )}
                           </>
                         ) : state.error && state.status === 'reconnecting' ? (
                           <ReconnectingNotice
