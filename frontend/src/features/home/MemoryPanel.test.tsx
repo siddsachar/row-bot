@@ -452,7 +452,9 @@ describe('where a memory came from and where it was used (5.6 F1)', () => {
       'alpha',
       expect.any(AbortSignal),
     );
-    expect(origin).toHaveTextContent('Learned in “Budget planning”.');
+    expect(origin).toHaveTextContent(
+      /^Where it came fromLearned in “Budget planning”, .+ ago\.$/,
+    );
     await user.click(
       within(origin).getByRole('button', {
         name: 'Open the chat “Budget planning”',
@@ -485,28 +487,28 @@ describe('where a memory came from and where it was used (5.6 F1)', () => {
   it.each([
     [
       { conversation: chat('deleted') },
-      'Learned in “Budget planning”, a chat since deleted.',
+      'Learned in “Budget planning”, a chat since deleted, ',
     ],
-    [{ conversation: chat('private') }, 'Learned in an incognito chat.'],
+    [{ conversation: chat('private') }, 'Learned in an incognito chat, '],
     [
       {
         origin: 'document' as const,
         conversation: null,
         document: { id: 'd1', name: 'notes.pdf', state: 'removed' as const },
       },
-      'Learned from “notes.pdf”, since removed from your documents.',
+      'Learned from “notes.pdf”, since removed from your documents, ',
     ],
     [
       { origin: 'import' as const, conversation: null, app_label: 'ChatGPT' },
-      'Imported from ChatGPT.',
+      'Imported from ChatGPT, ',
     ],
     [
       { origin: 'dream_cycle' as const, conversation: null },
-      'Made by Dream Cycle from other memories.',
+      'Made by Dream Cycle from other memories, ',
     ],
     [
       { origin: 'manual' as const, conversation: null },
-      'Saved by you or by Row-Bot.',
+      'Saved by you or by Row-Bot, ',
     ],
   ])(
     'names its source plainly, without a link it can’t keep: %#',

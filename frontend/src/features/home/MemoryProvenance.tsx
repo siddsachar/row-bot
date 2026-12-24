@@ -63,26 +63,25 @@ function OpenChat({
   );
 }
 
-/** One line on where the memory came from, links included. */
+/** Where the memory came from, links included; the caller ends the sentence. */
 function originLine(
   value: KnowledgeMemoryProvenance,
   onOpenConversation?: (id: string) => void,
 ): ReactNode {
   const chat = value.conversation;
   const inChat = (lead: string) => {
-    if (!chat || chat.state === 'unknown') return `${lead} a chat.`;
-    if (chat.state === 'private') return `${lead} an incognito chat.`;
+    if (!chat || chat.state === 'unknown') return `${lead} a chat`;
+    if (chat.state === 'private') return `${lead} an incognito chat`;
     if (chat.state === 'deleted')
       return (
         <>
-          {lead} “{chat.name || 'Untitled chat'}”, a chat since deleted.
+          {lead} “{chat.name || 'Untitled chat'}”, a chat since deleted
         </>
       );
     return (
       <>
         {lead}{' '}
         <OpenChat conversation={chat} onOpenConversation={onOpenConversation} />
-        .
       </>
     );
   };
@@ -91,23 +90,23 @@ function originLine(
     case 'chat':
       return inChat('Learned in');
     case 'manual':
-      return chat ? inChat('Saved in') : 'Saved by you or by Row-Bot.';
+      return chat ? inChat('Saved in') : 'Saved by you or by Row-Bot';
     case 'document':
       if (!document || document.state === 'unknown' || !document.name)
-        return 'Learned from a document.';
+        return 'Learned from a document';
       return document.state === 'removed'
-        ? `Learned from “${document.name}”, since removed from your documents.`
-        : `Learned from the document “${document.name}”.`;
+        ? `Learned from “${document.name}”, since removed from your documents`
+        : `Learned from the document “${document.name}”`;
     case 'import':
       return value.app_label
-        ? `Imported from ${value.app_label}.`
-        : 'Imported from another assistant.';
+        ? `Imported from ${value.app_label}`
+        : 'Imported from another assistant';
     case 'dream_cycle':
-      return 'Made by Dream Cycle from other memories.';
+      return 'Made by Dream Cycle from other memories';
     case 'review':
-      return 'Added in a memory review.';
+      return 'Added in a memory review';
     case 'wiki':
-      return 'From your wiki vault.';
+      return 'From your wiki vault';
     default:
       return chat ? inChat('Learned in') : null;
   }
@@ -203,10 +202,10 @@ export default function MemoryProvenance({
             {origin}
             {value.learned_at && (
               <>
-                {' '}
-                <When value={value.learned_at} />
+                , <When value={value.learned_at} />
               </>
             )}
+            .
           </p>
         </section>
       )}
