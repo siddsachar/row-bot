@@ -298,7 +298,7 @@ for (const phone of PHONES)
       await expect(row(page, 'Book Club')).toBeVisible();
     });
 
-    for (const outcome of ['finished', 'failed'] as const)
+    for (const outcome of ['finished', 'unchanged', 'failed'] as const)
       test(`Activity runs Dream Cycle from the phone and shows a ${outcome} run`, async ({
         page,
       }, info) => {
@@ -327,14 +327,22 @@ for (const phone of PHONES)
         ]);
         await expect(runs.getByRole('listitem')).toHaveCount(2);
         const failed = outcome === 'failed';
+        const { title, what } = {
+          finished: { title: 'Tidied up', what: '1 merge · 1 new link' },
+          unchanged: { title: 'Nothing to tidy', what: '' },
+          failed: {
+            title: "Couldn't finish",
+            what: "Your memories couldn't be backed up first.",
+          },
+        }[outcome];
         // Announced, and shown once: as the first run in the list.
-        const title = failed ? "Couldn't finish" : 'Tidied up';
         await expect(
           page
             .getByRole(failed ? 'alert' : 'status')
             .filter({ hasText: title }),
         ).toHaveClass('visually-hidden');
         await expect(runs.getByRole('listitem').first()).toContainText(title);
+        await expect(runs.getByRole('listitem').first()).toContainText(what);
         await expect(runs.getByRole('listitem').nth(1)).toContainText(
           'Nothing to tidy',
         );
@@ -343,11 +351,6 @@ for (const phone of PHONES)
             name: failed ? 'Retry Dream' : 'Dream again',
           }),
         ).toBeEnabled();
-        await expect(runs).toContainText(
-          failed
-            ? "Your memories couldn't be backed up first."
-            : '1 merge · 1 new link',
-        );
         // The stored words are for support, on request.
         await expect(runs).not.toContainText(DREAM_RUNS[outcome].summary);
         const changes = page.getByRole('region', { name: 'Memory changes' });

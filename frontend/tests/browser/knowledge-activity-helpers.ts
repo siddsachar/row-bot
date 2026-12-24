@@ -34,6 +34,10 @@ export const DREAM_RUNS = {
       },
     ],
   },
+  unchanged: {
+    ...EARLIER_RUN,
+    summary: '0 merge(s), 0 enrichment(s), 0 inference(s), in 6s',
+  },
   failed: {
     ...EARLIER_RUN,
     summary: '0 merge(s), 0 enrichment(s), 0 inference(s), 1 error(s), in 4s',
