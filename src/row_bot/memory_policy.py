@@ -10,7 +10,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 import json
-import logging
 import os
 from pathlib import Path
 import re
@@ -20,8 +19,9 @@ from typing import Any
 
 from row_bot import memory_traces
 from row_bot.data_paths import get_row_bot_data_dir
+from row_bot.log_redaction import memory_logger
 
-logger = logging.getLogger(__name__)
+logger = memory_logger(__name__)
 
 _RECALL_TRACE_FILE = get_row_bot_data_dir() / "memory_recall_trace.json"
 _RECALL_TRACE_MAX = 100

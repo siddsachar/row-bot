@@ -33,7 +33,6 @@ import bisect
 import difflib
 import hashlib
 import json
-import logging
 import pathlib
 import re
 import sys
@@ -43,8 +42,9 @@ from datetime import datetime, timedelta, timezone
 
 from row_bot.data_paths import get_row_bot_data_dir
 from row_bot import memory_traces, project_memory
+from row_bot.log_redaction import memory_logger
 
-logger = logging.getLogger(__name__)
+logger = memory_logger(__name__)
 
 # ── Configuration ────────────────────────────────────────────────────────────
 
@@ -2018,9 +2018,7 @@ def _run_dream_cycle(on_status=None) -> dict:
                 if result:
                     summary["inferred_relations"].append(result)
                     _status(
-                        f"Inferred: {result['source_id']} "
-                        f"--[{result['relation_type']}]--> "
-                        f"{result['target_id']} "
+                        f"Inferred: {result['source_id']} → {result['target_id']} "
                         f"(conf={result['confidence']:.2f}, "
                         f"co_occ={result.get('co_occurrences', '?')})"
                     )

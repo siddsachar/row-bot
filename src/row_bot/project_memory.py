@@ -10,10 +10,11 @@ of other chats because one project's chat said something about it. Deleting a pr
 from __future__ import annotations
 
 import json
-import logging
 from typing import Any
 
-logger = logging.getLogger(__name__)
+from row_bot.log_redaction import memory_logger
+
+logger = memory_logger(__name__)
 
 KEY = "chat_project_id"
 # How much higher a project's own memory ranks in its chats: enough to win a near tie ("the client" is this

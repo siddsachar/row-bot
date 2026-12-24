@@ -15,11 +15,12 @@ The search index lives at ``~/.row-bot/memory_vectors/``.
 
 from __future__ import annotations
 
-import logging
 
 import row_bot.knowledge_graph as _kg
 
-logger = logging.getLogger(__name__)
+from row_bot.log_redaction import memory_logger
+
+logger = memory_logger(__name__)
 
 # ── Re-export public constants ───────────────────────────────────────────────
 DB_PATH = _kg.DB_PATH

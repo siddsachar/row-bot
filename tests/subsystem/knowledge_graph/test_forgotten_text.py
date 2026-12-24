@@ -6,6 +6,7 @@ log. Destructive on purpose and never past what is gone, so these run in the pul
 # ruff: noqa: F811 -- the Dream Cycle's fixtures.
 from __future__ import annotations
 
+from functools import partial
 import json
 import logging
 from pathlib import Path
@@ -15,6 +16,8 @@ from langchain_core.messages import AIMessage, HumanMessage
 import pytest
 
 from row_bot import kept_copies, memory_traces
+from row_bot.log_redaction import memory_logger, protect
+from row_bot.logging_config import JsonFormatter
 from tests.subsystem.dream_cycle.test_dream_cycle_memory_upkeep import _memory, _search, night  # noqa: F401
 from tests.subsystem.knowledge_graph.test_forget_by_source import clock  # noqa: F401
 
@@ -92,7 +95,7 @@ def enriched(entity: dict, text="zanzibarquux") -> tuple[str, dict]:
 
 @pytest.fixture
 def store(night, clock, monkeypatch, reload_for_data_dir):
-    """The Dream Cycle's fixtures with the vault on inside the data folder, and a file log at full detail."""
+    """The Dream Cycle's fixtures with the vault on inside the data folder, and the app's file log at full detail."""
     _threads, kg, evolution, dream, model = night
     wiki, _policy = reload_for_data_dir(None, "row_bot.wiki_vault", "row_bot.memory_policy")
     monkeypatch.setattr("time.time", lambda: clock[0])
@@ -100,9 +103,11 @@ def store(night, clock, monkeypatch, reload_for_data_dir):
     wiki.set_enabled(True)
     (data() / "logs").mkdir(exist_ok=True)
     handler = logging.FileHandler(data() / "logs" / "row-bot.log", encoding="utf-8")
+    handler.setFormatter(JsonFormatter())
+    protect(handler)
     logger = logging.getLogger("row_bot")
     monkeypatch.setattr(logger, "level", logger.level)
-    logger.setLevel(logging.INFO)
+    logger.setLevel(logging.DEBUG)
     logger.addHandler(handler)
     yield kg, evolution, dream, model
     logger.removeHandler(handler)
@@ -306,3 +311,82 @@ def test_a_review_that_can_be_undone_holds_its_memories_text(store, clock):
     clock[0] += 30 * DAY + 1
     kept_copies.sweep()  # Nobody opened Review memory: the receipt goes on its day all the same.
     assert not receipt.exists() and memory_traces.DREAMS not in files_with_the_word()
+
+
+def the_log() -> str:
+    return (data() / "logs" / "row-bot.log").read_text(encoding="utf-8")
+
+
+def test_learning_logs_which_memory_and_never_its_words(store, monkeypatch):
+    """Saved, made richer, contradicted, linked, turned down and failing, from a chat and from a document."""
+    kg, *_ = store
+    from row_bot import memory_extraction
+    from row_bot.tools import memory_tool
+
+    said = {"subject": "Zanzibarquux marina", "category": "place", "content": "Zanzibarquux marina is by the lake."}
+    boat = {"subject": "Zanzibarquux boat", "category": "fact", "content": "A zanzibarquux boat."}
+    links = [{"source_subject": said["subject"], "target_subject": boat["subject"], "confidence": sure,
+              "relation_type": kind} for kind, sure in (("zanzibarquux_of", 0.9), ("related_to", 0.9), ("near", 0.2))]
+    more = {**said, "content": "The zanzibarquux marina has forty berths, a crane and a small cafe that opens in May."}
+    longer = {**more, "content": more["content"] + " Its zanzibarquux harbour master is called Ida."}
+
+    def broken(*_args, **_options):
+        raise RuntimeError("zanzibarquux could not be compared")
+
+    for source in ("extraction", "document:boats.pdf"):
+        learn = partial(memory_extraction._dedup_and_save, source=source, invoke=lambda _prompt: json.dumps(
+            {"decisions": [{"fact": 1, "action": "add"}]}))
+        monkeypatch.setattr(memory_tool, "_check_contradiction", lambda *_args, **_options: None)
+        assert learn([said, boat, *links])
+        learn([more])
+        monkeypatch.setattr(memory_tool, "_check_contradiction", lambda *_args, **_options: "zanzibarquux, or not?")
+        learn([longer])
+        monkeypatch.setattr(memory_tool, "_check_contradiction", broken)
+        learn([longer])
+    with monkeypatch.context() as failing:
+        failing.setattr(kg, "save_entity", broken)
+        learn([{**said, "subject": "Zanzibarquux pier"}])
+
+    log = the_log()
+    assert "zanzibarquux" not in log.lower()
+    saved = {row["id"] for row in kg.list_entities(limit=20) if row["subject"] == said["subject"]}
+    assert any(f"Auto-saved memory: [place] {one}" in log for one in saved)
+    assert any(f"Extraction contradicts {one}" in log for one in saved)
+    assert "Auto-linked" in log and "RuntimeError" in log
+
+
+def test_the_vault_logs_which_memory_and_never_its_article(store):
+    """An article is named after its memory, and so is every file error about it."""
+    kg, *_ = store
+    from row_bot import wiki_vault
+
+    marina = learned(kg, "place", "Zanzibarquux marina", "Zanzibarquux marina by the lake, with forty berths.", 1)
+    wiki_vault.rebuild_vault()
+    [article] = [path for path in (data() / "vault").rglob("*.md") if "Zanzibarquux marina" in path.stem]
+    article.write_text(article.read_text(encoding="utf-8").replace("forty", "fifty"), encoding="utf-8")
+    wiki_vault.export_entity(kg.get_entity(marina["id"]))
+    assert wiki_vault.import_from_vault(marina["id"], article)
+    assert "fifty" in kg.get_entity(marina["id"])["description"]
+
+    log = the_log()
+    assert "zanzibarquux" not in log.lower() and marina["id"] in log
+    assert not [row for row in rows(memory_traces.CHANGES) if NEEDLE.decode() in json.dumps(row).lower()]
+
+
+def test_an_error_is_logged_by_its_kind_and_place(store):
+    logger, word = memory_logger("row_bot.memory_test_log"), "zanzibarquux"
+    assert memory_logger("row_bot.memory_test_log") is logger and len(logger.filters) == 1
+    try:
+        try:
+            raise PermissionError(13, "Permission denied", f"vault/{word} marina.md")
+        except PermissionError as error:
+            logger.debug("An article stays: %s", error)
+            raise RuntimeError(word) from error
+    except RuntimeError:
+        logger.warning("The vault could not be written", exc_info=True)
+
+    first, second = (json.loads(line) for line in the_log().splitlines()[-2:])
+    assert first["msg"] == "An article stays: PermissionError 13"
+    assert "RuntimeError" in second["exc"] and "PermissionError 13" in second["exc"]
+    assert "test_an_error_is_logged_by_its_kind_and_place" in second["exc"]  # Where it failed is still there.
+    assert word not in first["msg"] + second["msg"] + second["exc"]

@@ -9,13 +9,13 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import datetime
 import json
-import logging
 from typing import Any
 
 from row_bot import memory_traces
 from row_bot.data_paths import get_row_bot_data_dir
+from row_bot.log_redaction import memory_logger
 
-logger = logging.getLogger(__name__)
+logger = memory_logger(__name__)
 
 VALID_STATUSES = {"active", "archived", "superseded", "needs_review"}
 VALID_TIERS = {"core", "semantic", "episodic", "resource"}

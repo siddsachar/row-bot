@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import logging
 import os
 import re
 import shutil
@@ -44,8 +43,9 @@ from uuid import uuid4
 
 from row_bot import file_replace, memory_traces
 from row_bot.application.client_platform import ClientPlatformError
+from row_bot.log_redaction import memory_logger
 
-logger = logging.getLogger(__name__)
+logger = memory_logger(__name__)
 
 FOLDER = "memory_import"
 CHUNK_BYTES = 1024 * 1024

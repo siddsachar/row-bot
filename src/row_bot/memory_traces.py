@@ -15,7 +15,6 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 import json
-import logging
 import os
 from pathlib import Path
 import tempfile
@@ -24,8 +23,9 @@ from typing import Any
 
 from row_bot import file_replace, kept_copies
 from row_bot.data_paths import get_row_bot_data_dir
+from row_bot.log_redaction import memory_logger
 
-logger = logging.getLogger(__name__)
+logger = memory_logger(__name__)
 
 DREAMS, CHANGES, RECALLS = "dream_journal.json", "memory_evolution_journal.json", "memory_recall_trace.json"
 #: Held while one of the journals is read and written back: two writers would lose one's entry.

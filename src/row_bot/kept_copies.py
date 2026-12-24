@@ -11,7 +11,6 @@ from __future__ import annotations
 from datetime import datetime
 import importlib
 import json
-import logging
 import math
 import os
 from pathlib import Path
@@ -21,8 +20,9 @@ from typing import Any
 
 from row_bot import file_replace
 from row_bot.data_paths import get_row_bot_data_dir
+from row_bot.log_redaction import memory_logger
 
-logger = logging.getLogger(__name__)
+logger = memory_logger(__name__)
 
 KEEP_SECONDS = 30 * 24 * 3600
 FORGOTTEN = "knowledge_forget"  # What was forgotten by chat or document.

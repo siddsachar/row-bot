@@ -24,6 +24,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from row_bot.application.live_updates import publishes as _publishes_live
+from row_bot.log_redaction import what_failed
 
 logger = logging.getLogger(__name__)
 
@@ -412,8 +413,8 @@ def finish_held_deletions(*, now: datetime | None = None) -> int:
 
         try:
             project_memory.release(gone)
-        except Exception:
-            logger.warning("Could not make a deleted project's memories general", exc_info=True)
+        except Exception as error:
+            logger.warning("Could not make a deleted project's memories general (%s)", what_failed(error))
     return len(gone)
 
 

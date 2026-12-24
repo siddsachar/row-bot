@@ -29,7 +29,6 @@ from __future__ import annotations
 import bisect
 import hashlib
 import json
-import logging
 import os
 import pathlib
 import re
@@ -52,8 +51,9 @@ import numpy as np
 
 from row_bot import kept_copies, memory_traces
 from row_bot.data_paths import get_row_bot_data_dir
+from row_bot.log_redaction import memory_logger
 
-logger = logging.getLogger(__name__)
+logger = memory_logger(__name__)
 
 # Lock protecting the in-memory NetworkX graph.  Multiple threads
 # (live saves, extraction timer, dream daemon) mutate the graph
@@ -3652,7 +3652,7 @@ def add_relation(
     """
     # Block self-loops (entity pointing to itself)
     if source_id == target_id:
-        logger.debug("Rejected self-loop relation: %s --[%s]--> %s", source_id, relation_type, target_id)
+        logger.debug("Rejected self-loop relation: %s → %s", source_id, target_id)
         return None
 
     # Block vague/meaningless relation types
@@ -3680,8 +3680,8 @@ def add_relation(
     # Warn on unknown relation types (but still accept to avoid breakage)
     if relation_type not in VALID_RELATION_TYPES:
         logger.warning(
-            "Unknown relation type '%s' (%s → %s) — not in VALID_RELATION_TYPES",
-            relation_type, source_id, target_id,
+            "Unknown relation type (%s → %s) — not in VALID_RELATION_TYPES",
+            source_id, target_id,
         )
 
     try:

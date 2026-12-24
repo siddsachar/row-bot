@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import logging
 import re
 import sqlite3
 import sys
@@ -28,9 +27,10 @@ from datetime import date, datetime, timedelta
 
 from row_bot.data_paths import get_row_bot_data_dir
 from row_bot import project_memory
+from row_bot.log_redaction import memory_logger
 from row_bot.prompts import EXTRACTION_PROMPT
 
-logger = logging.getLogger(__name__)
+logger = memory_logger(__name__)
 
 # ── Persistence ──────────────────────────────────────────────────────────────
 _DATA_DIR = get_row_bot_data_dir()
@@ -538,8 +538,8 @@ def _attributed(entries: list[dict], conversation_text: str) -> list[dict]:
                          or _names_the_user(entry.get("subject", ""), names)
                          or _names_the_user(entry.get("aliases", ""), names))
             if users:
-                logger.info("Extraction: left out a fact only the other side said, saved as the user's (%s)",
-                            str(entry.get("subject") or entry.get("relation_type") or "")[:60])
+                logger.info("Extraction: left out a %s only the other side said, saved as the user's",
+                            "link" if entry.get("relation_type") else "fact")
                 continue
         kept.append({**entry, "said_by": said_by, "evidence_role": said_by})
     return kept
@@ -953,7 +953,7 @@ def _dedup_and_save(
                             pass
 
                     saved_count += 1
-                    logger.info("Auto-saved memory: [%s]", category)
+                    logger.info("Auto-saved memory: [%s] %s", category, result["id"])
                 except Exception as exc:
                     if validate is not None:
                         raise
@@ -980,16 +980,15 @@ def _dedup_and_save(
             # label that reads the other way ("written_by") around.
             if kg.normalize_relation_type(rel_type) in _EXTRACTION_BANNED_TYPES:
                 logger.info(
-                    "Extraction skipped vague type '%s'",
-                    rel_type,
+                    "Extraction skipped a relation of a vague type",
                 )
                 continue
 
             # Reject low-confidence relations (<0.80)
             if isinstance(rel_confidence, (int, float)) and rel_confidence < 0.80:
                 logger.info(
-                    "Extraction skipped low-confidence relation (%.2f): %s",
-                    rel_confidence, rel_type,
+                    "Extraction skipped a low-confidence relation (%.2f)",
+                    rel_confidence,
                 )
                 continue
 
@@ -1053,8 +1052,8 @@ def _dedup_and_save(
                     if result:
                         saved_count += 1
                         logger.info(
-                            "Auto-linked: %s --[%s]--> %s",
-                            src_id, rel_type, tgt_id,
+                            "Auto-linked: %s → %s (%s)",
+                            src_id, tgt_id, result["id"],
                         )
                 except Exception as exc:
                     if validate is not None:
@@ -1493,7 +1492,7 @@ def _read_conversations(
             at_end = end >= len(unread.messages)
             _save_watermark(tid, _watermark_for(unread.messages[:end], unread.revision if at_end else ""))
         scanned += 1
-        logger.info("Thread '%s': extracted %d, saved %d", name, thread_extracted, thread_saved)
+        logger.info("Thread %s: extracted %d, saved %d", tid, thread_extracted, thread_saved)
         journal_entry["thread_details"].append({
             "thread": name or tid,
             "extracted": thread_extracted,

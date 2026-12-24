@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import logging
 import pathlib
 import re
 import shutil
@@ -25,8 +24,9 @@ from row_bot.document_jobs import (
     DocumentJob,
     DocumentJobService,
 )
+from row_bot.log_redaction import memory_logger
 
-logger = logging.getLogger(__name__)
+logger = memory_logger(__name__)
 
 # Map windows scale with the model (WP C3, F49): a quarter of its usable input,
 # at most 60K characters, so a long document takes far fewer map calls while
@@ -304,7 +304,7 @@ def _extract_from_summary(title: str, summary: str) -> list[dict[str, Any]]:
             )
         ]
     except Exception as exc:
-        logger.warning("Document entity extraction failed for %s: %s", title, exc)
+        logger.warning("Document entity extraction failed: %s", exc)
         return []
 
 
@@ -793,7 +793,7 @@ def extract_document_job(job: DocumentJob, service: Any, *, source_path: str | N
         service.raise_if_cancelled(job.id)
         article = _hierarchical_reduce(job, service, title)
         if not article or len(article.strip()) < 50:
-            logger.warning("Knowledge reduction produced no substantial article for %s", job.original_name)
+            logger.warning("Knowledge reduction produced no substantial article for document %s", job.id)
             result["status"] = "completed"
             return result
         service.raise_if_cancelled(job.id)
@@ -826,7 +826,7 @@ def extract_document_job(job: DocumentJob, service: Any, *, source_path: str | N
         raise
     except Exception as exc:
         result["error"] = str(exc)
-        logger.error("Document extraction failed for %s: %s", job.original_name, exc)
+        logger.error("Document extraction failed for document %s: %s", job.id, exc)
         raise
     finally:
         release_document_embedding_resources("document extraction complete")

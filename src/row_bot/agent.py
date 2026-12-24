@@ -41,6 +41,7 @@ from row_bot import external_content as _external_content
 from row_bot import history_hygiene
 from row_bot import turn_context
 from row_bot.turn_context import is_hidden_message, is_person_message, is_turn_context_message
+from row_bot.log_redaction import what_failed
 from row_bot.prompt_context import (
     cache_eligible_message_ids,
     section_messages,
@@ -2479,7 +2480,7 @@ def _gather_turn_context_values(messages: list, *, shown_skill_ids: frozenset[st
     try:
         memories, recall_block = _turn_recall(messages, max_tokens)
     except Exception as exc:
-        logger.debug("Auto-recall failed (non-fatal): %s", exc)
+        logger.debug("Auto-recall failed (non-fatal): %s", what_failed(exc))
     return TurnContextValues(
         now=now,
         fields=tuple(fields),
