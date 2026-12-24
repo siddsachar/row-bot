@@ -1126,6 +1126,15 @@ class DocumentJobService:
                 for target in (json.loads(row["snapshot"]).get("documents") or []
                                if row["target"] == "*" else [row["target"]])}
 
+    def removal_times(self) -> dict[str, float]:
+        """When the person last asked to remove each document, as a timestamp."""
+        with contextlib.closing(self._connect()) as conn:
+            removals = conn.execute(
+                "SELECT target, snapshot, created_at FROM document_removals ORDER BY created_at").fetchall()
+        return {str(target): datetime.fromisoformat(row["created_at"]).timestamp() for row in removals
+                for target in (json.loads(row["snapshot"]).get("documents") or []
+                               if row["target"] == "*" else [row["target"]])}
+
     def removed_stored_names(self) -> set[str]:
         """Row-Bot's own names (``collision_safe_stored_name``) for every document the person asked to remove,
         however far the removal got. A document added again has a new name."""

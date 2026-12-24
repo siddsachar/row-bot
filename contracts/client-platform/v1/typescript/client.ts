@@ -14553,7 +14553,7 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "derived_entities_removed": {"maximum":9007199254740991,"minimum":0,"title":"Derived Entities Removed","type":"integer"},
-"document_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9_-]+$","type":"string"},{"type":"null"}],"title":"Document Id"},
+"document_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^(?:[A-Za-z0-9_-]+|legacy:[0-9a-f]{64})$","type":"string"},{"type":"null"}],"title":"Document Id"},
 "failure_codes": {"items":{"maxLength":64,"type":"string"},"maxItems":12,"title":"Failure Codes","type":"array"},
 "removal_id": {"pattern":"^[0-9a-f]{32}$","title":"Removal Id","type":"string"},
 "removed": {"title":"Removed","type":"boolean"},
@@ -14570,7 +14570,7 @@ const wireDefs: Record<string, any> = {
 "DocumentRemovalPayload": {
 "additionalProperties": false,
 "properties": {
-"document_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9_-]+$","type":"string"},{"type":"null"}],"title":"Document Id"},
+"document_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^(?:[A-Za-z0-9_-]+|legacy:[0-9a-f]{64})$","type":"string"},{"type":"null"}],"title":"Document Id"},
 "review_id": {"maxLength":128,"minLength":1,"title":"Review Id","type":"string"},
 "source_revision": {"pattern":"^[0-9a-f]{64}$","title":"Source Revision","type":"string"},
 },
@@ -26100,7 +26100,7 @@ const wireSchemas: Record<string, any> = {
 "DocumentRemovalReview": {
 "additionalProperties": false,
 "properties": {
-"document_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9_-]+$","type":"string"},{"type":"null"}],"title":"Document Id"},
+"document_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^(?:[A-Za-z0-9_-]+|legacy:[0-9a-f]{64})$","type":"string"},{"type":"null"}],"title":"Document Id"},
 "removal_id": {"anyOf":[{"pattern":"^[0-9a-f]{32}$","type":"string"},{"type":"null"}],"default":null,"title":"Removal Id"},
 "retains_copies": {"const":true,"title":"Retains Copies","type":"boolean"},
 "review_id": {"maxLength":128,"minLength":1,"title":"Review Id","type":"string"},
@@ -26117,7 +26117,7 @@ const wireSchemas: Record<string, any> = {
 "DocumentRemovalReviewRequest": {
 "additionalProperties": false,
 "properties": {
-"document_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9_-]+$","type":"string"},{"type":"null"}],"title":"Document Id"},
+"document_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^(?:[A-Za-z0-9_-]+|legacy:[0-9a-f]{64})$","type":"string"},{"type":"null"}],"title":"Document Id"},
 },
 "required": ["document_id"],
 "title": "DocumentRemovalReviewRequest",

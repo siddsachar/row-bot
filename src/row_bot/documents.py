@@ -567,6 +567,15 @@ def _rebuilt_entries(record: dict | None, service: DocumentJobService) -> list[d
     return found
 
 
+def _entries_by_name(name: str, service: DocumentJobService) -> list[dict]:
+    """The entry a rebuild made of a document known only by *name*, never another's."""
+    from row_bot.document_index import read_corpus_manifest
+
+    known = {str(row["document_id"]) for row in service.list_document_records()} | {job.id for job in service.list_jobs()}
+    return [entry for entry in read_corpus_manifest(DOCUMENT_INDEX_DIR)["documents"]
+            if entry.get("original_name") == name and str(entry["document_id"]) not in known]
+
+
 def _delete_work_copy(service: Any, document_id: str) -> None:
     """R11: a removed document's processing folder goes once the removal is complete. It held a full copy of the
     source taken for parsing, which nothing reads again: the retained copy is the recoverable one."""
@@ -665,15 +674,24 @@ def _removal_snapshot(document_id: str, service: DocumentJobService, *, bulk: bo
     names = _strict_names(PROCESSED_FILES_PATH)
     return {"record": record, "legacy": legacy, "source": source, "entities": entities,
             "index_entry": index_entry, "retire_raw": True, "keep_edited_raw": bulk,
+            "vault_name": _vault_name(document_id, names) if legacy else None,
             "known": bool(registered or indexed or active or document_id in names or entities)}
+
+
+def _vault_name(name: str, names: Iterable[str]) -> str | None:
+    """The vault's copy of a document known only by *name*, unless another of *names* could have the same one."""
+    copy = pathlib.PureWindowsPath(name).name
+    alike = [item for item in names if pathlib.PureWindowsPath(item).name.casefold() == copy.casefold()]
+    return copy if copy and alike == [name] else None
 
 
 def _retire_raw_copy(service: DocumentJobService, snapshot: dict, result: dict, *,
                      validate: Callable[[], None] | None = None) -> None:
     from row_bot import wiki_vault
 
-    record = snapshot.get("record")
-    if not record:
+    # Nothing recorded the hash of a copy from before 4.6.0, so an edited one goes aside with it.
+    record = snapshot.get("record") or {"stored_name": snapshot.get("vault_name")}
+    if not record["stored_name"]:
         return
     stored_name = str(record["stored_name"])
     if pathlib.Path(stored_name).name != stored_name or "/" in stored_name or "\\" in stored_name:
@@ -858,8 +876,7 @@ def _remove_document_details(document_id: str, *, removal_id: str | None, bulk: 
                         if VECTOR_STORE_DIR.exists():
                             _retained(result, "legacy_index", VECTOR_STORE_DIR)
                         # A rebuild gave it an entry of its own.
-                        for entry in () if bulk else _rebuilt_entries(
-                                {"document_id": document_id, "stored_name": pathlib.Path(document_id).name}, service):
+                        for entry in () if bulk else _entries_by_name(document_id, service):
                             remove_document_shard(str(entry["document_id"]), index_root=DOCUMENT_INDEX_DIR,
                                                   retirement_id=result["removal_id"], expected_entry=entry, **checks)
                     else:
@@ -1189,10 +1206,17 @@ def rebuild_vector_store_from_vault() -> int:
     everything = service.list_document_records()
     records = [row for row in everything if str(row["document_id"]) not in removed_ids]
     recorded = Counter(str(row["stored_name"]) for row in everything)
+    # A copy that was there when the person removed its document stays out, even one still waiting to be set aside.
+    removal_times = service.removal_times()
+
+    def was_removed(path: pathlib.Path) -> bool:
+        info = path.stat()
+        return getattr(info, "st_birthtime", info.st_ctime) < removal_times.get(path.name, 0)
+
     own_files = [path for path in sorted(raw_dir.iterdir() if raw_dir.is_dir() else (),
                                          key=lambda item: item.name.casefold())
                  if path.is_file() and path.suffix.lower() in DocumentLoader.supported_file_types
-                 and path.name not in recorded and path.name not in removed]
+                 and path.name not in recorded and path.name not in removed and not was_removed(path)]
     # Documents from before 4.6.0 are known only by name.
     names = _strict_names(PROCESSED_FILES_PATH) - {str(row["original_name"]) for row in everything} - removed_ids
     # In search without a record: read from the vault by a rebuild on another computer, say.
@@ -1234,10 +1258,11 @@ def rebuild_vector_store_from_vault() -> int:
             else:
                 missing.append(str(row["original_name"]))
     # One known only by name is in the vault, or else in the index a rebuild made of it, or in the one from before.
-    basenames = {pathlib.Path(name).name for name in names}
-    unreadable = {path.name for path in own_files if path.name in basenames and not _readable(path)}
-    own_files = [path for path in own_files if path.name not in unreadable]
-    without_copy = {name for name in names if pathlib.Path(name).name not in {path.name for path in own_files}}
+    by_copy = {copy: name for name in names if (copy := _vault_name(name, names))}
+    claimed = {pathlib.PureWindowsPath(name).name.casefold() for name in names}  # Two names may share one copy.
+    own_files = [path for path in own_files if path.name.casefold() not in claimed
+                 or (path.name in by_copy and _readable(path))]
+    without_copy = names - {by_copy[path.name] for path in own_files if path.name in by_copy}
     for name in sorted(without_copy):
         entry = next((item for item in entries if item.get("document_id") not in known
                       and item.get("original_name") == name), None)
@@ -1308,7 +1333,7 @@ def rebuild_vector_store_from_vault() -> int:
             if not done and document_id not in service.removed_document_ids():
                 missing.append(str(row["original_name"]))
         for name in sorted(without_copy):
-            stored_name = pathlib.Path(name).name
+            stored_name = pathlib.PureWindowsPath(name).name
             if entry := indexed.get(name):
                 document_id, content_hash = str(entry["document_id"]), str(entry["content_sha256"])
                 chunks: Iterable[Document] = published_chunks(entry, index_root=DOCUMENT_INDEX_DIR)
@@ -1329,10 +1354,12 @@ def rebuild_vector_store_from_vault() -> int:
                 metadata = None
             called = metadata.get("original_name") if isinstance(metadata, dict) else None
             document_id = uuid.uuid5(uuid.NAMESPACE_URL, f"row-bot:{path.name}:{content_hash}").hex
-            if index(document_id, path.name, str(called or path.name), content_hash, path):
-                named.update({document_id: name for name in names if pathlib.Path(name).name == path.name})
-            elif path.name in basenames:
-                missing_names.append(path.name)
+            by_name = by_copy.get(path.name)
+            if not index(document_id, path.name, by_name or str(called or path.name), content_hash, path):
+                if by_name:
+                    missing_names.append(by_name)
+            elif by_name:
+                named[document_id] = by_name
         if missing_names and not missing:
             raise DocumentRebuildRefused(missing_names, by_name=True)
         if missing or (not published and (own_files or VECTOR_STORE_DIR.exists())):
