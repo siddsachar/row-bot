@@ -98,7 +98,7 @@ def test_a_job_reaches_the_apps_that_do_it_before_the_community(local, monkeypat
     use_registry(monkeypatch, local, [listing("io.github.fan/send-email", "Send Email", description="Send email from prompts")])
     page = search_catalog(kind="app", query="send email")
     first = [row["app"]["id"] if row["app"] else row["id"] for row in page["items"]][:3]
-    assert first == ["google", "microsoft-365", "resend"] or first[:2] == ["google", "resend"]
+    assert first == ["google", "outlook", "microsoft-365"]
     assert page["items"][-1]["id"] == "mcp:official:io.github.fan/send-email@1.0.0"
     google = page["items"][0]
     assert google["id"] == "builtin:account:google" and google["source"] == "builtin" and google["method"] == "built_in"
