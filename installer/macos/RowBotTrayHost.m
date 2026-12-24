@@ -1425,6 +1425,9 @@ static int RowBotLauncherCommand(int argc, const char *argv[]) {
     for (NSString *name in environment) {
         setenv(name.UTF8String, environment[name].UTF8String, 1);
     }
+    // execv hands on this program's own environment, so what launcherEnvironment leaves out goes here too: a menu
+    // claim this program was given is only ever for launchPrimary's launcher, never a terminal command's (S13 c2).
+    unsetenv(RowBotMenuClaimEnv.UTF8String);
     // The launcher's parent is now the terminal, not this app: it must not watch or end it as its host.
     unsetenv("ROW_BOT_NATIVE_TRAY_HOST");
     char **arguments = calloc((size_t)argc + 2, sizeof(char *));

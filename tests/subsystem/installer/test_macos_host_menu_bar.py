@@ -289,15 +289,18 @@ def test_a_launcher_that_draws_the_item_runs_as_row_bot_so_macos_names_it_so(app
     assert [line for line in mac.lines() if "python_launched" in line and " as=row-bot " in line]
 
 
-def test_an_editors_row_bot_mcp_gets_no_claim_and_the_app_draws_no_item(app) -> None:
-    """`row-bot mcp` (E4) runs the launcher as a terminal command: stdout is the editor's MCP protocol. The app
-    hands it no claim, starts no menu bar of its own and writes nothing to stdout around it."""
+@pytest.mark.parametrize("command", [["mcp", "--editor", "cursor"], ["access", "list"], ["plugins", "--help"],
+                                     ["--help"], ["run", "hello"]], ids=lambda words: words[0])
+def test_a_terminal_command_never_inherits_a_claim_and_the_app_draws_no_item(app, command) -> None:
+    """`row-bot mcp` (E4), `access`, `plugins`, `run` and `--help` run the launcher as a terminal command (for
+    `mcp`, stdout is the editor's MCP protocol). A claim in the app's own environment never reaches it, the app
+    starts no menu bar of its own and writes nothing to stdout around it."""
     mac = app("5.6.0")
-    result = subprocess.run([str(mac.program), "mcp", "--editor", "cursor"],
-                            env={**mac.env, "ROW_BOT_TEST_MODE": "end", "ROW_BOT_HOST_MENU_CLAIM": "/tmp/not-for-mcp"},
+    result = subprocess.run([str(mac.program), *command],
+                            env={**mac.env, "ROW_BOT_TEST_MODE": "end", "ROW_BOT_HOST_MENU_CLAIM": "/tmp/not-for-it"},
                             capture_output=True, timeout=30, check=False)
 
     assert result.stdout == b""
     started = mac.first_launcher()
-    assert "claim= " in started and started.endswith("mcp --editor cursor")
+    assert "claim= " in started and started.endswith(" ".join(command))
     assert not [line for line in mac.lines() if "menu_bar" in line]
