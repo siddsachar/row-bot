@@ -100,6 +100,23 @@ REQUESTS = [
     ("scrape a web page", "firecrawl", ""),
     ("solve an equation", "wolfram-alpha", ""),
     ("report a bug", "linear", ""), ("find a vulnerability in my code", "snyk", "circleci"),
+    # People, travel and studies
+    ("request time off", "bamboohr deel rippling", ""),
+    ("find candidates for the sales role", "ashby greenhouse", ""),
+    ("add a note to a candidate", "ashby", "craft"),
+    ("find a hotel in Rome", "expedia", ""),
+    ("find me a flight to Rome", "expedia", ""),
+    ("find research papers on sleep", "consensus semantic-scholar", ""),
+    ("search our company documents", "glean", "google"),
+    # Accounts, sales and media
+    ("record a payment from Acme in my books", "xero", "stripe adyen"),
+    ("check my profit for March", "xero", ""),
+    ("get a bitcoin price", "coingecko coinmarketcap", ""),
+    ("find a sales call with Acme", "gong", "vapi"),
+    ("remove filler words from my podcast", "descript", ""),
+    ("make a video clip from this script", "runway", ""),
+    ("draft a blog post about dogs", "ghost wordpress-com", ""),
+    ("add a page to my website", "framer", ""),
     # Told by name, however it is typed
     ("connect my box account", "box", ""),
     ("trello cards", "trello", ""),
@@ -107,6 +124,8 @@ REQUESTS = [
 ]
 # An app named by an everyday word, in small letters: it answers alone when the request speaks of what it does.
 SMALL_LETTERS = [
+    ("check my dbt models", "dbt"), ("trace lineage in dbt", "dbt"), ("candidates in greenhouse", "greenhouse"),
+    ("payments in mollie", "mollie"), ("campaigns in braze", "braze"), ("find a workbook in tableau", "tableau"),
     ("file a bug in linear", "linear"), ("list my linear issues", "linear"), ("search box for the contract document", "box"),
     ("put the files in box", "box"), ("refund a payment in stripe", "stripe"), ("search stripe for failed payments", "stripe"),
     ("list today's orders in square", "square"), ("check mercury for last week's transactions", "mercury"),
@@ -128,6 +147,8 @@ EVERYDAY_WORDS = [
 ]
 # Nothing fits: no app does it, it is Row-Bot's own work, or an everyday word only looks like one.
 NOTHING = [
+    "write a product description", "add a page to my report",
+    "create a chart of my weight", "look up an author I like", "summarize this case", "a dbt worksheet for therapy",
     "send money to my mum", "connect my bank account", "text my brother", "play some jazz", "book a table for two",
     "order a taxi", "find a ticket to Paris", "tickets for the concert", "track my run", "update my cv", "sell my car",
     "find a card for our anniversary", "make a card for mum's birthday", "create an app for my bakery",
