@@ -103,9 +103,13 @@ Node 24.15.0, `npm ci --ignore-scripts`), and the build scripts stage it into
    (`scripts/build_catalog_signals.py`: stars, last push, archived, fork parent
    and licence per repository, first publish and version count per record), then
    the directory checks (`scripts/catalog_pack.py check`): every catalog file
-   loads, the snapshot is complete, the signals belong to it, and both are at
-   most 14 days old. The signals are read with `GITHUB_TOKEN`, or the GitHub
-   CLI's token; the script only reads public repositories with it.
+   loads, the snapshot is complete, the signals belong to it, both are at
+   most 14 days old, and the Registry is within its budget (size in the
+   installer, index size, processor time and peak memory of building it:
+   `BUDGET` in the script). Over budget, the cut and the signing stop: leave
+   records out, make them cheaper, or raise the number in a reviewed pull
+   request. The signals are read with `GITHUB_TOKEN`, or the GitHub CLI's
+   token; the script only reads public repositories with it.
    `--no-catalog` skips all of it. To read the signals in CI instead, run
    `cut_release.py --no-catalog`, then
    `uv run python scripts/build_mcp_registry_snapshot.py --sync --no-capture`,

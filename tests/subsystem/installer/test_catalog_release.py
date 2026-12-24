@@ -48,6 +48,7 @@ def machine(monkeypatch, tmp_path, key_file):
     monkeypatch.setattr(icons, "marks", lambda: {"fixture": {}})
     monkeypatch.setattr(sources, "featured_skills", lambda: {"fixture": {}})
     monkeypatch.setattr(release, "release_version", lambda: "9.8.7")
+    monkeypatch.setattr(release, "measure", lambda: dict.fromkeys(release.BUDGET, 1.0))  # Its own test runs it.
     readers = (apps.catalog, apps.digest, brokers.app_names)
     for reader in readers:
         reader.cache_clear()
@@ -64,6 +65,34 @@ def test_a_fresh_catalog_is_signed_for_this_version_and_the_app_accepts_it(machi
     assert pack.resolve().state == "signed"
     again = release.sign(key_file, PASSPHRASE, now=NOW)
     assert again["version"] == manifest["version"] + ".2"
+
+
+@pytest.mark.parametrize("cost", release.BUDGET)
+def test_a_catalog_over_any_budget_is_not_signed(machine, key_file, monkeypatch, cost):
+    limit, what = release.BUDGET[cost]
+    before = pack.shipped_manifest().read_bytes()
+    monkeypatch.setattr(release, "measure", lambda: {**dict.fromkeys(release.BUDGET, 1.0), cost: limit + 1})
+    with pytest.raises(release.Refused) as refusal:
+        release.sign(key_file, PASSPHRASE, now=NOW)
+    assert f"costs {limit + 1} {what}; the budget is {limit}" in str(refusal.value)
+    assert pack.shipped_manifest().read_bytes() == before
+    monkeypatch.setattr(release, "measure", lambda: {key: limit for key, (limit, _what) in release.BUDGET.items()})
+    assert release.check(now=NOW) == []  # At the budget is in it.
+
+
+@pytest.mark.slow
+def test_the_cost_is_measured_on_a_first_build_of_the_shipped_files(tmp_path, monkeypatch, capsys):
+    package = use_package(monkeypatch, tmp_path, throwaway_key())
+    write_parts(package)
+    release.develop(pack.shipped_manifest())
+    monkeypatch.setattr(pack, "current", pack.resolve)
+    cost = release.measure()
+    assert set(cost) == set(release.BUDGET) and not release.over_budget(cost)
+    assert 0 < cost["files_mb"] < 0.1 and 0.01 < cost["index_mb"] < 1 and cost["build_seconds"] > 0 and cost["peak_mb"] > 10
+    assert not (tmp_path / "data" / "catalogs").exists()  # Nothing of the person's was built.
+    pack.shipped("registry_snapshot.jsonl.xz").write_bytes(b"not a snapshot")
+    with pytest.raises(release.Refused, match="could not be built"):
+        release.measure()
 
 
 @pytest.mark.parametrize("signed_at", ["9.8.7", "9.8.7-rc.1", "9.8.7-beta.2"])

@@ -66,12 +66,23 @@ GitHub repository the snapshot names, its stars, last push, archived flag, fork
 parent and licence; per Registry record, its first publish time and version count.
 Release preparation writes it with `scripts/build_catalog_signals.py` (the manual
 **Catalog signals** workflow runs it with the workflow's own read-only
-`GITHUB_TOKEN`). The app only reads the file; without it, search ranks without
-stars. A user's catalog update refreshes Registry records, not signals.
+`GITHUB_TOKEN`). It is JSON lines too. At start-up Row-Bot copies it, once per
+release, into a small SQLite file under `catalogs/` and looks names up there, so
+it never holds them all in memory; without it, search ranks without stars. A
+user's catalog update refreshes Registry records, not signals.
 
 At start-up Row-Bot builds a local SQLite FTS5 index under `catalogs/` in the data
 folder when it is missing, a release ships a newer snapshot or other signals. Searching only reads
-that index; it never builds, writes or contacts the Registry. Records that cannot
+that index; it never builds, writes or contacts the Registry. Records pass from
+the snapshot, or from the old index and an update's changes, into the new index
+one at a time, so building it takes no more memory as the Registry grows. A
+snapshot's digest is only known after its last record, so the new index replaces
+the old one only after the whole snapshot was checked.
+
+What the Registry may cost a person's computer has a budget, checked with the
+directory (`scripts/catalog_pack.py measure`): megabytes in the installer, index
+size on disk, processor time and peak memory, measured by building the index as at a
+first start. Signing refuses a catalog over budget. Records that cannot
 be reviewed (for example more than 16 declared remotes) stay listed with a reason
 and no recipe, so they can never be imported. SVG icons are dropped at
 normalization. Registry metadata is CC0; that does not license packages or imply
