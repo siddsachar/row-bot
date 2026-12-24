@@ -1,4 +1,11 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from 'react';
 import { ChevronRight, X } from 'lucide-react';
 import type { ProjectView } from '../../api/types';
 import { clientError } from '../../api/errors';
@@ -7,10 +14,14 @@ import {
   Button,
   Combobox,
   IconButton,
-  Select,
   type ComboboxOption,
 } from '../../ui/primitives';
-import { APPROVAL_LABELS, approvalLevel } from '../shell/approval-levels';
+import {
+  APPROVAL_DESCRIPTIONS,
+  APPROVAL_ICONS,
+  APPROVAL_LABELS,
+  approvalLevel,
+} from '../shell/approval-levels';
 import { favouritesFirst, modelRefName } from '../shell/model-choices';
 import { useProjects } from './projects-store';
 
@@ -189,7 +200,6 @@ function DefaultsForm({
 }) {
   const { controller } = useRuntime();
   const state = useClientState('handshake');
-  const fieldId = useId();
   const form = useRef<HTMLFormElement>(null);
   // Opened, the form starts at its first choice.
   useEffect(() => {
@@ -279,81 +289,68 @@ function DefaultsForm({
       aria-label="New chats start with"
       onSubmit={(event) => void submit(event)}
     >
-      <div className="field">
-        <span className="field-label" aria-hidden>
-          Model
-        </span>
+      <PickField label="Model">
         <Combobox
           label="Model"
           value={draft.model_ref}
           options={modelChoices}
           onChange={(value) => change('model_ref', value)}
         />
-      </div>
-      <label className="field" htmlFor={`${fieldId}-agent`}>
-        <span className="field-label">Agent</span>
-        <Select
-          id={`${fieldId}-agent`}
+      </PickField>
+      <PickField label="Agent">
+        <Combobox
+          label="Agent"
           value={draft.agent_profile_id}
           disabled={agents === null}
-          onChange={(event) => change('agent_profile_id', event.target.value)}
-        >
-          <option value="">No agent</option>
-          {[
-            ...(agents ?? []),
-            ...kept(agents, 'agent_profile_id', project.default_names?.agent),
-          ].map((agent) => (
-            <option key={agent.id} value={agent.id}>
-              {agent.name}
-            </option>
-          ))}
-        </Select>
-      </label>
-      <div className="field">
-        <label className="field-label" htmlFor={`${fieldId}-approval`}>
-          Approval
-        </label>
-        <Select
-          id={`${fieldId}-approval`}
-          aria-describedby={`${fieldId}-approval-hint`}
+          options={[
+            { value: '', label: 'No agent' },
+            ...[
+              ...(agents ?? []),
+              ...kept(agents, 'agent_profile_id', project.default_names?.agent),
+            ].map((agent) => ({ value: agent.id, label: agent.name })),
+          ]}
+          onChange={(value) => change('agent_profile_id', value)}
+        />
+      </PickField>
+      <PickField label="Approval" hint="Hands-off is turned on in each chat.">
+        <Combobox
+          label="Approval"
           value={draft.approval_mode}
-          onChange={(event) =>
+          options={[
+            { value: '', label: 'Your usual level' },
+            ...STARTING_LEVELS.map((level) => {
+              const Icon = APPROVAL_ICONS[level];
+              return {
+                value: level,
+                label: APPROVAL_LABELS[level],
+                description: APPROVAL_DESCRIPTIONS[level],
+                icon: <Icon size={15} aria-hidden />,
+              };
+            }),
+          ]}
+          onChange={(value) =>
             setDraft((previous) => ({
               ...previous,
-              approval_mode: event.target.value as Draft['approval_mode'],
+              approval_mode: value as Draft['approval_mode'],
             }))
           }
-        >
-          <option value="">Your usual level</option>
-          {STARTING_LEVELS.map((level) => (
-            <option key={level} value={level}>
-              {APPROVAL_LABELS[level]}
-            </option>
-          ))}
-        </Select>
-        <small id={`${fieldId}-approval-hint`}>
-          Hands-off is turned on in each chat.
-        </small>
-      </div>
-      <label className="field" htmlFor={`${fieldId}-folder`}>
-        <span className="field-label">Code folder</span>
-        <Select
-          id={`${fieldId}-folder`}
+        />
+      </PickField>
+      <PickField label="Code folder">
+        <Combobox
+          label="Code folder"
           value={draft.workspace_id}
           disabled={folders === null}
-          onChange={(event) => change('workspace_id', event.target.value)}
-        >
-          <option value="">None</option>
-          {[
-            ...(folders ?? []),
-            ...kept(folders, 'workspace_id', project.default_names?.folder),
-          ].map((folder) => (
-            <option key={folder.id} value={folder.id}>
-              {folder.name}
-            </option>
-          ))}
-        </Select>
-      </label>
+          options={[
+            { value: '', label: 'None' },
+            ...[
+              ...(folders ?? []),
+              ...kept(folders, 'workspace_id', project.default_names?.folder),
+            ].map((folder) => ({ value: folder.id, label: folder.name })),
+          ]}
+          onChange={(value) => change('workspace_id', value)}
+        />
+      </PickField>
       <p className="project-hint">
         Chats already in the project keep their own settings. You can also copy
         a chat's: in its ⋯ menu, choose{' '}
@@ -373,5 +370,26 @@ function DefaultsForm({
         </Button>
       </div>
     </form>
+  );
+}
+
+/** A starting setting's name above its picker; the picker carries the same name for screen readers. */
+function PickField({
+  label,
+  hint,
+  children,
+}: {
+  label: string;
+  hint?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="field">
+      <span className="field-label" aria-hidden>
+        {label}
+      </span>
+      {children}
+      {hint && <small>{hint}</small>}
+    </div>
   );
 }

@@ -183,6 +183,19 @@
 .project-move-option[aria-current='true'] {
   color: var(--text-muted);
 }
+/* On a phone: rows as tall as the + sheet's, ruled apart. */
+.project-move.is-phone ul {
+  max-height: none;
+}
+.project-move.is-phone .project-move-option {
+  gap: 12px;
+  min-height: 56px;
+  padding: 8px 4px;
+  font-size: var(--text-15);
+}
+.project-move.is-phone li + li .project-move-option {
+  box-shadow: 0 -1px 0 var(--border-hairline);
+}
 .project-move-option .project-move-current {
   margin-left: auto;
   color: var(--text-muted);

@@ -366,15 +366,19 @@ test('a project’s starting settings are set in its card, and a chat starts in 
   await starts.getByRole('button', { name: 'Change', exact: true }).click();
   const form = starts.getByRole('form', { name: 'New chats start with' });
   await expect(form.getByRole('button', { name: 'Model' })).toBeFocused();
-  const approval = form.getByRole('combobox', { name: 'Approval' });
-  // Hands-off is never a starting level: it's turned on in each chat.
-  await expect(approval.getByRole('option')).toHaveText([
+  // All four are the app's picker; Hands-off is never a starting level.
+  await form.getByRole('button', { name: 'Approval', exact: true }).click();
+  const levels = page.getByRole('listbox', { name: 'Approval' });
+  await expect(levels.getByRole('option')).toHaveText([
     'Your usual level',
-    'Ask',
-    'Auto',
-    'Block',
+    /^Ask/,
+    /^Auto/,
+    /^Block/,
   ]);
-  await approval.selectOption({ label: 'Ask' });
+  await levels.getByRole('option', { name: /^Ask/ }).click();
+  await expect(
+    form.getByRole('button', { name: 'Approval', exact: true }),
+  ).toContainText('Ask');
   await views(page, info, 'project-defaults-form');
   await form.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(form).toHaveCount(0);
@@ -484,6 +488,15 @@ test('a phone shows projects as chips on Chats, a project page with Back, and Mo
     .getByRole('menuitem', { name: 'New chat in a project…', exact: true })
     .click();
   const choose = page.getByRole('dialog', { name: 'New chat in a project' });
+  // Each project is a full-width row a thumb can hit, as in the phone's other sheets.
+  const dialogBox = await choose.boundingBox();
+  for (const row of await choose
+    .getByRole('button', { name: /Travel|New project/ })
+    .all()) {
+    const box = await row.boundingBox();
+    expect(box?.height).toBeGreaterThanOrEqual(44);
+    expect(box?.width).toBeGreaterThan((dialogBox?.width ?? 0) * 0.8);
+  }
   await views(page, info, 'project-new-chat-choose-phone');
   await choose.getByRole('button', { name: 'Travel' }).click();
   await expect(composer(page)).toBeVisible();

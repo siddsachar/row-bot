@@ -724,28 +724,36 @@ it("a project's card sets what new chats start with, from the lists a chat picks
   });
   // It opens on its first choice.
   expect(within(form).getByRole('button', { name: 'Model' })).toHaveFocus();
-  const options = (name: string) =>
-    within(within(form).getByRole('combobox', { name }))
+  // Each setting is the app's picker: its listbox's choices, by name.
+  const options = async (name: string) => {
+    await user.click(within(card).getByRole('button', { name }));
+    const list = screen.getByRole('listbox', { name });
+    const names = within(list)
       .getAllByRole('option')
-      .map((option) => option.textContent);
+      .map((option) => option.getAttribute('aria-label') ?? option.textContent);
+    await user.keyboard('{Escape}');
+    return names;
+  };
+  const pick = async (name: string, choice: RegExp) => {
+    await user.click(within(card).getByRole('button', { name }));
+    await user.click(screen.getByRole('option', { name: choice }));
+  };
   // Hands-off is never a starting level: it's turned on in each chat.
-  expect(options('Approval')).toEqual([
+  const levels = await options('Approval');
+  expect(levels).toEqual([
     'Your usual level',
-    'Ask',
-    'Auto',
-    'Block',
+    expect.stringMatching(/^Ask/),
+    expect.stringMatching(/^Auto/),
+    expect.stringMatching(/^Block/),
   ]);
   // Only folders that are there, as a chat offers.
-  await waitFor(() =>
-    expect(options('Code folder')).toEqual(['None', 'Essays']),
+  await waitFor(async () =>
+    expect(await options('Code folder')).toEqual(['None', 'Essays']),
   );
-  expect(options('Agent')).toContain('General Assistant');
+  expect(await options('Agent')).toContain('General Assistant');
 
   // Cancel keeps everything as it was.
-  await user.selectOptions(
-    within(form).getByRole('combobox', { name: 'Approval' }),
-    'Block',
-  );
+  await pick('Approval', /^Block/);
   await user.click(within(form).getByRole('button', { name: 'Cancel' }));
   expect(transport.projectsData[0].defaults).toEqual({});
   expect(change()).toHaveFocus();
@@ -758,18 +766,9 @@ it("a project's card sets what new chats start with, from the lists a chat picks
   const again = within(card).getByRole('form', {
     name: 'New chats start with',
   });
-  await user.selectOptions(
-    within(again).getByRole('combobox', { name: 'Agent' }),
-    'General Assistant',
-  );
-  await user.selectOptions(
-    within(again).getByRole('combobox', { name: 'Approval' }),
-    'Ask',
-  );
-  await user.selectOptions(
-    within(again).getByRole('combobox', { name: 'Code folder' }),
-    'Essays',
-  );
+  await pick('Agent', /^General Assistant/);
+  await pick('Approval', /^Ask/);
+  await pick('Code folder', /^Essays/);
   await user.click(within(again).getByRole('button', { name: 'Save' }));
 
   await waitFor(() => expect(within(card).queryByRole('form')).toBeNull());

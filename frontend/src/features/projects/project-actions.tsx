@@ -13,6 +13,7 @@ import type { ProjectView } from '../../api/types';
 import { clientError } from '../../api/errors';
 import { useRuntime } from '../../runtime';
 import { useDialogFooter } from '../../ui/dialog-footer';
+import { usePhone } from '../../ui/on-your-computer';
 import { useOverlay } from '../../ui/overlays';
 import { Button, Field, Input } from '../../ui/primitives';
 import {
@@ -238,8 +239,10 @@ function MoveToProject({
   // The dialog opens on the first choice (or the search), never on its ×.
   const first = shown.find((project) => project.id !== only)?.id;
   const removable = [...current].some(Boolean);
+  // On a phone, each project is a full-width row, as in the phone's other sheets.
+  const phone = usePhone();
   return (
-    <div className="project-move">
+    <div className={`project-move${phone ? ' is-phone' : ''}`}>
       {searching && (
         <Input
           aria-label="Find a project"
