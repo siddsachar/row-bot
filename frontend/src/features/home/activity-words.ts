@@ -1,4 +1,5 @@
 import type { KnowledgeMemoryChange } from '../../api/types';
+import type { KnowledgeDreamState } from './KnowledgeHome';
 import type { DreamJournalEntry } from './MonitorHome';
 import { plural } from './home-format';
 
@@ -26,6 +27,11 @@ export type ActivityWords = {
   lines: string[];
   details: string[];
 };
+
+export const newestFirst = (runs: readonly KnowledgeDreamRun[] = []) =>
+  [...runs].sort((left, right) =>
+    right.timestamp.localeCompare(left.timestamp),
+  );
 
 /** Which part of a run went wrong, by how Dream Cycle records it. */
 const DREAM_PROBLEMS: readonly [RegExp, string][] = [
@@ -106,6 +112,27 @@ export function dreamRunWords(run: KnowledgeDreamRun): ActivityWords {
     ],
     lines: problems.length ? problems : skipped ? [skipped] : [],
     details: unique([run.summary, ...run.errors].filter(Boolean)),
+  };
+}
+
+/**
+ * What to say of Dream Cycle: how the run started here ended, once the journal
+ * has it as its newest run, in the words of its row (`listed`).
+ */
+export function dreamSays(
+  dream: KnowledgeDreamState,
+  runs?: readonly KnowledgeDreamRun[],
+): { text: string; listed: boolean } {
+  const newest = dream.summary ? newestFirst(runs)[0] : undefined;
+  if (!newest || newest.summary !== dream.summary)
+    return { text: dream.message, listed: false };
+  const { title, meta, lines } = dreamRunWords(newest);
+  return {
+    text: [
+      `${title}${meta.length ? `: ${meta.join(', ')}` : ''}.`,
+      ...lines,
+    ].join(' '),
+    listed: true,
   };
 }
 

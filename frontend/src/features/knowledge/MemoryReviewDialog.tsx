@@ -128,11 +128,14 @@ export function MemoryReview({
   io,
   refreshKey,
   onChanged,
+  onWaitingChange,
 }: {
   io: MemoryReviewIO;
   /** Changes when saved memories do: a review not yet started counts again. */
   refreshKey?: string;
   onChanged?: () => void;
+  /** Suggested changes wait to be approved, or no longer do. */
+  onWaitingChange?: (waiting: boolean) => void;
 }) {
   const phone = useMedia(PHONE_LAYOUT);
   const [round, setRound] = useState(0);
@@ -146,6 +149,7 @@ export function MemoryReview({
         leaving="You can use the rest of Knowledge meanwhile. Leaving Knowledge drops this review."
         onClose={() => setRound((value) => value + 1)}
         onChanged={onChanged}
+        onWaitingChange={onWaitingChange}
       />
     </section>
   );
@@ -161,6 +165,7 @@ function ReviewFlow({
   leaving,
   onClose,
   onChanged,
+  onWaitingChange,
 }: {
   io: MemoryReviewIO;
   importBatch?: string;
@@ -170,6 +175,7 @@ function ReviewFlow({
   leaving?: string;
   onClose: () => void;
   onChanged?: () => void;
+  onWaitingChange?: (waiting: boolean) => void;
 }) {
   const overlay = useOverlay();
   const [overview, setOverview] = useState<MemoryReviewOverview | null>(null);
@@ -222,6 +228,15 @@ function ReviewFlow({
       if (id && !applied.current) void io.discard(id).catch(() => undefined);
     };
   }, [io]);
+
+  const waiting =
+    (step === 'list' || step === 'confirm') &&
+    items.some((item) => item.action !== 'keep');
+  useEffect(() => {
+    if (!waiting) return;
+    onWaitingChange?.(true);
+    return () => onWaitingChange?.(false);
+  }, [waiting, onWaitingChange]);
 
   const follow = useCallback(
     async (id: string) => {

@@ -773,6 +773,55 @@ describe('Dream Cycle', () => {
     );
   });
 
+  it('says how the run started here ended, in the words of its row', async () => {
+    const user = userEvent.setup();
+    const summary = '1 merge(s), 0 enrichment(s), 0 inference(s), in 42s';
+    const dream = {
+      available: true,
+      enabled: true,
+      state: 'success' as const,
+      message: 'Dream Cycle completed.',
+      summary,
+    };
+    const { rerender } = render(
+      <KnowledgeHome {...activity({ dream, dreamRuns: [] })} />,
+    );
+    // Its row hasn't been read yet.
+    expect(screen.getByText('Dream Cycle completed.')).toBeVisible();
+    rerender(
+      <KnowledgeHome
+        {...activity({
+          dream,
+          dreamRuns: [
+            {
+              timestamp: '2026-12-24T02:00:00Z',
+              summary,
+              merges: [
+                {
+                  survivor_subject: 'User',
+                  duplicate_subject: 'Me',
+                  score: 0.9,
+                },
+              ],
+              enrichments: [],
+              inferred_relations: [],
+              errors: [],
+            },
+          ],
+        })}
+      />,
+    );
+    // In Activity the row shows it, so it is only announced.
+    expect(screen.getByText('Tidied up: 1 merge.')).toHaveClass(
+      'visually-hidden',
+    );
+    expect(screen.queryByText(summary)).toBeNull();
+    await user.click(screen.getByRole('radio', { name: 'Memories' }));
+    expect(screen.getByText('Tidied up: 1 merge.')).not.toHaveClass(
+      'visually-hidden',
+    );
+  });
+
   it('names every Dream state and explains when it last ran', () => {
     const { rerender } = render(
       <KnowledgeHome

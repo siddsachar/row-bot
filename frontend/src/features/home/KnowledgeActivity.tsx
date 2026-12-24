@@ -12,6 +12,7 @@ import { When } from './home-format';
 import {
   dreamRunWords,
   memoryChangeWords,
+  newestFirst,
   type ActivityWords,
   type KnowledgeDreamRun,
 } from './activity-words';
@@ -196,9 +197,7 @@ function DreamCycle({
 }) {
   const [details, setDetails] = useState(false);
   const busy = dream.state === 'reviewing' || dream.state === 'running';
-  const recent = [...(runs ?? [])]
-    .sort((left, right) => right.timestamp.localeCompare(left.timestamp))
-    .slice(0, DREAM_RUNS);
+  const recent = newestFirst(runs).slice(0, DREAM_RUNS);
   return (
     <section className="knowledge-activity-log" aria-label="Dream Cycle">
       <LogHead
