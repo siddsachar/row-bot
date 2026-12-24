@@ -17,10 +17,12 @@ def keep_logs_in_data_folder() -> None:
 
 
 def no_hub_telemetry() -> None:
-    """Call it before ``huggingface_hub`` sends anything. Since 2.x it adds the torch version and any AI coding agent
-    it detects to its User-Agent, and fetches that list of agents from huggingface.co once a day, into
-    ``~/.cache/huggingface``, whatever endpoint the request is for. Row-Bot turns that off: a download asks for the
-    model's files and nothing else. The hub reads the switch when it is imported, so a loaded hub is told too."""
+    """Call it before ``huggingface_hub`` sends anything. Left alone, 1.27 and later add the torch version and any AI
+    coding agent they detect to their User-Agent, and fetch that list of agents from huggingface.co once a day, into
+    ``~/.cache/huggingface``. ``hf_xet`` 1.8, which moves the files, also reports each transfer (its size, speed and
+    outcome, the system and its processor count). Row-Bot turns all of it off: a download asks for the model's files
+    and nothing else. The package sets the switch at process start (``row_bot/__init__.py``); this is the backstop, for
+    an environment changed since and for a hub loaded before Row-Bot, which read the switch when it was imported."""
     os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
     constants = sys.modules.get("huggingface_hub.constants")
     if constants is not None:

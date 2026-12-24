@@ -103,7 +103,8 @@ def test_a_recording_that_stops_itself_says_why(service, data):  # noqa: F811
 
     assert (record.status, record.stopped_by) == ("saved", "limit")
     first, saved = recordings.summary(record).splitlines()[:2]
-    assert first.startswith(f'Recording {record.recording_id}: Output "') and saved.startswith("Saved 0:")
+    assert first.startswith(f'Recording {record.recording_id}: Output "')
+    assert saved.startswith("Stopped at its 5-minute limit. Saved 0:"), "the model is told why"
 
 
 def test_recordings_stop_with_their_conversation_and_when_row_bot_quits(service, data):  # noqa: F811

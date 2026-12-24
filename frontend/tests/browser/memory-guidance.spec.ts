@@ -5,7 +5,7 @@ import { onPhoneWidth } from './phone-helpers';
 // U8: on a server with a memory limit, Row-Bot says what fits. After a
 // restart for lack of memory, Home's Needs you and Monitor say why and how to
 // resize; on a server under 3.5 GB, Voice marks local speech-to-text and asks
-// before it is chosen, and Documents suggests freeing the search model's
+// before it is chosen, and Models › Search model suggests freeing its
 // memory. The fixture switches give the server a fake cgroup's limit and make
 // the real start-up check find a run that ran out of memory.
 
@@ -99,8 +99,8 @@ test('a 2 GB hosted server says why Row-Bot restarted, what fits and how to resi
   await expect(listen.select).toHaveValue('local');
   await expect(page.getByText('Needs a 4 GB server')).toHaveCount(2);
 
-  // Documents: the search model's memory is given back when idle.
-  await page.goto('/app-v2/settings/documents');
+  // Models › Search model: its memory is given back when idle.
+  await page.goto('/app-v2/settings/models');
   await expect(page.getByText('Suggested on a 2 GB server')).toBeVisible();
   await expect(
     page.getByLabel('Free memory when idle', { exact: true }),
