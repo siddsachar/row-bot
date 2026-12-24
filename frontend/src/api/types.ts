@@ -1592,6 +1592,10 @@ export interface ClientTransport {
     command: Wire.KnowledgeMaintenanceCommand,
     signal?: AbortSignal,
   ): Promise<Wire.KnowledgeMaintenanceReceipt>;
+  undoKnowledgeForget?(
+    command: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.KnowledgeForgetUndoReceipt>;
   knowledgeRelations?(
     entity: string,
     cursor?: string,
