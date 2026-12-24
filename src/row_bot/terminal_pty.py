@@ -17,6 +17,7 @@ import platform
 import shutil
 import subprocess
 import threading
+import time
 
 logger = logging.getLogger(__name__)
 
@@ -413,6 +414,9 @@ class PtySession:
 # ═══════════════════════════════════════════════════════════════════════════
 
 _COMMAND_OUTPUT_LIMIT = 256 * 1024
+# How long a command's terminal waits, quiet, after its program ends on Windows for output still on its way.
+_EXIT_DRAIN_SECONDS = 1.0
+_now = time.monotonic
 
 
 class CommandPty:
@@ -433,6 +437,9 @@ class CommandPty:
         self._buffer: list[str] = []
         self._buffered = 0
         self._ended = threading.Event()
+        self._last_output = 0.0
+        self._exited_at: float | None = None
+        self._released = False
         environment = dict(env)
         environment.setdefault("TERM", "xterm-256color")
         if _IS_WINDOWS:
@@ -464,6 +471,7 @@ class CommandPty:
 
     def _keep(self, data: str) -> None:
         with self._lock:
+            self._last_output = _now()
             self._buffer.append(data)
             self._buffered += len(data)
             while self._buffered > _COMMAND_OUTPUT_LIMIT and len(self._buffer) > 1:
@@ -538,8 +546,35 @@ class CommandPty:
         """The program still runs, or its last output is still being read."""
         if self._closed:
             return False
-        running = self._process.isalive() if _IS_WINDOWS else self._process.poll() is None
-        return running or not self._ended.is_set()
+        if not _IS_WINDOWS:
+            return self._process.poll() is None or not self._ended.is_set()
+        if self._process.isalive():
+            return True
+        if self._ended.is_set():
+            return False
+        # ConPTY keeps the terminal's output open after its program ends, so when the program's last output was
+        # read before it exited, the reader waits for an end of file that never comes. Output still on its way
+        # gets a short quiet while to arrive; then the program has ended, and its terminal is let go.
+        now = _now()
+        with self._lock:
+            if self._exited_at is None:
+                self._exited_at = now
+            quiet_since = max(self._exited_at, self._last_output)
+        if now - quiet_since < _EXIT_DRAIN_SECONDS:
+            return True
+        self._release()
+        return False
+
+    def _release(self) -> None:
+        """Close an ended program's terminal (Windows), so the reader's waiting read returns and its thread
+        ends, keeping the output not handed over yet; ``close()`` still drops it."""
+        if self._released:
+            return
+        self._released = True
+        try:
+            self._process.close(force=True)
+        except Exception:
+            logger.debug("Letting an ended command's terminal go failed", exc_info=True)
 
     def close(self) -> None:
         """Stop the program (and anything it started in its terminal) and close the terminal."""
@@ -548,7 +583,8 @@ class CommandPty:
         self._closed = True
         try:
             if _IS_WINDOWS:
-                self._process.close(force=True)
+                if not self._released:
+                    self._process.close(force=True)
             else:
                 import signal
 
