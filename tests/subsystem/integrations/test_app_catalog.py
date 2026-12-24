@@ -146,6 +146,9 @@ def test_elevenlabs_is_known_by_any_of_its_addresses_and_says_what_its_permissio
         cfg = {"transport": "streamable_http", "url": region.endpoint + "/"}
         assert apps.match(apps.recipe_refs(cfg)) is app and apps.way_of(cfg) == (app, hosted)
     assert [region.label for region in hosted.regions] == ["US / global", "EU", "India", "Singapore"]
+    # The address in ElevenLabs' own Registry record is the same way, and never a fifth region to choose.
+    assert apps.way_of({"transport": "streamable_http", "url": "https://api.us.elevenlabs.io/v1/mcp"}) == (app, hosted)
+    assert hosted.makes and not any(way.makes for other in apps.catalog()[0].values() for way in other.ways if other is not app)
     assert {scope.name for scope in hosted.scopes if scope.spends} == {
         "text_to_speech", "voice_generation", "image_video_generation"}
     assert {scope.name for scope in hosted.scopes if scope.reads} == {
@@ -154,7 +157,9 @@ def test_elevenlabs_is_known_by_any_of_its_addresses_and_says_what_its_permissio
     assert apps.way_of({"command": "uvx", "args": ["elevenlabs-mcp"]}) == (app, local)
     assert (local.lifecycle, local.lead, local.successor in hosted.refs()) == ("archived", False, True)
     # Another path or another host is not a reviewed way, and a look-alike host is not the app.
-    assert apps.way_of({"url": "https://api.elevenlabs.io/v2/other"}) is None
+    for url in ("https://api.elevenlabs.io/v2/other", "http://api.elevenlabs.io/v1/mcp", "https://api.elevenlabs.io:8443/v1/mcp",
+                "https://someone@api.elevenlabs.io/v1/mcp", "https://elsewhere.example.test/v1/mcp"):
+        assert apps.way_of({"url": url, "source": {"marketplace": "curated", "id": "elevenlabs-mcp"}}) is None, url
     assert apps.match(apps.recipe_refs({"url": "https://api.elevenlabs.io.example.test/v1/mcp"})) is None
     assert apps.verified(app, apps.registry_refs("io.elevenlabs/mcp"))
     assert not apps.verified(app, apps.registry_refs("com.example/elevenlabs"))
