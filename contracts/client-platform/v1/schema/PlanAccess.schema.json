@@ -8,6 +8,11 @@
           "title": "Always Asks",
           "type": "boolean"
         },
+        "beyond_sign_in": {
+          "default": false,
+          "title": "Beyond Sign In",
+          "type": "boolean"
+        },
         "description": {
           "default": "",
           "maxLength": 512,
@@ -19,7 +24,8 @@
             "read_only",
             "mutation",
             "interaction",
-            "unknown"
+            "unknown",
+            "spends"
           ],
           "title": "Effect",
           "type": "string"
@@ -33,6 +39,7 @@
           "enum": [
             "use",
             "ask",
+            "first",
             "off"
           ],
           "title": "State",
@@ -42,6 +49,11 @@
           "maxLength": 128,
           "title": "Title",
           "type": "string"
+        },
+        "uses_credits": {
+          "default": false,
+          "title": "Uses Credits",
+          "type": "boolean"
         },
         "view": {
           "default": false,

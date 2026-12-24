@@ -52,22 +52,38 @@ def test_a_way_that_matches_its_review_is_silent():
     ({**GOOD, "status": 308, "moved_to": "https://mcp.example.com/v2"}, "change", "redirects to"),
     ({**GOOD, "cimd": False, "dcr": True}, "act", "no longer accepts Row-Bot's published client metadata"),
     ({**GOOD, "scopes": ["read"]}, "change", "no longer offers `write`"),
-    ({**GOOD, "issuer": "", "metadata": False}, "change", "publishes no sign-in metadata"),
-    ({"status": 200, "issuer": "", "cimd": False, "dcr": False, "scopes": []}, "look", "without a sign-in"),
+    ({**GOOD, "issuer": "", "metadata": False}, "act", "can't be signed in to with Row-Bot: it publishes no sign-in metadata"),
+    ({**GOOD, "stops": "its sign-in service calls itself `x`"}, "act", "can't be signed in to with Row-Bot: its sign-in service"),
 ])
 def test_what_changed_decides_who_must_act(seen, level, says):
     ((found, what),) = drift(seen)
     assert found == level and says in what
 
 
-@pytest.mark.parametrize("seen", [{**GOOD, "issuer": "", "metadata": False},
-                                  {"status": 200, "issuer": "", "cimd": False, "dcr": False, "scopes": []}])
-def test_a_vendors_known_habit_is_not_told_again_every_week(seen):
-    assert len(drift(seen)) == 1 and drift(seen, seen) == []
+def test_a_vendors_known_habit_is_not_told_again_every_week():
+    seen, with_key = {"status": 200, "issuer": "", "cimd": False, "dcr": False, "scopes": []}, apps.Way(
+        **{**WAY.__dict__, "auth": "api_key", "client": "", "scopes": ()})
+    assert drift(seen, way=with_key) == [("look", "answered 200 without a key")] and drift(seen, seen, way=with_key) == []
 
 
-def test_metadata_that_goes_away_is_still_told():
-    assert drift({**GOOD, "issuer": "", "metadata": False}, GOOD) == [("change", "publishes no sign-in metadata any more")]
+def test_a_sign_in_that_can_not_start_is_told_until_it_can_whatever_was_accepted():
+    for seen in ({**GOOD, "issuer": "", "metadata": False}, {**GOOD, "stops": "it publishes no sign-in metadata"}):
+        assert drift(seen, GOOD) == drift(seen, seen) and drift(seen, seen)[0][0] == "act"
+
+
+def test_a_sign_in_row_bot_does_not_offer_is_settled_until_it_could_work(monkeypatch):
+    monkeypatch.setattr(apps, "cannot_sign_in", lambda url: url == URL)
+    assert drift({**GOOD, "stops": "its sign-in service calls itself `x`"}) == []
+    ((level, what),) = drift(GOOD)
+    assert level == "look" and "could be signed in to now" in what
+
+
+def test_an_app_that_answers_before_its_sign_in_is_fine_where_row_bot_can_start_one():
+    assert drift({**GOOD, "status": 200}) == []
+    only_recognised = apps.Way(**{**WAY.__dict__, "endpoint": "https://mcp.example.com/new", "also": (URL,)})
+    ((level, what),) = drift({**GOOD, "status": 200}, way=only_recognised)
+    assert level == "change" and "no reviewed way that signs in" in what
+    assert drift({**GOOD, "status": 200}, way=COMMUNITY)[0][0] == "change"
 
 
 def test_only_an_official_way_turns_the_run_red():
@@ -177,10 +193,10 @@ def test_a_missing_package_is_gone_but_a_busy_registry_is_only_unread():
     assert health.read_package("npm:x", answer(502)) == {"error": "HTTP 502"}
 
 
-def record(name, status="active"):
+def record(name, status="active", url="https://mcp.example.com/other"):
     (entry,) = marketplace.registry_entries({"servers": [{
         "server": {"name": name, "version": "1.0.0", "description": "Fixture",
-                   "remotes": [{"type": "streamable-http", "url": "https://mcp.example.com/mcp"}]},
+                   "remotes": [{"type": "streamable-http", "url": url}]},
         "_meta": {"io.modelcontextprotocol.registry/official": {"status": status, "updatedAt": "2026-12-01T00:00:00Z"}}}]})
     return entry
 
@@ -192,6 +208,12 @@ def test_registry_changes_are_told_only_for_known_vendors(monkeypatch):
         record("com.example.labs/new"), record("com.stranger/example")], ["com.example/closed", "com.stranger/closed"])
     assert [(f.level, f.app) for f in found] == [("change", "Example"), ("look", "Example"), ("change", "Example")]
     assert "com.example/old" in found[0].what and "com.example.labs/new" in found[1].what and "was deleted" in found[2].what
+
+
+def test_a_record_for_an_address_the_directory_has_is_no_news(monkeypatch):
+    monkeypatch.setattr(apps, "match", lambda refs: None)
+    assert health.compare_registry({"example": APP}, [record("com.example.labs/same", url=URL)], []) == []
+    assert len(health.compare_registry({"example": APP}, [record("com.example.labs/new")], [])) == 1
 
 
 def test_vendors_text_never_becomes_markup_a_mention_or_an_instruction():
@@ -284,6 +306,34 @@ def test_one_probe_sends_no_credentials_and_reads_only_published_metadata(monkey
     assert [request.method for request in sent] == ["POST", "GET", "GET"]
     assert json.loads(sent[0].content)["method"] == "initialize"
     assert not any({"authorization", "cookie"} & {name.lower() for name in request.headers} for request in sent)
+
+
+@pytest.mark.parametrize(("reviewed", "resource", "issuer", "says"), [
+    (True, URL, "https://auth.example.com", ""),
+    (True, URL, "https://auth.example.com/{tenantid}", "calls itself"),
+    (True, "https://mcp.example.com/another", "https://auth.example.com", "is about"),
+    (True, "", "", "publishes no sign-in metadata"),
+    (False, URL, "https://auth.example.com", None),  # Row-Bot starts none there, so nothing more is read.
+])
+def test_a_server_that_answers_openly_is_judged_as_row_bots_sign_in_would(monkeypatch, reviewed, resource, issuer, says):
+    async def no_wait(seconds):
+        return None
+
+    def answer(request):
+        path = request.url.path
+        if request.method == "POST":
+            return httpx.Response(200, json={})
+        if resource and path.startswith("/.well-known/oauth-protected-resource"):
+            return httpx.Response(200, json={"resource": resource, "authorization_servers": ["https://auth.example.com"]})
+        if path == "/.well-known/oauth-authorization-server" and request.url.host == "auth.example.com":
+            return httpx.Response(200, json={
+                "issuer": issuer, "authorization_endpoint": "https://auth.example.com/a",
+                "token_endpoint": "https://auth.example.com/t", "response_types_supported": ["code"]})
+        return httpx.Response(404)
+    monkeypatch.setattr(auth, "PublicTransport", lambda: httpx.MockTransport(answer))
+    monkeypatch.setattr(apps, "signs_in_at", lambda url: reviewed)
+    seen = asyncio.run(health.look_at_all([URL], wait=no_wait))[URL]
+    assert seen["status"] == 200 and (seen.get("metadata") is None if says is None else says in seen.get("stops", "") and bool(says) == ("stops" in seen))
 
 
 @pytest.fixture

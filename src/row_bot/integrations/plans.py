@@ -238,7 +238,10 @@ def _mcp_steps(row: dict, cfg: dict, intent: str) -> tuple[list[dict], dict, dic
                "downloads": [s["runtime"]["label"] for s in steps if s["type"] == "runtime" and s["state"] == "pending"],
                "access_preset": presets.DEFAULT, "turns_on_mcp": intent != "access" and standalone and not _mcp_on(),
                # Connecting an app is asking to use it: chats can, unless the person later turns that off (B308).
-               "turns_on_chats": intent != "access" and standalone and not _chats_on(), "cleanup": False}
+               "turns_on_chats": intent != "access" and standalone and not _chats_on(), "cleanup": False,
+               # What its sign-in can allow, in the reviewed way's words: agreed to before signing in.
+               "permissions": permissions.offered(cfg) if intent != "access" and setup["auth_mode"] in {"oauth", "unknown"} else [],
+               "makes": intent != "access" and permissions.makes(cfg)}
     declaration = {"transport": cfg.get("transport"), "url": cfg.get("url", ""), "command": cfg.get("command", ""),
                    "args": cfg.get("args", []), "headers": sorted(cfg.get("headers") or {}), "env": sorted(cfg.get("env") or {}),
                    "auth": setup["auth_mode"], "bindings": setup["bindings"], "source": cfg.get("source") or {}}
@@ -529,7 +532,8 @@ def _overrides(value: dict | None) -> dict:
 # --- Runner ------------------------------------------------------------------
 
 def start(ctx: Context, row: dict, reference: dict, *, digest: str, intent: str = "", preset: str = "",
-          plan_id: str = "", overrides: dict | None = None, cleanup: bool = False, background: bool = False) -> dict:
+          plan_id: str = "", overrides: dict | None = None, spends: list[str] | None = None, cleanup: bool = False,
+          background: bool = False) -> dict:
     """Admit one consented plan and run it (in the background when asked) to its first pause."""
     from row_bot.runtime import admissions
     open_plan(ctx, row["id"])  # An abandoned pause on this item expires here, freeing it.
@@ -540,6 +544,9 @@ def start(ctx: Context, row: dict, reference: dict, *, digest: str, intent: str 
         raise PlanError("plan_unsupported")
     if preset and preset not in presets.PRESETS:
         raise PlanError("invalid_access_preset")
+    offered = {item["name"] for item in plan["consent"].get("permissions") or [] if item["kind"] == "spends"}
+    if set(spends or ()) - offered:
+        raise PlanError("plan_changed")  # Only a permission the sheet offered can be ticked.
     installed = row["lifecycle"] != "available"
     target = row.get("target") if installed else None
     reference = dict(reference)
@@ -556,7 +563,7 @@ def start(ctx: Context, row: dict, reference: dict, *, digest: str, intent: str 
         preset = current if current in presets.PRESETS else "read_only" if limited else presets.DEFAULT
     record = {**plan, "plan_id": plan_id, "owner": ctx.owner_id, "state": "running", "preset": preset or presets.DEFAULT,
               "_keep_off": plan["intent"] in _KEEPS_STATE and row["lifecycle"] != "installed",
-              "overrides": _overrides(overrides), "reference": {k: v for k, v in reference.items() if k != "cfg"},
+              "_spends": sorted(set(spends or ())), "overrides": _overrides(overrides), "reference": {k: v for k, v in reference.items() if k != "cfg"},
               "target": None if target in (None, {"kind": "standalone"}) else target,
               "server_id": row["owner_ref"] if row["kind"] == "mcp" and installed else None, "_commands": {},
               # Agreed to let chats use apps (half of "Use apps"): only while its settings stay as they were (B308).
@@ -1245,15 +1252,27 @@ def _limited(record: dict) -> bool:
 
 def _reads_why(cfg: dict, name: str) -> str:
     """Why a sign-in only reads: that was all Row-Bot asked for, or all it was given."""
-    return (f"{name} allowed read access only." if permissions.asked_reads_only(cfg) is False
+    if permissions.asked_reads_only(cfg) is False:
+        return (f"{name} allowed looking things up and using credits only." if permissions.paid(cfg)
+                else f"{name} allowed read access only.")
+    return (f"{name} was asked for what you ticked only." if permissions.ticked(cfg)
             else f"{name} was asked for read access only.")
 
 
 def _wants_changes(record: dict) -> bool:
-    catalog = (_saved(record["target"], record["server_id"])[1].get("tools") or {}).get("catalog") or {}
+    cfg = _saved(record["target"], record["server_id"])[1]
+    catalog = (cfg.get("tools") or {}).get("catalog") or {}
     return record["preset"] != "read_only" or any(
-        state != "off" and (catalog.get(name) or {}).get("effect") != "read_only"
+        state != "off" and _beyond_sign_in(cfg, name, catalog.get(name) or {})
         for name, state in (record.get("overrides") or {}).items())
+
+
+def _beyond_sign_in(cfg: dict, name: str, tool: dict) -> bool:
+    """Whether a tool needs more than a sign-in made to look things up: a change, or using credits the person
+    didn't allow when signing in."""
+    if presets.spends(tool):
+        return not permissions.may_spend(cfg, name)
+    return tool.get("effect") != "read_only" and (bool(tool.get("destructive")) or not permissions.may_spend(cfg, name))
 
 
 def _mcp_sign_in(ctx: Context, record: dict, step: dict) -> str:
@@ -1285,11 +1304,14 @@ def _mcp_sign_in(ctx: Context, record: dict, step: dict) -> str:
     asked = permissions.asked_reads_only(_saved(record["target"], record["server_id"])[1]) if record["intent"] == "sign_in" else None
     read_only = step["type"] == "sign_in" and (
         asked if asked is not None else record["preset"] == "read_only" or _limited(record))
+    # Permissions that use credits: those ticked now, and those its last sign-in to look things up had.
+    also = tuple(sorted({*record.get("_spends", []), *permissions.ticked(
+        _saved(record["target"], record["server_id"])[1])})) if read_only else ()
     record[key] = str(uuid4())
     _save(record)
     result = execute_auth(owner_id=ctx.owner_id, command_id=record[key], server_id=record["server_id"],
         configuration_revision=revision, action="start", mode="oauth", label=record["name"], redirect_uri=callback,
-        client=client, metadata_document=step["sign_in"].get("method") == "oauth_cimd", read_only=read_only,
+        client=client, metadata_document=step["sign_in"].get("method") == "oauth_cimd", read_only=read_only, also=also,
         validate=ctx.validate, validate_review=_bound(review), target=record["target"], delivery=delivery)
     _show_sign_in(step, result)
     return "sign_in"
@@ -1320,7 +1342,7 @@ def _sign_in_client(ctx: Context, record: dict, step: dict) -> tuple[dict | None
     def found() -> dict:
         if record.get("_signs_in") is None:
             try:
-                record["_signs_in"] = auth.discover_sign_in(_address(cfg))
+                record["_signs_in"] = auth.discover_sign_in(_address(cfg), reviewed=_reviewed_sign_in(cfg))
             except auth.McpAuthError:
                 record["_signs_in"] = {"required": True}  # Unreachable now; the SDK's own discovery reports it when signing in.
         return record["_signs_in"]
@@ -1452,6 +1474,11 @@ def _address(cfg: dict) -> str:
     return inputs.resolve(cfg, {}, partial=True)["url"] if cfg.get("inputs") else cfg.get("url", "")
 
 
+def _reviewed_sign_in(cfg: dict) -> bool:
+    """Whether the directory says this connection's app signs in, and the person gave it no header of their own."""
+    return not cfg.get("headers") and apps.signs_in_at(_address(cfg))
+
+
 def _stepped_up(record: dict) -> bool:
     """Whether this plan signed in again to make changes."""
     return any(s["type"] == "allow_changes" and s["state"] == "done" for s in record["steps"])
@@ -1467,13 +1494,18 @@ def _mcp_test(ctx: Context, record: dict, step: dict) -> str:
         # One unauthenticated request shows whether the app asks for a sign-in; if it does, sign in first.
         from row_bot.mcp_client.auth import McpAuthError, discover_sign_in
         try:
-            record["_signs_in"] = discover_sign_in(_address(_saved(record["target"], record["server_id"])[1]))
+            cfg = _saved(record["target"], record["server_id"])[1]
+            record["_signs_in"] = discover_sign_in(_address(cfg), reviewed=_reviewed_sign_in(cfg))
         except McpAuthError:
             record["_signs_in"] = {"required": False}  # Unreachable: the connection check says why.
         if record["_signs_in"]["required"]:
             sign_in.update(state="pending", message="")
             step["state"] = "pending"
             return "again"
+        if record["_signs_in"].get("unpublished"):
+            from row_bot.application.client_mcp_auth import PROBLEMS
+            del record["_signs_in"]  # Trying again asks again.
+            raise PlanError("sign_in_failed", PROBLEMS["mcp_sign_in_not_published"])
     outcome = _connection(ctx, record, "test:probe", "test")
     if outcome.get("state") == "tested":
         record["_test"] = outcome["command_id"]
@@ -1553,10 +1585,10 @@ _LISTED = 256  # As many tools as Access lists (PlanStep's access).
 
 def _listed(tools: list[dict]) -> list[dict]:
     """The tools Access lists. Past the limit, those that only look things up are left out first: what the person
-    agrees to always shows the tools that change things."""
+    agrees to always shows the tools that change things or use credits."""
     if len(tools) <= _LISTED:
         return tools
-    looks_up = [tool["effect"] == "read_only" and not presets.locked(tool) for tool in tools]
+    looks_up = [tool["effect"] == "read_only" and not presets.spends(tool) and not presets.locked(tool) for tool in tools]
     kept = sorted(range(len(tools)), key=lambda n: (looks_up[n], n))[:_LISTED]
     return [tools[n] for n in sorted(kept)]
 
@@ -1565,11 +1597,14 @@ def _note(target: dict | None, server_id: str, name: str, tools: list[dict]) -> 
     from row_bot.mcp_client.conflicts import overlap_note
     saved = _saved(target, server_id)
     shown = name if len(name) <= 40 else name[:39] + "…"  # So the first two sentences always fit together.
-    reads = ((saved[1].get("auth") or {}).get("read_only") is True
-             and _reads_why(saved[1], shown)
-             + f" Allowing changes asks {shown if len(shown) <= 28 else 'the app'} for your OK once more.")
+    more, reads = _more_note(saved[0], shown, tools), ""
+    if (saved[1].get("auth") or {}).get("read_only") is True:
+        why, beyond = _reads_why(saved[1], shown), permissions.beyond(saved[1])
+        allow = f"Allowing more asks {shown if len(shown) <= 28 else 'the app'} for your OK once more."
+        cannot = f"It can't {beyond} yet. " if beyond else ""
+        reads = f"{why} {cannot if len(more) + len(why) + len(cannot) + len(allow) < 254 else ''}{allow}"
     said = ""
-    for note in (_more_note(saved[0], shown, tools), reads, overlap_note(*saved)):
+    for note in (more, reads, overlap_note(*saved)):
         if note and len(said) + len(note) < 256:  # Whole sentences only: a note is never cut short.
             said = f"{said} {note}".strip()
     return said
@@ -1586,13 +1621,22 @@ def _more_note(server: str, name: str, tools: list[dict]) -> str:
     return f"This list shows {_LISTED} of {len(tools)} tools; the rest follow this access." if len(tools) > _LISTED else ""
 
 
+def _marked(record: dict) -> tuple[str, dict]:
+    """A saved connection, with the tools its reviewed way says use credits marked as the runtime treats them."""
+    name, cfg = _saved(record["target"], record["server_id"])
+    cfg = copy.deepcopy(cfg)
+    permissions.mark_spending(cfg)
+    return name, cfg
+
+
 def _tools(ctx: Context | None, record: dict) -> list[dict]:
     """The tools to choose access for, with the safety recorded for each: tested ones while
     connecting, otherwise the ones already accepted."""
     if not record.get("_test"):
-        catalog = (_saved(record["target"], record["server_id"])[1].get("tools") or {}).get("catalog") or {}
+        catalog = (_marked(record)[1].get("tools") or {}).get("catalog") or {}
         return [{"name": n, "description": str(r.get("description") or ""), "effect": r.get("effect", "unknown"),
-                 "destructive": bool(r.get("destructive")), "requires_approval": bool(r.get("requires_approval"))}
+                 "destructive": bool(r.get("destructive")), "requires_approval": bool(r.get("requires_approval")),
+                 **({"spends": True} if presets.pays(r) else {})}
                 for n, r in sorted(catalog.items()) if isinstance(r, dict)]
     from row_bot.application.capability_catalog_controls import tested_tools
     try:
@@ -1604,12 +1648,19 @@ def _tools(ctx: Context | None, record: dict) -> list[dict]:
                         else "plan_changed") from None
 
 
-def _tool_view(tool: dict, state: str) -> dict:
+def _tool_view(tool: dict, state: str, cfg: dict) -> dict:
     # In words as chats name it ("createJiraIssue" -> "Create jira issue"), never squashed into one word.
     words = " ".join(re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", tool["name"]).replace("_", " ").replace("-", " ").split())
     return {"name": tool["name"][:256], "title": (words[:1].upper() + words[1:].lower())[:128],
-            "description": sources.plain_text(tool.get("description", ""), 512), "effect": tool["effect"], "state": state,
+            "description": sources.plain_text(tool.get("description", ""), 512),
+            "effect": "spends" if presets.spends(tool) else tool["effect"], "state": state,
+            "uses_credits": presets.pays(tool), "beyond_sign_in": _beyond_sign_in(cfg, tool["name"], tool),
             "always_asks": presets.locked(tool), "view": bool(tool.get("view")), "view_only": tool.get("view_only") is True}
+
+
+def saved_connection(row: dict) -> dict:
+    """An installed connection's saved settings, as they are."""
+    return _saved(row.get("target"), row["owner_ref"])[1]
 
 
 def current_access(row: dict) -> dict | None:
@@ -1617,10 +1668,11 @@ def current_access(row: dict) -> dict | None:
     if row["kind"] != "mcp" or row["lifecycle"] == "available":
         return None
     record = {"target": row.get("target"), "server_id": row["owner_ref"]}
-    saved = (_saved(record["target"], record["server_id"])[1].get("tools") or {})
+    cfg = _marked(record)[1]
+    saved = cfg.get("tools") or {}
     tools = _tools(None, record)
     return {"preset": presets.current(saved) if saved.get("catalog") else presets.DEFAULT, "tools_digest": _digest(tools),
-            "tools": [_tool_view(t, presets.actual(saved, t["name"])) for t in _listed(tools)],
+            "tools": [_tool_view(t, presets.actual(saved, t["name"]), cfg) for t in _listed(tools)],
             "note": _note(record["target"], record["server_id"], (row.get("app") or {}).get("name") or row["name"], tools),
             "limited": _limited(record)}
 
@@ -1629,22 +1681,36 @@ def _mcp_access(ctx: Context, record: dict, step: dict) -> str:
     tools = _tools(ctx, record)
     digest, chosen = _digest(tools), record.get("overrides") or {}
     # A re-check keeps the tools accepted before as they are; the preset applies to new ones.
-    saved = (_saved(record["target"], record["server_id"])[1].get("tools") or {}) if record.get("_test") else {}
-    kept = set(saved.get("accepted_names") or [])
+    cfg = _marked(record)[1]
+    saved = (cfg.get("tools") or {}) if record.get("_test") else {}
+    kept, limited = set(saved.get("accepted_names") or []), _limited(record)
 
     def unchanged(tool: dict) -> bool:  # Accepted before, exactly as it is now.
         old = (saved.get("catalog") or {}).get(tool["name"])
         return (tool["name"] in kept and isinstance(old, dict) and old.get("description") == tool.get("description")
-                and old.get("effect") == tool.get("effect") and saved_schema_digest(old) == saved_schema_digest(tool))
+                and old.get("effect") == tool.get("effect") and presets.pays(old) == presets.pays(tool)
+                and saved_schema_digest(old) == saved_schema_digest(tool))
 
     def state(tool: dict) -> str:
         if tool["name"] in chosen:
             return chosen[tool["name"]]
         if tool["name"] in kept:
             return presets.actual(saved, tool["name"])
+        if ticked(tool):
+            return "ask"
         return presets.tool_state(record["preset"], tool)
-    limited = _limited(record)
-    step["access"] = {"preset": record["preset"], "tools_digest": digest, "tools": [_tool_view(t, state(t)) for t in _listed(tools)],
+
+    def ticked(tool: dict) -> bool:
+        """Looking things up, with this use of credits ticked (now, or for the sign-in it has): it asks, every time
+        when it also changes something or Row-Bot can't tell what it does. One that deletes or shares stays off."""
+        if (record["preset"] != "read_only" or tool["name"] in kept or tool.get("destructive") or tool.get("runs_code")
+                or tool["effect"] == "read_only" and not presets.spends(tool)):
+            return False
+        if permissions.saved(cfg) is None:  # The service names no permissions: only the tick says so.
+            return permissions.uses(cfg, tool["name"], record.get("_spends") or [])
+        return permissions.may_spend(cfg, tool["name"]) and (
+            limited or permissions.uses(cfg, tool["name"], record.get("_spends") or []))
+    step["access"] = {"preset": record["preset"], "tools_digest": digest, "tools": [_tool_view(t, state(t), cfg) for t in _listed(tools)],
                       "note": _note(record["target"], record["server_id"], record["name"], tools), "limited": limited}
     # Checked again (new settings, or a sign-in that allows changes): tools exactly as accepted need no new review.
     if ctx.tools_digest == digest or (
@@ -1654,6 +1720,8 @@ def _mcp_access(ctx: Context, record: dict, step: dict) -> str:
             why = _reads_why(_saved(record["target"], record["server_id"])[1], record["name"])
             step["message"] = f"{why} Choose Read only for now."[:512]
             return "access"
+        if any(map(ticked, tools)):  # Accepted with that choice, as if made tool by tool.
+            record["overrides"] = {**{t["name"]: "ask" for t in tools if ticked(t)}, **chosen}
         step["message"] = ""
         return "done"
     step["message"] = "The tools changed. Review them again." if ctx.tools_digest else "Review what this app can do, then allow it."

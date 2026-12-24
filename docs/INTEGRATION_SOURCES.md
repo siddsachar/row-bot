@@ -151,13 +151,15 @@ the server publishes; it asks npm, PyPI and GitHub about packages and
 repositories, and the Registry for its changes. An address that doesn't answer,
 answers 404, 405 or 410, or publishes nothing about signing in is asked once more, half a
 minute later, before the answer counts. An address with a part the person fills
-in can't be asked: the report lists it to check by hand. It never signs in, calls
+in can't be asked: the report lists it to check by hand. Whether a sign-in could start
+is judged by the rules Row-Bot's own sign-in follows. It never signs in, calls
 a tool or installs anything, and it changes nothing: ending a way, with a
 successor or a note, is a person's edit.
 
 The run is red only when something needs a person soon: an Official way whose
 address (one people are sent to, not one Row-Bot only recognises) or package is
-gone, moved, deprecated or archived, or that Row-Bot can no longer sign in to; a
+gone, moved, deprecated or archived, or that Row-Bot can't sign in to (said every
+week, whatever was accepted, until the directory or Row-Bot changes); a
 review past its age gate; or the check itself could not see: most addresses in
 one run, or the Registry or GitHub two weeks running. A server that times out or
 turns the check away is "could not be checked", never gone. It counts once two

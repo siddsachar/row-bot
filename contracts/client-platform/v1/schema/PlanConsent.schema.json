@@ -1,4 +1,38 @@
 {
+  "$defs": {
+    "PlanPermission": {
+      "additionalProperties": false,
+      "description": "One thing an app's sign-in can allow, in the words of its reviewed way.",
+      "properties": {
+        "kind": {
+          "enum": [
+            "reads",
+            "changes",
+            "spends"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "label": {
+          "maxLength": 128,
+          "title": "Label",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 256,
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "label",
+        "kind"
+      ],
+      "title": "PlanPermission",
+      "type": "object"
+    }
+  },
   "additionalProperties": false,
   "properties": {
     "access_preset": {
@@ -29,6 +63,19 @@
       },
       "maxItems": 16,
       "title": "Downloads",
+      "type": "array"
+    },
+    "makes": {
+      "default": false,
+      "title": "Makes",
+      "type": "boolean"
+    },
+    "permissions": {
+      "items": {
+        "$ref": "#/$defs/PlanPermission"
+      },
+      "maxItems": 64,
+      "title": "Permissions",
       "type": "array"
     },
     "runs_locally": {
