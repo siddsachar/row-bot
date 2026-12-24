@@ -779,7 +779,8 @@ def _prepare_back_up_now(setting: Setting, value: str) -> Change:
 
         undo = _change(setting, Value(token, found["name"]), Value("deleted", "Deleted"), delete,
                        title="Delete the backup Row-Bot made", description=f"Delete {found['name']}, which Row-Bot "
-                       "made when asked: only that file.", cancelled="The backup was kept.")
+                       "made when asked: only that file.", cancelled="The backup was kept.",
+                       action=Action("Delete", "Deleting the backup…"))
         return replace(undo, undone=f"Undone: deleted the backup Row-Bot made, {found['name']}.")
     if text.lower() not in {"", "now", "yes", "on", "back up", "backup"}:
         raise SettingRefused("Use 'now' to back up into the Backups folder on this computer; Row-Bot backs up "

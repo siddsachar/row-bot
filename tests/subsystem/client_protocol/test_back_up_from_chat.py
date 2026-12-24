@@ -76,6 +76,22 @@ def test_its_undo_deletes_only_the_file_it_made(places, level, person):  # noqa:
     assert data.read_state()["last_backup_name"] is None, "the page no longer offers a backup that's gone"
 
 
+def test_row_bot_asked_to_undo_it_asks_to_delete_that_file_by_name(places, level, person):  # noqa: F811
+    _profile, backups = places
+    found = self_settings.parse_undo(self_settings.change("back_up_now", "now"))
+    [made] = list(backups.iterdir())
+    person["answer"] = False
+
+    assert self_settings.change("back_up_now", found["value"]) == "The backup was kept."
+
+    card = person["cards"][-1]  # "Delete the backup Row-Bot made?", naming the file, with a Delete button.
+    assert (card["change"]["before"], card["change"]["after"]) == ("", "Delete the backup Row-Bot made")
+    assert made.name in card["description"]
+    assert card["change"]["action"] == {"verb": "Delete", "doing": "Deleting the backup…",
+                                        "declined": "The backup was kept."}
+    assert made.exists()
+
+
 def test_its_undo_leaves_a_file_that_changed_since(places, level, person):  # noqa: F811
     _profile, backups = places
     answer = self_settings.change("back_up_now", "now")
