@@ -123,6 +123,11 @@ class Source:
                 "enabled": self.eligibility == "eligible", "status": "unavailable" if self.access == "unavailable" else "empty",
                 "message": self.message, "fetched_at": None, "snapshot_version": "", "snapshot_digest": "", "truncated": False, **fields}
 
+    def shipped_status(self) -> dict:
+        """The status of a catalog that is a file of the pack: it says so when the pack was refused."""
+        refused = pack.message()
+        return self.status(status="unavailable", message=refused) if refused else self.status(status="cached")
+
     def search(self, search: Search) -> Found:
         return Found(statuses=[self.status()])
 
@@ -261,8 +266,7 @@ class Curated(_McpCatalog):
 
     def search(self, search: Search) -> Found:
         found = super().search(search)
-        refused = pack.message()
-        found.statuses.append(self.status(status="unavailable", message=refused) if refused else self.status(status="cached"))
+        found.statuses.append(self.shipped_status())
         return found
 
 
@@ -664,7 +668,7 @@ class FeaturedSkills(Source):
             if matches(search.query, skill["name"], skill["summary"], skill["publisher"], *skill["synonyms"], *skill["jobs"],
                        app.name if app else ""):
                 found.add(*self.row(skill, installed))
-        found.statuses.append(self.status(status="cached"))
+        found.statuses.append(self.shipped_status())
         return found
 
     def lookup(self, reference: str) -> dict | None:

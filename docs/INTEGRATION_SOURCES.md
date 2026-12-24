@@ -90,8 +90,9 @@ before it reads any of them, and never contacts a network to do it.
 - A good pack is copied to `catalogs/pack/` in the data folder at start-up.
 - A shipped pack that is unsigned, changed, incomplete, made for another version
   of Row-Bot or signed by another key is refused whole. The kept copy is used if
-  it still verifies. With none, the catalogs are empty and say so; installed
-  apps are untouched.
+  it still verifies. With none, the catalogs are empty, the Apps and Skills pages
+  say the catalog couldn't be checked, and connected apps and their access are
+  untouched.
 - Between releases the file is `{"development": true}`: catalog files change
   freely, and the release gate refuses that build. The marker counts only in the
   application folder, never in the data folder.

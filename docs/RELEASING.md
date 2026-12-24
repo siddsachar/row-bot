@@ -115,8 +115,11 @@ Node 24.15.0, `npm ci --ignore-scripts`), and the build scripts stage it into
    `uv run python scripts/catalog_pack.py check`.
 
    Then the owner [signs the app catalog](#sign-the-app-catalog) on the signing
-   machine and commits `src/row_bot/integrations/catalog_pack.json`. Any later
-   change to a catalog file on the branch needs it signed again.
+   machine and commits `src/row_bot/integrations/catalog_pack.json`. One
+   signature covers the version and all its release candidates: cutting the next
+   one keeps a catalog that is signed for the version, and refreshes nothing.
+   Only a change to a catalog file needs it signed again. To refresh it anyway,
+   run `uv run python scripts/catalog_pack.py develop` before the cut.
 
    Then sweep the human-facing text: `RELEASE_NOTES.md`, `README.md` and the
    version sentence on `docs-site/docs/index.mdx` (publish again if you change
@@ -222,8 +225,9 @@ the repository: `scripts/catalog_pack.py` refuses to make or use it there.
    `PUBLIC_KEYS` in `src/row_bot/integrations/pack.py`, in a pull request that
    says so. It must be merged before the first pack is signed.
 
-**Every release**, once `cut_release.py` has refreshed the catalog and before
-the release-prep pull request is opened, on the signing machine:
+**Once per version**, and again only when a catalog file changed: after
+`cut_release.py` has refreshed the catalog and before the release-prep pull
+request is opened, on the signing machine:
 
 - [ ] Check out the release-prep branch and review the catalog's changes.
 - [ ] Sign it and enter the passphrase. It runs the directory checks again and
@@ -241,9 +245,11 @@ the release-prep pull request is opened, on the signing machine:
       ```
 
 `release.yml` runs `verify` in its `release-gate` before anything builds, and
-refuses a catalog that is not signed for the version it releases (a dry run
-skips it). A pack is signed for one version, so a release candidate and the
-final release are each signed.
+refuses a catalog that is not signed for the version it releases, or whose
+Registry snapshot is more than 30 days old (a dry run skips it). A pack is signed
+for the base version, so one signature for 5.6.0 covers 5.6.0-rc.1, every later
+candidate and 5.6.0 itself, but not 5.6.1. If the candidates outlast the 30 days,
+refresh the catalog and sign it again.
 
 **After a release**, the first pull request that changes a catalog file runs
 `uv run python scripts/catalog_pack.py develop`. It marks the catalog as a

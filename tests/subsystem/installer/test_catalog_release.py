@@ -61,12 +61,44 @@ def test_a_fresh_catalog_is_signed_for_this_version_and_the_app_accepts_it(machi
     assert release.check(now=NOW) == []
     manifest = release.sign(key_file, PASSPHRASE, now=NOW)
     assert manifest["release"] == "9.8.7" and manifest["captured_at"] == NOW
-    assert release.verify_release("9.8.7") == manifest
+    assert release.verify_release("9.8.7", now=NOW) == manifest
     assert pack.resolve().state == "signed"
-    with pytest.raises(release.Refused, match=r"signed for 9\.8\.7, not 9\.9\.0"):
-        release.verify_release("9.9.0")
     again = release.sign(key_file, PASSPHRASE, now=NOW)
     assert again["version"] == manifest["version"] + ".2"
+
+
+@pytest.mark.parametrize("signed_at", ["9.8.7", "9.8.7-rc.1", "9.8.7-beta.2"])
+def test_one_signature_covers_a_version_and_its_candidates(machine, key_file, monkeypatch, signed_at):
+    monkeypatch.setattr(release, "release_version", lambda: signed_at)
+    manifest = release.sign(key_file, PASSPHRASE, now=NOW)
+    assert manifest["release"] == "9.8.7"
+    for version in ("9.8.7", "9.8.7-rc.1", "9.8.7-rc3", "9.8.7-rc.12", "9.8.7-beta.2"):
+        assert release.verify_release(version, now=NOW) == manifest
+    for version in ("9.8.8", "9.8.8-rc.1", "9.8.6", "9.9.0", "9.8.70", "9.8.7.1", "19.8.7"):
+        with pytest.raises(release.Refused, match=r"signed for 9\.8\.7, not "):
+            release.verify_release(version, now=NOW)
+    for version in ("", "latest", "9.8.7-final", "9.8.7.post1", "9.8.7+local"):
+        with pytest.raises(release.Refused, match="not a version|neither a release"):
+            release.verify_release(version, now=NOW)
+
+
+def test_a_changed_catalog_needs_a_new_signature_for_the_next_candidate(machine, key_file):
+    release.sign(key_file, PASSPHRASE, now=NOW)
+    path = pack.shipped("skills.json")
+    path.write_bytes(path.read_bytes().replace(b"[]", b"[ ]"))
+    with pytest.raises(release.Refused, match="pack_part_changed"):
+        release.verify_release("9.8.7-rc.2", now=NOW)
+    release.develop(pack.shipped_manifest())
+    release.sign(key_file, PASSPHRASE, now=NOW)
+    release.verify_release("9.8.7-rc.2", now=NOW)
+
+
+def test_the_gate_refuses_a_catalog_older_than_thirty_days(machine, key_file):
+    """Signed at the most its own check allows, it can still be released up to 30 days after it was read."""
+    release.sign(key_file, PASSPHRASE, now=NOW + 14 * 86400)
+    release.verify_release("9.8.7", now=NOW + 30 * 86400)
+    with pytest.raises(release.Refused, match="at most 30 days old"):
+        release.verify_release("9.8.7", now=NOW + 30 * 86400 + 60)
 
 
 def test_the_gate_refuses_a_development_or_changed_catalog(machine, key_file):

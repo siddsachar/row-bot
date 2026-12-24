@@ -382,6 +382,48 @@ it('puts your apps first, attention first, and only searches online when asked',
   );
 });
 
+it.each([
+  ['/settings/apps', 'No apps'],
+  ['/settings/skills', 'No skills'],
+  ['/settings/apps?q=notes', 'No apps'],
+])(
+  'says the catalog could not be checked, never that there is nothing (%s)',
+  async (path, empty) => {
+    const integrationItems = vi.fn(async ({ scope }: { scope: string }) =>
+      scope === 'installed'
+        ? page([
+            entry({
+              id: 'mcp:a',
+              name: 'My notes',
+              installed: true,
+              lifecycle: 'installed',
+              readiness: 'ready',
+            }),
+          ])
+        : page(
+            [],
+            [
+              { source: 'builtin', status: 'cached', message: 'Built in.' },
+              {
+                source: 'recommended',
+                status: 'unavailable',
+                message: 'Update or reinstall Row-Bot to get it back.',
+              },
+            ],
+          ),
+    );
+    show(path, { integrationItems });
+    const notice = await screen.findByRole('alert');
+    expect(notice).toHaveTextContent("Couldn't check the app catalog");
+    expect(notice).toHaveTextContent('Update or reinstall Row-Bot');
+    expect(screen.queryByText(new RegExp(empty))).toBeNull();
+    if (path.startsWith('/settings/apps'))
+      expect(
+        await screen.findByRole('link', { name: /^My notes.*Ready/ }),
+      ).toBeVisible();
+  },
+);
+
 it('a category with nothing on the first page reads on with a loading sign, never "No apps here yet" (G24)', async () => {
   const files = entry({
     id: 'mcp:files',

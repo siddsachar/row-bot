@@ -1,8 +1,8 @@
 """Sign, check and describe the app catalog a release ships (row_bot/integrations/pack.py).
 
     python scripts/catalog_pack.py check                    the directory checks: every part loads, and is recent
-    python scripts/catalog_pack.py sign --key <file>        sign the parts for this version (release machine only)
-    python scripts/catalog_pack.py verify                   what the release gate runs: signed, whole, for this version
+    python scripts/catalog_pack.py sign --key <file>        sign the parts for this version and its candidates (release machine only)
+    python scripts/catalog_pack.py verify                   what the release gate runs: signed, whole, recent, for this version
     python scripts/catalog_pack.py develop                  mark the catalog as a development one, between releases
     python scripts/catalog_pack.py new-key --out <file>     once: make the release key (docs/RELEASING.md)
 
@@ -27,11 +27,14 @@ import sys
 import tempfile
 import time
 
+from packaging.version import InvalidVersion, Version
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
 from row_bot.integrations import pack  # noqa: E402
 
-MAX_AGE_DAYS = 14  # A release ships a catalog refreshed for it.
+MAX_AGE_DAYS = 14  # What is signed was refreshed for this release.
+MAX_RELEASE_AGE_DAYS = 30  # What is released: a signature outlasts a run of release candidates, not a season.
 MIN_PASSPHRASE = 12
 
 
@@ -45,6 +48,17 @@ def release_version(root: Path = ROOT) -> str:
     if not found:
         raise Refused("src/row_bot/version.py has no version")
     return found.group(1)
+
+
+def base_version(version: str) -> str:
+    """The version a pack is signed for: ``5.6.0`` for 5.6.0 and each of its pre-releases."""
+    try:
+        found = Version(version)
+    except InvalidVersion:
+        raise Refused(f"{version!r} is not a version") from None
+    if found.is_postrelease or found.local:
+        raise Refused(f"{version} is neither a release nor one of its candidates")
+    return found.base_version
 
 
 def part_schema(name: str, data: bytes) -> int:
@@ -187,7 +201,7 @@ def sign(key: Path, passphrase: str, *, now: float | None = None) -> dict:
     from row_bot.mcp_client import registry_snapshot
     manifest = build_manifest(pack.shipped, version=next_version(datetime.fromtimestamp(now, timezone.utc),
                                                                  signed_before(target)),
-                              release=release_version(), captured_at=registry_snapshot.read_header()["captured_at"])
+                              release=base_version(release_version()), captured_at=registry_snapshot.read_header()["captured_at"])
     write_manifest(sign_manifest(manifest, private), target)
     return manifest
 
@@ -217,15 +231,20 @@ def write_manifest(envelope: Mapping, target: Path) -> None:
         building.unlink(missing_ok=True)
 
 
-def verify_release(version: str) -> dict:
-    """The shipped manifest, if it is signed, whole and made for this version."""
+def verify_release(version: str, *, now: float | None = None) -> dict:
+    """The shipped manifest, if it is signed, whole, recent and made for this version or the one it is a candidate for."""
+    wanted = base_version(version)
     try:
         manifest = pack.verify(pack.shipped_manifest(), pack.shipped)
     except pack.PackError as exc:
         raise Refused(f"the app catalog is not a signed, intact pack ({exc}): sign it on the signing machine "
                       "with `scripts/catalog_pack.py sign` (docs/RELEASING.md)") from None
-    if manifest.get("release") != version:
-        raise Refused(f"the app catalog was signed for {manifest.get('release')}, not {version}")
+    if manifest.get("release") != wanted:
+        raise Refused(f"the app catalog was signed for {manifest.get('release')}, not {wanted}")
+    age = ((time.time() if now is None else now) - float(manifest["captured_at"])) / 86400
+    if age > MAX_RELEASE_AGE_DAYS:
+        raise Refused(f"the app catalog was read {age:.1f} days ago; a release ships one at most {MAX_RELEASE_AGE_DAYS} days "
+                      "old: refresh it and sign it again (docs/RELEASING.md)")
     return manifest
 
 
@@ -246,8 +265,8 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "sign":
             guard_key_file(args.key)
             manifest = sign(args.key, getpass.getpass("Passphrase of the catalog key: "))
-            print(f"Signed catalog {manifest['version']} for Row-Bot {manifest['release']}: commit {pack.MANIFEST} "
-                  "with the catalog files")
+            print(f"Signed catalog {manifest['version']} for Row-Bot {manifest['release']} and its candidates: commit "
+                  f"{pack.MANIFEST} with the catalog files")
         elif args.command == "verify":
             manifest = verify_release(args.version or release_version())
             print(f"Catalog {manifest['version']} is signed and intact, for Row-Bot {manifest['release']}")

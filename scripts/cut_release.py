@@ -10,7 +10,8 @@ gets the version's section, ending in a "For Hosts" section, when it has none.
 
 It also refreshes what the release bundles: the app catalog (the MCP Registry snapshot and its
 quality signals, then the directory checks), the published docs and the model capabilities.
-Signing the catalog pack is the owner's own step afterwards (scripts/catalog_pack.py).
+Signing the catalog pack is the owner's own step afterwards (scripts/catalog_pack.py), once per
+version: a cut whose catalog is already signed for it, as from the second candidate on, keeps it.
 """
 
 from __future__ import annotations
@@ -158,6 +159,12 @@ def github_token() -> str:
     return found.stdout.strip() if found.returncode == 0 else ""
 
 
+def catalog_is_signed(root: Path, version: str) -> bool:
+    """Whether the catalog is already signed for this version, whole and recent enough to release."""
+    return subprocess.run([sys.executable, str(root / "scripts" / "catalog_pack.py"), "verify", "--version", version],  # noqa: S603
+                          cwd=root, capture_output=True, check=False).returncode == 0
+
+
 def refresh_catalog(root: Path, token: str) -> None:
     """The catalog this release ships: today's Registry, the signals for exactly those records, then the checks."""
     steps = (["build_mcp_registry_snapshot.py", "--sync", "--no-capture"], ["build_catalog_signals.py"],
@@ -180,12 +187,15 @@ def main(argv: list[str] | None = None) -> None:
                              "refuses a catalog that isn't refreshed and signed)")
     args = parser.parse_args(argv)
     version = args.version
-    token = "" if args.no_catalog else github_token()
-    if not token and not args.no_catalog:  # Before any file changes.
+    validate_version(version)
+    signed = catalog_is_signed(args.root, version)
+    refresh = not signed and not args.no_catalog
+    token = github_token() if refresh else ""
+    if refresh and not token:  # Before any file changes.
         raise SystemExit("The catalog's quality signals need GITHUB_TOKEN or `gh auth login`. To refresh the catalog "
                          "another way, pass --no-catalog and follow docs/RELEASING.md.")
     bump(args.root, version)
-    if token:
+    if refresh:
         refresh_catalog(args.root, token)
     if not args.no_docs:
         # The docs site is published once per release, with the version it documents; the landing page isn't
@@ -201,8 +211,12 @@ def main(argv: list[str] | None = None) -> None:
     print(f"1. Write v{version}'s notes in RELEASE_NOTES.md, with its For Hosts section"
           + ("" if not args.no_docs else ", and run `python scripts/docs/publish.py` to publish the docs and "
                                           "`python scripts/refresh_model_capabilities.py` to refresh the model capabilities"))
-    print("2. " + ("Refresh the catalog (docs/RELEASING.md), then sign" if args.no_catalog else "Sign")
-          + " it on the signing machine: `uv run python scripts/catalog_pack.py sign --key <the catalog key file>`")
+    if signed:
+        print("2. The app catalog is already signed for this version and is kept: sign it again only if a catalog file changes")
+    else:
+        print("2. " + ("Refresh the app catalog (docs/RELEASING.md), then sign it" if args.no_catalog else "Sign the app catalog")
+              + " on the signing machine, once for this version and all its candidates: "
+                "`uv run python scripts/catalog_pack.py sign --key <the catalog key file>`")
     print("3. Run `uv run python scripts/run_test_matrix.py pr` and open the release-prep PR (with the docs, the "
           "catalog files and src/row_bot/providers/model_capabilities.json)")
     print(f"4. After it merges and CI / ci-ok is green on the merge commit, tag it v{version},")
