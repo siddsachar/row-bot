@@ -241,6 +241,10 @@ class _McpCatalog(Source):
             evidence_stage="inspected" if self.id == "recommended" else "listed",
             # Set in a reviewed recipe only once a live account worked through Row-Bot (the live harness).
             tested_with_row_bot=self.id == "recommended" and metadata.get("tested_with_row_bot") is True)
+        # Another listing of any address its reviewed way answers at (the Registry's record) is the same server.
+        way = apps.way_at(row["id"], row["canonical_identity"]) if self.id == "recommended" and row["app"] else None
+        transport = (entry.install or {}).get("transport", "")
+        row["identities"] += [mcp_identity({"transport": transport, "url": url}) for url in (way.addresses() if way else ())]
         row["blockers"] += [facts.blocker("note", note) for note in entry.notes[:8]]
         return row, {"kind": "mcp", "entry": entry}
 

@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, fields
 from datetime import date
-from functools import cache
+from functools import cache, lru_cache
 import hashlib
 import json
 from pathlib import Path
@@ -19,7 +19,7 @@ import re
 from typing import Any
 from urllib.parse import urlsplit
 
-from row_bot.integrations import pack
+from row_bot.integrations import inputs, pack
 
 CATEGORIES = ("productivity", "developer", "data", "design", "communication", "finance", "local_tools")
 VARIANTS = ("hosted_mcp", "local_mcp", "package", "account", "channel", "api_key_tool", "broker")
@@ -49,6 +49,7 @@ class Scope:
     label: str
     reads: bool = False
     spends: bool = False
+    tools: tuple[str, ...] = ()  # The tools it lets work (or how their names start), when its own name isn't in theirs.
 
 
 @dataclass(frozen=True)
@@ -64,6 +65,7 @@ class Way:
     auth: str = ""
     endpoint: str = ""  # A hosted way's address: the default region's.
     regions: tuple[Region, ...] = ()  # Every region, the default first, when the vendor has more than one.
+    also: tuple[str, ...] = ()  # Other addresses of the default region, such as the one its Registry record gives.
     read_endpoint: str = ""  # The vendor's own address that can only look things up.
     package: str = ""  # A local way's reference: ``npm:@vendor/server``.
     recipe: str = ""  # The reviewed setup recipe (``recommended_servers.json``) that connects it.
@@ -71,6 +73,7 @@ class Way:
     scopes: tuple[Scope, ...] = ()
     tools: tuple[str, ...] = ()  # What its tools are about, in the vendor's own words.
     lead: bool = False  # The way an app's card opens.
+    makes: bool = False  # Its main job is making things (speech, pictures), so looking things up alone can't do it.
     audience: str = "person"
     lifecycle: str = "active"
     since: str = ""  # When this lifecycle began.
@@ -80,7 +83,7 @@ class Way:
 
     def addresses(self) -> tuple[str, ...]:
         """Every address this way answers at."""
-        return tuple(dict.fromkeys(url for url in (self.endpoint, *(r.endpoint for r in self.regions), self.read_endpoint) if url))
+        return tuple(dict.fromkeys(url for url in (self.endpoint, *(r.endpoint for r in self.regions), *self.also, self.read_endpoint) if url))
 
     def refs(self) -> tuple[str, ...]:
         """The references that attach a record to this way's app."""
@@ -155,7 +158,8 @@ def _address(url: str) -> bool:
 
 
 def _way(row: dict) -> Way:
-    return Way(**{**row, "scopes": tuple(Scope(**scope) for scope in row.get("scopes", ())),
+    return Way(**{**row, "also": tuple(row.get("also", ())),
+                  "scopes": tuple(Scope(**{**scope, "tools": tuple(scope.get("tools", ()))}) for scope in row.get("scopes", ())),
                   "regions": tuple(Region(**region) for region in row.get("regions", ())), "tools": tuple(row.get("tools", ()))})
 
 
@@ -169,7 +173,8 @@ def _valid_ways(app: App) -> bool:
                 or not all(map(_address, way.addresses())) or bool(way.endpoint) != (way.kind == "hosted")
                 or (way.regions and way.regions[0].endpoint != way.endpoint) or not all(region.label for region in way.regions)
                 or len(set(names)) != len(names) or not all(scope.name and 0 < len(scope.label) <= 128 for scope in way.scopes)
-                or any(scope.reads and scope.spends for scope in way.scopes) or type(way.lead) is not bool
+                or any(scope.reads and scope.spends for scope in way.scopes) or type(way.lead) is not bool or type(way.makes) is not bool
+                or any(not re.fullmatch(r"[A-Za-z0-9_-]{3,128}", tool) for scope in way.scopes for tool in scope.tools)
                 or (way.lead and (way.lifecycle not in ("active", "beta") or way.audience != "person"))
                 or (way.lifecycle in _ENDED and not (way.successor or way.note))
                 or (way.successor and way.successor not in known - set(way.refs()))
@@ -236,25 +241,54 @@ def match(refs: list[str]) -> App | None:
     return next((apps[index[ref]] for ref in refs if ref in index), None)
 
 
-def _place(url: str) -> tuple[str, str]:
+def _place(url: str) -> tuple[str, str, str]:
     parts = urlsplit(url)
-    return (parts.hostname or "").lower(), parts.path.rstrip("/")
+    return parts.scheme, parts.netloc.lower(), parts.path.rstrip("/")
+
+
+def _saved_places(cfg: Mapping[str, Any]) -> set[tuple[str, str, str]]:
+    """Every address a connection can reach: the one it saved, or each one its region choice offers."""
+    url, given = str(cfg.get("url") or ""), cfg.get("input_values") or {}
+    if "{" not in url:
+        return {_place(url)}
+    regions = [item for item in cfg.get("inputs") or [] if isinstance(item, Mapping)
+               and item.get("target") == "url_variable" and item.get("choices")]
+    chosen = [given] if not regions or given.get(regions[0]["key"]) else [
+        {**given, regions[0]["key"]: choice} for choice in regions[0]["choices"]]
+    try:
+        return {_place(str(inputs.resolve({**cfg, "input_values": values}, {}, partial=True)["url"])) for values in chosen}
+    except inputs.InputError:
+        return {_place(url)}  # Still a template: known only by that exact template.
 
 
 def way_of(cfg: Mapping[str, Any] | None) -> tuple[App, Way] | None:
-    """The reviewed way a saved connection or a recipe uses: by its recipe, its exact address (any region) or its
-    package. An address only on the same host is the app's (``match``), but not one of its reviewed ways."""
+    """The reviewed way a saved connection or a recipe uses: by its exact address (any region), else its package.
+    An address only on the same host is the app's (``match``), but not one of its reviewed ways, and a recipe's id
+    alone never counts for a connection whose address was changed."""
     cfg = cfg or {}
     source = cfg.get("source")
     recipe = str(source.get("id") or "").lower() if isinstance(source, Mapping) and source.get("marketplace") == "curated" else ""
-    url = str(cfg.get("url") or "")
-    packages = [] if url else recipe_refs(dict(cfg))
-    for app in catalog()[0].values():
-        for way in app.ways:
-            if (recipe and way.recipe == recipe or url and _place(url) in map(_place, way.addresses())
-                    or way.package and way.package in packages):
-                return app, way
-    return None
+    places, packages = _saved_places(cfg) if cfg.get("url") else set(), [] if cfg.get("url") else recipe_refs(dict(cfg))
+    runs = bool(cfg.get("url") or cfg.get("command"))
+    found = [(app, way) for app in catalog()[0].values() for way in app.ways
+             if (places and (places <= set(map(_place, way.addresses())) or {_place(str(cfg["url"]))} <= set(map(_place, way.addresses())))
+                 or way.package and way.package in packages or not runs and recipe and way.recipe == recipe)]
+    return next((pair for pair in found if recipe and pair[1].recipe == recipe), found[0] if found else None)
+
+
+@lru_cache(4096)
+def way_at(entry: str, identity: str) -> Way | None:
+    """The reviewed way a catalog row opens: by its recipe (``mcp:curated:linear-mcp``), or by its source-neutral
+    identity (``mcp:endpoint:sse:host/path`` or ``mcp:npm:@vendor/server@1.2.3``)."""
+    if entry.startswith("mcp:curated:"):
+        found = way_of({"source": {"marketplace": "curated", "id": entry.removeprefix("mcp:curated:")}})
+        return found[1] if found else None
+    kind, _, rest = identity.removeprefix("mcp:").partition(":")
+    if kind == "endpoint":
+        found = way_of({"url": "https://" + rest.partition(":")[2].partition("#")[0]})
+        return found[1] if found else None
+    package = kind + ":" + re.sub(r"(?<=.)@[^/@]*$", "", rest)
+    return next((way for app in catalog()[0].values() for way in app.ways if way.package and way.package == package), None)
 
 
 def _within(host: str, domains: tuple[str, ...]) -> bool:
