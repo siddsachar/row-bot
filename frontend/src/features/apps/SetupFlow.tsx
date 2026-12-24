@@ -497,8 +497,7 @@ export function PlanProgress({
   if (plan.state === 'uncertain')
     return (
       <div className="app-banner" role="status">
-        <LoaderCircle size={16} aria-hidden />
-        <span>Finishing your last change…</span>
+        <span>Row-Bot couldn&apos;t confirm your last change.</span>
         <Button disabled={busy} onClick={() => void control.resume()}>
           Retry
         </Button>

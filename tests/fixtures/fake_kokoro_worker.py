@@ -22,10 +22,10 @@ class _Tone:
         return 0.2 * np.sin(2 * math.pi * 440 * samples / 24_000), 24_000
 
 
-def _load(model: str, voices: str) -> _Tone:
+def load(model: str, voices: str) -> _Tone:
     sum(range(int(float(os.environ.get("ROW_BOT_FAKE_KOKORO_LOAD", "2e8")))))  # holds the GIL throughout
     return _Tone()
 
 
 if __name__ == "__main__":
-    tts_worker.main(load=_load)
+    tts_worker.main(load=load)

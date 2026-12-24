@@ -576,6 +576,10 @@ function Detail({
           : listed;
   const action = entry.next_action;
   const recovering = entry.blockers.some((b) => RECOVERING.includes(b.code));
+  // Still at it (connecting, signing in), or a change whose end Row-Bot can't tell.
+  const unconfirmed = entry.blockers.some(
+    (b) => b.code !== 'change_in_progress' && RECOVERING.includes(b.code),
+  );
   // What Fix fixes, in words: never a lone Fix button (B349).
   const blocking = entry.blockers.find(
     (b) => b.severity === 'blocking' && b.message,
@@ -718,9 +722,13 @@ function Detail({
       {recovering && !control.plan && (
         <div className="app-banner" role="status">
           <span>
-            {still
-              ? 'Still finishing your last change. Try again in a minute.'
-              : 'Finishing your last change…'}
+            {unconfirmed
+              ? still
+                ? "Row-Bot still can't confirm your last change. Try again in a minute."
+                : "Row-Bot couldn't confirm your last change."
+              : still
+                ? 'Still finishing your last change. Try again in a minute.'
+                : 'Finishing your last change…'}
           </span>
           <Button disabled={settling} onClick={() => void settle()}>
             Retry

@@ -651,3 +651,62 @@ def test_discovery_asks_for_and_reads_only_uncompressed_metadata(monkeypatch):
     assert auth.discover_sign_in(MCP) == {"required": True, "issuer": "", "cimd": False, "dcr": False}
     assert asked and all(encoding == "identity" for _, encoding in asked)
     assert not any("oauth-authorization-server" in url for url, _ in asked)  # The packed document was never read.
+
+
+def test_one_apps_waiting_or_interrupted_sign_in_never_marks_a_connected_one(hosted, owner):
+    """Every connection's settings share one file, so one app's sign-in put "needs attention" on Home for each
+    connected app, by the wrong name."""
+    from row_bot.application import client_monitor
+    hosted(dcr=True)
+
+    def connect(name):
+        _, plan = api.read_item(owner_id="owner", item_id=item_id(name))
+        plan_id = str(uuid4())
+        api.start_plan(context(), plan_id=plan_id, item_id=item_id(name), digest=plan["digest"])
+        return plan_id
+
+    def codes(name):
+        return {b["code"] for row in facts.inventory()[0] if row["name"] == name for b in row["blockers"]}
+    first = connect("Notes")
+    approve(until_waiting(first))
+    signed_in(first)
+    paused = plans.resume(context(), first)
+    digest = next(s for s in paused["steps"] if s["type"] == "access")["access"]["tools_digest"]
+    assert plans.resume(context(tools_digest=digest), first)["state"] == "completed"
+    document = json.loads(config.CONFIG_PATH.read_text())
+    document["servers"]["Other"] = {**document["servers"]["Notes"], "enabled": False, "auth": {}, "tools": {}}
+    config.CONFIG_PATH.write_text(json.dumps(document))
+    facts.invalidate()
+    second = connect("Other")
+    until_waiting(second)
+    flow = waiting_flow()
+    try:
+        assert not codes("Notes") & RECOVERING and client_monitor._app_problems() == []
+        assert "change_in_progress" in codes("Other")  # Its own page says it is under way.
+        flow.finished = True  # Read as if its thread ended without recording how (B338).
+        assert not codes("Notes") & RECOVERING and client_monitor._app_problems() == []
+        assert "configuration_recovery" in codes("Other")  # Genuinely unconfirmed: that one still says so.
+    finally:
+        flow.state = "cancelled"
+        flow.event.set()
+
+
+def test_a_connected_apps_interrupted_sign_in_ends_by_itself(hosted, owner):
+    """Signing in again was cut short, but the app still works with the sign-in it had: nothing is left to retry."""
+    from row_bot.application import client_monitor
+    hosted(dcr=True)
+    _, plan = api.read_item(owner_id="owner", item_id=item_id())
+    plan_id = str(uuid4())
+    api.start_plan(context(), plan_id=plan_id, item_id=item_id(), digest=plan["digest"])
+    approve(until_waiting(plan_id))
+    signed_in(plan_id)
+    paused = plans.resume(context(), plan_id)
+    digest = next(s for s in paused["steps"] if s["type"] == "access")["access"]["tools_digest"]
+    assert plans.resume(context(tools_digest=digest), plan_id)["state"] == "completed"
+    server_id = item_id().removeprefix("mcp:")
+    command_id = str(uuid4())
+    admissions.claim_command("owner", command_id, {"command_id": command_id, "type": "mcp.auth.start"}, "settings:mcp",
+        initial_result={"command_id": command_id, "server_id": server_id, "state": "starting",
+                        "_mcp_auth": {"target": None, "server_id": server_id, "credential_ref": "a" * 32}})
+    assert client_monitor._app_problems() == []
+    assert not config.configuration_recovery_required()  # And no other change waits on it.
