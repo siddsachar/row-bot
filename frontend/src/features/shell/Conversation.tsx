@@ -39,7 +39,7 @@ import {
   useShellSettled,
 } from '../../shell-settled';
 import { useOverlay } from '../../ui/overlays';
-import { fitField, useTouchFirst } from '../../ui/use-media';
+import { fitField, stableGutterWidth, useTouchFirst } from '../../ui/use-media';
 import {
   applyComposerEdit,
   enterEdit,
@@ -180,6 +180,7 @@ import {
   useChatTeach,
   useLearningChatMenu,
 } from '../learning/chat-learning';
+import { useForgetChatMenu } from '../knowledge/forget-by-source';
 import { publicBlockText } from './TranscriptBlocks';
 import {
   answerStreaming,
@@ -486,6 +487,8 @@ export default function Conversation({
   // Learning (preview): Teach on replies and failed steps, the chat menu's item.
   const learningChat = useChatTeach(id);
   const learningMenuItem = useLearningChatMenu();
+  // What Row-Bot learned from this chat, forgotten after a count (5.6 F2).
+  const forgetMenuItem = useForgetChatMenu();
   const historyReady =
     Boolean(id) && !state.loadingConversation && state.conversation?.id === id;
   // Incognito (N11): its mark in the header, its words in the composer, its
@@ -507,6 +510,8 @@ export default function Conversation({
   const project = projects.byId(projectId);
   const draft = controller.getDraft(id ?? 'new');
   const voiceScope = controller.dictationScope();
+  // Drawn while the chat opens too; they start nothing until voiceScope is set.
+  const voiceShown = controller.voiceControlsScope();
   const [talkBusy, setTalkBusy] = useState(false);
   // The Agents rail section stays hidden until delegated work exists (B7).
   const [agentsContent, setAgentsContent] = useState<{
@@ -918,10 +923,13 @@ export default function Conversation({
     const transcript = transcriptRef.current;
     const workspace = chatWorkspaceRef.current;
     if (!transcript || !workspace) return;
+    // A hidden chat (Home, a route) measures 0, and the composer would then
+    // move by the gutter in the frame the chat is shown. Its gutter is
+    // stable, so a hidden chat takes the width a stable gutter reserves.
     const measure = () =>
       workspace.style.setProperty(
         '--transcript-scrollbar',
-        `${transcript.offsetWidth - transcript.clientWidth}px`,
+        `${transcript.offsetWidth ? transcript.offsetWidth - transcript.clientWidth : stableGutterWidth()}px`,
       );
     measure();
     if (typeof ResizeObserver === 'undefined') return;
@@ -3156,6 +3164,7 @@ export default function Conversation({
         title: state.conversation?.id === id ? state.conversation.title : '',
         incognito,
       })}
+      forgetMenu={id ? forgetMenuItem({ id, incognito }) : null}
       onOpenSuggestion={(suggestion) => {
         onPanel(suggestion.descriptor);
         controller.dismissSuggestion(suggestion);
@@ -4386,7 +4395,8 @@ export default function Conversation({
                         void projectActions.adoptChatSettings(project, id),
                     }
                   : null;
-              return [move, adopt, item].filter(
+              const forget = id ? forgetMenuItem({ id, incognito }) : null;
+              return [move, adopt, item, forget].filter(
                 (entry): entry is MenuAction => entry !== null,
               );
             })()}
@@ -5278,23 +5288,24 @@ export default function Conversation({
                   {!singleLine && (
                     <ContextUsage usage={state.workspace?.context_usage} />
                   )}
-                  {voiceScope && (
+                  {voiceShown && (
                     <span className="composer-voice">
                       <VoiceControls
                         compact
-                        scope={voiceScope}
+                        scope={voiceShown}
                         available={
                           voiceExposure.key === voiceHostKey &&
                           voiceExposure.dictate
                         }
                         unavailableReason={voiceExposure.dictateReason}
                         disabled={busy || talkBusy}
+                        opening={!voiceScope}
                         start={(request, signal) =>
-                          controller.startDictation(voiceScope, request, signal)
+                          controller.startDictation(voiceShown, request, signal)
                         }
                         transcribe={(handle, utterance, audio, signal) =>
                           controller.transcribeDictation(
-                            voiceScope,
+                            voiceShown,
                             handle,
                             utterance,
                             audio,
@@ -5302,19 +5313,19 @@ export default function Conversation({
                           )
                         }
                         stop={(handle, signal) =>
-                          controller.stopDictation(voiceScope, handle, signal)
+                          controller.stopDictation(voiceShown, handle, signal)
                         }
                         applyTranscript={(scope, result) =>
                           controller.applyDictation(scope, result)
                         }
                       />
                       <ConversationVoice
-                        key={`talk:${voiceScope.clientSessionId}:${voiceScope.serverEpoch}:${voiceScope.conversationId}:${voiceScope.selectionKey}`}
+                        key={`talk:${voiceShown.clientSessionId}:${voiceShown.serverEpoch}:${voiceShown.conversationId}:${voiceShown.selectionKey}`}
                         compact
                         chevron
                         startOnOpen={singleLine}
                         controller={controller}
-                        scope={voiceScope}
+                        scope={voiceShown}
                         available={
                           voiceExposure.key === voiceHostKey &&
                           voiceExposure.talk
@@ -5333,6 +5344,7 @@ export default function Conversation({
                         }
                         incognito={incognito}
                         disabled={busy}
+                        opening={!voiceScope}
                         running={isRunning}
                         onBusy={setTalkBusy}
                         context={

@@ -16,6 +16,7 @@ import sys
 import textwrap
 import time
 from types import SimpleNamespace
+from typing import Any, Callable
 import wave
 
 import numpy as np
@@ -25,6 +26,7 @@ from row_bot import tts, tts_worker
 from row_bot.voice.engine.speech import ProviderSentenceSpeech
 from row_bot.voice.provider_base import VoiceProviderError
 from row_bot.voice.providers import LocalKokoroOutput
+from tests.fixtures import fake_kokoro_worker
 from tests.helpers.kokoro_worker import IdleTimer, in_thread
 
 pytestmark = pytest.mark.subsystem
@@ -163,26 +165,27 @@ def _files():
 @pytest.mark.platform
 @pytest.mark.slow
 def test_a_model_load_that_holds_the_gil_never_stalls_the_servers_event_loop(fake_process):
-    worker = tts_worker.KokoroWorker(_files)
+    """Measured against the same load in this process: how long a busy machine stalls a loop by itself varies."""
 
-    async def measure() -> tuple[float, float, tuple]:
+    async def longest_stall(work: Callable[..., Any], *args: Any, **kwargs: Any) -> tuple[float, Any]:
         lag, tick = 0.0, 0.01
-        made = asyncio.create_task(asyncio.to_thread(worker.create, "Hello there.", voice="af_heart", speed=1.0,
-                                                     lang="en-us"))
-        started = time.perf_counter()
+        made = asyncio.create_task(asyncio.to_thread(work, *args, **kwargs))
         while not made.done():
             before = time.perf_counter()
             await asyncio.sleep(tick)
             lag = max(lag, time.perf_counter() - before - tick)
-        return lag, time.perf_counter() - started, await made
+        return lag, await made
 
+    in_the_server, _model = asyncio.run(longest_stall(fake_kokoro_worker.load, *map(str, _files())))
+    worker = tts_worker.KokoroWorker(_files)
     try:
-        lag, took, (samples, rate) = asyncio.run(measure())
+        lag, (samples, rate) = asyncio.run(longest_stall(worker.create, "Hello there.", voice="af_heart", speed=1.0,
+                                                         lang="en-us"))
     finally:
         worker.stop()
     assert rate == 24_000 and len(samples) == 240 * len("Hello there.") and np.abs(samples).max() > 0.1
-    assert took > 0.5, "the fake load held the GIL long enough to matter"
-    assert lag < 0.25, f"the event loop stalled {lag:.2f} s while Kokoro loaded"
+    assert lag < in_the_server / 2, (
+        f"the event loop stalled {lag:.2f} s while Kokoro loaded, {in_the_server:.2f} s when it loads in the server")
 
 
 @pytest.mark.platform

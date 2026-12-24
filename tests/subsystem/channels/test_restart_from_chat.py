@@ -135,6 +135,11 @@ def test_a_declined_restart_leaves_the_chat_app_as_it_was(profile, level, person
 
     assert self_settings.change("restart_channel", "telegram") == "Telegram wasn't restarted."
     assert (telegram.stops, telegram.starts, telegram.is_running()) == (0, 0, True)
+    # Its card asks the restart as itself ("Restart Telegram?", a Restart button), and says what Row-Bot hears.
+    [card] = person["cards"]
+    assert card["change"]["after"] == "Restart Telegram" and card["change"]["before"] == ""
+    assert card["change"]["action"] == {"verb": "Restart", "doing": "Restarting Telegram…",
+                                        "declined": "Telegram wasn't restarted."}
 
 
 def test_with_no_server_loop_the_person_is_pointed_to_apps(profile, level, person, telegram):  # noqa: F811

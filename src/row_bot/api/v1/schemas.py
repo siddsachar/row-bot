@@ -3485,8 +3485,14 @@ class KnowledgeReceipt(WireModel):
 
 
 KnowledgeMaintenanceAction = Literal[
-    "knowledge.delete", "knowledge.delete.bulk", "knowledge.delete_all"
+    "knowledge.delete", "knowledge.delete.bulk", "knowledge.delete_all", "knowledge.forget_source"
 ]
+
+
+class KnowledgeForgetSource(WireModel):
+    """One chat or one document whose memories are forgotten (5.6 F2)."""
+    kind: Literal["chat", "document"]
+    id: str = Field(pattern=r"^[A-Za-z0-9:_.-]{1,128}$")
 
 
 class KnowledgeDeleteTarget(WireModel):
@@ -3498,6 +3504,8 @@ class KnowledgeMaintenanceRequest(WireModel):
     action: KnowledgeMaintenanceAction
     catalog_revision: str = Field(pattern=r"^[0-9a-f]{64}$")
     targets: list[KnowledgeDeleteTarget] = Field(max_length=100)
+    # Only for knowledge.forget_source, whose review returns the selection's own catalog revision.
+    source: KnowledgeForgetSource | None = None
 
 
 class KnowledgeMaintenanceReview(WireModel):
@@ -3506,6 +3514,12 @@ class KnowledgeMaintenanceReview(WireModel):
     catalog_revision: str = Field(pattern=r"^[0-9a-f]{64}$")
     targets: list[KnowledgeDeleteTarget] = Field(max_length=100)
     entity_count: int = Field(ge=0, le=9007199254740991)
+    # Forget by source: the count comes first, with what stays and what can't be told apart.
+    source: KnowledgeForgetSource | None = None
+    link_count: int = Field(default=0, ge=0, le=9007199254740991)
+    kept_elsewhere_count: int = Field(default=0, ge=0, le=9007199254740991)
+    unrecorded_count: int = Field(default=0, ge=0, le=9007199254740991)
+    subjects: list[Annotated[str, StringConstraints(max_length=256)]] = Field(default_factory=list, max_length=5)
     side_effects: list[
         Literal[
             "entities",
@@ -3522,6 +3536,7 @@ class KnowledgeMaintenanceReview(WireModel):
 class KnowledgeMaintenancePayload(WireModel):
     catalog_revision: str = Field(pattern=r"^[0-9a-f]{64}$")
     targets: list[KnowledgeDeleteTarget] = Field(max_length=100)
+    source: KnowledgeForgetSource | None = None
     action_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
     review_id: str = Field(min_length=1, max_length=256)
 
@@ -3531,6 +3546,12 @@ class KnowledgeMaintenanceCommand(WireModel):
     client_session_id: UUID
     type: KnowledgeMaintenanceAction
     payload: KnowledgeMaintenancePayload
+
+
+class KnowledgeForgetUndoReceipt(WireModel):
+    command_id: UUID
+    status: Literal["restored"]
+    restored_count: int = Field(ge=0, le=9007199254740991)
 
 
 class KnowledgeCleanupResult(WireModel):
@@ -3556,6 +3577,9 @@ class KnowledgeMaintenanceReceipt(WireModel):
     deleted_count: int = Field(default=0, ge=0)
     stale_count: int = Field(default=0, ge=0)
     missing_count: int = Field(default=0, ge=0)
+    # Forget by source: the links that went with it, and until when Undo puts it all back.
+    links_deleted_count: int = Field(default=0, ge=0)
+    undo_until: str | None = Field(default=None, max_length=64)
     cleanup: KnowledgeCleanupResult
     code: (
         Literal[
@@ -9173,6 +9197,13 @@ class SaveWorkflowWebhookSource(WireModel):
     revision: str = Field(min_length=1, max_length=128)
 
 
+class SaveMemoryExportSource(WireModel):
+    """Memories as a .zip of Markdown files with memories.json and a report (5.6 F3). The scope is Knowledge's:
+    empty for every memory, "general" for memories of no project, or one project's id for only its memories."""
+    kind: Literal["memory_export"]
+    scope: str = Field(default="", pattern=r"^(|general|[A-Za-z0-9_-]{1,128})$")
+
+
 class SaveContentSource(WireModel):
     """Something the chat shows that only the page holds: a code block's text or a chart's picture."""
     kind: Literal["content"]
@@ -9184,7 +9215,7 @@ class SaveOfferRequest(WireModel):
     """Ask for one file to save, the one way every Download and Export button saves (5.3.3)."""
     source: Annotated[
         Union[SavePageSource, SaveDeliverySource, SaveDesignExportSource, SaveWorkflowWebhookSource,
-              SaveContentSource],
+              SaveMemoryExportSource, SaveContentSource],
         Field(discriminator="kind"),
     ]
 
@@ -11390,6 +11421,8 @@ class TraceSpecialization(WireModel):
         "sandbox_reply",
         # Computer use's setup steps, each the person's own click: the card asked for when it isn't set up.
         "computer_use_setup",
+        # A memory a save_memory step saved (G1): the Remembered chip, with Edit and (for a new one) Undo.
+        "memory_saved",
     ]
     skill_id: str = Field(default="", max_length=180)
     display_name: str = Field(default="", max_length=180)
@@ -11439,6 +11472,10 @@ class TraceSpecialization(WireModel):
     sandbox_id: str = Field(default="", max_length=32, pattern=r"^(box-[0-9a-f]{8})?$")
     # sandbox_reply: the sandbox's words, quoted under its name (display_name).
     reply: str = Field(default="", max_length=6000)
+    # memory_saved: the memory (its subject in display_name), re-read by id, and what the save did. Undo and
+    # Redo send the step's result message id; only "added" can be undone.
+    memory_id: str = Field(default="", max_length=128, pattern=r"^[A-Za-z0-9_-]{0,128}$")
+    memory_action: Literal["", "added", "updated", "replaced", "unchanged"] = ""
 
 
 class TranscriptTraceItem(WireModel):
@@ -12192,6 +12229,19 @@ class SettingChangeUndoRequest(WireModel):
 
 class SettingChangeUndoResult(WireModel):
     status: Literal["undone", "changed_since", "unavailable"]
+    message: str = Field(max_length=512)
+
+
+class SavedMemoryUndoRequest(WireModel):
+    """Undo or Redo on the Remembered chip: the save step's result message, read again by the server."""
+
+    message_id: str = Field(min_length=1, max_length=256)
+
+
+class SavedMemoryUndoResult(WireModel):
+    # forgotten (Undo deleted it) · restored (Redo put it back) · gone (deleted already) · unavailable
+    status: Literal["forgotten", "restored", "gone", "unavailable"]
+    subject: str = Field(max_length=256)
     message: str = Field(max_length=512)
 
 

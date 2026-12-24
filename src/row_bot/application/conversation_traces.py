@@ -28,12 +28,12 @@ TraceSpecializationKind = Literal[
     "skill_load", "delegated_agent", "media", "resource_created", "resource_bound", "setup_needed", "connect_apps",
     "background_process", "recording", "video_edit", "delivery", "sandbox_job", "sandbox_unprepared",
     "question_answered", "page", "request_corrected", "linked_conversation", "video_project", "setting_change",
-    "row_bot_sandbox", "sandbox_reply",
+    "row_bot_sandbox", "sandbox_reply", "memory_saved",
 ]
 CARD_SPECIALIZATIONS = frozenset({
     "resource_created", "resource_bound", "setup_needed", "connect_apps", "background_process", "recording",
     "video_edit", "delivery", "sandbox_job", "sandbox_unprepared", "question_answered", "page",
-    "linked_conversation", "video_project", "setting_change", "row_bot_sandbox", "sandbox_reply",
+    "linked_conversation", "video_project", "setting_change", "row_bot_sandbox", "sandbox_reply", "memory_saved",
 })
 # A recording of Row-Bot's browser or of the screen a step started or stopped (F2): the result's
 # first line after its approval line names it, and the card follows it by that id.
@@ -206,6 +206,9 @@ class TraceSpecialization:
     sandbox_id: str = ""
     # sandbox_reply: what the sandbox said, quoted on its card under its name (display_name).
     reply: str = ""
+    # memory_saved (G1): the memory a save_memory step saved (re-read by id) and what the save did.
+    memory_id: str = ""
+    memory_action: str = ""
 
 
 @dataclass(frozen=True)
@@ -889,6 +892,19 @@ def _setting_change_specialization(name: str, content: Any) -> TraceSpecializati
     return TraceSpecialization(kind="setting_change", display_name=change["label"], setting_change=change)
 
 
+def _memory_saved_specialization(name: str, content: Any) -> TraceSpecialization | None:
+    """The memory a save_memory step saved (G1): the Remembered chip, by the id and subject its result names."""
+    if name != "save_memory" or not isinstance(content, str):
+        return None
+    from row_bot.application.saved_memory_undo import read_saved_memory
+
+    saved = read_saved_memory(content)
+    if saved is None:
+        return None
+    return TraceSpecialization(kind="memory_saved", display_name=_clean_text(saved.subject, 180),
+                               memory_id=saved.memory_id, memory_action=saved.action)
+
+
 def _video_project_specialization(name: str, content: Any) -> TraceSpecialization | None:
     """The video project a video step made or changed (5.3.1 B3): its card opens the Video panel."""
     if name != "video" or not isinstance(content, str):
@@ -957,6 +973,7 @@ def specialize_tool_result(result: Any, media_prompt: str = "") -> TraceSpeciali
         or _video_project_specialization(name, _content(result))
         or _setting_change_specialization(name, _content(result))
         or _sandbox_specialization(name, _content(result))
+        or _memory_saved_specialization(name, _content(result))
         or _skill_specialization(name, payload)
         or _agent_specialization(name, payload)
         or _card_specialization(name, payload)
@@ -1121,6 +1138,8 @@ def _public_specialization(
             **({"pin_id": specialization.pin_id} if specialization.pin_id else {}),
             **({"sandbox_id": specialization.sandbox_id} if specialization.sandbox_id else {}),
             **({"reply": specialization.reply} if specialization.reply else {}),
+            **({"memory_id": specialization.memory_id, "memory_action": specialization.memory_action}
+               if specialization.memory_id else {}),
             **({"setting_change": dict(specialization.setting_change)} if specialization.setting_change else {}),
             **({"outcome": specialization.outcome,
                 "answers": [dict(answer) for answer in specialization.answers]}

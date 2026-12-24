@@ -1227,6 +1227,9 @@ export class HttpTransport implements ClientTransport {
       signal,
     );
   }
+  undoKnowledgeForget(command: string, signal?: AbortSignal) {
+    return wire.undoKnowledgeForget(this.base, this.session(), command, signal);
+  }
   knowledgeRelations(entity: string, cursor?: string, signal?: AbortSignal) {
     return wire.getKnowledgeRelations(
       this.base,
@@ -2466,6 +2469,32 @@ export class HttpTransport implements ClientTransport {
     signal?: AbortSignal,
   ) {
     return wire.undoSettingChange(
+      this.base,
+      this.session(),
+      conversation,
+      body,
+      signal,
+    );
+  }
+  forgetSavedMemory(
+    conversation: string,
+    body: wire.SavedMemoryUndoRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.forgetSavedMemory(
+      this.base,
+      this.session(),
+      conversation,
+      body,
+      signal,
+    );
+  }
+  restoreSavedMemory(
+    conversation: string,
+    body: wire.SavedMemoryUndoRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.restoreSavedMemory(
       this.base,
       this.session(),
       conversation,

@@ -100,6 +100,8 @@ export default function ConversationVoice(props: {
   /** The code of the model Talk still needs, as read when the chat opened; '' when it has them all. */
   needs?: string;
   disabled: boolean;
+  /** The chat is still opening: disabled, with no reason given (it has none yet). */
+  opening?: boolean;
   running: boolean;
   context: Omit<TalkStart, 'request_id'> | null;
   targets: string[];
@@ -311,7 +313,10 @@ export default function ConversationVoice(props: {
         : needs || 'Talk with Row-Bot';
   // Talk that can't start says why when tapped: otherwise the reason is only a
   // tooltip, which a touch screen never shows. A busy moment needs no reason.
-  const why = !props.available || props.running || !props.context ? reason : '';
+  const why =
+    !props.opening && (!props.available || props.running || !props.context)
+      ? reason
+      : '';
   // Shown while it is still the reason, gone once Talk can start.
   const said = asked && asked === why ? asked : '';
   const portal = (node: ReactNode) =>
@@ -332,8 +337,8 @@ export default function ConversationVoice(props: {
             iconOnly
             variant="ghost"
             // No tooltip over the Live voice disclosure while it is open.
-            hint={disclosing ? undefined : reason}
-            disabled={starting}
+            hint={disclosing || props.opening ? undefined : reason}
+            disabled={starting || props.opening}
             actions={[
               {
                 label: 'Talk with Row-Bot',
@@ -358,7 +363,7 @@ export default function ConversationVoice(props: {
             variant="ghost"
             className={props.chevron ? 'conversation-voice-toggle' : undefined}
             aria-label="Talk"
-            title={reason}
+            title={props.opening ? undefined : reason}
             aria-disabled={why ? true : undefined}
             disabled={(!canStart && !why) || starting}
             aria-busy={starting}

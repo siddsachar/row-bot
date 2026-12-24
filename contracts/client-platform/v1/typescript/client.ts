@@ -2612,6 +2612,10 @@ export type KnowledgeFields = {
   "subject": string;
   "tags": string;
 };
+export type KnowledgeForgetSource = {
+  "id": string;
+  "kind": "chat" | "document";
+};
 export type KnowledgeGraphEdge = {
   "id": string;
   "relation_type": string;
@@ -2644,6 +2648,7 @@ export type KnowledgeMaintenancePayload = {
   "action_digest": string;
   "catalog_revision": string;
   "review_id": string;
+  "source"?: KnowledgeForgetSource | null;
   "targets": Array<KnowledgeDeleteTarget>;
 };
 export type KnowledgeMakeGeneralCommand = {
@@ -5398,6 +5403,10 @@ export type SaveDesignExportSource = {
   "export_id": string;
   "kind": "design_export";
 };
+export type SaveMemoryExportSource = {
+  "kind": "memory_export";
+  "scope"?: string;
+};
 export type SavePageSource = {
   "kind": "page";
   "page_id": string;
@@ -6394,10 +6403,12 @@ export type TraceSpecialization = {
   "error_code"?: string;
   "evicted_skill_id"?: string;
   "job_id"?: string;
-  "kind": "skill_load" | "delegated_agent" | "media" | "resource_created" | "resource_bound" | "setup_needed" | "connect_apps" | "background_process" | "recording" | "video_edit" | "delivery" | "sandbox_job" | "sandbox_unprepared" | "question_answered" | "page" | "request_corrected" | "linked_conversation" | "video_project" | "setting_change" | "pinned_surface" | "row_bot_sandbox" | "sandbox_reply" | "computer_use_setup";
+  "kind": "skill_load" | "delegated_agent" | "media" | "resource_created" | "resource_bound" | "setup_needed" | "connect_apps" | "background_process" | "recording" | "video_edit" | "delivery" | "sandbox_job" | "sandbox_unprepared" | "question_answered" | "page" | "request_corrected" | "linked_conversation" | "video_project" | "setting_change" | "pinned_surface" | "row_bot_sandbox" | "sandbox_reply" | "computer_use_setup" | "memory_saved";
   "link_id"?: string;
   "media"?: Array<TraceMediaReference>;
   "media_kind"?: string;
+  "memory_action"?: "" | "added" | "updated" | "replaced" | "unchanged";
+  "memory_id"?: string;
   "newly_active"?: boolean | null;
   "outcome"?: "" | "answered" | "skipped" | "timed_out";
   "page_id"?: string;
@@ -8694,6 +8705,11 @@ export type KnowledgeEntityDetail = {
   "tier": "core" | "semantic" | "episodic" | "resource";
   "updated_at": string;
 };
+export type KnowledgeForgetUndoReceipt = {
+  "command_id": string;
+  "restored_count": number;
+  "status": "restored";
+};
 export type KnowledgeGraphSnapshot = {
   "availability": "available" | "missing" | "unavailable" | "corrupt";
   "center_id": string | null;
@@ -8714,35 +8730,43 @@ export type KnowledgeMaintenanceCommand = {
   "client_session_id": string;
   "command_id": string;
   "payload": KnowledgeMaintenancePayload;
-  "type": "knowledge.delete" | "knowledge.delete.bulk" | "knowledge.delete_all";
+  "type": "knowledge.delete" | "knowledge.delete.bulk" | "knowledge.delete_all" | "knowledge.forget_source";
 };
 export type KnowledgeMaintenanceReceipt = {
-  "action": "knowledge.delete" | "knowledge.delete.bulk" | "knowledge.delete_all";
+  "action": "knowledge.delete" | "knowledge.delete.bulk" | "knowledge.delete_all" | "knowledge.forget_source";
   "cleanup": KnowledgeCleanupResult;
   "code"?: "knowledge_changed" | "knowledge_cleanup_partial" | "knowledge_outcome_uncertain" | null;
   "command_id": string;
   "deleted": Array<string>;
   "deleted_count"?: number;
+  "links_deleted_count"?: number;
   "missing": Array<string>;
   "missing_count"?: number;
   "stale": Array<string>;
   "stale_count"?: number;
   "status": "completed" | "partial" | "rejected";
+  "undo_until"?: string | null;
 };
 export type KnowledgeMaintenanceRequest = {
-  "action": "knowledge.delete" | "knowledge.delete.bulk" | "knowledge.delete_all";
+  "action": "knowledge.delete" | "knowledge.delete.bulk" | "knowledge.delete_all" | "knowledge.forget_source";
   "catalog_revision": string;
+  "source"?: KnowledgeForgetSource | null;
   "targets": Array<KnowledgeDeleteTarget>;
 };
 export type KnowledgeMaintenanceReview = {
-  "action": "knowledge.delete" | "knowledge.delete.bulk" | "knowledge.delete_all";
+  "action": "knowledge.delete" | "knowledge.delete.bulk" | "knowledge.delete_all" | "knowledge.forget_source";
   "action_digest": string;
   "catalog_revision": string;
   "entity_count": number;
+  "kept_elsewhere_count"?: number;
+  "link_count"?: number;
   "review_id": string;
   "schema_version": 1;
   "side_effects": Array<"entities" | "relations" | "lexical_index" | "vector_index" | "managed_wiki_files">;
+  "source"?: KnowledgeForgetSource | null;
+  "subjects"?: Array<string>;
   "targets": Array<KnowledgeDeleteTarget>;
+  "unrecorded_count"?: number;
 };
 export type KnowledgeMemoryChangePage = {
   "availability": "available" | "missing" | "unavailable" | "corrupt";
@@ -10016,7 +10040,15 @@ export type SaveOffer = {
   "reference": string;
 };
 export type SaveOfferRequest = {
-  "source": SavePageSource | SaveDeliverySource | SaveDesignExportSource | SaveWorkflowWebhookSource | SaveContentSource;
+  "source": SavePageSource | SaveDeliverySource | SaveDesignExportSource | SaveWorkflowWebhookSource | SaveMemoryExportSource | SaveContentSource;
+};
+export type SavedMemoryUndoRequest = {
+  "message_id": string;
+};
+export type SavedMemoryUndoResult = {
+  "message": string;
+  "status": "forgotten" | "restored" | "gone" | "unavailable";
+  "subject": string;
 };
 export type ScheduledPostCancelled = {
   "cancelled": true;
@@ -15486,6 +15518,17 @@ const wireDefs: Record<string, any> = {
 "title": "KnowledgeFields",
 "type": "object",
 },
+"KnowledgeForgetSource": {
+"additionalProperties": false,
+"description": "One chat or one document whose memories are forgotten (5.6 F2).",
+"properties": {
+"id": {"pattern":"^[A-Za-z0-9:_.-]{1,128}$","title":"Id","type":"string"},
+"kind": {"enum":["chat","document"],"title":"Kind","type":"string"},
+},
+"required": ["id","kind"],
+"title": "KnowledgeForgetSource",
+"type": "object",
+},
 "KnowledgeGraphEdge": {
 "additionalProperties": false,
 "properties": {
@@ -15538,6 +15581,7 @@ const wireDefs: Record<string, any> = {
 "action_digest": {"pattern":"^[0-9a-f]{64}$","title":"Action Digest","type":"string"},
 "catalog_revision": {"pattern":"^[0-9a-f]{64}$","title":"Catalog Revision","type":"string"},
 "review_id": {"maxLength":256,"minLength":1,"title":"Review Id","type":"string"},
+"source": {"anyOf":[{"$ref":"#/$defs/KnowledgeForgetSource"},{"type":"null"}],"default":null},
 "targets": {"items":{"$ref":"#/$defs/KnowledgeDeleteTarget"},"maxItems":100,"title":"Targets","type":"array"},
 },
 "required": ["action_digest","catalog_revision","review_id","targets"],
@@ -20447,6 +20491,17 @@ const wireDefs: Record<string, any> = {
 "title": "SaveDesignExportSource",
 "type": "object",
 },
+"SaveMemoryExportSource": {
+"additionalProperties": false,
+"description": "Memories as a .zip of Markdown files with memories.json and a report (5.6 F3). The scope is Knowledge's:\nempty for every memory, \"general\" for memories of no project, or one project's id for only its memories.",
+"properties": {
+"kind": {"const":"memory_export","title":"Kind","type":"string"},
+"scope": {"default":"","pattern":"^(|general|[A-Za-z0-9_-]{1,128})$","title":"Scope","type":"string"},
+},
+"required": ["kind"],
+"title": "SaveMemoryExportSource",
+"type": "object",
+},
 "SavePageSource": {
 "additionalProperties": false,
 "properties": {
@@ -22205,10 +22260,12 @@ const wireDefs: Record<string, any> = {
 "error_code": {"default":"","maxLength":80,"title":"Error Code","type":"string"},
 "evicted_skill_id": {"default":"","maxLength":180,"title":"Evicted Skill Id","type":"string"},
 "job_id": {"default":"","maxLength":64,"pattern":"^(prep-[0-9a-f]{8})?$","title":"Job Id","type":"string"},
-"kind": {"enum":["background_process","computer_use_setup","connect_apps","delegated_agent","delivery","linked_conversation","media","page","pinned_surface","question_answered","recording","request_corrected","resource_bound","resource_created","row_bot_sandbox","sandbox_job","sandbox_reply","sandbox_unprepared","setting_change","setup_needed","skill_load","video_edit","video_project"],"title":"Kind","type":"string"},
+"kind": {"enum":["background_process","computer_use_setup","connect_apps","delegated_agent","delivery","linked_conversation","media","memory_saved","page","pinned_surface","question_answered","recording","request_corrected","resource_bound","resource_created","row_bot_sandbox","sandbox_job","sandbox_reply","sandbox_unprepared","setting_change","setup_needed","skill_load","video_edit","video_project"],"title":"Kind","type":"string"},
 "link_id": {"default":"","maxLength":32,"pattern":"^([0-9a-f]{32})?$","title":"Link Id","type":"string"},
 "media": {"items":{"$ref":"#/$defs/TraceMediaReference"},"maxItems":8,"title":"Media","type":"array"},
 "media_kind": {"default":"","maxLength":64,"title":"Media Kind","type":"string"},
+"memory_action": {"default":"","enum":["","added","replaced","unchanged","updated"],"title":"Memory Action","type":"string"},
+"memory_id": {"default":"","maxLength":128,"pattern":"^[A-Za-z0-9_-]{0,128}$","title":"Memory Id","type":"string"},
 "newly_active": {"anyOf":[{"type":"boolean"},{"type":"null"}],"default":null,"title":"Newly Active"},
 "outcome": {"default":"","enum":["","answered","skipped","timed_out"],"title":"Outcome","type":"string"},
 "page_id": {"default":"","maxLength":64,"pattern":"^(page-[0-9a-f]{8})?$","title":"Page Id","type":"string"},
@@ -26561,6 +26618,17 @@ const wireSchemas: Record<string, any> = {
 "title": "KnowledgeEntityDetail",
 "type": "object",
 },
+"KnowledgeForgetUndoReceipt": {
+"additionalProperties": false,
+"properties": {
+"command_id": {"format":"uuid","title":"Command Id","type":"string"},
+"restored_count": {"maximum":9007199254740991,"minimum":0,"title":"Restored Count","type":"integer"},
+"status": {"const":"restored","title":"Status","type":"string"},
+},
+"required": ["command_id","restored_count","status"],
+"title": "KnowledgeForgetUndoReceipt",
+"type": "object",
+},
 "KnowledgeGraphSnapshot": {
 "additionalProperties": false,
 "properties": {
@@ -26589,7 +26657,7 @@ const wireSchemas: Record<string, any> = {
 "client_session_id": {"format":"uuid","title":"Client Session Id","type":"string"},
 "command_id": {"format":"uuid","title":"Command Id","type":"string"},
 "payload": {"$ref":"#/$defs/KnowledgeMaintenancePayload"},
-"type": {"enum":["knowledge.delete","knowledge.delete.bulk","knowledge.delete_all"],"title":"Type","type":"string"},
+"type": {"enum":["knowledge.delete","knowledge.delete.bulk","knowledge.delete_all","knowledge.forget_source"],"title":"Type","type":"string"},
 },
 "required": ["client_session_id","command_id","payload","type"],
 "title": "KnowledgeMaintenanceCommand",
@@ -26598,17 +26666,19 @@ const wireSchemas: Record<string, any> = {
 "KnowledgeMaintenanceReceipt": {
 "additionalProperties": false,
 "properties": {
-"action": {"enum":["knowledge.delete","knowledge.delete.bulk","knowledge.delete_all"],"title":"Action","type":"string"},
+"action": {"enum":["knowledge.delete","knowledge.delete.bulk","knowledge.delete_all","knowledge.forget_source"],"title":"Action","type":"string"},
 "cleanup": {"$ref":"#/$defs/KnowledgeCleanupResult"},
 "code": {"anyOf":[{"enum":["knowledge_changed","knowledge_cleanup_partial","knowledge_outcome_uncertain"],"type":"string"},{"type":"null"}],"default":null,"title":"Code"},
 "command_id": {"format":"uuid","title":"Command Id","type":"string"},
 "deleted": {"items":{"pattern":"^[A-Za-z0-9_-]{1,128}$","type":"string"},"maxItems":100,"title":"Deleted","type":"array"},
 "deleted_count": {"default":0,"minimum":0,"title":"Deleted Count","type":"integer"},
+"links_deleted_count": {"default":0,"minimum":0,"title":"Links Deleted Count","type":"integer"},
 "missing": {"items":{"pattern":"^[A-Za-z0-9_-]{1,128}$","type":"string"},"maxItems":100,"title":"Missing","type":"array"},
 "missing_count": {"default":0,"minimum":0,"title":"Missing Count","type":"integer"},
 "stale": {"items":{"pattern":"^[A-Za-z0-9_-]{1,128}$","type":"string"},"maxItems":100,"title":"Stale","type":"array"},
 "stale_count": {"default":0,"minimum":0,"title":"Stale Count","type":"integer"},
 "status": {"enum":["completed","partial","rejected"],"title":"Status","type":"string"},
+"undo_until": {"anyOf":[{"maxLength":64,"type":"string"},{"type":"null"}],"default":null,"title":"Undo Until"},
 },
 "required": ["action","cleanup","command_id","deleted","missing","stale","status"],
 "title": "KnowledgeMaintenanceReceipt",
@@ -26617,8 +26687,9 @@ const wireSchemas: Record<string, any> = {
 "KnowledgeMaintenanceRequest": {
 "additionalProperties": false,
 "properties": {
-"action": {"enum":["knowledge.delete","knowledge.delete.bulk","knowledge.delete_all"],"title":"Action","type":"string"},
+"action": {"enum":["knowledge.delete","knowledge.delete.bulk","knowledge.delete_all","knowledge.forget_source"],"title":"Action","type":"string"},
 "catalog_revision": {"pattern":"^[0-9a-f]{64}$","title":"Catalog Revision","type":"string"},
+"source": {"anyOf":[{"$ref":"#/$defs/KnowledgeForgetSource"},{"type":"null"}],"default":null},
 "targets": {"items":{"$ref":"#/$defs/KnowledgeDeleteTarget"},"maxItems":100,"title":"Targets","type":"array"},
 },
 "required": ["action","catalog_revision","targets"],
@@ -26628,14 +26699,19 @@ const wireSchemas: Record<string, any> = {
 "KnowledgeMaintenanceReview": {
 "additionalProperties": false,
 "properties": {
-"action": {"enum":["knowledge.delete","knowledge.delete.bulk","knowledge.delete_all"],"title":"Action","type":"string"},
+"action": {"enum":["knowledge.delete","knowledge.delete.bulk","knowledge.delete_all","knowledge.forget_source"],"title":"Action","type":"string"},
 "action_digest": {"pattern":"^[0-9a-f]{64}$","title":"Action Digest","type":"string"},
 "catalog_revision": {"pattern":"^[0-9a-f]{64}$","title":"Catalog Revision","type":"string"},
 "entity_count": {"maximum":9007199254740991,"minimum":0,"title":"Entity Count","type":"integer"},
+"kept_elsewhere_count": {"default":0,"maximum":9007199254740991,"minimum":0,"title":"Kept Elsewhere Count","type":"integer"},
+"link_count": {"default":0,"maximum":9007199254740991,"minimum":0,"title":"Link Count","type":"integer"},
 "review_id": {"maxLength":256,"minLength":1,"title":"Review Id","type":"string"},
 "schema_version": {"const":1,"title":"Schema Version","type":"integer"},
 "side_effects": {"items":{"enum":["entities","lexical_index","managed_wiki_files","relations","vector_index"],"type":"string"},"maxItems":5,"title":"Side Effects","type":"array"},
+"source": {"anyOf":[{"$ref":"#/$defs/KnowledgeForgetSource"},{"type":"null"}],"default":null},
+"subjects": {"items":{"maxLength":256,"type":"string"},"maxItems":5,"title":"Subjects","type":"array"},
 "targets": {"items":{"$ref":"#/$defs/KnowledgeDeleteTarget"},"maxItems":100,"title":"Targets","type":"array"},
+"unrecorded_count": {"default":0,"maximum":9007199254740991,"minimum":0,"title":"Unrecorded Count","type":"integer"},
 },
 "required": ["action","action_digest","catalog_revision","entity_count","review_id","schema_version","side_effects","targets"],
 "title": "KnowledgeMaintenanceReview",
@@ -29334,10 +29410,31 @@ const wireSchemas: Record<string, any> = {
 "additionalProperties": false,
 "description": "Ask for one file to save, the one way every Download and Export button saves (5.3.3).",
 "properties": {
-"source": {"discriminator":{"mapping":{"content":"#/$defs/SaveContentSource","delivery":"#/$defs/SaveDeliverySource","design_export":"#/$defs/SaveDesignExportSource","page":"#/$defs/SavePageSource","workflow_webhook":"#/$defs/SaveWorkflowWebhookSource"},"propertyName":"kind"},"oneOf":[{"$ref":"#/$defs/SaveContentSource"},{"$ref":"#/$defs/SaveDeliverySource"},{"$ref":"#/$defs/SaveDesignExportSource"},{"$ref":"#/$defs/SavePageSource"},{"$ref":"#/$defs/SaveWorkflowWebhookSource"}],"title":"Source"},
+"source": {"discriminator":{"mapping":{"content":"#/$defs/SaveContentSource","delivery":"#/$defs/SaveDeliverySource","design_export":"#/$defs/SaveDesignExportSource","memory_export":"#/$defs/SaveMemoryExportSource","page":"#/$defs/SavePageSource","workflow_webhook":"#/$defs/SaveWorkflowWebhookSource"},"propertyName":"kind"},"oneOf":[{"$ref":"#/$defs/SaveContentSource"},{"$ref":"#/$defs/SaveDeliverySource"},{"$ref":"#/$defs/SaveDesignExportSource"},{"$ref":"#/$defs/SaveMemoryExportSource"},{"$ref":"#/$defs/SavePageSource"},{"$ref":"#/$defs/SaveWorkflowWebhookSource"}],"title":"Source"},
 },
 "required": ["source"],
 "title": "SaveOfferRequest",
+"type": "object",
+},
+"SavedMemoryUndoRequest": {
+"additionalProperties": false,
+"description": "Undo or Redo on the Remembered chip: the save step's result message, read again by the server.",
+"properties": {
+"message_id": {"maxLength":256,"minLength":1,"title":"Message Id","type":"string"},
+},
+"required": ["message_id"],
+"title": "SavedMemoryUndoRequest",
+"type": "object",
+},
+"SavedMemoryUndoResult": {
+"additionalProperties": false,
+"properties": {
+"message": {"maxLength":512,"title":"Message","type":"string"},
+"status": {"enum":["forgotten","gone","restored","unavailable"],"title":"Status","type":"string"},
+"subject": {"maxLength":256,"title":"Subject","type":"string"},
+},
+"required": ["message","status","subject"],
+"title": "SavedMemoryUndoResult",
 "type": "object",
 },
 "ScheduledPost": {
@@ -31205,6 +31302,10 @@ export const readComposerCommand = (base: string, proof: SessionProof, conversat
   jsonRequest(base, `/conversations/${id(conversation)}/composer/command`, 'SlashCommandResult', proof, 'POST', body, undefined, signal);
 export const undoSettingChange = (base: string, proof: SessionProof, conversation: string, body: SettingChangeUndoRequest, signal?: AbortSignal): Promise<SettingChangeUndoResult> =>
   jsonRequest(base, `/conversations/${id(conversation)}/setting-changes/undo`, 'SettingChangeUndoResult', proof, 'POST', validateWire<SettingChangeUndoRequest>('SettingChangeUndoRequest', body), undefined, signal);
+export const forgetSavedMemory = (base: string, proof: SessionProof, conversation: string, body: SavedMemoryUndoRequest, signal?: AbortSignal): Promise<SavedMemoryUndoResult> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/saved-memories/undo`, 'SavedMemoryUndoResult', proof, 'POST', validateWire<SavedMemoryUndoRequest>('SavedMemoryUndoRequest', body), undefined, signal);
+export const restoreSavedMemory = (base: string, proof: SessionProof, conversation: string, body: SavedMemoryUndoRequest, signal?: AbortSignal): Promise<SavedMemoryUndoResult> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/saved-memories/redo`, 'SavedMemoryUndoResult', proof, 'POST', validateWire<SavedMemoryUndoRequest>('SavedMemoryUndoRequest', body), undefined, signal);
 export const getGuidePage = (base: string, proof: SessionProof, route: string, signal?: AbortSignal): Promise<GuidePageView> =>
   jsonRequest(base, '/guides/page' + query({route}), 'GuidePageView', proof, 'GET', undefined, undefined, signal);
 export const openConversation = (base: string, proof: SessionProof, conversation: string, signal?: AbortSignal): Promise<ConversationOpenView> =>
@@ -32210,6 +32311,8 @@ export const getKnowledgeMaintenanceReceipt = (base: string, proof: SessionProof
   jsonRequest(base, `/knowledge/maintenance/commands/${id(command)}`, 'KnowledgeMaintenanceReceipt', proof, 'GET', undefined, undefined, signal);
 export const sendKnowledgeMaintenance = (base: string, proof: SessionProof, command: KnowledgeMaintenanceCommand, signal?: AbortSignal): Promise<KnowledgeMaintenanceReceipt> =>
   jsonRequest(base, '/knowledge/maintenance/commands', 'KnowledgeMaintenanceReceipt', proof, 'POST', validateWire('KnowledgeMaintenanceCommand', command), command.command_id, signal);
+export const undoKnowledgeForget = (base: string, proof: SessionProof, command: string, signal?: AbortSignal): Promise<KnowledgeForgetUndoReceipt> =>
+  jsonRequest(base, `/knowledge/maintenance/commands/${id(command)}/undo`, 'KnowledgeForgetUndoReceipt', proof, 'POST', undefined, undefined, signal);
 export const getKnowledgeRelations = (base: string, proof: SessionProof, entity: string, cursor?: string, signal?: AbortSignal): Promise<KnowledgeRelationPage> =>
   jsonRequest(base, '/knowledge/relations' + query({entity_id:entity, cursor}), 'KnowledgeRelationPage', proof, 'GET', undefined, undefined, signal);
 export const reviewKnowledgeRelation = (base: string, proof: SessionProof, body: KnowledgeRelationReviewRequest, signal?: AbortSignal): Promise<KnowledgeRelationReview> =>

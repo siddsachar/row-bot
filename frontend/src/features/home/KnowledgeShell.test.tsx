@@ -10,7 +10,6 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { EntitySummary, EntitySummaryPage } from '../../api/types';
 import KnowledgeHome, {
-  type KnowledgeDreamState,
   type KnowledgeGraphEdge,
   type KnowledgeGraphNode,
   type KnowledgeGraphSnapshot,
@@ -18,7 +17,20 @@ import KnowledgeHome, {
   type KnowledgeNodeDetail,
 } from './KnowledgeHome';
 import type { KnowledgeGraphHandle } from './KnowledgeGraphCanvas';
-import { PHONE_LAYOUT } from '../../ui/use-media';
+import {
+  detail,
+  empty,
+  idleDream,
+  listedMemories,
+  openFilters,
+  openMemory,
+  phoneRows,
+  populated,
+  props,
+  revision,
+  stats,
+  windowWidth,
+} from './knowledge-test-data';
 
 type CanvasProps = {
   nodes: KnowledgeGraphNode[];
@@ -63,198 +75,11 @@ vi.mock('./KnowledgeGraphCanvas', async (importOriginal) => {
   return { ...actual, default: Canvas };
 });
 
-const revision = 'a'.repeat(64);
-
 afterEach(() => {
   fakeGraph.enabled = false;
   fakeGraph.props = null;
   vi.unstubAllGlobals();
 });
-
-/**
- * Browsers compute the absolutely positioned `.visually-hidden` as a block, so
- * its words stay apart from the text beside them in an accessible name. jsdom
- * has no layout, so this models that for the rest of the current test.
- */
-function blockVisuallyHidden() {
-  const style = document.createElement('style');
-  style.textContent = '.visually-hidden { display: block; }';
-  document.head.append(style);
-  onTestFinished(() => style.remove());
-}
-
-const populated: KnowledgeGraphSnapshot = {
-  schema_version: 1,
-  availability: 'available',
-  revision,
-  nodes: [
-    {
-      id: 'user',
-      revision,
-      subject: 'User',
-      description: 'The user hub',
-      entity_type: 'person',
-      source: 'manual',
-      updated_at: '2026-09-19T10:00:00Z',
-      relation_count: 1,
-      orphan: false,
-      is_user: true,
-      status: 'active',
-      tier: 'core',
-    },
-    {
-      id: 'alpha',
-      revision,
-      subject: 'Alpha project',
-      description: 'A saved project fact',
-      entity_type: 'fact',
-      source: 'extraction',
-      updated_at: '2026-09-18T10:00:00Z',
-      relation_count: 1,
-      orphan: false,
-      is_user: false,
-      status: 'needs_review',
-      tier: 'episodic',
-    },
-    {
-      id: 'quiet',
-      revision,
-      subject: 'Quiet preference',
-      description: 'An isolated document memory',
-      entity_type: 'preference',
-      source: 'document',
-      updated_at: '2026-05-01T10:00:00Z',
-      relation_count: 0,
-      orphan: true,
-      is_user: false,
-      status: 'archived',
-      tier: 'resource',
-    },
-  ],
-  edges: [
-    {
-      id: 'user-alpha',
-      source_id: 'user',
-      target_id: 'alpha',
-      relation_type: 'works_on',
-      updated_at: '2026-09-19T10:00:00Z',
-    },
-  ],
-  total_entities: 3,
-  total_relations: 1,
-  shown_entities: 3,
-  shown_relations: 1,
-  truncated: false,
-  center_id: 'user',
-  entity_types: ['fact', 'person', 'preference'],
-  sources: ['document', 'extraction', 'manual'],
-  status_counts: { active: 1, needs_review: 1, superseded: 0, archived: 1 },
-};
-
-const empty: KnowledgeGraphSnapshot = {
-  ...populated,
-  nodes: [],
-  edges: [],
-  total_entities: 0,
-  total_relations: 0,
-  shown_entities: 0,
-  shown_relations: 0,
-  center_id: null,
-  entity_types: [],
-  sources: [],
-  status_counts: {},
-};
-
-const idleDream: KnowledgeDreamState = {
-  available: true,
-  enabled: true,
-  state: 'idle',
-  message: '',
-};
-
-function detail(id = 'alpha'): KnowledgeNodeDetail {
-  if (id === 'user')
-    return {
-      id,
-      revision,
-      subject: 'User',
-      description: 'The person Row-Bot works for',
-      entity_type: 'person',
-      source: 'manual',
-      updated_at: '2026-09-19T10:00:00Z',
-      relation_count: 1,
-      status: 'active',
-      tier: 'core',
-      relations: [
-        {
-          relation_type: 'works_on',
-          direction: 'outgoing',
-          peer_id: 'alpha',
-          peer_subject: 'Alpha project',
-        },
-      ],
-    };
-  return {
-    id,
-    revision,
-    subject: id === 'alpha' ? 'Alpha project' : 'Quiet preference',
-    description: '<img src=x onerror=sentinel()>',
-    entity_type: id === 'alpha' ? 'fact' : 'preference',
-    source: id === 'alpha' ? 'chat' : 'document:notes.txt',
-    updated_at: '2026-09-19T10:00:00Z',
-    relation_count: 1,
-    status: 'active',
-    tier: 'episodic',
-    confidence: 0.82,
-    aliases: ['Project A'],
-    tags: ['important'],
-    relations: [
-      { relation_type: 'owned_by', peer_id: 'user', peer_subject: 'User' },
-    ],
-  };
-}
-
-function props(
-  overrides: Partial<React.ComponentProps<typeof KnowledgeHome>> = {},
-): React.ComponentProps<typeof KnowledgeHome> {
-  return {
-    snapshot: populated,
-    loading: false,
-    error: '',
-    reload: vi.fn(),
-    loadDetail: vi.fn(async (id) => detail(id)),
-    onEdit: vi.fn(),
-    dream: idleDream,
-    onDream: vi.fn(),
-    ...overrides,
-  };
-}
-
-/** Memory names listed in the table, in order (header and spacers excluded). */
-function listedMemories() {
-  const table = screen.getByRole('table', { name: 'Knowledge entities' });
-  const [, body] = within(table).getAllByRole('rowgroup');
-  return within(body)
-    .queryAllByRole('button')
-    .map((button) => button.textContent);
-}
-
-function stats() {
-  return screen.getByLabelText('Knowledge statistics');
-}
-
-async function openFilters(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByRole('button', { name: 'Filters' }));
-  return screen.findByRole('dialog', { name: 'Memory filters' });
-}
-
-async function openMemory(
-  user: ReturnType<typeof userEvent.setup>,
-  subject: string,
-) {
-  await user.click(screen.getByRole('button', { name: subject }));
-  return screen.findByRole('dialog', { name: subject });
-}
 
 describe('knowledge states', () => {
   it('renders the zero-entity memory-map empty state', async () => {
@@ -889,386 +714,6 @@ describe('knowledge exploration', () => {
   });
 });
 
-describe('memory inspector', () => {
-  it('loads escaped rich detail, exposes edit, and recovers from detail errors', async () => {
-    const user = userEvent.setup();
-    const onEdit = vi.fn();
-    let quietFailures = 1;
-    const loadDetail = vi.fn(async (id: string) => {
-      if (id === 'quiet' && quietFailures-- > 0)
-        throw new Error('Detail service is unavailable');
-      return detail(id);
-    });
-    render(<KnowledgeHome {...props({ loadDetail, onEdit })} />);
-    const inspector = await openMemory(user, 'Alpha project');
-    expect(inspector).toHaveAccessibleDescription('Fact · From conversations');
-    const body = within(inspector).getByRole('region', {
-      name: 'Selected memory detail',
-    });
-    expect(
-      await within(body).findByText('<img src=x onerror=sentinel()>'),
-    ).toBeVisible();
-    expect(document.querySelector('img')).toBeNull();
-    expect(within(body).getByText('82%')).toBeVisible();
-    expect(within(body).getByText('Project A')).toBeVisible();
-    expect(within(body).getByText('#important')).toBeVisible();
-
-    const connections = within(body).getByRole('region', {
-      name: 'Connections',
-    });
-    expect(
-      within(connections).getByRole('heading', { level: 4, name: 'Owned by' }),
-    ).toBeVisible();
-    expect(
-      within(connections).getByRole('button', { name: /User$/ }),
-    ).toBeEnabled();
-
-    // B8: human words and relative time, never raw ISO values or tier ids.
-    const fact = (term: string) =>
-      within(body).getByText(term, { selector: 'dt' }).nextElementSibling;
-    const updated = fact('Updated')?.querySelector('time');
-    expect(updated).toHaveAttribute('datetime', '2026-09-19T10:00:00.000Z');
-    expect(updated?.textContent).not.toMatch(/\d{4}-\d{2}-\d{2}T/);
-    expect(updated).toHaveAttribute('title', expect.stringMatching(/2026/));
-    expect(within(body).queryByText('Tier')).toBeNull();
-    expect(fact('Memory type')).toHaveTextContent('From a conversation');
-    expect(fact('Source')).toHaveTextContent('Chat');
-    expect(fact('Confidence')).toHaveTextContent('82%');
-    // Active is the normal state, so it is not called out.
-    expect(within(body).queryByText('Status', { selector: 'dt' })).toBeNull();
-
-    expect(
-      within(inspector).queryByRole('button', { name: 'Merge or replace' }),
-    ).not.toBeInTheDocument();
-    expect(
-      within(inspector).queryByRole('button', { name: 'Delete memory' }),
-    ).not.toBeInTheDocument();
-    await user.click(
-      within(inspector).getByRole('button', { name: 'Edit memory' }),
-    );
-    expect(onEdit).toHaveBeenCalledWith('alpha');
-
-    const quiet = await openMemory(user, 'Quiet preference');
-    const alert = await within(quiet).findByRole('alert');
-    expect(alert).toHaveTextContent('Memory detail unavailable');
-    expect(alert).toHaveTextContent('Detail service is unavailable');
-    // The snapshot summary still shows while the detail is unavailable.
-    expect(
-      within(quiet).getByText('An isolated document memory'),
-    ).toBeVisible();
-
-    await user.click(within(alert).getByRole('button', { name: 'Try again' }));
-    expect(
-      await within(quiet).findByText('<img src=x onerror=sentinel()>'),
-    ).toBeVisible();
-    expect(within(quiet).queryByRole('alert')).not.toBeInTheDocument();
-    expect(
-      within(quiet).getByText('Source', { selector: 'dt' }).nextElementSibling,
-    ).toHaveTextContent('Document · notes.txt');
-    expect(loadDetail.mock.calls.filter(([id]) => id === 'quiet')).toHaveLength(
-      2,
-    );
-  });
-
-  it('offers merge, delete, the source conversation, and connected memories', async () => {
-    const user = userEvent.setup();
-    const onMerge = vi.fn();
-    const onOpenConversation = vi.fn();
-    const onDelete = vi
-      .fn<(id: string, subject: string) => Promise<boolean>>()
-      .mockResolvedValueOnce(false)
-      .mockResolvedValueOnce(true);
-    const loadDetail = vi.fn(async (id: string) =>
-      id === 'alpha'
-        ? {
-            ...detail(id),
-            status: 'needs_review',
-            relation_count: 4,
-            relations: [
-              {
-                relation_type: 'owned_by',
-                direction: 'incoming',
-                peer_id: 'user',
-                peer_subject: 'User',
-              },
-              { relation_type: 'mentions', peer_subject: 'Archived memory' },
-            ],
-            source_context: ['thread id: thread-42', 'thread name: Planning'],
-          }
-        : id === 'quiet'
-          ? {
-              ...detail(id),
-              relation_count: 0,
-              relations: [],
-              source_context: ['document title: Notes'],
-            }
-          : detail(id),
-    );
-    render(
-      <KnowledgeHome
-        {...props({ loadDetail, onMerge, onDelete, onOpenConversation })}
-      />,
-    );
-    let inspector = await openMemory(user, 'Alpha project');
-    const body = within(inspector).getByRole('region', {
-      name: 'Selected memory detail',
-    });
-    expect(
-      within(body).getByText('Status', { selector: 'dt' }).nextElementSibling,
-    ).toHaveTextContent('Needs review');
-    const connections = within(body).getByRole('region', {
-      name: 'Connections',
-    });
-    expect(
-      within(connections).getByRole('button', { name: /Archived memory$/ }),
-    ).toBeDisabled();
-    // The rest are listed in the editor's relations (B264).
-    expect(
-      within(connections).getByText(/^2 more connections\./),
-    ).toBeVisible();
-    await user.click(
-      within(connections).getByRole('button', { name: 'Show all connections' }),
-    );
-    expect(onMerge).toHaveBeenLastCalledWith('alpha');
-    onMerge.mockClear();
-
-    await user.click(
-      within(inspector).getByRole('button', { name: 'Merge or replace' }),
-    );
-    expect(onMerge).toHaveBeenCalledWith('alpha');
-    await user.click(
-      within(body).getByRole('button', {
-        name: 'Open source conversation: Planning',
-      }),
-    );
-    expect(onOpenConversation).toHaveBeenCalledWith('thread-42');
-
-    // A declined delete keeps the inspector; a completed one closes it.
-    await user.click(
-      within(inspector).getByRole('button', { name: 'Delete memory' }),
-    );
-    expect(onDelete).toHaveBeenLastCalledWith('alpha', 'Alpha project');
-    expect(
-      screen.getByRole('dialog', { name: 'Alpha project' }),
-    ).toBeInTheDocument();
-    await user.click(
-      within(inspector).getByRole('button', { name: 'Delete memory' }),
-    );
-    await waitFor(() =>
-      expect(screen.queryByRole('dialog')).not.toBeInTheDocument(),
-    );
-
-    // Following a connection opens the connected memory.
-    inspector = await openMemory(user, 'Alpha project');
-    await user.click(within(inspector).getByRole('button', { name: /User$/ }));
-    inspector = await screen.findByRole('dialog', { name: 'User' });
-    expect(loadDetail).toHaveBeenLastCalledWith('user');
-    expect(
-      screen.getByText('User and its connections are highlighted.'),
-    ).toBeInTheDocument();
-    expect(
-      await within(inspector).findByText('Core · always recalled'),
-    ).toBeVisible();
-
-    inspector = await openMemory(user, 'Quiet preference');
-    expect(
-      await within(inspector).findByText('From document “Notes”'),
-    ).toBeVisible();
-    expect(within(inspector).getByText('No connections yet.')).toBeVisible();
-    expect(
-      within(inspector).queryByRole('button', {
-        name: /Open source conversation/,
-      }),
-    ).not.toBeInTheDocument();
-  });
-
-  it('names each connection by its direction and the connected memory', async () => {
-    blockVisuallyHidden();
-    const user = userEvent.setup();
-    const loadDetail = vi.fn(async (id: string) =>
-      id === 'alpha'
-        ? {
-            ...detail(id),
-            relation_count: 3,
-            relations: [
-              {
-                relation_type: 'works_with',
-                direction: 'outgoing',
-                peer_id: 'user',
-                peer_subject: 'Partner',
-              },
-              {
-                relation_type: 'works_with',
-                direction: 'incoming',
-                peer_id: 'quiet',
-                peer_subject: 'Mentor',
-              },
-              { relation_type: 'mentions', peer_subject: 'Archived memory' },
-            ],
-          }
-        : detail(id),
-    );
-    render(<KnowledgeHome {...props({ loadDetail })} />);
-    const inspector = await openMemory(user, 'Alpha project');
-    const connections = within(inspector).getByRole('region', {
-      name: 'Connections',
-    });
-    // The arrow is decoration: the name reads the direction, then the memory.
-    expect(
-      await within(connections).findByRole('button', { name: 'to Partner' }),
-    ).toBeEnabled();
-    expect(
-      within(connections).getByRole('button', { name: 'from Mentor' }),
-    ).toBeEnabled();
-    // Without a direction a connection reads as outgoing.
-    expect(
-      within(connections).getByRole('button', { name: 'to Archived memory' }),
-    ).toBeDisabled();
-
-    await user.click(
-      within(connections).getByRole('button', { name: 'from Mentor' }),
-    );
-    expect(
-      await screen.findByRole('dialog', { name: 'Quiet preference' }),
-    ).toBeInTheDocument();
-    expect(loadDetail).toHaveBeenLastCalledWith('quiet');
-  });
-
-  it('clamps long summaries behind Show more', async () => {
-    const user = userEvent.setup();
-    const long = 'Long memory. '.repeat(40);
-    render(
-      <KnowledgeHome
-        {...props({
-          loadDetail: vi.fn(async (id: string) => ({
-            ...detail(id),
-            description: long,
-          })),
-        })}
-      />,
-    );
-    const inspector = await openMemory(user, 'Alpha project');
-    const more = await within(inspector).findByRole('button', {
-      name: 'Show more',
-    });
-    const summary = within(inspector).getByText(long.trim());
-    expect(summary).toHaveAttribute('data-clamped', 'true');
-    expect(more).toHaveAttribute('aria-expanded', 'false');
-    await user.click(more);
-    expect(summary).not.toHaveAttribute('data-clamped');
-    expect(
-      within(inspector).getByRole('button', { name: 'Show less' }),
-    ).toHaveAttribute('aria-expanded', 'true');
-  });
-
-  it('ignores detail reads that finish after the selection moved on', async () => {
-    const user = userEvent.setup();
-    const pending: {
-      resolve: (value: KnowledgeNodeDetail) => void;
-      reject: (cause: Error) => void;
-    }[] = [];
-    const loadDetail = vi.fn((id: string) =>
-      id === 'alpha'
-        ? new Promise<KnowledgeNodeDetail>((resolve, reject) =>
-            pending.push({ resolve, reject }),
-          )
-        : Promise.resolve(detail(id)),
-    );
-    render(<KnowledgeHome {...props({ loadDetail })} />);
-    const alpha = await openMemory(user, 'Alpha project');
-    expect(within(alpha).getByRole('status')).toHaveTextContent(
-      'Loading memory detail…',
-    );
-    const quiet = await openMemory(user, 'Quiet preference');
-    expect(
-      await within(quiet).findByText('<img src=x onerror=sentinel()>'),
-    ).toBeVisible();
-
-    await act(async () =>
-      pending[0].resolve({ ...detail('alpha'), subject: 'Stale alpha' }),
-    );
-    expect(
-      screen.getByRole('dialog', { name: 'Quiet preference' }),
-    ).toBeInTheDocument();
-    expect(screen.queryByText('Stale alpha')).not.toBeInTheDocument();
-
-    // The stale answer was not kept, so reopening reads the memory again.
-    await openMemory(user, 'Alpha project');
-    expect(loadDetail.mock.calls.filter(([id]) => id === 'alpha')).toHaveLength(
-      2,
-    );
-    await openMemory(user, 'User');
-    await act(async () =>
-      pending[1].reject(new Error('Late failure for Alpha')),
-    );
-    expect(screen.getByRole('dialog', { name: 'User' })).toBeInTheDocument();
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-    expect(
-      screen.queryByText('Late failure for Alpha'),
-    ).not.toBeInTheDocument();
-  });
-
-  // Known product bug (reported, not yet fixed): the refresh effect in
-  // KnowledgeHome.tsx keeps the selection but discards its detail without
-  // reading it again, so the inspector silently drops to snapshot-only facts
-  // and "1 more connection in Settings › Memory." with no connection list.
-  // Flip to `it` once the detail is read again after a refresh.
-  it('keeps an open memory across a refresh with its full detail', async () => {
-    const user = userEvent.setup();
-    const loadDetail = vi.fn(async (id: string) => detail(id));
-    const { rerender } = render(<KnowledgeHome {...props({ loadDetail })} />);
-    let inspector = await openMemory(user, 'Alpha project');
-    expect(await within(inspector).findByText('82%')).toBeVisible();
-    expect(loadDetail).toHaveBeenCalledTimes(1);
-
-    // A refresh (Refresh knowledge, Show all, or after Dream Cycle) delivers
-    // a new snapshot that still contains the open memory, at a new revision.
-    const refreshed = 'd'.repeat(64);
-    rerender(
-      <KnowledgeHome
-        {...props({
-          loadDetail,
-          snapshot: {
-            ...populated,
-            revision: refreshed,
-            nodes: populated.nodes.map((node) => ({
-              ...node,
-              revision: refreshed,
-            })),
-          },
-        })}
-      />,
-    );
-    inspector = screen.getByRole('dialog', { name: 'Alpha project' });
-    expect(await within(inspector).findByText('82%')).toBeVisible();
-    expect(
-      within(inspector).getByRole('button', { name: /User$/ }),
-    ).toBeVisible();
-    // The memory changed revision, so its detail is read again.
-    expect(loadDetail).toHaveBeenCalledTimes(2);
-  });
-
-  it('closes the inspector when a refresh no longer has the memory', async () => {
-    const user = userEvent.setup();
-    const { rerender } = render(<KnowledgeHome {...props()} />);
-    await openMemory(user, 'Alpha project');
-    rerender(
-      <KnowledgeHome
-        {...props({
-          snapshot: {
-            ...populated,
-            revision: 'e'.repeat(64),
-            nodes: populated.nodes.filter((node) => node.id !== 'alpha'),
-            edges: [],
-          },
-        })}
-      />,
-    );
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(listedMemories()).toEqual(['User', 'Quiet preference']);
-  });
-});
-
 describe('Dream Cycle', () => {
   it('renders honest disabled, running, and error Dream states', () => {
     const onDream = vi.fn();
@@ -1835,252 +1280,6 @@ describe('the saved library in Knowledge', () => {
   });
 });
 
-/** The window's width as `usePhone` reads it; changing it tells listeners. */
-function windowWidth(initial: number) {
-  const media = vi.mocked(window.matchMedia);
-  const original = media.getMockImplementation();
-  const listeners = new Set<() => void>();
-  let width = initial;
-  media.mockImplementation(
-    (query: string) =>
-      ({
-        get matches() {
-          return query === PHONE_LAYOUT && width < 768;
-        },
-        media: query,
-        addEventListener: (_: string, listener: () => void) =>
-          listeners.add(listener),
-        removeEventListener: (_: string, listener: () => void) =>
-          listeners.delete(listener),
-      }) as unknown as MediaQueryList,
-  );
-  onTestFinished(() => {
-    media.mockImplementation(original!);
-  });
-  return (next: number) =>
-    act(() => {
-      width = next;
-      listeners.forEach((listener) => listener());
-    });
-}
-
-/** The phone list's rows, by memory name, in order. */
-function phoneRows() {
-  const list = screen.getByRole('list', { name: 'Memories' });
-  return within(list)
-    .getAllByRole('listitem')
-    .map((row) => row.querySelector('.phone-row-title')?.textContent);
-}
-
-const imported: KnowledgeGraphSnapshot = {
-  ...populated,
-  nodes: [
-    ...populated.nodes,
-    {
-      id: 'metric',
-      revision,
-      subject: 'Prefers metric units',
-      description: 'Kilometres and Celsius',
-      entity_type: 'preference',
-      source: 'import',
-      source_label: 'ChatGPT',
-      updated_at: '2026-09-20T10:00:00Z',
-      relation_count: 0,
-      orphan: true,
-      is_user: false,
-      status: 'active',
-      tier: 'semantic',
-    },
-  ],
-  total_entities: 4,
-  sources: ['document', 'extraction', 'import', 'manual'],
-};
-
-describe('on a phone', () => {
-  it('opens Documents from the memory list and from its empty state', async () => {
-    windowWidth(390);
-    const user = userEvent.setup();
-    const onDocuments = vi.fn();
-    const { rerender } = render(
-      <KnowledgeHome {...props({ snapshot: imported, onDocuments })} />,
-    );
-    await user.click(screen.getByRole('button', { name: 'Documents' }));
-    expect(onDocuments).toHaveBeenCalledOnce();
-
-    rerender(<KnowledgeHome {...props({ snapshot: empty, onDocuments })} />);
-    expect(screen.getByText('No memories yet')).toBeVisible();
-    await user.click(screen.getByRole('button', { name: 'Add documents' }));
-    expect(onDocuments).toHaveBeenCalledTimes(2);
-  });
-
-  it('lists memories to search, filter by type, open and delete; the graph, filters, import, clean-up and Dream Cycle are not there', async () => {
-    windowWidth(390);
-    const user = userEvent.setup();
-    const onEdit = vi.fn();
-    const onAdd = vi.fn();
-    const onDelete = vi.fn(async () => true);
-    render(
-      <KnowledgeHome
-        {...props({
-          snapshot: imported,
-          onEdit,
-          onAdd,
-          onDelete,
-          onImport: vi.fn(),
-          onReview: vi.fn(),
-          onDeleteMany: vi.fn(),
-          onLifecycle: vi.fn(),
-          listMemories: vi.fn(),
-          loadRecalls: vi.fn(),
-        })}
-      />,
-    );
-    const search = screen.getByRole('searchbox', { name: 'Search memories' });
-    expect(search).toHaveAttribute('placeholder', 'Search 4 memories');
-    // Newest first; each row says its kind, any status, an import's app.
-    expect(phoneRows()).toEqual([
-      'Prefers metric units',
-      'User',
-      'Alpha project',
-      'Quiet preference',
-    ]);
-    expect(
-      screen.getByRole('button', { name: /^Prefers metric units/ }),
-    ).toHaveTextContent(
-      'Preference · Imported from ChatGPT · Kilometres and Celsius',
-    );
-    expect(
-      screen.getByRole('button', { name: /^Alpha project/ }),
-    ).toHaveTextContent('Fact · Needs review · A saved project fact');
-    // Labelled chips, the most common kind first, and Imported.
-    const chips = screen.getByRole('radiogroup', { name: 'Memory type' });
-    expect(
-      within(chips)
-        .getAllByRole('radio')
-        .map((chip) => chip.textContent),
-    ).toEqual(['All', 'Preferences', 'Facts', 'People', 'Imported']);
-    for (const name of [
-      'Filters',
-      'Import memories',
-      'Review memory',
-      'Run Dream Cycle',
-      'Refresh knowledge',
-    ])
-      expect(screen.queryByRole('button', { name })).toBeNull();
-    expect(
-      screen.queryByRole('radiogroup', { name: 'Knowledge view' }),
-    ).toBeNull();
-    expect(screen.queryByRole('group', { name: 'Memory types' })).toBeNull();
-    expect(screen.queryByRole('table')).toBeNull();
-    expect(screen.queryByLabelText('Knowledge statistics')).toBeNull();
-    expect(
-      screen.getByText('The graph, import and clean-up are on your computer.'),
-    ).toBeVisible();
-
-    await user.click(within(chips).getByRole('radio', { name: 'Preferences' }));
-    expect(phoneRows()).toEqual(['Prefers metric units', 'Quiet preference']);
-    await user.click(within(chips).getByRole('radio', { name: 'Imported' }));
-    expect(phoneRows()).toEqual(['Prefers metric units']);
-    await user.click(within(chips).getByRole('radio', { name: 'All' }));
-
-    // Search reads names, descriptions, kinds and an import's app.
-    await user.type(search, 'chatgpt');
-    expect(phoneRows()).toEqual(['Prefers metric units']);
-    expect(screen.getByRole('status')).toHaveTextContent('1 memory');
-    await user.clear(search);
-    await user.type(search, 'project');
-    expect(phoneRows()).toEqual(['Alpha project']);
-    await user.clear(search);
-    await user.type(search, 'nothing like it');
-    expect(screen.queryByRole('list', { name: 'Memories' })).toBeNull();
-    expect(
-      screen.getByText('No memory matches “nothing like it”.'),
-    ).toBeVisible();
-    await user.clear(search);
-
-    // A tap opens the editor; the bin asks the usual reviewed deletion.
-    await user.click(screen.getByRole('button', { name: /^Alpha project/ }));
-    expect(onEdit).toHaveBeenCalledWith('alpha');
-    await user.click(
-      screen.getByRole('button', { name: 'Delete Alpha project' }),
-    );
-    expect(onDelete).toHaveBeenCalledWith('alpha', 'Alpha project');
-    await user.click(screen.getByRole('button', { name: 'Add memory' }));
-    expect(onAdd).toHaveBeenCalledOnce();
-  });
-
-  it('keeps the desktop view chosen, and its chip falls back to All when its last memory goes', async () => {
-    const setWidth = windowWidth(1280);
-    const user = userEvent.setup();
-    const { rerender } = render(<KnowledgeHome {...props()} />);
-    await user.click(screen.getByRole('radio', { name: 'List' }));
-    expect(listedMemories()).toHaveLength(3);
-
-    setWidth(390);
-    expect(screen.queryByRole('table')).toBeNull();
-    await user.click(screen.getByRole('radio', { name: 'Facts' }));
-    expect(phoneRows()).toEqual(['Alpha project']);
-    rerender(
-      <KnowledgeHome
-        {...props({
-          snapshot: {
-            ...populated,
-            nodes: populated.nodes.filter((node) => node.id !== 'alpha'),
-            total_entities: 2,
-          },
-        })}
-      />,
-    );
-    expect(screen.getByRole('radio', { name: 'All' })).toBeChecked();
-    expect(screen.queryByRole('radio', { name: 'Facts' })).toBeNull();
-    expect(phoneRows()).toEqual(['User', 'Quiet preference']);
-
-    // Wider again: the List chosen there is back, not reset to the graph.
-    setWidth(1280);
-    expect(screen.getByRole('radio', { name: 'List' })).toBeChecked();
-    expect(listedMemories()).toHaveLength(2);
-  });
-
-  it('says when there are no memories yet, or they cannot be read, and shows only some with a way to all', async () => {
-    windowWidth(375);
-    const user = userEvent.setup();
-    const onAdd = vi.fn();
-    const reload = vi.fn();
-    const onShowAll = vi.fn();
-    const { rerender } = render(
-      <KnowledgeHome {...props({ snapshot: empty, onAdd })} />,
-    );
-    expect(screen.getByText('No memories yet')).toBeVisible();
-    expect(screen.queryByRole('searchbox')).toBeNull();
-    await user.click(screen.getByRole('button', { name: 'Add memory' }));
-    expect(onAdd).toHaveBeenCalledOnce();
-
-    rerender(
-      <KnowledgeHome
-        {...props({
-          snapshot: { ...populated, availability: 'corrupt' },
-          reload,
-        })}
-      />,
-    );
-    expect(screen.getByText('Memories unavailable')).toBeVisible();
-    await user.click(screen.getByRole('button', { name: 'Try again' }));
-    expect(reload).toHaveBeenCalledOnce();
-
-    rerender(
-      <KnowledgeHome
-        {...props({
-          snapshot: { ...populated, truncated: true, total_entities: 2500 },
-          onShowAll,
-        })}
-      />,
-    );
-    expect(screen.getByText(/^Showing 3 of 2,500\./)).toBeVisible();
-    await user.click(screen.getByRole('button', { name: 'Show all' }));
-    expect(onShowAll).toHaveBeenCalledOnce();
-  });
-});
-
 describe('memories learned in a project (5.6 P5)', () => {
   const inWriting: KnowledgeGraphSnapshot = {
     ...populated,
@@ -2118,6 +1317,59 @@ describe('memories learned in a project (5.6 P5)', () => {
     expect(listedMemories()).toEqual(['User', 'Quiet preference']);
     await user.selectOptions(project, '');
     expect(listedMemories()).toHaveLength(3);
+  });
+
+  it('a phone opened on a project that taught nothing yet says so, and keeps its filter (P11)', async () => {
+    windowWidth(390);
+    const user = userEvent.setup();
+    render(
+      <KnowledgeHome
+        {...props({
+          snapshot: inWriting,
+          projectNames: { ...names, 'p-garden': 'Garden' },
+          initialProject: 'p-garden',
+        })}
+      />,
+    );
+    // Other memories exist: not "No memories yet", and another choice is a tap away.
+    expect(screen.getByText('Nothing learned in Garden yet.')).toBeVisible();
+    expect(screen.queryByText('No memories yet')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Project: Garden' }));
+    expect(
+      screen.getAllByRole('menuitem').map((item) => item.textContent),
+    ).toEqual(['All memories', 'General memory', 'Writing · 1', 'Garden']);
+    await user.click(screen.getByRole('menuitem', { name: 'Writing · 1' }));
+    expect(phoneRows()).toEqual(['Alpha project']);
+  });
+
+  it('a phone filters by project from a button beside the search, and the line above clears it (P11)', async () => {
+    windowWidth(390);
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <KnowledgeHome
+        {...props({ snapshot: inWriting, projectNames: names })}
+      />,
+    );
+    expect(phoneRows()).toHaveLength(3);
+    await user.click(
+      screen.getByRole('button', { name: 'Project: All memories' }),
+    );
+    expect(
+      screen.getAllByRole('menuitem').map((item) => item.textContent),
+    ).toEqual(['All memories', 'General memory', 'Writing · 1']);
+    await user.click(screen.getByRole('menuitem', { name: 'Writing · 1' }));
+    expect(phoneRows()).toEqual(['Alpha project']);
+    expect(screen.getByText('Learned in Writing')).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: 'Project: Writing' }));
+    await user.click(screen.getByRole('menuitem', { name: 'General memory' }));
+    expect(phoneRows()).toEqual(['User', 'Quiet preference']);
+    await user.click(screen.getByRole('button', { name: 'Show all' }));
+    expect(phoneRows()).toHaveLength(3);
+
+    // While every memory is general there is nothing to choose between.
+    rerender(<KnowledgeHome {...props({ projectNames: names })} />);
+    expect(screen.queryByRole('button', { name: /^Project:/ })).toBeNull();
   });
 
   it('has no Project filter while every memory is general', async () => {
