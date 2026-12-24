@@ -413,3 +413,96 @@ def finish_held_deletions(*, now: datetime | None = None) -> int:
         except Exception:
             logger.warning("Could not make a deleted project's memories general", exc_info=True)
     return len(gone)
+
+
+# A project's documents (P4): links to documents in Knowledge, kept in ``chat_project_documents``. The documents
+# themselves stay where they are; ``project_documents`` reads their names and state and drops removed ones.
+DOCUMENTS_MAX = 100
+DOCUMENT_ID_MAX = 128
+
+
+def document_links(project_id: str) -> list[dict[str, Any]]:
+    """The documents linked to a project, in the order they were added."""
+    with closing(_connect()) as conn:
+        return [{"document_id": row["document_id"], "always_include": bool(row["always_include"]),
+                 "added_at": row["added_at"]} for row in conn.execute(
+            "SELECT document_id, always_include, added_at FROM chat_project_documents WHERE project_id = ? "
+            "ORDER BY rowid", (str(project_id or ""),))]
+
+
+PROJECTS_SHOWN = 20
+
+
+def projects_using(document_ids: Iterable[str]) -> dict[str, list[dict[str, str]]]:
+    """The open projects each of *document_ids* is in, by name (at most ``PROJECTS_SHOWN`` each), for
+    Knowledge's documents list; documents in no open project are left out."""
+    ids = list(dict.fromkeys(str(value or "") for value in document_ids if value))[:DOCUMENTS_MAX]
+    if not ids:
+        return {}
+    found: dict[str, list[dict[str, str]]] = {}
+    with closing(_connect()) as conn:
+        rows = conn.execute(
+            "SELECT d.document_id, p.id, p.name FROM chat_project_documents d JOIN chat_projects p "
+            f"ON p.id = d.project_id WHERE d.document_id IN ({','.join('?' for _ in ids)}) "
+            "AND p.deleted_at = '' AND p.archived_at = '' ORDER BY p.name COLLATE NOCASE, p.id", ids).fetchall()
+    for row in rows:
+        listed = found.setdefault(row["document_id"], [])
+        if len(listed) < PROJECTS_SHOWN:
+            listed.append({"id": row["id"], "name": row["name"]})
+    return found
+
+
+def _document_ids(values: Iterable[str]) -> list[str]:
+    ids = list(dict.fromkeys(str(value or "").strip() for value in values))
+    if not ids or len(ids) > DOCUMENTS_MAX or any(not item or len(item) > DOCUMENT_ID_MAX for item in ids):
+        raise ChatProjectError("invalid_command")
+    return ids
+
+
+@_publishes_live("projects")
+def link_documents(project_id: str, document_ids: Iterable[str]) -> int:
+    """Link documents to an open project (ids already checked against Knowledge); returns how many were new.
+
+    A project holds at most ``DOCUMENTS_MAX``. The project's revision doesn't move: its instructions editor
+    mustn't see a document change as another window's edit.
+    """
+    ids = _document_ids(document_ids)
+    with closing(_connect()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        _refuse_closed(conn.execute("SELECT archived_at FROM chat_projects WHERE id = ? AND deleted_at = ''",
+                                    (str(project_id or ""),)).fetchone())
+        held = {row[0] for row in conn.execute(
+            "SELECT document_id FROM chat_project_documents WHERE project_id = ?", (project_id,))}
+        new = [item for item in ids if item not in held]
+        if len(held) + len(new) > DOCUMENTS_MAX:
+            raise ChatProjectError("project_documents_full")
+        now = _now()
+        conn.executemany("INSERT INTO chat_project_documents (project_id, document_id, always_include, added_at) "
+                         "VALUES (?, ?, 0, ?)", [(project_id, item, now) for item in new])
+        if new:
+            conn.execute("UPDATE chat_projects SET updated_at = ? WHERE id = ?", (now, project_id))
+    return len(new)
+
+
+@_publishes_live("projects")
+def unlink_document(project_id: str, document_id: str) -> bool:
+    """Take a document out of a project (it stays in Knowledge); False when it wasn't in it."""
+    with closing(_connect()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if conn.execute("SELECT 1 FROM chat_projects WHERE id = ? AND deleted_at = ''",
+                        (str(project_id or ""),)).fetchone() is None:
+            raise ChatProjectError("not_found")
+        return bool(conn.execute("DELETE FROM chat_project_documents WHERE project_id = ? AND document_id = ?",
+                                 (project_id, str(document_id or ""))).rowcount)
+
+
+@_publishes_live("projects")
+def set_always_include(project_id: str, document_id: str, always: bool) -> None:
+    """Send a project document in full with every turn of its chats (``always``), or only search it."""
+    with closing(_connect()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        _refuse_closed(conn.execute("SELECT archived_at FROM chat_projects WHERE id = ? AND deleted_at = ''",
+                                    (str(project_id or ""),)).fetchone())
+        if not conn.execute("UPDATE chat_project_documents SET always_include = ? WHERE project_id = ? "
+                            "AND document_id = ?", (int(bool(always)), project_id, str(document_id or ""))).rowcount:
+            raise ChatProjectError("not_found")
