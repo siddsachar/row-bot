@@ -332,7 +332,7 @@ it("Upload goes through Knowledge's upload and adds what it uploaded to the proj
   const list = await within(card).findByRole('list', { name: 'Documents' });
   expect(within(list).getByText('Chapter one.md')).toBeVisible();
   // Reviewed uploads wait, paused, until they are processed: the row says so and where.
-  expect(within(list).getByText(/Waiting to be read/)).toBeVisible();
+  expect(within(list).getByText(/Not read yet/)).toBeVisible();
   expect(
     within(list).getByRole('link', { name: 'Start reading' }),
   ).toHaveAttribute('href', '/settings/documents#your-documents');

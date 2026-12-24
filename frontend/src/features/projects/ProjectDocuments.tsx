@@ -178,7 +178,7 @@ export function ProjectDocuments({ project }: { project: ProjectView }) {
                 </span>
                 {item.state === 'waiting' ? (
                   <span className="project-document-state">
-                    Waiting to be read.{' '}
+                    Not read yet ·{' '}
                     <Link to="/settings/documents#your-documents">
                       Start reading
                     </Link>
@@ -215,6 +215,7 @@ export function ProjectDocuments({ project }: { project: ProjectView }) {
               <IconButton
                 size="sm"
                 label={`Remove ${item.name} from project`}
+                className="project-document-remove"
                 onClick={() => void remove(item)}
               >
                 <X size={14} aria-hidden />

@@ -384,7 +384,7 @@
 .project-documents > li {
   display: flex;
   gap: var(--space-2);
-  align-items: center;
+  align-items: flex-start;
   min-height: 32px;
   padding-left: var(--space-1);
   border-radius: var(--radius-control);
@@ -394,10 +394,19 @@
 .project-documents > li:focus-within {
   background: var(--surface-hover);
 }
+/* The icon and actions line up with the name, also when a state line follows it. */
+.project-documents > li > svg {
+  flex: none;
+  margin-top: 9px;
+}
+.project-documents > li > .icon-action {
+  margin-top: 2px;
+}
 .project-document-text {
   display: grid;
   flex: 1;
   min-width: 0;
+  padding: 6px 0;
 }
 .project-document-name {
   min-width: 0;
@@ -418,16 +427,16 @@
   background: var(--accent-subtle);
   color: var(--accent-solid);
 }
-/* Remove shows on the row's hover or focus; a pinned document's pin stays. */
-.project-documents > li > .icon-action:not([aria-pressed='true']) {
+/* Always include is always there to find; Remove shows on the row's hover or focus. */
+.project-documents .project-document-remove {
   opacity: 0;
 }
-.project-documents > li:hover > .icon-action,
-.project-documents > li:focus-within > .icon-action {
+.project-documents > li:hover > .project-document-remove,
+.project-documents > li:focus-within > .project-document-remove {
   opacity: 1;
 }
 @media (hover: none) {
-  .project-documents > li > .icon-action:not([aria-pressed='true']) {
+  .project-documents .project-document-remove {
     opacity: 1;
   }
 }
@@ -435,6 +444,17 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-3);
+}
+/* A long name is cut, so "In this project" stays in view on a phone. */
+.project-document-picker ul {
+  grid-template-columns: minmax(0, 1fr);
+}
+.project-document-picker .project-document-name {
+  flex: 1 1 auto;
+}
+.project-document-picker .project-move-current {
+  flex: none;
+  white-space: nowrap;
 }
 .project-document-picker .project-move-option input {
   flex: none;
