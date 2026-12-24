@@ -295,17 +295,22 @@ def rows(index: dict | None = None) -> Iterator[MarketplaceEntry]:
 
 def lookup(entry_id: str) -> MarketplaceEntry | None:
     """One record by its ``name@version`` id, or None."""
+    entry = record(entry_id.rpartition("@")[0])
+    return entry if entry and entry.id == entry_id else None
+
+
+def record(name: str) -> MarketplaceEntry | None:
+    """The Registry's record of a server, whatever its version, or None."""
     from row_bot.mcp_client.registry_snapshot import expand
     try:
         db = _connect(folder() / current()["file"])
     except LookupError:
         return None
     try:
-        found = db.execute("SELECT row FROM entries WHERE name = ?", (entry_id.rpartition("@")[0],)).fetchone()
+        found = db.execute("SELECT row FROM entries WHERE name = ?", (name,)).fetchone()
     finally:
         db.close()
-    entry = expand(json.loads(zlib.decompress(found[0]))) if found else None
-    return entry if entry and entry.id == entry_id else None
+    return expand(json.loads(zlib.decompress(found[0]))) if found else None
 
 
 def icon_urls(index: dict) -> list[str]:
