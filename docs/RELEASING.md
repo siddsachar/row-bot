@@ -103,8 +103,8 @@ Node 24.15.0, `npm ci --ignore-scripts`), and the build scripts stage it into
    (`scripts/build_catalog_signals.py`: stars, last push, archived, fork parent
    and licence per repository, first publish and version count per record), then
    the directory checks (`scripts/catalog_pack.py check`): every catalog file
-   loads, the snapshot is complete, the signals belong to it, and both are at
-   most 14 days old. The signals are read with `GITHUB_TOKEN`, or the GitHub
+   loads, the snapshot is complete, the signals belong to it, both are at most
+   14 days old, and no featured app's review is older than 120 days. The signals are read with `GITHUB_TOKEN`, or the GitHub
    CLI's token; the script only reads public repositories with it.
    `--no-catalog` skips all of it. To read the signals in CI instead, run
    `cut_release.py --no-catalog`, then

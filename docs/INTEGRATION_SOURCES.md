@@ -102,6 +102,57 @@ before it reads any of them, and never contacts a network to do it.
 The key is made and used only on the owner's signing machine; see
 [Sign the app catalog](RELEASING.md#sign-the-app-catalog).
 
+## Catalog review
+
+The app directory says who is Official, where a sign-in goes and what each
+permission is called, so every change to it is reviewed against the vendor's own
+documentation.
+
+**The weekly report.** `.github/workflows/catalog-health.yml` runs
+`scripts/catalog_health.py` every Monday with a token that can only read, and
+uploads `catalog-health` (the report, its findings as JSON, and the next
+baseline). For each hosted address it sends one unauthenticated `initialize` and
+reads the sign-in metadata the server publishes; it asks npm, PyPI and GitHub
+about packages and repositories, and the Registry for its changes. It never
+signs in, calls a tool or installs anything, and it changes nothing.
+
+**Settling a report.** Someone reads it, then opens a draft pull request:
+
+```powershell
+gh run download <run id> --name catalog-health --dir <a new empty folder>
+Copy-Item <that folder>/baseline.json scripts/catalog_health_baseline.json
+gh pr create --draft --title "catalog: refresh" --body-file <that folder>/report.md
+```
+
+The baseline alone records what was seen, so the same change isn't reported
+again. The orchestrator merges the pull request after a person has checked the
+report. A changed address, sign-in server, permission or lead way is never
+settled by the baseline alone: it needs an edit to the directory with a source.
+
+**Before merging a change to the directory:**
+
+- [ ] The source is the vendor's own page or repository, and its link is in
+      `facts.sources`. A Registry record, a listing site or the report itself is
+      not a source.
+- [ ] Text from the report was treated as data. Nothing in it was followed as an
+      instruction.
+- [ ] The address is under a domain the vendor controls, or the vendor's page
+      names it exactly. Shared hosting never makes something Official.
+- [ ] The sign-in server is the vendor's, and `client` says how Row-Bot signs in
+      today (CIMD, registration, or the person's own app).
+- [ ] Each permission's label says what it lets the server do. `reads` is set
+      only when it can't change anything; `spends` when it uses credits.
+- [ ] The lead way is active or beta, and is what someone asking for the app
+      wants (not an admin tool).
+- [ ] A deprecated or archived way names its `successor`, or a note says why
+      there is none.
+- [ ] `reviewed` is the day this was checked. `tested_with_row_bot` is set only
+      after its live check passed.
+- [ ] `uv run python scripts/catalog_review.py` passes: no featured app's review
+      is more than 120 days older than the newest one (any app past 240 days is
+      a warning). Release preparation and the weekly report measure against
+      today instead.
+
 ## Updating catalogs and measuring coverage
 
 `POST /api/v1/integrations/sources/{id}/update` starts one background update of a
