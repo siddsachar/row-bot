@@ -12,6 +12,8 @@ import {
   props,
 } from './knowledge-test-data';
 
+vi.mock('./KnowledgeDocuments', () => import('./knowledge-documents-standin'));
+
 describe('memory inspector', () => {
   it('loads escaped rich detail, exposes edit, and recovers from detail errors', async () => {
     const user = userEvent.setup();
@@ -410,7 +412,7 @@ describe('where a memory came from and where it was used (5.6 F1)', () => {
       message_index: 4,
       document: null,
       app_label: '',
-      project_id: '',
+      project_ids: [],
       learned_at: '2026-09-01T10:00:00Z',
       changed_at: '2026-09-19T10:00:00Z',
       // The server counts no recalls; it keeps when the last one was.

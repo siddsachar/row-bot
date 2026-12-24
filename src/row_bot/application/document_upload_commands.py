@@ -18,7 +18,8 @@ from row_bot.runtime import admissions
 
 logger = logging.getLogger(__name__)
 
-_EXTENSIONS = {".pdf",".doc",".docx",".txt",".md",".html",".htm",".epub"}
+# An old Word file (.doc) can't be read (H1): it is refused here, with the client saying why.
+_EXTENSIONS = {".pdf",".docx",".txt",".md",".html",".htm",".epub"}
 _MAX_BYTES = 256 * 1024 * 1024
 
 

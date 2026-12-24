@@ -679,12 +679,19 @@ def _scope(entities: list[dict], import_batch: str | None) -> list[dict]:
         return entities
     import row_bot.knowledge_graph as kg
 
+    from row_bot.project_memory import Scopes
+
     by_id = {entity["id"]: entity for entity in entities}
     chosen = {entity["id"]: entity for entity in _imported(entities, import_batch)}
+    scopes = Scopes()
     for entity in list(chosen.values()):
         stats: dict = {}
+        place = scopes.place(entity)
         try:
-            hits = kg.semantic_search(kg._entity_text(entity), top_k=NEIGHBOURS + 1, threshold=0.0, stats=stats)
+            # Only a memory it could become one with: another project's never takes that one's place.
+            hits = kg.semantic_search(kg._entity_text(entity), top_k=NEIGHBOURS + 1, threshold=0.0, stats=stats,
+                                      accept=lambda hit, place=place: scopes.place(hit) == place,
+                                      calibrated_min=NEIGHBOUR_CALIBRATED_MIN)
         except Exception:
             logger.info("Memory review: matching by meaning is unavailable; only the imported memories are read")
             break

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { SearchHealthView } from '../../api/types';
 import { useRuntime } from '../../runtime';
+import { usePhone } from '../../ui/on-your-computer';
 import './search-health.css';
 
 export type SearchHealthRead = (
@@ -77,11 +78,12 @@ export const SEARCH_HEALTH_TONES: Partial<
 
 /**
  * Knowledge's search pill: one line, and one action that opens the setting which fixes it. A Download there
- * still shows its size and asks, so the pill itself starts nothing.
+ * still shows its size and asks, so the pill itself starts nothing. A phone has room only for something to do.
  */
 export default function SearchHealth() {
   const health = useSearchHealth(useRuntime().controller.searchHealth);
-  if (!health) return null;
+  const phone = usePhone();
+  if (!health || (phone && !health.action)) return null;
   const tone = SEARCH_HEALTH_TONES[health.state];
   return (
     <div

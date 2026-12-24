@@ -47,10 +47,10 @@ def execute(client, command, **callbacks):
         **{'validate_action': lambda kind: None, 'validate_review': lambda command, review: None, **callbacks})
 
 
-def saved(client, subject='Synthetic subject', properties=None):
+def saved(client, subject='Synthetic subject', properties=None, source='live'):
     _, kg, _ = client
     with kg.projection_batch(drain_on_exit=False):
-        return kg.save_entity('fact', subject, 'Original body', properties=properties)
+        return kg.save_entity('fact', subject, 'Original body', properties=properties, source=source)
 
 
 def reviewed_maintenance(client, kind, entities):
@@ -497,9 +497,9 @@ def test_a_projects_memory_can_be_made_general_and_shows_where_it_was_learned(cl
     learned = saved(client, properties={'chat_project_id': 'writing', 'private': 'keep'})
     general = saved(client, 'General subject')
 
-    assert api.knowledge_views.read_saved_entity_detail(learned['id']).project_id == 'writing'
-    graph = {node.id: node.project_id for node in api.knowledge_views.read_knowledge_graph().nodes}
-    assert graph == {learned['id']: 'writing', general['id']: ''}
+    assert api.knowledge_views.read_saved_entity_detail(learned['id']).project_ids == ('writing',)
+    graph = {node.id: node.project_ids for node in api.knowledge_views.read_knowledge_graph().nodes}
+    assert graph == {learned['id']: ('writing',), general['id']: ()}
 
     result = execute(client, reviewed(client, 'knowledge.make_general', learned))
 
@@ -507,7 +507,27 @@ def test_a_projects_memory_can_be_made_general_and_shows_where_it_was_learned(cl
     props = json.loads(entity['properties'])
     assert 'chat_project_id' not in props and props['private'] == 'keep'
     assert entity['description'] == 'Original body'
-    assert api.knowledge_views.read_saved_entity_detail(learned['id']).project_id == ''
+    assert api.knowledge_views.read_saved_entity_detail(learned['id']).project_ids == ()
     # A memory that is already general has nothing to move.
     with pytest.raises(ValueError, match='knowledge_changed'):
         reviewed(client, 'knowledge.make_general', kg.get_entity(general['id']))
+
+
+def test_a_documents_memory_made_general_leaves_its_documents_projects(client, reload_for_data_dir):
+    """It belongs to every project its document is in until the person makes it general (5.6 P4)."""
+    api, kg, _ = client
+    _threads, chat_projects = reload_for_data_dir(None, 'row_bot.threads', 'row_bot.chat_projects')
+    project = chat_projects.create_project('Orchard')['id']
+    chat_projects.link_documents(project, ['upload_orchard'])
+    learned = saved(client, source='document:upload_orchard')
+    assert api.knowledge_views.read_saved_entity_detail(learned['id']).project_ids == (project,)
+
+    execute(client, reviewed(client, 'knowledge.make_general', learned))
+
+    assert api.knowledge_views.read_saved_entity_detail(learned['id']).project_ids == ()
+    # Adding the document to another project later doesn't take the memory back.
+    other = chat_projects.create_project('Fleet')['id']
+    chat_projects.link_documents(other, ['upload_orchard'])
+    assert api.knowledge_views.read_saved_entity_detail(learned['id']).project_ids == ()
+    with pytest.raises(ValueError, match='knowledge_changed'):
+        reviewed(client, 'knowledge.make_general', kg.get_entity(learned['id']))

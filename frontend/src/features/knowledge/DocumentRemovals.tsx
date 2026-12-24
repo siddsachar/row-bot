@@ -54,11 +54,11 @@ export function createDocumentRemovals(transport: DocumentRemovalTransport) {
       const all = sessions.get('*');
       return !!all && unsettled(all);
     },
-    /** How many documents removing every one would take. */
+    /** How many documents removing every one would take, and how many of them are from before 4.6.0. */
     async count() {
-      const { source_count } = await transport.review(null);
+      const { source_count, by_name_count = 0 } = await transport.review(null);
       if (disposed) throw new Error('authentication_required');
-      return source_count;
+      return { count: source_count, old: by_name_count };
     },
     /**
      * Remove what the person just confirmed, or carry on where it stopped.

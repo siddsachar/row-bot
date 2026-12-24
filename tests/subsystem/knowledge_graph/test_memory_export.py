@@ -57,7 +57,7 @@ def test_every_field_round_trips_through_markdown_and_json(kg):
     item = saved[fact["id"]]
     assert item | {"links": None} == {
         "id": fact["id"], "type": "preference", "subject": "Vegetarian",
-        "content": "Eats no meat, but fish is fine.", "status": "needs_review", "project_id": "proj-7",
+        "content": "Eats no meat, but fish is fine.", "status": "needs_review", "project_ids": ["proj-7"],
         "source": {"kind": "chat", "detail": "Trip planning"}, "created_at": fact["created_at"],
         "updated_at": fact["updated_at"], "aliases": ["veggie", "no meat"], "tags": ["food", "diet"],
         "links": None, "link_count": 1,
@@ -67,7 +67,7 @@ def test_every_field_round_trips_through_markdown_and_json(kg):
     meta, body = front_matter(archive.read(export.file_name_for(item)).decode())
     assert meta == {
         "id": fact["id"], "type": "preference", "status": "needs_review", "subject": "Vegetarian",
-        "project": "proj-7", "source": "chat", "source_detail": "Trip planning", "created": fact["created_at"],
+        "projects": ["proj-7"], "source": "chat", "source_detail": "Trip planning", "created": fact["created_at"],
         "updated": fact["updated_at"], "aliases": ["veggie", "no meat"], "tags": ["food", "diet"],
         "links": [{"relation": "prefers", "direction": "incoming", "subject": "Sam"}],
     }

@@ -110,3 +110,8 @@ export function batchTitle(item: {
   if (!item.name) return item.id.startsWith('client_') ? 'Upload' : 'Documents';
   return count && count > 1 ? `${item.name} and ${count - 1} more` : item.name;
 }
+
+/** Knowledge › Documents, where the library lives (C1). */
+export const KNOWLEDGE_DOCUMENTS_HREF = '/?tab=knowledge&view=documents';
+/** Where the search model is chosen and downloaded. */
+export const SEARCH_MODEL_HREF = '/settings/models#search-model';

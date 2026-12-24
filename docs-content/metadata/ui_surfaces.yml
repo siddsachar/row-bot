@@ -353,7 +353,7 @@ surfaces:
     screenshot_id: settings-documents
     capture_type: automated
     status: ready
-    source_files: [frontend/src/features/settings/DocumentsCatalog.tsx, frontend/src/features/knowledge/DocumentUploadPanel.tsx, src/row_bot/documents.py]
+    source_files: [frontend/src/features/settings/DocumentsPage.tsx, frontend/src/features/settings/SettingsSnapshotPanels.tsx, src/row_bot/documents.py]
   settings_tools:
     title: Tools settings
     app_route: /app-v2/settings/tools
