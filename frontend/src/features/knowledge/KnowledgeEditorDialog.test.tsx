@@ -104,9 +104,9 @@ it('Add memory opens a blank editor that creates knowledge', async () => {
   expect(await screen.findByRole('textbox', { name: 'Subject' })).toHaveValue(
     '',
   );
-  expect(
-    screen.getByRole('combobox', { name: 'Entity type' }),
-  ).toHaveDisplayValue('Fact');
+  expect(screen.getByRole('combobox', { name: 'Type' })).toHaveDisplayValue(
+    'Fact',
+  );
   expect(screen.getByRole('button', { name: 'Save knowledge' })).toBeDisabled();
 });
 

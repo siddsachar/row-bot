@@ -366,7 +366,7 @@ export default function MemoryPanel({
             )}
             {detail?.value?.tier && (
               <div>
-                <dt>Memory type</dt>
+                <dt>Kept as</dt>
                 <dd>{memoryTierLabel(detail.value.tier)}</dd>
               </div>
             )}

@@ -54,7 +54,7 @@ describe('memory inspector', () => {
     expect(updated?.textContent).not.toMatch(/\d{4}-\d{2}-\d{2}T/);
     expect(updated).toHaveAttribute('title', expect.stringMatching(/2026/));
     expect(within(body).queryByText('Tier')).toBeNull();
-    expect(fact('Memory type')).toHaveTextContent('From a conversation');
+    expect(fact('Kept as')).toHaveTextContent('From a conversation');
     expect(fact('Source')).toHaveTextContent('From conversations');
     expect(fact('Confidence')).toHaveTextContent('82%');
     // Active is the normal state, so it is not called out.
@@ -413,7 +413,8 @@ describe('where a memory came from and where it was used (5.6 F1)', () => {
       project_ids: [],
       learned_at: '2026-09-01T10:00:00Z',
       changed_at: '2026-09-19T10:00:00Z',
-      recall_count: 7,
+      // The server counts no recalls; it keeps when the last one was.
+      recall_count: null,
       last_recalled_at: '2026-09-20T10:00:00Z',
       uses_availability: 'available',
       uses: [
@@ -471,7 +472,7 @@ describe('where a memory came from and where it was used (5.6 F1)', () => {
     const used = within(inspector).getByRole('region', {
       name: 'Where it was used',
     });
-    expect(used).toHaveTextContent('Recalled 7 times, last');
+    expect(used).toHaveTextContent('Last recalled');
     const uses = within(used).getAllByRole('listitem');
     expect(uses.map((item) => item.querySelector('span')?.textContent)).toEqual(
       ['“Budget planning”', 'A voice chat', 'An incognito chat'],
@@ -531,12 +532,39 @@ describe('where a memory came from and where it was used (5.6 F1)', () => {
     },
   );
 
+  it('the header and the origin say who saved it in the same words', async () => {
+    const user = userEvent.setup();
+    render(
+      <KnowledgeHome
+        {...props({
+          loadDetail: vi.fn(async (id: string) => ({
+            ...detail(id),
+            source: 'live',
+            source_bucket: 'manual' as const,
+          })),
+          loadProvenance: vi.fn(async () =>
+            provenance({ origin: 'manual', conversation: null }),
+          ),
+        })}
+      />,
+    );
+    const inspector = await openMemory(user, 'Alpha project');
+    expect(
+      await within(inspector).findByRole('region', {
+        name: 'Where it came from',
+      }),
+    ).toHaveTextContent('Saved by you or by Row-Bot, ');
+    expect(inspector).toHaveAccessibleDescription(
+      'Fact · Saved by you or by Row-Bot',
+    );
+  });
+
   it('a memory never recalled says so, and a failed read leaves the panel be', async () => {
     const user = userEvent.setup();
     let fail = false;
     const loadProvenance = vi.fn(async () => {
       if (fail) throw new Error('offline');
-      return provenance({ recall_count: 0, last_recalled_at: '', uses: [] });
+      return provenance({ last_recalled_at: '', uses: [] });
     });
     render(<KnowledgeHome {...props({ loadProvenance })} />);
     const inspector = await openMemory(user, 'Alpha project');
