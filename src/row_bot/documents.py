@@ -567,6 +567,18 @@ def _rebuilt_entries(record: dict | None, service: DocumentJobService) -> list[d
     return found
 
 
+def _in_old_index(name: str) -> bool:
+    """Whether the index from before 4.6.0 has a document of this *name* that wasn't removed."""
+    from row_bot.document_index import legacy_chunks
+
+    try:
+        return (VECTOR_STORE_DIR.exists() and name not in _strict_names(DOCUMENT_INDEX_DIR / "legacy_tombstones.json")
+                and name in legacy_chunks({name}, legacy_root=VECTOR_STORE_DIR))
+    except Exception:
+        logger.warning("The document index from before 4.6.0 couldn't be read", exc_info=True)
+        return True  # It may have one, so its name stays.
+
+
 def _entries_by_name(name: str, service: DocumentJobService) -> list[dict]:
     """The entry a rebuild made of a document known only by *name*, never another's."""
     from row_bot.document_index import read_corpus_manifest
@@ -672,9 +684,11 @@ def _removal_snapshot(document_id: str, service: DocumentJobService, *, bulk: bo
                      wiki_revision=wiki_vault._source_revision(entity))
                 for entity in kg.iter_entities_snapshot() if entity.get("source") == source]
     names = _strict_names(PROCESSED_FILES_PATH)
+    # A vault file with the name of a document that has a record is the person's own: that document's has another.
+    by_name = legacy and document_id in names and document_id not in service.recorded_names()
     return {"record": record, "legacy": legacy, "source": source, "entities": entities,
             "index_entry": index_entry, "retire_raw": True, "keep_edited_raw": bulk,
-            "vault_name": _vault_name(document_id, names) if legacy else None,
+            "by_name": by_name, "vault_name": _vault_name(document_id, names) if by_name else None,
             "known": bool(registered or indexed or active or document_id in names or entities)}
 
 
@@ -685,13 +699,29 @@ def _vault_name(name: str, names: Iterable[str]) -> str | None:
     return copy if copy and alike == [name] else None
 
 
+def _leave_shared_copy(name: str, result: dict) -> None:
+    """The copy of a removed document stays where it is when it may be another's; its hash keeps it out of search."""
+    from row_bot import wiki_vault
+
+    raw_root = wiki_vault.get_vault_path() / "raw"
+    copy = pathlib.PureWindowsPath(name).name
+    if copy and (raw_root / copy).is_file():
+        path = _contained_file(raw_root, raw_root / copy)
+        result["retained_copies"] = [item for item in result["retained_copies"] if item["kind"] != "shared_raw_copy"]
+        result["retained_copies"].append({"kind": "shared_raw_copy", "path": str(path), "sha256": _hash_file(path)})
+
+
 def _retire_raw_copy(service: DocumentJobService, snapshot: dict, result: dict, *,
                      validate: Callable[[], None] | None = None) -> None:
     from row_bot import wiki_vault
 
-    # Nothing recorded the hash of a copy from before 4.6.0, so an edited one goes aside with it.
+    # Nothing recorded the hash of a copy from before 4.6.0, so one the person edited can't be told apart. It goes
+    # aside as one that nothing but the person may ever delete.
+    kind = "raw_copy" if snapshot.get("record") else "unverified_raw_copy"
     record = snapshot.get("record") or {"stored_name": snapshot.get("vault_name")}
     if not record["stored_name"]:
+        if snapshot.get("by_name"):
+            _leave_shared_copy(str(result["document_id"]), result)
         return
     stored_name = str(record["stored_name"])
     if pathlib.Path(stored_name).name != stored_name or "/" in stored_name or "\\" in stored_name:
@@ -700,7 +730,7 @@ def _retire_raw_copy(service: DocumentJobService, snapshot: dict, result: dict, 
     raw = _contained_file(raw_root, raw_root / stored_name)
     if not snapshot["retire_raw"]:  # A Remove all that began before 5.6 left it in place.
         if raw.exists():
-            _retained(result, "raw_copy", raw)
+            _retained(result, kind, raw)
         return
     # Keep raw retirement on its own filesystem (vaults may live on another drive).
     retained = raw_root / ".row-bot-retired" / result["removal_id"] / stored_name
@@ -711,13 +741,13 @@ def _retire_raw_copy(service: DocumentJobService, snapshot: dict, result: dict, 
     if not raw.exists() and not retained.exists() and len(pending) == 1:
         _contained_file(raw_root, pending[0])
         if expected and _hash_file(pending[0]) != expected:
-            _retained(result, "raw_copy", pending[0])
+            _retained(result, kind, pending[0])
             raise ValueError("Interrupted raw copy differs from its saved hash; preserve for review")
         if validate is not None:
             validate()
         os.link(pending[0], retained)
     if retained.is_file():
-        _retained(result, "raw_copy", retained)
+        _retained(result, kind, retained)
         if raw.exists() or (expected and _hash_file(retained) != expected):
             raise ValueError("Raw copy has concurrent or changed versions; preserve for review")
         return
@@ -735,11 +765,11 @@ def _retire_raw_copy(service: DocumentJobService, snapshot: dict, result: dict, 
     if validate is not None:
         validate()
     os.rename(raw, intermediate)
-    _retained(result, "raw_copy", intermediate)
+    _retained(result, kind, intermediate)
     if validate is not None:
         validate()
     os.link(intermediate, retained)
-    _retained(result, "raw_copy", retained)
+    _retained(result, kind, retained)
     if expected and _hash_file(retained) != expected:
         raise ValueError("Raw copy changed during retirement; its copy is preserved")
 
@@ -919,7 +949,9 @@ def _remove_document_details(document_id: str, *, removal_id: str | None, bulk: 
                         names = _strict_names(PROCESSED_FILES_PATH)
                         names.discard(document_id)
                         record = snapshot.get("record")
-                        if record and not VECTOR_STORE_DIR.exists():
+                        # Remove all takes each listed name by itself.
+                        if record and not (VECTOR_STORE_DIR.exists() if bulk
+                                           else _in_old_index(str(record["original_name"]))):
                             others = service.list_document_records()
                             if not any(str(row["document_id"]) != document_id and row["original_name"] == record["original_name"]
                                        for row in others):
@@ -1036,6 +1068,9 @@ def clear_documents_details(*, removal_id: str | None = None,
                 result["failures"].extend(child["failures"])
                 pending = pending or child["status"] == "pending"
                 service.save_removal_result(result["removal_id"], result)
+            # The last document that could use a shared copy took it aside.
+            result["retained_copies"] = [item for item in result["retained_copies"]
+                                         if item["kind"] != "shared_raw_copy" or pathlib.Path(item["path"]).exists()]
             if result["failures"]:
                 result["status"] = "pending" if pending else "partial"
             else:
@@ -1206,19 +1241,25 @@ def rebuild_vector_store_from_vault() -> int:
     everything = service.list_document_records()
     records = [row for row in everything if str(row["document_id"]) not in removed_ids]
     recorded = Counter(str(row["stored_name"]) for row in everything)
-    # A copy that was there when the person removed its document stays out, even one still waiting to be set aside.
-    removal_times = service.removal_times()
+    unfinished, left_behind = service.removed_names()
+    # Documents from before 4.6.0 are known only by name.
+    names = _strict_names(PROCESSED_FILES_PATH) - {str(row["original_name"]) for row in everything} - unfinished
+    by_copy = {copy: name for name in names if (copy := _vault_name(name, names))}
 
     def was_removed(path: pathlib.Path) -> bool:
+        """Whether this is the copy a removal left here, and not one the person has put here since."""
+        asked, content_hash, shared = left_behind.get(path.name.casefold(), (0.0, None, False))
+        if path.name in by_copy and not shared:
+            return False  # The one listed document with this name; a file moved here keeps its old dates.
+        if content_hash and _hash_file(path) != content_hash:
+            return False
         info = path.stat()
-        return getattr(info, "st_birthtime", info.st_ctime) < removal_times.get(path.name, 0)
+        return max(getattr(info, "st_birthtime", info.st_ctime), info.st_mtime) < asked
 
     own_files = [path for path in sorted(raw_dir.iterdir() if raw_dir.is_dir() else (),
                                          key=lambda item: item.name.casefold())
                  if path.is_file() and path.suffix.lower() in DocumentLoader.supported_file_types
                  and path.name not in recorded and path.name not in removed and not was_removed(path)]
-    # Documents from before 4.6.0 are known only by name.
-    names = _strict_names(PROCESSED_FILES_PATH) - {str(row["original_name"]) for row in everything} - removed_ids
     # In search without a record: read from the vault by a rebuild on another computer, say.
     known = {str(row["document_id"]) for row in records} | {job.id for job in service.list_jobs()}
     entries = read_corpus_manifest(DOCUMENT_INDEX_DIR)["documents"]
@@ -1258,7 +1299,6 @@ def rebuild_vector_store_from_vault() -> int:
             else:
                 missing.append(str(row["original_name"]))
     # One known only by name is in the vault, or else in the index a rebuild made of it, or in the one from before.
-    by_copy = {copy: name for name in names if (copy := _vault_name(name, names))}
     claimed = {pathlib.PureWindowsPath(name).name.casefold() for name in names}  # Two names may share one copy.
     own_files = [path for path in own_files if path.name.casefold() not in claimed
                  or (path.name in by_copy and _readable(path))]
@@ -1269,9 +1309,13 @@ def rebuild_vector_store_from_vault() -> int:
         if text_in_search(entry):
             indexed[name] = entry
     old_text: dict[str, list[Document]] = {}
-    if without_copy - indexed.keys() and VECTOR_STORE_DIR.exists():
+    taken_out = _strict_names(DOCUMENT_INDEX_DIR / "legacy_tombstones.json")
+    if without_copy - indexed.keys():
         try:
-            old_text = legacy_chunks(without_copy - indexed.keys(), legacy_root=VECTOR_STORE_DIR)
+            if VECTOR_STORE_DIR.exists():
+                old_text = legacy_chunks(without_copy - indexed.keys() - taken_out, legacy_root=VECTOR_STORE_DIR)
+            # Removing a newer document left its name listed before 5.6: with no text of an old one, nothing is there.
+            without_copy -= service.recorded_names() - indexed.keys() - old_text.keys()
         except Exception:
             logger.warning("The document index from before 4.6.0 couldn't be read", exc_info=True)
     missing_names = sorted(without_copy - indexed.keys() - old_text.keys())
@@ -1362,15 +1406,17 @@ def rebuild_vector_store_from_vault() -> int:
                 named[document_id] = by_name
         if missing_names and not missing:
             raise DocumentRebuildRefused(missing_names, by_name=True)
-        if missing or (not published and (own_files or VECTOR_STORE_DIR.exists())):
+        # An old index with nothing listed is a lost list, unless the person removed what was in it.
+        if missing or (not published and (own_files or (VECTOR_STORE_DIR.exists() and not taken_out))):
             raise DocumentRebuildRefused(missing)
 
         with _removal_lock:
             # What the person removed while this ran must not come back with it, and what they added must stay.
             removed, removed_ids = service.removed_stored_names(), service.removed_document_ids()
             listed = {str(row["document_id"]) for row in records}
+            still_named = _strict_names(PROCESSED_FILES_PATH) - service.removed_names()[0]
             for document_id in [item for item, name in published.items()
-                                if item in removed_ids or named.get(item) in removed_ids
+                                if item in removed_ids or (item in named and named[item] not in still_named)
                                 or (item not in listed and name in removed)]:
                 remove_document_shard(document_id, index_root=temp_root)
                 del published[document_id]

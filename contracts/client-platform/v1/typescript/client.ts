@@ -2021,7 +2021,7 @@ export type DocumentRemovalOutcome = {
   "removal_id": string;
   "removed": boolean;
   "retained_copy_count": number;
-  "retained_kinds": Array<"raw_copy" | "document_source" | "document_index" | "legacy_index" | "externally_edited_raw" | "wiki_external_and_recovery_copies" | "interrupted_source_copies" | "legacy_index_created_after_request">;
+  "retained_kinds": Array<"raw_copy" | "unverified_raw_copy" | "shared_raw_copy" | "document_source" | "document_index" | "legacy_index" | "externally_edited_raw" | "wiki_external_and_recovery_copies" | "interrupted_source_copies" | "legacy_index_created_after_request">;
   "stage_counts": DocumentRemovalStageCounts;
   "stages": Array<DocumentRemovalStage>;
   "status": "complete" | "pending" | "partial";
@@ -8394,6 +8394,7 @@ export type DocumentRemovalReceipt = {
   "status": "completed" | "partial" | "rejected";
 };
 export type DocumentRemovalReview = {
+  "by_name_count"?: number;
   "document_id": string | null;
   "removal_id"?: string | null;
   "retains_copies": true;
@@ -14558,7 +14559,7 @@ const wireDefs: Record<string, any> = {
 "removal_id": {"pattern":"^[0-9a-f]{32}$","title":"Removal Id","type":"string"},
 "removed": {"title":"Removed","type":"boolean"},
 "retained_copy_count": {"maximum":9007199254740991,"minimum":0,"title":"Retained Copy Count","type":"integer"},
-"retained_kinds": {"items":{"enum":["document_index","document_source","externally_edited_raw","interrupted_source_copies","legacy_index","legacy_index_created_after_request","raw_copy","wiki_external_and_recovery_copies"],"type":"string"},"maxItems":8,"title":"Retained Kinds","type":"array"},
+"retained_kinds": {"items":{"enum":["document_index","document_source","externally_edited_raw","interrupted_source_copies","legacy_index","legacy_index_created_after_request","raw_copy","shared_raw_copy","unverified_raw_copy","wiki_external_and_recovery_copies"],"type":"string"},"maxItems":10,"title":"Retained Kinds","type":"array"},
 "stage_counts": {"$ref":"#/$defs/DocumentRemovalStageCounts"},
 "stages": {"items":{"$ref":"#/$defs/DocumentRemovalStage"},"maxItems":10,"title":"Stages","type":"array"},
 "status": {"enum":["complete","partial","pending"],"title":"Status","type":"string"},
@@ -26100,6 +26101,7 @@ const wireSchemas: Record<string, any> = {
 "DocumentRemovalReview": {
 "additionalProperties": false,
 "properties": {
+"by_name_count": {"default":0,"maximum":9007199254740991,"minimum":0,"title":"By Name Count","type":"integer"},
 "document_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^(?:[A-Za-z0-9_-]+|legacy:[0-9a-f]{64})$","type":"string"},{"type":"null"}],"title":"Document Id"},
 "removal_id": {"anyOf":[{"pattern":"^[0-9a-f]{32}$","type":"string"},{"type":"null"}],"default":null,"title":"Removal Id"},
 "retains_copies": {"const":true,"title":"Retains Copies","type":"boolean"},

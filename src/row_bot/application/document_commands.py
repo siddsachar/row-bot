@@ -212,7 +212,7 @@ def _source_state(document_id: str | None) -> dict:
     if (not isinstance(manifest, dict) or manifest.get("version") != 1 or not isinstance(manifest.get("documents"), list)
             or not isinstance(markers, list) or any(not isinstance(value, str) or not 1 <= len(value) <= 4096 for value in markers)):
         raise ClientPlatformError("document_review_unavailable")
-    ids = set(markers)
+    ids, made_of_name = set(markers), set()
     for entry in manifest["documents"]:
         if not isinstance(entry, dict) or not isinstance(entry.get("document_id"), str) or not 1 <= len(entry["document_id"]) <= 4096:
             raise ClientPlatformError("document_review_unavailable")
@@ -225,9 +225,15 @@ def _source_state(document_id: str | None) -> dict:
         elif entry.get("original_name") == document_id and document_id in markers:
             # An old document's entry has an id of its own, from the rebuild that made it.
             sources.setdefault(document_id, {"identities": {}, "included": False})["identities"]["index"] = [_digest(entry)]
+        if entry.get("original_name") in markers and not sources.get(entry["document_id"], {}).get("identities", {}).keys() & {
+                "job", "record"}:
+            made_of_name.add(entry["document_id"])
     for identifier in ids:
         if document_id is None or identifier == document_id:
-            sources.setdefault(identifier, {"identities": {}, "included": False})["included"] = True
+            item = sources.setdefault(identifier, {"identities": {}, "included": False})
+            item["included"] = True
+            # An old document's entry goes with it: the person sees one document.
+            item["listed_as"] = "name" if identifier in markers else "part" if identifier in made_of_name else "document"
     legacy = None
     legacy_root = root / "vector_store"
     if document_id is None and legacy_root.exists():
@@ -252,12 +258,21 @@ def _source_state(document_id: str | None) -> dict:
     return saved
 
 
+def _counts(state: dict) -> dict:
+    """How many documents the person sees in *state*, and how many of those are known only by name."""
+    recorded = {item["identities"]["record"][0] for item in state["sources"].values() if "record" in item["identities"]}
+    listed = [item.get("listed_as") for identifier, item in state["sources"].items()
+              if item["included"] and item.get("listed_as") != "part"
+              and not (item.get("listed_as") == "name" and identifier in recorded)]
+    return {"source_count": len(listed), "by_name_count": listed.count("name")}
+
+
 def read_document_removal_review(document_id: str | None, *, validate: Callable[[], None]) -> dict:
     """Root wraps this exact saved state in its session-bound review nonce."""
     validate()
     state = _source_state(_owner_target(_target(document_id)))
     result = {"schema_version": 1, "document_id": document_id, "source_revision": _digest(state),
-              "source_count": sum(value["included"] for value in state["sources"].values()), "retains_copies": True}
+              **_counts(state), "retains_copies": True}
     validate()
     return result
 
@@ -328,7 +343,8 @@ def _public_removal(result: dict) -> dict:
     stages, failures = result.get("stages", {}), result.get("failures", [])
     if not isinstance(retained, list) or not isinstance(stages, dict) or not isinstance(failures, list):
         raise ClientPlatformError("document_operation_unavailable")
-    known_kinds = {"raw_copy", "document_source", "document_index", "legacy_index", "externally_edited_raw",
+    known_kinds = {"raw_copy", "unverified_raw_copy", "shared_raw_copy",
+        "document_source", "document_index", "legacy_index", "externally_edited_raw",
         "wiki_external_and_recovery_copies", "interrupted_source_copies", "legacy_index_created_after_request"}
     kinds = sorted({item.get("kind") for item in retained if isinstance(item, dict) and item.get("kind") in known_kinds})
     counts = {name: sum(value == name for value in stages.values()) for name in ("complete", "pending", "partial")}
@@ -419,7 +435,7 @@ def execute_document_command(command: dict, *, owner_id: str, authority_id: str,
         target = _owner_target(listed)
         approved = _source_state(target)
         review = {"schema_version": 1, "document_id": listed, "source_revision": _digest(approved),
-                  "source_count": sum(item["included"] for item in approved["sources"].values()), "retains_copies": True}
+                  **_counts(approved), "retains_copies": True}
         if payload["source_revision"] != review["source_revision"]:
             raise ClientPlatformError("document_review_changed")
         removal_id = UUID(command_id).hex

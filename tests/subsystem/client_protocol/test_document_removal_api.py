@@ -141,7 +141,9 @@ def test_a_document_from_before_the_library_is_removed_from_its_row(service, sta
         assert result.status_code == 200, result.text
         outcome = result.json()["removal"]
         assert outcome["status"] == "complete" and outcome["document_id"] == listed["manual.pdf"]
-        assert "raw_copy" in outcome["retained_kinds"] and "manual.pdf" not in result.text
+        # The person is told: Row-Bot never deletes this copy by itself.
+        assert "unverified_raw_copy" in outcome["retained_kinds"] and "raw_copy" not in outcome["retained_kinds"]
+        assert "manual.pdf" not in result.text
         assert send(client, headers, command).json()["removal"] == outcome, "a replay only reads"
         observed = client.get(BASE + "/removals/" + command["command_id"], headers=headers)
         assert observed.json()["removal"] == outcome
@@ -193,3 +195,23 @@ def test_an_old_documents_removal_that_stopped_is_finished_from_its_receipt(serv
         done = send(client, headers, retry)
         assert done.status_code == 200 and done.json()["removal"]["status"] == "complete", done.text
     assert json.loads(stack["docs"].PROCESSED_FILES_PATH.read_text(encoding="utf-8")) == ["manual (1).pdf", "old manual.pdf"]
+
+
+def test_removing_everything_says_how_many_are_known_only_by_name(service, stack, search):
+    """Each document counts once, whether or not a rebuild gave an old one an entry of its own."""
+    old_library(stack)
+    document(stack, "newer.txt")
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+
+        def counts(value):
+            answer = client.post(BASE + "/removal-review", headers=headers, json={"document_id": value})
+            assert answer.status_code == 200, answer.text
+            return answer.json()["source_count"], answer.json()["by_name_count"]
+
+        newer = next(row["id"] for row in client.get(BASE, headers=headers).json()["items"] if row["name"] == "newer.txt")
+        assert (counts(None), counts(newer), counts(old_id("manual.pdf"))) == ((4, 3), (1, 0), (1, 1))
+        for name in OLD:
+            (stack["wiki"].get_vault_path() / "raw" / name.replace(".pdf", ".txt")).unlink()
+        stack["docs"].rebuild_vector_store_from_vault()
+        assert (counts(None), counts(newer), counts(old_id("manual.pdf"))) == ((4, 3), (1, 0), (1, 1))

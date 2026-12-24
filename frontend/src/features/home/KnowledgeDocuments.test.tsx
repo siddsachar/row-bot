@@ -20,7 +20,7 @@ import KnowledgeDocuments from './KnowledgeDocuments';
 const owner = <T,>(value: T) => ({ get: () => value });
 
 /** The view over a small synthetic library whose removals really remove. */
-function open(empty = false, vault = false) {
+function open(empty = false, vault = false, id = 'one') {
   const removed = new Set<string>();
   const batches = { status: 'running' };
   const state = {
@@ -53,11 +53,11 @@ function open(empty = false, vault = false) {
             ? []
             : [
                 {
-                  id: 'one',
+                  id,
                   name: 'report.pdf',
                   status: 'completed',
                   stage: 'finalize',
-                  record_state: removed.has('one') ? 'removed' : 'saved',
+                  record_state: removed.has(id) ? 'removed' : 'saved',
                   index_current: null,
                   index_total: null,
                   extraction_current: null,
@@ -111,7 +111,7 @@ function open(empty = false, vault = false) {
           removed: true,
           derived_entities_removed: 2,
           retained_copy_count: 1,
-          retained_kinds: [],
+          retained_kinds: [] as string[],
           stages: [],
           stage_counts: { complete: 1, pending: 0, partial: 0 },
           failure_codes: [],
@@ -178,6 +178,84 @@ it.each([
   );
   if (!vault) expect(one).not.toHaveTextContent('vault');
 });
+
+const OLD_ID = `legacy:${'a'.repeat(64)}`;
+
+it.each([
+  [
+    'unverified_raw_copy',
+    "Its wiki vault copy is in the vault's raw/.row-bot-retired folder until you delete it.",
+  ],
+  [
+    'shared_raw_copy',
+    "Its wiki vault copy may be another document's, so it stays in the vault's raw folder.",
+  ],
+])(
+  "says where an old document's vault copy stays (%s), and never that Row-Bot clears it",
+  async (kind, words) => {
+    const { transport } = open(false, true, OLD_ID);
+    const execute = transport.execute.getMockImplementation()!;
+    transport.execute.mockImplementation(async (command) => {
+      const receipt = await execute(command);
+      receipt.removal.retained_kinds = [kind, 'legacy_index'];
+      return receipt;
+    });
+    await screen.findByRole('button', { name: 'Remove report.pdf' });
+    await act(async () => {});
+    fireEvent.click(screen.getByRole('button', { name: 'Remove report.pdf' }));
+    const ask = screen.getByRole('alertdialog', { name: 'Remove report.pdf?' });
+    expect(ask).toHaveTextContent(
+      "Row-Bot moves it to the vault's raw/.row-bot-retired folder, where it stays until you delete it.",
+    );
+    expect(ask).not.toHaveTextContent(/Settings › Storage|30 days/);
+    fireEvent.click(within(ask).getByRole('button', { name: 'Remove' }));
+    expect(
+      await screen.findByText(
+        `Removed report.pdf and 2 memories from it. ${words}`,
+      ),
+    ).toBeVisible();
+  },
+);
+
+it.each([
+  [
+    12,
+    3,
+    '3 are from before version 4.6.0: copies in your wiki vault move to',
+    true,
+  ],
+  [
+    12,
+    1,
+    'One is from before version 4.6.0: a copy in your wiki vault moves to',
+    true,
+  ],
+  [
+    2,
+    2,
+    'They are from before version 4.6.0: copies in your wiki vault move to',
+    false,
+  ],
+])(
+  'says which vault copies stay when removing all %i, %i of them old',
+  async (source_count, by_name_count, words, storage) => {
+    const { transport } = open();
+    const counted = await transport.review(null);
+    const review = { ...counted, source_count, by_name_count };
+    transport.review.mockResolvedValue(review);
+    fireEvent.click(
+      screen.getByRole('button', { name: /^Remove all documents/ }),
+    );
+    const ask = await screen.findByRole('alertdialog', {
+      name: `Remove all ${source_count} documents?`,
+    });
+    expect(ask).toHaveTextContent(
+      `${words} the vault's raw/.row-bot-retired folder`,
+    );
+    if (storage) expect(ask).toHaveTextContent('Settings › Storage');
+    else expect(ask).not.toHaveTextContent('Settings › Storage');
+  },
+);
 
 it('keeps the document when the person changes their mind', async () => {
   const { transport, row } = open();

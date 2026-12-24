@@ -1,6 +1,13 @@
 {
   "additionalProperties": false,
   "properties": {
+    "by_name_count": {
+      "default": 0,
+      "maximum": 9007199254740991,
+      "minimum": 0,
+      "title": "By Name Count",
+      "type": "integer"
+    },
     "document_id": {
       "anyOf": [
         {

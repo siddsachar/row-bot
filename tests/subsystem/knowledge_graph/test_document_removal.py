@@ -672,7 +672,9 @@ OLD = {"manual.pdf": ["Synthetic manual words"], "manual (1).pdf": ["Synthetic o
 
 
 def retained_raw(result):
-    return [Path(row["path"]) for row in result["retained_copies"] if row["kind"] == "raw_copy"]
+    """The vault copies set aside that nothing but the person may delete: no hash shows they weren't edited."""
+    assert not [row for row in result["retained_copies"] if row["kind"] == "raw_copy"]
+    return [Path(row["path"]) for row in result["retained_copies"] if row["kind"] == "unverified_raw_copy"]
 
 
 def old_library(stack):
@@ -713,6 +715,110 @@ def test_removing_an_old_document_takes_only_that_one_and_it_stays_out(stack, se
     assert [name for name in search() if name.endswith(".pdf")] == ["manual (1).pdf"]
 
 
+LEASES = ["C:\\letters\\lease.txt", "C:\\scans\\lease.txt"]
+
+
+def two_leases(stack, raw):
+    raw.mkdir(parents=True, exist_ok=True)
+    raw.with_name("scan.txt").write_text("Synthetic scan the person put there", encoding="utf-8")
+    stack["docs"].PROCESSED_FILES_PATH.write_text(json.dumps(LEASES), encoding="utf-8")
+    save_index_of_old_versions(stack, {LEASES[0]: ["Synthetic letter"], LEASES[1]: ["Synthetic scan"]})
+    (raw / "lease.txt").write_text("Synthetic letter in the vault", encoding="utf-8")
+
+
+def rebuilt_texts(stack):
+    stack["docs"].rebuild_vector_store_from_vault()
+    entries = stack["index"].read_corpus_manifest(stack["docs"].DOCUMENT_INDEX_DIR)["documents"]
+    return {entry["original_name"]: [text for text, *_ in text_of(stack, entry["document_id"])] for entry in entries}
+
+
+@pytest.mark.parametrize("away", [False, True])
+def test_a_removed_document_stays_out_while_its_shared_copy_stays(stack, search, away):
+    """The other document is then the only one with that name, but the file still isn't known to be its own."""
+    docs, raw = stack["docs"], stack["wiki"].get_vault_path() / "raw"
+    two_leases(stack, raw)
+    time.sleep(0.05)
+    if away:  # The vault's drive wasn't there, so nothing could even be looked at.
+        raw.rename(raw.with_name("unplugged"))
+    result = docs.remove_document_details(LEASES[0])
+    if away:
+        raw.with_name("unplugged").rename(raw)
+    assert result["status"] == "complete"
+    assert [row["kind"] for row in result["retained_copies"] if "raw" in row["kind"]] == ([] if away else ["shared_raw_copy"])
+    assert (raw / "lease.txt").exists()
+    assert rebuilt_texts(stack) == {LEASES[1]: ["Synthetic scan"]}
+    assert rebuilt_texts(stack) == {LEASES[1]: ["Synthetic scan"]}
+    # Another file under that name is the person's choice, whatever its dates.
+    (raw / "lease.txt").unlink()
+    raw.with_name("scan.txt").rename(raw / "lease.txt")
+    if away:  # Nothing was there to compare it with, so only a file newer than the removal is told apart.
+        (raw / "lease.txt").touch()
+    assert rebuilt_texts(stack) == {LEASES[1]: ["Synthetic scan the person put there"]}
+    # With one document left to have it, removing that one takes the copy aside.
+    (aside,) = [path for path in retained_raw(docs.remove_document_details(LEASES[1])) if path.name == "lease.txt"]
+    assert aside.read_text(encoding="utf-8") == "Synthetic scan the person put there" and not (raw / "lease.txt").exists()
+
+
+def test_a_file_moved_into_the_vault_for_a_listed_document_is_read(stack, search):
+    """The refusal's own advice. A file moved within a drive keeps its old dates, so only the list can say."""
+    docs, raw = stack["docs"], stack["wiki"].get_vault_path() / "raw"
+    raw.mkdir(parents=True, exist_ok=True)
+    waiting = raw.with_name("lease.txt")
+    waiting.write_text("Synthetic lease", encoding="utf-8")
+    time.sleep(0.05)
+    stack["service"].begin_removal("*", {"documents": ["lease.txt"], "legacy_revision": "x"}, {"status": "complete"},
+                                   removal_id="b" * 32)
+    docs.PROCESSED_FILES_PATH.write_text(json.dumps(["lease.txt"]), encoding="utf-8")
+    with pytest.raises(docs.DocumentRebuildRefused):
+        docs.rebuild_vector_store_from_vault()
+    waiting.rename(raw / "lease.txt")
+    assert rebuilt_texts(stack) == {"lease.txt": ["Synthetic lease"]}
+
+
+@pytest.mark.parametrize("old_index", [False, True])
+@pytest.mark.parametrize("everything", [False, True])
+def test_the_persons_own_vault_file_with_a_newer_documents_name_is_never_touched(stack, search, everything, old_index):
+    docs, raw = stack["docs"], stack["wiki"].get_vault_path() / "raw"
+    item = document(stack, "notes.md")
+    docs.PROCESSED_FILES_PATH.write_text(json.dumps(["notes.md"]), encoding="utf-8")  # Every document's name is.
+    if old_index:
+        save_index_of_old_versions(stack, {"manual.pdf": ["Synthetic manual words"]})
+    (raw / "notes.md").write_text("Synthetic notes of the person's own", encoding="utf-8")
+    time.sleep(0.05)
+    result = docs.clear_documents_details() if everything else docs.remove_document_details(item["job"].id)
+    assert result["status"] == "complete", result
+    assert (raw / "notes.md").read_text(encoding="utf-8") == "Synthetic notes of the person's own"
+    assert not [row for row in result["retained_copies"] if row["kind"] in {"unverified_raw_copy", "shared_raw_copy"}]
+    if not (everything and old_index):  # There it could be an old document's of that name, so it stays out.
+        assert rebuilt_texts(stack) == {"notes.md": ["Synthetic notes of the person's own"]}
+
+
+@pytest.mark.parametrize("left_by_5x", [False, True])
+def test_removing_a_newer_document_doesnt_leave_its_name_as_an_old_one(stack, search, left_by_5x):
+    docs, raw = stack["docs"], stack["wiki"].get_vault_path() / "raw"
+    raw.mkdir(parents=True, exist_ok=True)
+    save_index_of_old_versions(stack, {"manual.pdf": ["Synthetic manual words"], "twice.txt": ["Synthetic old one"]})
+    newer = [document(stack, name)["job"].id for name in ("notes.md", "twice.txt")]
+    docs.PROCESSED_FILES_PATH.write_text(json.dumps(["manual.pdf", "notes.md", "twice.txt"]), encoding="utf-8")
+    for identifier in newer:
+        assert docs.remove_document_details(identifier)["status"] == "complete"
+    # An old document that the newer one of the same name hid is still in the library.
+    assert docs._strict_names(docs.PROCESSED_FILES_PATH) == {"manual.pdf", "twice.txt"}
+    if left_by_5x:
+        docs.PROCESSED_FILES_PATH.write_text(json.dumps(["manual.pdf", "notes.md", "twice.txt"]), encoding="utf-8")
+    kept = {"manual.pdf": ["Synthetic manual words"], "twice.txt": ["Synthetic old one"]}
+    assert rebuilt_texts(stack) == kept
+    assert docs._strict_names(docs.PROCESSED_FILES_PATH) == set(kept)
+
+
+def test_removing_each_old_document_leaves_an_empty_library(stack, search):
+    raw = old_library(stack)
+    for name in OLD:
+        (raw / name.replace(".pdf", ".txt")).unlink()
+        assert stack["docs"].remove_document_details(name)["status"] == "complete"
+    assert stack["docs"].rebuild_vector_store_from_vault() == 0 and search() == []
+
+
 def test_two_old_documents_that_could_share_a_vault_copy_never_take_each_others(stack, search):
     docs, raw = stack["docs"], stack["wiki"].get_vault_path() / "raw"
     raw.mkdir(parents=True, exist_ok=True)
@@ -736,6 +842,15 @@ def test_removing_everything_takes_old_documents_copies_too(stack, search):
     assert {path.name: path.read_bytes() for path in retained_raw(result) if path.name in OLD} == {
         name: f"Synthetic bytes of {name}".encode() for name in OLD}
     assert stack["docs"].rebuild_vector_store_from_vault() == 3 and raw.exists()
+
+
+def test_removing_everything_leaves_no_shared_copy_behind(stack, search):
+    raw = stack["wiki"].get_vault_path() / "raw"
+    two_leases(stack, raw)
+    result = stack["docs"].clear_documents_details()
+    assert result["status"] == "complete" and not (raw / "lease.txt").exists()
+    assert "shared_raw_copy" not in {row["kind"] for row in result["retained_copies"]}
+    assert "lease.txt" in {path.name for path in retained_raw(result)}
 
 
 def test_an_old_copy_a_removal_left_in_the_vault_stays_out_of_a_rebuild(stack, search):
