@@ -5035,6 +5035,8 @@ export default function Conversation({
                   )}
                   <ComposerAttachments
                     attachments={draft.attachments}
+                    conversation={id}
+                    modelRef={controls?.model_selection?.model_ref}
                     uploads={pendingUploads}
                     retryDisabled={attachBlocked}
                     onRemove={(reference) =>

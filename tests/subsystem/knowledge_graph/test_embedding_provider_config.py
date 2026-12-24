@@ -592,6 +592,36 @@ def test_download_reuses_cached_snapshot_without_network(monkeypatch, tmp_path):
     assert calls == []
 
 
+def test_documents_reads_word_and_epub_files_from_a_staged_copy_with_no_extension(case_dir):
+    """H1: every Word file and EPUB failed in Documents ("unstructured package not found"). They are read by
+    the same reader a chat uses, from the staged copy, whose own name has no extension."""
+    import row_bot.documents as documents
+    from row_bot.document_text import OLD_WORD_REFUSAL
+    from tests.fixtures.office_files import docx_bytes, epub_bytes
+
+    word = case_dir / "staged-word"
+    word.write_bytes(docx_bytes([f"Paragraph {number} of the field guide." for number in range(1, 3_001)],
+                                table=[["Species", "Count"], ["Heron", "4"]]))
+    pages = list(documents.iter_document_pages(word, original_extension=".docx"))
+    assert len(pages) > 1 and [page.metadata["page"] for page in pages] == list(range(len(pages)))
+    assert all(len(page.page_content) <= documents.TEXT_PAGE_CHARS for page in pages)
+    text = "\n".join(page.page_content for page in pages)
+    assert text.startswith("Paragraph 1 of the field guide.\n") and text.endswith("Species | Count\nHeron | 4")
+
+    book = case_dir / "staged-book"
+    book.write_bytes(epub_bytes([("The Harbour", "Boats come in."), ("The Lamp", "It turns at night.")],
+                                blank_page=True))
+    pages = list(documents.iter_document_pages(book, original_extension=".epub"))
+    assert [(page.metadata["page"], page.metadata["title"], page.page_content) for page in pages] == [
+        (0, "The Harbour", "Boats come in."), (1, "The Lamp", "It turns at night.")]
+
+    old = case_dir / "staged-old"
+    old.write_bytes(b"\xd0\xcf\x11\xe0")
+    with pytest.raises(ValueError, match=r"^Old Word files \(\.doc\) can't be read") as refused:
+        list(documents.iter_document_pages(old, original_extension=".doc"))
+    assert str(refused.value) == OLD_WORD_REFUSAL
+
+
 def test_markdown_loader_uses_builtin_encoding_fallback(case_dir):
     import row_bot.documents as documents
 

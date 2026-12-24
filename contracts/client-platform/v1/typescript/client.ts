@@ -521,6 +521,13 @@ export type AttachmentBlock = {
   "type": "attachment";
   "width"?: number | null;
 };
+export type AttachmentCut = {
+  "attachment_ref": string;
+  "partial": boolean;
+  "shown": number;
+  "total": number;
+  "unit": "page" | "line" | "paragraph" | "section";
+};
 export type AttachmentView = {
   "attachment_ref": string;
   "mime_type": "image/png" | "image/jpeg" | "image/gif" | "video/mp4" | "audio/mpeg" | "audio/ogg" | "audio/wav" | "audio/flac" | "audio/aac" | "application/pdf" | "text/markdown" | "text/plain" | "application/octet-stream";
@@ -7603,6 +7610,15 @@ export type ArtifactShareReview = {
   "resource_revision": string;
   "review_id": string;
 };
+export type AttachmentFitRequest = {
+  "attachment_refs": Array<string>;
+  "model_ref"?: string;
+};
+export type AttachmentFitView = {
+  "conversation_id": string;
+  "cuts": Array<AttachmentCut>;
+  "model_ref": string;
+};
 export type AttachmentFrame = {
   "frame_url": string;
 };
@@ -11818,6 +11834,20 @@ const wireDefs: Record<string, any> = {
 },
 "required": ["attachment_ref","id","mime_type","name","revision","size_bytes","type"],
 "title": "AttachmentBlock",
+"type": "object",
+},
+"AttachmentCut": {
+"additionalProperties": false,
+"description": "A draft file the model would see only part of: the last page, line, paragraph or section it sees.",
+"properties": {
+"attachment_ref": {"maxLength":256,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Attachment Ref","type":"string"},
+"partial": {"title":"Partial","type":"boolean"},
+"shown": {"maximum":100000000,"minimum":0,"title":"Shown","type":"integer"},
+"total": {"maximum":100000000,"minimum":1,"title":"Total","type":"integer"},
+"unit": {"enum":["line","page","paragraph","section"],"title":"Unit","type":"string"},
+},
+"required": ["attachment_ref","partial","shown","total","unit"],
+"title": "AttachmentCut",
 "type": "object",
 },
 "AttachmentView": {
@@ -24474,6 +24504,31 @@ const wireSchemas: Record<string, any> = {
 "title": "ArtifactShareReview",
 "type": "object",
 },
+"AttachmentCut": {
+"$ref": "#/$defs/AttachmentCut",
+},
+"AttachmentFitRequest": {
+"additionalProperties": false,
+"description": "The draft's files, and the model the chat would send them to (H1).",
+"properties": {
+"attachment_refs": {"items":{"maxLength":256,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},"maxItems":32,"title":"Attachment Refs","type":"array"},
+"model_ref": {"default":"","maxLength":256,"title":"Model Ref","type":"string"},
+},
+"required": ["attachment_refs"],
+"title": "AttachmentFitRequest",
+"type": "object",
+},
+"AttachmentFitView": {
+"additionalProperties": false,
+"properties": {
+"conversation_id": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Conversation Id","type":"string"},
+"cuts": {"items":{"$ref":"#/$defs/AttachmentCut"},"maxItems":32,"title":"Cuts","type":"array"},
+"model_ref": {"maxLength":256,"title":"Model Ref","type":"string"},
+},
+"required": ["conversation_id","cuts","model_ref"],
+"title": "AttachmentFitView",
+"type": "object",
+},
 "AttachmentFrame": {
 "additionalProperties": false,
 "description": "A PDF attachment's preview address, framed only by Row-Bot's own pages (Safari, 5.5.1).",
@@ -31399,6 +31454,9 @@ export const getWorkspace = (base: string, proof: SessionProof, conversation: st
   jsonRequest(base, `/conversations/${id(conversation)}/workspace`, 'ConversationWorkspace', proof, 'GET', undefined, undefined, signal);
 export const queryComposer = (base: string, proof: SessionProof, conversation: string, body: ConversationComposerQuery, signal?: AbortSignal): Promise<ConversationComposer> =>
   jsonRequest(base, `/conversations/${id(conversation)}/composer/query`, 'ConversationComposer', proof, 'POST', body, undefined, signal);
+/** How much of each draft file the chat's model would see (H1): read only, nothing is sent. */
+export const fitAttachments = (base: string, proof: SessionProof, conversation: string, body: AttachmentFitRequest, signal?: AbortSignal): Promise<AttachmentFitView> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/attachments/fit`, 'AttachmentFitView', proof, 'POST', body, undefined, signal);
 export const readComposerCommand = (base: string, proof: SessionProof, conversation: string, body: SlashCommandRead, signal?: AbortSignal): Promise<SlashCommandResult> =>
   jsonRequest(base, `/conversations/${id(conversation)}/composer/command`, 'SlashCommandResult', proof, 'POST', body, undefined, signal);
 export const undoSettingChange = (base: string, proof: SessionProof, conversation: string, body: SettingChangeUndoRequest, signal?: AbortSignal): Promise<SettingChangeUndoResult> =>
