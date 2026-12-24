@@ -2842,6 +2842,8 @@ export type KnowledgeVaultLeaves = {
   "folder": string;
   "notes": Array<string>;
   "notes_count": number;
+  "synced": Array<string>;
+  "synced_count": number;
   "unsynced": Array<string>;
   "unsynced_count": number;
   "whole": Array<string>;
@@ -16055,19 +16057,21 @@ const wireDefs: Record<string, any> = {
 },
 "KnowledgeVaultLeaves": {
 "additionalProperties": false,
-"description": "What of the wiki vault stays when the reviewed memories go, by name: a person's own notes (in ``folder``),\narticles with edits no sync took, those with a copy whose text can't be told apart, and vault folders that\naren't connected (``away``).",
+"description": "What of the wiki vault stays when the reviewed memories go, by name: a person's own notes (in ``folder``),\narticles with edits no sync took, those with a copy whose text can't be told apart, and vault folders that\naren't connected (``away``). ``synced`` names memories with a section a sync may have taken from the vault: it\ngoes with them.",
 "properties": {
 "away": {"items":{"maxLength":512,"type":"string"},"maxItems":5,"title":"Away","type":"array"},
 "away_count": {"maximum":9007199254740991,"minimum":0,"title":"Away Count","type":"integer"},
 "folder": {"maxLength":64,"title":"Folder","type":"string"},
 "notes": {"items":{"maxLength":512,"type":"string"},"maxItems":5,"title":"Notes","type":"array"},
 "notes_count": {"maximum":9007199254740991,"minimum":0,"title":"Notes Count","type":"integer"},
+"synced": {"items":{"maxLength":512,"type":"string"},"maxItems":5,"title":"Synced","type":"array"},
+"synced_count": {"maximum":9007199254740991,"minimum":0,"title":"Synced Count","type":"integer"},
 "unsynced": {"items":{"maxLength":512,"type":"string"},"maxItems":5,"title":"Unsynced","type":"array"},
 "unsynced_count": {"maximum":9007199254740991,"minimum":0,"title":"Unsynced Count","type":"integer"},
 "whole": {"items":{"maxLength":512,"type":"string"},"maxItems":5,"title":"Whole","type":"array"},
 "whole_count": {"maximum":9007199254740991,"minimum":0,"title":"Whole Count","type":"integer"},
 },
-"required": ["away","away_count","folder","notes","notes_count","unsynced","unsynced_count","whole","whole_count"],
+"required": ["away","away_count","folder","notes","notes_count","synced","synced_count","unsynced","unsynced_count","whole","whole_count"],
 "title": "KnowledgeVaultLeaves",
 "type": "object",
 },

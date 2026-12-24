@@ -149,11 +149,32 @@ def _mark(value: object) -> str:
     return hashlib.sha256(json.dumps(value, ensure_ascii=False).encode("utf-8")).hexdigest()[:6]
 
 
-def record(details: str, links: Iterable[str]) -> dict[str, object]:
-    """What an export wrote besides the memory's own text, so a later sync can tell a person's lines from it."""
+def record(details: str, links: Iterable[str], words: str = "") -> dict[str, object]:
+    """What an export wrote, so a later sync can tell a person's lines from it: Row-Bot's properties, the
+    connections, and a mark for each line of the memory's text (*words*)."""
     marks = {name: _mark(_value(block)) for name, block in detail_blocks(details)
              if name and name not in _SYNCED and name != "recalled_at"}
-    return {"details": marks, "links": list(links)}
+    return {"details": marks, "links": list(links), "lines": sorted(_line_marks(words))}
+
+
+def _line_marks(text: str) -> set[str]:
+    return {_mark(line.strip()) for line in normal(text).split("\n") if line.strip()}
+
+
+def _own_section(words: str, ours: Collection[str]) -> int | None:
+    """Where the person's own text starts at the end of an article without connections: at a heading Row-Bot didn't
+    write, with none of the memory's text (*ours*, its lines' marks) moved below it. None when there is none."""
+    lines, before, fenced, at = words.split("\n"), set(), False, 0
+    for number, line in enumerate(lines):
+        if line.lstrip().startswith(("```", "~~~")):
+            fenced = not fenced
+        elif before and not fenced and _HEADING.match(line) and _mark(line.strip()) not in ours \
+                and _line_marks("\n".join(lines[number:])) & set(ours) <= before:
+            return at
+        if line.strip():
+            before.add(_mark(line.strip()))
+        at += len(line) + 1
+    return None
 
 
 def find_title(body: str, subjects: Collection[str]) -> re.Match[str] | None:
@@ -211,12 +232,12 @@ def _own_links(section: str, links: Collection[str], known: OwnText, strict: boo
 
 
 def read(text: str, *, subjects: Collection[str], description: str, links: Collection[str],
-         details: Mapping[str, str] | None, saved: Collection[str] = (), known: OwnText | None = None,
-         strict: bool = True) -> tuple[str, OwnText]:
+         details: Mapping[str, str] | None, lines: Collection[str] | None = None, saved: Collection[str] = (),
+         known: OwnText | None = None, strict: bool = True) -> tuple[str, OwnText]:
     """The memory's text in an article, and the person's own text around it.
 
-    *links* and *details* are what the last export wrote (``details`` None: it recorded none, so *saved* names the
-    memory's properties), *known* the person's text it carried. A strict reading raises :class:`NotTaken` for an
+    *links*, *details* and *lines* are what the last export wrote (``details`` None: it recorded none, so *saved*
+    names the memory's properties; ``lines`` None: *description* has the memory's text), *known* the person's text it carried. A strict reading raises :class:`NotTaken` for an
     edit that would be lost; otherwise every line that isn't surely Row-Bot's counts as the person's.
     """
     known = known or OwnText()
@@ -247,7 +268,13 @@ def read(text: str, *, subjects: Collection[str], description: str, links: Colle
                 words = words[:-len(note)].rstrip()
             elif note:
                 known = OwnText(**{**asdict(known), name: ""})
-        return words.strip(), OwnText(own, above, known.lead, known.below)
+        # With no memory text to compare with, a copy from before 5.6: its sync took all of this into the memory.
+        ours = set(lines) if lines is not None else _line_marks(description)
+        start = _own_section(words, ours) if ours else None
+        if start is None:
+            return words.strip(), OwnText(own, above, known.lead, known.below)
+        theirs = "\n\n".join(part for part in (words[start:].rstrip(), known.lead, known.below) if part)
+        return words[:start].strip(), OwnText(own, above, "", theirs)
     exact = {line.strip() for line in links}
     section = next((found for found in headings
                     if next((line for line in rest[found.end():].split("\n") if line.strip()), "").strip() in exact),

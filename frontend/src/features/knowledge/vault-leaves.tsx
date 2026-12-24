@@ -19,7 +19,7 @@ export function VaultLeaves({
   gone: 'forgotten' | 'deleted';
 }) {
   if (!leaves) return null;
-  const { notes, unsynced, whole, away } = leaves;
+  const { notes, unsynced, whole, away, synced } = leaves;
   return (
     <>
       {notes.length > 0 && (
@@ -27,6 +27,12 @@ export function VaultLeaves({
           Notes you added to these wiki articles are kept in “{leaves.folder}”
           in your vault until you delete them:{' '}
           {named(notes, leaves.notes_count)}.
+        </p>
+      )}
+      {synced.length > 0 && (
+        <p>
+          Text synced from the vault into these memories goes too:{' '}
+          {named(synced, leaves.synced_count)}.
         </p>
       )}
       {unsynced.length > 0 && (

@@ -413,6 +413,8 @@ it('says before a forget which notes and files stay in the vault, only when some
         whole_count: 1,
         away: ['USB vault'],
         away_count: 1,
+        synced: ['Harbour'],
+        synced_count: 1,
       },
     }),
   );
@@ -430,6 +432,9 @@ it('says before a forget which notes and files stay in the vault, only when some
   );
   expect(confirm).toHaveTextContent(
     /can’t tell your notes from the forgotten text.*until you delete them in Settings › Memory: Tax\./,
+  );
+  expect(confirm).toHaveTextContent(
+    /Text synced from the vault into these memories goes too: Harbour\./,
   );
   expect(confirm).toHaveTextContent(
     /aren’t connected now, so the forgotten text stays there until they are back: USB vault\./,

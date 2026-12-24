@@ -175,10 +175,12 @@ def _vaults_written() -> list[pathlib.Path]:
 
 
 def _vaults_away() -> list[pathlib.Path]:
-    """Folders Row-Bot wrote to that aren't there now. The default one was never written unless it was seen."""
+    """Folders Row-Bot wrote to that aren't there now, or are empty, as an unmounted drive's is. The default one was
+    never written unless it was seen."""
     default, seen = os.path.normcase(str(_DEFAULT_CONFIG["vault_path"])), _vaults_seen()
     return [folder for folder in _vaults_known()
-            if not folder.is_dir() and (os.path.normcase(str(folder)) != default or str(folder) in seen)]
+            if (not folder.is_dir() and os.path.normcase(str(folder)) != default)
+            or str(folder) in seen and not (folder / "wiki" / ".row-bot-ownership.json").is_file()]
 
 
 def _away_with_copies() -> list[str]:
@@ -186,7 +188,7 @@ def _away_with_copies() -> list[str]:
     missing may; one gone from a drive that is there was moved or deleted, and is named for 30 days."""
     recent, seen = time.time() - RECOVERY_KEEP_DAYS * 86400, _vaults_seen()
     return list(dict.fromkeys(folder.name or str(folder) for folder in _vaults_away()
-                              if not folder.parent.is_dir() or seen.get(str(folder), 0) > recent))
+                              if folder.is_dir() or not folder.parent.is_dir() or seen.get(str(folder), 0) > recent))
 
 
 def _vaults_seen() -> dict[str, float]:
@@ -221,6 +223,31 @@ def _owe_deletion(folders: Iterable[pathlib.Path], entity: dict) -> None:
         for folder in folders:
             owed[str(folder)] = {**(owed.get(str(folder)) or {}), str(entity["id"]): _entity_type(entity)}
         _save_config({**cfg, "owed_deletions": owed})
+
+
+def _owe_copies(folders: Iterable[pathlib.Path], identifiers: Collection[str]) -> None:
+    """Remember copies the person had deleted today, for folders that aren't there now: they go when those are back."""
+    from row_bot.providers.config import provider_config_transaction
+    with provider_config_transaction(_CONFIG_PATH):
+        cfg = _load_config()
+        owed = dict(cfg.get("owed_copies") or {})
+        new = {**owed, **{str(folder): sorted({*(owed.get(str(folder)) or []), *identifiers}) for folder in folders}}
+        if new != owed:
+            _save_config({**cfg, "owed_copies": new})
+
+
+def _settle_copies() -> None:
+    """Delete the copies owed to folders that are back; one that still can't be deleted stays owed."""
+    from row_bot.providers.config import provider_config_transaction
+    for folder in _vaults_written():
+        waiting = set((_load_config().get("owed_copies") or {}).get(str(folder)) or [])
+        if not waiting or _delete_copies_in(folder, waiting)[2]:
+            continue
+        with provider_config_transaction(_CONFIG_PATH):
+            cfg = _load_config()
+            left = dict(cfg.get("owed_copies") or {})
+            now = sorted(set(left.pop(str(folder), None) or []) - waiting)
+            _save_config({**cfg, "owed_copies": {**left, **({str(folder): now} if now else {})}})
 
 
 def _settle_deletions() -> None:
@@ -632,6 +659,7 @@ def _prune_now_and_then(manifest: dict) -> None:
     if _last_prune and time.monotonic() - _last_prune < 86400:
         return
     _last_prune = time.monotonic()
+    _note_vaults_seen()
     try:
         prune_recovery_copies(manifest=manifest)
     except (OSError, ValueError):
@@ -762,7 +790,7 @@ def _render_article(entity: dict, names: dict[str, str], own: wiki_notes.OwnText
                 parts += [note, ""]
 
     theirs = {name for name, _block in wiki_notes.detail_blocks(own.details)}
-    wrote = wiki_notes.record(details.removeprefix("---\n").removesuffix("\n---"), links)
+    wrote = wiki_notes.record(details.removeprefix("---\n").removesuffix("\n---"), links, desc)
     wrote["details"] = {name: mark for name, mark in wrote["details"].items() if name not in theirs}
     return "\n".join(parts) + "\n", wrote
 
@@ -805,7 +833,7 @@ def _read_own_text(text: str, entity: dict, entry: dict, names: dict[str, str], 
     return wiki_notes.read(
         text, subjects=[str(name) for name in (parsed.get("subject"), entity.get("subject"), entry.get("subject")) if name],
         description=str(entity.get("description") or ""), links=wrote["links"], details=wrote.get("details"),
-        saved=get_properties(entity), known=wiki_notes.OwnText.load(entry.get("own")), strict=strict)
+        lines=wrote.get("lines"), saved=get_properties(entity), known=wiki_notes.OwnText.load(entry.get("own")), strict=strict)
 
 
 def _wrote_before(text: str, entity: dict, names: dict[str, str]) -> dict:
@@ -1069,9 +1097,9 @@ def delete_entity_md(entity: dict, *, only_if_entity_absent: bool = False,
         enabled = is_enabled()
         folders = _vaults_written()
         current = get_vault_path()
-        if enabled and current not in folders:
+        away = _vaults_away()
+        if enabled and current not in folders and current not in away:
             folders.insert(0, current)
-        away = [folder for folder in _vaults_away() if folder not in folders]
         if not folders and not away:
             return
         if validate is not None:
@@ -1528,6 +1556,7 @@ def clean_up_vaults() -> None:
     _note_vaults_seen()
     try:
         _settle_deletions()
+        _settle_copies()
     except Exception as error:  # Still owed: tried again at the next sweep.
         logger.warning("Articles of deleted memories couldn't be taken back yet (%s)", type(error).__name__)
     for folder in _vaults_written():
@@ -1617,37 +1646,53 @@ def copies_left(entity_ids: Collection[str]) -> CopiesLeft:
 def delete_copies_now(entity_ids: Collection[str]) -> CopiesLeft:
     """Delete the vault's copies of deleted memories today rather than in 30 days, the person's own notes set aside
     first, and Row-Bot's old lists, which held short memories' text. An article still in place goes too. A memory
-    that is saved again keeps its copies. Safe to call twice."""
+    that is saved again keeps its copies. In a folder that isn't there now it is done once the folder is back.
+    Safe to call twice."""
     wanted = {str(identifier) for identifier in entity_ids}
     stay: dict[str, None] = {}
     edited: dict[str, None] = {}
     failed: dict[str, None] = {}
     for folder in _vaults_written():
-        with _export_lock, _in_vault(folder):
-            gone = wanted - _saved_ids()
-            if not gone:
-                continue
-            manifest = _read_manifest()
-            for identifier in gone & {str(entry.get("entity_id")) for entry in manifest["files"].values()}:
-                _retire_deleted(manifest, identifier)
-            prune_recovery_copies(only=gone)
-            subjects = {str(entity["subject"]) for entity in saved_entities_read_only("subject")}
-            for found, here in zip((stay, edited, failed), _where_left(gone, subjects, _read_manifest(), after=True)):
-                found.update(here)
+        for found, here in zip((stay, edited, failed), _delete_copies_in(folder, wanted)):
+            found.update(here)
+    away = _vaults_away()
+    if away and (gone := wanted - _saved_ids()):
+        _owe_copies(away, gone)
     return CopiesLeft(list(stay), list(edited), list(failed), _away_with_copies() if wanted else [])
+
+
+def _delete_copies_in(folder: pathlib.Path, wanted: Collection[str]
+                      ) -> tuple[dict[str, None], dict[str, None], dict[str, None]]:
+    """:func:`delete_copies_now` in one folder: what stays whole, what is edited, what couldn't go."""
+    with _export_lock, _in_vault(folder):
+        gone = set(wanted) - _saved_ids()
+        if not gone:
+            return {}, {}, {}
+        manifest = _read_manifest()
+        for identifier in gone & {str(entry.get("entity_id")) for entry in manifest["files"].values()}:
+            _retire_deleted(manifest, identifier)
+        prune_recovery_copies(only=gone)
+        subjects = {str(entity["subject"]) for entity in saved_entities_read_only("subject")}
+        return _where_left(gone, subjects, _read_manifest(), after=True)
 
 
 def deletion_leaves(entities: Iterable[dict]) -> dict[str, list[str]]:
     """What of the vault stays when these memories are deleted, for the dialog that asks, by article name: ``notes``
     those that hold a person's own text, ``unsynced`` those with an edit no sync took (they stay where they are),
-    ``whole`` those with a copy whose text can't be told apart, ``away`` folders that aren't there now. Reads only."""
+    ``whole`` those with a copy whose text can't be told apart, ``away`` folders that aren't there now. ``synced``
+    are those whose memory has a section of its own: a sync may have taken it from the vault, and it goes. Reads
+    only."""
+    entities = list(entities)
     subjects = {str(entity["id"]): str(entity.get("subject") or "") for entity in entities}
+    sections = {str(entity["id"]) for entity in entities
+                if re.search(r"^#{1,6}\s", str(entity.get("description") or ""), re.MULTILINE)}
+    synced: dict[str, None] = {}
     names = {name for name in subjects.values() if name}
     notes: dict[str, None] = {}
     unsynced: dict[str, None] = {}
     whole: dict[str, None] = {}
     if not subjects:
-        return {"notes": [], "unsynced": [], "whole": [], "away": []}
+        return {"notes": [], "unsynced": [], "whole": [], "away": [], "synced": []}
     for folder in _vaults_written():
         with _in_vault(folder):
             manifest = _read_manifest()
@@ -1667,6 +1712,8 @@ def deletion_leaves(entities: Iterable[dict]) -> dict[str, list[str]]:
                     continue
                 if listed:
                     continue
+                if identifier in sections:
+                    synced[subjects[identifier]] = None
                 try:
                     if entry.get("own") or "wrote" not in entry and not _row_bot_only(path, entry) \
                             and any(_notes_unrecorded(path)):
@@ -1687,7 +1734,8 @@ def deletion_leaves(entities: Iterable[dict]) -> dict[str, list[str]]:
                     whole[copy.name()] = None
                 except (OSError, ValueError):
                     continue
-    return {"notes": list(notes), "unsynced": list(unsynced), "whole": list(whole), "away": _away_with_copies()}
+    return {"notes": list(notes), "unsynced": list(unsynced), "whole": list(whole), "away": _away_with_copies(),
+            "synced": list(synced)}
 
 
 @dataclass(frozen=True)

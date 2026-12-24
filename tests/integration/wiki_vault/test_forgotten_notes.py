@@ -116,7 +116,8 @@ def test_the_memorys_text_goes_after_thirty_days_and_the_notes_stay(ada, where):
     _learn_more(ada)
     reviewed = _review(ada)
     assert reviewed["vault"] == {"notes": ["Ada"], "unsynced": [], "whole": [], "notes_count": 1,
-                                 "unsynced_count": 0, "whole_count": 0, "away": [], "away_count": 0, "folder": "Kept notes"}
+                                 "unsynced_count": 0, "whole_count": 0, "away": [], "away_count": 0,
+                                 "synced": [], "synced_count": 0, "folder": "Kept notes"}
 
     _run(ada, reviewed)
 
@@ -432,14 +433,15 @@ def test_the_review_only_reads_and_a_vault_changed_since_is_asked_about_again(ad
     assert _review(ada)["vault"]["unsynced"] == ["Ada"]
 
 
-def test_a_review_without_a_vault_makes_none(ada, tmp_path):
+def test_a_review_makes_no_vault_folder(ada, tmp_path):
     wiki = ada["wiki_vault"]
     wiki.set_enabled(False)
     wiki.set_vault_path(str(tmp_path / "never made"))
     ada["vault"].rename(tmp_path / "gone")
 
-    assert _review(ada)["vault"] is None
+    reviewed = _review(ada)["vault"]
 
+    assert reviewed["away"] == [ada["vault"].name] and not reviewed["notes"] and not reviewed["unsynced"]
     assert not (tmp_path / "never made").exists() and not ada["vault"].exists()
 
 
@@ -535,6 +537,93 @@ def test_a_folder_that_is_not_there_is_named_until_its_copies_would_be_over(ada,
     (tmp_path / "unplugged").rename(ada["vault"])
     assert wiki.delete_copies_now([ada["id"]]) == wiki.CopiesLeft([], [], [], [])
     assert _holding(ada["vault"], [TEXT]) == []
+
+
+def test_copies_deleted_today_in_a_folder_that_is_away_go_when_it_is_back(ada, tmp_path):
+    """The next sweep that finds the folder deletes them, not one 30 days later; also with the forget made meanwhile."""
+    from row_bot import kept_copies
+    wiki, away = ada["wiki_vault"], tmp_path / "unplugged"
+    _with_note(ada)
+    _learn_more(ada)
+    ada["vault"].rename(away)
+    _forget(ada)
+    assert not ada["vault"].exists(), "nothing is written where the vault should be"
+    assert wiki.delete_copies_now([ada["id"]]).away == [ada["vault"].name]
+    assert _holding(away, [TEXT])
+
+    kept_copies.sweep()
+    away.rename(ada["vault"])
+    kept_copies.sweep()
+
+    assert _holding(ada["vault"], [TEXT, "new office"]) == []
+    assert NOTE in _notes(ada)["Ada.md"]
+
+
+def test_an_empty_folder_where_a_drive_was_mounted_counts_as_away(ada, tmp_path):
+    wiki = ada["wiki_vault"]
+    _forget(ada)
+    ada["vault"].rename(tmp_path / "unmounted")
+    ada["vault"].mkdir()
+
+    assert wiki.delete_copies_now([ada["id"]]).away == [ada["vault"].name]
+    assert list(ada["vault"].iterdir()) == []
+
+
+@pytest.fixture
+def alone(ada):
+    """Ada without a connection, so without that heading in the article."""
+    for relation in ada["kg"].get_relations(ada["id"]):
+        ada["kg"].delete_relation(relation["id"])
+    ada["wiki_vault"].export_entity(ada["kg"].get_entity(ada["id"]))
+    assert "## Connections" not in ada["path"].read_text(encoding="utf-8")
+    return ada
+
+
+def test_a_section_in_an_article_without_links_is_the_persons(alone):
+    article = f"## My notes\n\n{NOTE}\n\n### Later\n\n- one more"
+    alone["path"].write_text(alone["path"].read_text(encoding="utf-8").rstrip() + f"\n\n{article}\n", encoding="utf-8")
+    assert alone["wiki_vault"].sync_article(alone["id"], alone["path"]) is None
+    assert alone["kg"].get_entity(alone["id"])["description"] == TEXT
+
+    _learn_more(alone)
+    text = alone["path"].read_text(encoding="utf-8")
+    assert "new office" in text and article in text
+    alone["path"].write_text(text.replace("one more", "one more thing"), encoding="utf-8")
+    assert alone["wiki_vault"].sync_article(alone["id"], alone["path"]) is None
+    assert "one more" not in alone["kg"].get_entity(alone["id"])["description"]
+
+    reviewed = _review(alone)
+    assert reviewed["vault"]["notes"] == ["Ada"] and reviewed["vault"]["synced"] == []
+    _run(alone, reviewed)
+    _thirty_days_later(alone["vault"])
+
+    assert _holding(alone["vault"], [TEXT, "new office"]) == []
+    assert NOTE in _notes(alone)["Ada.md"] and "one more thing" in _notes(alone)["Ada.md"]
+
+
+@pytest.mark.parametrize("edit", [
+    lambda text: text.replace(TEXT, f"{TEXT}\n\nShe also keeps the keys."),
+    lambda text: text.replace(TEXT, f"## At the harbour\n\n{TEXT}"),
+    lambda text: text.replace(TEXT, f"{TEXT}\n\n```\n# not a heading\n```"),
+], ids=["a paragraph", "a heading above the memory's text", "code"])
+def test_an_edit_of_the_text_itself_still_goes_into_the_memory(alone, edit):
+    alone["path"].write_text(edit(alone["path"].read_text(encoding="utf-8")), encoding="utf-8")
+    assert alone["wiki_vault"].sync_article(alone["id"], alone["path"]) is None
+
+    assert alone["kg"].get_entity(alone["id"])["description"] == edit(TEXT)
+
+
+def test_a_section_an_older_version_synced_is_said_to_go(alone):
+    kg = alone["kg"]
+    kg.update_entity(alone["id"], f"{TEXT}\n\n## My notes\n\n{NOTE}")
+    alone["wiki_vault"].export_entity(kg.get_entity(alone["id"]))
+
+    reviewed = _review(alone)
+    assert reviewed["vault"]["synced"] == ["Ada"] and reviewed["vault"]["notes"] == []
+
+    _run(alone, reviewed)
+    _thirty_days_later(alone["vault"])
+    assert _holding(alone["vault"], [TEXT, NOTE]) == []
 
 
 def test_a_folder_on_a_missing_drive_is_always_named(ada, tmp_path):

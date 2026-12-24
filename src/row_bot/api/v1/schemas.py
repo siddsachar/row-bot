@@ -3553,16 +3553,19 @@ class KnowledgeMaintenanceRequest(WireModel):
 class KnowledgeVaultLeaves(WireModel):
     """What of the wiki vault stays when the reviewed memories go, by name: a person's own notes (in ``folder``),
     articles with edits no sync took, those with a copy whose text can't be told apart, and vault folders that
-    aren't connected (``away``)."""
+    aren't connected (``away``). ``synced`` names memories with a section a sync may have taken from the vault: it
+    goes with them."""
     folder: str = Field(max_length=64)
     notes: list[Annotated[str, StringConstraints(max_length=512)]] = Field(max_length=5)
     unsynced: list[Annotated[str, StringConstraints(max_length=512)]] = Field(max_length=5)
     whole: list[Annotated[str, StringConstraints(max_length=512)]] = Field(max_length=5)
     away: list[Annotated[str, StringConstraints(max_length=512)]] = Field(max_length=5)
+    synced: list[Annotated[str, StringConstraints(max_length=512)]] = Field(max_length=5)
     notes_count: int = Field(ge=0, le=9007199254740991)
     unsynced_count: int = Field(ge=0, le=9007199254740991)
     whole_count: int = Field(ge=0, le=9007199254740991)
     away_count: int = Field(ge=0, le=9007199254740991)
+    synced_count: int = Field(ge=0, le=9007199254740991)
 
 
 class KnowledgeMaintenanceReview(WireModel):
