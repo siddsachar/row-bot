@@ -4856,7 +4856,8 @@ class DownloadsMovePlan(WireModel):
     started: bool
 
 
-StorageAreaId = Literal["chats", "models", "learning", "sandboxes", "videos", "backups", "logs", "duplicates"]
+StorageAreaId = Literal["chats", "models", "learning", "sandboxes", "videos", "backups", "logs", "documents",
+                        "duplicates"]
 
 
 class StorageAreaView(WireModel):
@@ -4879,16 +4880,50 @@ class StorageView(WireModel):
     open_available: bool
 
 
+StorageCopyKind = Literal["finished", "removed", "interrupted", "recovery"]
+StorageHoldId = Annotated[str, StringConstraints(
+    pattern=r"^\d{8}-(finished|removed|interrupted|recovery)-[A-Za-z0-9_-]{1,200}$")]
+
+
 class StorageFreeUpItem(WireModel):
     words: str = Field(max_length=200)
     size_bytes: int = Field(ge=0)
+    # The document processing copies (R11): each kind, and whether it goes only when ticked, with why.
+    kind: StorageCopyKind | None = None
+    optional: bool = False
+    note: str = Field(default="", max_length=300)
+
+
+class StorageHeldItem(WireModel):
+    """A document processing copy set aside, until the daily pass deletes it on ``deleted_on``."""
+    hold_id: StorageHoldId
+    words: str = Field(max_length=200)
+    size_bytes: int = Field(ge=0)
+    deleted_on: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
 
 
 class StorageFreeUp(WireModel):
-    """What Free up deletes in an area by the clean-up rule: before (what will go) or after (what went)."""
+    """What Free up deletes in an area by the clean-up rule: before (what will go) or after (what went).
+
+    The document processing copies are set aside for 30 days instead (``sets_aside``, until ``deleted_on``), and
+    what is set aside is listed in ``held``; ``outcome`` says how a Put back or Delete now went."""
     area_id: StorageAreaId
     goes: list[StorageFreeUpItem] = Field(max_length=20)
     size_bytes: int = Field(ge=0)
+    sets_aside: bool = False
+    deleted_on: str = Field(default="", pattern=r"^(\d{4}-\d{2}-\d{2})?$")
+    held: list[StorageHeldItem] = Field(default_factory=list, max_length=2000)
+    held_bytes: int = Field(default=0, ge=0)
+    outcome: Literal["", "restored", "taken", "gone", "deleted"] = ""
+
+
+class StorageFreeUpRequest(WireModel):
+    """Free up: the optional kinds the person ticked (the recovery copies of removed documents)."""
+    include: list[StorageCopyKind] = Field(default_factory=list, max_length=4)
+
+
+class StorageHeldRequest(WireModel):
+    hold_id: StorageHoldId
 
 
 class StorageOpenResult(WireModel):
