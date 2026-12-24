@@ -17,7 +17,7 @@ import KnowledgeHome, {
   type KnowledgeNodeDetail,
 } from './KnowledgeHome';
 import type { KnowledgeGraphHandle } from './KnowledgeGraphCanvas';
-import type { KnowledgeDreamRun } from './KnowledgeActivity';
+import type { KnowledgeDreamRun } from './activity-words';
 import {
   detail,
   empty,
@@ -1261,13 +1261,12 @@ describe('the saved library in Knowledge', () => {
     await user.click(screen.getByRole('radio', { name: 'Activity' }));
 
     const changes = screen.getByRole('region', { name: 'Memory changes' });
-    expect(await within(changes).findByText('User modified')).toBeVisible();
-    expect(within(changes).getByText('Alpha project +2 more')).toBeVisible();
-    // Status codes read as words (U59).
     expect(
-      within(changes).getByText('Status: needs review → active'),
+      await within(changes).findByText('You added or changed this'),
     ).toBeVisible();
-    expect(within(changes).getByText('resolve review')).toBeVisible();
+    expect(within(changes).getByText('Alpha project +2 more')).toBeVisible();
+    // What happened, not the codes it is stored as.
+    expect(changes).not.toHaveTextContent(/status|resolve/i);
 
     const recalls = screen.getByRole('region', { name: 'Recall decisions' });
     expect(await within(recalls).findByText('Memory used')).toBeVisible();
@@ -1699,7 +1698,7 @@ describe('the Knowledge header and views', () => {
                   evidence: 'Said so in chat',
                 },
               ],
-              errors: ['One memory could not be read.'],
+              errors: ['Enrich error: one memory could not be read'],
             }),
           ],
         })}
@@ -1709,10 +1708,9 @@ describe('the Knowledge header and views', () => {
     const items = within(runs).getAllByRole('listitem');
     expect(
       items.map((item) => item.querySelector('strong')?.textContent),
-    ).toEqual(['Tidied memories', 'Quiet night']);
+    ).toEqual(['Tidied up', 'Nothing to tidy']);
     expect(items[0]).toHaveTextContent('2 merges · 1 new link · 1 problem');
-    expect(items[0]).toHaveTextContent('One memory could not be read.');
-    expect(items[1]).toHaveTextContent('nothing to change');
+    expect(items[0]).toHaveTextContent("Some memories couldn't be filled in.");
 
     rerender(
       <KnowledgeHome {...props({ initialView: 'activity', dreamRuns: [] })} />,

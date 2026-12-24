@@ -13,7 +13,7 @@ import type {
   KnowledgeRecallPage,
 } from '../../api/types';
 import type { ReactNode } from 'react';
-import type { KnowledgeDreamRun } from './KnowledgeActivity';
+import type { KnowledgeDreamRun } from './activity-words';
 import type { KnowledgeNodeDetail, MemoryPanelServices } from './MemoryPanel';
 
 export { default } from './KnowledgeShell';

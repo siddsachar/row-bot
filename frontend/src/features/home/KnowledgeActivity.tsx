@@ -7,9 +7,14 @@ import type {
 import { clientError } from '../../api/errors';
 import { Button } from '../../ui/primitives';
 import type { KnowledgeDreamState } from './KnowledgeHome';
-import type { DreamJournalEntry } from './MonitorHome';
 import { humanizeToken, relativeTime } from '../../ui/format';
-import { When, plural } from './home-format';
+import { When } from './home-format';
+import {
+  dreamRunWords,
+  memoryChangeWords,
+  type ActivityWords,
+  type KnowledgeDreamRun,
+} from './activity-words';
 
 // A machine code ("needs_review", "high_authority_update") reads as words;
 // free text (an extraction's explanation) is left as written (U59).
@@ -19,23 +24,84 @@ function codeWords(value: string) {
     : value;
 }
 
+/** One log's heading, and its stored values on request (for support). */
+function LogHead({
+  title,
+  details,
+  onDetails,
+}: {
+  title: string;
+  details?: boolean;
+  onDetails?: () => void;
+}) {
+  return (
+    <div className="knowledge-activity-head">
+      <h4>{title}</h4>
+      {onDetails && (
+        <Button
+          variant="ghost"
+          className="small"
+          aria-pressed={Boolean(details)}
+          aria-label={`Details of ${title}`}
+          onClick={onDetails}
+        >
+          Details
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function ActivityRow({
+  timestamp,
+  words,
+  details,
+}: {
+  timestamp: string;
+  words: ActivityWords;
+  details: boolean;
+}) {
+  return (
+    <li>
+      <strong>{words.title}</strong>
+      <span className="knowledge-activity-meta">
+        <When value={timestamp} fallback="Unknown time" />
+        {words.meta.map((item) => ` · ${item}`).join('')}
+      </span>
+      {words.lines.map((line) => (
+        <p key={line}>{line}</p>
+      ))}
+      {details &&
+        words.details.map((line) => (
+          <p key={line} className="knowledge-activity-raw">
+            {line}
+          </p>
+        ))}
+    </li>
+  );
+}
+
 /** One bounded log, read when the Activity view opens (and on refresh). */
 function ActivityLog<P extends { availability: string }>({
   title,
   load,
   refreshKey,
   empty,
+  detailed = false,
   render,
 }: {
   title: string;
   load: (signal?: AbortSignal) => Promise<P>;
   refreshKey: string;
   empty: string;
-  render: (page: P) => ReactNode[];
+  /** Its rows can show the stored values behind their words. */
+  detailed?: boolean;
+  render: (page: P, details: boolean) => ReactNode[];
 }) {
   const [page, setPage] = useState<P | null>(null);
   const [error, setError] = useState('');
   const [reload, setReload] = useState(0);
+  const [details, setDetails] = useState(false);
   useEffect(() => {
     const abort = new AbortController();
     setError('');
@@ -49,10 +115,18 @@ function ActivityLog<P extends { availability: string }>({
     );
     return () => abort.abort();
   }, [load, refreshKey, reload]);
-  const rows = page?.availability === 'available' ? render(page) : [];
+  const rows = page?.availability === 'available' ? render(page, details) : [];
   return (
     <section className="knowledge-activity-log" aria-label={title}>
-      <h4>{title}</h4>
+      <LogHead
+        title={title}
+        details={details}
+        onDetails={
+          detailed && rows.length
+            ? () => setDetails((value) => !value)
+            : undefined
+        }
+      />
       {!page && !error && (
         <p className="home-caption" role="status">
           Loading {title.toLowerCase()}…
@@ -87,17 +161,6 @@ function ActivityLog<P extends { availability: string }>({
   );
 }
 
-/** One Dream Cycle run, as Monitor's journal records it. */
-export type KnowledgeDreamRun = Pick<
-  DreamJournalEntry,
-  | 'timestamp'
-  | 'summary'
-  | 'merges'
-  | 'enrichments'
-  | 'inferred_relations'
-  | 'errors'
->;
-
 export function dreamLabel(dream: KnowledgeDreamState) {
   if (!dream.available) return 'Dream unavailable';
   if (!dream.enabled) return 'Dream disabled';
@@ -131,13 +194,20 @@ function DreamCycle({
   runs?: readonly KnowledgeDreamRun[];
   onRun: () => void;
 }) {
+  const [details, setDetails] = useState(false);
   const busy = dream.state === 'reviewing' || dream.state === 'running';
   const recent = [...(runs ?? [])]
     .sort((left, right) => right.timestamp.localeCompare(left.timestamp))
     .slice(0, DREAM_RUNS);
   return (
     <section className="knowledge-activity-log" aria-label="Dream Cycle">
-      <h4>Dream Cycle</h4>
+      <LogHead
+        title="Dream Cycle"
+        details={details}
+        onDetails={
+          recent.length ? () => setDetails((value) => !value) : undefined
+        }
+      />
       <div className="knowledge-dream-row">
         <p id="knowledge-dream-last">
           {dreamWhen(dream, lastRun)} Overnight it merges repeated memories,
@@ -158,34 +228,14 @@ function DreamCycle({
       </div>
       {recent.length > 0 && (
         <ol className="knowledge-activity-list" aria-label="Dream Cycle runs">
-          {recent.map((run, index) => {
-            const counts = [
-              run.merges.length && plural(run.merges.length, 'merge'),
-              run.enrichments.length &&
-                plural(
-                  run.enrichments.length,
-                  'memory filled in',
-                  'memories filled in',
-                ),
-              run.inferred_relations.length &&
-                plural(run.inferred_relations.length, 'new link'),
-              run.errors.length && plural(run.errors.length, 'problem'),
-            ].filter(Boolean);
-            return (
-              <li key={`${run.timestamp}:${index}`}>
-                <strong>{run.summary || 'Dream Cycle ran'}</strong>
-                <span className="knowledge-activity-meta">
-                  <When value={run.timestamp} fallback="Unknown time" />
-                  {counts.length
-                    ? ` · ${counts.join(' · ')}`
-                    : ' · nothing to change'}
-                </span>
-                {run.errors.map((error) => (
-                  <p key={error}>{error}</p>
-                ))}
-              </li>
-            );
-          })}
+          {recent.map((run, index) => (
+            <ActivityRow
+              key={`${run.timestamp}:${index}`}
+              timestamp={run.timestamp}
+              words={dreamRunWords(run)}
+              details={details}
+            />
+          ))}
         </ol>
       )}
     </section>
@@ -238,30 +288,15 @@ export default function KnowledgeActivity({
           load={loadChanges}
           refreshKey={refreshKey}
           empty="No recent memory changes."
-          render={(page) =>
+          detailed
+          render={(page, details) =>
             page.items.map((item, index) => (
-              <li key={`${item.timestamp}:${index}`}>
-                <strong>{humanizeToken(item.action)}</strong>
-                <span className="knowledge-activity-meta">
-                  <When value={item.timestamp} fallback="Unknown time" /> ·{' '}
-                  {item.actor ? humanizeToken(item.actor) : 'Row-Bot'}
-                </span>
-                {item.subjects.length > 0 && (
-                  <p>
-                    {item.subjects.join(', ')}
-                    {item.additional_subjects
-                      ? ` +${item.additional_subjects} more`
-                      : ''}
-                  </p>
-                )}
-                {(item.old_status || item.new_status) && (
-                  <p>
-                    Status: {codeWords(item.old_status || 'unknown')} →{' '}
-                    {codeWords(item.new_status || 'unknown')}
-                  </p>
-                )}
-                {item.reason && <p>{codeWords(item.reason)}</p>}
-              </li>
+              <ActivityRow
+                key={`${item.timestamp}:${index}`}
+                timestamp={item.timestamp}
+                words={memoryChangeWords(item)}
+                details={details}
+              />
             ))
           }
         />
