@@ -588,8 +588,8 @@ class _DesignInput(BaseModel):
 
 
 class _AppsInput(BaseModel):
-    need: str = Field(max_length=200, description="The app's name alone when the person names one ('Notion', "
-                      "'ElevenLabs'); otherwise the work, e.g. 'read my calendar'.")
+    need: str = Field(max_length=200, description="The app's name alone if the person names one ('ElevenLabs'); "
+                      "else the work ('read my calendar').")
     changes: bool = Field(default=False, description="True when it creates, edits, sends or deletes in the app.")
 
 
@@ -658,9 +658,8 @@ class ConversationSetupTool(BaseTool):
                 name="suggest_apps",
                 description=(
                     "When the work needs an app or service you have no tool for (email, a calendar, Notion, a "
-                    "channel), or changes in an app you can only read, show the person a card from Row-Bot's "
-                    "catalog to connect it or allow changes; they decide. Use it instead of sending them to "
-                    "Settings or a website."
+                    "channel), or changes in an app you can only read, show the person a card to connect it or "
+                    "allow changes; they decide. Don't send them to Settings or a website."
                 ),
                 args_schema=_AppsInput,
             ),
