@@ -28,7 +28,8 @@ def _zipped(parts: dict[str, str]) -> bytes:
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
         for name, text in parts.items():
-            archive.writestr(name, text)
+            # A fixed date: the same file each time it is made.
+            archive.writestr(zipfile.ZipInfo(name, (2026, 1, 1, 0, 0, 0)), text, zipfile.ZIP_DEFLATED)
     return out.getvalue()
 
 
@@ -93,7 +94,7 @@ def test_an_external_entity_is_never_read(tmp_path) -> None:
 @pytest.mark.parametrize(("data", "name", "extension"), [
     (_word(_paragraph("hello " * 5000)), "word/document.xml", ".docx"),
     (_book("<p>first</p>", "<p>" + "hello " * 5000 + "</p>"), "p1.xhtml", ".epub"),
-])
+], ids=["word", "epub"])
 def test_a_size_that_lies_is_damage_never_part_of_the_text(data, name, extension) -> None:
     assert "hello" in _read(data, extension)
     with pytest.raises(DocumentTextError, match=DAMAGED):
