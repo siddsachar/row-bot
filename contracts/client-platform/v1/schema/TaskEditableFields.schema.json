@@ -74,6 +74,15 @@
       "title": "Prompts",
       "type": "array"
     },
+    "say_to_run": {
+      "items": {
+        "maxLength": 256,
+        "type": "string"
+      },
+      "maxItems": 3,
+      "title": "Say To Run",
+      "type": "array"
+    },
     "schedule": {
       "anyOf": [
         {

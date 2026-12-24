@@ -201,6 +201,58 @@ def test_every_builtin_provider_has_refresh_ownership_or_an_explicit_exemption()
     assert set(REFRESHABLE_CLOUD_PROVIDER_IDS) | explicit_exemptions == provider_ids
 
 
+
+def test_chatgpts_two_sign_ins_are_two_providers_and_pictures_stay_on_codex() -> None:
+    """C1: the Codex sign-in stays the main route (every plan, chat and pictures); OpenAI's official route is a
+    second provider with its own address, secrets and models, and no pictures."""
+    from row_bot.providers.auth_store import OAUTH_PROVIDER_IDS
+    from row_bot.providers.catalog import get_provider_definition, provider_billing
+    from row_bot.providers.media import IMAGE_PROVIDER_META, VIDEO_PROVIDER_META
+    from row_bot.providers.models import AuthMethod, TransportMode
+
+    codex = get_provider_definition("codex")
+    official = get_provider_definition("chatgpt_siwc")
+
+    assert codex is not None and official is not None
+    assert official.auth_methods == (AuthMethod.OAUTH_PKCE,)
+    assert official.default_transport == TransportMode.OPENAI_RESPONSES
+    assert official.base_url == "https://api.openai.com/v1" and codex.base_url != official.base_url
+    assert provider_billing("chatgpt_siwc") == provider_billing("codex") == "subscription"
+    assert {"codex", "chatgpt_siwc"} <= set(OAUTH_PROVIDER_IDS)
+    assert "codex" in IMAGE_PROVIDER_META
+    assert "chatgpt_siwc" not in IMAGE_PROVIDER_META and "chatgpt_siwc" not in VIDEO_PROVIDER_META
+
+
+def test_a_request_on_chatgpts_official_route_keeps_to_what_plan_usage_accepts(monkeypatch) -> None:
+    from langchain_core.messages import HumanMessage, SystemMessage
+
+    from row_bot.providers import chatgpt_siwc
+    from row_bot.providers.transports.chatgpt_siwc_responses import ChatGPTPlanResponses
+
+    monkeypatch.setattr(chatgpt_siwc, "chatgpt_siwc_runtime_credentials", lambda **kwargs: chatgpt_siwc.SIWCTokenSet(
+        "access", "refresh", client_id="oaiapp_x", scopes=chatgpt_siwc.SIWC_SCOPES))
+    sent: list[dict] = []
+    done = [b"event: response.completed", b'data: {"type": "response.completed", "response": {"id": "r"}}', b""]
+
+    class _Responses:
+        def post(self, url, **kwargs):
+            sent.append({"url": url, **kwargs})
+            return types.SimpleNamespace(status_code=200, text="", iter_lines=lambda: iter(done))
+
+        def close(self):
+            pass
+
+    ChatGPTPlanResponses(model_name="gpt-5.5", http_client=_Responses()).invoke(
+        [SystemMessage("Be brief."), HumanMessage("Hi")], temperature=0.3, max_output_tokens=9)
+    body = sent[0]["json"]
+
+    assert sent[0]["url"] == "https://api.openai.com/v1/responses"
+    assert sent[0]["headers"]["Authorization"] == "Bearer access"
+    assert body["store"] is False and body["stream"] is True and body["instructions"] == "Be brief."
+    assert all(item.get("role") != "system" for item in body["input"])
+    assert not {"temperature", "max_output_tokens", "metadata", "truncation", "user", "client_metadata",
+                "previous_response_id", "background", "safety_identifier"} & set(body)
+
 def _counting_clock(monkeypatch, step: float = 0.01) -> None:
     """Each look at the clock moves it on, so a long stream spans many seconds without real waiting."""
     from row_bot.providers import runtime

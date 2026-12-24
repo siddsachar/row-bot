@@ -368,7 +368,9 @@ export default function ModelCatalog({
           </div>
           {!page.items.length && (
             <p className="settings-divided settings-catalog-note">
-              No matching models. Try another provider or search.
+              {fixed && !query
+                ? 'No models listed yet. Refresh the list to load them.'
+                : 'No matching models. Try another provider or search.'}
             </p>
           )}
           <ul className="settings-model-row-list">

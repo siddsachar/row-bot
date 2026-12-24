@@ -22,8 +22,11 @@ import uuid
 from row_bot.providers.config import load_provider_config, provider_config_revision, ProviderConfigError
 from row_bot.runtime import admissions
 
-PROVIDERS = ("codex", "xai_oauth")
-ACTIONS = frozenset({"start", "check", "submit", "cancel", "disconnect", "restore"})
+# ChatGPT's two ways in (C1): the Codex sign-in first, then OpenAI's official programme.
+PROVIDERS = ("codex", "chatgpt_siwc", "xai_oauth")
+# The loopback sign-ins: the browser returns to 127.0.0.1, or the person pastes the address it ended on.
+LOOPBACK = frozenset({"chatgpt_siwc", "xai_oauth"})
+ACTIONS = frozenset({"start", "check", "submit", "cancel", "disconnect", "restore", "acknowledge"})
 # A second Start from the same window picks up its waiting sign-in (the same page and code) while it has at
 # least this long left; with less, a new one replaces it (V3).
 REUSE_SECONDS = 60
@@ -45,6 +48,7 @@ class SubscriptionAccountSnapshot:
     has_recovery: bool
     expires_at: str | None
     runtime_state: str = "unknown"
+    notice: str | None = None
 
 
 @dataclass(frozen=True)
@@ -54,8 +58,15 @@ class SubscriptionAccountsSnapshot:
     accounts: tuple[SubscriptionAccountSnapshot, ...]
 
 
+def offered() -> tuple[str, ...]:
+    """The sign-ins this Row-Bot offers: ChatGPT's official route is off on a managed host (C1, ``hosting``)."""
+    from row_bot.hosting import official_chatgpt_sign_in
+
+    return PROVIDERS if official_chatgpt_sign_in() else tuple(p for p in PROVIDERS if p != "chatgpt_siwc")
+
+
 def _provider(provider_id: str) -> None:
-    if provider_id not in PROVIDERS:
+    if provider_id not in offered():
         raise SubscriptionError("not_found")
 
 
@@ -102,14 +113,29 @@ def _account(provider_id: str, cfg: dict, revision: str) -> SubscriptionAccountS
     storage = entry.get("secret_storage")
     return SubscriptionAccountSnapshot(provider_id, revision, state,
         "durable" if storage in {"keyring", "encrypted_file"} else "session" if storage == "session" else "unknown",
-        isinstance(entry.get("oauth_bundle_previous"), dict), _expiry(entry.get("expires_at")))
+        isinstance(entry.get("oauth_bundle_previous"), dict), _expiry(entry.get("expires_at")),
+        notice=_notice(entry, state) if provider_id == "chatgpt_siwc" else None)
+
+
+def _notice(entry: dict, state: str) -> str | None:
+    """What the official ChatGPT route says beside its sign-in, most pressing first (C1)."""
+    if state != "saved":
+        return "sign_out_unconfirmed" if entry.get("sign_out_unconfirmed") else None
+    if entry.get("not_eligible"):
+        return "not_eligible"
+    if not entry.get("plan_usage"):
+        return "plan_usage_off"
+    from row_bot.providers.chatgpt_siwc import usage_paused
+    if usage_paused():
+        return "usage_limited"
+    return None if entry.get("notice_seen") else "plan_notice"
 
 
 def read_accounts(*, validate: Callable[[], None] = lambda: None) -> SubscriptionAccountsSnapshot:
     validate()
     cfg = load_provider_config(strict=True)
     revision = provider_config_revision(cfg)
-    result = SubscriptionAccountsSnapshot(1, revision, tuple(_account(provider, cfg, revision) for provider in PROVIDERS))
+    result = SubscriptionAccountsSnapshot(1, revision, tuple(_account(provider, cfg, revision) for provider in offered()))
     validate()
     return result
 
@@ -471,8 +497,8 @@ class SubscriptionFlows:
 
     @staticmethod
     def _module(provider_id):
-        from row_bot.providers import codex, xai_oauth
-        return {"codex": codex, "xai_oauth": xai_oauth}[provider_id]
+        from row_bot.providers import chatgpt_siwc, codex, xai_oauth
+        return {"codex": codex, "chatgpt_siwc": chatgpt_siwc, "xai_oauth": xai_oauth}[provider_id]
 
     def _start(self, flow: _Flow, validate, proof: dict):
         module = self._module(flow.provider_id)
@@ -482,6 +508,11 @@ class SubscriptionFlows:
         if flow.provider_id == "codex":
             flow.method = "device_code"
             flow.flow = module.start_codex_device_flow(http_client=flow.client)
+        elif flow.provider_id == "chatgpt_siwc":
+            # OpenAI's official route returns only to 127.0.0.1 and has no device code: another device (a phone, a
+            # hosted Row-Bot) finishes by pasting the address its browser ended on, bound by state and PKCE.
+            flow.method = "loopback"
+            flow.flow = module.start_chatgpt_siwc_flow(http_client=flow.client)
         else:
             # Loopback from every device, unlike Google and X (client_account_oauth): Row-Bot's
             # shared xAI client redirects to 127.0.0.1, and only xAI registers that client's
@@ -497,10 +528,10 @@ class SubscriptionFlows:
             raise SubscriptionError("subscription_response_invalid")
         if len(getattr(flow.flow, "user_code", "") or "") > 128:
             raise SubscriptionError("subscription_response_invalid")
-        if flow.provider_id == "xai_oauth":
+        if flow.provider_id in LOOPBACK:
             captured = flow.flow
             ready = threading.Event()
-            listener = self._listener or module.wait_for_xai_oauth_loopback_authorization
+            listener = self._listener or getattr(module, f"wait_for_{flow.provider_id}_loopback_authorization")
             def listen() -> None:
                 try:
                     authorization = listener(captured, open_browser=False, cancel_event=flow.listener_stop,
@@ -584,6 +615,9 @@ class SubscriptionFlows:
         from row_bot.secret_store import SecretStoreError
         module = self._module(flow.provider_id)
         name = "save_xai_oauth_tokens" if flow.provider_id == "xai_oauth" else f"save_{flow.provider_id}_oauth_tokens"
+        if flow.provider_id == "chatgpt_siwc":
+            from row_bot.providers.chatgpt_siwc import clear_usage_pause
+            clear_usage_pause()
         try:
             getattr(module, name)(tokens, expected_revision=flow.revision,
                 validate=lambda: self._guard(flow, validate), command_proof=proof)
@@ -625,10 +659,12 @@ class SubscriptionFlows:
                         if flow.listening:
                             raise SubscriptionError("subscription_listener_active")
                     guard()
+                    from row_bot.providers.chatgpt_siwc import SIWCError
                     from row_bot.providers.xai_oauth import XAIOAuthError
                     try:
-                        authorization = module.authorization_from_xai_oauth_callback(flow.flow, value)
-                    except XAIOAuthError as exc:
+                        authorization = getattr(module, f"authorization_from_{flow.provider_id}_callback")(
+                            flow.flow, value)
+                    except (XAIOAuthError, SIWCError) as exc:
                         # Another device finishes by pasting (H5): an address that isn't this
                         # sign-in's, or xAI's refusal, says so and nothing was exchanged.
                         raise SubscriptionError(
@@ -642,7 +678,7 @@ class SubscriptionFlows:
                     authorization = flow.authorization
             guard()
             flow.state = "exchanging"
-            name = "exchange_codex_device_authorization" if flow.provider_id == "codex" else "exchange_xai_oauth_authorization"
+            name = "exchange_codex_device_authorization" if flow.provider_id == "codex" else f"exchange_{flow.provider_id}_authorization"
             flow.pending_tokens = getattr(module, name)(authorization, http_client=flow.client)
             guard()
         flow.state = "publishing"
@@ -740,7 +776,7 @@ class SubscriptionFlows:
                 raise SubscriptionError("subscription_flow_unavailable")
             if operation != "cancel" and flow is not None and flow.active and flow is not _reserved:
                 raise SubscriptionError("subscription_busy")
-            if operation in {"start", "disconnect", "restore"}:
+            if operation in {"start", "disconnect", "restore", "acknowledge"}:
                 existing = next((item for item in self._flows.values() if item is not _reserved and item.provider_id == provider_id and
                     (item.active or item.listening or (not item.cancel.is_set() and item.state not in {"connected", "expired", "uncertain"}))), None)
                 if existing is not None:
@@ -790,7 +826,7 @@ class SubscriptionFlows:
             admissions.complete_command(owner_id, key, self._durable(result))
             validate()
             return result
-        if operation in {"start", "disconnect", "restore"} and flow is None:
+        if operation in {"start", "disconnect", "restore", "acknowledge"} and flow is None:
             with self._lock:
                 # Repeat reservations after the durable admission wait.
                 if any(item.provider_id == provider_id and (item.active or item.listening or (not item.cancel.is_set() and item.state not in {"connected", "expired", "uncertain"})) for item in self._flows.values()):
@@ -841,6 +877,8 @@ class SubscriptionFlows:
             if flow is not None and flow.state not in {"connected", "waiting"}:
                 flow.state = "uncertain"
             code = exc.code if isinstance(exc, (SubscriptionError, ProviderConfigError)) else "subscription_uncertain"
+            if code == "subscription_uncertain" and not isinstance(exc, SubscriptionError):
+                logger.warning("A %s %s ended uncertain: %s", provider_id, operation, type(exc).__name__)
             raise SubscriptionError(code) from None
         finally:
             if flow is not None:
@@ -865,6 +903,11 @@ class SubscriptionFlows:
             if provider_config_revision(load_provider_config(strict=True)) != revision:
                 raise SubscriptionError("revision_conflict")
         guard()
+        if operation == "acknowledge":
+            if provider_id != "chatgpt_siwc":
+                raise SubscriptionError("invalid_command")
+            module.mark_notice_seen(expected_revision=revision, validate=guard)
+            return  # Nothing about the sign-in itself changed.
         if operation == "disconnect":
             getattr(module, f"disconnect_{provider_id}_metadata")(expected_revision=revision, validate=guard, command_proof=proof)
         elif operation == "restore":

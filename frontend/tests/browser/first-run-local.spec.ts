@@ -237,6 +237,23 @@ test('On this computer: what is running first, every way to run models as an equ
   await assertNoOverflow(page);
   await reviewShots(page, '4-download-progress', row);
 
+  // A models folder too deep for Windows to start the program: how short its path must be, and where to change it.
+  await fixture(
+    page,
+    '/__e1_fixture/local-runtime/failed?failure=path_too_long_models&fits=172',
+  );
+  await expect(row.getByRole('alert')).toHaveText(
+    'Windows can’t start llama.cpp from your models folder: its path is too long. Choose a models folder of 172 characters or fewer, such as C:\\RowBot, in Settings › Storage.',
+    { timeout: 10_000 },
+  );
+  // A setting to change, not a download to try again.
+  await expect(
+    row.getByRole('link', { name: 'Open Settings › Storage' }),
+  ).toHaveAttribute('href', /\/settings\/storage#downloads-location$/);
+  await expect(row.getByRole('button', { name: /^Download/ })).toHaveCount(0);
+  await assertNoOverflow(page);
+  await reviewShots(page, '4b-path-too-long', row);
+
   await fixture(page, '/__e1_fixture/local-runtime/installed');
   await expect(
     page.getByText('Qwen3.8 27B · 2-bit is on this computer and ready.'),

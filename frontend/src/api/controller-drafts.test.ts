@@ -108,6 +108,25 @@ it('adopts a newer server draft only while this window has no unsaved work', asy
   expect(main.value.getSnapshot().draftStatus).toBe('saved');
 });
 
+it('counts only the edits made here, never a draft read back from the server', async () => {
+  const store = new Map<string, DraftView>();
+  const main = await windowOn(store, 'conversation-a');
+  const buddy = await windowOn(store, 'conversation-a');
+  expect(main.value.draftEdits('conversation-a')).toBe(0);
+  buddy.value.setDraft('conversation-a', {
+    text: 'Elsewhere',
+    attachments: [],
+  });
+  await flush();
+  expect(await main.value.refreshDraft('conversation-a')).toBe(true);
+  expect(main.value.getDraft('conversation-a').text).toBe('Elsewhere');
+  expect(main.value.draftEdits('conversation-a')).toBe(0);
+
+  main.value.setDraft('conversation-a', { text: 'Here', attachments: [] });
+  expect(main.value.draftEdits('conversation-a')).toBe(1);
+  expect(main.value.draftEdits('conversation-b')).toBe(0);
+});
+
 it('never replaces unsaved typing, an in-flight save or a conflict', async () => {
   const store = new Map<string, DraftView>();
   const main = await windowOn(store, 'conversation-a');

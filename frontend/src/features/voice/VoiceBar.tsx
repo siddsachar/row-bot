@@ -386,15 +386,20 @@ export default function VoiceBar(props: {
             />
             <p className="voice-bar-approval-text">
               <span className="voice-bar-approval-action">
-                {state.approval.title || 'An action needs your OK'}
+                {state.approval.workflow
+                  ? `${state.approval.workflow}: ${state.approval.title || 'an action needs your OK'}`
+                  : state.approval.title || 'An action needs your OK'}
               </span>
               <span className="voice-bar-approval-hint">
                 {state.approval.voice
                   ? 'Say yes or no, or tap the card'
-                  : 'Needs a tap on Approve'}
+                  : state.approval.workflow
+                    ? 'Needs a tap on Approve in its chat'
+                    : 'Needs a tap on Approve'}
               </span>
             </p>
-            {props.onShowApproval && (
+            {/* A phrase-started workflow's card is in its own chat: nothing here to scroll to. */}
+            {props.onShowApproval && !state.approval.workflow && (
               <IconButton
                 size="sm"
                 label="Show the approval"

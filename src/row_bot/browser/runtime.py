@@ -310,8 +310,19 @@ def install_managed_browser_runtime(
 
     selected_root = root or runtime_root()
     selected_contract = contract or installed_playwright_contract()
-    candidate_root = selected_root / "candidates" / f"{selected_contract.chromium_revision}-{uuid4().hex}"
-    browsers_dir = candidate_root / "browsers"
+    # Short folders (``c/<8 hex>``): Windows starts the browser from inside it, and refuses a program path over
+    # 259 characters (WinError 206). Its own folders below add up to 81. A runtime installed by 5.5, in
+    # ``candidates/<revision>-<32 hex>/browsers``, is read from its manifest where it is.
+    candidate_root = selected_root / "c" / uuid4().hex[:8]
+    browsers_dir = candidate_root
+    from row_bot.windows_start_paths import refusal
+
+    # The longest program it starts: the headless shell, for what runs without a window.
+    shell = (browsers_dir / f"chromium_headless_shell-{selected_contract.chromium_revision}"
+             / "chrome-headless-shell-win64" / "chrome-headless-shell.exe")
+    reason = refusal("the browser it uses", program=shell.absolute())
+    if reason is not None:
+        return BrowserRuntimeInstallResult(False, reason)
     browsers_dir.mkdir(parents=True, exist_ok=False)
     environment = os.environ.copy()
     environment["PLAYWRIGHT_BROWSERS_PATH"] = str(browsers_dir)

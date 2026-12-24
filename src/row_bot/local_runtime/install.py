@@ -338,16 +338,35 @@ def version_check(executable: Path, *, command: Callable[[Path], list[str]] = _d
     return True
 
 
+def _staging(build: builds.Build, root: Path | None) -> tuple[Path, Path]:
+    """Where a build is unpacked and tried before it is moved into place: short, since its program runs there."""
+    staging = runtime_dir(root) / f".s-{build.id}"
+    return staging, staging / "b"
+
+
+def check_start_paths(build: builds.Build, root: Path | None = None) -> None:
+    """Before anything is downloaded: ``path_too_long_models`` or ``path_too_long_data`` (with
+    ``fits_characters``, how long the folder's path may be) when Windows couldn't start the build's program."""
+    from row_bot import windows_start_paths
+
+    programs = (_staging(build, root)[1] / build.executable, build_dir(build, root) / build.executable)
+    worst = windows_start_paths.excess(program=max(programs, key=lambda path: len(str(path))))
+    if not windows_start_paths._WINDOWS or worst is None:
+        return
+    path, length, limit = worst
+    found = windows_start_paths.remedy(path, length - limit)
+    folder, fits = found if found else ("models", max(3, len(str(downloads_root(root))) - (length - limit)))
+    raise InstallError(f"path_too_long_{folder}", fits_characters=fits)
+
+
 def publish_build(build: builds.Build, archives: Sequence[Path], root: Path | None = None, *,
                   command: Callable[[Path], list[str]] = _default_command) -> InstalledBuild:
     """Unpack ``archives`` (the build, then its CUDA runtime) into a staging folder, check that the
     program runs, write ``installed.json`` last and move the folder into place in one step."""
 
-    base = runtime_dir(root)
-    staging = base / f".staging-{build.id}"
+    staging, files = _staging(build, root)
     if staging.exists():
         shutil.rmtree(staging, ignore_errors=True)
-    files = staging / "build"
     files.mkdir(parents=True)
     try:
         for index, archive in enumerate(archives):
@@ -490,6 +509,7 @@ class Installer:
         try:
             base = 0
             if self._build_needed(build):
+                check_start_paths(build, self.root)
                 archives = []
                 for item in _build_items(build):
                     # Progress counts what is left to download: bytes that arrived before count as done.

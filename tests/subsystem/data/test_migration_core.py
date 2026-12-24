@@ -68,7 +68,8 @@ class MigrationCoreTests(unittest.TestCase):
             target=Path("migration/archive/sessions"),
             selected=True,
         )
-        self.assertFalse(item.selected)
+        # The person may tick it, to copy it into the report; it is still never imported.
+        self.assertTrue(item.selected)
         self.assertTrue(item.is_archive_only)
         self.assertFalse(item.is_apply_candidate)
 

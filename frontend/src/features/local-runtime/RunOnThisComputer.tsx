@@ -1,11 +1,14 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   Check,
   Cpu,
   Download,
+  HardDrive,
   Loader2,
   Pause,
   SlidersHorizontal,
+  TriangleAlert,
   Zap,
 } from 'lucide-react';
 import type { LocalModelOption, LocalModelRuntimeView } from '../../api/types';
@@ -173,6 +176,10 @@ export default function RunOnThisComputer({
           pickedModel(view, null));
   const ready = Boolean(model?.installed && view.build_installed);
   const failure = failureWords(view);
+  // A folder Windows can't start llama.cpp from: a setting to change, never a download to try again.
+  const folder = view.failure?.reason.startsWith('path_too_long_')
+    ? view.failure.reason
+    : null;
   // Offered beside the recommendation only, never over the person's own pick.
   const quick =
     !choose && !chosen && !stopped ? quickStartModel(view, model) : null;
@@ -210,7 +217,15 @@ export default function RunOnThisComputer({
       {model?.older && !ready && (
         <p className="local-model-note">{OLDER_NOTE}</p>
       )}
-      {failure && <p role="alert">{failure}</p>}
+      {failure &&
+        (folder ? (
+          <p className="local-model-warning" role="alert">
+            <TriangleAlert size={15} aria-hidden />
+            <span>{failure}</span>
+          </p>
+        ) : (
+          <p role="alert">{failure}</p>
+        ))}
       {error && <p role="alert">{error}</p>}
       {(choose || choosing) && (
         <ModelChoices
@@ -232,6 +247,17 @@ export default function RunOnThisComputer({
             >
               Use {modelLabel(model)}
             </Button>
+          ) : folder ? (
+            <Link
+              className={`button ${lead ? 'primary' : 'secondary'}`}
+              to={
+                folder === 'path_too_long_models'
+                  ? '/settings/storage#downloads-location'
+                  : '/settings/storage'
+              }
+            >
+              <HardDrive size={16} aria-hidden /> Open Settings › Storage
+            </Link>
           ) : (
             <>
               <Button
@@ -256,7 +282,7 @@ export default function RunOnThisComputer({
           )}
         </div>
       )}
-      {model && !ready && model.fit !== 'too_big' && (
+      {model && !ready && !folder && model.fit !== 'too_big' && (
         <p className="local-model-note">
           Takes {downloadTimeWords(model.download_bytes, speed)}{' '}
           {speed ? 'at your speed' : 'at 100 Mbit/s'}

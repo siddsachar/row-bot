@@ -351,6 +351,47 @@ def _prepare_vision_model(setting: Setting, value: str) -> Change:
                    description=f"{setting.label}: {before.words} → {after.words}" + _ref_cost_words(model))
 
 
+def _watch_route_now() -> Value:
+    from row_bot import video_watch_routes
+
+    route = video_watch_routes.chosen()
+    return (Value(route.id, f"{route.label} ({route.key})") if route is not None
+            else Value(video_watch_routes.FRAMES, f"{video_watch_routes.FRAMES_LABEL} (on this computer)"))
+
+
+def _prepare_watch_route(setting: Setting, value: str) -> Change:
+    """Row-Bot's frames, or a native route that is offered and whose key is connected (5.6 W4, D4): turned on in
+    chat only after the person said yes to what it sends and costs, which the change's card repeats."""
+    from row_bot import video_watch_routes
+
+    routes = {route.id: route for route in video_watch_routes.available()}
+    options = {video_watch_routes.FRAMES: video_watch_routes.FRAMES_LABEL,
+               **{route.id: route.label for route in routes.values()}}
+    key = _pick(value, options)
+    if key is None:
+        waiting = _pick(value, {route.id: route.label for route in video_watch_routes.offered()})
+        if waiting:
+            route = video_watch_routes.ROUTES[waiting]
+            raise SettingRefused(f"{route.label} needs {route.key} first, which only the person adds: "
+                                 f"[Models](/settings/models?provider={route.provider}). Row-Bot never asks for "
+                                 "keys in a chat.")
+        raise SettingRefused(f"'{value}' isn't one of the choices. Use one of: {', '.join(options)}.")
+    route = routes.get(key)
+    after = (Value(route.id, f"{route.label} ({route.key})") if route is not None
+             else Value(key, f"{video_watch_routes.FRAMES_LABEL} (on this computer)"))
+
+    def apply() -> str:
+        from row_bot.vision_runtime import get_vision_service
+
+        get_vision_service().watch_route = key
+        return f"Videos are now watched with {after.words}."
+
+    before = _watch_route_now()
+    cost = (". Nothing is sent." if route is None else f". {route.hint}" if route.plan
+            else f". {route.hint} Each watch shows its cost.")
+    return _change(setting, before, after, apply, description=f"{setting.label}: {before.words} → {after.words}{cost}")
+
+
 def _media_options(setting_id: str) -> dict[str, str]:
     if setting_id == "image_gen_model":
         from row_bot.tools.image_gen_tool import get_available_image_models
@@ -1531,6 +1572,9 @@ SETTINGS: tuple[Setting, ...] = (
             _prepare_default_model, _main_model_now),
     Setting("vision_model", "Vision model", "models", "Models", "vision-model", "preference",
             "a Vision model's ref or label, or 'same as chat'", _prepare_vision_model, _vision_now),
+    Setting("video_watch_route", "Watch videos with", "models", "Models", "video-watch", "preference",
+            "'frames' (Row-Bot's, on this computer) or a route a watch_video result offers, only after the person "
+            "says yes to what it sends and costs", _prepare_watch_route, _watch_route_now),
     Setting("image_gen_model", "Image model", "models", "Models", "image-model", "preference",
             "an image model's provider/model-id or exact label", _prepare_media_model,
             lambda: _media_now("image_gen_model")),
@@ -1688,7 +1732,10 @@ def connect_card(value: str) -> str:
     """
     from row_bot.providers.catalog import PROVIDER_DEFINITIONS
 
-    providers = {provider_id: definition.display_name for provider_id, definition in PROVIDER_DEFINITIONS.items()}
+    from row_bot.hosting import official_chatgpt_sign_in
+
+    providers = {provider_id: definition.display_name for provider_id, definition in PROVIDER_DEFINITIONS.items()
+                 if provider_id != "chatgpt_siwc" or official_chatgpt_sign_in()}
     provider_id = _pick(value, providers)
     if provider_id is None:
         raise SettingRefused(f"'{value}' isn't a provider Row-Bot knows. Use one of: {', '.join(providers)}.")
@@ -1876,10 +1923,15 @@ def describe() -> str:
                 now = f" Now: unavailable ({exc})."
         where = f" [{setting.where.removeprefix('Settings › ')}]({setting.href})" if setting.href else ""
         lines.append(f"- {setting.id}: {setting.label}{where}.{now} Takes {setting.takes}.")
+    from row_bot.hosting import official_chatgpt_sign_in
+
+    official = (" chatgpt_siwc (OpenAI's official ChatGPT sign-in: chat on paid plans),"
+                if official_chatgpt_sign_in() else "")
     lines.append("- connect_provider: a card that opens a model provider in [Models](/settings/models), where the "
                  "person adds its key or signs in (never in the chat). Takes a provider id: openai, anthropic, "
-                 "google, xai, openrouter, codex (ChatGPT sign-in), claude_subscription (Claude plan), xai_oauth "
-                 "(Grok sign-in), ollama_cloud, requesty, minimax and others in Models.")
+                 f"google, xai, openrouter, codex (ChatGPT sign-in: every plan, chat and pictures),{official} "
+                 "claude_subscription (Claude plan), xai_oauth (Grok sign-in), ollama_cloud, requesty, minimax and "
+                 "others in Models.")
     lines.append(
         "Row-Bot never changes these, only shows where they are: approval levels (apart from making this chat "
         "stricter), keys and sign-ins, devices and "

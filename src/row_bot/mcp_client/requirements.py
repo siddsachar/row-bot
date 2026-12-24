@@ -1250,6 +1250,13 @@ def install_runtime_plan(plan: ArchiveRuntimePlan, *, progress: Callable[[str], 
     _validated_plan(plan)
     if cancelled and cancelled():
         return RuntimeInstallResult(False, plan.runtime_id, "Installation cancelled before download.")
+    from row_bot.windows_start_paths import refusal
+
+    # Before downloading: would Windows start the program from where it is published?
+    program = runtimes_dir() / plan.runtime_id / plan.version / max(plan.executable_candidates, key=len, default="")
+    reason = refusal(f"its {plan.runtime_id} runtime", program=program.absolute())
+    if reason is not None:
+        return RuntimeInstallResult(False, plan.runtime_id, reason)
     with tempfile.TemporaryDirectory(prefix="row-bot-runtime-download-") as temporary:
         # Only this newly created private temporary root may have an OS alias.
         archive = Path(temporary).resolve(strict=True) / plan.asset_name

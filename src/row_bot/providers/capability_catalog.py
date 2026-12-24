@@ -34,7 +34,7 @@ _MAX_BYTES = 32 * 1024 * 1024
 
 # Row-Bot's provider IDs and the models.dev provider each one reads.
 PROVIDERS: dict[str, str] = {
-    "openai": "openai", "codex": "openai",
+    "openai": "openai", "codex": "openai", "chatgpt_siwc": "openai",
     "anthropic": "anthropic", "claude_subscription": "anthropic",
     "google": "google",
     "xai": "xai", "xai_oauth": "xai",

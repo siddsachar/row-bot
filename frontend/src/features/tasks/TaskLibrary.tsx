@@ -1228,7 +1228,9 @@ export default function TaskLibrary() {
     [taskEditSessions],
   );
   // Overview links open one workflow's runs: /?tab=workflows&workflow=<id>;
-  // with &fix=folder, its settings at the Code folder instead.
+  // with &fix=folder, its settings at the Code folder instead; with
+  // &fix=say_to_run (Settings › Voice), its editor, where Say to run is
+  // (a phone's sheet has the field).
   const requestedRuns = search.get('workflow');
   const requestedFix = search.get('fix');
   useEffect(() => {
@@ -1249,6 +1251,10 @@ export default function TaskLibrary() {
       );
       return;
     }
+    if (requestedFix === 'say_to_run' && !phone) {
+      taskEditSessions?.open('task', requestedRuns, '');
+      return;
+    }
     setRunsFor({ id: requestedRuns, name: '' });
     // The link carries only the id; name the drawer once the task is read.
     controller.taskEditor(requestedRuns).then(
@@ -1260,7 +1266,15 @@ export default function TaskLibrary() {
         ),
       () => {},
     );
-  }, [controller, requestedRuns, requestedFix, setSearch, chooseFolder]);
+  }, [
+    controller,
+    requestedRuns,
+    requestedFix,
+    setSearch,
+    chooseFolder,
+    phone,
+    taskEditSessions,
+  ]);
   // Delivery defaults and the agent list are the computer's (a phone edits neither).
   useEffect(() => {
     if (!state.handshake || phone) return;
@@ -1497,6 +1511,7 @@ export default function TaskLibrary() {
               setRunsFor(null);
               openConversation(id);
             },
+            phrases: { load: controller.taskEditor, save: quickEdits.save },
           }}
           openId={runsFor?.id ?? null}
           openName={runsFor?.name ?? ''}

@@ -33,7 +33,7 @@ FRAME = _jpeg()
 
 class FakeVision:
     def __init__(self, model: str = "", cannot: str = "") -> None:
-        self.model, self.cannot, self.looked = model, cannot, []
+        self.model, self.cannot, self.looked, self.watch_route = model, cannot, [], "frames"
 
     def cannot_see(self, chat_model=None) -> str:
         return self.cannot
@@ -100,7 +100,7 @@ def test_the_chat_model_gets_the_frames_right_after_the_result_with_whats_said(w
         "aren't kept, so note what you need.",
         "Speech in this stretch (local transcript):",
         "[0:12.4] Now press it.",
-        "Other sounds (music, noises) aren't heard here.",
+        "Row-Bot's frames hear speech only: music, tones and other sounds may be there but aren't heard.",
     ]
     assert [caption for _picture, caption in shown] == ["clip.mp4 at 0:12.5", "clip.mp4 at 0:13.5",
                                                          "clip.mp4 at 0:14.5", "clip.mp4 at 0:15.5"]
@@ -179,6 +179,9 @@ def test_without_the_speech_model_the_speech_isnt_transcribed(watching):
 
     assert watching["asked"] == ["watch_video"]
     assert "The speech wasn't transcribed: the Whisper speech model isn't on this computer" in said
+    # A tone or music may still be there: the result never reads as a silent video.
+    assert said.endswith("music, tones and other sounds may be there but aren't heard.")
+    assert "no sound" not in said and "silent" not in said
 
 
 def test_a_no_to_the_speech_model_holds_for_the_chat_until_it_is_installed(watching):

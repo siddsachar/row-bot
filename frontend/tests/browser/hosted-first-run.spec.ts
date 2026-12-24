@@ -56,7 +56,7 @@ test('hosted: ChatGPT in one click, straight into a chat with one suggestion, th
     name: 'How should Row-Bot think?',
   });
   await expect(choices.getByRole('button')).toHaveText([
-    'Sign in with ChatGPT',
+    'Use my ChatGPT plan',
     'Use my Claude plan',
     'No plan? Try it free',
   ]);
@@ -79,7 +79,7 @@ test('hosted: ChatGPT in one click, straight into a chat with one suggestion, th
 
   // One click: the sign-in starts, the code is copied, OpenAI's page opens.
   const opened = page.waitForEvent('popup');
-  await choices.getByRole('button', { name: 'Sign in with ChatGPT' }).click();
+  await choices.getByRole('button', { name: 'Use my ChatGPT plan' }).click();
   const signIn = await opened;
   await expect(signIn).toHaveURL('https://example.invalid/device');
   await signIn.close();
