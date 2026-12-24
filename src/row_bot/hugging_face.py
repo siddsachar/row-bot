@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from collections.abc import Callable
 from typing import Any
 
@@ -15,9 +16,21 @@ def keep_logs_in_data_folder() -> None:
         os.environ["HF_XET_CACHE"] = str(get_row_bot_data_dir() / "cache" / "xet")
 
 
+def no_hub_telemetry() -> None:
+    """Call it before ``huggingface_hub`` sends anything. Since 2.x it adds the torch version and any AI coding agent
+    it detects to its User-Agent, and fetches that list of agents from huggingface.co once a day, into
+    ``~/.cache/huggingface``, whatever endpoint the request is for. Row-Bot turns that off: a download asks for the
+    model's files and nothing else. The hub reads the switch when it is imported, so a loaded hub is told too."""
+    os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
+    constants = sys.modules.get("huggingface_hub.constants")
+    if constants is not None:
+        constants.HF_HUB_DISABLE_TELEMETRY = True
+
+
 def download(*, progress: Callable[[int], None] | None = None, **request: Any) -> str:
     """``huggingface_hub.snapshot_download``; *progress* is told the bytes so far."""
     keep_logs_in_data_folder()
+    no_hub_telemetry()
     from huggingface_hub import snapshot_download
     from tqdm import tqdm
 
