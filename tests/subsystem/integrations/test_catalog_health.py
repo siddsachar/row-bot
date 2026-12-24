@@ -98,6 +98,18 @@ def test_an_address_nobody_is_sent_to_never_turns_the_run_red():
     assert unanswered({"error": "ConnectError"}, weeks=2, way=recognised)[0][0] == "change"
 
 
+def test_a_way_offered_to_nobody_is_no_alarm_but_one_that_leads_or_has_a_recipe_is():
+    """Strava's sign-in can't start, but it accepts only other assistants, so nobody meets a Connect there."""
+    def told(seen, **changes):
+        way = apps.Way(**{**WAY.__dict__, "lead": False, **changes})
+        app = apps.App(**{**APP.__dict__, "ways": (way,)})
+        return [found.level for found in health.compare_way(URL, app, way, seen, None)]
+    stopped, gone = {**GOOD, "stops": "its sign-in service calls itself `x`"}, {**GOOD, "status": 404}
+    assert told(stopped) == [] and told(gone) == ["change"]
+    for offered in ({"lead": True}, {"recipe": "example-mcp"}):
+        assert told(stopped, **offered) == told(gone, **offered) == ["act"]
+
+
 def test_a_read_only_address_is_only_expected_to_offer_what_reads():
     reading = apps.Way(**{**WAY.__dict__, "endpoint": "https://mcp.example.com/all", "read_endpoint": URL})
     assert drift({**GOOD, "scopes": ["read"]}, way=reading) == []

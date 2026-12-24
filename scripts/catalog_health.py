@@ -107,10 +107,16 @@ def official(app, way) -> bool:
     return way in app.ways or bool(host) and directory.verified(app, ["endpoint:" + host])
 
 
+def only_listed(app, way) -> bool:
+    """Whether the directory describes a way it offers nobody, such as a vendor that accepts only the apps on its own
+    list: neither a recipe nor the way the app opens with."""
+    return way in app.ways and not way.recipe and not way.lead
+
+
 def broken_level(app, way, key: str) -> str:
     """How much it matters that this address or package stopped working: soon, when it is one people are sent to and
     the vendor's own. An address Row-Bot only recognises (``also``) leaves the way itself working."""
-    return ACT if official(app, way) and key not in way.also else CHANGE
+    return ACT if official(app, way) and key not in way.also and not only_listed(app, way) else CHANGE
 
 
 def hosted(found: Iterable[tuple]) -> dict[str, tuple]:
@@ -249,7 +255,7 @@ def repository_of(package: Mapping) -> str:
 def cannot_start(url: str, app, way, seen: Mapping) -> str:
     """Why Row-Bot's own sign-in can't start at a way that signs in, or "". What the person would meet: a Connect
     that ends in an error, so it is told every week until the directory or Row-Bot changes, whatever was accepted."""
-    if way.auth != "oauth" or seen["status"] not in {200, 401}:
+    if way.auth != "oauth" or seen["status"] not in {200, 401} or only_listed(app, way):
         return ""
     if seen["status"] == 200 and (way not in app.ways or url in way.also):  # See ``apps.signs_in_at``.
         return "it answers without asking for one, and the directory has no reviewed way that signs in at this address"
