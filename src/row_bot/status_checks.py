@@ -607,6 +607,7 @@ def check_document_store() -> CheckResult:
     try:
         from row_bot.document_jobs import DocumentJobService
         from row_bot.documents import document_vector_status, load_processed_files
+        from row_bot.search_model_files import SEARCH_MODEL_PAGE
 
         service = DocumentJobService()
         durable_records = service.list_document_records()
@@ -626,11 +627,11 @@ def check_document_store() -> CheckResult:
                 f"Queue database needs repair · {queue_health.get('error') or 'integrity check failed'}",
                 settings_tab="Documents",
             )
-        interrupted = (
+        partial = int(vector_status.get("partial_documents") or 0)
+        interrupted = partial + (
             int(queue_health.get("missing_sources") or 0)
             + int(queue_health.get("staging_orphans") or 0)
             + int(queue_health.get("work_orphans") or 0)
-            + int(vector_status.get("partial_documents") or 0)
             + int(vector_status.get("orphan_documents") or 0)
         )
         active = service.active_summary()
@@ -642,7 +643,8 @@ def check_document_store() -> CheckResult:
                 "Documents",
                 "warn",
                 f"{label} · {interrupted} interrupted item{'s' if interrupted != 1 else ''} need recovery",
-                settings_tab="Documents",
+                # Only the index is behind: its Rebuild is beside the search model, not in the library.
+                settings_tab=SEARCH_MODEL_PAGE[1] if interrupted == partial else "Documents",
             )
         if paused and remaining:
             return CheckResult(
@@ -659,7 +661,8 @@ def check_document_store() -> CheckResult:
                 settings_tab="Documents",
             )
         if stale:
-            return CheckResult("Documents", "warn", f"{label} · rebuild recommended", settings_tab="Documents")
+            return CheckResult("Documents", "warn", f"{label} · rebuild recommended",
+                               settings_tab=SEARCH_MODEL_PAGE[1])
         if doc_count:
             return CheckResult("Documents", "ok", label, settings_tab="Documents")
         if exists:

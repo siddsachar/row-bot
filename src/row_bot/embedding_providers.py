@@ -100,7 +100,8 @@ class LocalEmbeddingUnavailable(RuntimeError):
         super().__init__(self.detail)
 
 
-# Why a cloud search model can't be used, and how the person fixes it.
+# Why a cloud search model can't be used, and how the person fixes it. API keys are saved in Settings › Models
+# wherever the search model is.
 _SEARCH_MODEL_WORDS = {
     "search_key_missing": (
         "{name} needs an API key for the search model, and none is saved in Row-Bot.",
@@ -119,7 +120,7 @@ _SEARCH_MODEL_WORDS = {
         "Check your internet connection, then try again."),
     "search_model_missing": (
         "{name} doesn't offer this search model to your API key.",
-        "Choose another in Settings › Models › Search model, then try again."),
+        f"Choose another in {search_model_files.SEARCH_MODEL_PLACE} › Search model, then try again."),
     "search_service_failed": (
         "{name} couldn't run the search model just now.",
         "Wait a few minutes, then try again."),

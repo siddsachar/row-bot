@@ -256,9 +256,16 @@ def sign_in_provider(slug: str) -> tuple[str, str] | None:
     return None
 
 
+def _place(check_id: str, settings_tab: str) -> tuple[str, str] | None:
+    """The row a check is put right in, and its name; None for a check this table doesn't know."""
+    if check_id == "documents" and settings_tab == SEARCH_MODEL_PAGE[1]:
+        check_id = "memory-index"  # A document index to rebuild is beside the memory's, not in the library.
+    return _PLACES.get(check_id)
+
+
 def settings_href(check_id: str, settings_tab: str) -> str | None:
     """Where in Settings a check's setting is: its row when known, else its page; None when it has none."""
-    place = _PLACES.get(check_id)
+    place = _place(check_id, settings_tab)
     if place is not None and place[0].startswith("/settings/"):
         return place[0]
     page = _PAGE_IDS.get(settings_tab)
@@ -291,9 +298,8 @@ def fix_for_check(check_id: str, entry: dict[str, Any]) -> dict[str, Any] | None
     if check_id in _ACCOUNTS:
         account, label = _ACCOUNTS[check_id]
         return _fix("reconnect_account", f"/settings/apps/{account}", label, account)
-    if check_id in _PLACES:
-        href, label = _PLACES[check_id]
-        return _fix("open", href, label)
+    if (place := _place(check_id, entry["settings_tab"])) is not None:
+        return _fix("open", *place)
     if check_id in _CHECK_AGAIN:
         return _fix("check_again", _CHECK_AGAIN[check_id], name)
     # A check this table doesn't know yet: its settings page, else check again.
