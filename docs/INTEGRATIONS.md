@@ -207,7 +207,10 @@ The domain package composes the owners above; it never replaces them.
   read the list from `GET /api/v1/integrations/sources`. `skills.json` is the featured
   skills library: references to pinned folders in official and maintainer
   repositories, with each licence checked; nothing third-party is bundled.
-- `facts.py`: typed owner facts and status v2. `lifecycle` and `readiness` come with
+- `facts.py`: typed owner facts and status v2. A connection's name, icon and badge
+  come from what it reaches or runs. The catalog record it was added from counts
+  only while it is still at that record's address, and only Row-Bot's own installs
+  save which record that was. `lifecycle` and `readiness` come with
   every `blocker` and exactly one `next_action`. Static facts are indexed by owner
   fingerprints. Live runtime state, requirements and unfinished changes are applied
   on each read, and unfinished owner commands are reconciled there: settled when

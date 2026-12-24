@@ -424,6 +424,8 @@ def _already_added(row: dict, installed: list[dict] | None = None) -> dict | Non
         if item["kind"] == "mcp" and item["lifecycle"] != "available" and item["target"] in (None, {"kind": "standalone"}):
             cfg = plans._saved(item["target"], item["owner_ref"])[1]
             saved = cfg.get("source") or {}
+            if row["app"] and (item["app"] or {}).get("id") != row["app"]["id"]:
+                continue  # Added from an app's record, perhaps, and no longer that app's.
             if saved.get("marketplace") == source and (saved.get("id") == entry_id or name and saved.get("registry_name") == name):
                 return item
             # Two recipes at one address (a token, a sign-in) stay two ways.
