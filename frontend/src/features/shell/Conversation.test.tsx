@@ -91,6 +91,7 @@ const mock = vi.hoisted(() => ({
   platformDiscover: vi.fn(),
   drafts: new Map<string, { text: string; attachments: AttachmentView[] }>(),
   setDraft: vi.fn(),
+  draftEdits: new Map<string, number>(),
   upload: vi.fn(),
   attachmentThumbnail: vi.fn(() => new Promise<Blob>(() => undefined)),
   composer: vi.fn(),
@@ -140,6 +141,7 @@ vi.mock('../../runtime', () => {
       getDraft: (id: string) =>
         mock.drafts.get(id) ?? { text: '', attachments: [] },
       setDraft: mock.setDraft,
+      draftEdits: (id: string) => mock.draftEdits.get(id) ?? 0,
       upload: mock.upload,
       attachmentThumbnail: mock.attachmentThumbnail,
       composer: mock.composer,
@@ -249,7 +251,11 @@ beforeEach(() => {
   mock.state.conversations = [];
   mock.state.loadingConversation = false;
   mock.drafts.clear();
-  mock.setDraft.mockImplementation((id, draft) => mock.drafts.set(id, draft));
+  mock.draftEdits.clear();
+  mock.setDraft.mockImplementation((id, draft) => {
+    mock.drafts.set(id, draft);
+    mock.draftEdits.set(id, (mock.draftEdits.get(id) ?? 0) + 1);
+  });
   mock.state.search = null;
   mock.state.activity = [];
   mock.state.handshake.instance_id = crypto.randomUUID();
@@ -3106,6 +3112,45 @@ it('keeps what was typed while New chat is on its way out of the open chat and m
   expect(mock.navigate).toHaveBeenLastCalledWith('/conversations/made-1');
   expect(mock.drafts.get('made-1')?.text).toBe('Book the dentist');
   expect(mock.drafts.get('conversation-a')?.text).toBe('Old draft');
+});
+
+it('leaves a draft the open chat read back from the server in that chat when New chat opens another', async () => {
+  idleConversation();
+  let finish!: () => void;
+  mock.intent.mockImplementation(
+    (_target, type, _payload, _revision, commandId) =>
+      type === 'conversation.create'
+        ? new Promise((resolve) => {
+            finish = () =>
+              resolve({
+                command_id: commandId,
+                conversation_id: 'made-1',
+                status: 'completed',
+              });
+          })
+        : Promise.resolve({ command_id: commandId, status: 'accepted' }),
+  );
+  await act(async () => conversation());
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: 'New chat' })),
+  );
+  // After a page load the open chat's saved draft arrives from the server
+  // while the new chat is on its way: nobody typed it here.
+  mock.drafts.set('conversation-a', {
+    text: 'Folder registration draft',
+    attachments: [],
+  });
+  await act(async () => finish());
+
+  expect(mock.navigate).toHaveBeenLastCalledWith('/conversations/made-1');
+  expect(mock.drafts.get('made-1')?.text ?? '').toBe('');
+  expect(mock.drafts.get('conversation-a')?.text).toBe(
+    'Folder registration draft',
+  );
+  expect(mock.setDraft).not.toHaveBeenCalledWith(
+    'conversation-a',
+    expect.anything(),
+  );
 });
 
 it('opens the chat New chat made and nobody used instead of making another', async () => {
