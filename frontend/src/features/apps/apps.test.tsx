@@ -837,7 +837,9 @@ it('shows the recovery banner for an unfinished change, and Retry continues the 
     })),
   };
   show('/settings/apps/item?id=mcp%3Acurated%3Anotion', controller);
-  expect(await screen.findByText('Finishing your last change…')).toBeVisible();
+  expect(
+    await screen.findByText("Row-Bot couldn't confirm your last change."),
+  ).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   await waitFor(() =>
     expect(controller.continueInstallPlan).toHaveBeenCalledWith(
@@ -1230,7 +1232,9 @@ it('checks an unfinished change again when no plan owns it, and never starts a n
     reviewInstallPlan: vi.fn(),
   };
   show('/settings/apps/item?id=plugin%3Akit', controller);
-  expect(await screen.findByText('Finishing your last change…')).toBeVisible();
+  expect(
+    await screen.findByText("Row-Bot couldn't confirm your last change."),
+  ).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   await waitFor(() =>
     expect(controller.settleIntegration).toHaveBeenCalledWith({
@@ -1239,7 +1243,7 @@ it('checks an unfinished change again when no plan owns it, and never starts a n
   );
   await waitFor(() =>
     expect(
-      screen.queryByText('Finishing your last change…'),
+      screen.queryByText("Row-Bot couldn't confirm your last change."),
     ).not.toBeInTheDocument(),
   );
   expect(controller.reviewInstallPlan).not.toHaveBeenCalled();
@@ -1358,19 +1362,21 @@ it('after an abandoned sign-in, Retry leads back to one clear way to finish conn
     reviewInstallPlan: vi.fn(async () => ready),
   };
   show('/settings/apps/item?id=mcp%3Asentry', controller);
-  expect(await screen.findByText('Finishing your last change…')).toBeVisible();
+  expect(
+    await screen.findByText("Row-Bot couldn't confirm your last change."),
+  ).toBeVisible();
   expect(
     screen.queryByRole('button', { name: 'Continue setup' }),
   ).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   expect(
     await screen.findByText(
-      'Still finishing your last change. Try again in a minute.',
+      "Row-Bot still can't confirm your last change. Try again in a minute.",
     ),
   ).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   const next = await screen.findByRole('button', { name: 'Continue setup' });
-  expect(screen.queryByText(/finishing your last change/i)).toBeNull();
+  expect(screen.queryByText(/confirm your last change/i)).toBeNull();
   expect(
     // What is left, in words (G33).
     screen.getByText(
