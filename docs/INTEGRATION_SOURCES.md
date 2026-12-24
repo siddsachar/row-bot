@@ -8,7 +8,7 @@ facts. Nothing here establishes live-account compatibility.
 
 | Source | Contract and current discovery policy |
 | --- | --- |
-| Vendor recommendations | Local metadata: 74 recipes (58 hosted endpoints, 16 local commands), each with its own review date. 50 are written by hand in `recommended_servers.json`; 24 are written from a vendor's reviewed way in `apps.json`. 27 hosted endpoints' URL and sign-in method were checked against vendor documentation on 4 October 2026, live accounts untested. Eight (GitHub's two hosted ways, Notion, Linear, Sentry, Supabase, Stripe, Context7) were validated live with Row-Bot on Windows on 5 to 8 October 2026 and are marked `tested_with_row_bot`. Sign-in is declared only where any client can sign in or an API key header is documented. Developer fixtures are explicit `examples` or imports, never normal recommendations. |
+| Vendor recommendations | Local metadata: 156 recipes (139 hosted endpoints, 17 local commands), each with its own review date. 50 are written by hand in `recommended_servers.json`; 106 are written from a vendor's reviewed way in `apps.json`. 27 hosted endpoints' URL and sign-in method were checked against vendor documentation on 4 October 2026, live accounts untested. Eight (GitHub's two hosted ways, Notion, Linear, Sentry, Supabase, Stripe, Context7) were validated live with Row-Bot on Windows on 5 to 8 October 2026 and are marked `tested_with_row_bot`. Sign-in is declared only where any client can sign in or an API key header is documented. Developer fixtures are explicit `examples` or imports, never normal recommendations. |
 | Featured skills | Local `skills.json`: 40 skills referenced at pinned commits in 17 official and maintainer repositories, each under an OSI licence checked at that commit (proprietary, unlicensed and share-alike skills were left out). Opens Skills Discover; adding one reads the pinned folder from GitHub after consent. |
 | Official MCP Registry | A full local mirror of every latest v0.1 record, shipped as a compressed snapshot and indexed on this computer. Search sends no request. Only an explicit **Update** or **Update all** in Apps › Advanced › Catalogs (or **Update catalogs automatically**, off by default) reads the Registry, as `updated_since` deltas. Preview and new configuration publication recheck the exact name/version and recipe against current status. |
 | ClawHub skills | Documented public v1 search/list/detail/download. Complete pinned bundles and publisher identity remain owned by Skills Hub. Installation rechecks current moderation and the exact version. Summaries are shown as plain text; downloads, stars and the official flag pass through as publisher signals. |
@@ -76,6 +76,32 @@ be reviewed (for example more than 16 declared remotes) stay listed with a reaso
 and no recipe, so they can never be imported. SVG icons are dropped at
 normalization. Registry metadata is CC0; that does not license packages or imply
 endorsement.
+
+## The signed catalog pack
+
+A release ships its catalog files as one pack: `apps.json`,
+`recommended_servers.json`, `broker_apps.json`, `icons.json`, `skills.json`,
+the Registry snapshot and its signals. `integrations/catalog_pack.json` names
+the pack's version, the Row-Bot version it was made for, and each file's size,
+schema and SHA-256, with an Ed25519 signature over all of it
+(`integrations/pack.py`). Each process checks the signature and every file once,
+before it reads any of them, and never contacts a network to do it.
+
+- A good pack is copied to `catalogs/pack/` in the data folder at start-up.
+- A shipped pack that is unsigned, changed, incomplete, made for another version
+  of Row-Bot or signed by another key is refused whole. The kept copy is used if
+  it still verifies. With none, the catalogs are empty, the Apps and Skills pages
+  say the catalog couldn't be checked, and connected apps and their access are
+  untouched.
+- Between releases the file is `{"development": true}`: catalog files change
+  freely, and the release gate refuses that build. The marker counts only in the
+  application folder, never in the data folder.
+- The signature covers what Row-Bot ships. Records from an explicit Registry
+  update aren't signed; they are read from the Registry and labelled by the
+  same rules as before.
+
+The key is made and used only on the owner's signing machine; see
+[Sign the app catalog](RELEASING.md#sign-the-app-catalog).
 
 ## Updating catalogs and measuring coverage
 

@@ -1578,8 +1578,8 @@ export const getKnowledgeRecalls = (base: string, proof: SessionProof, signal?: 
   jsonRequest(base, '/knowledge/recalls', 'KnowledgeRecallPage', proof, 'GET', undefined, undefined, signal);
 export const getKnowledgeChangeLog = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<KnowledgeMemoryChangePage> =>
   jsonRequest(base, '/knowledge/change-log', 'KnowledgeMemoryChangePage', proof, 'GET', undefined, undefined, signal);
-export const getSavedDocuments = (base: string, proof: SessionProof, search = '', status?: string, cursor?: string, signal?: AbortSignal): Promise<DocumentSummaryPage> =>
-  jsonRequest(base, '/knowledge/documents' + query({query:search, status, cursor}), 'DocumentSummaryPage', proof, 'GET', undefined, undefined, signal);
+export const getSavedDocuments = (base: string, proof: SessionProof, search = '', status?: string, cursor?: string, signal?: AbortSignal, project = ''): Promise<DocumentSummaryPage> =>
+  jsonRequest(base, '/knowledge/documents' + query({query:search, status, cursor, project: project || undefined}), 'DocumentSummaryPage', proof, 'GET', undefined, undefined, signal);
 export const getDocumentDetail = (base: string, proof: SessionProof, document: string, sectionsCursor?: string, factsCursor?: string, signal?: AbortSignal): Promise<DocumentDetail> =>
   jsonRequest(base, `/knowledge/documents/${id(document)}` + query({sections_cursor:sectionsCursor, facts_cursor:factsCursor}), 'DocumentDetail', proof, 'GET', undefined, undefined, signal);
 export const getCachedTools = (base: string, proof: SessionProof, source?: 'core' | 'mcp' | 'plugin' | 'custom', search = '', cursor?: string, signal?: AbortSignal): Promise<ToolCatalogPage> =>

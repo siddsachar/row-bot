@@ -2878,6 +2878,7 @@ export class HttpTransport implements ClientTransport {
     status?: string,
     cursor?: string,
     signal?: AbortSignal,
+    project = '',
   ) {
     return wire.getSavedDocuments(
       this.base,
@@ -2886,6 +2887,7 @@ export class HttpTransport implements ClientTransport {
       status,
       cursor,
       signal,
+      project,
     );
   }
   documentDetail(

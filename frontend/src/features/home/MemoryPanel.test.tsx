@@ -12,6 +12,8 @@ import {
   props,
 } from './knowledge-test-data';
 
+vi.mock('./KnowledgeDocuments', () => import('./knowledge-documents-standin'));
+
 describe('memory inspector', () => {
   it('loads escaped rich detail, exposes edit, and recovers from detail errors', async () => {
     const user = userEvent.setup();
@@ -580,7 +582,9 @@ describe('where a memory came from and where it was used (5.6 F1)', () => {
     expect(
       within(quiet).queryByRole('region', { name: 'Where it came from' }),
     ).toBeNull();
-    const words = source(quiet)?.nextElementSibling?.textContent ?? '';
+    // The panel is told there is no origin just after the section shows.
+    const fact = await within(quiet).findByText('Source', { selector: 'dt' });
+    const words = fact.nextElementSibling?.textContent ?? '';
     expect(words).toMatch(/^From /);
     expect(quiet).toHaveAccessibleDescription(
       expect.stringContaining(` · ${words}`),

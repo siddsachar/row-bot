@@ -175,19 +175,22 @@ for (const phone of PHONES)
 test.describe('desktop', () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
-  test('keeps the graph, its controls, import and clean-up, and Settings › Memory as they were', async ({
+  test('keeps the graph, its labelled controls, + Add, Review, and Settings › Memory as they were', async ({
     page,
   }, info) => {
     await memories(page, 'seeded');
     await page.goto('/app-v2/?tab=knowledge');
     await expect(
-      page.getByRole('combobox', { name: 'Search memories' }),
+      page.getByRole('combobox', { name: 'Search memories and documents' }),
     ).toBeVisible();
     await expect(
       page.getByRole('radiogroup', { name: 'Knowledge view' }),
     ).toBeVisible();
-    for (const name of ['Filters', 'Import memories', 'Review memory'])
-      await expect(page.getByRole('button', { name })).toBeVisible();
+    for (const name of ['Filters', 'Add', 'More Knowledge actions'])
+      await expect(
+        page.getByRole('button', { name, exact: true }),
+      ).toBeVisible();
+    await expect(page.getByRole('radio', { name: 'Review' })).toBeVisible();
     await expect(
       page.getByRole('group', { name: 'Memory types' }),
     ).toBeVisible();
