@@ -462,9 +462,21 @@ def test_fifty_screenshots_with_no_change_on_screen_end_the_turn(monkeypatch, ch
     assert len(ran) == 50
 
 
+def test_screenshots_of_a_bar_that_grows_slowly_are_never_stopped(monkeypatch):
+    """A slow install: its bar grows 2 px a shot, too little for any thumbnail cell to change from one shot to the
+    next, but the screen changes a lot over the run."""
+    ran: list = []
+    pictures = [_screen((100, 700, 100 + 2 * index, 710)) for index in range(1, 61)]
+    turns = Turns(monkeypatch, [_screenshots(monkeypatch, ran, pictures)])
+    turns.use([*(_step(_call("computer", action="screenshot")) for _ in range(60)), AIMessage(content="installed")])
+
+    assert turns.invoke() == "installed"
+    assert len(ran) == 60
+
+
 def test_a_cursor_blinking_in_a_small_window_is_not_progress(monkeypatch):
-    """In a small window a caret is a big part of a thumbnail cell, so its first blink is a change; after that it
-    blinks back to the picture before last, which is no change."""
+    """In a small window a caret is a big part of a thumbnail cell, so its first blink is a change (the count starts
+    again: it can't yet be told from progress); after that every picture matches one of the run's two pictures."""
     ran: list = []
     pictures = [_screen((20, 170, 200, 180), *([(100, 60, 101, 75)] if index % 2 else []), size=(320, 200))
                 for index in range(51)]

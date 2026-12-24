@@ -404,9 +404,10 @@ def _result_digest(tool_name: str, result: Any) -> bytes:
 
 # The poll a tool call made, by turn and tool-call id, until its result comes back.
 _PENDING_POLLS: dict[tuple[str, str], tuple[str, bytes]] = {}
-# A poll's picture (a screenshot), as a small grey thumbnail, until its result comes back; then a turn's last two.
+# A poll's picture (a screenshot), as a small grey thumbnail, until its result comes back.
 _PENDING_PICTURES: dict[tuple[str, str], bytes | None] = {}
-_POLL_PICTURES: dict[str, tuple[bytes, ...]] = {}
+# A turn's run of screenshots: the thumbnail it started with and, once one differed, the first that did.
+_POLL_PICTURES: dict[str, tuple[bytes, bytes | None]] = {}
 # A screenshot's thumbnail: this many cells a side, each the average grey of its part of the picture. A cell
 # changes when it moves by more than ``_THUMBNAIL_CHANGE`` of 255 grey levels: a progress bar's step, a render,
 # a video do; a caret, a blinking cursor or JPEG noise, a few dozen pixels of a cell of about a thousand, don't.
@@ -427,14 +428,35 @@ def _thumbnail(image: bytes) -> bytes | None:
         return None
 
 
-def _same_picture(thumbnail: bytes | None, recent: tuple[bytes, ...]) -> bool:
-    """No cell of *thumbnail* moved past the change level from one of the last two: a cursor that blinks off
-    and on again matches the one before last."""
+def _close(thumbnail: bytes, reference: bytes | None) -> bool:
+    """No cell of *thumbnail* moved past the change level from *reference*."""
+
+    return (reference is not None and len(reference) == len(thumbnail)
+            and max(abs(a - b) for a, b in zip(reference, thumbnail)) <= _THUMBNAIL_CHANGE)
+
+
+def _picture_run(
+    thumbnail: bytes | None, references: tuple[bytes, bytes | None] | None, same_poll: bool,
+) -> tuple[bool, tuple[bytes, bytes | None] | None]:
+    """Whether *thumbnail* shows no change on screen, and the run's references after it.
+
+    A run of screenshots is compared with its references, never with the latest picture, so a progress bar
+    that grows a little each time leaves them however slowly it moves. The first reference is the run's first
+    picture. The first picture after it that differs is a change (the count starts again: it can't yet be told
+    from progress) and becomes the second reference, once a run and never moved, so a cursor blinking between
+    two states matches one of them from then on. A picture that matches neither is progress and starts a new run.
+    """
 
     if thumbnail is None:
-        return not recent
-    return any(len(old) == len(thumbnail) and max(abs(a - b) for a, b in zip(old, thumbnail)) <= _THUMBNAIL_CHANGE
-               for old in recent)
+        return same_poll and references is None, None
+    if not same_poll or references is None:
+        return False, (thumbnail, None)
+    first, second = references
+    if _close(thumbnail, first) or _close(thumbnail, second):
+        return True, references
+    if second is None:
+        return False, (first, thumbnail)
+    return False, (thumbnail, None)
 
 
 def note_result_picture(image: bytes | None) -> None:
@@ -471,12 +493,15 @@ def note_poll_result(tool_call_id: str, result: Any) -> None:
     outcome = _result_digest(tool_name, result)
     with _REGISTRY_LOCK:
         previous = _POLL_RUNS.get(budget_id)
-        recent = _POLL_PICTURES.get(budget_id, ())
-        same = bool(previous and hmac.compare_digest(previous[0], call) and hmac.compare_digest(previous[1], outcome)
-                    and _same_picture(thumbnail, recent))
-        count = previous[2] + 1 if same else 1
+        same_poll = bool(previous and hmac.compare_digest(previous[0], call)
+                         and hmac.compare_digest(previous[1], outcome))
+        same, references = _picture_run(thumbnail, _POLL_PICTURES.get(budget_id), same_poll)
+        count = previous[2] + 1 if same and previous else 1
         _POLL_RUNS[budget_id] = (call, outcome, count)
-        _POLL_PICTURES[budget_id] = (thumbnail, *recent[:1]) if thumbnail is not None else ()
+        if references is None:
+            _POLL_PICTURES.pop(budget_id, None)
+        else:
+            _POLL_PICTURES[budget_id] = references
         if count >= POLLING_REPEAT_LIMIT:
             entry = _REPEAT_REGISTRY.get(budget_id, (call, count, False))
             _remember(budget_id, (entry[0], entry[1], True))
