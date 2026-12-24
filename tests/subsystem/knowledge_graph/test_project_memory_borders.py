@@ -168,7 +168,8 @@ def test_the_wiki_shows_a_projects_chat_no_other_projects_article(wiki):
     assert "Mara" not in found and "for Orchard" not in found
     assert "No wiki articles" in wiki_tool._search_wiki("prunes")
     assert "No wiki article" in wiki_tool._read_article("Mara Ellis")
-    assert "No wiki article" in wiki_tool._read_article("_index")
+    for listing in ("_index", "_INDEX", "index"):
+        assert "No wiki article" in wiki_tool._read_article(listing)
     assert "for Fleet" in wiki_tool._read_article("Raj")
     leeds = wiki_tool._read_article("Leeds")
     assert "Leeds has pear trees" in leeds and "Mara" not in leeds

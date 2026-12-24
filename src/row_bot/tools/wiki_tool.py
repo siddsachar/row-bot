@@ -146,7 +146,7 @@ def _read_article(subject: str) -> str:
 
         # Two projects can each have a memory of this name: read the one this chat may recall.
         entity = kg.find_by_subject(None, subject, accept=reader.recallable)
-        content = None if subject.strip() in _LISTS else wiki_vault.read_article(entity["id"] if entity else subject)
+        content = None if subject.strip().casefold() in _LISTS else wiki_vault.read_article(entity["id"] if entity else subject)
         entity_id = _article_id(content or "")
         content = reader.without_left_out_links(content, entity_id) if content and reader.may_show(entity_id) else None
     if content is None:
