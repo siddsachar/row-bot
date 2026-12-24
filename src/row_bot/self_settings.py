@@ -693,7 +693,7 @@ def _prepare_restart_channel(setting: Setting, value: str) -> Change:
     return _change(setting, None, Value(name, f"Restart {label}"), apply, title=f"Restart {label}",
                    description=f"Stop {label} and start it again as it's set up. Its settings, pairing and who may "
                                "message it stay the same, and nothing is sent.",
-                   cancelled=f"{label} wasn't restarted.")
+                   cancelled=f"{label} wasn't restarted.", action=Action("Restart", f"Restarting {label}…"))
 
 
 def _log_now() -> Value:
