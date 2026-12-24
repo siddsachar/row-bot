@@ -107,7 +107,7 @@ _WRITES = frozenset({
     "create_chart", "page_create", "page_update", "export_to_pdf", "generate_image", "edit_image",
     "animate_image", "generate_video", "edit_video", "make_music", "send_file", "conversation_send",
     "task_create", "task_update", "task_delete", "task_run_now", "tracker_log", "tracker_delete",
-    "media_tag", "wiki_export_conversation", "custom_tool_builder", "agent_profile_save",
+    "media_tag", "media_delete", "wiki_export_conversation", "custom_tool_builder", "agent_profile_save",
     "browser_type", "browser_upload", "browser_select", "browser_mouse", "create_gmail_draft", "send_gmail_message",
     "x_post",
 })

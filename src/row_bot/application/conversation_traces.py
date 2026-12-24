@@ -28,12 +28,13 @@ TraceSpecializationKind = Literal[
     "skill_load", "delegated_agent", "media", "resource_created", "resource_bound", "setup_needed", "connect_apps",
     "background_process", "recording", "video_edit", "delivery", "sandbox_job", "sandbox_unprepared",
     "question_answered", "page", "request_corrected", "linked_conversation", "video_project", "setting_change",
-    "row_bot_sandbox", "sandbox_reply", "memory_saved",
+    "row_bot_sandbox", "sandbox_reply", "memory_saved", "file_deleted",
 ]
 CARD_SPECIALIZATIONS = frozenset({
     "resource_created", "resource_bound", "setup_needed", "connect_apps", "background_process", "recording",
     "video_edit", "delivery", "sandbox_job", "sandbox_unprepared", "question_answered", "page",
     "linked_conversation", "video_project", "setting_change", "row_bot_sandbox", "sandbox_reply", "memory_saved",
+    "file_deleted",
 })
 # A recording of Row-Bot's browser or of the screen a step started or stopped (F2): the result's
 # first line after its approval line names it, and the card follows it by that id.
@@ -51,6 +52,8 @@ _PAGE_TOOLS = frozenset({"page_create", "page_update"})
 _PINNED_LINE = re.compile(r"^Pinned interface \((pin-[0-9a-f]{12})\): ")
 _PAGE_LINE = re.compile(r"Page (page-[0-9a-f]{8}): ")
 _VIDEO_PROJECT_LINE = re.compile(r"Video project (vid-[0-9a-f]{8}): ")
+# What a media_delete step deleted (5.6): its card offers Undo, by this id, while it still works.
+_FILE_DELETED_LINE = re.compile(r"Deleted file \((del-[0-9a-f]{12})\): “(.{1,240}?)” \(")
 # A call the model got wrong and is told to send again (U11): arguments that didn't fit the tool, a tool
 # that doesn't exist, or a question it worded wrongly. The model reads the whole error; a person sees a
 # quiet line instead, never the arguments or Python.
@@ -209,6 +212,8 @@ class TraceSpecialization:
     # memory_saved (G1): the memory a save_memory step saved (re-read by id) and what the save did.
     memory_id: str = ""
     memory_action: str = ""
+    # file_deleted (5.6): what was deleted (its title in display_name), which Undo brings back by this id.
+    hold_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -905,6 +910,17 @@ def _memory_saved_specialization(name: str, content: Any) -> TraceSpecialization
                                memory_id=saved.memory_id, memory_action=saved.action)
 
 
+def _file_deleted_specialization(name: str, content: Any) -> TraceSpecialization | None:
+    if name != "media_delete" or not isinstance(content, str):
+        return None
+    first, _newline, rest = content.partition("\n")
+    if first.startswith("Approval: "):
+        first = rest.partition("\n")[0]
+    match = _FILE_DELETED_LINE.match(first)
+    return TraceSpecialization(kind="file_deleted", hold_id=match.group(1),
+                               display_name=_clean_text(match.group(2), 180)) if match else None
+
+
 def _video_project_specialization(name: str, content: Any) -> TraceSpecialization | None:
     """The video project a video step made or changed (5.3.1 B3): its card opens the Video panel."""
     if name != "video" or not isinstance(content, str):
@@ -974,6 +990,7 @@ def specialize_tool_result(result: Any, media_prompt: str = "") -> TraceSpeciali
         or _setting_change_specialization(name, _content(result))
         or _sandbox_specialization(name, _content(result))
         or _memory_saved_specialization(name, _content(result))
+        or _file_deleted_specialization(name, _content(result))
         or _skill_specialization(name, payload)
         or _agent_specialization(name, payload)
         or _card_specialization(name, payload)
@@ -1137,6 +1154,7 @@ def _public_specialization(
             **({"project_id": specialization.project_id} if specialization.project_id else {}),
             **({"pin_id": specialization.pin_id} if specialization.pin_id else {}),
             **({"sandbox_id": specialization.sandbox_id} if specialization.sandbox_id else {}),
+            **({"hold_id": specialization.hold_id} if specialization.hold_id else {}),
             **({"reply": specialization.reply} if specialization.reply else {}),
             **({"memory_id": specialization.memory_id, "memory_action": specialization.memory_action}
                if specialization.memory_id else {}),

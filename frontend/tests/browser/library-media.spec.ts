@@ -131,6 +131,73 @@ test('Library › Media shows what was made once each, uploads and working files
   await page.setViewportSize(DESKTOP);
 });
 
+test('a file is deleted from the chat or the phone’s Files after asking, and Undo brings it back', async ({
+  page,
+}, info) => {
+  await page.setViewportSize(DESKTOP);
+  await seed(page);
+  await page.goto(`/app-v2/conversations/${CHAT}`);
+  await expect(composer(page)).toBeVisible();
+  const context = page.getByRole('complementary', {
+    name: 'Conversation details',
+  });
+  await expect(
+    page.getByText('Here are the launch card', { exact: false }),
+  ).toBeVisible();
+  await showConversationDetails(page, context);
+  const outputs = context.getByRole('region', { name: 'Outputs' });
+  const film = outputs.getByRole('button', {
+    name: 'Open Sign-up walkthrough',
+  });
+  await outputs
+    .getByRole('button', { name: 'Actions for Sign-up walkthrough' })
+    .click();
+  await page.getByRole('menuitem', { name: 'Delete…' }).click();
+  const ask = page.getByRole('alertdialog', {
+    name: 'Delete “Sign-up walkthrough”?',
+  });
+  await expect(ask).toContainText(/3 versions, .+You can undo this for 10/);
+  await expect(ask.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await ask.getByRole('button', { name: 'Cancel' }).click();
+  await expect(film).toBeVisible();
+
+  await outputs
+    .getByRole('button', { name: 'Actions for Sign-up walkthrough' })
+    .click();
+  await page.getByRole('menuitem', { name: 'Delete…' }).click();
+  await ask.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(film).toHaveCount(0);
+  // The notice goes; the line stays for the ten minutes, a reload included.
+  await page.reload();
+  await showConversationDetails(page, context);
+  const line = outputs.getByRole('list', { name: 'Deleted files' });
+  await expect(line).toContainText(/This frees .+ in (10|9) minutes\./);
+  await views(page, info, 'deleted-file-line', line);
+  await line.getByRole('button', { name: /^Undo/ }).click();
+  await expect(film).toBeVisible();
+  await expect(line).toHaveCount(0);
+
+  await page.setViewportSize(PHONE);
+  await page.goto('/app-v2/library?show=media');
+  const files = page.getByRole('list', { name: 'Files' });
+  const row = files.getByRole('link', { name: /^Launch card.*Launch assets/ });
+  await expect(row).toHaveCount(1);
+  await files
+    .getByRole('listitem')
+    .filter({ has: row })
+    .getByRole('button', { name: 'Actions for Launch card' })
+    .click();
+  await page.getByRole('menuitem', { name: 'Delete…' }).click();
+  await page
+    .getByRole('alertdialog', { name: 'Delete “Launch card”?' })
+    .getByRole('button', { name: 'Delete', exact: true })
+    .click();
+  await expect(row).toHaveCount(0);
+  await page.getByRole('button', { name: /^Undo/ }).click();
+  await expect(row).toHaveCount(1);
+  await page.setViewportSize(DESKTOP);
+});
+
 test('the Outputs pane shows a tile per output with its versions inside, and working files behind a toggle', async ({
   page,
 }, info) => {

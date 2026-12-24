@@ -14,7 +14,7 @@ import type {
 import { useRuntime } from '../../runtime';
 import { ContextLive } from './ContextLive';
 import ContextOutputs from './ContextOutputs';
-import type { OutputView } from '../../api/types';
+import type { DeletedChatFile, OutputView } from '../../api/types';
 import ProjectNotes from './ProjectNotes';
 import { requestWorkspaceFile } from '../panels/workspace-file-requests';
 import {
@@ -67,12 +67,18 @@ type Props = {
   /** The conversation's outputs list (W3): what it made, newest first, and its working files' count. */
   outputs?: OutputView[];
   workingCount?: number;
+  /** Files deleted from it that can still be brought back. */
+  deletedFiles?: DeletedChatFile[];
   /** Changes when the conversation may have made something: its outputs are read again. */
   outputsRefresh?: string;
   completedDesignId?: string;
   writerQueued?: boolean;
   onCancelWait?: () => void;
-  onUseOutputInCode?: (output: { reference: string; mime: string }) => void;
+  onUseOutputInCode?: (output: {
+    reference: string;
+    mime: string;
+    laterParts?: readonly string[];
+  }) => void;
   onAddResource: () => void;
   onOpenResource: (resource: ResourceView) => void;
   onUnbindResource: (resource: ResourceView) => void;
@@ -111,6 +117,7 @@ export default function ConversationContextRail({
   childConversation = false,
   outputs = [],
   workingCount = 0,
+  deletedFiles = [],
   outputsRefresh = '',
   completedDesignId,
   writerQueued = false,
@@ -279,7 +286,10 @@ export default function ConversationContextRail({
         ? 'writer'
         : resources.length || loading
           ? 'resources'
-          : suggestions.length || outputs.length || workingCount
+          : suggestions.length ||
+              outputs.length ||
+              workingCount ||
+              deletedFiles.length
             ? 'outputs'
             : 'live';
   const firstMark = (section: typeof first) =>
@@ -457,7 +467,10 @@ export default function ConversationContextRail({
           </ul>
         </section>
 
-        {(!!suggestions.length || !!outputs.length || !!workingCount) && (
+        {(!!suggestions.length ||
+          !!outputs.length ||
+          !!workingCount ||
+          !!deletedFiles.length) && (
           <section
             className="context-rail-section"
             aria-labelledby="context-outputs"
@@ -471,12 +484,13 @@ export default function ConversationContextRail({
                 </span>
               )}
             </h3>
-            {(!!outputs.length || !!workingCount) && (
+            {(!!outputs.length || !!workingCount || !!deletedFiles.length) && (
               <ContextOutputs
                 conversationId={conversationId}
                 conversationRevision={conversationRevision}
                 outputs={outputs}
                 workingCount={workingCount}
+                deleted={deletedFiles}
                 refresh={outputsRefresh}
                 resources={resources}
                 onUseOutputInCode={onUseOutputInCode}
