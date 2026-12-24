@@ -2389,6 +2389,24 @@ export class ClientController {
     this.query(() =>
       this.transport.undoSettingChange?.(conversation, { message_id }, signal),
     );
+  /** Undo on the Remembered chip: forget the memory its save step added (G1). */
+  forgetSavedMemory = (
+    conversation: string,
+    message_id: string,
+    signal?: AbortSignal,
+  ) =>
+    this.query(() =>
+      this.transport.forgetSavedMemory?.(conversation, { message_id }, signal),
+    );
+  /** Redo after that Undo: the memory comes back exactly as it was. */
+  restoreSavedMemory = (
+    conversation: string,
+    message_id: string,
+    signal?: AbortSignal,
+  ) =>
+    this.query(() =>
+      this.transport.restoreSavedMemory?.(conversation, { message_id }, signal),
+    );
   /** One of Row-Bot's guides, from the copy this install ships. */
   guidePage = (route: string, signal?: AbortSignal) =>
     this.query(() => this.transport.guidePage?.(route, signal));

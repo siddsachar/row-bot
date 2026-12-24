@@ -2574,6 +2574,32 @@ export class HttpTransport implements ClientTransport {
       signal,
     );
   }
+  forgetSavedMemory(
+    conversation: string,
+    body: wire.SavedMemoryUndoRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.forgetSavedMemory(
+      this.base,
+      this.session(),
+      conversation,
+      body,
+      signal,
+    );
+  }
+  restoreSavedMemory(
+    conversation: string,
+    body: wire.SavedMemoryUndoRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.restoreSavedMemory(
+      this.base,
+      this.session(),
+      conversation,
+      body,
+      signal,
+    );
+  }
   guidePage(route: string, signal?: AbortSignal) {
     return wire.getGuidePage(this.base, this.session(), route, signal);
   }

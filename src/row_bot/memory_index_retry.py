@@ -1,0 +1,169 @@
+"""Memory search updates that had to wait catch up by themselves.
+
+A memory saved (or removed) while the search model couldn't embed it is still saved, and its search work stays
+queued; recall matches it by its words meanwhile. This retries that work soon and then less often, 1, 2, 4 and
+8 minutes after it waited and then every 15, until none is left, so the person never has to press Rebuild for
+it. It never loads a search model whose files aren't on this computer: a finished download wakes it at once.
+
+The app starts it once (``start``) and stops it at shutdown (``stop``); until then ``wake`` only notes that work
+waits. It stops by itself if the data folder changes under it.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import threading
+import time
+from collections.abc import Callable
+
+logger = logging.getLogger(__name__)
+
+BACKOFF_SECONDS = (60.0, 120.0, 240.0, 480.0, 900.0)
+
+_wake = threading.Event()
+_now = threading.Event()
+_stop = threading.Event()
+_thread: threading.Thread | None = None
+_thread_lock = threading.Lock()
+
+
+def _pending() -> bool:
+    from row_bot import knowledge_graph
+
+    return knowledge_graph.deferred_search_work()
+
+
+def _model_here() -> bool:
+    """The search model can be tried: a cloud one, or a local one whose files are all on this computer."""
+    from row_bot.embedding_config import get_embedding_config
+    from row_bot.search_model_files import local_model_complete
+
+    config = get_embedding_config()
+    if config.get("provider") != "local":
+        return True
+    return local_model_complete(str(config.get("local_model") or "mxbai-large-v1"))
+
+
+def _repair() -> bool:
+    from row_bot import knowledge_graph
+    from row_bot.embedding_config import get_embedding_config
+
+    try:
+        return bool(knowledge_graph.repair_projections(max_entities=1000).get("complete"))
+    finally:
+        if get_embedding_config().get("auto_unload", False):  # the person's choice: its memory back after use
+            from row_bot.embedding_providers import release_embedding_resources
+
+            release_embedding_resources("memory search caught up")
+
+
+class Retrier:
+    """One try at a time, and when the next one is due."""
+
+    def __init__(self, *, pending: Callable[[], bool] = _pending, model_here: Callable[[], bool] = _model_here,
+                 repair: Callable[[], bool] = _repair, backoff: tuple[float, ...] = BACKOFF_SECONDS) -> None:
+        self._pending, self._model_here, self._repair, self._backoff = pending, model_here, repair, backoff
+        self.tries = 0
+
+    def first_delay(self) -> float | None:
+        """When to try after work started waiting; None when nothing waits."""
+        if not self._pending():
+            self.tries = 0
+            return None
+        return self._backoff[min(self.tries, len(self._backoff) - 1)]
+
+    def step(self) -> float | None:
+        """Try once if anything waits: the seconds until the next try, or None when nothing is left."""
+        if not self._pending():
+            self.tries = 0
+            return None
+        if self._model_here():
+            try:
+                self._repair()
+            except Exception as exc:  # noqa: BLE001 - it stays queued and is tried again
+                logger.info("Memory search update still waiting: %s", type(exc).__name__)
+            if not self._pending():
+                logger.info("Memory search caught up with the memories saved while it waited")
+                self.tries = 0
+                return None
+        self.tries += 1
+        return self._backoff[min(self.tries, len(self._backoff) - 1)]
+
+
+def wake(*, now: bool = False) -> None:
+    """Search work started waiting (a save or removal), or the search model is back (*now*, after a download)."""
+    if now:
+        _now.set()
+    _wake.set()
+
+
+def _memory_db() -> str:
+    from row_bot import knowledge_graph
+
+    return str(knowledge_graph.DB_PATH)
+
+
+def _loop(retrier: Retrier, clock: Callable[[], float] = time.monotonic,
+          folder: Callable[[], str] = _memory_db) -> None:
+    due: float | None = None
+    started_for = folder()
+    while not _stop.is_set():
+        _wake.wait(None if due is None else max(0.0, due - clock()))
+        if _stop.is_set():
+            return
+        if folder() != started_for:
+            # Another data folder (a restore, a test's own folder): this loop's work belonged to the old one.
+            logger.info("Memory search retry stopped: the data folder changed")
+            return
+        woken, now = _wake.is_set(), _now.is_set()
+        _wake.clear()
+        _now.clear()
+        if woken and not now:
+            if due is None:  # work just started waiting: the first try is a minute away, not now
+                delay = retrier.first_delay()
+                due = None if delay is None else clock() + delay
+            continue  # already scheduled: another save waiting doesn't put the next try off
+        try:
+            delay = retrier.step()
+        except Exception:  # noqa: BLE001 - the loop never dies
+            logger.warning("Memory search retry failed", exc_info=True)
+            delay = BACKOFF_SECONDS[-1]
+        due = None if delay is None else clock() + delay
+
+
+def start(*, retrier: Retrier | None = None, clock: Callable[[], float] | None = None) -> bool:
+    """Start the retry loop once per process (the app's start-up); work a previous run left waiting is tried soon.
+
+    Not in a sandbox (its memories are the sandbox's own, short-lived) or a test, unless the test passes its own
+    *clock*. True when a loop is running afterwards.
+    """
+    global _thread
+    if clock is None and (os.environ.get("ROW_BOT_SANDBOX") == "1" or "PYTEST_CURRENT_TEST" in os.environ):
+        return False
+    with _thread_lock:
+        if _thread is not None and _thread.is_alive():
+            return True
+        _stop.clear()
+        _thread = threading.Thread(target=_loop, args=(retrier or Retrier(), clock or time.monotonic),
+                                   name="row-bot-memory-index-retry", daemon=True)
+        _thread.start()
+    wake()
+    return True
+
+
+def stop(timeout: float = 5.0) -> bool:
+    """Stop the loop (shutdown); True when no loop is left running. A try under way finishes first."""
+    global _thread
+    _stop.set()
+    _wake.set()
+    with _thread_lock:
+        thread, _thread = _thread, None
+    if thread is not None and thread is not threading.current_thread():
+        thread.join(timeout)
+        if thread.is_alive():
+            with _thread_lock:
+                _thread = thread
+            return False
+    _wake.clear()
+    _now.clear()
+    return True
