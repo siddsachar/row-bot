@@ -101,6 +101,8 @@ export type KnowledgeHomeProps = MemoryPanelServices & {
   initialView?: KnowledgeView;
   /** Open Documents on this document (a link: ?tab=knowledge&doc=<id>). */
   initialDocument?: string;
+  /** Open a document's own page (C2), or close it: the address says which. */
+  onDocument?: (id: string | null) => void;
   loading: boolean;
   error: string;
   reload: () => void;

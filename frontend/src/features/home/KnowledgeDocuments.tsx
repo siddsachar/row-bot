@@ -49,7 +49,7 @@ export type KnowledgeDocumentsProps = {
   scope: string;
   /** Project names by id. */
   projectNames: Readonly<Record<string, string>>;
-  /** The document chosen in the header search, to show first. */
+  /** The document opened last: its row is in view when its page closes. */
   focusId?: string | null;
   /** Grows by one each time + Add › Documents is chosen, from 0: open the file picker. */
   addRequest?: number;
@@ -241,29 +241,29 @@ export default function KnowledgeDocuments({
   // + Add › Documents: open the file picker, also when it opened this view.
   const seenRequest = useRef(0);
   useEffect(() => {
-    if (addRequest === seenRequest.current) return;
+    // A document's page is closing: the list has the picker.
+    if (openDocument || addRequest === seenRequest.current) return;
     seenRequest.current = addRequest;
     if (!addRequest) return;
     root.current
       ?.querySelector<HTMLInputElement>('.document-dropzone-input')
       ?.click();
-  }, [addRequest]);
+  }, [addRequest, openDocument]);
 
-  // The document chosen in the header search: bring its row into view, open,
-  // once the list has it. Only once: a list that reads itself again stays put.
+  // Back from a document's page: bring its row into view once the list has
+  // it. Only once: a list that reads itself again stays put.
   const [reads, setReads] = useState(0);
   const focused = useRef<string | null>(null);
   useEffect(() => {
-    if (!focusId) focused.current = null;
-    if (!focusId || focused.current === focusId) return;
+    if (!focusId || openDocument) focused.current = null;
+    if (!focusId || openDocument || focused.current === focusId) return;
     const row = root.current?.querySelector<HTMLElement>(
       `[data-document-id="${CSS.escape(focusId)}"]`,
     );
     if (!row) return;
     focused.current = focusId;
     row.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
-    row.querySelector('details')?.setAttribute('open', '');
-  }, [focusId, reads]);
+  }, [focusId, openDocument, reads]);
 
   const queueMoved = useEffectEvent(readAgain);
   useEffect(() => {
@@ -472,6 +472,7 @@ export default function KnowledgeDocuments({
       <div ref={root} className="knowledge-documents settings-page-content">
         {removalsPanel}
         <DocumentPage
+          key={openDocument}
           id={openDocument}
           changes={changes}
           onBack={() => showDocument(null)}

@@ -131,6 +131,7 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
     initialProject = '',
     initialView,
     initialDocument,
+    onDocument,
     loading,
     error,
     reload,
@@ -170,7 +171,7 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
     if (initialView === 'graph' || initialView === 'list')
       setMemoriesAs(initialView);
   }, [initialView]);
-  const setView = useCallback((next: KnowledgeView) => {
+  const showView = useCallback((next: KnowledgeView) => {
     setViewState(next);
     if (next === 'graph' || next === 'list') setMemoriesAs(next);
     try {
@@ -179,6 +180,14 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
       // A private window may refuse storage; the view still changes.
     }
   }, []);
+  // Choosing a view or a scope leaves the document's page that was open.
+  const closeDocument = () => {
+    if (initialDocument) onDocument?.(null);
+  };
+  const setView = (next: KnowledgeView) => {
+    showView(next);
+    closeDocument();
+  };
   // '' everything, GENERAL general memory only, or one project's id.
   const [project, setProject] = useState(initialProject);
   useEffect(() => setProject(initialProject), [initialProject]);
@@ -364,7 +373,8 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
 
   function openDocument(id: string) {
     setDocumentFocus(id);
-    setView('documents');
+    showView('documents');
+    onDocument?.(id);
   }
 
   function toggleChecked(id: string) {
@@ -502,7 +512,10 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
         <div className="knowledge-header-row">
           <ScopePicker
             value={project}
-            onChange={setProject}
+            onChange={(next) => {
+              setProject(next);
+              closeDocument();
+            }}
             nodes={allNodes}
             projectNames={projectNames}
           />
