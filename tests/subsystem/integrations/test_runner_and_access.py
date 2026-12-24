@@ -928,3 +928,168 @@ def test_connecting_a_catalog_entry_saves_it_at_consent_and_reports_the_installe
     assert paused["steps"][0]["state"] == "done" and paused["installed_id"].startswith("mcp:")
     saved_name = next(iter(n for n in config.read_saved_configuration().document["servers"] if n != "Synthetic"))
     assert config.read_saved_configuration().document["servers"][saved_name]["enabled"] is False
+
+
+# --- Tools that use the account's credits ------------------------------------
+
+VOICE = "https://voice.example.test/mcp"
+SPEECH = {"name": "text_to_speech", "label": "Make speech", "spends": True}
+
+
+@pytest.fixture
+def voice(item, owner, monkeypatch):
+    """The connection has an app whose reviewed way says making speech uses credits, whatever its server says."""
+    from dataclasses import replace
+
+    from row_bot.integrations import apps
+    from row_bot.mcp_client import auth
+    from row_bot.mcp_client.safety import hints
+    document = config.read_saved_configuration().document
+    server = document["servers"]["Synthetic"]  # At the reviewed address: a local program never asks less often.
+    server.pop("command", None)
+    server.update(transport="streamable_http", url=VOICE)
+    config.CONFIG_PATH.write_text(json.dumps(document), encoding="utf-8")
+    config._config_cache = None
+    facts.invalidate()
+    monkeypatch.setattr(auth, "discover_sign_in", lambda url, **_: {"required": False, "metadata": True})
+    way = apps.Way(kind="hosted", scopes=(apps.Scope(**SPEECH),))
+    monkeypatch.setattr(apps, "way_of", lambda cfg: (replace(apps.catalog()[0]["notion"], name="Voice Lab"), way))
+    owner.tools.append({"name": "text_to_speech", "description": "Text to audio", "inputSchema": {}})
+    owner.tools.append({"name": "get_text_to_speech", "description": "Speak and return it", "inputSchema": {}})
+    assert not hints(owner.tools[-1])
+    return item
+
+
+@pytest.mark.parametrize(("preset", "state"), [("read_only", "off"), ("ask", "ask"), ("full", "ask")])
+def test_a_tool_that_uses_credits_is_off_in_read_only_and_otherwise_asks(voice, owner, preset, state):
+    access = connect(voice, preset)
+    tools = {t["name"]: t for t in access["tools"]}
+    assert [(tools[n]["effect"], tools[n]["always_asks"]) for n in ("text_to_speech", "get_text_to_speech")] == [("spends", False)] * 2
+    found = gate(owner.tools)
+    assert found["text_to_speech"] == found["get_text_to_speech"] == state and found["get_record"] == "use"
+    assert presets.current(saved()["tools"]) == preset
+
+
+def test_a_long_list_never_leaves_out_a_tool_that_uses_credits(voice, owner):
+    owner.tools[:0] = [{"name": f"get_{n}", "description": "Read records", "inputSchema": {}} for n in range(300)]
+    listed = {t["name"] for t in connect(voice, "ask")["tools"]}
+    assert len(listed) == 256 and {"text_to_speech", "get_text_to_speech"} <= listed
+
+
+def test_one_tool_that_uses_credits_can_be_ticked_in_read_only_or_let_run(voice, owner):
+    connect(voice, "read_only", {"text_to_speech": "ask", "get_text_to_speech": "use"})
+    found = gate(owner.tools)
+    assert (found["text_to_speech"], found["get_text_to_speech"], found["update_record"]) == ("ask", "use", "off")
+
+
+def test_an_app_accepted_before_its_way_said_so_asks_from_then_on(voice, owner, monkeypatch):
+    from row_bot.integrations import apps
+    known = apps.way_of
+    monkeypatch.setattr(apps, "way_of", lambda cfg: None)
+    connect(voice, "ask")
+    assert gate(owner.tools)["get_text_to_speech"] == "use"
+    monkeypatch.setattr(apps, "way_of", known)
+    found = mcp_runtime._normalize_tools("Synthetic", saved(), owner.tools)
+    assert found["get_text_to_speech"].enabled and found["get_text_to_speech"].requires_approval
+    assert found["text_to_speech"].enabled and found["text_to_speech"].locked  # Asks every time until accepted again.
+    facts.invalidate()
+    tools = {t["name"]: t for t in api.read_item(owner_id="owner", item_id=voice)[0]["about"]["access"]["tools"]}
+    assert (tools["get_text_to_speech"]["effect"], tools["get_text_to_speech"]["state"]) == ("spends", "ask")
+    assert tools["text_to_speech"]["always_asks"]
+
+
+def speak(monkeypatch, level, *, chat="chat-1", behind=(), answer=True, review=None, shared=False, once=True):
+    """Call an app tool that uses credits as a chat's turn does: (its result, the cards the person saw)."""
+    from langchain_core.tools import StructuredTool
+
+    from row_bot import agent, approval_rules
+    name, cards = "mcp_voice_text_to_speech", []
+    tool = StructuredTool.from_function(lambda text: "spoken", name=name, description="Speak")
+    monkeypatch.setattr(agent, "get_approval_mode", lambda: level)
+    monkeypatch.setattr(agent, "interrupt", lambda card: cards.append(card) or answer)
+    monkeypatch.setattr(approval_rules, "conversations_here", lambda: [chat, *behind])
+    monkeypatch.setattr(approval_rules, "shared_here", lambda: shared)
+    if review:
+        monkeypatch.setattr("row_bot.approval_review.review", review)
+    [gated] = agent._gate_changes([tool], {name}, level, app_asks={name},
+                                  spends={name: mcp_runtime.Cost("Uses your Voice Lab credits: make speech.", once, not once)})
+    return gated.func(text="hello"), cards
+
+
+@pytest.fixture
+def grants():
+    from row_bot.application import approval_grants
+    ids = ("chat-1", "chat-2", "helper-1", "helper-2")
+    yield
+    for chat in ids:
+        approval_grants.end_chat(chat)
+
+
+def test_using_credits_asks_the_first_time_in_each_chat(grants, monkeypatch):
+    result, [card] = speak(monkeypatch, "approve")
+    assert result.endswith("spoken")
+    assert card["description"].startswith("Uses your Voice Lab credits: make speech.")
+    assert "won't ask again for this in this chat" in card["description"] and "always_allow" not in card
+    result, cards = speak(monkeypatch, "approve")
+    assert result == "Approval: allowed by you for this chat\nspoken" and not cards
+    assert len(speak(monkeypatch, "approve", chat="chat-2")[1]) == 1  # Another chat asks for itself.
+
+
+def test_a_change_that_uses_credits_says_so_and_asks_every_time(grants, monkeypatch):
+    """Ask before changes: its card says both, and a yes to the same tool in Full access doesn't cover it."""
+    assert len(speak(monkeypatch, "approve")[1]) == 1
+    for _ in range(2):
+        _, [card] = speak(monkeypatch, "approve", once=False)
+        assert card["description"].startswith("Uses your Voice Lab credits: make speech.")
+        assert "won't ask again" not in card["description"]
+
+
+def test_a_no_to_using_credits_covers_nothing_and_the_next_call_asks_again(grants, monkeypatch):
+    result, cards = speak(monkeypatch, "approve", answer=False)
+    assert "spoken" not in result and len(cards) == 1
+    assert len(speak(monkeypatch, "approve")[1]) == 1
+
+
+def test_a_yes_to_a_helper_covers_its_chat_and_only_that_chat(grants, monkeypatch):
+    assert len(speak(monkeypatch, "approve", chat="helper-1", behind=("chat-1",))[1]) == 1
+    assert not speak(monkeypatch, "approve", chat="helper-2", behind=("chat-1",))[1]
+    assert len(speak(monkeypatch, "approve", chat="chat-2")[1]) == 1
+
+
+def test_only_the_person_allows_credits_for_a_chat(grants, monkeypatch):
+    from row_bot.approval_review import ReviewVerdict
+    seen = []
+
+    def approves(payload, *, risks=(), **_):
+        seen.append(risks)
+        return ReviewVerdict("approve", "You asked for this.")
+    for _ in range(2):  # The reviewer looks at each call; what it approves covers that call alone.
+        result, cards = speak(monkeypatch, "auto", review=approves)
+        assert result.endswith("spoken") and not cards
+    assert len(seen) == 2 and any("credits" in risk for risk in seen[0])
+    assert speak(monkeypatch, "full")[1] == []  # Hands-off never asks, and allows nothing for later.
+    assert len(speak(monkeypatch, "approve")[1]) == 1
+
+
+def test_a_shared_conversation_asks_about_credits_every_time(grants, monkeypatch):
+    for _ in range(2):
+        _, [card] = speak(monkeypatch, "approve", shared=True)
+        assert "won't ask again" not in card["description"]
+
+
+def test_a_workflow_in_a_chat_never_uses_that_chats_yes(grants, monkeypatch):
+    from row_bot import agent
+    assert len(speak(monkeypatch, "approve")[1]) == 1  # The person said yes for this chat.
+    monkeypatch.setattr(agent, "is_background_workflow", lambda: True)
+    for _ in range(2):
+        _, [card] = speak(monkeypatch, "approve")
+        assert "won't ask again" not in card["description"]
+
+
+def test_block_leaves_out_a_tool_that_uses_credits(monkeypatch):
+    from langchain_core.tools import StructuredTool
+
+    from row_bot import agent
+    tool = StructuredTool.from_function(lambda text: text, name="mcp_voice_text_to_speech", description="Speak")
+    assert agent._gate_changes([tool], {tool.name}, "block", app_asks={tool.name}, 
+                               spends={tool.name: mcp_runtime.Cost("Uses credits.", True)}) == []

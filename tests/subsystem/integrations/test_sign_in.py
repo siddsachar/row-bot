@@ -17,6 +17,7 @@ from row_bot.application import client_integrations as api
 from row_bot.application import client_mcp_auth
 from row_bot.integrations import facts, plans
 from row_bot.mcp_client import auth, config
+from row_bot.mcp_client import runtime as mcp_runtime
 from row_bot.runtime import admissions
 from tests.subsystem.mcp.test_capability_catalog_controls import owner  # noqa: F401
 from tests.subsystem.plugins.conftest import MemoryKeyring
@@ -94,10 +95,15 @@ def item_id(name="Notes"):
     return next(row for row in facts.inventory()[0] if row["name"] == name)["id"]
 
 
+def asks(plan):
+    """What the sign-in page the person is sent to asks for."""
+    url = next(s for s in plan["steps"] if s["type"] == "sign_in")["sign_in"]["authorization_url"]
+    return parse_qs(urlsplit(url).query)
+
+
 def approve(plan):
     """The person allows access in their browser: the provider calls Row-Bot back with a code."""
-    url = next(s for s in plan["steps"] if s["type"] == "sign_in")["sign_in"]["authorization_url"]
-    query = parse_qs(urlsplit(url).query)
+    query = asks(plan)
     client_mcp_auth.accept_callback(state=query["state"][0], code="synthetic-code")
     return query
 
@@ -118,7 +124,8 @@ def until_waiting(plan_id, kind="sign_in", ctx=None):
         if step["sign_in"]["authorization_url"]:
             return plan
         time.sleep(0.02)
-    raise AssertionError("no authorization page")
+    raise AssertionError(f"no authorization page: the plan is {plan['state']} ({plan['pause']}: {plan['message']}), "
+                         f"its {kind} step {step['state']}")
 
 
 def test_adding_an_app_while_another_waits_for_its_sign_in_says_why_it_cannot_yet(hosted):
@@ -529,6 +536,20 @@ def test_looking_things_up_uses_the_apps_read_only_address_until_changes_are_all
     assert notes()["url"] == "https://mcp.linear.app/mcp" and "read_only" not in notes()["auth"]
 
 
+def test_a_ticked_use_of_credits_signs_in_at_the_full_address(linear, monkeypatch):
+    """An app's read-only address can't use credits: what the person ticked would never work there."""
+    from types import SimpleNamespace
+
+    from row_bot.integrations import apps
+    _, used = linear
+    way = apps.Way(kind="hosted", endpoint="https://mcp.linear.app/mcp", read_endpoint="https://mcp.linear.app/mcp/readonly",
+                   scopes=(apps.Scope("read", "See your work", reads=True), apps.Scope("make_video", "Make videos", spends=True)))
+    monkeypatch.setattr(apps, "way_of", lambda cfg: (SimpleNamespace(name="Linear"), way))
+    _, plan = api.read_item(owner_id="owner", item_id=item_id())
+    sign_in_and_allow(str(uuid4()), digest=plan["digest"], preset="read_only", spends=["make_video"])
+    assert set(used) == {"https://mcp.linear.app/mcp"} == {notes()["url"]}
+
+
 def test_a_read_only_address_the_person_typed_is_never_widened(linear):
     save, used = linear
     save("https://mcp.linear.app/mcp/readonly")
@@ -560,11 +581,9 @@ def shown():
 def test_a_sign_in_the_person_allowed_in_part_says_what_is_missing_and_signing_in_again_allows_it(hosted, monkeypatch):
     """Live (ElevenLabs): connected, with no speech, and nothing said whether it was ever allowed. The names asked for
     and granted are kept with the connection (never a token), and the page's Sign in again asks once more."""
-    from types import SimpleNamespace
-
     from row_bot.integrations import apps
-    way = SimpleNamespace(scopes=(SimpleNamespace(name="text_to_speech", label="Make speech", reads=False),), read_endpoint="")
-    monkeypatch.setattr(apps, "way_of", lambda cfg: (None, way) if cfg.get("url") == MCP else None, raising=False)
+    way = apps.Way(kind="hosted", scopes=(apps.Scope("text_to_speech", "Make speech", spends=True),))
+    monkeypatch.setattr(apps, "way_of", lambda cfg: (None, way) if cfg.get("url") == MCP else None)
     server = hosted(dcr=True, scopes=["agents", "text_to_speech", "offline_access"], grants="agents")
     assert shown() is None  # Not signed in yet.
     _, plan = api.read_item(owner_id="owner", item_id=item_id())
@@ -582,6 +601,102 @@ def test_a_sign_in_the_person_allowed_in_part_says_what_is_missing_and_signing_i
     assert [p["label"] for p in shown()["allowed"]] == ["Agents", "Make speech"] and not shown()["not_allowed"]
     saved = config.read_saved_configuration().document["servers"]["Notes"]
     assert saved["tools"] == first["tools"] and saved["enabled"] is True  # What was accepted stays, and it stays on.
+
+
+def voice_lab():
+    """An app of the directory under a made-up name."""
+    from dataclasses import replace
+
+    from row_bot.integrations import apps
+    return replace(apps.catalog()[0]["notion"], name="Voice Lab")
+
+
+def test_looking_things_up_leaves_out_using_credits_unless_it_is_ticked(hosted, owner, monkeypatch):
+    """What each permission does comes from the reviewed way: the sheet lists them, a read-only sign-in asks for the
+    reads, and one that uses credits only when the person ticked it. Its tool then asks first."""
+    from row_bot.integrations import apps
+    scopes = tuple(apps.Scope(name, label, reads=name == "voices", spends=name == "text_to_speech")
+                   for name, label in (("voices", "See your voices"), ("agents", "Change your agents"),
+                                       ("text_to_speech", "Make speech")))
+    monkeypatch.setattr(apps, "way_of", lambda cfg: (voice_lab(), apps.Way(kind="hosted", scopes=scopes))
+                        if cfg.get("url") == MCP else None)
+    hosted(dcr=True, scopes=[scope.name for scope in scopes])
+    owner.tools.append({"name": "text_to_speech", "description": "Text to audio", "inputSchema": {}})
+    owner.tools.append({"name": "update_agent", "description": "Change an agent", "inputSchema": {}})
+    _, plan = api.read_item(owner_id="owner", item_id=item_id())
+    assert [(p["label"], p["kind"]) for p in plan["consent"]["permissions"]] == [
+        ("See your voices", "reads"), ("Change your agents", "changes"), ("Make speech", "spends")]
+    assert plan["consent"]["makes"] is False  # The read-only choice stays the default unless the way says otherwise.
+    with pytest.raises(plans.PlanError, match="plan_changed"):  # Only what the sheet offers to tick can be ticked.
+        api.start_plan(context(), plan_id=str(uuid4()), item_id=item_id(), digest=plan["digest"], preset="read_only",
+                       spends=["agents"])
+    plan_id = str(uuid4())
+    api.start_plan(context(), plan_id=plan_id, item_id=item_id(), digest=plan["digest"], preset="read_only")
+    try:  # Not approved: an approval can finish before the cancel, and then the next plan has no sign-in to do.
+        assert asks(until_waiting(plan_id))["scope"] == ["voices"]
+    finally:
+        plans.cancel(context(), plan_id)
+    _, plan = api.read_item(owner_id="owner", item_id=item_id())
+    query, _ = sign_in_and_allow(str(uuid4()), digest=plan["digest"], preset="read_only", spends=["text_to_speech"])
+    assert query["scope"] == ["voices text_to_speech"]
+    access = api.read_item(owner_id="owner", item_id=item_id())[0]["about"]["access"]
+    assert access["limited"] and "asked for what you ticked only. It can't change your agents yet." in access["note"]
+    assert {t["name"]: t["state"] for t in access["tools"] if t["effect"] != "read_only"} == {
+        "text_to_speech": "ask", "update_agent": "off", "delete_record": "off", "unrecognized": "off"}
+    _, again = api.read_item(owner_id="owner", item_id=item_id(), intent="sign_in")
+    query, _ = sign_in_and_allow(str(uuid4()), digest=again["digest"], intent="sign_in")
+    after = api.read_item(owner_id="owner", item_id=item_id())[0]["about"]["access"]
+    assert [t["state"] for t in after["tools"]] == [t["state"] for t in access["tools"]]
+    assert query["scope"] == ["voices text_to_speech"]  # Signing in again keeps what was ticked, and asks for no more.
+
+
+@pytest.mark.parametrize(("listed", "granted", "state"), [
+    (["voices", "text_to_speech"], None, "ask"),  # It lists nothing that makes changes: nothing was left out.
+    (["voices", "agents", "text_to_speech"], "voices agents text_to_speech", "ask"),  # It gave more than was asked for.
+    ([], None, "ask"),  # It names no permissions at all.
+    (["voices", "agents", "text_to_speech"], "voices agents", "off")])  # Ticked, and not allowed by the service.
+def test_a_ticked_use_of_credits_works_however_the_service_answers(hosted, owner, monkeypatch, listed, granted, state):
+    """What the person ticked is what they get, or the page says it isn't allowed; everything else stays off."""
+    from row_bot.integrations import apps
+    scopes = (apps.Scope("voices", "See your voices", reads=True), apps.Scope("agents", "Change your agents"),
+              apps.Scope("text_to_speech", "Make speech", spends=True), apps.Scope("make_video", "Make videos", spends=True))
+    monkeypatch.setattr(apps, "way_of", lambda cfg: (voice_lab(), apps.Way(kind="hosted", scopes=scopes))
+                        if cfg.get("url") == MCP else None)
+    hosted(dcr=True, **({"scopes": listed} if listed else {}), **({"grants": granted} if granted else {}))
+    owner.tools.extend({"name": name, "description": "Text to media", "inputSchema": {}} for name in ("text_to_speech", "make_video"))
+    _, plan = api.read_item(owner_id="owner", item_id=item_id())
+    sign_in_and_allow(str(uuid4()), digest=plan["digest"], preset="read_only", spends=["text_to_speech"])
+    access = api.read_item(owner_id="owner", item_id=item_id())[0]["about"]["access"]
+    assert {t["name"]: t["state"] for t in access["tools"] if t["effect"] != "read_only"} == {
+        "text_to_speech": state, "make_video": "off", "delete_record": "off", "unrecognized": "off"}
+    assert state == "off" or "read access only" not in access["note"]  # It was allowed more than that.
+
+
+def test_connecting_elevenlabs_unchanged_makes_things_and_never_changes_the_account(hosted, owner, monkeypatch):
+    """The sheet opens with every use of credits ticked: the sign-in asks for those and the reads, for nothing that
+    changes the account, and what they need is on and asks. ElevenLabs' docs name no tools, so also one only its
+    name says is about them."""
+    from row_bot.integrations import apps
+    app = apps.catalog()[0]["elevenlabs"]
+    way = app.ways[0]
+    monkeypatch.setattr(apps, "way_of", lambda cfg: (app, way) if cfg.get("url") == MCP else None)
+    hosted(dcr=True, scopes=[scope.name for scope in way.scopes])
+    owner.tools.extend({"name": name, "description": "", "inputSchema": {}} for name in (
+        "text_to_speech", "create_speech", "compose_music", "generate_image", "create_agent", "create_webhook",
+        "invite_workspace_member", "delete_voice"))
+    _, plan = api.read_item(owner_id="owner", item_id=item_id())
+    ticked = [p["name"] for p in plan["consent"]["permissions"] if p["kind"] == "spends"]
+    assert plan["consent"]["makes"] and ticked == ["text_to_speech", "voice_generation", "image_video_generation", "flows"]
+    query, _ = sign_in_and_allow(str(uuid4()), digest=plan["digest"], preset="read_only", spends=ticked)
+    assert set(query["scope"][0].split()) == {scope.name for scope in way.scopes if scope.reads or scope.spends}
+    access = api.read_item(owner_id="owner", item_id=item_id())[0]["about"]["access"]
+    states = {t["name"]: t["state"] for t in access["tools"]}
+    assert {states[name] for name in ("text_to_speech", "create_speech", "compose_music", "generate_image")} == {"ask"}
+    assert {states[name] for name in ("create_agent", "create_webhook", "invite_workspace_member", "delete_voice")} == {"off"}
+    found = mcp_runtime._normalize_tools("Notes", notes(), owner.tools)
+    # Only one the way names, and that does nothing else, stops asking after the first yes in a chat.
+    assert [name for name, info in found.items() if info.enabled and info.once] == ["text_to_speech"]
+    assert access["limited"] and access["note"].startswith("ElevenLabs was asked for what you ticked only. It can't make, change")
 
 
 def test_signing_in_again_works_when_a_read_only_app_has_a_tool_switched_off(hosted):
@@ -611,10 +726,10 @@ def missing():
 
 
 @pytest.mark.parametrize(("name", "grants", "said"), [
-    ("Notes", None, ["Notes was asked for read access only.", "Allowing changes asks Notes for your OK once more."]),
+    ("Notes", None, ["Notes was asked for read access only.", "Allowing more asks Notes for your OK once more."]),
     ("The research team's shared notes and files archive", "read:jira",
      ["The research team's shared notes and fi… allowed read access only.",
-      "Allowing changes asks the app for your OK once more."])])
+      "Allowing more asks the app for your OK once more."])])
 def test_access_says_both_that_a_sign_in_only_reads_and_that_the_app_offers_more_tools(hosted, owner, name, grants, said):
     hosted(dcr=True, scopes=["read:jira", "write:jira"], **({"grants": grants} if grants else {}))
     document = json.loads(config.CONFIG_PATH.read_text())
@@ -711,7 +826,7 @@ def test_a_choice_to_make_changes_asks_for_everything_and_a_read_only_setting_fo
     _, plan = api.read_item(owner_id="owner", item_id=item_id())
     plan_id = str(uuid4())
     api.start_plan(context(), plan_id=plan_id, item_id=item_id(), digest=plan["digest"], preset="ask")
-    assert approve(until_waiting(plan_id))["scope"] == ["read:jira write:jira"]
+    assert asks(until_waiting(plan_id))["scope"] == ["read:jira write:jira"]
     plans.cancel(context(), plan_id)
     _, supabase = api.read_item(owner_id="owner", item_id="mcp:curated:supabase-mcp")  # Its own Read only setting.
     assert next(f for s in supabase["steps"] if s["type"] == "inputs" for f in s["inputs"] if f["key"] == "read_only")["default"] == "true"
@@ -893,3 +1008,32 @@ def test_signing_in_again_stays_at_the_read_only_address(linear, typed):
     sign_in_again()
     assert notes()["url"] == "https://mcp.linear.app/mcp/readonly" and notes()["auth"]["read_only"] is True
     assert set(used) == {notes()["url"]} and tools() == accepted
+
+
+def test_elevenlabs_opens_on_making_things_and_says_what_each_choice_allows(hosted):
+    """Its main job is making speech: a read-only sign-in couldn't do it, and nothing on the sheet said so."""
+    hosted(cimd=True)
+    _, plan = api.read_item(owner_id="owner", item_id="mcp:curated:elevenlabs-mcp")
+    asks = {p["label"]: p["kind"] for p in plan["consent"]["permissions"]}
+    assert plan["consent"]["makes"] is True
+    assert asks["Make speech"] == "spends" and asks["See the speech you made"] == "reads"
+    assert asks["Make, change and delete voice agents"] == "changes"
+    _, other = api.read_item(owner_id="owner", item_id="mcp:curated:linear-mcp")
+    assert other["consent"]["makes"] is False
+
+
+@pytest.mark.parametrize("address", ["https://api.elevenlabs.io/v1/mcp", "https://api.us.elevenlabs.io/v1/mcp"])
+def test_the_permission_lines_use_the_reviewed_description(hosted, address):
+    """The catalog's own words for ElevenLabs, not words made from the scope's name ("Convai write")."""
+    document = config.read_saved_configuration().document
+    server = document["servers"]["Notes"]
+    server["url"] = address
+    server["auth"] = {"mode": "oauth", "credential_ref": "mcp-oauth:" + str(uuid4()), "binding": auth.binding("Notes", server),
+                      "callback_uri": CALLBACK, "label": "Notes"}
+    server["sign_in_scopes"] = {"credential_ref": server["auth"]["credential_ref"], "asked":
+        ["convai_read", "convai_write", "text_to_speech"], "granted": ["convai_read"]}
+    config.CONFIG_PATH.write_text(json.dumps(document), encoding="utf-8")
+    config._config_cache = None
+    facts.invalidate()
+    assert [p["label"] for p in shown()["allowed"]] == ["See your voice agents and their conversations"]
+    assert [p["label"] for p in shown()["not_allowed"]] == ["Make, change and delete voice agents", "Make speech"]

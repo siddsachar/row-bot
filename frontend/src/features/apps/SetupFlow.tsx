@@ -21,6 +21,7 @@ import { usePlace, type PlaceWords } from '../../api/place';
 import type {
   InstallPlan,
   PlanContinueRequest,
+  PlanPermission,
   PlanStep,
 } from '../../api/types';
 import {
@@ -65,6 +66,8 @@ export function usePlan(
   const [notice, setNotice] = useState('');
   // Asked before signing in: look things up only (the default), or make changes too.
   const [readOnly, setReadOnly] = useState(true);
+  // With looking things up only: the permissions that use credits ticked as well.
+  const [spends, setSpends] = useState<string[]>([]);
   // Whether that was asked: the access step then shows what was chosen rather than asking again.
   const [chose, setChose] = useState(false);
   // Retry checked this plan's last change and still couldn't tell how it ended.
@@ -100,7 +103,16 @@ export function usePlan(
       if (action) setLabel(action);
       if (value.plan_id) setPlan(value);
       else {
+        // Looking things up only. An app whose reviewed way says making things is its main job can use credits
+        // too, as each ticked box says; nothing that changes the account, unless the person picks that.
         setReadOnly(true);
+        setSpends(
+          value.consent.makes
+            ? (value.consent.permissions ?? [])
+                .filter((item) => item.kind === 'spends')
+                .map((item) => item.name)
+            : [],
+        );
         setConsent(value);
       }
     });
@@ -116,7 +128,10 @@ export function usePlan(
         consent_token: consent.consent_token ?? '',
         cleanup: consent.consent.cleanup,
         ...(asksAccess(consent)
-          ? { preset: readOnly ? 'read_only' : 'ask' }
+          ? {
+              preset: readOnly ? 'read_only' : 'ask',
+              ...(readOnly && spends.length ? { spends } : {}),
+            }
           : {}),
       });
       setChose(asksAccess(consent));
@@ -251,6 +266,8 @@ export function usePlan(
     notice,
     readOnly,
     setReadOnly,
+    spends,
+    setSpends,
     chose,
     dismissConsent: () => setConsent(null),
     clear: () => {
@@ -791,6 +808,154 @@ function facts(plan: InstallPlan, name: string, place: PlaceWords) {
   return lines;
 }
 
+/** "Make speech" inside a sentence, with a name kept as it is ("API keys"). */
+function inside(label: string) {
+  return /^.\p{Lu}/u.test(label)
+    ? label
+    : label.charAt(0).toLowerCase() + label.slice(1);
+}
+
+/** The first three labels as part of a sentence, and how it goes on when there are more. */
+function some(items: PlanPermission[], word: 'and' | 'or', rest: string) {
+  const labels = items.slice(0, 3).map((item) => inside(item.label));
+  if (items.length > 3) return `${labels.join(', ')}, ${word} ${rest}`;
+  return labels.length > 1
+    ? `${labels.slice(0, -1).join(', ')} ${word} ${labels[labels.length - 1]}`
+    : (labels[0] ?? '');
+}
+
+function sentence(text: string) {
+  return text ? `${text.charAt(0).toUpperCase()}${text.slice(1)}.` : '';
+}
+
+/** What the app will and won't do with each choice, from its reviewed way's permissions when it has them. */
+function accessChoices(plan: InstallPlan, name: string, spends: string[]) {
+  const { permissions = [], makes } = plan.consent;
+  const reads = permissions.filter(
+    (item) => item.kind === 'reads' || spends.includes(item.name),
+  );
+  const onlyReads = permissions.filter((item) => item.kind === 'reads');
+  const paid = permissions.filter((item) => item.kind === 'spends');
+  // What uses credits first: it is usually what the app is for.
+  const changes = permissions.filter((item) => item.kind === 'changes');
+  const more = [...paid, ...changes];
+  const cannot = more.filter((item) => !spends.includes(item.name));
+  const ticked = paid.filter((item) => spends.includes(item.name));
+  return [
+    [
+      true,
+      makes && ticked.length ? 'Make things' : 'Look things up',
+      permissions.length
+        ? [
+            sentence(
+              some(makes ? [...ticked, ...onlyReads] : reads, 'and', 'more'),
+            ) || 'Reads and searches.',
+            cannot.length
+              ? `It can’t ${some(cannot, 'or', 'make other changes')}.`
+              : '',
+          ]
+            .filter(Boolean)
+            .join(' ')
+        : `Reads and searches. Where ${name} offers it, Row-Bot asks it for read access only.`,
+    ],
+    [
+      false,
+      makes
+        ? 'Make things and change your account'
+        : 'Look things up and make changes',
+      [
+        makes && changes.length
+          ? `Also ${some(changes, 'and', 'more')}.`
+          : sentence(some(more, 'and', 'more')),
+        'Changes always ask you first.',
+        paid.length
+          ? `Using your ${name} credits asks the first time in each chat.`
+          : '',
+      ]
+        .filter(Boolean)
+        .join(' '),
+    ],
+  ] as const;
+}
+
+const KINDS = {
+  reads: '',
+  changes: 'Makes changes',
+  spends: 'Uses your credits',
+} as const;
+
+/** What the sign-in asks the service for, in its reviewed way's words. Looking things up leaves out what uses credits unless it is ticked. */
+function SignInAsks({
+  permissions,
+  name,
+  makes,
+  readOnly,
+  busy,
+  spends,
+  onSpends,
+}: {
+  permissions: PlanPermission[];
+  name: string;
+  makes: boolean;
+  readOnly: boolean;
+  busy: boolean;
+  spends: string[];
+  onSpends: (names: string[]) => void;
+}) {
+  if (!permissions.length) return null;
+  const paid = permissions.filter((item) => item.kind === 'spends');
+  const asked = permissions.filter(
+    (item) => !readOnly || item.kind === 'reads' || spends.includes(item.name),
+  );
+  return (
+    <>
+      {readOnly && paid.length > 0 && (
+        <fieldset className="access-presets">
+          <legend>
+            {makes ? 'Using your' : 'Also allow, using your'} {name} credits
+          </legend>
+          {paid.map((item) => (
+            <label key={item.name} className="access-spend">
+              <input
+                type="checkbox"
+                checked={spends.includes(item.name)}
+                disabled={busy}
+                onChange={(event) =>
+                  onSpends(
+                    event.target.checked
+                      ? [...spends, item.name]
+                      : spends.filter((other) => other !== item.name),
+                  )
+                }
+              />
+              {item.label}
+            </label>
+          ))}
+        </fieldset>
+      )}
+      {readOnly && spends.length > 0 && (
+        <p className="settings-help">
+          Row-Bot asks you the first time it uses your credits in each chat, and
+          every time if that also changes something or it can’t tell.
+        </p>
+      )}
+      <Disclosure
+        summary={`What Row-Bot asks ${name} for`}
+        meta={String(asked.length)}
+      >
+        <ul className="access-tools">
+          {asked.map((item) => (
+            <li key={item.name}>
+              <strong>{item.label}</strong>
+              {KINDS[item.kind] && <small>{KINDS[item.kind]}</small>}
+            </li>
+          ))}
+        </ul>
+      </Disclosure>
+    </>
+  );
+}
+
 /** One consent per intent: what will happen, then the safety promises once. */
 export function ConsentSheet({
   control,
@@ -839,39 +1004,39 @@ export function ConsentSheet({
           {consent.supported && asksAccess(consent) && (
             <fieldset className="access-presets">
               <legend>What can {name} do?</legend>
-              {(
-                [
-                  [
-                    true,
-                    'Look things up',
-                    `Reads and searches. Where ${name} offers it, Row-Bot asks it for read access only.`,
-                  ],
-                  [
-                    false,
-                    'Look things up and make changes',
-                    'Changes always ask you first.',
-                  ],
-                ] as const
-              ).map(([value, label, description]) => (
-                <label
-                  key={label}
-                  className="access-preset"
-                  data-selected={control.readOnly === value}
-                >
-                  <input
-                    type="radio"
-                    name="consent-access"
-                    checked={control.readOnly === value}
-                    disabled={busy}
-                    onChange={() => control.setReadOnly(value)}
-                  />
-                  <span>
-                    <strong>{label}</strong>
-                    <small>{description}</small>
-                  </span>
-                </label>
-              ))}
+              {accessChoices(consent, name, control.spends).map(
+                ([value, label, description]) => (
+                  <label
+                    key={label}
+                    className="access-preset"
+                    data-selected={control.readOnly === value}
+                  >
+                    <input
+                      type="radio"
+                      name="consent-access"
+                      checked={control.readOnly === value}
+                      disabled={busy}
+                      onChange={() => control.setReadOnly(value)}
+                    />
+                    <span>
+                      <strong>{label}</strong>
+                      <small>{description}</small>
+                    </span>
+                  </label>
+                ),
+              )}
             </fieldset>
+          )}
+          {consent.supported && asksAccess(consent) && (
+            <SignInAsks
+              permissions={consent.consent.permissions ?? []}
+              name={name}
+              makes={Boolean(consent.consent.makes)}
+              readOnly={control.readOnly}
+              busy={busy}
+              spends={control.spends}
+              onSpends={control.setSpends}
+            />
           )}
           {remove && cleanupOffered && (
             <Field label="Also delete saved keys and data" layout="row">

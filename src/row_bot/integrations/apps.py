@@ -48,11 +48,13 @@ SHARED_HOSTING = ("netlify.app", "vercel.app", "github.io", "herokuapp.com", "pa
 @dataclass(frozen=True)
 class Scope:
     """One permission a vendor's sign-in offers, in plain words. ``reads``: it only looks things up. ``spends``:
-    it uses the account's credits. Neither: it changes something there."""
+    it uses the account's credits. ``changes``: it changes something there as well, so only its tools that say they
+    change something count as using credits. None of them: it changes something there."""
     name: str
     label: str
     reads: bool = False
     spends: bool = False
+    changes: bool = False
     tools: tuple[str, ...] = ()  # The tools it lets work (or how their names start), when its own name isn't in theirs.
 
 
@@ -208,7 +210,8 @@ def _valid_ways(app: App) -> bool:
                 or (way.client_url and not _address(way.client_url)) or (way.docs_url and not _address(way.docs_url)) or bool(way.endpoint) != (way.kind == "hosted")
                 or (way.regions and way.regions[0].endpoint != way.endpoint) or not all(region.label for region in way.regions)
                 or len(set(names)) != len(names) or not all(scope.name and 0 < len(scope.label) <= 128 for scope in way.scopes)
-                or any(scope.reads and scope.spends for scope in way.scopes) or type(way.lead) is not bool or type(way.makes) is not bool
+                or any(scope.reads and scope.spends or scope.changes and not scope.spends or type(scope.changes) is not bool
+                       for scope in way.scopes) or type(way.lead) is not bool or type(way.makes) is not bool
                 or any(not re.fullmatch(r"[A-Za-z0-9_-]{3,128}", tool) for scope in way.scopes for tool in scope.tools)
                 # A read-only address that differs only in its query can't be told from the full one.
                 or (way.read_endpoint and _place(way.read_endpoint) in map(_place, (way.endpoint, *(r.endpoint for r in way.regions), *way.also)))

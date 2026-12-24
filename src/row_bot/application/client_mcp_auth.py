@@ -58,6 +58,7 @@ class Flow:
     document: bool = False  # Name Row-Bot by its client ID metadata document (the plan's choice).
     read_only: bool = False  # Ask only for the reads of what the server lists ("Look things up").
     held: dict = field(default_factory=dict)  # The saved connection as it was; ``cfg`` has the address this signs in at.
+    also: tuple[str, ...] = ()  # Then also these, which use credits: the person ticked each.
     ref: str = field(default_factory=lambda: uuid4().hex)
     # Its sign-in thread has ended: what it recorded is final, so its receipt and saved settings say how it ended.
     finished: bool = False
@@ -153,6 +154,11 @@ def _persist(flow: Flow, *, complete: bool = False, private: dict | None = None)
     return result
 
 
+def _declared(flow: Flow) -> dict[str, bool]:
+    """Which permissions looking things up asks for: what the reviewed way says reads, and what the person ticked."""
+    return {**permissions.reads(flow.cfg), **{name: True for name in flow.also}}
+
+
 def _publish(flow: Flow, metadata: dict, scopes: dict | None = None) -> None:
     """Save the connection's sign-in, with the scope names it asked for and was granted (never a token)."""
     with config.configuration_transaction():
@@ -203,7 +209,7 @@ async def _run_oauth(flow: Flow, label: str, client: dict | None):
     provider = auth.oauth_provider(url, flow.callback_uri, storage, redirect=redirect, callback=callback, begin=begin,
                                    client_metadata_url=auth.CLIENT_METADATA_URL if not client and flow.document else None,
                                    scope=str((flow.cfg.get("source") or {}).get("oauth_scope") or ""), read_only=flow.read_only,
-                                   declared=permissions.reads(flow.cfg))
+                                   declared=_declared(flow))
     async with httpx.AsyncClient(auth=provider, timeout=30, follow_redirects=False, trust_env=False, transport=auth.PublicTransport()) as client_http:
         # This explicit unauthenticated request drives only authorization. Tool
         # discovery is a separate reviewed runtime command after sign-in.
@@ -237,7 +243,7 @@ def _save_sign_in(flow: Flow, storage: auth.TokenStorage, label: str) -> None:
     tokens, asked = storage.data["tokens"], getattr(storage, "asked", "")
     hidden = [str(tokens.get(key) or "") for key in ("access_token", "refresh_token", "id_token")]
     granted = permissions.names(str(tokens.get("scope") or asked), hidden)
-    reads = auth.limited(getattr(storage, "listed", ""), " ".join(granted), permissions.reads(flow.cfg)) or apps.reads_only_at(flow.cfg)
+    reads = auth.limited(getattr(storage, "listed", ""), " ".join(granted), _declared(flow)) or apps.reads_only_at(flow.cfg)
     _publish(flow, {"mode": "oauth", "credential_ref": flow.ref, "binding": storage.binding,
         "callback_uri": flow.callback_uri, "label": label, "operation_id": flow.command_id, **({"read_only": True} if reads else {})},
         permissions.record(flow.ref, permissions.names(asked, hidden), granted,
@@ -255,7 +261,7 @@ async def _run_device(flow: Flow, label: str, client: dict | None) -> bool:
         try:
             code = await device_code.start(http, _address(flow), storage, callback_uri=flow.callback_uri,
                                            scope=str((flow.cfg.get("source") or {}).get("oauth_scope") or ""),
-                                           read_only=flow.read_only, declared=permissions.reads(flow.cfg),
+                                           read_only=flow.read_only, declared=_declared(flow),
                                            begin=apps.signs_in_at(_address(flow)))
         except device_code.DeviceUnavailable:
             return False
@@ -322,7 +328,7 @@ def _running(owner_id: str, command_id: str) -> Flow | None:
 def execute_auth(*, owner_id: str, command_id: str, server_id: str, configuration_revision: str,
         action: str, mode: str = "oauth", label: str = "", bindings: list | None = None,
         values: dict | None = None, client: dict | None = None, redirect_uri: str = "", metadata_document: bool = False,
-        read_only: bool = False, validate: Callable[[], None] = lambda: None,
+        read_only: bool = False, also: tuple[str, ...] = (), validate: Callable[[], None] = lambda: None,
         validate_review: Callable[[dict], None] = lambda review: None, target: dict | None = None,
         delivery: str = "this_computer") -> dict:
     """``delivery``: how the sign-in's answer comes back (see ``DELIVERIES``). A pasted address or a code always
@@ -334,7 +340,7 @@ def execute_auth(*, owner_id: str, command_id: str, server_id: str, configuratio
     intent = {"server_id": server_id, "configuration_revision": configuration_revision, "action": action,
         "mode": mode, "label": label, "bindings": bindings or [], "target": target}
     wire = {"command_id": command_id, "type": "mcp.auth." + action, **intent,
-        "input_digest": admissions.keyed_digest([values, client, redirect_uri, metadata_document, *([True] if read_only else []),
+        "input_digest": admissions.keyed_digest([values, client, redirect_uri, metadata_document, *([True] if read_only else []), *([list(also)] if also else []),
                                                  *([delivery] if delivery != "this_computer" else [])])}
     existing = admissions.read_command_metadata(owner_id, command_id)
     if existing:
@@ -351,9 +357,12 @@ def execute_auth(*, owner_id: str, command_id: str, server_id: str, configuratio
     validate_review(review)
     config.require_configuration_write_available(target=target)
     saved, name, cfg = _server(server_id, target)
-    signs_in_at = {**cfg, "url": apps.sign_in_address(cfg, read_only)} if action == "start" and mode == "oauth" else cfg
+    # A ticked use of credits needs the app's full address, asked there for that and the reads alone. One already at
+    # its read-only address stays there.
+    only_reads = read_only and (not also or apps.reads_only_at(cfg))
+    signs_in_at = {**cfg, "url": apps.sign_in_address(cfg, only_reads)} if action == "start" and mode == "oauth" else cfg
     flow = Flow(owner_id, command_id, server_id, name, target, configuration_revision, signs_in_at, redirect_uri, validate,
-                document=metadata_document, read_only=read_only, held=cfg, delivery=delivery)
+                document=metadata_document, read_only=read_only, also=also, held=cfg, delivery=delivery)
     admissions.claim_command(owner_id, command_id, wire, targets.admission_target(target), exclusive_target=True,
         initial_result={"command_id": command_id, "server_id": server_id, "state": "starting",
             "_mcp_auth": {"target": flow.target, "server_id": server_id, "credential_ref": flow.ref}})

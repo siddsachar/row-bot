@@ -168,7 +168,39 @@ def test_an_app_that_only_looks_things_up_is_sent_to_its_card(notion, owner, mon
                                                  invokable=invokable)
     for query in ("synthesize", "narrate"):  # Also once its tools were listed.
         note = json.loads(bridge.func(query=query))["note"]
-        assert ("Notion: connected only to look things up" in note and "suggest_apps (changes: true)" in note) is sent, note
+        assert ("For what Notion can't do yet, call suggest_apps (changes: true)" in note) is sent, note
+        assert ("the user can allow more in Settings" in note) is (access == "read_only" and not offered), note
+
+
+@pytest.mark.parametrize("granted", [["convai_read", "text_to_speech"], ["convai_read"]])
+def test_the_search_and_the_turn_send_an_app_that_wasnt_allowed_it_to_one_card(elevenlabs, owner, monkeypatch, granted):
+    """ElevenLabs connected with its default choice, asked for a voice agent: the turn context, the search with no
+    answer and suggest_apps say one thing. Never that its tools are missing, nor another place to sign in."""
+    from row_bot import agent
+    from row_bot.tools.conversation_setup_tool import suggest_apps
+    offered = _suggest_apps()
+    here = records(owner)
+    document = config.read_saved_configuration().document
+    server = document["servers"]["api.elevenlabs.io"]
+    server.update(auth={"mode": "oauth", "credential_ref": "a" * 32, "read_only": True}, sign_in_scopes={
+        "credential_ref": "a" * 32, "asked": ["convai_read", "text_to_speech"], "granted": granted, "reads_only": True})
+    tools = server["tools"]
+    tools["catalog"]["create_agent"] = {**next(iter(tools["catalog"].values())), "name": "create_agent", "effect": "mutation"}
+    tools["accepted_names"].append("create_agent")
+    presets.apply(tools, "read_only")
+    save(document, monkeypatch)
+    monkeypatch.setattr(facts, "mcp_blockers", lambda *a, **k: [])
+    monkeypatch.setattr("row_bot.threads.get_thread_apps_off", lambda conversation_id: [])
+    monkeypatch.setattr("row_bot.tools.conversation_setup_tool._conversation_id", lambda: "chat")
+
+    found = search(here, "ElevenLabs create a webhook", invokable=[offered])
+    assert "For what ElevenLabs can't do yet, call suggest_apps (changes: true)" in found["note"]
+    assert "missing" not in found
+    told = next(field.text for field in agent._runtime_turn_fields(["row_bot_status"]) if field.key == "apps_reading")
+    assert told.startswith("APPS THAT CAN'T DO EVERYTHING YET: ElevenLabs (") and "call suggest_apps (changes: true)" in told
+    assert ("make speech; it can't" in told) is ("text_to_speech" in granted) and "or make other changes yet" in told, told
+    card = json.loads(suggest_apps("ElevenLabs", changes=True))
+    assert card["kind"] == "connect_apps" and card["names"] == ["ElevenLabs"] and card["allow"] == card["apps"]
 
 
 def _suggest_apps():

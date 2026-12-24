@@ -8401,25 +8401,36 @@ def p4_integration_skills(x_fixture_token: str = Header(default="")) -> dict:
 
 
 @app.post("/__p5_fixture/apps")
-def p5_apps(more_tools: int = 0, x_fixture_token: str = Header(default=""),
+def p5_apps(more_tools: int = 0, credits: bool = False, x_fixture_token: str = Header(default=""),
             x_fixture_origin: str = Header(default="")) -> dict:
     """Apps end to end on this machine only: synthetic servers, keychain and sign-in page.
 
-    *more_tools* are offered after the first three, all in pages of 100, as ElevenLabs pages its tools."""
+    *more_tools* are offered after the first three, all in pages of 100, as ElevenLabs pages its tools. *credits*:
+    Sentry's way of connecting describes its permissions, and one of them uses the account's credits."""
     p4_provider_credentials(x_fixture_token)
     _elsewhere["mode"] = "this_computer"  # Signed in from this computer unless a spec says otherwise (F27).
     import asyncio
     import secrets
     from types import SimpleNamespace
     from row_bot.application import client_mcp_auth
-    from row_bot.integrations import permissions
+    from row_bot.integrations import apps, permissions
     from row_bot.mcp_client import auth, runtime
     _sign_in_grants.clear()
+    _ways.setdefault("real", apps.way_of)
+    apps.way_of = _ways["real"]
     tools = [{'name': 'search_pages', 'description': 'Find pages by title or text.', 'inputSchema': {'type': 'object'}},
              {'name': 'update_page', 'description': 'Change the text of a page.', 'inputSchema': {'type': 'object'}},
              {'name': 'delete_page', 'description': 'Delete a page for good.', 'inputSchema': {'type': 'object'}}]
     tools += [{'name': f'get_report_{n}', 'description': 'Read one report.', 'inputSchema': {'type': 'object'}}
               for n in range(more_tools)]
+    if credits:
+        tools.append({'name': 'text_to_speech', 'description': 'Read a page aloud.', 'inputSchema': {'type': 'object'}})
+        way = apps.Way(kind="hosted", scopes=tuple(
+            apps.Scope(name=name, label=label, reads=name.endswith(":read"), spends=name == "text_to_speech")
+            for name, label in (("pages:read", "See your pages"), ("comments:read", "See comments"),
+                                ("pages:write", "Change your pages"), ("text_to_speech", "Make speech"))))
+        apps.way_of = lambda cfg: ((apps.catalog()[0]["sentry"], way) if "sentry" in str((cfg or {}).get("url"))
+                                   else _ways["real"](cfg))
 
     async def list_tools(params=None):
         start = int(params.cursor) if params is not None else 0
@@ -8444,12 +8455,14 @@ def p5_apps(more_tools: int = 0, x_fixture_token: str = Header(default=""),
         auth.write_credentials(flow.ref, {"tokens": {"access_token": "synthetic-access", "token_type": "Bearer"}})
         asked, granted = _sign_in_grants.pop(0) if _sign_in_grants else ("", "")
         client_mcp_auth._publish(flow, {"mode": "oauth", "credential_ref": flow.ref, "binding": auth.binding(flow.name, flow.cfg),
-            "callback_uri": flow.callback_uri, "label": label, "operation_id": flow.command_id},
+            "callback_uri": flow.callback_uri, "label": label, "operation_id": flow.command_id,
+            **({"read_only": True} if credits and flow.read_only else {})},
             permissions.record(flow.ref, permissions.names(asked), permissions.names(granted)))
     client_mcp_auth._run_oauth = run_oauth
     return {'ready': True}
 
 
+_ways: dict = {}  # The reviewed ways as shipped, put back by every seed.
 _sign_in_grants: list[tuple[str, str]] = []  # What the next sign-ins ask for and are granted; none names no scopes.
 
 
