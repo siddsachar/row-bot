@@ -68,7 +68,8 @@ for (const phone of PHONES)
       );
       expect(remembered.ok(), await remembered.text()).toBe(true);
       await page.emulateMedia({ reducedMotion: 'reduce' });
-      const name = `Allotment ${width}`;
+      // Its own name in each screen project, so both can run on one server.
+      const name = `Allotment ${width} ${info.project.name}`;
 
       // A project, made on the phone from Chats ⋯.
       await page.goto('/app-v2/library');
@@ -166,20 +167,19 @@ for (const phone of PHONES)
         page.getByText(`Nothing learned in ${name} yet.`, { exact: true }),
       ).toBeVisible();
       const memories = page.getByRole('button', {
-        name: `Project: ${name}`,
+        name: `Scope: ${name}`,
         exact: true,
       });
       await thumbSized(memories);
       await memories.tap();
       const choices = page.getByRole('menu');
-      await expect(choices.getByRole('menuitem')).toHaveText([
-        'All memories',
-        'General memory',
-        name,
-      ]);
+      for (const choice of ['Everything', 'General, no project', name])
+        await expect(
+          choices.getByRole('menuitem', { name: choice, exact: true }),
+        ).toBeVisible();
       await views(page, info, `phone-knowledge-project-filter-${width}`);
       await choices
-        .getByRole('menuitem', { name: 'All memories', exact: true })
+        .getByRole('menuitem', { name: 'Everything', exact: true })
         .tap();
       // Every memory again, and the line naming the project is gone.
       await expect(

@@ -189,6 +189,34 @@ export async function openFilters(user: ReturnType<typeof userEvent.setup>) {
   return screen.findByRole('dialog', { name: 'Memory filters' });
 }
 
+/** The items of one of the header's menus (Add or More Knowledge actions). */
+export async function openMenu(
+  user: ReturnType<typeof userEvent.setup>,
+  name: 'Add' | 'More Knowledge actions',
+) {
+  await user.click(screen.getByRole('button', { name }));
+  return screen.findByRole('menu');
+}
+
+/** Choose one item of a header menu. */
+export async function chooseFrom(
+  user: ReturnType<typeof userEvent.setup>,
+  name: 'Add' | 'More Knowledge actions',
+  item: string,
+) {
+  const menu = await openMenu(user, name);
+  await user.click(within(menu).getByRole('menuitem', { name: item }));
+}
+
+/** Switch Knowledge to one of its views. */
+export async function openView(
+  user: ReturnType<typeof userEvent.setup>,
+  name: 'Memories' | 'Documents' | 'Review' | 'Activity',
+) {
+  const views = screen.getByRole('radiogroup', { name: 'Knowledge view' });
+  await user.click(within(views).getByRole('radio', { name }));
+}
+
 export async function openMemory(
   user: ReturnType<typeof userEvent.setup>,
   subject: string,
