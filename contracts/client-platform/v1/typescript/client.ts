@@ -2663,6 +2663,21 @@ export type KnowledgeMemoryChange = {
   "subjects": Array<string>;
   "timestamp": string;
 };
+export type KnowledgeMemoryConversation = {
+  "id": string;
+  "name": string;
+  "state": "present" | "deleted" | "private" | "unknown";
+};
+export type KnowledgeMemoryDocument = {
+  "id": string;
+  "name": string;
+  "state": "present" | "removed" | "unknown";
+};
+export type KnowledgeMemoryUse = {
+  "conversation": KnowledgeMemoryConversation | null;
+  "surface": string;
+  "timestamp": string;
+};
 export type KnowledgeRecallCandidate = {
   "score": number | null;
   "subject": string;
@@ -8727,6 +8742,24 @@ export type KnowledgeMemoryChangePage = {
   "availability": "available" | "missing" | "unavailable" | "corrupt";
   "items": Array<KnowledgeMemoryChange>;
   "schema_version": 1;
+};
+export type KnowledgeMemoryProvenance = {
+  "app_label": string;
+  "availability": "available" | "missing" | "unavailable";
+  "changed_at": string;
+  "conversation": KnowledgeMemoryConversation | null;
+  "document": KnowledgeMemoryDocument | null;
+  "entity_id": string;
+  "last_recalled_at": string;
+  "learned_at": string;
+  "message_index": number | null;
+  "origin": "chat" | "document" | "import" | "manual" | "dream_cycle" | "review" | "wiki" | "other";
+  "project_id": string;
+  "recall_count": number | null;
+  "revision": string;
+  "schema_version": 1;
+  "uses": Array<KnowledgeMemoryUse>;
+  "uses_availability": "available" | "missing" | "unavailable" | "corrupt";
 };
 export type KnowledgeRecallPage = {
   "availability": "available" | "missing" | "unavailable" | "corrupt";
@@ -15532,6 +15565,39 @@ const wireDefs: Record<string, any> = {
 },
 "required": ["action","actor","additional_subjects","new_status","old_status","reason","subjects","timestamp"],
 "title": "KnowledgeMemoryChange",
+"type": "object",
+},
+"KnowledgeMemoryConversation": {
+"additionalProperties": false,
+"properties": {
+"id": {"pattern":"^[A-Za-z0-9:_.-]{0,128}$","title":"Id","type":"string"},
+"name": {"maxLength":256,"title":"Name","type":"string"},
+"state": {"enum":["deleted","present","private","unknown"],"title":"State","type":"string"},
+},
+"required": ["id","name","state"],
+"title": "KnowledgeMemoryConversation",
+"type": "object",
+},
+"KnowledgeMemoryDocument": {
+"additionalProperties": false,
+"properties": {
+"id": {"pattern":"^[A-Za-z0-9_-]{0,128}$","title":"Id","type":"string"},
+"name": {"maxLength":256,"title":"Name","type":"string"},
+"state": {"enum":["present","removed","unknown"],"title":"State","type":"string"},
+},
+"required": ["id","name","state"],
+"title": "KnowledgeMemoryDocument",
+"type": "object",
+},
+"KnowledgeMemoryUse": {
+"additionalProperties": false,
+"properties": {
+"conversation": {"anyOf":[{"$ref":"#/$defs/KnowledgeMemoryConversation"},{"type":"null"}]},
+"surface": {"maxLength":64,"title":"Surface","type":"string"},
+"timestamp": {"maxLength":128,"title":"Timestamp","type":"string"},
+},
+"required": ["conversation","surface","timestamp"],
+"title": "KnowledgeMemoryUse",
 "type": "object",
 },
 "KnowledgeRecallCandidate": {
@@ -26567,6 +26633,30 @@ const wireSchemas: Record<string, any> = {
 "title": "KnowledgeMemoryChangePage",
 "type": "object",
 },
+"KnowledgeMemoryProvenance": {
+"additionalProperties": false,
+"properties": {
+"app_label": {"maxLength":128,"title":"App Label","type":"string"},
+"availability": {"enum":["available","missing","unavailable"],"title":"Availability","type":"string"},
+"changed_at": {"maxLength":128,"title":"Changed At","type":"string"},
+"conversation": {"anyOf":[{"$ref":"#/$defs/KnowledgeMemoryConversation"},{"type":"null"}]},
+"document": {"anyOf":[{"$ref":"#/$defs/KnowledgeMemoryDocument"},{"type":"null"}]},
+"entity_id": {"pattern":"^[A-Za-z0-9:_-]{0,128}$","title":"Entity Id","type":"string"},
+"last_recalled_at": {"maxLength":128,"title":"Last Recalled At","type":"string"},
+"learned_at": {"maxLength":128,"title":"Learned At","type":"string"},
+"message_index": {"anyOf":[{"maximum":2147483647,"minimum":0,"type":"integer"},{"type":"null"}],"title":"Message Index"},
+"origin": {"enum":["chat","document","dream_cycle","import","manual","other","review","wiki"],"title":"Origin","type":"string"},
+"project_id": {"pattern":"^[A-Za-z0-9_-]{0,128}$","title":"Project Id","type":"string"},
+"recall_count": {"anyOf":[{"maximum":9007199254740991,"minimum":0,"type":"integer"},{"type":"null"}],"title":"Recall Count"},
+"revision": {"maxLength":64,"title":"Revision","type":"string"},
+"schema_version": {"const":1,"title":"Schema Version","type":"integer"},
+"uses": {"items":{"$ref":"#/$defs/KnowledgeMemoryUse"},"maxItems":5,"title":"Uses","type":"array"},
+"uses_availability": {"enum":["available","corrupt","missing","unavailable"],"title":"Uses Availability","type":"string"},
+},
+"required": ["app_label","availability","changed_at","conversation","document","entity_id","last_recalled_at","learned_at","message_index","origin","project_id","recall_count","revision","schema_version","uses","uses_availability"],
+"title": "KnowledgeMemoryProvenance",
+"type": "object",
+},
 "KnowledgeRecallPage": {
 "additionalProperties": false,
 "properties": {
@@ -30990,7 +31080,7 @@ async function pace(proof: SessionProof | undefined, path: string, method: strin
     || method === 'GET' && path === '/boards'
     // A guide Row-Bot cited, the rest of a reply, a memory, a file or a workflow's runs: what the
     // person's click opened in place (OPENED_BY_CLICK in the generator).
-    || method === 'GET' && /^(?:\/guides\/page|\/conversations\/[^\/?]+\/text\/[^\/?]+|\/knowledge\/entities\/[^\/?]+|\/knowledge\/entities\/editor|\/knowledge\/relations|\/knowledge\/review\/overview|\/knowledge\/import\/sources|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/preview|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/directory|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/file|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/diff|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/change\-sets\/[^\/?]+|\/tasks\/[^\/?]+\/run\-review|\/tasks\/[^\/?]+\/runs|\/tasks\/[^\/?]+\/editing|\/tasks\/[^\/?]+\/settings|\/proactive\/moments\/[^\/?]+|\/workspace\-folders|\/settings\/models\/local\-model|\/storage\/areas\/[^\/?]+\/free\-up|\/row\-bot\-sandboxes\/[^\/?]+\/items|\/outputs|\/settings\/snapshot)(?:\?|$)/.test(path)
+    || method === 'GET' && /^(?:\/guides\/page|\/conversations\/[^\/?]+\/text\/[^\/?]+|\/knowledge\/entities\/[^\/?]+|\/knowledge\/entities\/[^\/?]+\/provenance|\/knowledge\/entities\/editor|\/knowledge\/relations|\/knowledge\/review\/overview|\/knowledge\/import\/sources|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/preview|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/directory|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/file|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/diff|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/change\-sets\/[^\/?]+|\/tasks\/[^\/?]+\/run\-review|\/tasks\/[^\/?]+\/runs|\/tasks\/[^\/?]+\/editing|\/tasks\/[^\/?]+\/settings|\/proactive\/moments\/[^\/?]+|\/workspace\-folders|\/settings\/models\/local\-model|\/storage\/areas\/[^\/?]+\/free\-up|\/row\-bot\-sandboxes\/[^\/?]+\/items|\/outputs|\/settings\/snapshot)(?:\?|$)/.test(path)
     // What a design's panel reads as it shows: the server counts these as views too (ARTIFACT_PANEL_READS).
     || method === 'GET' && /^(?:\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/editing|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/palette|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/lifecycle|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/design\-controls|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/design\-review|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/presentation|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/publication)(?:\?|$)/.test(path)
     // A sandbox's card in a chat reads its sandbox, and again while it starts (§5).
@@ -31545,6 +31635,8 @@ export const sendDreamRun = (base: string, proof: SessionProof, command: DreamRu
   jsonRequest(base, '/monitor/dream/commands', 'DreamRunReceipt', proof, 'POST', validateWire('DreamRunCommand', command), command.command_id, signal);
 export const getSavedEntityDetail = (base: string, proof: SessionProof, entity: string, signal?: AbortSignal): Promise<KnowledgeEntityDetail> =>
   jsonRequest(base, `/knowledge/entities/${id(entity)}`, 'KnowledgeEntityDetail', proof, 'GET', undefined, undefined, signal);
+export const getSavedEntityProvenance = (base: string, proof: SessionProof, entity: string, signal?: AbortSignal): Promise<KnowledgeMemoryProvenance> =>
+  jsonRequest(base, `/knowledge/entities/${id(entity)}/provenance`, 'KnowledgeMemoryProvenance', proof, 'GET', undefined, undefined, signal);
 export const getKnowledgeRecalls = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<KnowledgeRecallPage> =>
   jsonRequest(base, '/knowledge/recalls', 'KnowledgeRecallPage', proof, 'GET', undefined, undefined, signal);
 export const getKnowledgeChangeLog = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<KnowledgeMemoryChangePage> =>

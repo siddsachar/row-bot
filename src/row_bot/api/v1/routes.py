@@ -8246,6 +8246,17 @@ def create_router(
             asdict(await call(read_saved_entity_detail, entity_id)),
         )
 
+    @router.get("/knowledge/entities/{entity_id}/provenance")
+    async def saved_entity_provenance(entity_id: str, request: Request) -> JSONResponse:
+        await session(request, lane="view")
+        from row_bot.knowledge_views import read_memory_provenance
+
+        return await respond(
+            request,
+            dto.KnowledgeMemoryProvenance,
+            asdict(await call(read_memory_provenance, entity_id)),
+        )
+
     @router.get("/knowledge/recalls")
     async def knowledge_recalls(request: Request) -> JSONResponse:
         await session(request)
