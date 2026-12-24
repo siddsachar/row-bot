@@ -249,6 +249,7 @@ export default function Home({
   const gated = !requestedTab && !setupDeferred();
   const [gateChecked, setGateChecked] = useState(!gated);
   const [setupDismissError, setSetupDismissError] = useState('');
+  const [cleanUpWaiting, setCleanUpWaiting] = useState(false);
   const [dreamState, setDreamState] = useState<KnowledgeDreamState>({
     available: false,
     enabled: false,
@@ -500,6 +501,7 @@ export default function Home({
       ...value,
       state: 'reviewing',
       message: 'Checking the current Dream Cycle effects…',
+      summary: '',
     }));
     let review;
     try {
@@ -544,10 +546,10 @@ export default function Home({
                 ...value,
                 state: receipt.status === 'completed' ? 'success' : 'error',
                 message:
-                  receipt.summary ||
-                  (receipt.status === 'completed'
+                  receipt.status === 'completed'
                     ? 'Dream Cycle completed.'
-                    : 'Dream Cycle completed with errors.'),
+                    : 'Dream Cycle completed with errors.',
+                summary: receipt.summary,
               }));
               setKnowledgeReload((value) => value + 1);
               setMonitorReload((value) => value + 1);
@@ -865,8 +867,10 @@ export default function Home({
                       io={reviewIO}
                       refreshKey={knowledge?.revision}
                       onChanged={() => setKnowledgeReload((value) => value + 1)}
+                      onWaitingChange={setCleanUpWaiting}
                     />
                   }
+                  cleanUpWaiting={cleanUpWaiting}
                   onMemorySettings={() => navigate('/settings/knowledge')}
                   onSearchSettings={() => navigate(SEARCH_MODEL_HREF)}
                   onMerge={mergeMemory}

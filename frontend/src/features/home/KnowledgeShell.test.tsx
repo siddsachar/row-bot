@@ -17,7 +17,7 @@ import KnowledgeHome, {
   type KnowledgeNodeDetail,
 } from './KnowledgeHome';
 import type { KnowledgeGraphHandle } from './KnowledgeGraphCanvas';
-import type { KnowledgeDreamRun } from './KnowledgeActivity';
+import type { KnowledgeDreamRun } from './activity-words';
 import {
   detail,
   empty,
@@ -758,6 +758,55 @@ describe('Dream Cycle', () => {
     );
   });
 
+  it('says how the run started here ended, in the words of its row', async () => {
+    const user = userEvent.setup();
+    const summary = '1 merge(s), 0 enrichment(s), 0 inference(s), in 42s';
+    const dream = {
+      available: true,
+      enabled: true,
+      state: 'success' as const,
+      message: 'Dream Cycle completed.',
+      summary,
+    };
+    const { rerender } = render(
+      <KnowledgeHome {...activity({ dream, dreamRuns: [] })} />,
+    );
+    // Its row hasn't been read yet.
+    expect(screen.getByText('Dream Cycle completed.')).toBeVisible();
+    rerender(
+      <KnowledgeHome
+        {...activity({
+          dream,
+          dreamRuns: [
+            {
+              timestamp: '2026-12-24T02:00:00Z',
+              summary,
+              merges: [
+                {
+                  survivor_subject: 'User',
+                  duplicate_subject: 'Me',
+                  score: 0.9,
+                },
+              ],
+              enrichments: [],
+              inferred_relations: [],
+              errors: [],
+            },
+          ],
+        })}
+      />,
+    );
+    // In Activity the row shows it, so it is only announced.
+    expect(screen.getByText('Tidied up: 1 merge.')).toHaveClass(
+      'visually-hidden',
+    );
+    expect(screen.queryByText(summary)).toBeNull();
+    await user.click(screen.getByRole('radio', { name: 'Memories' }));
+    expect(screen.getByText('Tidied up: 1 merge.')).not.toHaveClass(
+      'visually-hidden',
+    );
+  });
+
   it('names every Dream state and explains when it last ran', () => {
     const { rerender } = render(
       <KnowledgeHome
@@ -1248,13 +1297,12 @@ describe('the saved library in Knowledge', () => {
     await user.click(screen.getByRole('radio', { name: 'Activity' }));
 
     const changes = screen.getByRole('region', { name: 'Memory changes' });
-    expect(await within(changes).findByText('User modified')).toBeVisible();
-    expect(within(changes).getByText('Alpha project +2 more')).toBeVisible();
-    // Status codes read as words (U59).
     expect(
-      within(changes).getByText('Status: needs review → active'),
+      await within(changes).findByText('You added or changed this'),
     ).toBeVisible();
-    expect(within(changes).getByText('resolve review')).toBeVisible();
+    expect(within(changes).getByText('Alpha project +2 more')).toBeVisible();
+    // What happened, not the codes it is stored as.
+    expect(changes).not.toHaveTextContent(/status|resolve/i);
 
     const recalls = screen.getByRole('region', { name: 'Recall decisions' });
     expect(await within(recalls).findByText('Memory used')).toBeVisible();
@@ -1689,7 +1737,7 @@ describe('the Knowledge header and views', () => {
                   evidence: 'Said so in chat',
                 },
               ],
-              errors: ['One memory could not be read.'],
+              errors: ['Enrich error: one memory could not be read'],
             }),
           ],
         })}
@@ -1699,10 +1747,9 @@ describe('the Knowledge header and views', () => {
     const items = within(runs).getAllByRole('listitem');
     expect(
       items.map((item) => item.querySelector('strong')?.textContent),
-    ).toEqual(['Tidied memories', 'Quiet night']);
+    ).toEqual(['Tidied up', 'Nothing to tidy']);
     expect(items[0]).toHaveTextContent('2 merges · 1 new link · 1 problem');
-    expect(items[0]).toHaveTextContent('One memory could not be read.');
-    expect(items[1]).toHaveTextContent('nothing to change');
+    expect(items[0]).toHaveTextContent("Some memories couldn't be filled in.");
 
     rerender(
       <KnowledgeHome {...props({ initialView: 'activity', dreamRuns: [] })} />,

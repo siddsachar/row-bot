@@ -2560,6 +2560,12 @@ class MonitorDreamJournalEntry(WireModel):
     errors: list[Annotated[str, StringConstraints(max_length=512)]] = Field(
         max_length=20
     )
+    # What else the run did, counted; an older journal row has none of these.
+    replaced: int = Field(default=0, ge=0)
+    links_weakened: int = Field(default=0, ge=0)
+    links_removed: int = Field(default=0, ge=0)
+    insights: int = Field(default=0, ge=0)
+    prepared: int = Field(default=0, ge=0)
 
 
 class MonitorLogEntry(WireModel):

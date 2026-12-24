@@ -152,12 +152,23 @@ def _dream_entry(item: dict[str, Any]) -> dict[str, Any]:
         }
         for value in _items(item.get("inferred_relations"), 50)
     ]
+    insights = item.get("insights")
+    insights = insights if isinstance(insights, dict) else {}
+
+    def count(key: str) -> int:
+        return len(item[key]) if isinstance(item.get(key), list) else 0
+
     return {
         "timestamp": _bounded(item.get("timestamp"), 128),
         "summary": _bounded(item.get("summary"), 512),
         "merges": merges,
         "enrichments": enrichments,
         "inferred_relations": inferred,
+        "replaced": count("superseded"),
+        "links_weakened": count("decayed"),
+        "links_removed": count("pruned"),
+        "insights": _number(insights.get("insights_added")),
+        "prepared": _number(item.get("prepared")),
         "errors": [_bounded(value, 512) for value in (item.get("errors") or [])[:20]],
     }
 
