@@ -69,7 +69,8 @@ def test_the_lines_asked_for_change_and_every_other_byte_stays(files):
     assert target.read_bytes() == _policy().replace(b"pending|owner=unset", b"active|owner=platform") + b"POLICY-META|synced\n"
     assert result.startswith("Edited policy.md in the workspace (")
     assert result.endswith("Lines changed: 3, 9, 17, 24, 2003-2004. It had 2,003 lines and now has 2,004.")
-    assert files.level.asked == []  # inside the workspace a file tool doesn't ask
+    # Under Ask, editing a file there asks first, even in the workspace (#1822).
+    assert [card["question"] for card in files.level.asked] == ["Edit policy.md in the workspace?"]
     assert [path.name for path in files.workspace.iterdir()] == ["policy.md"]  # no temporary file left
 
 
