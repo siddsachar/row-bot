@@ -39,7 +39,7 @@ import {
   useShellSettled,
 } from '../../shell-settled';
 import { useOverlay } from '../../ui/overlays';
-import { fitField, useTouchFirst } from '../../ui/use-media';
+import { fitField, stableGutterWidth, useTouchFirst } from '../../ui/use-media';
 import {
   applyComposerEdit,
   enterEdit,
@@ -508,6 +508,8 @@ export default function Conversation({
   const project = projects.byId(projectId);
   const draft = controller.getDraft(id ?? 'new');
   const voiceScope = controller.dictationScope();
+  // Drawn while the chat opens too; they start nothing until voiceScope is set.
+  const voiceShown = controller.voiceControlsScope();
   const [talkBusy, setTalkBusy] = useState(false);
   // The Agents rail section stays hidden until delegated work exists (B7).
   const [agentsContent, setAgentsContent] = useState<{
@@ -919,10 +921,13 @@ export default function Conversation({
     const transcript = transcriptRef.current;
     const workspace = chatWorkspaceRef.current;
     if (!transcript || !workspace) return;
+    // A hidden chat (Home, a route) measures 0, and the composer would then
+    // move by the gutter in the frame the chat is shown. Its gutter is
+    // stable, so a hidden chat takes the width a stable gutter reserves.
     const measure = () =>
       workspace.style.setProperty(
         '--transcript-scrollbar',
-        `${transcript.offsetWidth - transcript.clientWidth}px`,
+        `${transcript.offsetWidth ? transcript.offsetWidth - transcript.clientWidth : stableGutterWidth()}px`,
       );
     measure();
     if (typeof ResizeObserver === 'undefined') return;
@@ -5288,23 +5293,24 @@ export default function Conversation({
                   {!singleLine && (
                     <ContextUsage usage={state.workspace?.context_usage} />
                   )}
-                  {voiceScope && (
+                  {voiceShown && (
                     <span className="composer-voice">
                       <VoiceControls
                         compact
-                        scope={voiceScope}
+                        scope={voiceShown}
                         available={
                           voiceExposure.key === voiceHostKey &&
                           voiceExposure.dictate
                         }
                         unavailableReason={voiceExposure.dictateReason}
                         disabled={busy || talkBusy}
+                        opening={!voiceScope}
                         start={(request, signal) =>
-                          controller.startDictation(voiceScope, request, signal)
+                          controller.startDictation(voiceShown, request, signal)
                         }
                         transcribe={(handle, utterance, audio, signal) =>
                           controller.transcribeDictation(
-                            voiceScope,
+                            voiceShown,
                             handle,
                             utterance,
                             audio,
@@ -5312,19 +5318,19 @@ export default function Conversation({
                           )
                         }
                         stop={(handle, signal) =>
-                          controller.stopDictation(voiceScope, handle, signal)
+                          controller.stopDictation(voiceShown, handle, signal)
                         }
                         applyTranscript={(scope, result) =>
                           controller.applyDictation(scope, result)
                         }
                       />
                       <ConversationVoice
-                        key={`talk:${voiceScope.clientSessionId}:${voiceScope.serverEpoch}:${voiceScope.conversationId}:${voiceScope.selectionKey}`}
+                        key={`talk:${voiceShown.clientSessionId}:${voiceShown.serverEpoch}:${voiceShown.conversationId}:${voiceShown.selectionKey}`}
                         compact
                         chevron
                         startOnOpen={singleLine}
                         controller={controller}
-                        scope={voiceScope}
+                        scope={voiceShown}
                         available={
                           voiceExposure.key === voiceHostKey &&
                           voiceExposure.talk
@@ -5343,6 +5349,7 @@ export default function Conversation({
                         }
                         incognito={incognito}
                         disabled={busy}
+                        opening={!voiceScope}
                         running={isRunning}
                         onBusy={setTalkBusy}
                         context={

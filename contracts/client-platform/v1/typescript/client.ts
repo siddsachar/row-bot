@@ -5398,6 +5398,10 @@ export type SaveDesignExportSource = {
   "export_id": string;
   "kind": "design_export";
 };
+export type SaveMemoryExportSource = {
+  "kind": "memory_export";
+  "scope"?: string;
+};
 export type SavePageSource = {
   "kind": "page";
   "page_id": string;
@@ -6394,10 +6398,12 @@ export type TraceSpecialization = {
   "error_code"?: string;
   "evicted_skill_id"?: string;
   "job_id"?: string;
-  "kind": "skill_load" | "delegated_agent" | "media" | "resource_created" | "resource_bound" | "setup_needed" | "connect_apps" | "background_process" | "recording" | "video_edit" | "delivery" | "sandbox_job" | "sandbox_unprepared" | "question_answered" | "page" | "request_corrected" | "linked_conversation" | "video_project" | "setting_change" | "pinned_surface" | "row_bot_sandbox" | "sandbox_reply" | "computer_use_setup";
+  "kind": "skill_load" | "delegated_agent" | "media" | "resource_created" | "resource_bound" | "setup_needed" | "connect_apps" | "background_process" | "recording" | "video_edit" | "delivery" | "sandbox_job" | "sandbox_unprepared" | "question_answered" | "page" | "request_corrected" | "linked_conversation" | "video_project" | "setting_change" | "pinned_surface" | "row_bot_sandbox" | "sandbox_reply" | "computer_use_setup" | "memory_saved";
   "link_id"?: string;
   "media"?: Array<TraceMediaReference>;
   "media_kind"?: string;
+  "memory_action"?: "" | "added" | "updated" | "replaced" | "unchanged";
+  "memory_id"?: string;
   "newly_active"?: boolean | null;
   "outcome"?: "" | "answered" | "skipped" | "timed_out";
   "page_id"?: string;
@@ -10016,7 +10022,15 @@ export type SaveOffer = {
   "reference": string;
 };
 export type SaveOfferRequest = {
-  "source": SavePageSource | SaveDeliverySource | SaveDesignExportSource | SaveWorkflowWebhookSource | SaveContentSource;
+  "source": SavePageSource | SaveDeliverySource | SaveDesignExportSource | SaveWorkflowWebhookSource | SaveMemoryExportSource | SaveContentSource;
+};
+export type SavedMemoryUndoRequest = {
+  "message_id": string;
+};
+export type SavedMemoryUndoResult = {
+  "message": string;
+  "status": "forgotten" | "restored" | "gone" | "unavailable";
+  "subject": string;
 };
 export type ScheduledPostCancelled = {
   "cancelled": true;
@@ -20447,6 +20461,17 @@ const wireDefs: Record<string, any> = {
 "title": "SaveDesignExportSource",
 "type": "object",
 },
+"SaveMemoryExportSource": {
+"additionalProperties": false,
+"description": "Memories as a .zip of Markdown files with memories.json and a report (5.6 F3). The scope is Knowledge's:\nempty for every memory, \"general\" for memories of no project, or one project's id for only its memories.",
+"properties": {
+"kind": {"const":"memory_export","title":"Kind","type":"string"},
+"scope": {"default":"","pattern":"^(|general|[A-Za-z0-9_-]{1,128})$","title":"Scope","type":"string"},
+},
+"required": ["kind"],
+"title": "SaveMemoryExportSource",
+"type": "object",
+},
 "SavePageSource": {
 "additionalProperties": false,
 "properties": {
@@ -22205,10 +22230,12 @@ const wireDefs: Record<string, any> = {
 "error_code": {"default":"","maxLength":80,"title":"Error Code","type":"string"},
 "evicted_skill_id": {"default":"","maxLength":180,"title":"Evicted Skill Id","type":"string"},
 "job_id": {"default":"","maxLength":64,"pattern":"^(prep-[0-9a-f]{8})?$","title":"Job Id","type":"string"},
-"kind": {"enum":["background_process","computer_use_setup","connect_apps","delegated_agent","delivery","linked_conversation","media","page","pinned_surface","question_answered","recording","request_corrected","resource_bound","resource_created","row_bot_sandbox","sandbox_job","sandbox_reply","sandbox_unprepared","setting_change","setup_needed","skill_load","video_edit","video_project"],"title":"Kind","type":"string"},
+"kind": {"enum":["background_process","computer_use_setup","connect_apps","delegated_agent","delivery","linked_conversation","media","memory_saved","page","pinned_surface","question_answered","recording","request_corrected","resource_bound","resource_created","row_bot_sandbox","sandbox_job","sandbox_reply","sandbox_unprepared","setting_change","setup_needed","skill_load","video_edit","video_project"],"title":"Kind","type":"string"},
 "link_id": {"default":"","maxLength":32,"pattern":"^([0-9a-f]{32})?$","title":"Link Id","type":"string"},
 "media": {"items":{"$ref":"#/$defs/TraceMediaReference"},"maxItems":8,"title":"Media","type":"array"},
 "media_kind": {"default":"","maxLength":64,"title":"Media Kind","type":"string"},
+"memory_action": {"default":"","enum":["","added","replaced","unchanged","updated"],"title":"Memory Action","type":"string"},
+"memory_id": {"default":"","maxLength":128,"pattern":"^[A-Za-z0-9_-]{0,128}$","title":"Memory Id","type":"string"},
 "newly_active": {"anyOf":[{"type":"boolean"},{"type":"null"}],"default":null,"title":"Newly Active"},
 "outcome": {"default":"","enum":["","answered","skipped","timed_out"],"title":"Outcome","type":"string"},
 "page_id": {"default":"","maxLength":64,"pattern":"^(page-[0-9a-f]{8})?$","title":"Page Id","type":"string"},
@@ -29334,10 +29361,31 @@ const wireSchemas: Record<string, any> = {
 "additionalProperties": false,
 "description": "Ask for one file to save, the one way every Download and Export button saves (5.3.3).",
 "properties": {
-"source": {"discriminator":{"mapping":{"content":"#/$defs/SaveContentSource","delivery":"#/$defs/SaveDeliverySource","design_export":"#/$defs/SaveDesignExportSource","page":"#/$defs/SavePageSource","workflow_webhook":"#/$defs/SaveWorkflowWebhookSource"},"propertyName":"kind"},"oneOf":[{"$ref":"#/$defs/SaveContentSource"},{"$ref":"#/$defs/SaveDeliverySource"},{"$ref":"#/$defs/SaveDesignExportSource"},{"$ref":"#/$defs/SavePageSource"},{"$ref":"#/$defs/SaveWorkflowWebhookSource"}],"title":"Source"},
+"source": {"discriminator":{"mapping":{"content":"#/$defs/SaveContentSource","delivery":"#/$defs/SaveDeliverySource","design_export":"#/$defs/SaveDesignExportSource","memory_export":"#/$defs/SaveMemoryExportSource","page":"#/$defs/SavePageSource","workflow_webhook":"#/$defs/SaveWorkflowWebhookSource"},"propertyName":"kind"},"oneOf":[{"$ref":"#/$defs/SaveContentSource"},{"$ref":"#/$defs/SaveDeliverySource"},{"$ref":"#/$defs/SaveDesignExportSource"},{"$ref":"#/$defs/SaveMemoryExportSource"},{"$ref":"#/$defs/SavePageSource"},{"$ref":"#/$defs/SaveWorkflowWebhookSource"}],"title":"Source"},
 },
 "required": ["source"],
 "title": "SaveOfferRequest",
+"type": "object",
+},
+"SavedMemoryUndoRequest": {
+"additionalProperties": false,
+"description": "Undo or Redo on the Remembered chip: the save step's result message, read again by the server.",
+"properties": {
+"message_id": {"maxLength":256,"minLength":1,"title":"Message Id","type":"string"},
+},
+"required": ["message_id"],
+"title": "SavedMemoryUndoRequest",
+"type": "object",
+},
+"SavedMemoryUndoResult": {
+"additionalProperties": false,
+"properties": {
+"message": {"maxLength":512,"title":"Message","type":"string"},
+"status": {"enum":["forgotten","gone","restored","unavailable"],"title":"Status","type":"string"},
+"subject": {"maxLength":256,"title":"Subject","type":"string"},
+},
+"required": ["message","status","subject"],
+"title": "SavedMemoryUndoResult",
 "type": "object",
 },
 "ScheduledPost": {
@@ -31205,6 +31253,10 @@ export const readComposerCommand = (base: string, proof: SessionProof, conversat
   jsonRequest(base, `/conversations/${id(conversation)}/composer/command`, 'SlashCommandResult', proof, 'POST', body, undefined, signal);
 export const undoSettingChange = (base: string, proof: SessionProof, conversation: string, body: SettingChangeUndoRequest, signal?: AbortSignal): Promise<SettingChangeUndoResult> =>
   jsonRequest(base, `/conversations/${id(conversation)}/setting-changes/undo`, 'SettingChangeUndoResult', proof, 'POST', validateWire<SettingChangeUndoRequest>('SettingChangeUndoRequest', body), undefined, signal);
+export const forgetSavedMemory = (base: string, proof: SessionProof, conversation: string, body: SavedMemoryUndoRequest, signal?: AbortSignal): Promise<SavedMemoryUndoResult> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/saved-memories/undo`, 'SavedMemoryUndoResult', proof, 'POST', validateWire<SavedMemoryUndoRequest>('SavedMemoryUndoRequest', body), undefined, signal);
+export const restoreSavedMemory = (base: string, proof: SessionProof, conversation: string, body: SavedMemoryUndoRequest, signal?: AbortSignal): Promise<SavedMemoryUndoResult> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/saved-memories/redo`, 'SavedMemoryUndoResult', proof, 'POST', validateWire<SavedMemoryUndoRequest>('SavedMemoryUndoRequest', body), undefined, signal);
 export const getGuidePage = (base: string, proof: SessionProof, route: string, signal?: AbortSignal): Promise<GuidePageView> =>
   jsonRequest(base, '/guides/page' + query({route}), 'GuidePageView', proof, 'GET', undefined, undefined, signal);
 export const openConversation = (base: string, proof: SessionProof, conversation: string, signal?: AbortSignal): Promise<ConversationOpenView> =>
