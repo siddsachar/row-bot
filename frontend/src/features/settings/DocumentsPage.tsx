@@ -191,7 +191,7 @@ export default function DocumentsPage({
       );
     }
   };
-  // "Add and process" (F26): once the queue lists the new batch, open its
+  // "Add and read" (F26): once the queue lists the new batch, open its
   // processing review. The queue is already being read again for the upload,
   // so wait for that read rather than starting a second one.
   const processWhenListed = (batchId: string) => {
@@ -246,7 +246,7 @@ export default function DocumentsPage({
           <DocumentUploadPanel
             owner={uploads}
             onStaged={loadQueue}
-            // One list, one action (F26): the model that reads them sits beside "Add and process".
+            // One list, one action (F26): the model that reads them sits beside "Add and read".
             modelControl={modelControl}
             onAddAndProcess={
               processing && queue ? processWhenListed : undefined

@@ -46,7 +46,11 @@ function batchStatus(item: DocumentQueueItem) {
     return `${status} · cancelling`;
   // A failed document pauses the rest of its batch for the person to decide (B330).
   if (item.status === 'paused' && item.failed_count)
-    return `${status} · ${item.failed_count} failed · Process goes on with the rest`;
+    return `${status} · ${item.failed_count} failed · Start reading reads the rest`;
+  // A reviewed upload waits, paused, until the person starts reading it (5.6 P4):
+  // the same words as its documents and the project card.
+  if (item.status === 'paused' && item.id.startsWith('client_'))
+    return 'Not read yet';
   return status;
 }
 
@@ -591,13 +595,13 @@ export function DocumentJobs({
                 variant="ghost"
                 className="settings-link"
                 disabled={disabled}
-                aria-label={`Process ${batchTitle(item)}`}
+                aria-label={`Start reading ${batchTitle(item)}`}
                 onClick={() => onProcess?.(item)}
               >
-                Process
+                Start reading
               </Button>
             )}
-            {/* A batch waiting to be processed offers Process only, not Resume as well (F26). */}
+            {/* A batch waiting to be read offers Start reading only, not Resume as well (F26). */}
             {!terminal.has(item.status) && !canProcess(item) && (
               <Button
                 variant="ghost"
