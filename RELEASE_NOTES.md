@@ -34,14 +34,15 @@ one chat can run a whole project.
   one being recalled until you check it.
 - **Forget what a chat taught** - a chat's **⋯** menu has **Forget what Row-Bot learned from this chat…**. It counts
   the memories before you decide, and you can bring them back for 30 days or delete the copy sooner. Some memories
-  saved before 5.6 don't record their chat, and the review says how many.
+  saved before 5.6 don't record their chat, and the review says how many. The chat itself, earlier backups and notes you
+  wrote in your wiki vault stay.
 - **Where a memory came from** - a memory names the chat, document or import that taught it, and the last five
   times Row-Bot used it.
-- **A clearer Knowledge** - one header holds **Scope**, search and **+ Add**, above three views: **Memories** (graph
-  or list), **Review** and **Activity**. Clean-up suggestions are in Review. Activity says in plain words what
+- **A clearer Knowledge** - one header holds **Scope**, search and **+ Add**, above four views: **Memories** (graph
+  or list), **Documents**, **Review** and **Activity**. Clean-up suggestions are in Review. Activity says in plain words what
   Dream Cycle did and what changed, with the exact record under **Details**.
 - **Knowledge on a phone** - it is a row on Home, and a memory opens in a sheet with its links, where it came from
-  and its actions. Review, Activity and Scope work there too.
+  and its actions. Documents, Review, Activity and Scope work there too.
 - **The search model is in Settings › Models** - it finds your memories and your documents, so it moved there from
   Settings › Documents. When search isn't working, Row-Bot says the cause and links to the setting that fixes it.
 
