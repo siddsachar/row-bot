@@ -266,7 +266,7 @@ describe('knowledge exploration', () => {
       'All sources',
       'From documents',
       'From conversations',
-      'Saved by you',
+      'Saved by you or by Row-Bot',
     ]);
     await user.selectOptions(source, 'extraction');
     expect(listedMemories()).toEqual(['Alpha project']);

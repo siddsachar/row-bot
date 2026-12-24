@@ -28,7 +28,9 @@ const ROW_HEIGHT = 36;
 const OVERSCAN = 10;
 
 const SOURCES: Record<string, string> = {
-  manual: 'Saved by you',
+  // What the person typed here and what Row-Bot saved with its memory tool: the
+  // record can't tell them apart for good (an edit by either looks the same).
+  manual: 'Saved by you or by Row-Bot',
   extraction: 'From conversations',
   document: 'From documents',
   wiki: 'Wiki and Dream Cycle',

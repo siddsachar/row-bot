@@ -5,6 +5,7 @@ import type {
   KnowledgeMemoryProvenance,
   KnowledgeMemoryUse,
 } from '../../api/types';
+import { sourceWords } from './KnowledgeList';
 import { When, plural } from './home-format';
 import './memory-provenance.css';
 
@@ -90,7 +91,7 @@ function originLine(
     case 'chat':
       return inChat('Learned in');
     case 'manual':
-      return chat ? inChat('Saved in') : 'Saved by you or by Row-Bot';
+      return chat ? inChat('Saved in') : sourceWords('manual');
     case 'document':
       if (!document || document.state === 'unknown' || !document.name)
         return 'Learned from a document';

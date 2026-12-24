@@ -531,6 +531,33 @@ describe('where a memory came from and where it was used (5.6 F1)', () => {
     },
   );
 
+  it('the header and the origin say who saved it in the same words', async () => {
+    const user = userEvent.setup();
+    render(
+      <KnowledgeHome
+        {...props({
+          loadDetail: vi.fn(async (id: string) => ({
+            ...detail(id),
+            source: 'live',
+            source_bucket: 'manual' as const,
+          })),
+          loadProvenance: vi.fn(async () =>
+            provenance({ origin: 'manual', conversation: null }),
+          ),
+        })}
+      />,
+    );
+    const inspector = await openMemory(user, 'Alpha project');
+    expect(
+      await within(inspector).findByRole('region', {
+        name: 'Where it came from',
+      }),
+    ).toHaveTextContent('Saved by you or by Row-Bot, ');
+    expect(inspector).toHaveAccessibleDescription(
+      'Fact · Saved by you or by Row-Bot',
+    );
+  });
+
   it('a memory never recalled says so, and a failed read leaves the panel be', async () => {
     const user = userEvent.setup();
     let fail = false;
