@@ -4363,6 +4363,13 @@ button.attachment-tile-face:hover {
   color: var(--text-muted);
   font-size: var(--text-12);
 }
+.attachment-tile-text small[data-cut] {
+  color: var(--status-warning-text);
+}
+/* Room for "Sees 1–939 of 2,400 paragraphs". */
+.attachment-tile[data-cut] .attachment-tile-face {
+  max-width: 280px;
+}
 .attachment-tile[data-state='failed'] .attachment-tile-face {
   padding-inline-end: 44px;
   background: var(--status-danger-background);

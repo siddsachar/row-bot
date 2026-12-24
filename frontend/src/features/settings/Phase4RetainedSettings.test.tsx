@@ -3373,6 +3373,26 @@ it('removes a downloaded voice model only after a confirm, and offers it only on
   );
 });
 
+it('names a saved documents model that is not in the list, never its raw reference', () => {
+  mutation.page = 'documents';
+  render(
+    <OverlayProvider>
+      <DocumentModelSetting
+        snapshot={{
+          ...snapshot.documents,
+          processing_model: 'model:openai:gpt-4o',
+        }}
+        mutation={mutation}
+        models={[]}
+      />
+    </OverlayProvider>,
+  );
+  const picker = screen.getByLabelText('Read documents with', { exact: true });
+  expect(picker).toHaveDisplayValue('gpt-4o (not available)');
+  expect(picker).toHaveValue('model:openai:gpt-4o');
+  expect(picker.textContent).not.toContain('model:');
+});
+
 it('picks the model for documents next to the queue and saves at once (U45)', async () => {
   mutation.page = 'documents';
   // Nothing picked is the default: no "Reset … to default" until a model is.
