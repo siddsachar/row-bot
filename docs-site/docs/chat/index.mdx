@@ -224,6 +224,13 @@ Attach files with **+ › Attach file**, by dropping them on the conversation, o
 
 Row-Bot reads pictures, PDFs, Word documents (.docx), EPUB books, web pages, text and code files, and tables (.csv, .tsv, .xlsx, .xls, .json, .jsonl), up to 200 MB each. Older Word files (.doc) can't be read: save them as .docx first. A file's text goes into the message, up to about a third of what the model can take in. A longer file is cut at a whole page, line, paragraph or section, and its tile says how much the model sees, such as **Sees 1–15 of 310 pages**. Row-Bot is told what's missing and reads the rest of the file when a question needs it.
 
+To use a document in every chat, choose **Keep in Knowledge** (the books icon) on its tile, on the message you sent it with, or on its row in **Library › Media › Uploads**. It works for PDFs, Word documents (.docx), EPUB books, web pages, and text and Markdown files. Row-Bot first shows which model would read it, where that model runs, and about how many reads it takes. Nothing starts until you choose:
+
+- **Read all** reads every page, writes a summary you can check, and remembers what it learns.
+- **Only make it searchable** lets any chat find passages in it. No model reads it, and there is no summary.
+
+Row-Bot keeps its own copy, so nothing is uploaded again and deleting the chat doesn't remove it. A file that is already there says **Already in Knowledge** and links to its page. See [Knowledge](/docs/knowledge).
+
 ## Context And Usage
 
 The small ring beside **Send** shows how much of the model's context the conversation fills. It appears after the first reply, and the mark on it shows where compaction starts.

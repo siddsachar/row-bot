@@ -617,7 +617,8 @@ def document_store(tmp_path, monkeypatch):
             (jobs[1].id,),
         )
         conn.execute(
-            "INSERT INTO document_records VALUES(?,?,?,?,?,?,?,?)",
+            "INSERT INTO document_records (document_id,original_name,stored_name,staged_path,"
+            "content_sha256,size_bytes,searchable_at,completed_at) VALUES(?,?,?,?,?,?,?,?)",
             (
                 "orphan",
                 "/private/other/orphan.txt",
@@ -771,7 +772,8 @@ def test_document_record_reconciliation_changes_revision(document_store):
     page = views.list_saved_documents(limit=1)
     with sqlite3.connect(service.db_path) as conn:
         conn.execute(
-            "INSERT INTO document_records VALUES(?,?,?,?,?,?,?,?)",
+            "INSERT INTO document_records (document_id,original_name,stored_name,staged_path,"
+            "content_sha256,size_bytes,searchable_at,completed_at) VALUES(?,?,?,?,?,?,?,?)",
             (
                 jobs[0].id,
                 jobs[0].original_name,
@@ -793,7 +795,8 @@ def test_document_full_library_search_and_paging(document_store):
     service, jobs = document_store
     with sqlite3.connect(service.db_path) as conn:
         conn.executemany(
-            "INSERT INTO document_records VALUES(?,?,?,?,?,?,?,?)",
+            "INSERT INTO document_records (document_id,original_name,stored_name,staged_path,"
+            "content_sha256,size_bytes,searchable_at,completed_at) VALUES(?,?,?,?,?,?,?,?)",
             [
                 (
                     f"record-{i:04}",
