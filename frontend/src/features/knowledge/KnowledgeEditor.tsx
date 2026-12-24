@@ -340,7 +340,7 @@ export default function KnowledgeEditor({
               onChange={(e) => session.setField('subject', e.target.value)}
             />
           </Field>
-          <Field label="Entity type">
+          <Field label="Type">
             <Select
               value={state.draft.entity_type}
               disabled={locked}

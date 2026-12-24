@@ -2284,7 +2284,7 @@ test.describe('Knowledge settings', () => {
         .getByRole('group', { name: 'Phase 4 knowledge 000', exact: true }),
     ).toBeVisible();
 
-    // Status and memory type filters.
+    // Status and Kept as filters.
     await page.getByRole('radio', { name: 'Memories', exact: true }).click();
     await page.getByRole('radio', { name: 'List', exact: true }).click();
     const list = page.getByRole('table', {
@@ -2309,7 +2309,7 @@ test.describe('Knowledge settings', () => {
       .getByRole('combobox', { name: 'Status', exact: true })
       .selectOption('');
     await filters
-      .getByRole('combobox', { name: 'Memory type', exact: true })
+      .getByRole('combobox', { name: 'Kept as', exact: true })
       .selectOption('core');
     await expect(
       list.getByRole('button', { name: 'Phase 4 knowledge 000', exact: true }),

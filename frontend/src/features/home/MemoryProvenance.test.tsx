@@ -23,7 +23,7 @@ function provenance(): KnowledgeMemoryProvenance {
     project_id: '',
     learned_at: '2026-09-01T10:00:00Z',
     changed_at: '2026-09-01T10:00:00Z',
-    recall_count: 2,
+    recall_count: null,
     last_recalled_at: '2026-09-20T10:00:00Z',
     uses_availability: 'available',
     uses: [
@@ -77,4 +77,34 @@ it('stands alone in a phone’s memory sheet: it reads, links and keeps long cha
     (element) => (element as HTMLElement).style.width,
   );
   expect(sized).toEqual([]);
+});
+
+it.each([
+  ['its time alone', { uses: [] }, 'None of its recent uses were kept.'],
+  ['a use alone', { last_recalled_at: '' }, 'A message from a channel'],
+  [
+    'its time, with its uses unreadable',
+    { uses_availability: 'corrupt' as const, uses: [] },
+    'Its recent uses can’t be read right now.',
+  ],
+])('never says a recalled memory wasn’t: %s', async (_, extra, also) => {
+  const load = vi.fn(async () => ({ ...provenance(), ...extra }));
+  render(<MemoryProvenance id="alpha" revision="r1" load={load} />);
+  const used = await screen.findByRole('region', { name: 'Where it was used' });
+  expect(used).toHaveTextContent(/Last recalled .*\d/);
+  expect(used).toHaveTextContent(also);
+  expect(used).not.toHaveTextContent('Not recalled yet');
+});
+
+it('doesn’t claim a memory was never recalled when that can’t be read', async () => {
+  const load = vi.fn(async () => ({
+    ...provenance(),
+    last_recalled_at: '',
+    uses_availability: 'corrupt' as const,
+    uses: [],
+  }));
+  render(<MemoryProvenance id="alpha" revision="r1" load={load} />);
+  const used = await screen.findByRole('region', { name: 'Where it was used' });
+  expect(used).toHaveTextContent('Its recent uses can’t be read right now.');
+  expect(used).not.toHaveTextContent('recalled');
 });

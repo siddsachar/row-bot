@@ -2548,6 +2548,12 @@ class MonitorDreamJournalEntry(WireModel):
     errors: list[Annotated[str, StringConstraints(max_length=512)]] = Field(
         max_length=20
     )
+    # What else the run did, counted; an older journal row has none of these.
+    replaced: int = Field(default=0, ge=0)
+    links_weakened: int = Field(default=0, ge=0)
+    links_removed: int = Field(default=0, ge=0)
+    insights: int = Field(default=0, ge=0)
+    prepared: int = Field(default=0, ge=0)
 
 
 class MonitorLogEntry(WireModel):
@@ -7267,6 +7273,8 @@ class RowBotSandboxView(WireModel):
     needs_model: bool = False
     # The person's sign-ins it may use, by name (SB4): copied into its own keychain entry when it was made.
     sign_ins: list[str] = Field(max_length=64)
+    # Those lent to it that it can't use now, and why.
+    sign_in_problems: list[RowBotSignInProblem] = Field(default_factory=list, max_length=64)
     # When it was saved as its starting point (X3), where Reset goes back to; none: Reset goes back to how it began.
     saved_at: float | None = None
     # When the idle pass will delete it, unused for 30 days (S4); set a week before, and none once it's started.
@@ -7300,6 +7308,14 @@ class RowBotSignInView(WireModel):
     provider_id: str = Field(min_length=1, max_length=80)
     name: str = Field(min_length=1, max_length=80)
     how: Literal["copied", "lent", "own_app"] = "copied"
+
+
+class RowBotSignInProblem(WireModel):
+    """A sign-in lent to a sandbox that it can't use: it ``ended``, so the person signs in again, or it was ``unread``
+    just now, when this computer's secret storage couldn't be read."""
+    provider_id: str = Field(min_length=1, max_length=80)
+    name: str = Field(min_length=1, max_length=80)
+    why: Literal["ended", "unread"]
 
 
 class RowBotSandboxPage(WireModel):

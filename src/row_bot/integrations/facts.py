@@ -273,7 +273,7 @@ def _mcp_refs(cfg: dict) -> list[str]:
     if source.get("marketplace") == "official":  # Imported from the Registry: judged by its namespace alone.
         return apps.registry_refs(str(source.get("registry_name") or ""))
     refs = apps.recipe_refs(cfg)
-    if source.get("marketplace") == "curated" and source.get("id"):
+    if source.get("marketplace") == "curated" and source.get("id") and not apps.customers_own(cfg):
         refs.insert(0, "curated:" + str(source["id"]).lower())
     return refs
 

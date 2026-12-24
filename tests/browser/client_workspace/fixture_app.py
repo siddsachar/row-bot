@@ -1772,6 +1772,8 @@ def _s3_stream(text: str, config: dict):
         if "unlisted recording" in text:
             # A recording of this chat that's running, with no card in the transcript (its turn is out of
             # the loaded window): the foot of the chat shows it, with Stop (5.6).
+            # It starts after the new chat has read its (empty) list, so the chat has to read it again.
+            time.sleep(1.5)
             record = recordings.start(thread, "browser", max_minutes=None, turn="",
                                       begin=lambda record, path: _S3Capture(record, path))
             record.started_at -= 12

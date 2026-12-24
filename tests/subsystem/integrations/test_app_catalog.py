@@ -182,6 +182,23 @@ def test_elevenlabs_is_known_by_any_of_its_addresses_and_says_what_its_permissio
     assert not apps.verified(app, apps.registry_refs("com.example/elevenlabs"))
 
 
+def test_a_host_customers_share_has_a_reviewed_address_of_its_own(tmp_path, monkeypatch):
+    """Without one, nothing there would be the vendor's any more, its own recipe included."""
+    row = {"id": "example", "name": "Example", "publisher": "Example", "category": "data", "summary": "An example.",
+           "refs": ["endpoint:mcp.example.test"], "variants": ["hosted_mcp"]}
+
+    def load(**listed):
+        path = tmp_path / "apps.json"
+        path.write_text(json.dumps({"schema_version": 2, "apps": [{**row, **listed}]}), encoding="utf-8")
+        monkeypatch.setattr(apps, "_PATH", path)
+        return apps.catalog.__wrapped__()[0]["example"]
+    assert load(shared_hosts=["mcp.example.test"], ways=[HOSTED]).shared_hosts == ("mcp.example.test",)
+    for listed in ({"shared_hosts": ["mcp.example.test"]}, {"shared_hosts": ["mcp.example.test"], "ways": [LOCAL]},
+                   {"shared_hosts": ["other.example.test"], "ways": [HOSTED]}):
+        with pytest.raises((ValueError, TypeError)):
+            load(**listed)
+
+
 HOSTED = {"kind": "hosted", "auth": "oauth", "endpoint": "https://mcp.example.test/mcp", "reviewed": "2026-12-24"}
 LOCAL = {"kind": "local", "auth": "api_key", "package": "npm:@example/mcp", "reviewed": "2026-12-24"}
 

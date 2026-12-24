@@ -4146,7 +4146,12 @@ export type MonitorDreamJournalEntry = {
   "enrichments": Array<MonitorDreamEnrichment>;
   "errors": Array<string>;
   "inferred_relations": Array<MonitorDreamRelation>;
+  "insights"?: number;
+  "links_removed"?: number;
+  "links_weakened"?: number;
   "merges": Array<MonitorDreamMerge>;
+  "prepared"?: number;
+  "replaced"?: number;
   "summary": string;
   "timestamp": string;
 };
@@ -5341,9 +5346,15 @@ export type RowBotSandboxView = {
   "row_bot_use"?: boolean;
   "sandbox_id": string;
   "saved_at"?: number | null;
+  "sign_in_problems"?: Array<RowBotSignInProblem>;
   "sign_ins": Array<string>;
   "status": "stopped" | "starting" | "running" | "failed";
   "url": string;
+};
+export type RowBotSignInProblem = {
+  "name": string;
+  "provider_id": string;
+  "why": "ended" | "unread";
 };
 export type RowBotSignInView = {
   "how"?: "copied" | "lent" | "own_app";
@@ -18350,7 +18361,12 @@ const wireDefs: Record<string, any> = {
 "enrichments": {"items":{"$ref":"#/$defs/MonitorDreamEnrichment"},"maxItems":50,"title":"Enrichments","type":"array"},
 "errors": {"items":{"maxLength":512,"type":"string"},"maxItems":20,"title":"Errors","type":"array"},
 "inferred_relations": {"items":{"$ref":"#/$defs/MonitorDreamRelation"},"maxItems":50,"title":"Inferred Relations","type":"array"},
+"insights": {"default":0,"minimum":0,"title":"Insights","type":"integer"},
+"links_removed": {"default":0,"minimum":0,"title":"Links Removed","type":"integer"},
+"links_weakened": {"default":0,"minimum":0,"title":"Links Weakened","type":"integer"},
 "merges": {"items":{"$ref":"#/$defs/MonitorDreamMerge"},"maxItems":50,"title":"Merges","type":"array"},
+"prepared": {"default":0,"minimum":0,"title":"Prepared","type":"integer"},
+"replaced": {"default":0,"minimum":0,"title":"Replaced","type":"integer"},
 "summary": {"maxLength":512,"title":"Summary","type":"string"},
 "timestamp": {"maxLength":128,"title":"Timestamp","type":"string"},
 },
@@ -20493,12 +20509,25 @@ const wireDefs: Record<string, any> = {
 "row_bot_use": {"default":false,"title":"Row Bot Use","type":"boolean"},
 "sandbox_id": {"pattern":"^box-[0-9a-f]{8}$","title":"Sandbox Id","type":"string"},
 "saved_at": {"anyOf":[{"type":"null"},{"type":"number"}],"default":null,"title":"Saved At"},
+"sign_in_problems": {"items":{"$ref":"#/$defs/RowBotSignInProblem"},"maxItems":64,"title":"Sign In Problems","type":"array"},
 "sign_ins": {"items":{"type":"string"},"maxItems":64,"title":"Sign Ins","type":"array"},
 "status": {"enum":["failed","running","starting","stopped"],"title":"Status","type":"string"},
 "url": {"maxLength":200,"title":"Url","type":"string"},
 },
 "required": ["name","pack","pack_name","problem","sandbox_id","sign_ins","status","url"],
 "title": "RowBotSandboxView",
+"type": "object",
+},
+"RowBotSignInProblem": {
+"additionalProperties": false,
+"description": "A sign-in lent to a sandbox that it can't use: it ``ended``, so the person signs in again, or it was ``unread``\njust now, when this computer's secret storage couldn't be read.",
+"properties": {
+"name": {"maxLength":80,"minLength":1,"title":"Name","type":"string"},
+"provider_id": {"maxLength":80,"minLength":1,"title":"Provider Id","type":"string"},
+"why": {"enum":["ended","unread"],"title":"Why","type":"string"},
+},
+"required": ["name","provider_id","why"],
+"title": "RowBotSignInProblem",
 "type": "object",
 },
 "RowBotSignInView": {
