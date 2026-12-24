@@ -24,6 +24,7 @@ export default function KnowledgeReview({
   onOpen,
   onEdit,
   onLifecycle,
+  suggestionsWaiting = false,
 }: {
   /** One page of the memories that need review. */
   load: (cursor?: string, signal?: AbortSignal) => Promise<EntitySummaryPage>;
@@ -39,6 +40,8 @@ export default function KnowledgeReview({
     action: KnowledgeLifecycleAction,
     subject: string,
   ) => Promise<boolean>;
+  /** Clean-up suggestions wait below: with nothing here, one quiet line. */
+  suggestionsWaiting?: boolean;
 }) {
   const [page, setPage] = useState<EntitySummaryPage | null>(null);
   const [error, setError] = useState('');
@@ -89,6 +92,17 @@ export default function KnowledgeReview({
   }
 
   const items = page?.availability === 'available' ? page.items : [];
+  if (
+    suggestionsWaiting &&
+    !error &&
+    page?.availability === 'available' &&
+    !items.length
+  )
+    return (
+      <p className="home-caption" role="status">
+        No other memories need review.
+      </p>
+    );
   return (
     <section
       className="knowledge-review"

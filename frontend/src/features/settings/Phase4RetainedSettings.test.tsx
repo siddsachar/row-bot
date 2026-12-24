@@ -46,6 +46,7 @@ import {
   type SettingsMutationIO,
 } from './SettingsSnapshotPanels';
 import { ComputerUseSetupCard } from './ComputerUseSetupCard';
+import type { SearchHealthRead } from '../knowledge/SearchHealth';
 import SearchModelSetting, { SearchModelMoved } from './SearchModelSetting';
 import { SettingsGroup } from './anatomy';
 
@@ -427,10 +428,12 @@ function SearchModel({
   snapshot: documents,
   mutation: io,
   memories = 0,
+  readHealth,
 }: {
   snapshot: SettingsSnapshot['documents'];
   mutation: SettingsMutationIO;
-  memories?: number;
+  memories?: number | null;
+  readHealth?: SearchHealthRead;
 }) {
   return (
     <>
@@ -440,6 +443,7 @@ function SearchModel({
           snapshot={documents}
           memories={memories}
           mutation={io}
+          readHealth={readHealth}
         />
       </SettingsGroup>
       <SearchModelSetting
@@ -2674,6 +2678,41 @@ it.each([
   },
 );
 
+it('the search model’s row says what stops search, as Knowledge does', async () => {
+  mutation.page = 'models';
+  const line = 'Search model changed: rebuild 312 memories.';
+  render(
+    <MemoryRouter>
+      <SearchModel
+        snapshot={{
+          ...snapshot.documents,
+          local_runtime: { state: 'ready', detail: 'Loaded.' },
+        }}
+        mutation={mutation}
+        readHealth={async () => ({
+          schema_version: 1,
+          state: 'needs_rebuild',
+          line,
+          detail: '',
+          action: {
+            kind: 'rebuild',
+            label: 'Rebuild',
+            href: '/settings/models#search-index',
+          },
+        })}
+      />
+    </MemoryRouter>,
+  );
+  const row = (await screen.findByText(line)).closest<HTMLElement>(
+    '[data-setting-anchor]',
+  )!;
+  expect(row).toHaveAttribute('data-setting-anchor', 'search-model');
+  expect(within(row).getByRole('link', { name: 'Rebuild' })).toHaveAttribute(
+    'href',
+    '/settings/models#search-index',
+  );
+});
+
 it('while the search model is repaired, its row shows only the progress', async () => {
   mutation.page = 'models';
   mutation.downloads = vi.fn(async () => ({
@@ -2839,7 +2878,9 @@ it('Documents say where search runs: this computer, or the Row-Bot server (U7)',
     render(<SearchModel snapshot={snapshot.documents} mutation={mutation} />);
   const desktop = show();
   expect(
-    screen.getByText(/^On this computer, your documents never leave it\./),
+    screen.getByText(
+      /^Indexing and searching happen on this computer, and nothing is sent to do them\./,
+    ),
   ).toBeVisible();
   desktop.unmount();
   setPlace({ kind: 'hosted', host_name: 'PikaPods' });
@@ -2850,7 +2891,7 @@ it('Documents say where search runs: this computer, or the Row-Bot server (U7)',
   ).toHaveAttribute('aria-checked', 'true');
   expect(
     screen.getByText(
-      /^On your Row-Bot server at PikaPods, your documents never leave it\. Cloud sends/,
+      /^Indexing and searching happen on your Row-Bot server at PikaPods, and nothing is sent to do them\. Cloud sends/,
     ),
   ).toBeVisible();
   hosted.unmount();
@@ -2858,7 +2899,7 @@ it('Documents say where search runs: this computer, or the Row-Bot server (U7)',
   show();
   expect(
     screen.getByText(
-      /^On the computer Row-Bot runs on, your documents never leave it\./,
+      /^Indexing and searching happen on the computer Row-Bot runs on, and nothing is sent to do them\./,
     ),
   ).toBeVisible();
   expect(document.body).not.toHaveTextContent(/this computer/);
@@ -2903,6 +2944,22 @@ it.each([
     1,
     0,
     /^Your documents and memories will be sent to OpenAI to be indexed\. Search for your 1 memory has to be rebuilt with the new model, by OpenAI\./,
+  ],
+  [
+    'how many memories unknown',
+    'embedding.local_model',
+    'nomic-v1.5',
+    null,
+    0,
+    /^Search for your saved memories and documents has to be rebuilt with the new model, on this computer\. Until then they're found by their words\./,
+  ],
+  [
+    'how many documents unknown',
+    'embedding.local_model',
+    'nomic-v1.5',
+    18,
+    null,
+    /^Search for your saved memories and documents has to be rebuilt with the new model, on this computer\. Until then they're found by their words\./,
   ],
   ['nothing saved yet', 'embedding.local_model', 'nomic-v1.5', 0, 0, null],
 ] as const)(

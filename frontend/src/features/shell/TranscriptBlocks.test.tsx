@@ -223,3 +223,40 @@ it('offers Keep in Knowledge on a sent document, never on a recording (H2)', () 
       .map((button) => button.getAttribute('aria-label')),
   ).toEqual(['Keep notes.docx in Knowledge']);
 });
+
+it('keeps the words that streamed in as they are when their message is saved', () => {
+  const words = 'Let me look.\n\n- the notes\n- the plan';
+  const view = render(
+    <TranscriptBlocks blocks={[{ type: 'text', text: words }]} />,
+  );
+  const line = screen.getByText('Let me look.');
+  const item = screen.getByText('the plan');
+
+  view.rerender(
+    <TranscriptBlocks
+      blocks={[{ type: 'markdown', id: 'saved-block', text: words }]}
+    />,
+  );
+
+  // The same elements: they don't fade in again, and a selection stays.
+  expect(screen.getByText('Let me look.')).toBe(line);
+  expect(screen.getByText('the plan')).toBe(item);
+});
+
+it('goes by the saved ticks once a list ticked while it streamed is saved', () => {
+  const words = '- [ ] Book the room';
+  const view = render(
+    <TranscriptBlocks blocks={[{ type: 'text', text: words }]} />,
+  );
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Book the room' }));
+  expect(screen.getByRole('checkbox')).toBeChecked();
+
+  view.rerender(
+    <TranscriptBlocks
+      blocks={[{ type: 'markdown', id: 'saved-block', text: words }]}
+    />,
+  );
+
+  // That tick was on this screen only; left on, it would hide every later one.
+  expect(screen.getByRole('checkbox')).not.toBeChecked();
+});

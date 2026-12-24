@@ -10,7 +10,12 @@ import {
   type DocumentUploadOwner,
 } from '../knowledge/DocumentUploadPanel';
 import KnowledgeHome from './KnowledgeHome';
-import { chooseFrom, openView, props } from './knowledge-test-data';
+import {
+  chooseFrom,
+  openView,
+  props,
+  windowWidth,
+} from './knowledge-test-data';
 
 // Knowledge's header over the real Documents view (C1 inside B2), with a
 // stand-in for a document's own page (C2, tested on its own).
@@ -205,6 +210,32 @@ it("choosing a view, a project or files to add leaves a document's page", async 
   await user.selectOptions(
     screen.getByRole('combobox', { name: 'Scope' }),
     'general',
+  );
+  expect(await screen.findByText('Documents in general memory')).toBeVisible();
+  expect(page()).toBeNull();
+});
+
+it("on a phone too, choosing a view or a project leaves a document's page", async () => {
+  windowWidth(390);
+  const user = userEvent.setup();
+  open([item('one', 'report.pdf')], { projectNames: { garden: 'Garden' } });
+  const openReport = async () => {
+    await user.click(
+      await screen.findByRole('button', { name: 'Open report.pdf' }),
+    );
+    await waitFor(() => expect(page()).toBeVisible());
+  };
+  await user.click(screen.getByRole('radio', { name: 'Documents' }));
+  await openReport();
+  await user.click(screen.getByRole('radio', { name: 'Memories' }));
+  await user.click(screen.getByRole('radio', { name: 'Documents' }));
+  await screen.findByRole('button', { name: 'Open report.pdf' });
+  expect(page()).toBeNull();
+
+  await openReport();
+  await user.click(screen.getByRole('button', { name: /^Scope: / }));
+  await user.click(
+    await screen.findByRole('menuitem', { name: 'General, no project' }),
   );
   expect(await screen.findByText('Documents in general memory')).toBeVisible();
   expect(page()).toBeNull();

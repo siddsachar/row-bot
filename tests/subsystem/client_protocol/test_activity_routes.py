@@ -28,8 +28,8 @@ def _decided(outcome: str, by: str = "person", **fields):
 def log(tmp_path, monkeypatch, service):
     from row_bot import threads
 
-    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
     (tmp_path / "data").mkdir()
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
     chat = threads.create_thread("Tidy my files", thread_id="chat-activity", seed_default_skills=False)
     now = time.time()
     calls = [
@@ -117,8 +117,8 @@ def test_only_a_signed_in_session_clears_the_log(service, log):
 def test_a_call_nobody_was_asked_about_shows_no_tool_name_or_arguments(service, tmp_path, monkeypatch):
     """W19: "Agent wait · run id: ; timeout seconds: 60". The client says such a call in its chat steps' words;
     an approval's own label and description stay, and the CSV keeps a readable title."""
-    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
     (tmp_path / "data").mkdir()
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
     activity_log.record(activity_log.ToolCall(call_id="w1", tool="agent_wait", thread_id="chat-w", at=time.time() - 9,
                                               args={"run_id": "", "timeout_seconds": 60, "include_events": True}))
     activity_log.record(activity_log.ToolCall(call_id="w2", tool="delete_file", thread_id="chat-w", at=time.time(),

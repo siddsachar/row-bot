@@ -277,7 +277,13 @@ export function Publisher({ entry }: { entry: IntegrationEntry }) {
   if (label === 'community')
     return (
       <span className="app-publisher" title={tip(publisher)}>
-        {entry.publisher ? `${text} · ${entry.publisher}` : text}
+        {[
+          text,
+          entry.publisher,
+          entry.not_made_by && `Not made by ${entry.not_made_by}`,
+        ]
+          .filter(Boolean)
+          .join(' · ')}
       </span>
     );
   return (

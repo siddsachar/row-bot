@@ -11,8 +11,8 @@ import { fixtureHeaders } from './surface-helpers';
 /*
  * 5.6 Projects on a phone (P11): what a computer does with a project, a phone
  * does too. The Library filters by project from a button beside its search,
- * a workflow's sheet puts it in a project, and Knowledge filters by project
- * from a button beside its search. Every change goes through the real server.
+ * a workflow's sheet puts it in a project, and Knowledge's Scope, in its
+ * header, shows one project's memories. Every change goes through the real server.
  */
 
 async function views(page: Page, info: TestInfo, name: string) {
@@ -152,7 +152,7 @@ for (const phone of PHONES)
       ).toBeVisible();
 
       // Knowledge from the project's Memory card: filtered to it, and the
-      // button beside the search chooses another.
+      // button in its header chooses another.
       await page.goto('/app-v2/projects');
       // A row is named with its chats and when it was last used.
       await page
@@ -181,10 +181,11 @@ for (const phone of PHONES)
       await choices
         .getByRole('menuitem', { name: 'Everything', exact: true })
         .tap();
-      // Every memory again, and the line naming the project is gone.
+      // Every memory again, and the button no longer names the project.
+      await expect(memories).toHaveCount(0);
       await expect(
-        page.getByText(`Learned in ${name}`, { exact: true }),
-      ).toHaveCount(0);
+        page.getByRole('button', { name: 'Scope: Everything', exact: true }),
+      ).toBeVisible();
       await expect(
         page.getByRole('list', { name: 'Memories' }).getByRole('listitem'),
       ).not.toHaveCount(0);

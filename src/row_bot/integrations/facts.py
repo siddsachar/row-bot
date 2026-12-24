@@ -12,6 +12,7 @@ import copy
 import hashlib
 import os
 import re
+import sqlite3
 import threading
 from urllib.parse import urlsplit
 
@@ -104,7 +105,9 @@ def entry(kind: str, owner_ref: str, name: str, **fields) -> dict:
         "verified": False, "featured_rank": None, "setup_tier": 0, "updated_at": 0, "popularity": 0, "signals": None, "identities": [],
         # Search: other names it is known by, whether it needs an account or key, and the quality facts.
         "keywords": [], "sign_in": "unknown", "has_icon": False, "pushed_at": 0, "archived": False, "fork": False,
-        "first_published": 0, "fork_parent": "", "forks": 0, "icon": apps.letter(name)}
+        "first_published": 0, "fork_parent": "", "forks": 0, "icon": apps.letter(name),
+        # A community listing named after a vendor it doesn't belong to: that vendor's app id.
+        "not_made_by": ""}
     row.update(fields)
     return row
 
@@ -264,20 +267,81 @@ def _requirements(cfg: dict) -> list[dict]:
     return list(requirement_summaries(cfg))
 
 
-def _mcp_refs(cfg: dict) -> list[str]:
-    source = cfg.get("source") or {}
-    if source.get("marketplace") == "official":  # Imported from the Registry: judged by its namespace alone.
+def _record_refs(source: dict) -> list[str]:
+    """What names the app of the catalog record a connection says it was added from."""
+    if source.get("marketplace") == "official":  # The Registry checks who owns a namespace, not where a record points.
         return apps.registry_refs(str(source.get("registry_name") or ""))
-    refs = apps.recipe_refs(cfg)
-    if source.get("marketplace") == "curated" and source.get("id"):
-        refs.insert(0, "curated:" + str(source["id"]).lower())
-    return refs
+    return ["curated:" + str(source["id"]).lower()] if source.get("marketplace") == "curated" and source.get("id") else []
+
+
+def _at_its_record(cfg: dict) -> bool:
+    """Whether a connection still reaches, or runs, what the catalog record it says it was added from does. Its saved
+    word for that record is only text: an edited address, or an edited record, is no longer that app's. The record may
+    have moved since; an address the directory gives the same app is as good."""
+    from row_bot.integrations import index
+    from row_bot.mcp_client import marketplace
+    source = cfg.get("source") or {}
+    app = apps.match(_record_refs(source))
+    if app is not None and app in (apps.match(apps.recipe_refs(cfg)), (apps.way_of({**cfg, "source": {}}) or (None,))[0]):
+        return True
+    if source.get("marketplace") == "official":
+        try:
+            record = index.record(str(source.get("registry_name") or ""))
+        except (OSError, ValueError, sqlite3.Error):
+            record = None  # The local copy of the Registry can't be read: what it says is unknown.
+    else:
+        name = str(source.get("id") or "").lower()
+        record = next((entry for entry in marketplace.CURATED_STARTER_CATALOG if entry.id.lower() == name), None)
+    install = (record.install if record else None) or {}
+    if cfg.get("url") or install.get("url"):
+        return cfg.get("url") == install.get("url")
+    if cfg.get("bundle") or install.get("bundle"):  # A bundle is the record's by its file, checksum included.
+        one, other = ([(given.get("bundle") or {}).get(key) for key in ("url", "sha256")] for given in (cfg, install))
+        return all(one) and one == other and any("{bundle}/" in str(part) for part in (cfg.get("command"), *(cfg.get("args") or [])))
+    runs = apps.recipe_refs(cfg)
+    return bool(runs) and runs == apps.recipe_refs(install)
+
+
+def _in_use(cfg: dict) -> dict:
+    """A connection with only the address it reaches or the command it runs: the other, if one is saved too, is
+    never used, so it says nothing about what the connection is."""
+    from row_bot.mcp_client import config
+    local = config._normalize_transport(cfg.get("transport") or ("streamable_http" if cfg.get("url") else "stdio")) == "stdio"
+    return {key: item for key, item in cfg.items() if key not in ({"url"} if local else {"command", "args", "bundle"})}
+
+
+def _mcp_refs(cfg: dict) -> list[str]:
+    """What says which app a connection is: its own address or package, and the catalog record it was added from
+    while it is still at that record's address."""
+    named = _record_refs(cfg.get("source") or {})
+    if named and named[0].startswith("registry:") and apps.match(named) is None:
+        return named  # Another publisher's record at a vendor's address isn't the vendor's.
+    if named and (named[0].startswith("curated:") and apps.customers_own(cfg) or not _at_its_record(cfg)):
+        named = []
+    return named if named and named[0].startswith("registry:") else [*named, *apps.recipe_refs(cfg)]
+
+
+def _host(cfg: dict) -> str:
+    try:
+        return (urlsplit(str(cfg.get("url") or "")).hostname or "").lower()
+    except ValueError:
+        return ""
+
+
+def _own_name(name: str, cfg: dict, title: str, taken: set[str]) -> str:
+    """What a connection added by link is called when no directory app has its address: the name its server
+    gives itself, and its address only as a last resort. A name the person gave is kept, and so is the
+    address where the server's name says an app it isn't, or another connection's."""
+    if name.lower() != _host(cfg) or not title or apps.plain(title) in taken or apps.says_an_app(title):
+        return name
+    return title
 
 
 def _fingerprint() -> tuple:
     """Changes whenever an owner's stored state changes; cheap to compute."""
     from row_bot import skills
     from row_bot.data_paths import get_row_bot_data_dir
+    from row_bot.integrations import index
     from row_bot.mcp_client import config
     from row_bot.application.plugin_commands import _failed_to_load
     from row_bot.skills_hub.provenance import lockfile_path
@@ -295,7 +359,8 @@ def _fingerprint() -> tuple:
     except OSError:
         pass
     return (str(root), skills._client_library_fingerprint(), digest(config.CONFIG_PATH), digest(root / "plugin_state.json"),
-            digest(lockfile_path(create=False)), digest(root / "marketplace_cache.json"), tuple(packages),
+            digest(lockfile_path(create=False)), digest(root / "marketplace_cache.json"),
+            digest(index.folder() / "registry.json"), tuple(packages),  # Which address a Registry record gives.
             tuple(sorted(_failed_to_load())))
 
 
@@ -338,15 +403,34 @@ def _static(validate: Callable[[], None]) -> tuple[list[dict], list[dict]]:
     try:
         from row_bot.application.capability_configuration_controls import _revision, _server_id
         saved = config.read_saved_configuration()
+        named = {apps.plain(name) for name in saved.document.get("servers", {})}
         for name, cfg in saved.document.get("servers", {}).items():
             source = cfg.get("source") or {}
-            rows.append(entry("mcp", _server_id(name), name, source=str(source.get("marketplace") or "custom")[:80],
+            origin = str(source.get("marketplace") or "custom")[:80]
+            if origin == "curated" and not _at_its_record(_in_use(cfg)):
+                origin = "custom"  # Reviewed is the recipe, not wherever this connection goes now.
+            rows.append(entry("mcp", _server_id(name), name, source=origin,
                 description="Tools from an external MCP server.", enabled=cfg.get("enabled") is True, revision=_revision(saved),
                 target={"kind": "standalone"}, source_url=public_url(source.get("url")),
-                app=_app(_mcp_refs(cfg)), _mcp={"name": name, "cfg": cfg, "active": saved.document.get("enabled") is True}))
+                app=identity(cfg), _mcp={"name": name, "cfg": cfg, "active": saved.document.get("enabled") is True, "taken": named}))
     except (OSError, ValueError, KeyError, TypeError):
         errors.append({"source": "mcp", "status": "error", "message": "Row-Bot couldn't read your connections, so they aren't listed.", "fetched_at": None})
     return rows, errors
+
+
+def identity(cfg: dict) -> dict | None:
+    """The small public identity of the directory app a connection is; None for any other. Only an address the
+    directory lists (each region is one) or a reviewed reference makes it that app: another host of the vendor's
+    domain may be any customer's ("x.execute-api.us-east-1.api.aws"). Where each customer has a host of their own,
+    only the reviewed template, path included, is the vendor's."""
+    cfg = _in_use(cfg)
+    if not cfg.get("url") and not cfg.get("command"):
+        return None
+    refs, reviewed = _mcp_refs(cfg), apps.way_of(cfg)
+    app = apps.match(refs) or (reviewed[0] if reviewed else None)
+    if app is None:
+        return None
+    return app.ref(verified=bool(reviewed and reviewed[0] is app) or apps.verified(app, [ref for ref in refs if "{" not in ref]))
 
 
 def _app(refs: list[str]) -> dict | None:
@@ -582,6 +666,7 @@ def _reconcile(row: dict, validate: Callable[[], None], pending: dict, *, connec
 
 def _live(row: dict, statuses: dict, validate: Callable[[], None], pending: dict) -> dict:
     """Apply live runtime state, requirements and unfinished changes to static facts."""
+    from row_bot.mcp_client.safety import server_title
     row = copy.deepcopy(row)
     private = row.pop("_mcp", None)
     if private is not None:
@@ -593,6 +678,14 @@ def _live(row: dict, statuses: dict, validate: Callable[[], None], pending: dict
         row["blockers"] = row["blockers"] + ([] if excluded else mcp_blockers(setup, runtime, enabled=enabled))
         row.update(setup=setup, account_label=str((cfg.get("auth") or {}).get("label", ""))[:128],
                    lifecycle="installed" if enabled else "off", server=private["name"])  # Where its chat tools come from.
+        if row["app"] is None and row["parent_id"] is None:
+            # As accepted with its tools: a later connection never renames it. Until then, as it says now.
+            title = (server_title((cfg.get("tools") or {}).get("server_title")) if setup["catalog_accepted"]
+                     else runtime.get("title", ""))
+            row["name"] = _own_name(private["name"], cfg, title, private.get("taken", set()))
+            row["icon"] = apps.letter(row["name"])
+            if row["name"] != private["name"]:
+                row["description"] = f"A server at {_host(cfg)}, which gives itself this name."
     if row["parent_id"] is None:
         codes = {b["code"] for b in row["blockers"]}
         connected = private is not None and enabled and runtime.get("status") == "connected" and bool(runtime.get("tool_count"))

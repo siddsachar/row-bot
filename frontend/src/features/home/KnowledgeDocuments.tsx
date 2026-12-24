@@ -227,7 +227,8 @@ export default function KnowledgeDocuments({
   // Counts up when the documents changed, so the list reads itself again.
   const [changes, setChanges] = useState(0);
   const readAgain = () => setChanges((value) => value + 1);
-  // Nothing saved at all (not "nothing matches"): the intro shows.
+  // Nothing saved at all (not "nothing matches"), or no library made yet: the
+  // intro shows.
   const [empty, setEmpty] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const mounted = useRef(false);
@@ -438,7 +439,10 @@ export default function KnowledgeDocuments({
     ) => {
       setReads((value) => value + 1);
       if (!filter.query && !filter.status && !scope)
-        setEmpty(page.availability === 'available' && page.total === 0);
+        setEmpty(
+          page.availability === 'missing' ||
+            (page.availability === 'available' && page.total === 0),
+        );
     },
     [scope],
   );

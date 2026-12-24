@@ -94,8 +94,3 @@
 .knowledge-documents-review small {
   color: var(--text-secondary);
 }
-
-/* On a phone, until its Knowledge screen offers documents itself (E2). */
-.knowledge-phone-documents {
-  padding: 0 var(--space-3, 12px);
-}

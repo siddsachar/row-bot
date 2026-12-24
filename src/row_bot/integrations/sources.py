@@ -17,7 +17,7 @@ import time
 from urllib.parse import parse_qsl, urlsplit
 
 from row_bot.hosting import on_server
-from row_bot.integrations import apps, facts, icons, index, inputs, pack
+from row_bot.integrations import apps, facts, icons, index, inputs, pack, registry_rules
 from row_bot.integrations.safe import public_url
 
 
@@ -219,16 +219,19 @@ class _McpCatalog(Source):
         if canonical:  # A Registry record: its server part when it has no title, its owner as publisher.
             name = canonical.rpartition("/")[2] if name == canonical else name
             publisher = apps.publisher_of(canonical.partition("/")[0])
+        claimed = (apps.not_made_by(refs, name, canonical.rpartition("/")[2], about=entry.description)
+                   if canonical and app is None else None)
         supported = launchable(entry.install)
         known = metadata.get("auth_mode") in {"oauth", "api_key", "none"} or not (entry.install or {}).get("url") or bool(
             app and app.auth in {"oauth", "api_key", "none"})
         updated = index.epoch(metadata.get("updated_at", ""))
         shipped = shipped_signals(entry.url, canonical, updated)
         row = _available("mcp", entry.source + ":" + entry.id, name, app=app, source=entry.source,
+            not_made_by=claimed.id if claimed else "",
             verified=apps.verified(app, refs), setup_tier=0 if supported and known else 1 if supported else 2,
             updated_at=updated, icon=icons.entry_icon(app, metadata.get("icon", ""), name),
             # A Registry record is also known by its server part ("reddit-mcp-buddy"), as the index matches it.
-            keywords=[canonical.rpartition("/")[2]] if canonical else [], has_icon=bool(metadata.get("icon")),
+            keywords=[canonical.rpartition("/")[2], *metadata.get("also", ())] if canonical else [], has_icon=bool(metadata.get("icon")),
             sign_in=sign_in(entry.install, metadata.get("auth_mode", ""), entry.requires_auth),
             signals=shipped["signals"], pushed_at=shipped["pushed_at"], archived=shipped["archived"],
             fork_parent=shipped["fork_parent"], fork=shipped["fork"], first_published=shipped["first_published"],
@@ -251,8 +254,9 @@ class _McpCatalog(Source):
         return row, {"kind": "mcp", "entry": entry}
 
     def search(self, search: Search) -> Found:
+        from row_bot.mcp_client import registry_signals
         found = Found()
-        for entry in self.entries():
+        for entry in registry_signals.during(self.entries()):
             app = apps.match(["curated:" + entry.id.lower()] + apps.recipe_refs(entry.install))
             if matches(search.query, entry.id, entry.name, entry.description, entry.publisher, apps.text(app)):
                 found.add(*self.row(entry))
@@ -287,6 +291,7 @@ class Registry(_McpCatalog):
         return index.lookup(reference.removeprefix(self.id + ":"))
 
     def search(self, search: Search) -> Found:
+        from row_bot.mcp_client import registry_signals
         from row_bot.mcp_client.registry_snapshot import MAX_AGE, read_header
         try:
             results, total, current, hidden = index.search(search.query, everything=search.everything, labels=search.labels,
@@ -303,7 +308,7 @@ class Registry(_McpCatalog):
                 fetched_at=shipped.get("captured_at"), snapshot_version="v0.1" if shipped else "",
                 snapshot_digest=shipped.get("digest", ""))])
         found = Found(hidden=hidden)
-        for entry in results:
+        for entry in registry_signals.during(results):
             found.add(*self.row(entry))
         fetched = max(current["captured_at"], current.get("updated_at", 0))
         found.statuses.append(self.status(status="stale" if time.time() - fetched > MAX_AGE else "cached", fetched_at=fetched,
@@ -314,7 +319,7 @@ class Registry(_McpCatalog):
         """Records changed since the mirror's watermark (all of them when it is old), merged into
         a new index generation; then new Registry icons. Failure leaves the mirror as it was."""
         from datetime import datetime, timedelta, timezone
-        from row_bot.mcp_client import registry_snapshot
+        from row_bot.mcp_client import registry_signals, registry_snapshot
         current = index.ensure()
         try:
             mark = datetime.strptime(current["watermark"][:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
@@ -322,20 +327,27 @@ class Registry(_McpCatalog):
         except ValueError:
             fresh = False
         since = (mark - timedelta(minutes=10)).strftime("%Y-%m-%dT%H:%M:%SZ") if fresh else ""
-        result = registry_snapshot.sync(since=since, etag=current.get("etag", "") if since else "", cancelled=cancelled)
-        if not result["not_modified"]:
-            rows = {e.metadata["canonical_name"]: e for e in index.rows(current)} if since else {}
-            rows.update((e.metadata["canonical_name"], e) for e in result["entries"])
-            for name in result["deleted"]:
-                rows.pop(name, None)
-            current = index.build(rows.values(), captured_at=current["captured_at"], etag=result["etag"],
-                                  watermark=max(current["watermark"], result["watermark"], key=registry_snapshot.instant),
-                                  updated_at=time.time(), cancelled=cancelled)
+        changed = index.Staged()  # A long gap can change most of the Registry; it waits on disk, not in memory.
+        try:
+            result = registry_snapshot.sync(since=since, etag=current.get("etag", "") if since else "", cancelled=cancelled,
+                                            into=changed)
+            count = len(changed) + len(result["deleted"])
+            if not result["not_modified"]:
+                # What a release leaves out stays out (``registry_rules``).
+                known, deleted = (lambda: index.rows(current)) if since else tuple, set(result["deleted"])
+                left_out = registry_rules.settle((entry for entry in known() if index.canonical(entry) not in deleted),
+                                                 changed, lambda name: registry_signals.record(name)[0])
+                current = index.build(index.merged(known(), changed, deleted.union(*left_out.values())),
+                                      captured_at=current["captured_at"], etag=result["etag"],
+                                      watermark=max(current["watermark"], result["watermark"], key=registry_snapshot.instant),
+                                      updated_at=time.time(), cancelled=cancelled)
+        finally:
+            changed.close()
         try:  # The mirror is already updated; icons are a best-effort extra.
             cached = icons.cache_remote(index.icon_urls(current), cancelled=cancelled)["cached"]
         except (OSError, ValueError):
             cached = 0
-        return {"changed": len(result["entries"]) + len(result["deleted"]), "entries": current["count"], "icons": cached}
+        return {"changed": count, "entries": current["count"], "icons": cached}
 
 
 class WindowsConnectors(_McpCatalog):
@@ -516,7 +528,7 @@ class Native(Source):
 
     def search(self, search: Search) -> Found:
         from row_bot.application import plugin_commands
-        if search.refresh:  # Search online catalogs: the index is read again (no words of the search are sent).
+        if search.refresh:  # Refresh catalogs: the index is read again (no words of the search are sent).
             from row_bot.plugins import marketplace
             marketplace.fetch_index(force_refresh=True)
         found, cursor = Found(), None

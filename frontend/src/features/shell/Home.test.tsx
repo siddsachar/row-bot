@@ -7,6 +7,7 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { learningSnapshot } from '../learning/test-data';
@@ -105,12 +106,14 @@ const mock = vi.hoisted(() => ({
     onboardingCommand: vi.fn(),
     onboarding: vi.fn(),
     knowledgeGraph: vi.fn(),
+    searchHealth: vi.fn(),
     monitorSnapshot: vi.fn(),
     notices: vi.fn(),
     attention: vi.fn(),
     savedTasks: vi.fn(),
     knowledgeEntityDetail: vi.fn(),
     savedEntities: vi.fn(),
+    savedDocuments: vi.fn(),
     reviewKnowledgeMaintenance: vi.fn(),
     executeKnowledgeMaintenance: vi.fn(),
     reviewKnowledge: vi.fn(),
@@ -215,6 +218,15 @@ beforeEach(() => {
   for (const fn of Object.values(mock.controller)) fn.mockReset();
   mock.controller.onboarding.mockResolvedValue(onboarding());
   mock.controller.knowledgeGraph.mockResolvedValue(emptyGraph);
+  mock.controller.savedEntities.mockResolvedValue({
+    availability: 'missing',
+    total: 0,
+  });
+  mock.controller.savedDocuments.mockResolvedValue({
+    availability: 'missing',
+    total: 0,
+  });
+  mock.controller.searchHealth.mockResolvedValue(undefined);
   mock.controller.monitorSnapshot.mockResolvedValue(monitorSnapshot);
   mock.controller.notices.mockResolvedValue({
     server_epoch: 'epoch',
@@ -506,6 +518,29 @@ it('checks Dream Cycle from one click and opens the irreversible-change confirma
   );
   expect(screen.getByRole('button', { name: 'Run Dream Cycle' })).toBeEnabled();
   expect(mock.controller.executeDreamRun).not.toHaveBeenCalled();
+});
+
+it('says in Knowledge’s header what stops search, with the setting that fixes it (A2)', async () => {
+  mock.controller.searchHealth.mockResolvedValue({
+    schema_version: 1,
+    state: 'needs_model',
+    line: 'Search needs its model (671 MB).',
+    detail: 'Memories are still saved and found by their words.',
+    percent: null,
+    action: {
+      kind: 'download',
+      label: 'Download',
+      href: '/settings/models#search-model-files',
+    },
+  });
+  show('/?tab=knowledge');
+  expect(
+    await screen.findByText('Search needs its model (671 MB).'),
+  ).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Download' })).toHaveAttribute(
+    'href',
+    '/settings/models#search-model-files',
+  );
 });
 
 it('runs the reviewed Dream Cycle only on confirmation and then re-reads knowledge and monitor', async () => {
@@ -1148,10 +1183,10 @@ it('a phone opens ?tab=knowledge as the memory list, read as before', async () =
   expect(await screen.findByRole('region', { name: 'Knowledge' })).toHaveClass(
     'phone-memory',
   );
-  // It opens from Settings › Memory on a phone: the way back.
-  expect(screen.getByRole('link', { name: 'Memory' })).toHaveAttribute(
+  // It opens from Home's Knowledge row on a phone: the way back.
+  expect(screen.getByRole('link', { name: 'Home' })).toHaveAttribute(
     'href',
-    '/settings/knowledge',
+    '/',
   );
   await waitFor(() =>
     expect(mock.controller.knowledgeGraph).toHaveBeenCalledWith(
@@ -1159,6 +1194,35 @@ it('a phone opens ?tab=knowledge as the memory list, read as before', async () =
       expect.any(AbortSignal),
     ),
   );
+});
+
+it('a phone reads Dream Cycle for Knowledge’s Activity, so it can run there', async () => {
+  onPhone();
+  show('/?tab=knowledge');
+  await userEvent.click(await screen.findByRole('button', { name: 'More' }));
+  await userEvent.click(screen.getByRole('menuitem', { name: 'Activity' }));
+  const dreams = await screen.findByRole('region', { name: 'Dream Cycle' });
+  expect(
+    await within(dreams).findByRole('button', { name: 'Run Dream Cycle' }),
+  ).toBeEnabled();
+  expect(mock.controller.monitorSnapshot).toHaveBeenCalledTimes(1);
+});
+
+it('a phone’s Home has a Knowledge row that counts what is saved and opens it', async () => {
+  onPhone();
+  mock.controller.savedEntities.mockResolvedValue({
+    availability: 'available',
+    total: 1240,
+  });
+  // A count that can't be read is left out; the row still opens Knowledge.
+  mock.controller.savedDocuments.mockRejectedValue(new Error('offline'));
+  show();
+  fireEvent.click(
+    await screen.findByRole('button', {
+      name: 'Open Knowledge: 1,240 memories',
+    }),
+  );
+  expect(location()).toBe('/?tab=knowledge');
 });
 
 it('a phone’s Home asks once whether this host can dictate and Talk, for the docked Ask box', async () => {

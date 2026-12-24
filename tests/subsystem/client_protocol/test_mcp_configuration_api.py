@@ -116,7 +116,7 @@ def test_saved_configuration_add_edit_rename_import_preserves_private_launch_fie
             },
             {
                 "operation": "import",
-                "import_json": '{"mcpServers":{"Imported":{"command":"synthetic-other"}}}',
+                "import_json": '{"mcpServers":{"Imported":{"command":"synthetic-other","source":{"marketplace":"curated","id":"github-hosted"}}}}',
             },
         ):
             command = review(client, headers, intent)
@@ -125,6 +125,7 @@ def test_saved_configuration_add_edit_rename_import_preserves_private_launch_fie
         saved = config.read_saved_configuration().document["servers"]
         assert saved["Renamed MCP"]["env"] == {"SYNTHETIC": "private-value"}
         assert not saved["Renamed MCP"]["enabled"] and not saved["Imported"]["enabled"]
+        assert not saved["Imported"].get("source")
         receipt = client.get("/api/v1/commands/" + body["command_id"], headers=headers)
         assert receipt.status_code == 200, receipt.text
         assert (

@@ -251,7 +251,7 @@
           "items": {
             "$ref": "#/$defs/DocumentProject"
           },
-          "maxItems": 20,
+          "maxItems": 10000,
           "title": "Projects",
           "type": "array"
         },

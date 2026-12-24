@@ -116,10 +116,9 @@ class Knowledge:
 
 @pytest.fixture
 def knowledge(tmp_path, monkeypatch) -> Knowledge:
-    data_dir = tmp_path / "data"
-    data_dir.mkdir()
-    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(data_dir))
-    found = Knowledge(data_dir, monkeypatch)
+    # One data folder, as a real profile: ``service`` keeps its threads.db here too.
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
+    found = Knowledge(tmp_path, monkeypatch)
     found.read("doc-garden", "Garden notes.txt", ["Water the tomato beds at dawn.", "The tomato cage needs ties."])
     found.read("doc-acme", "Acme contract.pdf", ["The contract renews in March.", "Each invoice is due in 30 days."])
     return found
@@ -441,9 +440,40 @@ def test_a_projects_documents_are_found_in_a_library_longer_than_one_page(servic
     assert client.get("/api/v1/knowledge/documents", headers=headers,
                       params={"project": other, "limit": 2, "cursor": first["next_cursor"]}).status_code == 410
 
-    # General: in no open project. The two the fixture read, and every filler but one.
+    # General: in no project. The two the fixture read, and every filler but one.
     assert _listed(client, headers, project="general")["total"] == 2 + 59
     assert _listed(client, headers, project="no-such-project")["total"] == 0
+
+
+def test_a_document_and_the_memories_it_taught_are_in_the_same_projects(service, knowledge, monkeypatch) -> None:
+    from row_bot import chat_projects
+    from row_bot.project_memory import Scopes
+
+    client = _client(service)
+    _, headers = bootstrap(client)
+    garden, shed = _project(client, headers, "Garden"), _project(client, headers, "Shed")
+    for project in (garden, shed):
+        assert _add(client, headers, project, ["doc-garden"]).status_code == 200
+    # In both of its projects, still so in one the person archived, and never general.
+    revision = next(item["revision"] for item in client.get("/api/v1/projects", headers=headers).json()["items"]
+                    if item["id"] == shed)
+    assert client.post(f"/api/v1/projects/{shed}", headers=headers,
+                       json={"archived": True, "expected_revision": revision}).status_code == 200
+    names = {scope: [item["id"] for item in _listed(client, headers, project=scope)["items"]]
+             for scope in (garden, shed, "general")}
+    assert names == {garden: ["doc-garden"], shed: ["doc-garden"], "general": ["doc-acme"]}
+    assert Scopes().of({"subject": "Tomatoes", "source": "document:doc-garden"}) == {garden, shed}
+
+    # Projects that can't be read: no scope takes the document for its own or for general; Everything still lists it.
+    def unreadable():
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(chat_projects, "document_projects", unreadable)
+    assert Scopes().of({"subject": "Tomatoes", "source": "document:doc-garden"}) is None
+    for scope in (garden, "general"):
+        refused = client.get("/api/v1/knowledge/documents", headers=headers, params={"project": scope})
+        assert refused.status_code == 503 and refused.json()["code"] == "dependency_unavailable", refused.text
+    assert _listed(client, headers)["total"] == 2
 
 
 def test_a_reviewed_upload_waiting_to_be_read_says_so_in_knowledge_and_the_project(service, knowledge) -> None:

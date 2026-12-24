@@ -2550,6 +2550,7 @@ export type IntegrationEntry = {
   "method"?: "hosted_sign_in" | "api_key" | "hosted" | "local" | "built_in" | "";
   "name": string;
   "next_action": IntegrationNextAction;
+  "not_made_by"?: string;
   "parent_id": string | null;
   "publisher": string;
   "readiness": "ready" | "needs_setup" | "needs_sign_in" | "needs_key" | "needs_runtime" | "needs_app" | "working" | "attention" | null;
@@ -2700,7 +2701,7 @@ export type KnowledgeGraphNode = {
   "id": string;
   "is_user": boolean;
   "orphan": boolean;
-  "project_id"?: string;
+  "project_ids"?: Array<string> | null;
   "relation_count": number;
   "revision": string;
   "source": "manual" | "extraction" | "document" | "wiki" | "import" | "other";
@@ -4186,7 +4187,12 @@ export type MonitorDreamJournalEntry = {
   "enrichments": Array<MonitorDreamEnrichment>;
   "errors": Array<string>;
   "inferred_relations": Array<MonitorDreamRelation>;
+  "insights"?: number;
+  "links_removed"?: number;
+  "links_weakened"?: number;
   "merges": Array<MonitorDreamMerge>;
+  "prepared"?: number;
+  "replaced"?: number;
   "summary": string;
   "timestamp": string;
 };
@@ -5381,9 +5387,15 @@ export type RowBotSandboxView = {
   "row_bot_use"?: boolean;
   "sandbox_id": string;
   "saved_at"?: number | null;
+  "sign_in_problems"?: Array<RowBotSignInProblem>;
   "sign_ins": Array<string>;
   "status": "stopped" | "starting" | "running" | "failed";
   "url": string;
+};
+export type RowBotSignInProblem = {
+  "name": string;
+  "provider_id": string;
+  "why": "ended" | "unread";
 };
 export type RowBotSignInView = {
   "how"?: "copied" | "lent" | "own_app";
@@ -5517,6 +5529,11 @@ export type ScheduledPost = {
   "target_url"?: string;
   "text"?: string;
   "username"?: string;
+};
+export type SearchHealthAction = {
+  "href": string;
+  "kind": "download" | "retry" | "rebuild" | "add_key" | "turn_on";
+  "label": string;
 };
 export type SearchHit = {
   "checkpoint_revision": string;
@@ -6455,6 +6472,8 @@ export type TraceAppRef = {
   "icon": string;
   "item_id": string;
   "name": string;
+  "no_app_from"?: string;
+  "publisher"?: string;
   "tool"?: string;
   "view"?: boolean;
 };
@@ -8818,7 +8837,7 @@ export type KnowledgeEntityDetail = {
   "last_evolved_at": string;
   "last_recalled_at": string;
   "last_user_modified_at": string;
-  "project_id"?: string;
+  "project_ids"?: Array<string> | null;
   "recall_count": number | null;
   "relation_count": number;
   "relations": Array<KnowledgeRelationPreview>;
@@ -8925,7 +8944,7 @@ export type KnowledgeMemoryProvenance = {
   "learned_at": string;
   "message_index": number | null;
   "origin": "chat" | "document" | "import" | "manual" | "dream_cycle" | "review" | "wiki" | "other";
-  "project_id": string;
+  "project_ids": Array<string> | null;
   "recall_count": number | null;
   "revision": string;
   "schema_version": 1;
@@ -10224,6 +10243,14 @@ export type ScheduledPostRetried = {
 };
 export type ScheduledPostRetry = {
   "without_media"?: boolean;
+};
+export type SearchHealthView = {
+  "action"?: SearchHealthAction | null;
+  "detail": string;
+  "line": string;
+  "percent"?: number | null;
+  "schema_version": 1;
+  "state": "ready" | "needs_model" | "downloading" | "loading" | "model_failed" | "needs_key" | "index_failed" | "needs_rebuild" | "memory_paused" | "catching_up";
 };
 export type SearchPage = {
   "has_more": boolean;
@@ -14826,7 +14853,7 @@ const wireDefs: Record<string, any> = {
 "index_current": {"anyOf":[{"maximum":9007199254740991,"minimum":0,"type":"integer"},{"type":"null"}],"title":"Index Current"},
 "index_total": {"anyOf":[{"maximum":9007199254740991,"minimum":0,"type":"integer"},{"type":"null"}],"title":"Index Total"},
 "name": {"maxLength":256,"title":"Name","type":"string"},
-"projects": {"items":{"$ref":"#/$defs/DocumentProject"},"maxItems":20,"title":"Projects","type":"array"},
+"projects": {"items":{"$ref":"#/$defs/DocumentProject"},"maxItems":10000,"title":"Projects","type":"array"},
 "record_state": {"enum":["job_only","partial","record_only","removed","saved"],"title":"Record State","type":"string"},
 "searchability": {"const":"unknown","title":"Searchability","type":"string"},
 "stage": {"maxLength":64,"title":"Stage","type":"string"},
@@ -15587,6 +15614,7 @@ const wireDefs: Record<string, any> = {
 "method": {"default":"","enum":["","api_key","built_in","hosted","hosted_sign_in","local"],"title":"Method","type":"string"},
 "name": {"maxLength":256,"title":"Name","type":"string"},
 "next_action": {"$ref":"#/$defs/IntegrationNextAction"},
+"not_made_by": {"default":"","maxLength":128,"title":"Not Made By","type":"string"},
 "parent_id": {"anyOf":[{"maxLength":512,"type":"string"},{"type":"null"}],"title":"Parent Id"},
 "publisher": {"maxLength":160,"title":"Publisher","type":"string"},
 "readiness": {"anyOf":[{"enum":["attention","needs_app","needs_key","needs_runtime","needs_setup","needs_sign_in","ready","working"],"type":"string"},{"type":"null"}],"title":"Readiness"},
@@ -15863,7 +15891,7 @@ const wireDefs: Record<string, any> = {
 "id": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Id","type":"string"},
 "is_user": {"title":"Is User","type":"boolean"},
 "orphan": {"title":"Orphan","type":"boolean"},
-"project_id": {"default":"","pattern":"^[A-Za-z0-9_-]{0,128}$","title":"Project Id","type":"string"},
+"project_ids": {"anyOf":[{"items":{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},"maxItems":10000,"type":"array"},{"type":"null"}],"title":"Project Ids"},
 "relation_count": {"maximum":9007199254740991,"minimum":0,"title":"Relation Count","type":"integer"},
 "revision": {"pattern":"^[0-9a-f]{64}$","title":"Revision","type":"string"},
 "source": {"enum":["document","extraction","import","manual","other","wiki"],"title":"Source","type":"string"},
@@ -18487,7 +18515,12 @@ const wireDefs: Record<string, any> = {
 "enrichments": {"items":{"$ref":"#/$defs/MonitorDreamEnrichment"},"maxItems":50,"title":"Enrichments","type":"array"},
 "errors": {"items":{"maxLength":512,"type":"string"},"maxItems":20,"title":"Errors","type":"array"},
 "inferred_relations": {"items":{"$ref":"#/$defs/MonitorDreamRelation"},"maxItems":50,"title":"Inferred Relations","type":"array"},
+"insights": {"default":0,"minimum":0,"title":"Insights","type":"integer"},
+"links_removed": {"default":0,"minimum":0,"title":"Links Removed","type":"integer"},
+"links_weakened": {"default":0,"minimum":0,"title":"Links Weakened","type":"integer"},
 "merges": {"items":{"$ref":"#/$defs/MonitorDreamMerge"},"maxItems":50,"title":"Merges","type":"array"},
+"prepared": {"default":0,"minimum":0,"title":"Prepared","type":"integer"},
+"replaced": {"default":0,"minimum":0,"title":"Replaced","type":"integer"},
 "summary": {"maxLength":512,"title":"Summary","type":"string"},
 "timestamp": {"maxLength":128,"title":"Timestamp","type":"string"},
 },
@@ -20630,12 +20663,25 @@ const wireDefs: Record<string, any> = {
 "row_bot_use": {"default":false,"title":"Row Bot Use","type":"boolean"},
 "sandbox_id": {"pattern":"^box-[0-9a-f]{8}$","title":"Sandbox Id","type":"string"},
 "saved_at": {"anyOf":[{"type":"null"},{"type":"number"}],"default":null,"title":"Saved At"},
+"sign_in_problems": {"items":{"$ref":"#/$defs/RowBotSignInProblem"},"maxItems":64,"title":"Sign In Problems","type":"array"},
 "sign_ins": {"items":{"type":"string"},"maxItems":64,"title":"Sign Ins","type":"array"},
 "status": {"enum":["failed","running","starting","stopped"],"title":"Status","type":"string"},
 "url": {"maxLength":200,"title":"Url","type":"string"},
 },
 "required": ["name","pack","pack_name","problem","sandbox_id","sign_ins","status","url"],
 "title": "RowBotSandboxView",
+"type": "object",
+},
+"RowBotSignInProblem": {
+"additionalProperties": false,
+"description": "A sign-in lent to a sandbox that it can't use: it ``ended``, so the person signs in again, or it was ``unread``\njust now, when this computer's secret storage couldn't be read.",
+"properties": {
+"name": {"maxLength":80,"minLength":1,"title":"Name","type":"string"},
+"provider_id": {"maxLength":80,"minLength":1,"title":"Provider Id","type":"string"},
+"why": {"enum":["ended","unread"],"title":"Why","type":"string"},
+},
+"required": ["name","provider_id","why"],
+"title": "RowBotSignInProblem",
 "type": "object",
 },
 "RowBotSignInView": {
@@ -20886,6 +20932,18 @@ const wireDefs: Record<string, any> = {
 },
 "required": ["account_id","action","id","post_at"],
 "title": "ScheduledPost",
+"type": "object",
+},
+"SearchHealthAction": {
+"additionalProperties": false,
+"description": "The setting that fixes it; a Download there still shows its size and asks.",
+"properties": {
+"href": {"maxLength":128,"title":"Href","type":"string"},
+"kind": {"enum":["add_key","download","rebuild","retry","turn_on"],"title":"Kind","type":"string"},
+"label": {"maxLength":32,"title":"Label","type":"string"},
+},
+"required": ["href","kind","label"],
+"title": "SearchHealthAction",
 "type": "object",
 },
 "SearchHit": {
@@ -22542,6 +22600,8 @@ const wireDefs: Record<string, any> = {
 "icon": {"maxLength":128,"title":"Icon","type":"string"},
 "item_id": {"maxLength":512,"minLength":1,"title":"Item Id","type":"string"},
 "name": {"maxLength":128,"title":"Name","type":"string"},
+"no_app_from": {"default":"","maxLength":128,"title":"No App From","type":"string"},
+"publisher": {"default":"","maxLength":160,"title":"Publisher","type":"string"},
 "tool": {"default":"","maxLength":128,"title":"Tool","type":"string"},
 "view": {"default":false,"title":"View","type":"boolean"},
 },
@@ -27022,7 +27082,7 @@ const wireSchemas: Record<string, any> = {
 "last_evolved_at": {"maxLength":128,"title":"Last Evolved At","type":"string"},
 "last_recalled_at": {"maxLength":128,"title":"Last Recalled At","type":"string"},
 "last_user_modified_at": {"maxLength":128,"title":"Last User Modified At","type":"string"},
-"project_id": {"default":"","pattern":"^[A-Za-z0-9_-]{0,128}$","title":"Project Id","type":"string"},
+"project_ids": {"anyOf":[{"items":{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},"maxItems":10000,"type":"array"},{"type":"null"}],"title":"Project Ids"},
 "recall_count": {"anyOf":[{"maximum":9007199254740991,"minimum":0,"type":"integer"},{"type":"null"}],"title":"Recall Count"},
 "relation_count": {"maximum":9007199254740991,"minimum":0,"title":"Relation Count","type":"integer"},
 "relations": {"items":{"$ref":"#/$defs/KnowledgeRelationPreview"},"maxItems":5,"title":"Relations","type":"array"},
@@ -27189,14 +27249,14 @@ const wireSchemas: Record<string, any> = {
 "learned_at": {"maxLength":128,"title":"Learned At","type":"string"},
 "message_index": {"anyOf":[{"maximum":2147483647,"minimum":0,"type":"integer"},{"type":"null"}],"title":"Message Index"},
 "origin": {"enum":["chat","document","dream_cycle","import","manual","other","review","wiki"],"title":"Origin","type":"string"},
-"project_id": {"pattern":"^[A-Za-z0-9_-]{0,128}$","title":"Project Id","type":"string"},
+"project_ids": {"anyOf":[{"items":{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},"maxItems":10000,"type":"array"},{"type":"null"}],"title":"Project Ids"},
 "recall_count": {"anyOf":[{"maximum":9007199254740991,"minimum":0,"type":"integer"},{"type":"null"}],"title":"Recall Count"},
 "revision": {"maxLength":64,"title":"Revision","type":"string"},
 "schema_version": {"const":1,"title":"Schema Version","type":"integer"},
 "uses": {"items":{"$ref":"#/$defs/KnowledgeMemoryUse"},"maxItems":5,"title":"Uses","type":"array"},
 "uses_availability": {"enum":["available","corrupt","missing","unavailable"],"title":"Uses Availability","type":"string"},
 },
-"required": ["app_label","availability","changed_at","conversation","document","entity_id","last_recalled_at","learned_at","message_index","origin","project_id","recall_count","revision","schema_version","uses","uses_availability"],
+"required": ["app_label","availability","changed_at","conversation","document","entity_id","last_recalled_at","learned_at","message_index","origin","project_ids","recall_count","revision","schema_version","uses","uses_availability"],
 "title": "KnowledgeMemoryProvenance",
 "type": "object",
 },
@@ -29982,6 +30042,21 @@ const wireSchemas: Record<string, any> = {
 "title": "ScheduledPostRetry",
 "type": "object",
 },
+"SearchHealthView": {
+"additionalProperties": false,
+"description": "Whether memories and documents can be searched by meaning: one state, its cause first.",
+"properties": {
+"action": {"anyOf":[{"$ref":"#/$defs/SearchHealthAction"},{"type":"null"}],"default":null},
+"detail": {"maxLength":512,"title":"Detail","type":"string"},
+"line": {"maxLength":256,"title":"Line","type":"string"},
+"percent": {"anyOf":[{"maximum":100,"minimum":0,"type":"integer"},{"type":"null"}],"default":null,"title":"Percent"},
+"schema_version": {"const":1,"title":"Schema Version","type":"integer"},
+"state": {"enum":["catching_up","downloading","index_failed","loading","memory_paused","model_failed","needs_key","needs_model","needs_rebuild","ready"],"title":"State","type":"string"},
+},
+"required": ["detail","line","schema_version","state"],
+"title": "SearchHealthView",
+"type": "object",
+},
 "SearchPage": {
 "additionalProperties": false,
 "properties": {
@@ -32284,6 +32359,8 @@ export const removeLocalModelRuntime = (base: string, proof: SessionProof, body:
   jsonRequest(base, '/local-runtime/remove', 'LocalModelRuntimeView', proof, 'POST', validateWire('LocalModelRemoveRequest', body), undefined, signal);
 export const repairLocalModelRuntime = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<LocalModelRuntimeView> =>
   jsonRequest(base, '/local-runtime/repair', 'LocalModelRuntimeView', proof, 'POST', undefined, undefined, signal);
+export const getSearchHealth = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<SearchHealthView> =>
+  jsonRequest(base, '/knowledge/search-health', 'SearchHealthView', proof, 'GET', undefined, undefined, signal);
 export const getSettingsDownloads = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<SettingsDownloadsView> =>
   jsonRequest(base, '/settings/downloads', 'SettingsDownloadsView', proof, 'GET', undefined, undefined, signal);
 export const getSpeechModels = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<SpeechModelsView> =>

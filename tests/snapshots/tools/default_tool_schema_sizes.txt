@@ -99,7 +99,7 @@ send_file: 1002
 speak: 1045
 start_process: 856
 stop_process: 306
-suggest_apps: 673
+suggest_apps: 666
 task_create: 1712
 task_delete: 277
 task_list: 430
@@ -128,4 +128,4 @@ workspace_read_file: 628
 workspace_write_file: 680
 youtube_search: 665
 youtube_transcript: 720
-TOTAL (130 tools): 91307
+TOTAL (130 tools): 91300

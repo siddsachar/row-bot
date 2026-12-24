@@ -323,7 +323,12 @@ export function TranscriptBlocks({
   return (
     <>
       {blocks.map((block, index) => {
-        const key = 'id' in block ? block.id : `stream-${index}`;
+        // Words keep their element by their place: the ones that streamed in have
+        // no ID until they're saved, and with a new key they'd be drawn anew.
+        const key =
+          block.type === 'text' || block.type === 'markdown'
+            ? `words-${index}`
+            : block.id;
         switch (block.type) {
           case 'text':
           case 'markdown':

@@ -1,13 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import {
-  ArrowDown,
-  ArrowUp,
-  FileText,
-  Laptop,
-  Plus,
-  Search,
-  Trash2,
-} from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowDown, ArrowUp, Plus, Search, Trash2 } from 'lucide-react';
 import type { KnowledgeGraphNode } from './KnowledgeHome';
 import { typeSlot } from './knowledge-palette';
 import { When, plural } from './home-format';
@@ -28,7 +20,9 @@ const ROW_HEIGHT = 36;
 const OVERSCAN = 10;
 
 const SOURCES: Record<string, string> = {
-  manual: 'Saved by you',
+  // What the person typed here and what Row-Bot saved with its memory tool: the
+  // record can't tell them apart for good (an edit by either looks the same).
+  manual: 'Saved by you or by Row-Bot',
   extraction: 'From conversations',
   document: 'From documents',
   wiki: 'Wiki and Dream Cycle',
@@ -64,8 +58,7 @@ type PhoneFilter = string;
  * Memory on a phone (D12 A): a searchable list. Search on top, a labelled
  * chip per kind (and Imported, when there are imported memories), and one
  * row per memory: a tap opens it in the editor, the bin deletes it after the
- * usual confirmation. The graph, import and clean-up stay on the computer.
- * `filter` sits beside the search (Knowledge's Project, P11).
+ * usual confirmation. Import and clean-up are in Knowledge's menu.
  */
 export function PhoneMemoryList({
   nodes,
@@ -74,10 +67,11 @@ export function PhoneMemoryList({
   onOpen,
   onDelete,
   onAdd,
+  onImport,
   onDocuments,
   onShowAll,
-  filter: extraFilter,
   none,
+  onShowEverything,
 }: {
   nodes: readonly KnowledgeGraphNode[];
   /** Every saved memory, also those not loaded. */
@@ -87,17 +81,18 @@ export function PhoneMemoryList({
   onOpen: (id: string) => void;
   onDelete?: (id: string, subject: string) => void;
   onAdd?: () => void;
-  /** Documents: the files Row-Bot searches and learns from (Settings › Documents). */
+  /** Import memories and Add documents: the empty list's other ways to start. */
+  onImport?: () => void;
   onDocuments?: () => void;
   /** Load the memories not loaded yet (only some are). */
   onShowAll?: () => void;
-  /** A filter's button beside the search: which project's memories show. */
-  filter?: ReactNode;
   /**
-   * What to say when that filter matches none while other memories exist: the
-   * search and filter stay, so another choice is one tap away.
+   * What to say when one project, or general memory, has none while other
+   * memories exist: the search stays, and Knowledge's header chooses another.
    */
   none?: string;
+  /** The way out of that: every memory again. */
+  onShowEverything?: () => void;
 }) {
   const [query, setQuery] = useState('');
   const [chosen, setChosen] = useState<PhoneFilter>('');
@@ -162,9 +157,14 @@ export function PhoneMemoryList({
       <div className="phone-memory-empty">
         <strong>No memories yet</strong>
         <p>Row-Bot remembers what it learns about you as you chat.</p>
-        {(onAdd || onDocuments) && (
+        {(onAdd || onImport || onDocuments) && (
           <div className="phone-memory-empty-actions">
             {onAdd && <Button onClick={onAdd}>Add memory</Button>}
+            {onImport && (
+              <Button variant="secondary" onClick={onImport}>
+                Import memories
+              </Button>
+            )}
             {onDocuments && (
               <Button variant="secondary" onClick={onDocuments}>
                 Add documents
@@ -196,7 +196,6 @@ export function PhoneMemoryList({
             onChange={(event) => setQuery(event.target.value)}
           />
         </form>
-        {extraFilter}
         {onAdd && (
           <IconButton
             label="Add memory"
@@ -205,17 +204,6 @@ export function PhoneMemoryList({
             onClick={onAdd}
           >
             <Plus size={20} aria-hidden />
-          </IconButton>
-        )}
-        {onDocuments && (
-          <IconButton
-            label="Documents"
-            hint="Documents: files Row-Bot can search and learn from"
-            variant="secondary"
-            className="phone-memory-add"
-            onClick={onDocuments}
-          >
-            <FileText size={20} aria-hidden />
           </IconButton>
         )}
       </div>
@@ -269,13 +257,20 @@ export function PhoneMemoryList({
             </li>
           ))}
         </ul>
+      ) : !needle && !total && none ? (
+        <p className="phone-memory-none">
+          <span>{none}</span>
+          {onShowEverything && (
+            <Button variant="secondary" onClick={onShowEverything}>
+              Show all
+            </Button>
+          )}
+        </p>
       ) : (
         <p className="phone-memory-none">
           {needle
             ? `No memory matches “${query.trim()}”.`
-            : !total && none
-              ? none
-              : 'No memories of this kind.'}
+            : 'No memories of this kind.'}
         </p>
       )}
       {onShowAll && nodes.length < total && (
@@ -290,10 +285,6 @@ export function PhoneMemoryList({
           </button>
         </p>
       )}
-      <p className="phone-memory-note">
-        <Laptop size={16} aria-hidden />
-        <span>The graph, import and clean-up are on your computer.</span>
-      </p>
     </>
   );
 }
@@ -494,7 +485,14 @@ export default function KnowledgeList({
                   {humanizeToken(node.entity_type)}
                 </span>
               </td>
-              <td>{sourceWords(node.source, node.source_label)}</td>
+              <td>
+                <span
+                  className="knowledge-list-source"
+                  title={sourceWords(node.source, node.source_label)}
+                >
+                  {sourceWords(node.source, node.source_label)}
+                </span>
+              </td>
               <td data-numeric="true">{node.relation_count}</td>
               <td>
                 <When value={node.updated_at} fallback="" />

@@ -19,7 +19,7 @@ def _modules(tmp_path, monkeypatch, reload_for_data_dir):
 
 def _meaning(kg, monkeypatch, scores: dict[str, float], *, mean: float = 0.45):
     """Matching by meaning, faked: these memories at these similarities; every other memory at ``mean``."""
-    def semantic_search(query, top_k=5, threshold=0.5, *, for_auto_recall=False, stats=None):
+    def semantic_search(query, top_k=5, threshold=0.5, *, for_auto_recall=False, stats=None, accept=None, calibrated_min=0.0):
         if stats is not None:
             stats["mean"] = mean
         hits = []
@@ -28,7 +28,7 @@ def _meaning(kg, monkeypatch, scores: dict[str, float], *, mean: float = 0.45):
                 entity = kg.get_entity(entity_id)
                 entity["score"] = score
                 hits.append(entity)
-        return hits[:top_k]
+        return list(filter(accept, hits))[:top_k]
 
     monkeypatch.setattr(kg, "semantic_search", semantic_search)
 
