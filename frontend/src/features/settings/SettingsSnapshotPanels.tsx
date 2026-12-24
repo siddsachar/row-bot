@@ -110,7 +110,7 @@ import type {
   TrackerEntryPage,
 } from '../../api/types';
 import { useWorkspaceActions } from '../shell/workspace-actions';
-import { favouritesFirst } from '../shell/model-choices';
+import { favouritesFirst, modelRefName } from '../shell/model-choices';
 import {
   Button,
   Disclosure,
@@ -6798,12 +6798,21 @@ export function DocumentModelSetting({
         next
           ? `Documents are read with ${
               models.find((model) => model.model_ref === next)?.label ??
-              String(next)
+              modelRefName(String(next))
             }`
           : 'Documents are read with your default model'
       }
       options={[
         { value: '', label: 'Default model' },
+        // The saved one, by its name, when it's no longer in the list.
+        ...(current && !models.some((model) => model.model_ref === current)
+          ? [
+              {
+                value: current,
+                label: `${modelRefName(current)} (not available)`,
+              },
+            ]
+          : []),
         // Favourites first, hidden models last (F10).
         ...favouritesFirst(models)
           .filter((model) => model.available || model.model_ref === current)
