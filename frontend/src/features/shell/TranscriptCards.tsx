@@ -551,7 +551,7 @@ function SettingCard({
   const runtime = useOptionalRuntime();
   const [state, setState] = useState<UndoState>('idle');
   const [note, setNote] = useState('');
-  const { label, before, after, href } = card.change;
+  const { label, before, after, href, action } = card.change;
   const turnedOn = before === 'Off' && after === 'On';
   async function undo() {
     if (!runtime || !conversation || !card.messageId || state === 'busy')
@@ -578,12 +578,25 @@ function SettingCard({
       className="transcript-card"
       data-kind="setting"
       role="group"
-      aria-label={state === 'undone' ? `Undone: ${label}` : `Changed ${label}`}
+      aria-label={
+        state === 'undone'
+          ? `Undone: ${action ? before : label}`
+          : action
+            ? after
+            : `Changed ${label}`
+      }
     >
       <Settings2 className="transcript-card-icon" aria-hidden />
       <div className="transcript-card-text">
         <span>
-          {state === 'undone' ? (
+          {action ? (
+            // An action says what it did, and what undoing it did.
+            state === 'undone' ? (
+              `Undone: ${before}`
+            ) : (
+              after
+            )
+          ) : state === 'undone' ? (
             <>
               Undone: <strong>{label}</strong> is back to {before}
             </>
@@ -607,7 +620,9 @@ function SettingCard({
                 ? 'Changed since: open Settings to change it'
                 : turnedOn
                   ? 'Turn it off again'
-                  : `Undo: back to ${before}`
+                  : action
+                    ? 'Undo'
+                    : `Undo: back to ${before}`
             }
             disabled={
               state === 'busy' ||

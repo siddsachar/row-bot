@@ -1392,6 +1392,23 @@ def _agent_runtime_guidance(tool_names: list[str]) -> str:
     )
 
 
+def _acts_on_row_bot() -> bool:
+    """Whether this chat can change Row-Bot itself: row_bot_update_setting is offered, and the chat's Agent Profile
+    and allowlist let it run (a read-only profile sees it and is refused). The same on every turn."""
+    from row_bot.tools.profile_policy import dispatch_refusal
+
+    offered = {str(entry.get("function", {}).get("name") or "") for entry in _current_canonical_tools_var.get() or ()}
+    offered.update(_current_on_demand_tools_var.get())
+    if (offered and "row_bot_update_setting" not in offered) or _current_runtime_surface_var.get("") == "proactive":
+        return False
+    allowlist = _current_tool_allowlist_var.get(()) if _current_tool_allowlist_active_var.get(False) else None
+    try:
+        return dispatch_refusal(_dispatch_profile_snapshot(), "row_bot_update_setting", None, source="core",
+                                parent="row_bot_status", allowlist=allowlist) is None
+    except Exception:  # As when it is called: a profile that can't be read allows nothing.
+        return False
+
+
 def _setup_guidance(tool_names: list[str]) -> str:
     """How to get what the work needs without sending people to Settings (stable text).
 
@@ -1415,6 +1432,12 @@ def _setup_guidance(tool_names: list[str]) -> str:
             "sees a 'Turn on …' card in the chat and decides. Never tell them to open Settings for this. "
             "If they choose Not now, it stays off: don't ask again unless they ask."
         )
+        # Found live: qwen answered "Back up Row-Bot before I update" by looking for its data folder in the shell.
+        if _acts_on_row_bot():
+            parts.append(
+                "ROW-BOT ITSELF: to change it or act on it (a setting, a backup, restarting a chat app), use "
+                "row_bot_update_setting (tool_search finds it), not the shell."
+            )
         # Found live: "@Composio, find tools for Notion pages" with Composio off brought cards for Notion.
         parts.append(
             "APPS TURNED OFF: the turn context lists them. If the person names one of them (such as "

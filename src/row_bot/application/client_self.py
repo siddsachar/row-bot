@@ -33,7 +33,7 @@ _IN_APP_LINK = re.compile(r"\[([^\]\n]{1,200})\]\((/(?:app-v2/)?settings/[^\s)]*
 def undo_setting_change(conversation_id: str, message_id: str) -> dict[str, str]:
     """Undo one setting change from its step; {status, message}."""
     from row_bot import self_settings
-    from row_bot.runtime.checkpoint_reader import open_checkpoint
+    from row_bot.runtime.checkpoint_reader import open_checkpoint, tool_that_ran
 
     with open_checkpoint(conversation_id) as reader:
         if reader is None:
@@ -46,7 +46,7 @@ def undo_setting_change(conversation_id: str, message_id: str) -> dict[str, str]
         call = next((item for record in records for item in record.get("tool_calls") or []
                      if item.get("id") == result["tool_call_id"]), None)
         # Only a change Row-Bot's own setting tool made: never a line copied into another message.
-        if call is None or call.get("name") != SETTING_TOOL:
+        if tool_that_ran(call) != SETTING_TOOL:
             raise ClientPlatformError("not_found")
         text = "".join(reader.public_text_chunks(result))
     found = self_settings.parse_undo(text)
