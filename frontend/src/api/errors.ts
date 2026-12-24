@@ -3007,15 +3007,15 @@ const CATALOG: Record<string, Entry> = {
     'none',
   ],
   document_processing_search_key_missing: [
-    'Documents need the search model, and Row-Bot has no API key for it. Save the key in Settings › Models, or choose another search model in Documents › Advanced.',
+    'Documents need the search model, and Row-Bot has no API key for it. Save the key in Settings › Models, or choose another search model in Settings › Models › Search model.',
     'none',
     PROVIDERS,
   ],
   document_processing_search_model_missing: [
     (place) =>
-      `Documents need the search model ${place.on} first. In Settings › Documents, under Search model files, choose Download.`,
+      `Documents need the search model ${place.on} first. In Settings › Models, under Search model, choose Download.`,
     'none',
-    open('documents', 'Search model files', 'search-model-files'),
+    open('models', 'Search model files', 'search-model-files'),
   ],
   document_processing_model_unavailable: [
     'Document processing needs a model. Choose one.',
@@ -3362,8 +3362,13 @@ const CATALOG: Record<string, Entry> = {
     'This holds more than 5,000 memories, too many to forget at once. Review memory can remove them in smaller groups.',
     'review',
   ],
+  knowledge_copy_not_deleted: [
+    'The copy couldn’t be deleted just now, so it is still kept. Try again.',
+    'retry',
+    RETRY,
+  ],
   knowledge_undo_expired: [
-    'Undo is no longer available: what was forgotten is kept for 30 days.',
+    'The copy is gone, so this can’t be brought back. A copy is kept for up to 30 days, or until you delete it.',
     'review',
   ],
   relation_changed: ['The link changed. Try again.', 'retry', RETRY],

@@ -833,6 +833,24 @@ def collect_mcp() -> list[dict[str, Any]]:
                 "reviewed": str((way.reviewed if way else "") or entry.get("last_reviewed") or ""),
             }
         )
+    # A vendor's way in the app catalog that names a recipe nobody wrote by hand is one Row-Bot writes itself.
+    known, path = {row["id"] for row in rows}, ROOT / "src" / "row_bot" / "integrations" / "apps.json"
+    for app in json.loads(_read_text(path))["apps"]:
+        for way in app.get("ways", []):
+            if not way.get("recipe") or way["recipe"] in known or way.get("lifecycle") in {"deprecated", "archived"}:
+                continue
+            rows.append(
+                {
+                    "id": way["recipe"],
+                    "title": way.get("name") or app["name"],
+                    "description": way.get("summary") or app["summary"],
+                    "source": repo_path(ROOT, path),
+                    "category": app["category"].replace("_", " ").capitalize(),
+                    "transport": "stdio" if way["kind"] == "local" else way.get("transport") or "streamable_http",
+                    "command": (way.get("command") or [""])[0],
+                    "overlaps_native": [],
+                }
+            )
     return rows
 
 

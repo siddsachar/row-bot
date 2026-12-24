@@ -882,42 +882,6 @@
     }
   },
   {
-    "id": "intercom-mcp",
-    "name": "Intercom MCP",
-    "description": "Search Intercom conversations, contacts and companies, add internal notes and edit Help Center articles.",
-    "source": "curated",
-    "url": "https://developers.intercom.com/docs/guides/mcp",
-    "publisher": "Intercom",
-    "classification": "official",
-    "category": "Communication",
-    "trust_tier": "official_vendor",
-    "risk_level": "medium",
-    "action_scope": "read_write",
-    "transport": "streamable_http",
-    "requires_auth": true,
-    "recommended": false,
-    "capabilities": [
-      "customer_support",
-      "inbox",
-      "help_center"
-    ],
-    "overlaps_native": [],
-    "last_reviewed": "2026-10-04",
-    "notes": [
-      "Intercom accepts sign-in only from apps it has registered or approved; Row-Bot cannot sign in to it yet.",
-      "Requests and the data you choose go to Intercom under its terms."
-    ],
-    "install": {
-      "transport": "streamable_http",
-      "url": "https://mcp.intercom.com/mcp"
-    },
-    "metadata": {
-      "version_policy": "Vendor-managed HTTPS endpoint; re-test and accept tools after changes.",
-      "license": "Hosted service terms apply",
-      "evidence": "Vendor documentation reviewed 2026-10-04; live account untested."
-    }
-  },
-  {
     "id": "resend-mcp",
     "name": "Resend MCP",
     "description": "Send and schedule email and manage Resend contacts, broadcasts, templates and domains.",
@@ -1078,88 +1042,6 @@
       "version_policy": "Vendor-managed HTTPS endpoint; re-test and accept tools after changes.",
       "license": "Hosted service terms apply",
       "evidence": "Vendor documentation reviewed 2026-10-04; live account untested."
-    }
-  },
-  {
-    "id": "datadog-mcp",
-    "name": "Datadog MCP",
-    "description": "Search Datadog logs, metrics, traces, monitors and incidents on the US1 site; can create monitors.",
-    "source": "curated",
-    "url": "https://docs.datadoghq.com/bits_ai/mcp_server/setup/",
-    "publisher": "Datadog",
-    "classification": "official",
-    "category": "Developer",
-    "trust_tier": "official_vendor",
-    "risk_level": "medium",
-    "action_scope": "read_write",
-    "transport": "streamable_http",
-    "requires_auth": true,
-    "recommended": false,
-    "capabilities": [
-      "observability",
-      "monitoring",
-      "apm"
-    ],
-    "overlaps_native": [],
-    "last_reviewed": "2026-10-04",
-    "notes": [
-      "Uses a Datadog API key, kept in your system keychain.",
-      "Requests and the data you choose go to Datadog under its terms."
-    ],
-    "install": {
-      "transport": "streamable_http",
-      "url": "https://mcp.datadoghq.com/v1/mcp"
-    },
-    "metadata": {
-      "version_policy": "Vendor-managed HTTPS endpoint; re-test and accept tools after changes.",
-      "license": "Hosted service terms apply",
-      "evidence": "Vendor documentation reviewed 2026-10-04; live account untested.",
-      "auth_mode": "api_key",
-      "auth_bindings": [
-        {
-          "kind": "header",
-          "name": "Authorization",
-          "key": "api_key",
-          "prefix": "Bearer "
-        }
-      ]
-    }
-  },
-  {
-    "id": "netlify-mcp",
-    "name": "Netlify MCP",
-    "description": "Create, build and deploy Netlify projects and manage their environment variables.",
-    "source": "curated",
-    "url": "https://docs.netlify.com/build/build-with-ai/agent-setup-guides/set-up-claude-code-for-netlify/",
-    "publisher": "Netlify",
-    "classification": "official",
-    "category": "Developer",
-    "trust_tier": "official_vendor",
-    "risk_level": "medium",
-    "action_scope": "read_write",
-    "transport": "streamable_http",
-    "requires_auth": true,
-    "recommended": false,
-    "capabilities": [
-      "deploy",
-      "hosting",
-      "static_site"
-    ],
-    "overlaps_native": [],
-    "last_reviewed": "2026-10-04",
-    "notes": [
-      "Sign in to Netlify in your browser when you connect.",
-      "Requests and the data you choose go to Netlify under its terms."
-    ],
-    "install": {
-      "transport": "streamable_http",
-      "url": "https://netlify-mcp.netlify.app/mcp"
-    },
-    "metadata": {
-      "version_policy": "Vendor-managed HTTPS endpoint; re-test and accept tools after changes.",
-      "license": "Hosted service terms apply",
-      "evidence": "Vendor documentation reviewed 2026-10-04; live account untested.",
-      "auth_mode": "oauth"
     }
   },
   {

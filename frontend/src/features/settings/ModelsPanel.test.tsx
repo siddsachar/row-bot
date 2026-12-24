@@ -24,6 +24,11 @@ import { OverlayProvider } from '../../ui/overlays';
 import { DefaultModelSession } from './DefaultModelSettings';
 import ModelsPanel from './ModelsPanel';
 import { settingsRows } from './model';
+import SearchModelSetting from './SearchModelSetting';
+import {
+  SettingsDraftOwner,
+  type SettingsMutationIO,
+} from './SettingsSnapshotPanels';
 
 const brain = 'model:codex:gpt-6-astra';
 const vision = 'model:codex:gpt-6-astra';
@@ -229,6 +234,49 @@ async function chooseDefault(name: RegExp, picker = 'Main model') {
   const option = await screen.findByRole('option', { name });
   await act(async () => fireEvent.click(option));
 }
+/** Defaults › Search model (A1), from the saved Settings: a fresh profile's search model, downloaded. */
+const searchDocuments = {
+  availability: 'available' as const,
+  indexed_documents: 4,
+  active_embedding: 'Mixedbread Embed Large v1 (local)',
+  processing_model: '',
+  document_vectors: { state: 'current' as const, detail: 'Up to date.' },
+  local_runtime: { state: 'cached' as const, detail: 'Downloaded.' },
+  memory_index: { state: 'ready' as const, detail: 'Ready.' },
+  embedding: {
+    provider: 'local' as const,
+    local_model: 'mxbai-large-v1',
+    cloud_model: 'openai:text-embedding-3-small',
+    dimension: null,
+    auto_unload: false,
+    runtime_state: 'cached_unknown' as const,
+    local_options: [{ value: 'mxbai-large-v1', label: 'Mixedbread' }],
+    cloud_options: [
+      { value: 'openai:text-embedding-3-small', label: 'OpenAI small' },
+    ],
+  },
+};
+function searchMutation(): SettingsMutationIO {
+  return {
+    revision: 'a'.repeat(64),
+    page: 'models',
+    review: vi.fn(),
+    execute: vi.fn(),
+    receipt: vi.fn(),
+    drafts: new SettingsDraftOwner(),
+    onSnapshot: vi.fn(),
+  };
+}
+function searchModel(part: 'row' | 'advanced') {
+  return (
+    <SearchModelSetting
+      part={part}
+      snapshot={searchDocuments}
+      memories={18}
+      mutation={searchMutation()}
+    />
+  );
+}
 function show(
   controller = fixture(),
   openExternal = vi.fn(),
@@ -243,6 +291,7 @@ function show(
           session={session}
           openExternal={openExternal}
           connections={connections}
+          searchModel={searchModel}
         />
       </OverlayProvider>
     </MemoryRouter>,
@@ -340,10 +389,34 @@ it('gives the four jobs one row each: name, purpose, switch, picker (B229)', asy
     'Enable vision',
     'Enable image',
     'Enable video',
+    // The search model's own switch (A1).
+    'Free memory when idle',
   ]);
   // No stray save line, no chip repeating the main model.
   expect(screen.queryByText(/Brain default saved/)).toBeNull();
   expect(screen.queryByTitle(/Default model:/)).toBeNull();
+});
+
+it('lists the search model with the other defaults, its index under it (A1)', async () => {
+  show();
+  await screen.findByRole('button', { name: 'Main model' });
+  const defaults = screen
+    .getByRole('heading', { name: 'Defaults' })
+    .closest('section')!;
+  expect(within(defaults).getByLabelText('Search model')).toHaveValue(
+    'mxbai-large-v1',
+  );
+  expect(
+    within(defaults).getByText('Finds your memories and documents.'),
+  ).toBeVisible();
+  expect(within(defaults).getByText('Downloaded')).toBeVisible();
+  // Index health and the model's files wait under Search index, after Defaults.
+  const index = screen.getByText('Search index').closest('details')!;
+  expect(index).not.toHaveAttribute('open');
+  expect(defaults.contains(index)).toBe(false);
+  expect(
+    within(index).getByRole('button', { name: 'Rebuild memory index' }),
+  ).toBeInTheDocument();
 });
 
 it('says how much there is to choose, and from how many providers, in one status line (B229, U10)', async () => {

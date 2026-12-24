@@ -1444,8 +1444,9 @@ def _record_approval(pointer: bool) -> dict:
         "label": "Record Row-Bot's browser",
         "question": "Record Row-Bot's browser in this chat?",
         "description": (
-            "Row-Bot will record what its browser shows in this chat until it's stopped, and save the video to "
-            "this chat's files. Password and card fields are hidden. You can stop it at any time."
+            "Row-Bot will record what its browser shows in this chat while it works on this reply (an hour at "
+            "most), and save the video to this chat's files. Password and card fields are hidden. You can stop it "
+            "at any time."
         ),
         "args": {"pointer": pointer},
     }
@@ -1502,6 +1503,8 @@ def browser_record(action: str, pointer: bool = False, beat: str = "live", note:
                 on_end=lambda reason, video: recordings.finished(record, reason, video),
                 show_pointer=bool(pointer),
                 thread_id=thread_id,
+                max_seconds=record.max_seconds,
+                idle_seconds=recordings.idle_seconds(record),
             )
         except LookupError:
             raise recordings.RecordingError(

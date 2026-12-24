@@ -9,7 +9,7 @@ the vendor is decided by rule (``verified``), never by its name.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
 from datetime import date
 from functools import cache, lru_cache
 import hashlib
@@ -33,8 +33,10 @@ WAY_KINDS = ("hosted", "local", "account", "channel")
 # Row-Bot's own registered app, the person's own app, or one an admin has to allow first. "" when no one checked.
 CLIENTS = ("", "cimd", "dcr", "row_bot_app", "own_app", "admin")
 AUDIENCES = ("person", "admin")
+TRANSPORTS = ("", "streamable_http", "sse")
+EFFECTS = ("", "reads", "money")
 LIFECYCLES = ("active", "beta", "early_access", "deprecated", "archived")
-_ENDED = ("deprecated", "archived")
+ENDED = ("deprecated", "archived")
 # Hosting domains whose subdomains belong to anyone; never a vendor domain for the badge.
 SHARED_HOSTING = ("netlify.app", "vercel.app", "github.io", "herokuapp.com", "pages.dev", "workers.dev", "web.app",
                   "firebaseapp.com", "appspot.com", "run.app", "azurewebsites.net", "cloudfront.net", "amazonaws.com",
@@ -63,13 +65,24 @@ class Way:
     """One of the vendor's own ways to connect, as its documentation describes it."""
     kind: str
     auth: str = ""
-    endpoint: str = ""  # A hosted way's address: the default region's.
+    name: str = ""  # Its own name, when the app has more than one way worth telling apart ("Zoom Team Chat").
+    summary: str = ""
+    docs_url: str = ""
+    endpoint: str = ""  # A hosted way's address: the default region's. May hold ``{blanks}`` declared in ``inputs``.
     regions: tuple[Region, ...] = ()  # Every region, the default first, when the vendor has more than one.
     also: tuple[str, ...] = ()  # Other addresses of the default region, such as the one its Registry record gives.
     read_endpoint: str = ""  # The vendor's own address that can only look things up.
     package: str = ""  # A local way's reference: ``npm:@vendor/server``.
-    recipe: str = ""  # The reviewed setup recipe (``recommended_servers.json``) that connects it.
+    # The setup recipe that connects it: a reviewed one in ``recommended_servers.json``, or else the one Row-Bot
+    # writes from the fields here (``recipes.py``). Without one, the way is known but not offered.
+    recipe: str = ""
+    transport: str = ""
+    command: tuple[str, ...] = ()  # What a local way runs, its version pinned.
+    fields: tuple[tuple[str, str], ...] = ()  # Its headers (hosted) or variables (local): ``Bearer {api_key}``.
+    inputs: tuple[dict, ...] = field(default=(), hash=False)  # What else the person fills in: a company's own address, a folder.
     client: str = ""
+    client_url: str = ""  # Where the person makes their own OAuth app, when it needs one.
+    effect: str = ""  # What its tools can do at most: only look things up, or move money.
     scopes: tuple[Scope, ...] = ()
     tools: tuple[str, ...] = ()  # What its tools are about, in the vendor's own words.
     lead: bool = False  # The way an app's card opens.
@@ -87,7 +100,8 @@ class Way:
 
     def refs(self) -> tuple[str, ...]:
         """The references that attach a record to this way's app."""
-        hosts = dict.fromkeys("endpoint:" + (urlsplit(url).hostname or "") for url in self.addresses())
+        hosts = dict.fromkeys("endpoint:" + (urlsplit(url).hostname or "") for url in self.addresses()
+                              if "{" not in urlsplit(url).netloc)
         return (*(["curated:" + self.recipe] if self.recipe else []), *hosts, *([self.package] if self.package else []))
 
 
@@ -157,8 +171,21 @@ def _address(url: str) -> bool:
     return url.startswith("https://") and len(url) <= 512 and bool(urlsplit(url).hostname) and not re.search(r"[\s{}@]", url)
 
 
+def _fills_in(way: Way) -> bool:
+    """Whether every blank in a way's own address is one the person is asked for, under the vendor's domain."""
+    if "{" not in way.endpoint:
+        return _address(way.endpoint)
+    try:
+        inputs.check_url(way.endpoint, inputs.check([inputs.declaration(**item) for item in way.inputs]))
+    except (inputs.InputError, TypeError):
+        return False
+    return not way.regions and not way.read_endpoint
+
+
 def _way(row: dict) -> Way:
-    return Way(**{**row, "also": tuple(row.get("also", ())),
+    return Way(**{**row, "command": tuple(row.get("command", ())), "inputs": tuple(row.get("inputs", ())),
+                  "fields": tuple(row.get("fields", {}).items()),
+                  "also": tuple(row.get("also", ())),
                   "scopes": tuple(Scope(**{**scope, "tools": tuple(scope.get("tools", ()))}) for scope in row.get("scopes", ())),
                   "regions": tuple(Region(**region) for region in row.get("regions", ())), "tools": tuple(row.get("tools", ()))})
 
@@ -170,13 +197,17 @@ def _valid_ways(app: App) -> bool:
         names = [scope.name for scope in way.scopes]
         if (way.kind not in WAY_KINDS or way.auth not in AUTH or way.client not in CLIENTS or way.audience not in AUDIENCES
                 or way.lifecycle not in LIFECYCLES or any(type(getattr(way, f.name)) is not str for f in fields(way) if f.type == "str")
-                or not all(map(_address, way.addresses())) or bool(way.endpoint) != (way.kind == "hosted")
+                or way.transport not in TRANSPORTS or way.effect not in EFFECTS or (way.recipe and way.auth not in ("oauth", "api_key", "none", "mixed"))
+                or (way.endpoint and not _fills_in(way)) or not all(map(_address, way.addresses()[1:]))
+                or (way.client_url and not _address(way.client_url)) or (way.docs_url and not _address(way.docs_url)) or bool(way.endpoint) != (way.kind == "hosted")
                 or (way.regions and way.regions[0].endpoint != way.endpoint) or not all(region.label for region in way.regions)
                 or len(set(names)) != len(names) or not all(scope.name and 0 < len(scope.label) <= 128 for scope in way.scopes)
                 or any(scope.reads and scope.spends for scope in way.scopes) or type(way.lead) is not bool or type(way.makes) is not bool
                 or any(not re.fullmatch(r"[A-Za-z0-9_-]{3,128}", tool) for scope in way.scopes for tool in scope.tools)
+                # A read-only address that differs only in its query can't be told from the full one.
+                or (way.read_endpoint and _place(way.read_endpoint) in map(_place, (way.endpoint, *(r.endpoint for r in way.regions), *way.also)))
                 or (way.lead and (way.lifecycle not in ("active", "beta") or way.audience != "person"))
-                or (way.lifecycle in _ENDED and not (way.successor or way.note))
+                or (way.lifecycle in ENDED and not (way.successor or way.note))
                 or (way.successor and way.successor not in known - set(way.refs()))
                 or not _date(way.reviewed) or (way.since and not _date(way.since)) or len(way.note) > 256):
             return False
@@ -291,6 +322,27 @@ def way_at(entry: str, identity: str) -> Way | None:
     return next((way for app in catalog()[0].values() for way in app.ways if way.package and way.package == package), None)
 
 
+def reads_only_at(cfg: Mapping[str, Any]) -> bool:
+    """Whether a connection uses the address its app keeps for looking things up (Linear's ``/mcp/readonly``)."""
+    found = way_of(cfg)
+    return bool(found and found[1].read_endpoint and _place(str(cfg.get("url") or "")) == _place(found[1].read_endpoint))
+
+
+def sign_in_address(cfg: Mapping[str, Any], read_only: bool) -> str:
+    """Where a connection signs in: at its app's read-only address when the person chose to look things up, and at
+    its full one when they allow changes later. An address the person typed is never widened for them: only a
+    connection Row-Bot signed in to look things up goes back."""
+    url = str(cfg.get("url") or "")
+    found = way_of(cfg)
+    if found is None or not found[1].read_endpoint:
+        return url
+    way = found[1]
+    if read_only:
+        return way.read_endpoint if _place(url) == _place(way.endpoint) else url
+    limited = isinstance(cfg.get("auth"), Mapping) and cfg["auth"].get("read_only") is True
+    return way.endpoint if limited and _place(url) == _place(way.read_endpoint) else url
+
+
 def _within(host: str, domains: tuple[str, ...]) -> bool:
     return any(host == domain or host.endswith("." + domain) for domain in domains)
 
@@ -324,7 +376,9 @@ def recipe_refs(install: dict | None) -> list[str]:
     install = install or {}
     host = urlsplit(str(install.get("url") or "")).hostname
     if host:
-        return ["endpoint:" + host.lower()]
+        # A choice between whole hosts is its app's only when every one of them is.
+        chosen = ["endpoint:" + name for name in inputs.named_hosts(host, install.get("inputs") or [])]
+        return chosen if chosen and len({getattr(match([ref]), "id", None) for ref in chosen}) == 1 else ["endpoint:" + host.lower()]
     command = Path(str(install.get("command") or "")).name.lower().removesuffix(".exe").removesuffix(".cmd")
     kind = {"npx": "npm", "uvx": "pypi", "docker": "oci"}.get(command)
     args = [str(arg) for arg in install.get("args") or []]

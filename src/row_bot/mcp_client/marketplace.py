@@ -62,6 +62,11 @@ def _load_curated_catalog() -> list[MarketplaceEntry]:
     if not isinstance(raw, list):
         log_event("mcp.catalog.invalid", level=30, path=str(CATALOG_PATH), error="catalog root must be a list")
         return []
+    try:  # The recipes the app catalog writes itself, from each vendor's own reviewed address.
+        from row_bot.integrations import recipes
+        raw = raw + recipes.written(item.get("id") for item in raw if isinstance(item, dict))
+    except ValueError as exc:
+        log_event("mcp.catalog.ways_invalid", level=30, error=str(exc))
     entries = [_entry_from_mapping(item) for item in raw if isinstance(item, dict)]
     return [entry for entry in entries if entry is not None]
 
