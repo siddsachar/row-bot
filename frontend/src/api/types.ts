@@ -46,6 +46,8 @@ export type DownloadsMovePlan = Wire.DownloadsMovePlan;
 export type StorageView = Wire.StorageView;
 /** A project (5.6): related chats with shared instructions and settings. */
 export type ProjectView = Wire.ProjectView;
+export type ProjectDocument = Wire.ProjectDocument;
+export type ProjectDocumentList = Wire.ProjectDocumentList;
 export type StorageAreaView = Wire.StorageAreaView;
 export type StorageFreeUp = Wire.StorageFreeUp;
 /** What the outputs list shows (W3): one chat's or every chat's, made, uploads or working files. */
@@ -1168,6 +1170,27 @@ export interface ClientTransport {
     project: string,
     signal?: AbortSignal,
   ): Promise<Wire.ProjectRestoreResult>;
+  /** A project's documents (5.6 P4): documents from Knowledge its chats search. */
+  listProjectDocuments?(
+    project: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.ProjectDocumentList>;
+  addProjectDocuments?(
+    project: string,
+    body: Wire.ProjectDocumentsAddRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.ProjectDocumentList>;
+  updateProjectDocument?(
+    project: string,
+    document: string,
+    body: Wire.ProjectDocumentUpdateRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.ProjectDocumentList>;
+  removeProjectDocument?(
+    project: string,
+    document: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.ProjectDocumentList>;
   /** The Home Board (generative UI): pinned surfaces; pin one; unpin one. */
   board?(signal?: AbortSignal): Promise<Wire.BoardView>;
   pinToBoard?(

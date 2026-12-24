@@ -36,7 +36,7 @@ CHARS_PER_TOKEN = 3.5
 class ProjectDocument:
     id: str
     name: str
-    state: str  # "ready", "reading" or "failed"
+    state: str  # "ready", "reading", "waiting" (an upload waiting for the person to start reading it) or "failed"
     always_include: bool
     added_at: str
 
@@ -63,11 +63,19 @@ def _catalog(document_ids: list[str]) -> dict[str, dict[str, Any]]:
                     f"SELECT document_id, original_name FROM document_records WHERE document_id IN ({marks})",
                     document_ids):
                 found[str(document_id)] = {"name": str(name), "state": "ready"}
-            for job_id, name, status in conn.execute(
-                    f"SELECT id, original_name, status FROM document_jobs WHERE id IN ({marks})", document_ids):
+            batches = {row[0] for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'document_batches'")}
+            batch_status = ("(SELECT b.status FROM document_batches b WHERE b.id = j.batch_id)" if batches
+                            else "''")
+            for job_id, name, status, batch in conn.execute(
+                    f"SELECT j.id, j.original_name, j.status, {batch_status} FROM document_jobs j "
+                    f"WHERE j.id IN ({marks})", document_ids):
                 if str(job_id) in found:
                     continue
-                if status in _READING:
+                if status == "queued" and batch == "paused":
+                    # A reviewed upload waits, paused, until the person starts reading it in Knowledge.
+                    found[str(job_id)] = {"name": str(name), "state": "waiting"}
+                elif status in _READING:
                     found[str(job_id)] = {"name": str(name), "state": "reading"}
                 elif status in _FAILED:
                     found[str(job_id)] = {"name": str(name), "state": "failed"}
@@ -163,7 +171,8 @@ def search_scope(conversation_id: str) -> SearchScope:
         return SearchScope(frozenset(), 0, "removed")
     ready = frozenset(item.id for item in documents if item.state == "ready")
     if not ready:
-        return SearchScope(frozenset(), len(documents), "reading")
+        waiting = any(item.state == "waiting" for item in documents)
+        return SearchScope(frozenset(), len(documents), "waiting" if waiting else "reading")
     return SearchScope(ready, len(ready))
 
 
@@ -188,9 +197,11 @@ def always_included(documents: list[ProjectDocument], *, context_window: int | N
     for document in documents:
         if not document.always_include:
             continue
-        if document.state != "ready":
+        if document.state in {"reading", "waiting"}:
             reading.append(document.name)
             continue
+        if document.state != "ready":
+            continue  # couldn't be read: the list names it, and there is no text to send
         try:
             text = document_text(document.id, limit=room)
         except Exception:

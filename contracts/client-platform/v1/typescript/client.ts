@@ -4743,7 +4743,7 @@ export type ProjectDocument = {
   "always_include": boolean;
   "id": string;
   "name": string;
-  "state": "ready" | "reading" | "failed";
+  "state": "ready" | "reading" | "waiting" | "failed";
 };
 export type ProjectView = {
   "archived"?: boolean;
@@ -19227,7 +19227,7 @@ const wireDefs: Record<string, any> = {
 "always_include": {"title":"Always Include","type":"boolean"},
 "id": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Id","type":"string"},
 "name": {"maxLength":256,"title":"Name","type":"string"},
-"state": {"enum":["failed","reading","ready"],"title":"State","type":"string"},
+"state": {"enum":["failed","reading","ready","waiting"],"title":"State","type":"string"},
 },
 "required": ["added_at","always_include","id","name","state"],
 "title": "ProjectDocument",

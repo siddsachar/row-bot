@@ -45,6 +45,10 @@ class DocumentsTool(BaseTool):
         document_ids, count = scope.ids, scope.count
         if document_ids is not None and not document_ids:
             # Never a wider search than the project's (5.6 P4): nothing of its own can be searched now.
+            if scope.why == "waiting":
+                return ("Nothing was searched: this project's documents are waiting to be read. The person "
+                        "starts reading them in Settings › Documents. Every chat in the project searches only its "
+                        "own documents.")
             if scope.why == "reading":
                 return ("Nothing was searched: this project's documents are still being read. Every chat in the "
                         "project searches only its own documents.")

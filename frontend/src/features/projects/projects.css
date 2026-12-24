@@ -372,6 +372,78 @@
   line-height: var(--leading-13);
 }
 
+/* Documents (5.6 P4): one row a document, Always include and Remove on the right. */
+.project-documents {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.project-documents > li {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-height: 32px;
+  padding-left: var(--space-1);
+  border-radius: var(--radius-control);
+  color: var(--text-muted);
+}
+.project-documents > li:hover,
+.project-documents > li:focus-within {
+  background: var(--surface-hover);
+}
+.project-document-text {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.project-document-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: var(--text-13);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.project-document-state {
+  color: var(--text-muted);
+  font-size: var(--type-size-metadata);
+}
+.project-documents .icon-action {
+  color: var(--text-muted);
+}
+.project-documents .icon-action[aria-pressed='true'] {
+  background: var(--accent-subtle);
+  color: var(--accent-solid);
+}
+/* Remove shows on the row's hover or focus; a pinned document's pin stays. */
+.project-documents > li > .icon-action:not([aria-pressed='true']) {
+  opacity: 0;
+}
+.project-documents > li:hover > .icon-action,
+.project-documents > li:focus-within > .icon-action {
+  opacity: 1;
+}
+@media (hover: none) {
+  .project-documents > li > .icon-action:not([aria-pressed='true']) {
+    opacity: 1;
+  }
+}
+.project-document-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+.project-document-picker .project-move-option input {
+  flex: none;
+  margin: 0;
+}
+.project-document-picker .project-move-option:has(input:disabled) {
+  cursor: default;
+}
+
 /* New chats start with (5.6 P3): one row a default, its clear button on the right. */
 .project-defaults {
   display: grid;

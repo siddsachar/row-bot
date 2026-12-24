@@ -451,6 +451,55 @@ export class HttpTransport implements ClientTransport {
   restoreProject(project: string, signal?: AbortSignal) {
     return wire.restoreProject(this.base, this.session(), project, signal);
   }
+  listProjectDocuments(project: string, signal?: AbortSignal) {
+    return wire.listProjectDocuments(
+      this.base,
+      this.session(),
+      project,
+      signal,
+    );
+  }
+  addProjectDocuments(
+    project: string,
+    body: wire.ProjectDocumentsAddRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.addProjectDocuments(
+      this.base,
+      this.session(),
+      project,
+      body,
+      signal,
+    );
+  }
+  updateProjectDocument(
+    project: string,
+    document: string,
+    body: wire.ProjectDocumentUpdateRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.updateProjectDocument(
+      this.base,
+      this.session(),
+      project,
+      document,
+      body,
+      signal,
+    );
+  }
+  removeProjectDocument(
+    project: string,
+    document: string,
+    signal?: AbortSignal,
+  ) {
+    return wire.removeProjectDocument(
+      this.base,
+      this.session(),
+      project,
+      document,
+      signal,
+    );
+  }
   board(signal?: AbortSignal) {
     return wire.getBoard(this.base, this.session(), signal);
   }

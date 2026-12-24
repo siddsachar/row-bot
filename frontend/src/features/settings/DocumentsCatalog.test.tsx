@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { DocumentSummaryPage } from '../../api/types';
 import DocumentsCatalog, { DOCUMENTS_POLL_MS } from './DocumentsCatalog';
@@ -199,4 +200,41 @@ it('filters the removed documents like any other state', async () => {
     undefined,
     expect.anything(),
   );
+});
+
+it('names the projects using a document, each a link to its page, and nothing for one in none', async () => {
+  render(
+    <MemoryRouter>
+      <DocumentsCatalog
+        load={async () =>
+          page(
+            {
+              name: 'shared.md',
+              projects: [
+                { id: 'p-garden', name: 'Garden' },
+                { id: 'p-writing', name: 'Writing' },
+              ],
+            },
+            { name: 'alone.md' },
+          )
+        }
+      />
+    </MemoryRouter>,
+  );
+  const shared = within(
+    (await screen.findByText('shared.md')).closest('li') as HTMLElement,
+  );
+  const line = shared.getByTitle('In projects: Garden, Writing');
+  expect(line).toHaveTextContent('In projects: Garden, Writing');
+  expect(shared.getByRole('link', { name: 'Garden' })).toHaveAttribute(
+    'href',
+    '/projects/p-garden',
+  );
+  expect(shared.getByRole('link', { name: 'Writing' })).toHaveAttribute(
+    'href',
+    '/projects/p-writing',
+  );
+  const alone = within(screen.getByText('alone.md').closest('li')!);
+  expect(alone.queryByText(/In projects?:/)).toBeNull();
+  expect(alone.queryByRole('link')).toBeNull();
 });

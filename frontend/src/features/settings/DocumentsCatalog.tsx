@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { FileText, Trash2 } from 'lucide-react';
 import type { DocumentSummaryPage } from '../../api/types';
 import { IconButton, Select, type Tone } from '../../ui/primitives';
+import { AppLink } from '../../ui/app-link';
 import { absoluteTime, relativeTime } from '../../ui/format';
 import { documentFailure } from '../knowledge/document-words';
 import { SavedCatalog, type SavedLoader } from './KnowledgeCatalog';
@@ -55,6 +56,31 @@ function progress(label: string, current: number | null, total: number | null) {
         {(current ?? 0).toLocaleString()} of {total.toLocaleString()}
       </dd>
     </>
+  );
+}
+
+/** The open projects whose chats search a document (5.6 P4): one quiet line, each a link. */
+function DocumentProjects({
+  projects,
+}: {
+  projects: NonNullable<DocumentSummary['projects']>;
+}) {
+  const label = projects.length === 1 ? 'In project' : 'In projects';
+  return (
+    <span
+      className="settings-document-projects"
+      title={`${label}: ${projects.map((project) => project.name).join(', ')}`}
+    >
+      {label}:{' '}
+      {projects.map((project, index) => (
+        <Fragment key={project.id}>
+          {index > 0 && ', '}
+          <AppLink to={`/projects/${encodeURIComponent(project.id)}`}>
+            {project.name}
+          </AppLink>
+        </Fragment>
+      ))}
+    </span>
   );
 }
 
@@ -199,6 +225,9 @@ export default function DocumentsCatalog({
                         {failure}
                       </span>
                     )}
+                    {item.projects?.length ? (
+                      <DocumentProjects projects={item.projects} />
+                    ) : null}
                   </summary>
                   <div className="settings-document-detail">
                     {item.truncated && (

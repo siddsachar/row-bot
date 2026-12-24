@@ -3273,6 +3273,43 @@ export class ClientController {
     void this.loadMoreConversations(true);
     return result;
   };
+  /** A project's documents (5.6 P4), in the order they were added. */
+  projectDocuments = (project: string, signal?: AbortSignal) =>
+    this.query(() => this.transport.listProjectDocuments?.(project, signal));
+  /** Add documents from Knowledge to a project; the list comes back. */
+  addProjectDocuments = (project: string, documentIds: string[]) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.addProjectDocuments)
+        throw clientError({ code: 'capability_unavailable' });
+      return this.transport.addProjectDocuments(
+        project,
+        { document_ids: documentIds },
+        signal,
+      );
+    });
+  /** Always include a project document in full with every message, or only search it. */
+  updateProjectDocument = (
+    project: string,
+    document: string,
+    alwaysInclude: boolean,
+  ) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.updateProjectDocument)
+        throw clientError({ code: 'capability_unavailable' });
+      return this.transport.updateProjectDocument(
+        project,
+        document,
+        { always_include: alwaysInclude },
+        signal,
+      );
+    });
+  /** Take a document out of a project; it stays in Knowledge. */
+  removeProjectDocument = (project: string, document: string) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.removeProjectDocument)
+        throw clientError({ code: 'capability_unavailable' });
+      return this.transport.removeProjectDocument(project, document, signal);
+    });
   /** The Home Board (generative UI): the surfaces the person pinned. */
   board = (signal?: AbortSignal) =>
     this.query(() => this.transport.board?.(signal));

@@ -11156,7 +11156,7 @@ class ProjectDocument(WireModel):
     """A document from Knowledge in a project (5.6 P4): searched by its chats, or sent in full (Always include)."""
     id: OpaqueId
     name: str = Field(max_length=256)
-    state: Literal["ready", "reading", "failed"]
+    state: Literal["ready", "reading", "waiting", "failed"]
     always_include: bool
     added_at: str = Field(max_length=64)
 

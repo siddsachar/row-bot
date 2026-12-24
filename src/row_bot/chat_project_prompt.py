@@ -150,7 +150,7 @@ def _document_lines(documents: list[Any], always: Any, *, context_window: int | 
                      + ("; search them with documents." if tools else "."))
     reading = tuple(getattr(always, "reading", ()) or ())
     if reading:
-        lines.append("Still being read, so not included yet: "
+        lines.append("Not read yet, so not included: "
                      + ", ".join(f'"{_document_name(name)}"' for name in reading) + ".")
     return lines
 
