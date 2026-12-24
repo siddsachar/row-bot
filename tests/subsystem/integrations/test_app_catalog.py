@@ -1,8 +1,10 @@
 """The featured app catalog: real routes, sourced facts, findable by name and job, featured first."""
+import json
+
 import pytest
 
 from row_bot.application import client_integrations as api
-from row_bot.integrations import apps, icons, index
+from row_bot.integrations import apps, icons, index, inputs
 from row_bot.integrations.safe import TtlCache
 from row_bot.mcp_client import marketplace, registry_snapshot
 
@@ -74,3 +76,82 @@ def test_a_shared_hosting_subdomain_never_borrows_a_vendor_badge():
     assert apps.verified(netlify, ["endpoint:netlify-mcp.netlify.app"])  # The endpoint Netlify documents.
     assert not apps.verified(netlify, ["endpoint:someone-else.netlify.app"])
     assert not any(domain.endswith(apps.SHARED_HOSTING) for app in apps.catalog()[0].values() for domain in app.domains)
+
+
+def test_each_way_opens_its_own_reviewed_recipe_at_the_addresses_the_vendor_documents():
+    recipes = {entry.id: entry for entry in marketplace.CURATED_STARTER_CATALOG}
+    for app in apps.catalog()[0].values():
+        for way in app.ways:
+            assert app.sources and apps.match(list(way.refs())) is app
+            assert way.kind != "hosted" or apps.verified(app, list(way.refs())), (app.id, way.endpoint)
+            if not way.recipe:
+                continue
+            install = recipes[way.recipe].install
+            choices = next((item for item in install.get("inputs") or [] if item["target"] == "url_variable" and way.regions), None)
+            if choices is None:
+                assert way.package or apps.way_of(install) == (app, way), way.recipe
+                continue
+            opened = [inputs.resolve({**install, "input_values": {choices["key"]: value}}, {})["url"] for value in choices["choices"]]
+            assert opened == [region.endpoint for region in way.regions]
+            assert choices["choice_labels"] == [region.label for region in way.regions]
+            assert choices["default"] == choices["choices"][0]  # The region a card opens on is the vendor's own default.
+
+
+def test_elevenlabs_is_known_by_any_of_its_addresses_and_says_what_its_permissions_do():
+    app = apps.catalog()[0]["elevenlabs"]
+    hosted, local = app.ways
+    for region in hosted.regions:
+        cfg = {"transport": "streamable_http", "url": region.endpoint + "/"}
+        assert apps.match(apps.recipe_refs(cfg)) is app and apps.way_of(cfg) == (app, hosted)
+    assert [region.label for region in hosted.regions] == ["US / global", "EU", "India", "Singapore"]
+    # The address in ElevenLabs' own Registry record is the same way, and never a fifth region to choose.
+    assert apps.way_of({"transport": "streamable_http", "url": "https://api.us.elevenlabs.io/v1/mcp"}) == (app, hosted)
+    assert hosted.makes and not any(way.makes for other in apps.catalog()[0].values() for way in other.ways if other is not app)
+    assert {scope.name for scope in hosted.scopes if scope.spends} == {
+        "text_to_speech", "voice_generation", "image_video_generation"}
+    assert {scope.name for scope in hosted.scopes if scope.reads} == {
+        "convai_read", "speech_history_read", "pronunciation_dictionaries_read", "ads_read", "user_read", "workspace_members_read"}
+    # The server ElevenLabs archived is known, leads to the hosted one, and is never the way a card opens.
+    assert apps.way_of({"command": "uvx", "args": ["elevenlabs-mcp"]}) == (app, local)
+    assert (local.lifecycle, local.lead, local.successor in hosted.refs()) == ("archived", False, True)
+    # Another path or another host is not a reviewed way, and a look-alike host is not the app.
+    for url in ("https://api.elevenlabs.io/v2/other", "http://api.elevenlabs.io/v1/mcp", "https://api.elevenlabs.io:8443/v1/mcp",
+                "https://someone@api.elevenlabs.io/v1/mcp", "https://elsewhere.example.test/v1/mcp"):
+        assert apps.way_of({"url": url, "source": {"marketplace": "curated", "id": "elevenlabs-mcp"}}) is None, url
+    assert apps.match(apps.recipe_refs({"url": "https://api.elevenlabs.io.example.test/v1/mcp"})) is None
+    assert apps.verified(app, apps.registry_refs("io.elevenlabs/mcp"))
+    assert not apps.verified(app, apps.registry_refs("com.example/elevenlabs"))
+
+
+HOSTED = {"kind": "hosted", "auth": "oauth", "endpoint": "https://mcp.example.test/mcp", "reviewed": "2026-12-24"}
+LOCAL = {"kind": "local", "auth": "api_key", "package": "npm:@example/mcp", "reviewed": "2026-12-24"}
+
+
+@pytest.mark.parametrize("ways", [
+    [{**HOSTED, "lead": True, "lifecycle": "deprecated", "note": "Gone."}],  # A lead way always works.
+    [{**HOSTED, "lead": True, "audience": "admin"}],
+    [{**HOSTED, "lead": True}, {**LOCAL, "lead": True}],
+    [{**LOCAL, "lifecycle": "archived"}],  # An ended way says what to use instead.
+    [HOSTED, {**LOCAL, "lifecycle": "archived", "successor": "endpoint:other.example.test"}],
+    [{**LOCAL, "lifecycle": "archived", "successor": "npm:@example/mcp"}],  # Never itself.
+    [{**HOSTED, "endpoint": "http://mcp.example.test/mcp"}],
+    [{**HOSTED, "regions": [{"label": "EU", "endpoint": "https://eu.example.test/mcp"}]}],  # The default comes first.
+    [{**HOSTED, "scopes": [{"name": "make", "label": "Make", "reads": True, "spends": True}]}],
+    [{**HOSTED, "scopes": [{"name": "make", "label": ""}]}],
+    [{**HOSTED, "client": "anyone"}],
+    [{**HOSTED, "reviewed": "last week"}],
+    [{**HOSTED, "surprise": True}],
+])
+def test_a_way_that_does_not_hold_together_is_refused(tmp_path, monkeypatch, ways):
+    row = {"id": "example", "name": "Example", "publisher": "Example", "category": "data", "summary": "An example.",
+           "refs": ["registry:test.example"], "variants": ["hosted_mcp"]}
+
+    def load(listed):
+        path = tmp_path / "apps.json"
+        path.write_text(json.dumps({"schema_version": 2, "apps": [{**row, "ways": listed}]}), encoding="utf-8")
+        monkeypatch.setattr(apps, "_PATH", path)
+        return apps.catalog.__wrapped__()
+    known, refs = load([{**HOSTED, "lead": True}, {**LOCAL, "lifecycle": "archived", "successor": "endpoint:mcp.example.test"}])
+    assert known["example"].ways[0].lead and refs["endpoint:mcp.example.test"] == refs["npm:@example/mcp"] == "example"
+    with pytest.raises((ValueError, TypeError)):
+        load(ways)

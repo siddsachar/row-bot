@@ -1790,5 +1790,38 @@
         "reddit-mcp-buddy@1.1.14"
       ]
     }
+  },
+  {
+    "id": "elevenlabs-mcp",
+    "name": "ElevenLabs",
+    "description": "ElevenLabs' own hosted MCP server: make speech, music, sound effects, images and video, design voices, and manage your voice agents.",
+    "source": "curated",
+    "url": "https://elevenlabs.io/docs/eleven-api/resources/mcp-server",
+    "publisher": "ElevenLabs",
+    "classification": "official",
+    "category": "Design & Media",
+    "trust_tier": "official_vendor",
+    "risk_level": "medium",
+    "action_scope": "read_write",
+    "transport": "streamable_http",
+    "requires_auth": true,
+    "recommended": true,
+    "capabilities": ["speech", "voices", "music", "images", "video", "voice_agents"],
+    "overlaps_native": [],
+    "last_reviewed": "2026-12-24",
+    "notes": ["Making speech, voices, images, video, music or sound effects uses the credits of the ElevenLabs workspace you sign in to.", "Changing a voice agent publishes the change straight away."],
+    "install": {
+      "transport": "streamable_http",
+      "url": "https://{region}.elevenlabs.io/v1/mcp",
+      "inputs": [
+        {"key": "region", "label": "Where your workspace is", "description": "Most accounts are US / global. EU, India and Singapore are separate workspaces with their own accounts.", "secret": false, "required": true, "target": "url_variable", "name": "region", "default": "api", "choices": ["api", "api.eu.residency", "api.in.residency", "api.sg.residency"], "choice_labels": ["US / global", "EU", "India", "Singapore"], "help_url": "https://elevenlabs.io/docs/eleven-agents/operate/hosted-mcp#data-residency-regions", "format": "string", "flag": ""}
+      ]
+    },
+    "metadata": {
+      "auth_mode": "oauth",
+      "version_policy": "Vendor-managed HTTPS endpoint; re-test and accept tools after changes.",
+      "license": "Hosted service terms apply",
+      "evidence": "Vendor docs, 2026-12-24: hosted endpoint, OAuth with client ID metadata documents (no registration, no API keys), and the EU, India and Singapore addresses. Scope names from the server's public resource metadata. Untested with a live account."
+    }
   }
 ]

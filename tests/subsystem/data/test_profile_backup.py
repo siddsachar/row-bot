@@ -166,6 +166,19 @@ def test_a_backup_leaves_out_every_copy_of_a_removed_documents_text(tmp_path):
         assert not any(b"the words of the lease" in bundle.read(name) for name in bundle.namelist())
 
 
+def test_a_backup_never_holds_what_the_person_forgot(tmp_path):
+    # Forget by source keeps a copy for 30 days only so Undo can bring it back (5.6 F2); a backup that held it
+    # would keep it past the 30 days the person was told.
+    data = _profile(tmp_path)
+    (data / "knowledge_forget").mkdir()
+    (data / "knowledge_forget" / ("a" * 32 + ".json")).write_text(
+        json.dumps({"entities": [{"subject": "Private clinic appointment"}]}), encoding="utf-8")
+    archive = Path(backup.create_backup(data, tmp_path / "Backups", now=datetime(2026, 12, 24, 9, 0))["path"])
+    with zipfile.ZipFile(archive) as bundle:
+        assert not [name for name in bundle.namelist() if name.startswith("knowledge_forget")]
+    assert "Private clinic appointment" not in _archive_text(archive)
+
+
 def test_a_backup_holds_the_persons_saved_pronunciations_and_a_restore_brings_them_back(tmp_path, monkeypatch):
     """M9 (22 Nov): the names someone taught the voice are theirs, kept with the rest of the profile."""
     from row_bot import sound

@@ -3362,6 +3362,14 @@ const CATALOG: Record<string, Entry> = {
     'retry',
     RETRY,
   ],
+  knowledge_forget_too_many: [
+    'This holds more than 5,000 memories, too many to forget at once. Review memory can remove them in smaller groups.',
+    'review',
+  ],
+  knowledge_undo_expired: [
+    'Undo is no longer available: what was forgotten is kept for 30 days.',
+    'review',
+  ],
   relation_changed: ['The link changed. Try again.', 'retry', RETRY],
   relation_type_too_vague: [
     'That kind of link is too vague to be useful. Say how the memories relate, such as part_of, uses or works_on.',
