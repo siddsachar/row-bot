@@ -1,0 +1,84 @@
+/* Knowledge's search pill: whether search works, and the one thing that fixes it. */
+.search-health.status-indicator {
+  display: inline-flex;
+  align-items: baseline;
+  /* In a header row a long line wraps; it never pushes what's beside it. */
+  min-width: 0;
+  max-width: 100%;
+  padding: 5px 12px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 14px;
+  background: var(--surface-raised);
+  font-size: var(--text-12);
+  line-height: var(--leading-12);
+}
+/* In Knowledge's header + Add and ⋯ keep their place: a long line wraps inside the pill, and in a narrow
+   window the pill takes the line below. */
+.knowledge-header-space:has(+ .search-health) {
+  display: none;
+}
+.knowledge-header-row > .search-health {
+  flex: 1 1 200px;
+  max-width: max-content;
+  margin-inline-start: auto;
+}
+/* Something to say, beside a Scope as wide as its longest project: the search box gives it room. */
+@container home (max-width: 1100px) {
+  .knowledge-header-row:has(> .search-health:not([data-state='ready']))
+    .knowledge-search-input {
+    width: clamp(200px, 22cqi, 380px);
+  }
+}
+@container home (max-width: 900px) {
+  .knowledge-header-space:has(+ .search-health) {
+    display: block;
+  }
+  .knowledge-header-row > .search-health {
+    order: 1;
+    flex: 0 1 auto;
+    max-width: 100%;
+    margin-inline-start: 0;
+  }
+}
+/* Nothing to do: it says so quietly. */
+.search-health.status-indicator[data-state='ready'] {
+  padding-inline: 0;
+  border-color: transparent;
+  background: none;
+  color: var(--text-muted);
+}
+.search-health a {
+  color: var(--text-link);
+  font-weight: 500;
+}
+@media (pointer: coarse) {
+  .search-health a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    margin-block: -8px;
+  }
+}
+/* On a phone: a line of its own above the search, with its fix at the end. */
+.phone-memory > .search-health.status-indicator {
+  flex: none;
+  align-items: center;
+  padding: 0 4px 0 12px;
+}
+.phone-memory > .search-health > span:last-child {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+}
+.phone-memory > .search-health [role='status'] {
+  flex: 1;
+  padding-block: 8px;
+}
+.phone-memory > .search-health a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin: 0;
+  padding-inline: 8px;
+}

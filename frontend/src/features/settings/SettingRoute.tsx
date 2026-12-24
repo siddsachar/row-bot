@@ -601,6 +601,7 @@ export default function SettingRoute() {
                         : null
                     }
                     mutation={searchMutation}
+                    readHealth={controller.searchHealth}
                   />
                 ) : null;
               }}

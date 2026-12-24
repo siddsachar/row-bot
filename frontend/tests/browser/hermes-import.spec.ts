@@ -162,14 +162,14 @@ for (const appearance of ['light', 'dark'] as const) {
     await shoot(page, info, 'c-review', appearance);
 
     // Leaving the panel keeps them waiting in Settings › Memory › Import
-    // memories, to review later (W13): on the computer, since a phone leaves
-    // import there (B4, D12 A).
+    // memories, to review later (W13). A phone imports from Knowledge's ⋯ menu
+    // instead (5.6 E1), so this goes on at the computer's width.
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
     await page.goto('/app-v2/settings/memory');
     if (phone(info)) {
       await expect(
-        page.getByText('The graph, import and clean-up are on your computer.'),
+        page.getByText('The graph is on your computer.'),
       ).toBeVisible();
       await expect(
         page.getByRole('button', { name: 'Import memories' }),

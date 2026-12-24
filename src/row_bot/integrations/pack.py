@@ -39,7 +39,7 @@ logger = logging.getLogger(__name__)
 FORMAT = 1
 MANIFEST = "catalog_pack.json"
 # The public halves of the keys that may sign a pack: key id -> base64 of the 32 raw bytes. Rotating
-# means shipping the new key one release before the first pack it signs (docs/RELEASING.md).
+# means adding the new key beside the old one before the first pack it signs (docs/RELEASING.md).
 PUBLIC_KEYS: dict[str, str] = {}
 # Each part: its folder beside this package, and the schema this app reads (0: the file declares none).
 # A pack with other parts or schemas was made for another version of Row-Bot, and is refused.
@@ -49,8 +49,8 @@ PARTS: dict[str, tuple[str, int]] = {
     "icons.json": ("integrations", 1),
     "skills.json": ("integrations", 1),
     "recommended_servers.json": ("mcp_client", 0),
-    "registry_snapshot.jsonl.xz": ("mcp_client", 4),
-    "registry_signals.json.xz": ("mcp_client", 1),
+    "registry_snapshot.jsonl.xz": ("mcp_client", 5),
+    "registry_signals.json.xz": ("mcp_client", 2),
 }
 MAX_MANIFEST = 64 * 1024
 MAX_PART = 64 * 1024 * 1024

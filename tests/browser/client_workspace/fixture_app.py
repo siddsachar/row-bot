@@ -1772,6 +1772,8 @@ def _s3_stream(text: str, config: dict):
         if "unlisted recording" in text:
             # A recording of this chat that's running, with no card in the transcript (its turn is out of
             # the loaded window): the foot of the chat shows it, with Stop (5.6).
+            # It starts after the new chat has read its (empty) list, so the chat has to read it again.
+            time.sleep(1.5)
             record = recordings.start(thread, "browser", max_minutes=None, turn="",
                                       begin=lambda record, path: _S3Capture(record, path))
             record.started_at -= 12
@@ -5657,6 +5659,21 @@ def phone_b4_memories(state: str, x_fixture_token: str = Header(default="")) -> 
     return {"state": state, "memories": len(_PHONE_B4_MEMORIES) if state == "seeded" else 0}
 
 
+@app.post("/__phone_e1_fixture/learned/{project_id}")
+def phone_e1_learned(project_id: str, x_fixture_token: str = Header(default="")) -> dict:
+    """One memory learned in a project, for Knowledge's Scope (5.6 E1). "phone-e1-0" is replaced each time; the
+    project "none" only takes it away."""
+    predecessor._authorize(x_fixture_token)
+    from row_bot import knowledge_graph as kg
+
+    kg._skip_reindex = True
+    kg.delete_entity("phone-e1-0")
+    if project_id != "none":
+        kg.save_entity("fact", "Raised beds", "Two metres by one, facing south.", source="manual",
+                       entity_id="phone-e1-0", properties={"chat_project_id": project_id})
+    return {"project": project_id}
+
+
 # Knowledge's header and views (5.6 B2): a project, two memories its chats taught, two general ones and one
 # Row-Bot was unsure about. Every id starts "kb2-"; the project is kept (and reused) between runs.
 _KB2_MEMORIES = (
@@ -6919,7 +6936,7 @@ def p4_knowledge(state: str, x_fixture_token: str = Header(default="")) -> dict:
          "rejected": [{"reason": "below threshold"}]}
     ] if count else []), encoding="utf-8")
     (predecessor.DATA / "memory_evolution_journal.json").write_text(json.dumps([
-        {"timestamp": "2026-01-02T11:00:00", "action": "mark_needs_review", "actor": "extraction",
+        {"timestamp": "2026-01-02T11:00:00", "action": "set_status", "actor": "extraction",
          "entity_ids": ["p4-entity-000"], "old_status": "active", "new_status": "needs_review",
          "reason": "Synthetic conflict for browser review"}
     ] if count else []), encoding="utf-8")
@@ -11350,7 +11367,7 @@ def mi_seed(x_fixture_token: str = Header(default="")) -> dict:
     def words(text: str) -> set[str]:
         return {word for word in re.findall(r"[a-z]{4,}", text.lower())} - {"with", "from", "that", "made"}
 
-    def semantic_search(query, top_k=5, threshold=0.5, *, for_auto_recall=False, stats=None):
+    def semantic_search(query, top_k=5, threshold=0.5, *, for_auto_recall=False, stats=None, accept=None, calibrated_min=0.0):
         if stats is not None:
             stats["mean"] = 0.40
         asked = words(query)
@@ -11359,7 +11376,7 @@ def mi_seed(x_fixture_token: str = Header(default="")) -> dict:
             shared = len(asked & words(f"{entity['subject']} {entity['description']}"))
             if shared >= 2:
                 hits.append({**entity, "score": min(0.95, 0.70 + 0.05 * shared)})
-        return sorted(hits, key=lambda hit: -hit["score"])[:top_k]
+        return sorted(filter(accept, hits), key=lambda hit: -hit["score"])[:top_k]
 
     fake = FakeModel()
     original = _memory_import_fixture.setdefault("invoke", background.invoke_background)
@@ -11465,7 +11482,7 @@ def mr_seed(x_fixture_token: str = Header(default="")) -> dict:
 
     alike = {frozenset(("mr-entity-08", "mr-entity-09"))}
 
-    def semantic_search(query, top_k=5, threshold=0.5, *, for_auto_recall=False, stats=None):
+    def semantic_search(query, top_k=5, threshold=0.5, *, for_auto_recall=False, stats=None, accept=None, calibrated_min=0.0):
         if stats is not None:
             stats["mean"] = 0.40
         asking = [entity["id"] for entity in kg.list_entities(limit=1000) if kg._entity_text(entity) == query]
@@ -11477,7 +11494,7 @@ def mr_seed(x_fixture_token: str = Header(default="")) -> dict:
                     found = kg.get_entity(other)
                     if found is not None:
                         hits.append({**found, "score": 0.92})
-        return hits[:top_k]
+        return list(filter(accept, hits))[:top_k]
 
     fake = FakeReviewModel()
     original = _memory_review_fixture.setdefault("invoke", background.invoke_background)

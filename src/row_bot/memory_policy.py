@@ -115,25 +115,26 @@ class MemoryRecallDecision:
 def fallback_next_action(code: str) -> str:
     """How the person fixes a search by meaning that failed."""
     from row_bot.embedding_providers import search_model_fix
+    from row_bot.search_model_files import SEARCH_MODEL_PLACE
 
     if fix := search_model_fix(code):
         return fix
     if code == "memory_index_pending":
-        return ("It catches up by itself. If this keeps showing, open Settings › Documents › Advanced, "
+        return (f"It catches up by itself. If this keeps showing, open {SEARCH_MODEL_PLACE} › Search index, "
                 "then under Memory index choose Rebuild.")
     if code == "local_model_timeout":
         return "It may still be loading: try again in a minute. If this keeps showing, restart Row-Bot."
     if code == "local_runtime_import_failed":
         return ""  # Its reason says what to do: the files are fine.
     if code == "local_model_missing":
-        return "To fix it, open Settings › Documents, then under Search model files choose Download."
+        return f"To fix it, open {SEARCH_MODEL_PLACE}, then under Search model files choose Download."
     if code in {"memory_index_missing", "memory_index_stale"}:
         action = "under Memory index choose Rebuild"
     elif code in {"document_index_stale", "document_index_unreadable"}:
         action = "under Document index choose Rebuild"
     else:
-        return "To fix it, open Settings › Documents, then under Search model files choose Repair."
-    return f"To fix it, open Settings › Documents › Advanced, then {action}."
+        return f"To fix it, open {SEARCH_MODEL_PLACE}, then under Search model files choose Repair."
+    return f"To fix it, open {SEARCH_MODEL_PLACE} › Search index, then {action}."
 
 
 def _fallback_cause(code: str, detail: str) -> tuple[str, str]:
@@ -142,8 +143,10 @@ def _fallback_cause(code: str, detail: str) -> tuple[str, str]:
     if code in {"memory_index_missing", "memory_index_stale", "memory_index_pending"}:
         try:
             from row_bot.embedding_providers import get_local_embedding_status
-            if get_local_embedding_status()["state"] == "missing":
-                return "local_model_missing", "The search model isn't downloaded yet."
+            state = get_local_embedding_status()["state"]
+            if state in {"missing", "partial"}:
+                return "local_model_missing", ("The search model isn't downloaded yet." if state == "missing"
+                                               else "The search model is only partly downloaded.")
         except Exception:
             logger.debug("Could not check the local search model", exc_info=True)
     return code, detail
@@ -522,6 +525,7 @@ def build_auto_recall(
     retrieve_ms = 0.0
     try:
         import row_bot.knowledge_graph as kg
+        from row_bot import project_memory
 
         retrieve_started = perf_counter()
         if kg.count_entities() <= 0:
@@ -530,6 +534,9 @@ def build_auto_recall(
         retrieval_diagnostics: dict[str, object] = {}
         open_request = bool(_OPEN_REQUEST.search(latest))
         plan_request = not open_request and bool(_PLAN_REQUEST.search(latest))
+        # A project's chat recalls its own memories and general memory, never another project's (P5).
+        project_id = project_memory.chat_project(thread_id)
+        scopes = project_memory.Scopes()
         candidates = kg.retrieve_memory_candidates(
             query,
             top_k=AUTO_RECALL_OPEN_TOP_K if open_request else 10,
@@ -538,6 +545,7 @@ def build_auto_recall(
             max_results=24,
             include_keyword=True,
             diagnostics=retrieval_diagnostics,
+            accept=scopes.accept(project_id),
         )
         retrieve_ms = (perf_counter() - retrieve_started) * 1000.0
         trace.update(retrieval_diagnostics)
@@ -568,10 +576,6 @@ def build_auto_recall(
     rejected: list[dict] = []
 
     semantic_ran = retrieval_diagnostics.get("semantic_status") in {"used", "no_matches"}
-    # A project's chat recalls its own memories and general memory, never another project's (P5).
-    from row_bot import project_memory
-
-    project_id = project_memory.chat_project(thread_id)
     raw_mean = retrieval_diagnostics.get("semantic_mean")
     semantic_mean = float(raw_mean) if isinstance(raw_mean, (int, float)) else None
     raw_baseline = retrieval_diagnostics.get("semantic_baseline")
@@ -582,10 +586,7 @@ def build_auto_recall(
         tier = _memory_tier(candidate, props)
         score, rank, debug = _candidate_score(candidate, query, semantic_ran=semantic_ran, semantic_mean=semantic_mean,
                                               semantic_baseline=semantic_baseline)
-        if project_memory.left_out(candidate, project_id):
-            rejected.append({**debug, "reason": "other_project"})
-            continue
-        if project_memory.own(candidate, project_id):
+        if scopes.own(candidate, project_id):
             rank += project_memory.OWN_PROJECT_BOOST
         if status in {"archived", "contradicted", "needs_review"}:
             rejected.append({**debug, "reason": f"status_{status}"})

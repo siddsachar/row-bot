@@ -102,16 +102,26 @@ Node 24.15.0, `npm ci --ignore-scripts`), and the build scripts stage it into
    the quality signals for exactly those records
    (`scripts/build_catalog_signals.py`: stars, last push, archived, fork parent
    and licence per repository, first publish and version count per record), then
-   the directory checks (`scripts/catalog_pack.py check`): every catalog file
-   loads, the snapshot is complete, the signals belong to it, and both are at
-   most 14 days old. The signals are read with `GITHUB_TOKEN`, or the GitHub
-   CLI's token; the script only reads public repositories with it.
+   `scripts/trim_catalog.py`, which leaves out what Row-Bot has no use for and
+   prints how many each rule left out. Of 104,616 records on 24 December 2026
+   it left out 4,925 that Row-Bot can't set up and 857 whose publisher already
+   lists one that connects exactly alike. Then come the directory checks
+   (`scripts/catalog_pack.py check`): every catalog file loads, the snapshot is
+   complete, the signals belong to it, both are at most 14 days old, no featured
+   app's review is older than 120 days, and the Registry is within its budget
+   (size in the installer, index size, processor time and peak memory of building
+   it, and the 250,000 servers the app reads at most: `BUDGET` in the script).
+   The checks warn from 80% of a budget on. Over budget, the cut and the signing
+   stop: leave records out, make them cheaper, or raise the number in a reviewed
+   pull request. The signals are read with `GITHUB_TOKEN`, or the GitHub CLI's
+   token; the script only reads public repositories with it.
    `--no-catalog` skips all of it. To read the signals in CI instead, run
    `cut_release.py --no-catalog`, then
    `uv run python scripts/build_mcp_registry_snapshot.py --sync --no-capture`,
    commit and push the snapshot, run the **Catalog signals** workflow on the
    branch, commit its `registry-signals` artifact as
    `src/row_bot/mcp_client/registry_signals.json.xz`, and run
+   `uv run python scripts/trim_catalog.py` and
    `uv run python scripts/catalog_pack.py check`. A Windows checkout from before
    5.6 can still have the catalog files with Windows line endings, which are never
    signed: `uv run python scripts/catalog_pack.py fix-line-endings` once fixes
@@ -212,40 +222,66 @@ The catalog key is separate from the code signing certificate. It lives on the
 owner's signing machine, encrypted with a passphrase, and never enters CI or
 the repository: `scripts/catalog_pack.py` refuses to make or use it there.
 
-**Once: make the key.** On the signing machine, in the owner's own terminal:
+Every step below is the owner's own, in their own terminal on the signing
+machine, from a Row-Bot checkout. The passphrase is typed at a prompt and never
+goes into a chat, a script or an agent's session. Until the key exists,
+`release.yml` refuses a real release; dry runs, nightlies and branch builds work.
 
-1. Pick a folder outside every git checkout and every synced folder, and make
-   the key there. The passphrase (12 characters or more) is asked for at the
-   prompt; keep it in the password manager, not beside the file.
+**Once: make the key**, from an up-to-date `main`.
+
+1. Make a private folder, outside every git checkout and every synced folder:
 
    ```powershell
-   uv run python scripts/catalog_pack.py new-key --out "<private folder>\row-bot-catalog-key.pem"
+   New-Item -ItemType Directory -Force "$HOME\row-bot-signing"
    ```
 
-2. Keep one offline copy of the file (a USB stick in a drawer). If the key is
-   lost, no pack can be signed until a release ships another public key.
-3. The command prints one line with the key's **public** half. Add it to
-   `PUBLIC_KEYS` in `src/row_bot/integrations/pack.py`, in a pull request that
-   says so. It must be merged before the first pack is signed.
+2. Make a passphrase in the password manager (12 characters or more), then the
+   key. The command asks for the passphrase twice, and prints one line with the
+   key's **public** half:
+
+   ```powershell
+   uv run python scripts/catalog_pack.py new-key --out "$HOME\row-bot-signing\row-bot-catalog-key.pem"
+   ```
+
+3. Copy the file to a USB stick (here `E:`), check that the copy opens, and keep
+   the stick offline:
+
+   ```powershell
+   Copy-Item "$HOME\row-bot-signing\row-bot-catalog-key.pem" "E:\row-bot-catalog-key.pem"
+   uv run python -c "import getpass, pathlib, sys; from cryptography.hazmat.primitives.serialization import load_pem_private_key as load; load(pathlib.Path(sys.argv[1]).read_bytes(), getpass.getpass('Passphrase: ').encode()); print('The backup opens')" "E:\row-bot-catalog-key.pem"
+   ```
+
+4. Add the printed line to `PUBLIC_KEYS` in `src/row_bot/integrations/pack.py`,
+   in a pull request that says so. Before it merges, compare the line in the pull
+   request with the one the terminal printed: whoever's public half is there can
+   sign catalogs. It must be merged before the first pack is signed.
+
+Signing needs both the file and the passphrase, and nobody can recover either.
+Keep them apart: the passphrase only in the password manager, never on the stick.
+The public half needs no backup.
 
 **Once per version**, and again only when a catalog file changed: after
 `cut_release.py` has refreshed the catalog and before the release-prep pull
-request is opened, on the signing machine:
+request is opened:
 
-- [ ] Check out the release-prep branch and review the catalog's changes.
+- [ ] Check out the release-prep branch, with the public half in it, and review
+      the catalog's changes.
+- [ ] If the catalog was already signed and a file changed since, run
+      `uv run python scripts/catalog_pack.py develop` first.
 - [ ] Sign it and enter the passphrase. It runs the directory checks again and
       refuses a catalog that is old, incomplete or not what the app reads:
 
       ```powershell
-      uv run python scripts/catalog_pack.py sign --key "<private folder>\row-bot-catalog-key.pem"
+      uv run python scripts/catalog_pack.py sign --key "$HOME\row-bot-signing\row-bot-catalog-key.pem"
       ```
 
-- [ ] Check it as the release will, then commit
-      `src/row_bot/integrations/catalog_pack.json` with the catalog files:
+- [ ] Check it as the release will. It should say "is signed and intact":
 
       ```powershell
       uv run python scripts/catalog_pack.py verify
       ```
+
+- [ ] Commit `src/row_bot/integrations/catalog_pack.json` with the catalog files.
 
 `release.yml` runs `verify` in its `release-gate` before anything builds, and
 refuses a catalog that is not signed for the version it releases, or whose
@@ -258,10 +294,21 @@ refresh the catalog and sign it again.
 `uv run python scripts/catalog_pack.py develop`. It marks the catalog as a
 development one until the next release signs it; the tests fail without it.
 
-**To change the key**, ship the new public half in `PUBLIC_KEYS` beside the old
-one in one release, sign with the new key from the next, and then remove the
-old one. If a key may have leaked, remove it at once: Row-Bot then refuses
-every pack it signed, including the copies kept in data folders.
+**If something is lost.** For a lost key file, use the stick. If both copies or
+the passphrase are lost, that key can't sign again. Installed copies keep working,
+since checking a pack needs only the public half; new releases wait until there is
+a new key.
+
+**To change the key**, make a new one under a new file name and add its public
+half to `PUBLIC_KEYS` beside the old one. The catalog ships inside the app with
+the public halves, so the same release can be signed with the new key. Remove the
+old one in a later release.
+
+**If a key may have leaked**, make a new one and replace the old public half at
+once, then release. Updated copies refuse every pack the old key signed, including
+the ones kept in data folders; copies not yet updated still trust it. Row-Bot
+never fetches a catalog pack from the network, so a false one could only arrive by
+changing files on the person's own computer.
 
 ### Hosting checklist
 

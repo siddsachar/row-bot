@@ -36,7 +36,8 @@ import type {
 } from '../home/KnowledgeHome';
 import type { KnowledgeLifecycleAction } from '../home/KnowledgeReview';
 import type { BackgroundProcessesIo } from '../home/BackgroundProcesses';
-import OverviewHome from '../home/OverviewHome';
+import OverviewHome, { type KnowledgeCounts } from '../home/OverviewHome';
+import { useBackgroundReady } from '../../shell-settled';
 import PhoneNotificationsOffer from '../home/PhoneNotificationsOffer';
 import { BuddyPortrait } from '../buddy/BuddySurface';
 import { AppLink } from '../../ui/app-link';
@@ -57,6 +58,7 @@ import {
   KNOWLEDGE_DOCUMENTS_HREF,
   SEARCH_MODEL_HREF,
 } from '../knowledge/document-words';
+import SearchHealth from '../knowledge/SearchHealth';
 import { neverUsed, type HomeVoice } from './new-chat';
 import { useAttention } from './needs';
 import { LEARNING_VIEWS, type LearningView } from '../learning/learning-views';
@@ -248,6 +250,7 @@ export default function Home({
   const gated = !requestedTab && !setupDeferred();
   const [gateChecked, setGateChecked] = useState(!gated);
   const [setupDismissError, setSetupDismissError] = useState('');
+  const [cleanUpWaiting, setCleanUpWaiting] = useState(false);
   const [dreamState, setDreamState] = useState<KnowledgeDreamState>({
     available: false,
     enabled: false,
@@ -278,6 +281,36 @@ export default function Home({
     );
     return () => abort.abort();
   }, [controller, identity, tab]);
+  // A phone's Home says how much Knowledge holds, once its first screen is up.
+  const backgroundReady = useBackgroundReady();
+  const [known, setKnown] = useState<KnowledgeCounts>({});
+  useEffect(() => {
+    if (!phone || !identity || !backgroundReady || tab !== 'overview') return;
+    const abort = new AbortController();
+    const count = (
+      key: keyof KnowledgeCounts,
+      read: Promise<{ availability: string; total: number | null }>,
+    ) =>
+      read.then(
+        (page) => {
+          if (abort.signal.aborted) return;
+          const total =
+            page.availability === 'missing' ? 0 : (page.total ?? undefined);
+          setKnown((value) => ({ ...value, [key]: total }));
+        },
+        // Its row still opens Knowledge; only the number is left out.
+        () => undefined,
+      );
+    void count(
+      'memories',
+      controller.savedEntities('', undefined, undefined, abort.signal),
+    );
+    void count(
+      'documents',
+      controller.savedDocuments('', undefined, undefined, abort.signal),
+    );
+    return () => abort.abort();
+  }, [backgroundReady, controller, identity, knowledgeReload, phone, tab]);
   const { value: attention, refresh: refreshAttention } =
     useAttention(loadAttention);
   const reloadMonitor = () => {
@@ -347,13 +380,10 @@ export default function Home({
     return () => abort.abort();
   }, [controller, graphLimit, identity, knowledgeReload, tab]);
   useEffect(() => {
-    // A phone's Home lists nothing from Monitor (its Today and Monitor stay on the computer).
-    if (
-      !['overview', 'monitor', 'knowledge'].includes(tab) ||
-      !identity ||
-      phone
-    )
-      return;
+    // A phone reads it only for Knowledge's Dream Cycle: its Home lists nothing
+    // from Monitor (its Today and Monitor stay on the computer).
+    const reads = phone ? ['knowledge'] : ['overview', 'monitor', 'knowledge'];
+    if (!reads.includes(tab) || !identity) return;
     const key = `${identity}:${monitorReload}`;
     if (
       monitorRead.current.key === key &&
@@ -472,6 +502,7 @@ export default function Home({
       ...value,
       state: 'reviewing',
       message: 'Checking the current Dream Cycle effects…',
+      summary: '',
     }));
     let review;
     try {
@@ -516,10 +547,10 @@ export default function Home({
                 ...value,
                 state: receipt.status === 'completed' ? 'success' : 'error',
                 message:
-                  receipt.summary ||
-                  (receipt.status === 'completed'
+                  receipt.status === 'completed'
                     ? 'Dream Cycle completed.'
-                    : 'Dream Cycle completed with errors.'),
+                    : 'Dream Cycle completed with errors.',
+                summary: receipt.summary,
               }));
               setKnowledgeReload((value) => value + 1);
               setMonitorReload((value) => value + 1);
@@ -687,11 +718,11 @@ export default function Home({
         </p>
       )}
       {phone && tab === 'knowledge' && (
-        // Your memories open from Settings › Memory on a phone (B4): the way back.
+        // Knowledge opens from Home's own row on a phone (5.6 E1): the way back.
         <header className="phone-home-back">
-          <AppLink to="/settings/knowledge" className="button ghost">
+          <AppLink to="/" className="button ghost">
             <ChevronLeft size={20} aria-hidden />
-            Memory
+            Home
           </AppLink>
         </header>
       )}
@@ -766,6 +797,7 @@ export default function Home({
                     chooseTab('workflows', taskId ? { workflow: taskId } : {})
                   }
                   onOpenTab={(next) => chooseTab(next)}
+                  knowledge={known}
                   refreshConversation={refreshConversation}
                   onResumeAgentWork={async (row) => {
                     await controller.intent(
@@ -847,10 +879,13 @@ export default function Home({
                       io={reviewIO}
                       refreshKey={knowledge?.revision}
                       onChanged={() => setKnowledgeReload((value) => value + 1)}
+                      onWaitingChange={setCleanUpWaiting}
                     />
                   }
+                  cleanUpWaiting={cleanUpWaiting}
                   onMemorySettings={() => navigate('/settings/knowledge')}
                   onSearchSettings={() => navigate(SEARCH_MODEL_HREF)}
+                  searchStatus={<SearchHealth />}
                   onMerge={mergeMemory}
                   onDelete={(id, subject) => deleteMemories([{ id, subject }])}
                   onDeleteMany={deleteMemories}

@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Page, TestInfo } from '@playwright/test';
 import {
   accessibility,
   assertNoOverflow,
@@ -6,14 +6,20 @@ import {
   screenshot,
   test,
 } from './evidence';
+import {
+  DREAM_RUNS,
+  dreams,
+  memoryChanges,
+} from './knowledge-activity-helpers';
 import { asPairedPhone, onPhone, PHONES, tapPath } from './phone-helpers';
 import { fixtureHeaders } from './surface-helpers';
 
-// Memory on a phone (B4, D12 A): Settings › Memory › Your memories opens a
-// searchable list with labelled type chips; a tap opens a memory in the
-// editor, the bin deletes it. The graph, import, clean-up and Dream Cycle stay
-// on the computer, and a link to the graph's numbers says so. Earlier specs in
-// the same backend save memories too, so nothing here counts them all.
+// Knowledge on a phone (B4, 5.6 E1): Home's Knowledge row, or Settings ›
+// Memory › Your memories, opens a searchable list with labelled type chips; a
+// tap opens a memory in a sheet, whose Edit opens the editor; the bin deletes
+// it. Review holds the clean-up suggestions; Import and Activity (with Dream
+// Cycle) are in the ⋯ menu. The graph stays on the computer, and a link to its
+// numbers says so. Earlier specs in the same backend save memories too, so nothing here counts them all.
 
 /** Six memories of five kinds, saved afresh ("seeded") or taken away. */
 async function memories(page: Page, state: 'seeded' | 'removed') {
@@ -23,6 +29,18 @@ async function memories(page: Page, state: 'seeded' | 'removed') {
   );
   expect(response.ok(), await response.text()).toBe(true);
 }
+
+/** One memory learned in this project ("none" takes it away). */
+async function learned(page: Page, project: string) {
+  const response = await page.request.post(
+    `/__phone_e1_fixture/learned/${project}`,
+    { headers: fixtureHeaders() },
+  );
+  expect(response.ok(), await response.text()).toBe(true);
+}
+
+/** Scope while everything shows. */
+const scopeAll = /^Scope: (All memories|Everything)$/;
 
 const list = (page: Page) => page.getByRole('list', { name: 'Memories' });
 const row = (page: Page, subject: string) =>
@@ -40,7 +58,33 @@ async function openFromSettings(page: Page): Promise<number> {
   ]);
 }
 
+/** Garden club, a project with two memories of its own: its id. */
+async function gardenClub(
+  page: Page,
+  state: 'seeded' | 'removed',
+): Promise<string> {
+  const response = await page.request.post(
+    `/__kb2_fixture/knowledge/${state}`,
+    { headers: fixtureHeaders() },
+  );
+  expect(response.ok(), await response.text()).toBe(true);
+  return (await response.json()).project_id;
+}
+
+/** The same place in the light and the dark. */
+async function bothLooks(page: Page, info: TestInfo, name: string) {
+  for (const look of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: look });
+    await expect(page.locator('html')).toHaveAttribute('data-theme', look);
+    await assertNoOverflow(page);
+    await screenshot(page, info, `${name}-${look}`);
+  }
+  await page.emulateMedia({ colorScheme: 'light' });
+}
+
 test.afterEach(async ({ page }) => {
+  await learned(page, 'none');
+  await gardenClub(page, 'removed');
   await memories(page, 'removed');
 });
 
@@ -92,11 +136,46 @@ for (const phone of PHONES)
       await screenshot(page, info, `phone-memory-chip-${width}`);
     });
 
-    test('a memory opens in the editor to change it, and its bin deletes it after the usual confirmation', async ({
+    test('Home › Knowledge opens it in one tap, and back returns to Home', async ({
+      page,
+    }, info) => {
+      await page.goto('/app-v2/');
+      const open = page.getByRole('button', {
+        name: /^Open Knowledge: [\d,]+ memor/,
+      });
+      await expect(open).toBeVisible();
+      await screenshot(page, info, `phone-knowledge-home-row-${width}`);
+      expect(await tapPath(page, [open])).toBe(1);
+      await expect(page).toHaveURL(/\/app-v2\/?\?tab=knowledge$/);
+      await expect(row(page, 'Book Club')).toBeVisible();
+      await assertNoOverflow(page);
+      await tapPath(page, [
+        page.locator('.phone-home-back').getByRole('link', { name: 'Home' }),
+      ]);
+      await expect(page).toHaveURL(/\/app-v2\/?$/);
+    });
+
+    test('a memory opens in a sheet that Back closes, and its Edit changes it; its bin deletes it after the usual confirmation', async ({
       page,
     }, info) => {
       await openFromSettings(page);
       expect(await tapPath(page, [row(page, 'Book Club')])).toBe(1);
+      const sheet = page.getByRole('dialog', { name: 'Book Club' });
+      await expect(sheet).toContainText('Meets on Mondays.');
+      await expect(
+        sheet.getByRole('region', { name: 'Where it was used' }),
+      ).toBeVisible();
+      await assertNoOverflow(page);
+      await screenshot(page, info, `phone-memory-sheet-${width}`);
+      await accessibility(page, info, `phone-memory-sheet-${width}`);
+      await page.goBack();
+      await expect(sheet).toBeHidden();
+      await expect(row(page, 'Book Club')).toBeVisible();
+      await tapPath(page, [
+        row(page, 'Book Club'),
+        sheet.getByRole('button', { name: 'Edit' }),
+      ]);
+      await expect(sheet).toBeHidden();
       const editor = page.getByRole('dialog', { name: 'Edit knowledge' });
       const description = editor.getByRole('textbox', { name: 'Description' });
       await expect(description).toHaveValue('Meets on Mondays.');
@@ -128,26 +207,180 @@ for (const phone of PHONES)
       await expect(row(page, 'Community workshop')).toBeVisible();
     });
 
-    test('the graph, import, clean-up and Dream Cycle are not on the phone, and a link to the graph numbers says so', async ({
+    test('Scope names a long project whole, looks chosen, and gives one tap out when it is empty', async ({
+      page,
+    }, info) => {
+      const both = async (name: string) => {
+        for (const appearance of ['light', 'dark'] as const) {
+          await page.emulateMedia({ colorScheme: appearance });
+          await expect(page.locator('html')).toHaveAttribute(
+            'data-theme',
+            appearance,
+          );
+          await assertNoOverflow(page);
+          await screenshot(page, info, `${name}-${width}-${appearance}`);
+        }
+        await page.emulateMedia({ colorScheme: 'light' });
+      };
+      const name = `Allotment and kitchen garden plans for next spring ${width}`;
+      await page.goto('/app-v2/library');
+      await tapPath(page, ['More for Chats']);
+      await page.getByRole('menuitem', { name: /^New project/ }).tap();
+      const made = page.getByRole('dialog', { name: 'New project' });
+      await made.getByRole('textbox', { name: 'Name' }).fill(name);
+      await made
+        .getByRole('button', { name: 'Create project', exact: true })
+        .tap();
+      await expect(made).toBeHidden();
+      await page.goto('/app-v2/projects');
+      await page
+        .getByRole('link', { name: new RegExp(`^${name}\\b`) })
+        .first()
+        .tap();
+      await page
+        .getByRole('link', { name: 'See what it learned here', exact: true })
+        .tap();
+
+      // Nothing learned there yet: it says so, with the way out beside it.
+      const empty = page.getByText(`Nothing learned in ${name} yet.`, {
+        exact: true,
+      });
+      await expect(empty).toBeVisible();
+      const scope = page.getByRole('button', {
+        name: `Scope: ${name}`,
+        exact: true,
+      });
+      const head = page.locator('.phone-knowledge-head');
+      for (const part of [
+        head.getByRole('heading', { name: 'Knowledge' }),
+        scope,
+        head.getByRole('button', { name: 'More', exact: true }),
+      ])
+        await expect(part).toBeInViewport({ ratio: 1 });
+      await both('phone-knowledge-scope-empty');
+      const project = new URL(page.url()).searchParams.get('project')!;
+      await page.getByRole('button', { name: 'Show all', exact: true }).tap();
+      await expect(row(page, 'Book Club')).toBeVisible();
+
+      // With a memory of its own: only that one, and the button still says why.
+      await learned(page, project);
+      await page.goto(`/app-v2/?tab=knowledge&project=${project}`);
+      await expect(row(page, 'Raised beds')).toBeVisible();
+      await expect(list(page).getByRole('listitem')).toHaveCount(1);
+      await expect(scope).toBeInViewport({ ratio: 1 });
+      await both('phone-knowledge-scope-long');
+      await accessibility(page, info, `phone-knowledge-scope-long-${width}`);
+      await scope.tap();
+      await page.getByRole('menuitem').first().tap();
+      await expect(page.getByRole('button', { name: scopeAll })).toBeVisible();
+      await expect(row(page, 'Book Club')).toBeVisible();
+    });
+
+    test('import and Activity open from the ⋯ menu, and Review holds the clean-up', async ({
+      page,
+    }, info) => {
+      await page.goto('/app-v2/?tab=knowledge');
+      await expect(row(page, 'Book Club')).toBeVisible();
+      const more = page.getByRole('button', { name: 'More', exact: true });
+      const choose = (name: string) =>
+        tapPath(page, [more, page.getByRole('menuitem', { name })]);
+      await choose('Import memories');
+      const importing = page.getByRole('dialog', { name: 'Import memories' });
+      await expect(
+        importing.getByRole('heading', { name: 'Where from?' }),
+      ).toBeVisible();
+      await assertNoOverflow(page);
+      await screenshot(page, info, `phone-memory-import-${width}`);
+      await page.goBack();
+      await expect(importing).toBeHidden();
+      await tapPath(page, [page.getByRole('radio', { name: /^Review/ })]);
+      await expect(
+        page.getByRole('region', { name: 'Clean-up suggestions' }),
+      ).toBeVisible();
+      await assertNoOverflow(page);
+      await screenshot(page, info, `phone-memory-cleanup-${width}`);
+      await choose('Activity');
+      await expect(list(page)).toHaveCount(0);
+      await expect(
+        page
+          .getByRole('region', { name: 'Dream Cycle' })
+          .getByRole('button', { name: 'Run Dream Cycle' }),
+      ).toBeEnabled();
+      await assertNoOverflow(page);
+      await screenshot(page, info, `phone-memory-activity-${width}`);
+      await tapPath(page, [page.getByRole('radio', { name: 'Memories' })]);
+      await expect(row(page, 'Book Club')).toBeVisible();
+    });
+
+    for (const outcome of ['finished', 'unchanged', 'failed'] as const)
+      test(`Activity runs Dream Cycle from the phone and shows a ${outcome} run`, async ({
+        page,
+      }, info) => {
+        await dreams(page, outcome);
+        await memoryChanges(page);
+        await page.goto('/app-v2/?tab=knowledge');
+        await expect(row(page, 'Book Club')).toBeVisible();
+        await tapPath(page, [
+          page.getByRole('button', { name: 'More', exact: true }),
+          page.getByRole('menuitem', { name: 'Activity' }),
+        ]);
+        const cycle = page.getByRole('region', { name: 'Dream Cycle' });
+        const run = cycle.getByRole('button', { name: 'Run Dream Cycle' });
+        await expect(run).toBeEnabled();
+        await expect(cycle).toContainText('Dream Cycle has not run yet.');
+        const runs = cycle.getByRole('list', { name: 'Dream Cycle runs' });
+        await expect(runs).toHaveCount(0);
+        if (outcome === 'finished')
+          await bothLooks(page, info, `phone-activity-none-yet-${width}`);
+
+        await tapPath(page, [
+          run,
+          page
+            .getByRole('alertdialog', { name: 'Run Dream Cycle now?' })
+            .getByRole('button', { name: 'Run Dream Cycle' }),
+        ]);
+        await expect(runs.getByRole('listitem')).toHaveCount(2);
+        const failed = outcome === 'failed';
+        const { title, what } = {
+          finished: { title: 'Tidied up', what: '1 merge · 1 new link' },
+          unchanged: { title: 'Nothing to tidy', what: '' },
+          failed: {
+            title: "Couldn't finish",
+            what: "Your memories couldn't be backed up first.",
+          },
+        }[outcome];
+        // Announced, and shown once: as the first run in the list.
+        await expect(
+          page
+            .getByRole(failed ? 'alert' : 'status')
+            .filter({ hasText: title }),
+        ).toHaveClass('visually-hidden');
+        await expect(runs.getByRole('listitem').first()).toContainText(title);
+        await expect(runs.getByRole('listitem').first()).toContainText(what);
+        await expect(runs.getByRole('listitem').nth(1)).toContainText(
+          'Nothing to tidy',
+        );
+        await expect(
+          cycle.getByRole('button', {
+            name: failed ? 'Retry Dream' : 'Dream again',
+          }),
+        ).toBeEnabled();
+        // The stored words are for support, on request.
+        await expect(runs).not.toContainText(DREAM_RUNS[outcome].summary);
+        const changes = page.getByRole('region', { name: 'Memory changes' });
+        await expect(changes).toContainText('You undid a review');
+        await expect(changes).not.toContainText(/user.modified|authority/i);
+        await bothLooks(page, info, `phone-activity-${outcome}-${width}`);
+      });
+
+    test('the graph is not on the phone, and a link to the graph numbers says so', async ({
       page,
     }, info) => {
       await page.goto('/app-v2/?tab=knowledge');
       await expect(row(page, 'Book Club')).toBeVisible();
       await expect(page.locator('.knowledge-network-shell')).toHaveCount(0);
-      await expect(
-        page.getByRole('radiogroup', { name: 'Knowledge view' }),
-      ).toHaveCount(0);
-      for (const name of [
-        'Filters',
-        'Import memories',
-        'Review memory',
-        /Dream/,
-        'Refresh knowledge',
-      ])
+      for (const name of ['Filters', 'Refresh knowledge'])
         await expect(page.getByRole('button', { name })).toHaveCount(0);
-      await expect(
-        page.getByText('The graph, import and clean-up are on your computer.'),
-      ).toBeVisible();
 
       await page.goto('/app-v2/settings/knowledge');
       await expect(
@@ -169,6 +402,100 @@ for (const phone of PHONES)
       await screenshot(page, info, `phone-memory-notice-${width}`);
       await tapPath(page, [notice.getByRole('link', { name: 'Go to Home' })]);
       await expect(page).toHaveURL(/\/app-v2\/?$/);
+    });
+
+    test('says what stops search, only when there is something to do (A2)', async ({
+      page,
+    }, info) => {
+      const action = (label: string, anchor: string) => ({
+        kind: label.toLowerCase(),
+        label,
+        href: `/settings/models#${anchor}`,
+      });
+      const HEALTH = {
+        ready: ['ready', 'Search ready · on this computer', null],
+        'model-missing': [
+          'needs_model',
+          'Search needs its model (671 MB).',
+          action('Download', 'search-model-files'),
+        ],
+        rebuild: [
+          'needs_rebuild',
+          'Search model changed: rebuild 1,312 memories and 114 documents.',
+          action('Rebuild', 'search-index'),
+        ],
+      } as const;
+      let health: keyof typeof HEALTH = 'rebuild';
+      await page.route('**/api/v1/knowledge/search-health', (route) => {
+        const [state, line, fix] = HEALTH[health];
+        return route.fulfill({
+          json: {
+            schema_version: 1,
+            state,
+            line,
+            detail: '',
+            percent: null,
+            action: fix,
+          },
+        });
+      });
+      for (health of ['rebuild', 'model-missing'] as const) {
+        const [, line, fix] = HEALTH[health];
+        await page.goto('/app-v2/?tab=knowledge');
+        await expect(page.getByText(line)).toBeInViewport();
+        const link = page.getByRole('link', { name: fix.label, exact: true });
+        const box = await link.boundingBox();
+        expect(box!.height).toBeGreaterThanOrEqual(44);
+        await assertNoOverflow(page);
+        for (const appearance of ['light', 'dark'] as const) {
+          await page.emulateMedia({ colorScheme: appearance });
+          await screenshot(
+            page,
+            info,
+            `phone-search-${health}-${width}-${appearance}`,
+          );
+        }
+      }
+      // In a project whose list leaves a memory out, both lines leave room for the list.
+      health = 'rebuild';
+      const project = await gardenClub(page, 'seeded');
+      await page.route('**/api/v1/knowledge/graph?*', async (route) => {
+        const response = await route.fetch();
+        const graph = await response.json();
+        for (const node of graph.nodes)
+          if (node.subject === 'Book Club') node.project_ids = null;
+        await route.fulfill({ response, json: graph });
+      });
+      await page.goto(`/app-v2/?tab=knowledge&project=${project}`);
+      const fix = page.getByRole('link', { name: 'Rebuild', exact: true });
+      const leftOut = page.getByText(/^1 memory left out:/);
+      for (const part of [
+        fix,
+        leftOut,
+        row(page, 'Spring planting'),
+        row(page, 'Tomatoes by the fence'),
+      ])
+        await expect(part).toBeInViewport({ ratio: 1 });
+      expect((await fix.boundingBox())!.y).toBeLessThan(
+        (await leftOut.boundingBox())!.y,
+      );
+      await bothLooks(page, info, `phone-search-left-out-${width}`);
+
+      // A paired phone gets the Download itself, not a word about the computer.
+      health = 'model-missing';
+      await page.goto('/app-v2/?tab=knowledge');
+      await page.getByRole('link', { name: 'Download', exact: true }).click();
+      await expect(page).toHaveURL(
+        /\/app-v2\/settings\/models#search-model-files$/,
+      );
+
+      health = 'ready';
+      const read = page.waitForResponse('**/api/v1/knowledge/search-health');
+      await page.goto('/app-v2/?tab=knowledge');
+      await read;
+      await expect(list(page)).toBeVisible();
+      await expect(page.getByText(HEALTH.ready[1])).toHaveCount(0);
+      await screenshot(page, info, `phone-search-ready-${width}`);
     });
   });
 
@@ -211,9 +538,9 @@ test.describe('desktop', () => {
     await expect(
       page.getByRole('link', { name: /^Your memories \(/ }),
     ).toHaveCount(0);
-    await expect(
-      page.getByText('The graph, import and clean-up are on your computer.'),
-    ).toHaveCount(0);
+    await expect(page.getByText('The graph is on your computer.')).toHaveCount(
+      0,
+    );
     await screenshot(page, info, 'phone-memory-desktop-settings');
   });
 });

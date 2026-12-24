@@ -1605,6 +1605,7 @@ export interface ClientTransport {
     signal?: AbortSignal,
   ): Promise<Wire.LocalModelRuntimeView>;
   settingsDownloads?(signal?: AbortSignal): Promise<Wire.SettingsDownloadsView>;
+  searchHealth?(signal?: AbortSignal): Promise<Wire.SearchHealthView>;
   speechModels?(signal?: AbortSignal): Promise<Wire.SpeechModelsView>;
   installSpeechModel?(
     body: Wire.SpeechModelInstallRequest,

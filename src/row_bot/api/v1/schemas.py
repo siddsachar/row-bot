@@ -695,8 +695,8 @@ class DocumentSummary(WireModel):
     truncated: bool
     searchability: Literal["unknown"]
     error_code: str | None = Field(default=None, max_length=64, pattern=r"^[a-z0-9_]+$")
-    # The open projects that use it (5.6 Projects P4), at most 20.
-    projects: list[DocumentProject] = Field(default_factory=list, max_length=20)
+    # The open projects that use it (5.6 Projects P4).
+    projects: list[DocumentProject] = Field(default_factory=list, max_length=10000)
     # A reviewed upload waiting, paused, for the person to start reading it (5.6 Projects P4).
     waiting: bool = False
     # The upload it came in, so Knowledge › Documents can read it again from its row (C1).
@@ -763,8 +763,8 @@ class KnowledgeEntityDetail(WireModel):
     can_resolve: bool
     # The app an imported memory came from ("ChatGPT"); empty for any other source.
     source_label: str = Field(max_length=128)
-    # The project whose chats taught it; empty for general memory.
-    project_id: str = Field(default="", pattern=r"^[A-Za-z0-9_-]{0,128}$")
+    # The projects whose chats or documents taught it; empty for general memory, null while they can't be read.
+    project_ids: list[OpaqueId] | None = Field(default_factory=list, max_length=10000)
 
 
 class KnowledgeRecallCandidate(WireModel):
@@ -814,7 +814,7 @@ class KnowledgeMemoryProvenance(WireModel):
     message_index: int | None = Field(ge=0, le=2147483647)
     document: KnowledgeMemoryDocument | None
     app_label: str = Field(max_length=128)
-    project_id: str = Field(pattern=r"^[A-Za-z0-9_-]{0,128}$")
+    project_ids: list[OpaqueId] | None = Field(max_length=10000)
     learned_at: str = Field(max_length=128)
     changed_at: str = Field(max_length=128)
     recall_count: int | None = Field(ge=0, le=9007199254740991)
@@ -2494,8 +2494,8 @@ class KnowledgeGraphNode(WireModel):
     tier: Literal["core", "semantic", "episodic", "resource"]
     # The app an imported memory came from ("ChatGPT"); empty for any other source.
     source_label: str = Field(max_length=128)
-    # The project whose chats taught it; empty for general memory.
-    project_id: str = Field(default="", pattern=r"^[A-Za-z0-9_-]{0,128}$")
+    # The projects whose chats or documents taught it; empty for general memory, null while they can't be read.
+    project_ids: list[OpaqueId] | None = Field(default_factory=list, max_length=10000)
 
 
 class KnowledgeGraphEdge(WireModel):
@@ -2602,6 +2602,12 @@ class MonitorDreamJournalEntry(WireModel):
     errors: list[Annotated[str, StringConstraints(max_length=512)]] = Field(
         max_length=20
     )
+    # What else the run did, counted; an older journal row has none of these.
+    replaced: int = Field(default=0, ge=0)
+    links_weakened: int = Field(default=0, ge=0)
+    links_removed: int = Field(default=0, ge=0)
+    insights: int = Field(default=0, ge=0)
+    prepared: int = Field(default=0, ge=0)
 
 
 class MonitorLogEntry(WireModel):
@@ -3219,6 +3225,27 @@ class SettingsDownload(WireModel):
 class SettingsDownloadsView(WireModel):
     schema_version: Literal[1]
     downloads: list[SettingsDownload] = Field(max_length=8)
+
+
+class SearchHealthAction(WireModel):
+    """The setting that fixes it; a Download there still shows its size and asks."""
+
+    kind: Literal["download", "retry", "rebuild", "add_key", "turn_on"]
+    label: str = Field(max_length=32)
+    href: str = Field(max_length=128)
+
+
+class SearchHealthView(WireModel):
+    """Whether memories and documents can be searched by meaning: one state, its cause first."""
+
+    schema_version: Literal[1]
+    state: Literal["ready", "needs_model", "downloading", "loading", "model_failed", "needs_key", "index_failed",
+                   "needs_rebuild", "memory_paused", "catching_up"]
+    line: str = Field(max_length=256)
+    detail: str = Field(max_length=512)
+    # How far the search model's download is; only while it runs.
+    percent: int | None = Field(default=None, ge=0, le=100)
+    action: SearchHealthAction | None = None
 
 
 class SpeechModelInstallRequest(WireModel):
@@ -7300,6 +7327,8 @@ class RowBotSandboxView(WireModel):
     needs_model: bool = False
     # The person's sign-ins it may use, by name (SB4): copied into its own keychain entry when it was made.
     sign_ins: list[str] = Field(max_length=64)
+    # Those lent to it that it can't use now, and why.
+    sign_in_problems: list[RowBotSignInProblem] = Field(default_factory=list, max_length=64)
     # When it was saved as its starting point (X3), where Reset goes back to; none: Reset goes back to how it began.
     saved_at: float | None = None
     # When the idle pass will delete it, unused for 30 days (S4); set a week before, and none once it's started.
@@ -7333,6 +7362,14 @@ class RowBotSignInView(WireModel):
     provider_id: str = Field(min_length=1, max_length=80)
     name: str = Field(min_length=1, max_length=80)
     how: Literal["copied", "lent", "own_app"] = "copied"
+
+
+class RowBotSignInProblem(WireModel):
+    """A sign-in lent to a sandbox that it can't use: it ``ended``, so the person signs in again, or it was ``unread``
+    just now, when this computer's secret storage couldn't be read."""
+    provider_id: str = Field(min_length=1, max_length=80)
+    name: str = Field(min_length=1, max_length=80)
+    why: Literal["ended", "unread"]
 
 
 class RowBotSandboxPage(WireModel):
@@ -11483,6 +11520,9 @@ class TraceAppRef(WireModel):
     # A Connect card's app offered to allow changes: the work changes something in an app that only looks
     # things up. Any other ready app's card continues the request.
     allow_changes: bool = False
+    # A Connect card's app: who publishes it, and the service it is named after when that one has no app of its own.
+    publisher: str = Field(default="", max_length=160)
+    no_app_from: str = Field(default="", max_length=128)
 
 
 class AppViewRenderRequest(WireModel):
@@ -13209,6 +13249,8 @@ class IntegrationEntry(WireModel):
     # Forks of it folded into this result (a fork with more stars than its parent stays apart).
     forks: int = Field(default=0, ge=0)
     publisher: str = Field(max_length=160)
+    # A community listing named after a vendor it doesn't belong to: that vendor's name ("Not made by Spotify").
+    not_made_by: str = Field(default="", max_length=128)
     version: str = Field(max_length=128)
     installed: bool
     enabled: bool

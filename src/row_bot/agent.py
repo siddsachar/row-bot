@@ -11,7 +11,7 @@ import time
 import re
 import uuid
 from collections import OrderedDict
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from collections.abc import Iterable, Mapping
 from typing import Any, Iterator
 
@@ -1431,7 +1431,8 @@ def _setup_guidance(tool_names: list[str]) -> str:
         parts.append(
             "APPS: if the work needs an app, account or channel you have no tool for (email, a calendar, "
             "Notion, a messaging channel), or a change in an app that only looks things up, call suggest_apps "
-            "(changes: true for a change) so the person gets a card to connect it or allow changes, then stop. Only the person connects "
+            "(changes: true for a change) so the person gets a card to connect it or allow changes, then stop. When the "
+            "person names an app or service, the need is its name alone (\"ElevenLabs\"), not the task. Only the person connects "
             "apps; never suggest installing anything another way."
         )
     return (" " + " ".join(parts)) if parts else ""
@@ -5329,6 +5330,14 @@ def _is_unparsed_tool_call_error(exc: BaseException) -> bool:
     return "error parsing tool call" in text or ("xml syntax error" in text and "status code: -1" in text)
 
 
+def _refuse_when_stopped() -> None:
+    """Before each model call: a turn stopped since its events were last read asks the model nothing more. Not
+    every run has a cancellation scope, whose HTTP clients refuse a stopped request themselves (``row-bot run``)."""
+    stop_event = _current_stop_event_var.get()
+    if stop_event is not None and stop_event.is_set():
+        raise TaskStoppedError("Stopped before the model call.")
+
+
 class _AgentModelCall:
     """The Agent graph's model: it binds the tools once, then makes each provider call (WP A4b).
 
@@ -5372,6 +5381,7 @@ class _AgentModelCall:
         }
 
         def call(messages: list, config: dict) -> Any:
+            _refuse_when_stopped()
             if resumed is not None:
                 messages, _created, _inputs, prepared = _prepare_agent_request(resumed, config)
                 _remember_request_estimate(config, getattr(prepared, "raw_estimated_input_tokens", 0))
@@ -5402,6 +5412,7 @@ class _AgentModelCall:
                     retry = _request_after_overflow(exc, config)
                     if retry is None:
                         raise
+                _refuse_when_stopped()
                 sent, run_config = retry, config
                 if turn is not None:
                     run_config, ledger_id = _learning_ledger_config(config)
@@ -7593,6 +7604,7 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
             deferred_names: frozenset[str] = frozenset()  # offered only through the bridge
             if on_demand_entries or (effective_loading_mode == "auto" and (external_tools or force_external_discovery)):
                 try:
+                    from row_bot.integrations.scope import tool_families
                     from row_bot.tools.discovery import build_tool_discovery_tools
 
                     bridge_records = [
@@ -7620,6 +7632,7 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
                         in_turn=lambda record: _turn_scope_refusal(
                             record.name, source=record.source, parent=record.parent) is None,
                         moved=_moved_to_bound_tools(eager_core_entries),
+                        families=tool_families,
                     ))
                     bridges = _apply_provider_tool_schema_compatibility(
                         bridges,
@@ -8224,15 +8237,11 @@ def _release_unfinished_parent_pass(config: dict) -> None:
 _PAUSED_EVENTS = frozenset({"interrupt", "orchestration_waiting"})
 
 
-def _turn_resources() -> set[str]:
-    """A turn's run begins: what it starts that must end with it is kept from here (the recordings, 5.6)."""
-    try:
-        from row_bot import recordings
+def _following(started: set[str]) -> AbstractContextManager[None]:
+    """While a turn's run works, what it starts that must end with it is kept in ``started`` (the recordings, 5.6)."""
+    from row_bot import recordings
 
-        return recordings.run_started()
-    except Exception:
-        logger.warning("Could not follow the recordings of a turn", exc_info=True)
-        return set()
+    return recordings.run(started)
 
 
 def _end_turn_resources(config: dict, started: set[str], *, paused: bool) -> None:
@@ -8257,9 +8266,14 @@ def _end_turn_resources(config: dict, started: set[str], *, paused: bool) -> Non
 
 def _releasing_unfinished_parent_pass(events: Iterator[tuple], config: dict) -> Iterator[tuple]:
     paused = waiting = False
-    started = _turn_resources()
+    started: set[str] = set()
     try:
-        for event in events:
+        while True:
+            # Followed only while it works: between its events another run may use this thread.
+            with _following(started):
+                event = next(events, None)
+            if event is None:
+                break
             paused = paused or event[0] == "interrupt"
             waiting = waiting or event[0] in _PAUSED_EVENTS
             yield event
@@ -8309,15 +8323,16 @@ def invoke_agent(user_input: str, enabled_tool_names: list[str], config: dict,
         }
     learning_status = "failed"
     waiting = False
-    started = _turn_resources()
+    started: set[str] = set()
     try:
         try:
-            result = _invoke_agent_graph(
-                user_input,
-                enabled_tool_names,
-                config,
-                stop_event=stop_event,
-            )
+            with _following(started):
+                result = _invoke_agent_graph(
+                    user_input,
+                    enabled_tool_names,
+                    config,
+                    stop_event=stop_event,
+                )
             learning_status = _learning_invoke_status(result)
         except TaskStoppedError:
             learning_status = "stopped"
@@ -9943,6 +9958,7 @@ def _resume_invoke_agent_graph(enabled_tool_names: list[str], config: dict, appr
     enter_graph_run(agent, Command(resume=resume_val), config)  # the checkpointed turn's budget
 
     _learning_begin_turn(config.get("configurable"), resumed=True)  # closed by resume_invoke_agent
+    _current_stop_event_var.set(stop_event)
     try:
         for _event in agent.stream(
             Command(resume=resume_val),
@@ -9995,17 +10011,18 @@ def resume_invoke_agent(enabled_tool_names: list[str], config: dict, approved: b
 
     learning_status = "failed"
     waiting = False
-    started = _turn_resources()
+    started: set[str] = set()
     try:
         try:
-            result = _resume_invoke_agent_graph(
-                enabled_tool_names,
-                config,
-                approved,
-                interrupt_ids=interrupt_ids,
-                resume_values=resume_values,
-                stop_event=stop_event,
-            )
+            with _following(started):
+                result = _resume_invoke_agent_graph(
+                    enabled_tool_names,
+                    config,
+                    approved,
+                    interrupt_ids=interrupt_ids,
+                    resume_values=resume_values,
+                    stop_event=stop_event,
+                )
             learning_status = _learning_invoke_status(result)
         except TaskStoppedError:
             learning_status = "stopped"
@@ -10021,14 +10038,6 @@ def resume_invoke_agent(enabled_tool_names: list[str], config: dict, approved: b
         finally:
             _end_turn_resources(config, started, paused=waiting)
     return result
-
-
-def _latest_ai_text_from_state(agent, config: dict) -> str:
-    msg = _latest_ai_message_from_state(agent, config)
-    if msg is None:
-        return ""
-    text = _content_to_str(getattr(msg, "content", ""))
-    return text if text.strip() else ""
 
 
 def _joined_visible_answer(parts: list[str]) -> str:
@@ -10068,9 +10077,13 @@ def _invoked_output_limit_notice(message: Any, text: str) -> str:
     return _output_limit_notice(provider_stop_reason(getattr(message, "response_metadata", None)), text)
 
 
-def _latest_ai_message_from_state(agent, config: dict):
+def _latest_ai_message_from_state(agent, config: dict, *, stopped: bool = False):
+    """This turn's latest reply. After a Stop, only one the chat keeps: the latest state also holds what the step
+    the Stop ended had written, which the next turn drops (an answer that came after the Stop was sent as done)."""
     try:
         state = agent.get_state(config)
+        if stopped and state and getattr(state, "config", None):
+            state = agent.get_state(state.config)  # At its own checkpoint, without unfinished steps.
     except Exception:
         return None
     if not state or not getattr(state, "values", None):
@@ -11022,13 +11035,13 @@ def _stream_graph(agent, input_data, config: dict,
             yield ("interrupt", all_interrupts)
             return
 
-    latest_ai_message = _latest_ai_message_from_state(agent, config)
+    latest_ai_message = _latest_ai_message_from_state(agent, config, stopped=_stopped_by_user)
 
     visible_answer = _joined_visible_answer(full_answer)
     answer_streamed = bool(visible_answer)
     if not visible_answer:
-        fallback_text = _latest_ai_text_from_state(agent, config)
-        if fallback_text:
+        fallback_text = _content_to_str(getattr(latest_ai_message, "content", ""))
+        if fallback_text.strip():
             full_answer.append(fallback_text)
             visible_answer = _joined_visible_answer(full_answer)
 

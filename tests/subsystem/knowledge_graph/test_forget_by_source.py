@@ -658,3 +658,32 @@ def test_a_bad_source_is_refused_before_any_read(client):
                 "knowledge.forget_source", {"catalog_revision": ZERO, "targets": [], "source": source},
                 validate=lambda: None)
         assert getattr(refused.value, "code", "") == "invalid_knowledge_command"
+
+
+@pytest.mark.parametrize("general", [False, True], ids=["in a project", "made general"])
+def test_bring_back_puts_each_memory_where_it_belongs_now(client, general, reload_for_data_dir):
+    """A chat's memory comes back to its project, a document's to the projects its document has moved to, and one
+    the person made general stays general."""
+    _threads, chat_projects = reload_for_data_dir(None, "row_bot.threads", "row_bot.chat_projects")
+    from row_bot.project_memory import Scopes, make_general
+
+    api, kg, _ = client
+    before, after = (chat_projects.create_project(name)["id"] for name in ("Orchard", "Fleet"))
+    props = {"source_context": {"kind": "document", "document_id": "upload_x"}}
+    if general:
+        props = make_general(props, "document:upload_x")
+    kg.save_entity("fact", "Pear trees", "Planted in 2019.", source="document:upload_x", properties=props)
+    learned(kg, "Launch date", "chat-a", project=before)
+    chat_projects.link_documents(before, ["upload_x"])
+
+    commands = [run(client, review(client, kind, source))[0]
+                for kind, source in (("document", "upload_x"), ("chat", "chat-a"))]
+    assert kg.find_by_subject(None, "Pear trees") is None and kg.find_by_subject(None, "Launch date") is None
+    chat_projects.link_documents(after, ["upload_x"])
+    chat_projects.unlink_document(before, "upload_x")
+    for command in commands:
+        assert api.undo_forget_source(command_id=command, validate=lambda: None)["status"] == "restored"
+
+    scopes = Scopes()
+    assert scopes.of(kg.find_by_subject(None, "Launch date")) == {before}
+    assert scopes.of(kg.find_by_subject(None, "Pear trees")) == (set() if general else {after})

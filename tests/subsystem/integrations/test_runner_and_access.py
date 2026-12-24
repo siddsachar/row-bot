@@ -13,7 +13,7 @@ import pytest
 from row_bot import secret_store
 from row_bot.application import client_integrations as api
 from row_bot.application.client_platform import ClientPlatformError
-from row_bot.integrations import facts, plans, presets, uploads
+from row_bot.integrations import apps, facts, plans, presets, uploads
 from row_bot.mcp_client import config, runtime as mcp_runtime, safety
 from tests.helpers.catalog_pack import catalog_readers, refuse
 from tests.subsystem.mcp.test_capability_catalog_controls import owner  # noqa: F401
@@ -261,10 +261,9 @@ def test_connecting_an_app_lets_chats_use_it(item, owner, chats):
     assert "mcp_synthetic_get_record" in {tool.name for tool in registry.get_langchain_tools()}
 
 
-@pytest.mark.parametrize("preset", ["full", "ask", "read_only"])
-def test_a_refused_catalog_leaves_a_connected_app_working_with_the_same_access(item, owner, chats, monkeypatch, tmp_path, preset):
-    """The catalog names an app; what it may do is the person's own saved choice. Without the catalog the app
-    starts again, runs, and asks exactly where it asked before; a tool it gains meanwhile stays off."""
+@pytest.fixture
+def start(item, owner, chats):
+    """Start the connection again, use it, and say all there is to see of it."""
     registry, _ = chats
 
     def start() -> dict:
@@ -283,9 +282,39 @@ def test_a_refused_catalog_leaves_a_connected_app_working_with_the_same_access(i
                 "offered": sorted(offered), "asks": mcp_runtime.get_destructive_tool_names(),
                 "money": mcp_runtime.get_money_tool_names(), "gate": gate(owner.tools), "saved": saved(),
                 "ran": offered["mcp_synthetic_get_record"].invoke({})}
+    return start
+
+
+@pytest.mark.parametrize("preset", ["full", "ask", "read_only"])
+def test_a_connection_at_a_customers_address_loses_only_the_vendors_name(item, start, monkeypatch, preset):
+    """One added while the directory took all of mcp.apify.com for Apify's own: after the update it is nobody's app,
+    and its tools, access and sign-in are exactly as the person left them."""
+    signed_in = {"mode": "oauth", "credential_ref": "a" * 32}
+    connect(item, preset)
+    document = config.read_saved_configuration().document
+    document["servers"]["Synthetic"].update(url="https://mcp.apify.com/?tools=someone/their-actor", transport="streamable_http",
+                                            auth=signed_in, source={"marketplace": "link"})
+    config.CONFIG_PATH.write_text(json.dumps(document), encoding="utf-8")
+    monkeypatch.setattr(config, "_config_cache", None)
+    with monkeypatch.context() as before_the_update:
+        before_the_update.setattr(apps, "_shared_hosts", lambda: {})
+        before = start()
+        signs_in = [apps.sign_in_address(saved(), limited) for limited in (True, False)]
+    assert (before["app"], before["status"]) == ("apify", "connected") and "ran get_record" in before["ran"]
+    after = start()
+    assert after.pop("app") is None and before.pop("app")
+    assert after == before and saved()["auth"] == signed_in
+    assert signs_in == [apps.sign_in_address(saved(), limited) for limited in (True, False)] == [saved()["url"]] * 2
+
+
+@pytest.mark.parametrize("preset", ["full", "ask", "read_only"])
+def test_a_refused_catalog_leaves_a_connected_app_working_with_the_same_access(item, owner, start, monkeypatch, tmp_path, preset):
+    """The catalog names an app; what it may do is the person's own saved choice. Without the catalog the app
+    starts again, runs, and asks exactly where it asked before; a tool it gains meanwhile stays off."""
     connect(item, preset)
     document = config.read_saved_configuration().document  # An app the catalog knows, as one added from it is saved.
-    document["servers"]["Synthetic"]["source"] = {"marketplace": "curated", "id": "github-hosted"}
+    document["servers"]["Synthetic"].update(transport="streamable_http", url="https://api.githubcopilot.com/mcp/",
+                                            source={"marketplace": "curated", "id": "github-hosted"})
     config.CONFIG_PATH.write_text(json.dumps(document), encoding="utf-8")
     monkeypatch.setattr(config, "_config_cache", None)
     before = start()
@@ -868,6 +897,17 @@ def test_a_pasted_link_is_recognised_locally_and_only_https_is_accepted(owner, l
                 "https://mcp.example.com/mcp?api_key=secret"):
         with pytest.raises(ClientPlatformError, match="integration_link_unsupported"):
             api.resolve_reference(owner_id="owner", reference=bad)
+
+
+@pytest.mark.parametrize(("link", "app"), [
+    ("https://mcp.notion.com/mcp", "Notion"),
+    ("https://api.us.elevenlabs.io/v1/mcp", "ElevenLabs"),  # A region.
+    ("https://evil.api.aws/mcp", None),
+    ("https://notion.example.com/mcp", None),
+])
+def test_a_pasted_link_names_the_directory_app_at_its_address(owner, link, app):
+    row = api.resolve_reference(owner_id="owner", reference=link)["items"][0]
+    assert (row["app"] or {}).get("name") == app and row["name"] == link.split("/")[2]
 
 
 def test_a_skill_or_package_link_keeps_only_its_address(owner):

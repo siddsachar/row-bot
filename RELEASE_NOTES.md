@@ -14,8 +14,10 @@ one chat can run a whole project.
   from the Library. On a phone, projects are chips above the chats.
 - **Instructions for every chat** - a project's instructions reach every chat in it, and new chats start with its
   model, agent, approval level and code folder. Chats already in it keep their own settings.
-- **Memory that stays with the project** - what Row-Bot learns in a project's chats is recalled there, never in
-  another project's chats. What it knows about you stays general memory, and chats outside projects recall
+- **Documents for a project** - add documents from Knowledge or upload new ones on the project's page. Its chats
+  search only those, and **Always include** sends a short one in full with every message.
+- **Memory that stays with the project** - what Row-Bot learns from a project's chats and documents is recalled
+  there, never in another project's chats. What it knows about you stays general memory, and chats outside projects recall
   everything as before. Knowledge filters memories by project, and **Move to general memory** shares one with every
   chat. To keep a chat out of memory, make it incognito, in a project or not.
 - **Run a project from one chat** - **Run from one chat** makes a coordinator chat that plans the work and starts
@@ -141,6 +143,10 @@ once.
   and secret Google shows, and sign in. There's no unverified-app warning. If you allow only Gmail or only Calendar,
   Row-Bot keeps that, and you can allow the other later. A client made the older way says the date its sign-in ends.
   (#1470)
+- **Suggested apps that are the right ones** - name an app in a chat and the card offers only that app's own way to
+  connect, never look-alikes from other people. If a service has no app of its own, the card says so and offers at most
+  two well-kept community servers, marked "Not made by" that service, and none for money, email, files or accounts.
+  Everyday words stay words: "send a plain text email" offers your email, not the app called Plain.
 - **Setup steps first** - a Google account that isn't connected shows only its setup steps; what Row-Bot may do with
   Gmail and Calendar comes once you're signed in. An app you can also chat from, such as Slack, says which way is which.
 - **Outlook in one step** - Outlook signs in with Row-Bot's own Microsoft app, so there's nothing to register first.
