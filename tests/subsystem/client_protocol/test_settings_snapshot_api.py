@@ -1104,6 +1104,27 @@ def test_a_search_model_download_that_stopped_says_why_and_that_download_again_c
         "Free some space, then press Download again: what's already downloaded is kept.")
 
 
+def test_settings_says_what_the_search_model_needs_beside_its_own_buttons(api, monkeypatch):
+    """Home and a chat name the page with Download and Repair; on that page the row has them."""
+    from row_bot.application import settings_snapshot
+    from row_bot.data_paths import get_row_bot_data_dir
+
+    client, headers = api[0], api[1]
+    didnt_load = settings_snapshot._INDEX_FAILURE_WORDS["local_model_failed"]
+    for detail, in_place in (
+        (settings_snapshot.MODEL_GONE, " any more. Download it again. Memories are still saved"),
+        (settings_snapshot.MODEL_NOT_YET, " yet. Download it. Memories are still saved"),
+        (settings_snapshot.MODEL_PARTLY_DOWNLOADED, " downloaded. Download finishes it. Memories are still saved"),
+        (didnt_load, " didn't load. Repair it, then Rebuild."),
+    ):
+        monkeypatch.setattr(settings_snapshot, "memory_index_status",
+                            lambda _path, *, model=None, detail=detail: {"state": "missing", "detail": detail})
+        shown = client.get(BASE, headers=headers).json()["documents"]["memory_index"]["detail"]
+        assert in_place in shown and "Settings ›" not in shown
+        elsewhere = settings_snapshot.memory_index_for(get_row_bot_data_dir())["detail"]
+        assert f" in {settings_snapshot.SEARCH_MODEL_PLACE}" in elsewhere
+
+
 def test_set_up_voice_reviews_what_it_downloads_and_runs_once(api, monkeypatch):
     """Set up voice (5.5.1): one reviewed action for what Talk, Dictate and spoken replies still need."""
     from row_bot.application import settings_commands
