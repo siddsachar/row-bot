@@ -9,6 +9,7 @@ import hashlib
 import hmac
 import inspect
 import json
+import re
 import secrets
 import threading
 from collections.abc import Callable, Iterator
@@ -17,6 +18,7 @@ from typing import Annotated, Any, Mapping, NotRequired, TypedDict
 
 from langgraph.channels.untracked_value import UntrackedValue
 from langgraph.prebuilt.chat_agent_executor import AgentState
+from langgraph.errors import GraphBubbleUp
 from langgraph.types import Command
 from langchain_core.callbacks.base import BaseCallbackManager
 from langchain_core.callbacks.manager import BaseRunManager
@@ -57,7 +59,12 @@ class ExecutionBudgetExhausted(ExecutionBudgetError):
 
 
 class AgentNoProgress(ExecutionBudgetError):
-    pass
+    """The turn ended making no progress. *kind* says how: ``repeat`` (the same call five times in a row) or
+    ``polling`` (the same poll ``POLLING_REPEAT_LIMIT`` times in a row, its result never changing)."""
+
+    def __init__(self, message: str, budget: ExecutionBudgetState | None = None, *, kind: str = "repeat") -> None:
+        super().__init__(message, budget)
+        self.kind = kind
 
 
 class InvalidExecutionBudget(ExecutionBudgetError):
@@ -103,9 +110,15 @@ _REGISTRY_LOCK = threading.RLock()
 _PROCESS_DIGEST_KEY = secrets.token_bytes(32)
 _REPEAT_REGISTRY: dict[str, tuple[bytes, int, bool]] = {}
 _FINALIZATION_CLAIMS: set[str] = set()
-# Turns whose graph run resumed from an interrupt (an approval, a question): the paused tool runs again from its
-# start, so its first call after the resume is the same call, not a repeat of it.
-_RESUMED_TURNS: set[str] = set()
+_ACTIVE_TOOL_CALL_ID: contextvars.ContextVar[str] = contextvars.ContextVar("row_bot_tool_call_id", default="")
+# The tool calls of a turn that paused on an interrupt (an approval, a question), by turn: when the turn resumes,
+# each runs again from its start, and that one replay is the same call, not a repeat of it.
+_PAUSED_CALLS: dict[str, set[str]] = {}
+_REPLAYING_CALLS: dict[str, set[str]] = {}
+# A turn's run of identical polls: (the call's digest, its last result's digest, how many in a row gave it).
+_POLL_RUNS: dict[str, tuple[bytes, bytes, int]] = {}
+# How a turn ended without progress, when it wasn't the plain repeat (``AgentNoProgress.kind``).
+_NO_PROGRESS_KIND: dict[str, str] = {}
 # A turn that ends normally leaves its entry; the oldest go first past this many turns in one process.
 _REPEAT_REGISTRY_TURNS = 512
 
@@ -123,7 +136,19 @@ POLLING_TOOL_NAMES = frozenset({
     "developer_prepare_sandbox",  # "call developer_prepare_sandbox again to wait for it": waits 2 minutes a call
     "browser_wait_for",  # waits up to 90 seconds for text on a page
 })
+# The same call this many times in a row ends the turn; the one before it is blocked.
+REPEAT_LIMIT = 5
 POLLING_REPEAT_LIMIT = 50
+# What a poll's result says that changes with the clock alone, left out when results are compared: a poll whose
+# only change is its elapsed time made no progress. JSON results also leave out every key ending in "_at".
+POLLING_RESULT_CLOCK: Mapping[str, tuple[re.Pattern[str], ...]] = {
+    # "Background process p-1: running for 3m 20s." / "finished (exit code 0) after 12s"
+    "check_process": (re.compile(r"\b(running for|after) \d+[hms](?: \d+[ms])?"),),
+    # "[Exit code: 0 | Duration: 1.23s | cwd: …]"
+    "run_command": (re.compile(r"Duration: [\d.]+s"),),
+    # "Paused 4 s while the person used the computer."
+    "computer": (re.compile(r"Paused \d+ s while the person used the computer\. "),),
+}
 # Tools that wait only in some of their actions.
 POLLING_TOOL_ACTIONS: Mapping[str, frozenset[str]] = {
     "computer": frozenset({"screenshot", "wait"}),  # looking, and waiting up to 10 seconds; never input
@@ -249,8 +274,8 @@ def begin_graph_run(agent: Any, input_data: Any, config: Mapping[str, Any] | Non
                     **_kwargs: Any) -> str:
     """The budget id of the turn a graph run (``agent.stream(input_data, config)``) goes on with: the new turn's,
     from its input, or the checkpointed one a resume or a continued turn keeps. Empty when there is none (a graph
-    without budgets). A resume (a ``Command``) runs the paused tool call again from its start, so that call's
-    next request is the same one, not a repeat of it."""
+    without budgets). A resume (a ``Command``) runs each paused tool call again from its start: that replay, by
+    its tool-call id, is the same call, not a repeat of it."""
 
     raw = input_data.get("execution_budget") if isinstance(input_data, Mapping) else None
     if raw is None:
@@ -266,7 +291,9 @@ def begin_graph_run(agent: Any, input_data: Any, config: Mapping[str, Any] | Non
         return ""
     if isinstance(input_data, Command):
         with _REGISTRY_LOCK:
-            _RESUMED_TURNS.add(budget_id)
+            paused = _PAUSED_CALLS.pop(budget_id, set())
+            if paused:
+                _REPLAYING_CALLS.setdefault(budget_id, set()).update(paused)
     return budget_id
 
 
@@ -313,6 +340,96 @@ def runs_in_execution_budget(
     return decorate
 
 
+def current_tool_call_id() -> str:
+    return _ACTIVE_TOOL_CALL_ID.get("")
+
+
+def counted_tool_call(tool_call_id: str, execute: Callable[..., Any]) -> Callable[..., Any]:
+    """*execute* (a tool node's call of one tool) with its tool-call id known to the repeat stop: a call that
+    pauses on an interrupt is noted, so its replay on resume isn't counted again, and a poll's result is
+    compared with the one before it (``note_poll_result``)."""
+
+    def run(*args: Any, **kwargs: Any) -> Any:
+        token = _ACTIVE_TOOL_CALL_ID.set(str(tool_call_id or ""))
+        try:
+            result = execute(*args, **kwargs)
+        except GraphBubbleUp:
+            _note_paused_call(str(tool_call_id or ""))
+            raise
+        finally:
+            _ACTIVE_TOOL_CALL_ID.reset(token)
+        note_poll_result(str(tool_call_id or ""), result)
+        return result
+
+    return run
+
+
+def _note_paused_call(tool_call_id: str) -> None:
+    budget_id = current_execution_budget_id()
+    if budget_id and tool_call_id:
+        with _REGISTRY_LOCK:
+            _PAUSED_CALLS.setdefault(budget_id, set()).add(tool_call_id)
+
+
+def _result_text(result: Any) -> Any:
+    """A tool node's result as the model reads it: a ToolMessage's content, also inside a Command."""
+
+    update = getattr(result, "update", None)
+    if isinstance(update, Mapping):
+        messages = update.get("messages") or []
+        return [getattr(message, "content", message) for message in messages]
+    return getattr(result, "content", result)
+
+
+def _without_clock(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {key: _without_clock(item) for key, item in value.items() if not str(key).endswith("_at")}
+    if isinstance(value, list):
+        return [_without_clock(item) for item in value]
+    return value
+
+
+def _result_digest(tool_name: str, result: Any) -> bytes:
+    content = _result_text(result)
+    if isinstance(content, str):
+        try:
+            content = _without_clock(json.loads(content))
+        except ValueError:
+            for pattern in POLLING_RESULT_CLOCK.get(str(tool_name or ""), ()):
+                content = pattern.sub("", content)
+    payload = json.dumps(content, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")
+    return hmac.new(_PROCESS_DIGEST_KEY, payload, hashlib.sha256).digest()
+
+
+# The poll a tool call made, by turn and tool-call id, until its result comes back.
+_PENDING_POLLS: dict[tuple[str, str], tuple[str, bytes]] = {}
+
+
+def note_poll_result(tool_call_id: str, result: Any) -> None:
+    """After a poll returns: the same poll with the same result (``POLLING_RESULT_CLOCK`` left out) as the one
+    before it makes the run one longer; any change starts it again. The ``POLLING_REPEAT_LIMIT``th in a row ends
+    the turn at its next model call. Results are digested in memory only, like calls."""
+
+    budget_id = current_execution_budget_id()
+    if not budget_id:
+        return
+    with _REGISTRY_LOCK:
+        pending = _PENDING_POLLS.pop((budget_id, str(tool_call_id or "")), None)
+    if pending is None:
+        return
+    tool_name, call = pending
+    outcome = _result_digest(tool_name, result)
+    with _REGISTRY_LOCK:
+        previous = _POLL_RUNS.get(budget_id)
+        same = bool(previous and hmac.compare_digest(previous[0], call) and hmac.compare_digest(previous[1], outcome))
+        count = previous[2] + 1 if same else 1
+        _POLL_RUNS[budget_id] = (call, outcome, count)
+        if count >= POLLING_REPEAT_LIMIT:
+            entry = _REPEAT_REGISTRY.get(budget_id, (call, count, False))
+            _remember(budget_id, (entry[0], entry[1], True))
+            _NO_PROGRESS_KIND[budget_id] = "polling"
+
+
 def pre_model_budget_hook(
     state: Mapping[str, Any],
     config: RunnableConfig = None,
@@ -326,7 +443,9 @@ def pre_model_budget_hook(
         no_progress_pending = bool(repeat and repeat[2])
     if no_progress_pending or budget["terminal_reason"] == "no_progress":
         budget["terminal_reason"] = "no_progress"
-        raise AgentNoProgress("The same tool action repeated without progress", budget)
+        with _REGISTRY_LOCK:
+            kind = _NO_PROGRESS_KIND.get(budget["budget_id"], "repeat")
+        raise AgentNoProgress("The same tool action repeated without progress", budget, kind=kind)
     if budget["used_iterations"] >= budget["max_iterations"]:
         budget["terminal_reason"] = "budget_exhausted"
         raise ExecutionBudgetExhausted("The model-iteration budget is exhausted", budget)
@@ -402,7 +521,16 @@ def _remember(active_id: str, entry: tuple[bytes, int, bool]) -> None:
     while len(_REPEAT_REGISTRY) > _REPEAT_REGISTRY_TURNS:
         oldest = next(iter(_REPEAT_REGISTRY))
         _REPEAT_REGISTRY.pop(oldest, None)
-        _RESUMED_TURNS.discard(oldest)
+        _forget_turn(oldest)
+
+
+def _forget_turn(budget_id: str) -> None:
+    _PAUSED_CALLS.pop(budget_id, None)
+    _REPLAYING_CALLS.pop(budget_id, None)
+    _POLL_RUNS.pop(budget_id, None)
+    _NO_PROGRESS_KIND.pop(budget_id, None)
+    for key in [key for key in _PENDING_POLLS if key[0] == budget_id]:
+        _PENDING_POLLS.pop(key, None)
 
 
 def register_exact_tool_request(
@@ -415,8 +543,8 @@ def register_exact_tool_request(
 
     The same call (tool and arguments) a fourth time in a row in one turn is blocked, and a fifth ends the turn.
     A polling call (``is_polling_request``) is never blocked: only the ``POLLING_REPEAT_LIMIT``th identical one in
-    a row ends the turn. The paused call that runs again when a turn resumes from an interrupt is the same call,
-    not a repeat."""
+    a row with an identical result ends the turn (``note_poll_result``). The one replay of a call that paused on
+    an interrupt, when its turn resumes (matched by its tool-call id), is the same call, not a repeat."""
 
     active_id = str(budget_id or current_execution_budget_id() or "")
     if not active_id:
@@ -426,20 +554,29 @@ def register_exact_tool_request(
         previous = _REPEAT_REGISTRY.get(active_id)
         terminal = bool(previous and previous[2])
         same = bool(previous and hmac.compare_digest(previous[0], digest))
-        replayed = active_id in _RESUMED_TURNS
-        _RESUMED_TURNS.discard(active_id)
         if terminal:
             _remember(active_id, (digest, (previous[1] + 1) if same else 1, True))
             return "terminal"
-        if same and replayed:
+        call_id = current_tool_call_id()
+        replaying = _REPLAYING_CALLS.get(active_id)
+        if call_id and replaying and call_id in replaying:
+            replaying.discard(call_id)  # The approved call itself, once: counted when it was first made.
+            if is_polling_request(tool_name, arguments):
+                _PENDING_POLLS[(active_id, call_id)] = (str(tool_name or ""), digest)
             return "allow"
-        polling = is_polling_request(tool_name, arguments)
+        if is_polling_request(tool_name, arguments):
+            # Never blocked; its result decides whether the run of identical polls goes on (note_poll_result).
+            _remember(active_id, (digest, 0, False))
+            if call_id:
+                _PENDING_POLLS[(active_id, call_id)] = (str(tool_name or ""), digest)
+            return "allow"
+        _POLL_RUNS.pop(active_id, None)
         count = previous[1] + 1 if same else 1
-        if count >= (POLLING_REPEAT_LIMIT if polling else 5):
+        if count >= REPEAT_LIMIT:
             _remember(active_id, (digest, count, True))
             return "terminal"
         _remember(active_id, (digest, count, False))
-        return "block" if count == 4 and not polling else "allow"
+        return "block" if count == REPEAT_LIMIT - 1 else "allow"
 
 
 def end_turn_without_progress(budget_id: str = "") -> bool:
@@ -499,7 +636,7 @@ def clear_execution_budget_runtime(budget_id: str) -> None:
     with _REGISTRY_LOCK:
         _REPEAT_REGISTRY.pop(str(budget_id or ""), None)
         _FINALIZATION_CLAIMS.discard(str(budget_id or ""))
-        _RESUMED_TURNS.discard(str(budget_id or ""))
+        _forget_turn(str(budget_id or ""))
 
 
 def reset_agent_budget_test_state() -> None:
@@ -508,5 +645,7 @@ def reset_agent_budget_test_state() -> None:
     with _REGISTRY_LOCK:
         _REPEAT_REGISTRY.clear()
         _FINALIZATION_CLAIMS.clear()
-        _RESUMED_TURNS.clear()
+        for budget_id in {*_PAUSED_CALLS, *_REPLAYING_CALLS, *_POLL_RUNS, *_NO_PROGRESS_KIND}:
+            _forget_turn(budget_id)
+        _PENDING_POLLS.clear()
     _ACTIVE_BUDGET_ID.set("")

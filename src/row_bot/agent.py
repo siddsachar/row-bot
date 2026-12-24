@@ -59,6 +59,7 @@ from row_bot.agent_budget import (
     AgentNoProgress,
     claim_budget_finalization,
     complete_budget_finalization,
+    counted_tool_call,
     ExecutionBudgetExhausted,
     InvalidExecutionBudget,
     ModelCallRefused,
@@ -8414,6 +8415,8 @@ def _wrap_platform_tool_call(request: Any, execute: Any) -> Any:
     messages = state if isinstance(state, list) else (
         state.get("messages") if isinstance(state, dict) else getattr(state, "messages", None))
     messages_token = _current_turn_messages_var.set(tuple(messages or ()))
+    # The repeat stop knows which call this is: an approved call's replay, and a poll's result (5.6).
+    execute = counted_tool_call(str((request.tool_call or {}).get("id") or ""), execute)
     try:
         with _computer_other_work(dict(request.tool_call or {})):
             turn = _current_learning_turn_var.get() if learning.is_enabled() else None
@@ -10183,12 +10186,16 @@ def _terminal_surface(config: dict) -> str:
     return "interactive"
 
 
-def _terminal_fallback(surface: str, reason: str) -> str:
+def _terminal_fallback(surface: str, reason: str, kind: str = "") -> str:
     if reason == "no_progress":
-        return (
-            "I stopped because the same action kept repeating without progress. "
-            "No further repeated action was executed. Try a different approach or narrow the request."
-        )
+        # What the person reads when the repeat stop ends a turn: one plain line, no tool names (5.6).
+        from row_bot import agent_budget
+
+        if kind == "polling":
+            return (f"Row-Bot stopped: it checked the same thing {agent_budget.POLLING_REPEAT_LIMIT} times with no "
+                    "change. Ask it to check again later or try a different way.")
+        return (f"Row-Bot stopped: it ran the same step {agent_budget.REPEAT_LIMIT} times without getting anywhere. "
+                "Ask it to try a different way.")
     if surface == "child":
         return "This helper took a very long run of steps and stopped before finishing; its partial work is kept."
     return (
@@ -10220,7 +10227,8 @@ def _handle_agent_terminal(
             if isinstance(message, AIMessage) and _has_visible_message_content(message):
                 return {"type": "terminal", "terminal_reason": reason, "message": _content_to_str(message.content),
                         "native_message_id": str(message.id or "")}
-        return {"type": "terminal", "terminal_reason": reason, "message": _terminal_fallback(surface, reason)}
+        return {"type": "terminal", "terminal_reason": reason,
+                "message": _terminal_fallback(surface, reason, getattr(exc, "kind", ""))}
 
     # Persist the claim before the optional provider call. If this process dies,
     # resume observes the claim and uses the fixed fallback without retrying.
@@ -10263,7 +10271,7 @@ def _handle_agent_terminal(
         except Exception:
             logger.warning("Agent budget finalization call failed", exc_info=True)
     if not answer:
-        answer = _terminal_fallback(surface, reason)
+        answer = _terminal_fallback(surface, reason, getattr(exc, "kind", ""))
     completed = complete_budget_finalization(budget, reason)
     additional_kwargs = {"terminal_reason": reason}
     if reasoning:

@@ -39,7 +39,10 @@ from row_bot.agent_budget import (
 
 pytestmark = pytest.mark.subsystem
 
-NO_PROGRESS = "I stopped because the same action kept repeating without progress."
+# What the person reads when the repeat stop ends a turn: a user-facing contract.
+NO_PROGRESS = "Row-Bot stopped: it ran the same step 5 times without getting anywhere. Ask it to try a different way."
+NO_CHANGE = ("Row-Bot stopped: it checked the same thing 50 times with no change. Ask it to check again later or "
+             "try a different way.")
 
 
 @pytest.fixture(autouse=True)
@@ -69,10 +72,10 @@ class _FailingModel(_Model):
         raise RuntimeError("the provider went away")
 
 
-def _ended(result: Any) -> bool:
-    """The turn ended on the repeat stop, with the person told why."""
+def _ended(result: Any, message: str = NO_PROGRESS) -> bool:
+    """The turn ended on the repeat stop, with the person told why in exactly these words."""
     return (isinstance(result, dict) and result.get("terminal_reason") == "no_progress"
-            and str(result.get("message") or "").startswith(NO_PROGRESS))
+            and result.get("message") == message)
 
 
 def _call(tool_name: str, /, **args: Any) -> dict:
@@ -90,6 +93,17 @@ def _tool(name: str, ran: list, *, asks: bool = False) -> StructuredTool:
         answer = interrupt({"tool": name, "value": value}) if asks else True
         ran.append((name, value or action, current_execution_budget_id()))
         return f"{name}:{value or action}:{answer}"
+
+    return StructuredTool.from_function(func=run, name=name, description=f"{name} test tool")
+
+
+def _poll(name: str, ran: list, results: Any) -> StructuredTool:
+    """A polling tool whose results, call after call, come from *results* (one per call)."""
+    replies = iter(results)
+
+    def run(value: str = "", action: str = "") -> str:
+        ran.append((name, value or action, current_execution_budget_id()))
+        return next(replies)
 
     return StructuredTool.from_function(func=run, name=name, description=f"{name} test tool")
 
@@ -119,7 +133,8 @@ class Turns:
         monkeypatch.setattr(channel_registry, "running_channels", lambda: [])
         monkeypatch.setattr(agent.tool_registry, "get_external_tool_loading_mode", lambda: loading)
         # The tools exactly as the app binds them: approvals, profile limits and the repeat guard around each.
-        self.bound = dict(agent.get_agent_graph([]).tools.tools_by_name)
+        self.tool_node = agent.get_agent_graph([]).tools  # with the app's own wrap of each tool call
+        self.bound = dict(self.tool_node.tools_by_name)
         self.thread_id = f"budget-turn-{uuid.uuid4().hex[:8]}"
         self.checkpointer = InMemorySaver()
         self.graph = None
@@ -130,7 +145,7 @@ class Turns:
 
         self.graph = create_react_agent(
             model=model or _Model(responses=responses),
-            tools=list(self.bound.values()),
+            tools=self.tool_node,
             state_schema=RowBotAgentState,
             pre_model_hook=trim,
             post_model_hook=post_model_budget_hook,
@@ -250,6 +265,24 @@ def test_an_approved_call_made_twice_is_not_counted_four_times(monkeypatch):
     assert [value for _name, value, _id in ran] == ["a", "a"]
 
 
+def test_after_a_resume_identical_calls_still_count_toward_the_stop(monkeypatch):
+    """Only the approved call's own replay goes uncounted. A question the person answers in the middle of a run
+    of identical calls doesn't hand the next one a free pass: the stop still comes on the fifth counted call."""
+    ran: list = []
+    turns = Turns(monkeypatch, [_tool("look", ran)])
+    question = _call("ask_person", questions=[{
+        "header": "Which", "question": "Which file?", "options": [{"label": "a (Recommended)"}, {"label": "b"}]}])
+    looks = [_step(_call("look", value="same")) for _ in range(3)]
+    more = [_step(_call("look", value="same")) for _ in range(3)]
+    turns.use([*looks, _step(question), *more, AIMessage(content="must not run")])
+
+    assert turns.invoke()["type"] == "interrupt"
+    result = turns.resume()
+
+    assert _ended(result)
+    assert len(ran) == 3  # the fourth look was blocked and the fifth ended the turn, as without the question
+
+
 def test_the_fifth_identical_call_ends_the_turn(monkeypatch):
     ran: list = []
     turns = Turns(monkeypatch, [_tool("look", ran)])
@@ -326,15 +359,42 @@ def test_waiting_for_something_with_the_same_call_is_never_stopped(monkeypatch, 
     assert turns.budget()["terminal_reason"] == ""
 
 
-def test_a_poll_that_never_changes_still_ends_long_before_the_round_ceiling(monkeypatch):
-    """The same poll, run after run, ends the turn at the polling limit, not at the 1,000-round ceiling."""
-    monkeypatch.setattr(agent_budget, "POLLING_REPEAT_LIMIT", 12)
+def test_a_poll_whose_result_keeps_changing_is_never_stopped(monkeypatch):
+    """A long encode reports its progress at every status call: 60 polls, each further on, run to the end."""
     ran: list = []
-    turns = Turns(monkeypatch, [_tool("agent_wait", ran)])
-    turns.use([*(_step(_call("agent_wait", value="run-1")) for _ in range(12)), AIMessage(content="must not run")])
+    progress = [f"Video edit ve-1: editing, {percent}% done." for percent in range(1, 61)]
+    turns = Turns(monkeypatch, [_poll("edit_video", ran, progress)])
+    turns.use([*(_step(_call("edit_video", action="status")) for _ in range(60)), AIMessage(content="saved")])
 
-    assert _ended(turns.invoke())
-    assert len(ran) == 11  # never blocked; the twelfth ended the turn
+    assert turns.invoke() == "saved"
+    assert len(ran) == 60 and turns.budget()["terminal_reason"] == ""
+
+
+@pytest.mark.parametrize(("name", "results"), [
+    ("edit_video", ["Video edit ve-1: editing, 40% done."] * 50),
+    # Only the clock moves: its elapsed time is left out, so these are the same result.
+    ("check_process", [f"Background process p-1: running for {index}m 5s.\nNo output yet." for index in range(50)]),
+    ("agent_wait", [json.dumps({"ok": True, "run": {"id": "run-1", "status": "running",
+                                                    "last_event_at": f"2026-12-24T02:{index:02d}:00"}})
+                    for index in range(50)]),
+])
+def test_fifty_identical_polls_with_the_same_result_end_the_turn(monkeypatch, name, results):
+    ran: list = []
+    turns = Turns(monkeypatch, [_poll(name, ran, results)])
+    turns.use([*(_step(_call(name, action="status")) for _ in range(50)), AIMessage(content="must not run")])
+
+    assert _ended(turns.invoke(), NO_CHANGE)
+    assert len(ran) == 50  # never blocked; the fiftieth's result, unchanged again, ended the turn
+
+
+def test_a_change_late_in_a_run_of_polls_starts_the_count_again(monkeypatch):
+    ran: list = []
+    results = ["40% done."] * 45 + ["41% done."] * 49
+    turns = Turns(monkeypatch, [_poll("edit_video", ran, results)])
+    turns.use([*(_step(_call("edit_video", action="status")) for _ in range(94)), AIMessage(content="saved")])
+
+    assert turns.invoke() == "saved"
+    assert len(ran) == 94
 
 
 def test_the_computers_input_actions_are_still_counted(monkeypatch):
