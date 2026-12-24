@@ -8,7 +8,7 @@ import {
   within,
 } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ClientController } from '../../api/controller';
 import type {
   IntegrationDetail,
@@ -2530,3 +2530,79 @@ it.each([
     ).toHaveLength(offered ? 1 : 0);
   },
 );
+
+describe('what a sign-in was allowed', () => {
+  const connected = (missing: string[]) =>
+    detail({
+      entry: entry({
+        id: 'mcp:abc',
+        kind: 'mcp',
+        installed: true,
+        lifecycle: 'installed',
+        readiness: 'ready',
+      }),
+      plan: null,
+      about: {
+        ...detail().about,
+        signed_in: true,
+        access,
+        permissions: {
+          allowed: [{ name: 'agents', label: 'Agents' }],
+          not_allowed: missing.map((label) => ({ name: label, label })),
+        },
+      },
+    });
+
+  it('names what the service left out, and signs in again to ask for it', async () => {
+    const start = vi.fn(async () =>
+      plan({
+        plan_id: 'b1b1b1b1-0000-4000-8000-000000000011',
+        intent: 'sign_in',
+        state: 'running',
+      }),
+    );
+    const review = vi.fn(async () => plan({ intent: 'sign_in' }));
+    show('/settings/apps/item?id=mcp%3Aabc', {
+      integrationDetail: vi.fn(async () => connected(['Make speech'])),
+      reviewInstallPlan: review,
+      startInstallPlan: start,
+      installPlan: vi.fn(() => new Promise(() => undefined)),
+    });
+    expect(await screen.findByText(/Not allowed: Make speech/)).toBeVisible();
+    fireEvent.click(screen.getByText('Allowed when you signed in'));
+    expect(screen.getByText('Agents')).toBeVisible();
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Sign in again to allow more' }),
+    );
+    await waitFor(() => expect(start).toHaveBeenCalled());
+    expect(review).toHaveBeenCalledWith(
+      expect.objectContaining({ intent: 'sign_in' }),
+    );
+    // Nothing chosen for its tools is sent: what was accepted stays as it is.
+    expect(start).toHaveBeenCalledWith(
+      expect.not.objectContaining({ preset: expect.anything() }),
+    );
+  });
+
+  it('asks for nothing when everything was allowed', async () => {
+    show('/settings/apps/item?id=mcp%3Aabc', {
+      integrationDetail: vi.fn(async () => connected([])),
+    });
+    expect(await screen.findByText('Allowed when you signed in')).toBeVisible();
+    expect(screen.queryByText(/Not allowed/)).toBeNull();
+    expect(screen.queryByRole('button', { name: /Sign in again/ })).toBeNull();
+  });
+
+  it('keeps a long list short, with all of it one click away', async () => {
+    show('/settings/apps/item?id=mcp%3Aabc', {
+      integrationDetail: vi.fn(async () =>
+        connected(['One', 'Two', 'Three', 'Four', 'Five']),
+      ),
+    });
+    expect(
+      await screen.findByText(/Not allowed: One, Two, Three and 2 more/),
+    ).toBeVisible();
+    fireEvent.click(screen.getByText('Not allowed'));
+    expect(screen.getByText('Five')).toBeVisible();
+  });
+});

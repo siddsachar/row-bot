@@ -248,6 +248,58 @@ function useAppSkills(app: AppRef | null) {
   return found;
 }
 
+/** What the service let its sign-in do, by name; what it asked for and wasn't given can be asked for again. */
+function SignInPermissions({
+  permissions,
+  busy,
+  onSignIn,
+}: {
+  permissions: NonNullable<IntegrationDetail['about']['permissions']>;
+  busy: boolean;
+  onSignIn: () => void;
+}) {
+  const { allowed, not_allowed: missing } = permissions;
+  const listed = missing.slice(0, 3).map((item) => item.label);
+  const rest = missing.length - listed.length;
+  const list = (summary: string, items: typeof allowed) =>
+    items.length > 0 && (
+      <Disclosure summary={summary} meta={String(items.length)}>
+        <ul className="access-tools">
+          {items.map((item) => (
+            <li key={item.name}>
+              <strong>{item.label}</strong>
+            </li>
+          ))}
+        </ul>
+      </Disclosure>
+    );
+  return (
+    <>
+      {missing.length > 0 && (
+        <StatusLine
+          tone="warning"
+          action={
+            <Button
+              className="settings-link"
+              disabled={busy}
+              onClick={onSignIn}
+            >
+              Sign in again to allow more
+            </Button>
+          }
+        >
+          Not allowed: {listed.join(', ')}
+          {rest > 0 ? ` and ${rest} more` : ''}
+        </StatusLine>
+      )}
+      <div className="access-groups">
+        {list('Allowed when you signed in', allowed)}
+        {rest > 0 && list('Not allowed', missing)}
+      </div>
+    </>
+  );
+}
+
 /** An app that shows views in chat: they show unless switched off here (or for every app in Advanced). */
 function ViewsSwitch({
   itemId,
@@ -794,6 +846,13 @@ function Detail({
               <p className="settings-help">{about.access.note}</p>
             )}
             <ToolGroups tools={about.access.tools} />
+            {about.permissions && (
+              <SignInPermissions
+                permissions={about.permissions}
+                busy={control.busy || Boolean(control.plan)}
+                onSignIn={() => void control.apply('sign_in', {})}
+              />
+            )}
           </div>
           <AccessSheet
             open={changing}

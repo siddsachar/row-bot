@@ -143,6 +143,14 @@ export type AppIconData = {
   "id": string;
   "mono"?: boolean;
 };
+export type AppPermission = {
+  "label": string;
+  "name": string;
+};
+export type AppPermissions = {
+  "allowed": Array<AppPermission>;
+  "not_allowed": Array<AppPermission>;
+};
 export type AppRef = {
   "category": "productivity" | "developer" | "data" | "design" | "communication" | "finance" | "local_tools";
   "featured_rank"?: number | null;
@@ -2416,7 +2424,7 @@ export type InstallPlan = {
   "current_step": string | null;
   "digest": string;
   "installed_id"?: string;
-  "intent": "connect" | "add" | "turn_on" | "fix" | "access" | "settings" | "turn_off" | "remove" | "update";
+  "intent": "connect" | "add" | "turn_on" | "fix" | "access" | "settings" | "sign_in" | "turn_off" | "remove" | "update";
   "item_id": string;
   "kind": "skill" | "mcp" | "plugin" | "builtin";
   "message": string;
@@ -2438,6 +2446,7 @@ export type IntegrationAbout = {
   "identifier": string;
   "license": string;
   "package": string;
+  "permissions"?: AppPermissions | null;
   "pin": string;
   "plain_http"?: boolean;
   "profiles": Array<string>;
@@ -9529,7 +9538,7 @@ export type PlanContinueRequest = {
 };
 export type PlanReviewRequest = {
   "cleanup"?: boolean;
-  "intent"?: "connect" | "add" | "turn_on" | "fix" | "access" | "settings" | "turn_off" | "remove" | "update" | "";
+  "intent"?: "connect" | "add" | "turn_on" | "fix" | "access" | "settings" | "sign_in" | "turn_off" | "remove" | "update" | "";
   "item_id": string;
   "revision"?: string;
 };
@@ -9541,7 +9550,7 @@ export type PlanStartRequest = {
   "consent_token": string;
   "digest": string;
   "inputs"?: { [key: string]: string };
-  "intent"?: "connect" | "add" | "turn_on" | "fix" | "access" | "settings" | "turn_off" | "remove" | "update" | "";
+  "intent"?: "connect" | "add" | "turn_on" | "fix" | "access" | "settings" | "sign_in" | "turn_off" | "remove" | "update" | "";
   "item_id": string;
   "overrides"?: { [key: string]: "use" | "ask" | "off" };
   "plan_id": string;
@@ -11081,6 +11090,27 @@ const wireDefs: Record<string, any> = {
 },
 "required": ["data","id"],
 "title": "AppIconData",
+"type": "object",
+},
+"AppPermission": {
+"additionalProperties": false,
+"properties": {
+"label": {"maxLength":128,"title":"Label","type":"string"},
+"name": {"maxLength":256,"title":"Name","type":"string"},
+},
+"required": ["label","name"],
+"title": "AppPermission",
+"type": "object",
+},
+"AppPermissions": {
+"additionalProperties": false,
+"description": "What its sign-in was given, and what it asked for and wasn't: scope names and their words, never a token.",
+"properties": {
+"allowed": {"items":{"$ref":"#/$defs/AppPermission"},"maxItems":200,"title":"Allowed","type":"array"},
+"not_allowed": {"items":{"$ref":"#/$defs/AppPermission"},"maxItems":200,"title":"Not Allowed","type":"array"},
+},
+"required": ["allowed","not_allowed"],
+"title": "AppPermissions",
 "type": "object",
 },
 "AppRef": {
@@ -15175,7 +15205,7 @@ const wireDefs: Record<string, any> = {
 "current_step": {"anyOf":[{"maxLength":32,"type":"string"},{"type":"null"}],"title":"Current Step"},
 "digest": {"pattern":"^[0-9a-f]{64}$","title":"Digest","type":"string"},
 "installed_id": {"default":"","maxLength":512,"title":"Installed Id","type":"string"},
-"intent": {"enum":["access","add","connect","fix","remove","settings","turn_off","turn_on","update"],"title":"Intent","type":"string"},
+"intent": {"enum":["access","add","connect","fix","remove","settings","sign_in","turn_off","turn_on","update"],"title":"Intent","type":"string"},
 "item_id": {"maxLength":512,"title":"Item Id","type":"string"},
 "kind": {"enum":["builtin","mcp","plugin","skill"],"title":"Kind","type":"string"},
 "message": {"maxLength":512,"title":"Message","type":"string"},
@@ -15204,6 +15234,7 @@ const wireDefs: Record<string, any> = {
 "identifier": {"maxLength":512,"title":"Identifier","type":"string"},
 "license": {"maxLength":256,"title":"License","type":"string"},
 "package": {"maxLength":256,"title":"Package","type":"string"},
+"permissions": {"anyOf":[{"$ref":"#/$defs/AppPermissions"},{"type":"null"}],"default":null},
 "pin": {"maxLength":128,"title":"Pin","type":"string"},
 "plain_http": {"default":false,"title":"Plain Http","type":"boolean"},
 "profiles": {"items":{"maxLength":80,"type":"string"},"maxItems":32,"title":"Profiles","type":"array"},
@@ -28301,7 +28332,7 @@ const wireSchemas: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "cleanup": {"default":false,"title":"Cleanup","type":"boolean"},
-"intent": {"anyOf":[{"const":"","type":"string"},{"enum":["access","add","connect","fix","remove","settings","turn_off","turn_on","update"],"type":"string"}],"default":"","title":"Intent"},
+"intent": {"anyOf":[{"const":"","type":"string"},{"enum":["access","add","connect","fix","remove","settings","sign_in","turn_off","turn_on","update"],"type":"string"}],"default":"","title":"Intent"},
 "item_id": {"maxLength":512,"minLength":1,"title":"Item Id","type":"string"},
 "revision": {"default":"","maxLength":64,"title":"Revision","type":"string"},
 },
@@ -28332,7 +28363,7 @@ const wireSchemas: Record<string, any> = {
 "consent_token": {"maxLength":256,"minLength":1,"title":"Consent Token","type":"string"},
 "digest": {"pattern":"^[0-9a-f]{64}$","title":"Digest","type":"string"},
 "inputs": {"additionalProperties":{"maxLength":16384,"type":"string"},"maxProperties":16,"propertyNames":{"maxLength":128},"title":"Inputs","type":"object"},
-"intent": {"anyOf":[{"const":"","type":"string"},{"enum":["access","add","connect","fix","remove","settings","turn_off","turn_on","update"],"type":"string"}],"default":"","title":"Intent"},
+"intent": {"anyOf":[{"const":"","type":"string"},{"enum":["access","add","connect","fix","remove","settings","sign_in","turn_off","turn_on","update"],"type":"string"}],"default":"","title":"Intent"},
 "item_id": {"maxLength":512,"minLength":1,"title":"Item Id","type":"string"},
 "overrides": {"additionalProperties":{"enum":["ask","off","use"],"type":"string"},"maxProperties":256,"propertyNames":{"maxLength":512,"minLength":1},"title":"Overrides","type":"object"},
 "plan_id": {"format":"uuid","title":"Plan Id","type":"string"},

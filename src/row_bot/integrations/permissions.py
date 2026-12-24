@@ -1,0 +1,89 @@
+"""What an app's sign-in lets Row-Bot do, as names and words a person can read.
+
+A sign-in asks a service for scopes, and the person (or their admin) may allow only some of them. The names asked
+for and granted are kept on the saved connection, bound to that sign-in's credential reference: names only, never a
+token. A reviewed way (``apps.way_of``) says what each of its scopes means and whether it only reads; a scope it
+doesn't name keeps the rule in ``mcp_client.auth``: one Row-Bot can't place counts as a change.
+"""
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+import re
+from typing import Any
+
+from row_bot.integrations import apps
+
+RECORD = "sign_in_scopes"  # The saved connection's key; an older Row-Bot keeps it without reading it.
+LIMIT = 200
+_NAME = re.compile(r"[\x21\x23-\x5B\x5D-\x7E]{1,256}")  # RFC 6749, 3.3.
+_ACCOUNT = {"openid": "Know who you are", "profile": "See your name", "email": "See your email address",
+            "offline_access": "Stay signed in"}
+
+
+def names(value: object, secrets: Iterable[str] = ()) -> list[str]:
+    """The scope names in what a service listed or granted, each once. Some separate them with commas (GitHub).
+    Anything that isn't a scope name, or carries one of ``secrets`` (a token a service misplaced), is left out."""
+    parts = re.split(r"[\s,]+", value) if isinstance(value, str) else value if isinstance(value, list) else []
+    hidden = [secret for secret in secrets if len(secret) >= 8]
+    found = dict.fromkeys(part for part in parts if isinstance(part, str) and _NAME.fullmatch(part)
+                          and not any(secret in part for secret in hidden))
+    return list(found)[:LIMIT]
+
+
+def record(ref: str, asked: list[str], granted: list[str]) -> dict | None:
+    """What a finished sign-in keeps on its connection, or None when the service named no scopes at all."""
+    return {"credential_ref": ref, "asked": asked, "granted": granted} if asked or granted else None
+
+
+def saved(cfg: Mapping[str, Any]) -> tuple[list[str], list[str]] | None:
+    """The names asked for and granted by the sign-in this connection uses now; None when it kept none (an earlier
+    Row-Bot signed in) or they belong to another sign-in."""
+    kept, ref = cfg.get(RECORD), (cfg.get("auth") or {}).get("credential_ref")
+    if not isinstance(kept, dict) or not ref or kept.get("credential_ref") != ref:
+        return None
+    asked, granted = names(kept.get("asked")), names(kept.get("granted"))
+    return (asked, granted) if asked or granted else None
+
+
+def declared(cfg: Mapping[str, Any]) -> dict[str, Any]:
+    """The scopes the connection's own reviewed way describes (name, label, reads), by name."""
+    way_of = getattr(apps, "way_of", None)  # The directory's ways; none until a way describes its scopes.
+    found = way_of(cfg) if way_of else None  # The app and its way.
+    return {scope.name: scope for scope in found[1].scopes} if found else {}
+
+
+def reads(cfg: Mapping[str, Any]) -> dict[str, bool]:
+    """Whether each scope the reviewed way describes only reads."""
+    return {name: bool(scope.reads) for name, scope in declared(cfg).items()}
+
+
+def label(name: str, known: Mapping[str, Any]) -> str:
+    """A scope in words: the reviewed way's, else its own name's ("text_to_speech" -> "Text to speech")."""
+    found = known.get(name)
+    if found is not None and found.label:
+        return found.label[:128]
+    if name.lower() in _ACCOUNT:
+        return _ACCOUNT[name.lower()]
+    short = name.rstrip("/").rsplit("/", 1)[-1] if "://" in name else name
+    words = " ".join(re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", re.sub(r"[_.:/-]+", " ", short)).split())
+    return (words[:1].upper() + words[1:].lower())[:128] or name[:128]
+
+
+def _covered(name: str, granted: set[str]) -> bool:
+    """Whether a scope asked for was granted, also when the service answers with its short name (Microsoft names
+    "https://graph.microsoft.com/Mail.Read" as "Mail.Read")."""
+    folded = name.casefold()
+    return folded in granted or any(folded.endswith("/" + other) or other.endswith("/" + folded) for other in granted)
+
+
+def view(cfg: Mapping[str, Any]) -> dict | None:
+    """What the app's page shows: the permissions its sign-in was given, and those it asked for and wasn't. The
+    account's own (who you are, staying signed in) are often left out of a service's answer: never "not allowed"."""
+    kept = saved(cfg)
+    if kept is None:
+        return None
+    (asked, granted), known = kept, declared(cfg)
+    have = {name.casefold() for name in granted}
+    missing = [name for name in asked if name.lower() not in _ACCOUNT and not _covered(name, have)]
+    return {key: [{"name": name, "label": label(name, known)} for name in listed]
+            for key, listed in (("allowed", granted), ("not_allowed", missing))}
