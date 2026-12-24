@@ -411,12 +411,13 @@ def _resolve(owner_id: str, item_id: str, revision: str, validate: Callable[[], 
 
 def _already_added(row: dict, installed: list[dict] | None = None) -> dict | None:
     """The connection saved from this catalog entry (any version of a Registry entry), or one that already uses the
-    same reviewed hosted way whatever listing it came from (ElevenLabs from the Registry), if there is one.
+    same reviewed hosted way whatever listing it came from (ElevenLabs from the Registry) or was added from another
+    Registry record that sets up exactly the same (one this release leaves out), if there is one.
     ``installed``: what is set up here, when the caller has already read it."""
     if row["kind"] != "mcp" or row["lifecycle"] != "available":
         return None
-    from row_bot.integrations import apps
-    way, same = apps.way_at(row["id"], row["canonical_identity"]), None
+    from row_bot.integrations import apps, index, registry_rules
+    way, same, record = apps.way_at(row["id"], row["canonical_identity"]), None, None
     source, _, entry_id = row["id"].removeprefix("mcp:").partition(":")
     name = entry_id.rpartition("@")[0] if source == "official" else ""
     for item in facts.inventory()[0] if installed is None else installed:
@@ -428,6 +429,10 @@ def _already_added(row: dict, installed: list[dict] | None = None) -> dict | Non
             # Two recipes at one address (a token, a sign-in) stay two ways.
             if same is None and way is not None and way.kind == "hosted" and not source == saved.get("marketplace") == "curated" and (apps.way_of(cfg) or (None, None))[1] is way:
                 same = item
+            if same is None and source == saved.get("marketplace") == "official":
+                record = record or index.lookup(entry_id)
+                if record is not None and registry_rules.connected_as(cfg, record):
+                    same = item
     return same
 
 

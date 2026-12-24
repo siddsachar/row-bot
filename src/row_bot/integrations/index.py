@@ -3,12 +3,13 @@
 It is built at start-up from the shipped snapshot (and rebuilt there when a
 release ships a newer one), or from its own rows plus an update the user asked
 for, always into a new generation file. The new file serves only after an atomic
-pointer swap, so a failed build leaves the previous index in use. Searching only
-reads: it never builds, writes or contacts a source.
+pointer swap, so a failed build leaves the previous index in use. Records pass
+through one at a time, so a build takes no more memory when the Registry grows.
+Searching only reads: it never builds, writes or contacts a source.
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, MutableMapping
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 import hashlib
@@ -24,7 +25,7 @@ from uuid import uuid4
 import zlib
 
 from row_bot import file_replace
-from row_bot.integrations import apps
+from row_bot.integrations import apps, registry_rules
 from row_bot.integrations.safe import write_atomic
 from row_bot.mcp_client import registry_signals
 
@@ -138,26 +139,95 @@ def derive(entry: MarketplaceEntry) -> dict:
             "about": " ".join([app.publisher, app.summary] if app else [])}
 
 
+class Staged(MutableMapping):
+    """Records kept by name in a temporary file until a build reads them, sorted; closing it removes the file."""
+
+    def __init__(self) -> None:
+        self._db = sqlite3.connect("")  # SQLite's own temporary file, which it spills to and deletes.
+        self._db.executescript("CREATE TABLE staged(name TEXT PRIMARY KEY, key BLOB NOT NULL, row BLOB NOT NULL) WITHOUT ROWID;"
+                               "CREATE INDEX staged_keys ON staged(key);")
+
+    def __setitem__(self, name: str, entry: MarketplaceEntry) -> None:
+        self._db.execute("INSERT OR REPLACE INTO staged VALUES (?, ?, ?)",
+                         (name, registry_rules.listing_key(entry), zlib.compress(_line(entry))))
+
+    def __getitem__(self, name: str) -> MarketplaceEntry:
+        from row_bot.mcp_client.registry_snapshot import expand
+        found = self._db.execute("SELECT row FROM staged WHERE name = ?", (name,)).fetchone()
+        if found is None:
+            raise KeyError(name)
+        return expand(json.loads(zlib.decompress(found[0])))
+
+    def __delitem__(self, name: str) -> None:
+        if not self._db.execute("DELETE FROM staged WHERE name = ?", (name,)).rowcount:
+            raise KeyError(name)
+
+    def __iter__(self) -> Iterator[str]:
+        return (name for (name,) in self._db.execute("SELECT name FROM staged ORDER BY name"))
+
+    def __len__(self) -> int:
+        return self._db.execute("SELECT count(*) FROM staged").fetchone()[0]
+
+    def keyed(self, key: bytes) -> list[str]:
+        """The records with this ``registry_rules.listing_key``."""
+        return [name for (name,) in self._db.execute("SELECT name FROM staged WHERE key = ? ORDER BY name", (key,))]
+
+    def shared(self) -> list[list[str]]:
+        """The records that share a key, in groups."""
+        found = self._db.execute("SELECT key FROM staged WHERE key != x'' GROUP BY key HAVING count(*) > 1").fetchall()
+        return [self.keyed(key) for (key,) in found]
+
+    def close(self) -> None:
+        self._db.close()
+
+
+def merged(kept: Iterable[MarketplaceEntry], changed: MutableMapping[str, MarketplaceEntry], deleted: set[str]) -> Iterator:
+    """The mirror's records with an update's in their place, still in name order."""
+    names = iter(changed)
+    upcoming = next(names, None)
+    for entry in kept:
+        name = canonical(entry)
+        while upcoming is not None and upcoming < name:
+            yield changed[upcoming]
+            upcoming = next(names, None)
+        if upcoming == name:
+            yield changed[name]
+            upcoming = next(names, None)
+        elif name not in deleted:
+            yield entry
+    while upcoming is not None:
+        yield changed[upcoming]
+        upcoming = next(names, None)
+
+
+def canonical(entry: MarketplaceEntry) -> str:
+    return (entry.metadata or {}).get("canonical_name") or entry.id
+
+
+def _line(entry: MarketplaceEntry) -> bytes:
+    from row_bot.mcp_client.registry_snapshot import compact
+    return json.dumps(compact(entry), sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
+def _listing(entry: MarketplaceEntry) -> int:
+    """The same number for copies of one listing: the same title and description, whatever the punctuation."""
+    text = _words_of(entry.name) + "\n" + _words_of(entry.description)
+    return int.from_bytes(hashlib.sha256(text.encode("utf-8")).digest()[:8], "big", signed=True)
+
+
 def _connect(path: Path) -> sqlite3.Connection:
     return sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, check_same_thread=False)
 
 
 def build(entries: Iterable, *, captured_at: float, watermark: str, etag: str = "", updated_at: float = 0,
           cancelled: Callable[[], bool] = lambda: False) -> dict:
-    """Write a new generation, check it, then swap the pointer. Returns the new pointer.
+    """Write a new generation from records in name order, check it, then swap the pointer. Returns the new pointer.
 
     ``digest`` is the sha256 of the sorted compact records, the same digest as a snapshot
     of the same records, so a mirror built from the shipped snapshot can be checked."""
     with _LOCK:
-        from row_bot.mcp_client.registry_snapshot import compact
-        by_name = {(entry.metadata or {}).get("canonical_name") or entry.id: entry for entry in entries}
-        derived = {name: derive(entry) for name, entry in by_name.items()}
-        # Copies of one listing (same title and description) collapse into the best: vendor, featured, ready, fresh.
-        best: dict = {}
-        for name in sorted(by_name, key=lambda n: (not derived[n]["verified"], derived[n]["featured"] is None,
-                                                   derived[n]["setup"], -derived[n]["updated"], n)):
-            best.setdefault((_words_of(by_name[name].name), _words_of(by_name[name].description)), name)
-        digest = hashlib.sha256()
+        registry_signals.prepare()
+        digest, count, last = hashlib.sha256(), 0, ""
         root = folder(create=True)
         previous = (pointer() or {}).get("file", "")
         name = "registry-" + uuid4().hex[:16] + ".sqlite3"
@@ -165,16 +235,18 @@ def build(entries: Iterable, *, captured_at: float, watermark: str, etag: str = 
         try:
             db = sqlite3.connect(building)
             try:
-                db.executescript("PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF;" + _TABLES)
-                for count, name_key in enumerate(sorted(by_name)):
+                db.executescript("PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF; PRAGMA cache_size=-32000;" + _TABLES
+                                 + "CREATE TEMP TABLE listings(id INTEGER PRIMARY KEY, listing INTEGER NOT NULL);")
+                for entry in registry_signals.during(entries):
                     if cancelled():
                         raise ValueError("integration_search_cancelled")
-                    entry, found = by_name[name_key], derived[name_key]
-                    line = json.dumps(compact(entry), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-                    digest.update((b"\n" if count else b"") + line.encode("utf-8"))
-                    copy = best[(_words_of(entry.name), _words_of(entry.description))] != name_key
+                    name_key, found, line = canonical(entry), derive(entry), _line(entry)
+                    if count and name_key <= last:
+                        raise ValueError("catalog_records_unsorted")
+                    digest.update((b"\n" if count else b"") + line)
+                    count, last = count + 1, name_key
                     preferred = found["verified"] or found["featured"] is not None  # Never hidden by the floor.
-                    quality = 0 if preferred else 1 if low_quality(entry) else 2 if copy else 0
+                    quality = 0 if preferred else 1 if low_quality(entry) else 0  # Copies (2) are known at the end.
                     # Rows are stored compressed (their text repeats); icons get a column for updates.
                     namespace, _, server = name_key.rpartition("/")
                     title = server if entry.name == name_key else entry.name  # The name its card shows.
@@ -183,12 +255,19 @@ def build(entries: Iterable, *, captured_at: float, watermark: str, etag: str = 
                         " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (name_key, title, found["app"],
                         int(found["verified"]), found["featured"], found["setup"], found["updated"], (entry.metadata or {}).get("icon"),
                         quality, int(found["hosted"]), found["sign_in"], found["merit"], found["stars"], found["pushed"],
-                        int(found["archived"]), found["first"], zlib.compress(line.encode("utf-8"))))
+                        int(found["archived"]), found["first"], zlib.compress(line)))
+                    db.execute("INSERT INTO listings VALUES (?, ?)", (cursor.lastrowid, _listing(entry)))
                     # Only words people search for: the server part, a real title, the app's names and the namespace's
                     # owner, never "io", "github" or "com" from the namespace itself.
                     db.execute("INSERT INTO fts(rowid, name, title, app_names, publisher, about) VALUES (?, ?, ?, ?, ?, ?)",
-                               (cursor.lastrowid, server, title, found["app_names"], owner_label(namespace),
+                               (cursor.lastrowid, server, title,
+                                " ".join([found["app_names"], *(entry.metadata or {}).get("also", ())]), owner_label(namespace),
                                 found["about"] + " " + entry.description))
+                # Copies of one listing collapse into the best: vendor, featured, ready, fresh.
+                db.execute("UPDATE entries SET quality = 2 WHERE quality = 0 AND NOT verified AND featured IS NULL AND id IN ("
+                           "SELECT id FROM (SELECT id, row_number() OVER (PARTITION BY listing ORDER BY NOT verified,"
+                           " featured IS NULL, setup, updated DESC, name) AS place FROM listings JOIN entries USING (id))"
+                           " WHERE place > 1)")
                 db.commit()
                 if db.execute("PRAGMA quick_check").fetchone()[0] != "ok":
                     raise ValueError("catalog_index_corrupt")
@@ -201,7 +280,7 @@ def build(entries: Iterable, *, captured_at: float, watermark: str, etag: str = 
             file_replace.replace(building, root / name)
             value = {"schema": SCHEMA, "file": name, "apps": apps.digest(), "signals": registry_signals.digest(),
                      "captured_at": captured_at, "watermark": watermark,
-                     "etag": etag, "digest": digest.hexdigest(), "count": len(by_name), "updated_at": updated_at,
+                     "etag": etag, "digest": digest.hexdigest(), "count": count, "updated_at": updated_at,
                      "built_at": time.time()}
             for attempt in range(5):  # A search may hold the pointer open for a moment (Windows).
                 try:
@@ -242,6 +321,7 @@ def ensure() -> dict:
             shipped_key = None
         if current and _READY.get("key") == (current["file"], shipped_key):
             return current
+        registry_signals.prepare()  # Search reads them too, so a lost or damaged copy is made again without a build.
         try:
             shipped = registry_snapshot.read_header()
         except (OSError, ValueError, EOFError, lzma.LZMAError):
@@ -254,12 +334,11 @@ def ensure() -> dict:
             if current["apps"] == apps.digest() and current.get("signals", "") == registry_signals.digest():
                 _READY["key"] = (current["file"], shipped_key)
                 return current
-            return build(list(rows(current)), captured_at=current["captured_at"], watermark=current["watermark"],
+            return build(rows(current), captured_at=current["captured_at"], watermark=current["watermark"],
                          etag=current["etag"], updated_at=current["updated_at"])
         if shipped is None:
             raise ValueError("catalog_snapshot_unavailable")
-        snapshot = registry_snapshot.read_snapshot()
-        return build(snapshot["entries"], captured_at=snapshot["captured_at"], watermark=snapshot["watermark"])
+        return build(registry_snapshot.records(), captured_at=shipped["captured_at"], watermark=shipped["watermark"])
 
 
 def _intact(path: Path) -> bool:
