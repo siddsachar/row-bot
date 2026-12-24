@@ -242,3 +242,24 @@ def test_a_listing_without_a_title_gets_the_letter_of_the_name_it_shows(local, m
     use_registry(monkeypatch, local, REGISTRY)
     row = next(row for row in search_catalog(kind="app", query="reddit")["items"] if row["name"] == "reddit-mcp-server")
     assert row["icon"] == "letter:R"  # Not "I" from "io.github.jordanburke/...".
+
+
+@pytest.mark.parametrize("query", ["send email", "calendar"])
+def test_an_account_anyone_can_connect_comes_before_a_companys_admin_only_server(local, monkeypatch, query):
+    """Microsoft 365 needs a company admin, and its admin server is not what a person asks for; Outlook just works."""
+    use_registry(monkeypatch, local, [marketplace.MarketplaceEntry("com.microsoft/workiq-admintools@1.0.0", "Admin MCP Server",
+        "Send email and manage calendar settings for a tenant.", "official",
+        install={"transport": "streamable_http", "url": "https://agent365.svc.cloud.microsoft/agents/tenants/{tenant_id}/servers/mcp_AdminTools"},
+        metadata={"canonical_name": "com.microsoft/workiq-admintools", "version": "1.0.0", "setup_digest": "a" * 64})])
+    found = [row for row in search_catalog(kind="app", query=query)["items"] if row["app"]]
+    order = [row["app"]["id"] for row in found]
+    assert order.index("google") < order.index("outlook") < order.index("microsoft-365")
+    assert found[order.index("microsoft-365")]["id"] == "mcp:curated:work-iq-mcp"
+
+
+def test_a_products_own_name_finds_it_before_another_product_of_the_same_vendor(local, monkeypatch):
+    use_registry(monkeypatch, local, [marketplace.MarketplaceEntry("com.microsoft/workiq-teamsserver@1.0.0", "Work IQ Teams MCP Server",
+        "Teams for a tenant.", "official",
+        install={"transport": "streamable_http", "url": "https://agent365.svc.cloud.microsoft/agents/tenants/{tenant_id}/servers/mcp_TeamsServer"},
+        metadata={"canonical_name": "com.microsoft/workiq-teamsserver", "version": "1.0.0", "setup_digest": "a" * 64})])
+    assert [row["app"]["id"] for row in search_catalog(kind="app", query="work iq")["items"][:2]] == ["microsoft-365", "microsoft-teams"]
