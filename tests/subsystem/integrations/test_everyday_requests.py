@@ -126,7 +126,7 @@ REQUESTS = [
 ]
 # An app named by an everyday word, in small letters: it answers alone when the request speaks of what it does.
 SMALL_LETTERS = [
-    ("check my dbt models", "dbt"), ("trace lineage in dbt", "dbt"), ("candidates in greenhouse", "greenhouse"),
+    ("check a failed run in dbt", "dbt"), ("check my dbt models", "dbt"), ("trace lineage in dbt", "dbt"), ("candidates in greenhouse", "greenhouse"),
     ("payments in mollie", "mollie"), ("campaigns in braze", "braze"), ("find a workbook in tableau", "tableau"),
     ("file a bug in linear", "linear"), ("list my linear issues", "linear"), ("search box for the contract document", "box"),
     ("put the files in box", "box"), ("refund a payment in stripe", "stripe"), ("search stripe for failed payments", "stripe"),
@@ -150,7 +150,7 @@ EVERYDAY_WORDS = [
 # Nothing fits: no app does it, it is Row-Bot's own work, or an everyday word only looks like one.
 NOTHING = [
     "check the time", "check my performance", "check my backups", "find my profile", "trace my lineage",
-    "summarize this training", "check my credits", "find candidates in the election",
+    "summarize this training", "check my credits", "find candidates in the election", "find me a job",
     "write a product description", "add a page to my report",
     "create a chart of my weight", "look up an author I like", "summarize this case", "a dbt worksheet for therapy",
     "send money to my mum", "connect my bank account", "text my brother", "play some jazz", "book a table for two",
