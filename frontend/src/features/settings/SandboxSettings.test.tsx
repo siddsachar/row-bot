@@ -62,8 +62,8 @@ it('says a lent sign-in needs signing in again, with the way to do it', async ()
     items: [
       box({
         sign_ins: ['ChatGPT / Codex (lent)'],
-        sign_in_again: [
-          { provider_id: 'codex', name: 'ChatGPT / Codex', how: 'lent' },
+        sign_in_problems: [
+          { provider_id: 'codex', name: 'ChatGPT / Codex', why: 'ended' },
         ],
       }),
       box({
@@ -71,12 +71,20 @@ it('says a lent sign-in needs signing in again, with the way to do it', async ()
         name: 'Fine',
         sign_ins: ['ChatGPT / Codex (lent)'],
       }),
+      box({
+        sandbox_id: 'box-2a2b2c2d',
+        name: 'Unread',
+        sign_ins: ['Grok (lent)'],
+        sign_in_problems: [
+          { provider_id: 'xai_oauth', name: 'Grok', why: 'unread' },
+        ],
+      }),
     ],
     available: true,
     sign_ins: [],
   });
 
-  const [ended, fine] = await screen.findAllByRole('listitem');
+  const [ended, fine, unread] = await screen.findAllByRole('listitem');
   expect(ended).toHaveTextContent(
     'ChatGPT / Codex needs signing in again before this sandbox can use it.',
   );
@@ -84,6 +92,14 @@ it('says a lent sign-in needs signing in again, with the way to do it', async ()
     within(ended!).getByRole('link', { name: 'Sign in again' }),
   ).toHaveAttribute('href', '/app-v2/settings/models?provider=codex');
   expect(within(fine!).queryByRole('link')).toBeNull();
+  // A keychain that couldn't be read for a moment doesn't ask for a new sign-in.
+  expect(unread).toHaveTextContent(
+    'Row-Bot couldn’t read your Grok sign-in just now.',
+  );
+  expect(unread).not.toHaveTextContent('signing in again');
+  expect(
+    within(unread!).getByRole('link', { name: 'Check the sign-in' }),
+  ).toHaveAttribute('href', '/app-v2/settings/models?provider=xai_oauth');
 });
 
 it('lists sandboxes with their state, opens a running one signed in, and confirms before deleting', async () => {

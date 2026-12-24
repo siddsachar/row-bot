@@ -1044,7 +1044,8 @@ def test_a_stopped_or_deleted_sandboxs_lending_token_is_refused(fake_process, ch
         inside(refresh_if_needed=True)
 
 
-_CHATGPT_LENT = {"provider_id": "codex", "name": "ChatGPT / Codex", "how": "lent"}
+def _chatgpt_problem(why: str) -> list[dict]:
+    return [{"provider_id": "codex", "name": "ChatGPT / Codex", "why": why}]
 
 
 def _lending_lines(caplog) -> list:
@@ -1075,7 +1076,7 @@ def test_an_ended_sign_in_is_asked_for_once_said_once_and_shown_where_it_was_len
 
     box = sandboxes.create("Demo", "shop", sign_ins=["codex"])
     sandboxes.start(box.sandbox_id)
-    assert sandboxes.view(box)["sign_in_again"] == []
+    assert sandboxes.view(box)["sign_in_problems"] == []
     signed_in = codex.codex_runtime_credentials
     monkeypatch.setattr(codex, "codex_runtime_credentials", ended)
     token = json.loads(fake_process[-1].env[lent_sign_ins.LENT_ENV])["token"]
@@ -1086,13 +1087,13 @@ def test_an_ended_sign_in_is_asked_for_once_said_once_and_shown_where_it_was_len
     [line] = _lending_lines(caplog)
     assert line.levelname == "INFO" and not line.exc_info
     assert "ChatGPT" in line.getMessage() and "acct-host" not in line.getMessage()
-    assert sandboxes.view(box)["sign_in_again"] == [_CHATGPT_LENT]
+    assert sandboxes.view(box)["sign_in_problems"] == _chatgpt_problem("ended")
     assert "codex" not in {item["provider_id"] for item in sandboxes.offered_sign_ins()}
 
     # Signed in again: lent at once, with nothing to clear.
     _signed_in_to_chatgpt(home, monkeypatch, "second")
     monkeypatch.setattr(codex, "codex_runtime_credentials", signed_in)
-    assert sandboxes.view(box)["sign_in_again"] == []
+    assert sandboxes.view(box)["sign_in_problems"] == []
     assert lender(token).status_code == 200
 
 
@@ -1162,7 +1163,7 @@ def test_being_offline_is_not_an_ended_sign_in(fake_process, chatgpt, lender, mo
     assert [lender(token).json()["error"] for _ in range(3)] == ["sign_in_unavailable"] * 3
     [line] = _lending_lines(caplog)
     assert line.levelname == "INFO" and not line.exc_info
-    assert sandboxes.view(box)["sign_in_again"] == []
+    assert sandboxes.view(box)["sign_in_problems"] == []
     monkeypatch.setattr(codex, "codex_runtime_credentials", signed_in)
     assert lender(token).status_code == 200, "the next ask tries again"
 
@@ -1187,10 +1188,40 @@ def test_secret_storage_that_cant_be_read_is_logged_in_full_once_for_each_cause(
     lines = _lending_lines(caplog)
     assert [(line.levelname, str(line.exc_info[1])) for line in lines] == [
         ("WARNING", "The keychain is locked"), ("WARNING", "A saved part is missing")]
-    assert sandboxes.view(box)["sign_in_again"] == [_CHATGPT_LENT]
+    assert sandboxes.view(box)["sign_in_problems"] == _chatgpt_problem("unread")
     monkeypatch.setattr(codex, "codex_runtime_credentials", signed_in)
     assert lender(token).status_code == 200, "a fault that passed clears itself"
-    assert sandboxes.view(box)["sign_in_again"] == []
+    assert sandboxes.view(box)["sign_in_problems"] == []
+
+
+def test_a_moments_fault_never_holds_the_sign_in_back_or_asks_for_a_new_one(
+        fake_process, chatgpt, lender, monkeypatch):
+    """The keychain locked for a moment while a sandbox borrowed, and that sandbox was then stopped: nobody asks again,
+    yet the sign-in is still offered, and the row stops saying it a few minutes later."""
+    from types import SimpleNamespace
+
+    from row_bot import sandbox_lending
+    from row_bot.providers import codex, lent_sign_ins
+    from row_bot.secret_store import SecretStoreError
+
+    now = [1000.0]
+    monkeypatch.setattr(sandbox_lending, "time", SimpleNamespace(monotonic=lambda: now[0]))
+
+    def locked(**_kwargs):
+        raise SecretStoreError("The keychain is locked")
+
+    box = sandboxes.create("Demo", "shop", sign_ins=["codex"])
+    sandboxes.start(box.sandbox_id)
+    token = json.loads(fake_process[-1].env[lent_sign_ins.LENT_ENV])["token"]
+    monkeypatch.setattr(codex, "codex_runtime_credentials", locked)
+    assert lender(token).json()["error"] == "sign_in_unavailable"
+    sandboxes.stop(box.sandbox_id)
+
+    assert sandboxes.view(box)["sign_in_problems"] == _chatgpt_problem("unread")
+    assert "codex" in {item["provider_id"] for item in sandboxes.offered_sign_ins()}
+    assert sandboxes.create("Next", "shop", sign_ins=["codex"]).sign_ins == ("codex",)
+    now[0] += 6 * 60
+    assert sandboxes.view(box)["sign_in_problems"] == []
 
 
 def test_a_sandbox_saying_what_it_is_connected_to_borrows_nothing(fake_process, chatgpt, monkeypatch):

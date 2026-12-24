@@ -358,7 +358,7 @@ export function SandboxRow({
             can answer.
           </small>
         )}
-      {(sandbox.sign_in_again ?? []).map((item) => (
+      {(sandbox.sign_in_problems ?? []).map((item) => (
         <small
           className="sandbox-hint"
           data-tone="warning"
@@ -366,12 +366,14 @@ export function SandboxRow({
         >
           <TriangleAlert size={14} aria-hidden />
           <span>
-            {item.name} needs signing in again before this sandbox can use it.{' '}
+            {item.why === 'ended'
+              ? `${item.name} needs signing in again before this sandbox can use it.`
+              : `Row-Bot couldn’t read your ${item.name} sign-in just now.`}{' '}
             <AppLink
               className="sandbox-hint-link"
               to={`/settings/models?provider=${encodeURIComponent(item.provider_id)}`}
             >
-              Sign in again
+              {item.why === 'ended' ? 'Sign in again' : 'Check the sign-in'}
             </AppLink>
           </span>
         </small>

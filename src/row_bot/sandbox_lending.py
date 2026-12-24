@@ -11,8 +11,9 @@ from __future__ import annotations
 import json
 import logging
 import threading
+import time
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +23,8 @@ _AUTH_METHOD = {"codex": "oauth_device", "xai_oauth": "oauth_pkce"}
 _ENDED = "ended"  # Signing in again is the only way on.
 _LATER = "later"  # Offline, or the provider is having trouble: the next ask tries again.
 _FAULT = "fault"
+# How long a sandbox's row says a sign-in couldn't be read "just now".
+_JUST_NOW_SECONDS = 5 * 60.0
 
 
 @dataclass
@@ -30,6 +33,7 @@ class _Trouble:
 
     sign_in: str
     kind: str
+    at: float = 0.0
     said: set[str] = field(default_factory=set)
 
 
@@ -55,13 +59,29 @@ def _signed_in(provider_id: str, entry: dict[str, Any]) -> bool:
         and not entry.get("refused_refresh")
 
 
-def can_lend(provider_id: str) -> bool:
-    """Whether the person is signed in to it and nothing has said that sign-in can't be used. Opens no secret."""
-    entry = _settings(provider_id)
+def _trouble(provider_id: str, entry: dict[str, Any]) -> _Trouble | None:
+    """What went wrong lending the sign-in it has now; none for one the person has replaced since."""
     with _LOCK:
         trouble = _TROUBLE.get(provider_id)
-        stuck = trouble is not None and trouble.kind != _LATER and trouble.sign_in == _which(entry)
-    return _signed_in(provider_id, entry) and not stuck
+    return trouble if trouble is not None and trouble.sign_in == _which(entry) else None
+
+
+def can_lend(provider_id: str) -> bool:
+    """Whether the person is signed in to it and that sign-in hasn't ended. One that couldn't be read or renewed is
+    still theirs to lend: the next ask tries again. Opens no secret."""
+    entry = _settings(provider_id)
+    trouble = _trouble(provider_id, entry)
+    return _signed_in(provider_id, entry) and not (trouble is not None and trouble.kind == _ENDED)
+
+
+def why_not(provider_id: str) -> Literal["", "ended", "unread"]:
+    """What a sandbox it was lent to says of it: it "ended", so the person signs in again, or it was "unread" just
+    now, when secret storage couldn't be read; "" when there's nothing to say. Opens no secret."""
+    if not can_lend(provider_id):
+        return "ended"
+    trouble = _trouble(provider_id, _settings(provider_id))
+    recent = trouble is not None and trouble.kind == _FAULT and time.monotonic() - trouble.at < _JUST_NOW_SECONDS
+    return "unread" if recent else ""
 
 
 def _kind(error: Exception) -> str:
@@ -89,7 +109,7 @@ def _note(provider_id: str, kind: str, error: Exception | None = None) -> None:
         trouble = _TROUBLE.get(provider_id)
         if trouble is None or trouble.sign_in != sign_in:
             trouble = _TROUBLE[provider_id] = _Trouble(sign_in, kind)
-        trouble.kind = kind
+        trouble.kind, trouble.at = kind, time.monotonic()
         if cause in trouble.said:
             return
         trouble.said.add(cause)
@@ -107,10 +127,8 @@ def current(provider_id: str) -> dict[str, Any] | None:
     refresh or ID token. It's renewed first when it's about to end; only this Row-Bot does. None when it can't be
     used now, or has ended and is still the same sign-in."""
     entry = _settings(provider_id)
-    with _LOCK:
-        trouble = _TROUBLE.get(provider_id)
-        ended = trouble is not None and trouble.kind == _ENDED and trouble.sign_in == _which(entry)
-    if ended:
+    trouble = _trouble(provider_id, entry)
+    if trouble is not None and trouble.kind == _ENDED:
         return None
     if not _signed_in(provider_id, entry):
         _note(provider_id, _ENDED)

@@ -997,8 +997,9 @@ def view(sandbox: Sandbox) -> dict[str, Any]:
             "sign_ins": ["Claude (your plan)" if item == CLAUDE_PLAN
                          else provider_display_label(item) + (" (lent)" if item in LENT else "")
                          for item in sandbox.sign_ins],
-            "sign_in_again": [{"provider_id": item, "name": provider_display_label(item), "how": "lent"}
-                              for item in sandbox.sign_ins if item in LENT and not sandbox_lending.can_lend(item)]}
+            "sign_in_problems": [{"provider_id": item, "name": provider_display_label(item), "why": why}
+                                 for item in sandbox.sign_ins
+                                 if item in LENT and (why := sandbox_lending.why_not(item))]}
 
 
 def called(name: str) -> str:
