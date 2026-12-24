@@ -720,6 +720,35 @@ describe('Knowledge’s other parts on a phone', () => {
     ).toBeVisible();
   });
 
+  it('never says no memory matches when the search failed', async () => {
+    windowWidth(390);
+    const user = userEvent.setup();
+    const listMemories = vi.fn(async () => {
+      throw new Error('offline');
+    });
+    render(
+      <KnowledgeHome
+        {...props({
+          listMemories,
+          snapshot: { ...populated, truncated: true, total_entities: 2500 },
+        })}
+      />,
+    );
+    const search = screen.getByRole('searchbox', { name: 'Search memories' });
+    await user.type(search, 'zebra');
+    expect(
+      await screen.findByText(/couldn’t search every memory just now/),
+    ).toBeVisible();
+    expect(screen.queryByText(/No memory matches/)).toBeNull();
+    // What is loaded is still found, and the rest isn't claimed.
+    await user.clear(search);
+    await user.type(search, 'alpha');
+    expect(phoneRows()).toContain('Alpha project');
+    expect(
+      await screen.findByText(/couldn’t search every memory just now/),
+    ).toBeVisible();
+  });
+
   it('asks the server nothing when every memory is loaded, and claims nothing while a project is read', async () => {
     windowWidth(390);
     const user = userEvent.setup();

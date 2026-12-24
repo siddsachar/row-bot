@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Plus, Search, Trash2 } from 'lucide-react';
 import type { EntitySummaryPage } from '../../api/types';
 import type { KnowledgeGraphNode, MemorySummary } from './KnowledgeHome';
-import { useSavedSearch } from './knowledge-scope';
+import { SEARCH_FAILED, useSavedSearch } from './knowledge-scope';
 import { typeSlot } from './knowledge-palette';
 import { When, plural } from './home-format';
 import { humanizeToken } from '../../ui/format';
@@ -330,10 +330,15 @@ export function PhoneMemoryList({
         <p className="phone-memory-none">
           {saved.searching
             ? 'Searching every memory…'
-            : needle
-              ? `No memory matches “${query.trim()}”.`
-              : 'No memories of this kind.'}
+            : saved.failed
+              ? SEARCH_FAILED
+              : needle
+                ? `No memory matches “${query.trim()}”.`
+                : 'No memories of this kind.'}
         </p>
+      )}
+      {saved.failed && rows.length > 0 && (
+        <p className="phone-memory-note">{SEARCH_FAILED}</p>
       )}
       {!needle && nodes.length < total && (
         <p className="phone-memory-note">

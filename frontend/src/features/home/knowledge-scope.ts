@@ -56,6 +56,10 @@ export function scopeTotals(
   };
 }
 
+/** Said in place of "no match" when a saved search failed. */
+export const SEARCH_FAILED =
+  'Row-Bot couldn’t search every memory just now. Try again in a moment.';
+
 /** A search of every saved memory in the scope, not only the loaded ones. */
 export type SavedSearch = (
   query: string,
@@ -74,21 +78,27 @@ export function useSavedSearch(search: SavedSearch | undefined, query: string) {
     search: SavedSearch;
     items: readonly EntitySummary[];
     total: number;
+    failed: boolean;
   } | null>(null);
   const asks = Boolean(search) && query.length >= 2;
   useEffect(() => {
     if (!search || !asks) return;
     const abort = new AbortController();
-    const settle = (items: readonly EntitySummary[], total: number) => {
-      if (!abort.signal.aborted) setFound({ query, search, items, total });
+    const settle = (
+      items: readonly EntitySummary[],
+      total: number,
+      failed = false,
+    ) => {
+      if (!abort.signal.aborted)
+        setFound({ query, search, items, total, failed });
     };
     const timer = window.setTimeout(() => {
       search(query, abort.signal).then(
         (page) =>
           page.availability === 'available'
             ? settle(page.items, page.total ?? page.items.length)
-            : settle(NONE, 0),
-        () => settle(NONE, 0),
+            : settle(NONE, 0, true),
+        () => settle(NONE, 0, true),
       );
     }, 250);
     return () => {
@@ -102,5 +112,7 @@ export function useSavedSearch(search: SavedSearch | undefined, query: string) {
     items: current ? found.items : NONE,
     /** Every match, also those past the ones listed. */
     total: current ? found.total : 0,
+    /** Only the loaded memories were searched: "no match" may be wrong. */
+    failed: current && found.failed,
   };
 }

@@ -9,7 +9,11 @@ import {
   type KnowledgeDocumentMatch,
 } from './KnowledgeDocuments';
 import { FileText } from 'lucide-react';
-import { useSavedSearch, type SavedSearch } from './knowledge-scope';
+import {
+  SEARCH_FAILED,
+  useSavedSearch,
+  type SavedSearch,
+} from './knowledge-scope';
 
 /** A search suggestion: a loaded memory, one only the library search found, or a document. */
 type SearchMatch =
@@ -172,6 +176,8 @@ export default function KnowledgeSearch({
         <p className="knowledge-search-empty" role="status">
           {saved.searching ? (
             <>Searching every memory…</>
+          ) : saved.failed ? (
+            SEARCH_FAILED
           ) : !library && onSearchAll && total ? (
             <>
               No match in the {nodes.length} shown.{' '}

@@ -1725,6 +1725,30 @@ describe('memories learned in a project (5.6 P5)', () => {
     expect(screen.queryByRole('option', { name: /Far chapter/ })).toBeNull();
   });
 
+  it('never says no memory matches when the search of the rest failed', async () => {
+    const user = userEvent.setup();
+    render(
+      <KnowledgeHome
+        {...props({
+          snapshot: { ...inWriting, total_entities: 400, truncated: true },
+          projectNames: names,
+          listMemories: vi.fn(async () => {
+            throw new Error('offline');
+          }),
+          onLifecycle: vi.fn(),
+        })}
+      />,
+    );
+    await user.type(
+      screen.getByRole('combobox', { name: 'Search memories' }),
+      'zebra',
+    );
+    expect(
+      await screen.findByText(/couldn’t search every memory just now/),
+    ).toBeVisible();
+    expect(screen.queryByText(/No memory matches/)).toBeNull();
+  });
+
   it('says so when no memory is general', async () => {
     const user = userEvent.setup();
     const taught = savedMemories(
