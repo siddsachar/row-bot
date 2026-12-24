@@ -1552,6 +1552,32 @@ class DocumentJobService:
                 staged.parent.rmdir()
         return completed
 
+    def drop_finished_work(self, job_id: str) -> bool:
+        """R11: a finished document's processing folder goes once its success is recorded.
+
+        ``work/<job>`` holds the copy parsing took of the saved source and the index built before it was
+        published. ``completed`` is final (no job leaves it), search reads the published index, and a rebuild
+        reads the vault's copies, so nothing reads the folder again. It goes only for a completed job whose
+        searchable record is saved and whose removal isn't under way; a failed, paused or unfinished job keeps
+        it for its retry. Called once the parser's snapshot is closed (Windows holds it open while parsing).
+        """
+        with self._write_lock:
+            try:
+                job = self.get_job(job_id)
+            except KeyError:
+                return False
+            if job.status != "completed" or self.latest_removal(job_id) is not None:
+                return False
+            with contextlib.closing(self._connect()) as conn, conn:
+                if conn.execute("SELECT 1 FROM document_records WHERE document_id=?", (job_id,)).fetchone() is None:
+                    return False
+            try:
+                self._remove_owned_tree(self.work_root / job_id, self.work_root)
+            except (OSError, DocumentJobError):
+                logger.warning("A finished document's processing copy couldn't be deleted yet", exc_info=True)
+                return False
+        return True
+
     def mark_completed(self, job_id: str, *, validate: Callable[[], None] | None = None) -> DocumentJob:
         initial = self.get_job(job_id)
         if initial.batch_id.startswith("client_") and validate is None:
@@ -1683,6 +1709,7 @@ class DocumentJobService:
                         elif is_finalizing:
                             was_current = self._record_is_current(job, self.completed_root / job.id / job.stored_name)
                             self.mark_completed(job.id)
+                            self.drop_finished_work(job.id)
                             counts["finalization_recovered"] += not was_current
                         else:
                             self._owned_source_locations(job)
@@ -1812,6 +1839,7 @@ class DocumentJobService:
             conn.commit()
             if finalized:
                 result = self.mark_completed(target, validate=validate)
+                self.drop_finished_work(target)
                 with contextlib.closing(self._connect()) as final_conn, final_conn:
                     final_conn.execute("BEGIN IMMEDIATE")
                     validate()
@@ -1978,6 +2006,7 @@ class DocumentJobService:
                     conn.execute("UPDATE document_batches SET status='queued',cancel_requested=0,pause_requested=0,updated_at=? WHERE id=?",
                                  (self._now(), job.batch_id))
                 finalized = self.mark_completed(job_id)
+                self.drop_finished_work(job_id)
                 self.finalize_batch(job.batch_id)
                 return finalized
         if not pathlib.Path(job.staged_path).is_file():
@@ -2680,6 +2709,7 @@ class DocumentSupervisor:
                     extract_document_job(job,self.service)
                     self.service.raise_if_cancelled(job.id)
                     self.service.mark_completed(job.id)
+                    self.service.drop_finished_work(job.id)
                 return
             with self.service.source_snapshot(job,validate=policy.validate) as (path,extension,source_check):
                 policy.add_source_guard(source_check)
@@ -2694,6 +2724,8 @@ class DocumentSupervisor:
                         extract_document_job(job,self.service,source_path=path,original_extension=extension)
                     self.service.raise_if_cancelled(job.id)
                     self.service.mark_completed(job.id,validate=policy.validate)
+            # After the snapshot is closed: Windows can't delete a file it still holds.
+            self.service.drop_finished_work(job.id)
 
     def _finalize_ready_batches(self) -> None:
         for batch_id in self.service.finalizable_batches():
