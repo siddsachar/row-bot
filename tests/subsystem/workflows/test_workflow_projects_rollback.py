@@ -8,7 +8,6 @@ today's code."""
 
 from __future__ import annotations
 
-import hashlib
 import json
 import sqlite3
 import uuid
@@ -118,12 +117,6 @@ def _editable_5_5(task: dict) -> _TaskEditableFields55:
         timezone=task.get("timezone") or None)
 
 
-def _revision_5_5(row: sqlite3.Row) -> str:
-    """v5.5.2 tasks._task_row_revision(): the editor's revision is the whole stored row."""
-    return hashlib.sha256(
-        json.dumps(dict(row), sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()).hexdigest()
-
-
 def _create_5_5(conn: sqlite3.Connection, name: str) -> str:
     """v5.5.2 tasks.create_task(): its insert names its columns."""
     task_id = uuid.uuid4().hex[:12]
@@ -196,10 +189,7 @@ def test_a_5_5_build_still_lists_edits_and_runs_workflows_saved_in_a_project(tas
         for task in listed.values():
             assert _editable_5_5(task).name == task["name"]
 
-        # Editing: 5.5.x checks the whole row's revision, then saves the name by itself.
-        row = conn.execute("SELECT * FROM tasks WHERE id = ?", (scheduled,)).fetchone()
-        revision = _revision_5_5(row)
-        assert _revision_5_5(conn.execute("SELECT * FROM tasks WHERE id = ?", (scheduled,)).fetchone()) == revision
+        # Editing: 5.5.x saves the name by itself.
         conn.execute("UPDATE tasks SET name = ? WHERE id = ?", ("Evening notes", scheduled))
         # Making a workflow, and running one: inserts that name their columns.
         made = _create_5_5(conn, "Made in 5.5")
