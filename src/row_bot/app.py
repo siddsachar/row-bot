@@ -914,6 +914,10 @@ async def _run_startup_sequence():
     _set("🌙 Starting dream cycle daemon…")
     with _startup_phase("dream_cycle_daemon"):
         await asyncio.to_thread(start_dream_loop)
+    # Memories saved while the search model couldn't take them are added to search by themselves.
+    from row_bot import memory_index_retry
+
+    memory_index_retry.start()
 
     # Learning: its store exists while it is on (on by default, O195); an unfinished past-chat import carries
     # on. Off: one check, nothing else.
@@ -1456,6 +1460,9 @@ async def _cleanup_runtime(reason: str = "shutdown") -> bool:
     _install_count = sys.modules.get("row_bot.install_count")
     if _install_count is not None:
         _install_count.stop()
+    _memory_retry = sys.modules.get("row_bot.memory_index_retry")
+    if _memory_retry is not None:
+        await asyncio.to_thread(_memory_retry.stop, 5.0)
     from row_bot.application.lifecycle import application_lifecycle
     runtime_shutdown = await application_lifecycle.shutdown()
     # A Claude Code waiting for a chat's next step (an approval, say) would outlive Row-Bot and keep an update

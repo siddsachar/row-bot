@@ -52,7 +52,13 @@ def test_monitor_says_how_the_memory_index_really_is(tmp_path, monkeypatch):
     from row_bot import status_checks
     from tests.fixtures.search_5_5_1 import unpack
 
+    from tests.helpers.fake_hugging_face import write_snapshot
+
     monkeypatch.setattr(status_checks, "_DATA_DIR", tmp_path)
+    # Its local search model is downloaded (without it, the check points at the Download).
+    monkeypatch.setenv("ROW_BOT_DOWNLOADS_DIR", str(tmp_path / "models"))
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "shared-cache"))
+    write_snapshot(tmp_path / "models" / "cache" / "embeddings")
     empty = status_checks.check_memory_index()
     assert (empty.name, empty.status, empty.detail) == (
         "Memory Index", "ok", "Nothing to index yet: no memories are saved.")

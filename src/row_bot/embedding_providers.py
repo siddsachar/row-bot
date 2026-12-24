@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from concurrent.futures import Future
 from typing import Any
 
-from row_bot import torch_threads
+from row_bot import search_model_files, torch_threads
 from row_bot.api_keys import get_key
 from row_bot.embedding_config import CLOUD_MODELS, LOCAL_MODELS, active_embedding_metadata, get_embedding_config
 from langchain_core.embeddings import Embeddings
@@ -62,6 +62,8 @@ class _LocalEmbeddingLane:
 
 
 _LOCAL_EMBEDDING_EXECUTOR = _LocalEmbeddingLane()
+
+PARTLY_DOWNLOADED = "Partly downloaded: Download finishes it, keeping the files already here."
 
 RECALL_EMBEDDING_WAIT_SECONDS = 30.0
 
@@ -661,9 +663,15 @@ def get_local_embedding_status(*, probe_cache: bool = True, config: dict[str, An
         with _load_state_lock:
             state = _load_status if _load_key == key else "idle"
             detail = _load_error_detail if _load_key == key else ""
-        if state == "idle" and probe_cache:
-            state = "cached" if _cached_snapshot(model_key) is not None else "missing"
-            detail = "Available in the local cache." if state == "cached" else "Not available in the local cache."
+        if (state == "idle" and probe_cache) or state in {"missing", "failed"}:
+            # A download that stopped leaves some of the files: Download finishes it rather than starting again.
+            files = search_model_files.local_model_files(model_key)
+            if state == "idle" or files == "partial":
+                state, detail = {
+                    "complete": ("cached", "Available in the local cache."),
+                    "partial": ("partial", PARTLY_DOWNLOADED),
+                    "missing": ("missing", "Not available in the local cache."),
+                }[files]
     return {
         "state": state,
         "model_key": model_key,
@@ -683,7 +691,7 @@ def download_local_embedding_model(model_key: str, *, repair: bool = False,
     """Explicitly download or repair a selected model into Row-Bot's models folder; *progress* is told the bytes."""
     if model_key not in LOCAL_MODELS:
         raise ValueError(f"Unknown local embedding model: {model_key}")
-    if not repair:
+    if not repair and search_model_files.local_model_complete(model_key):
         cached = _cached_snapshot(model_key)
         if cached is not None:
             return cached
@@ -702,6 +710,9 @@ def download_local_embedding_model(model_key: str, *, repair: bool = False,
     cfg = get_embedding_config()
     if cfg.get("provider") == "local" and cfg.get("local_model") == model_key:
         retry_local_embedding_load()
+        from row_bot import memory_index_retry
+
+        memory_index_retry.wake(now=True)  # memories saved while it was missing are added to search now
     return path
 
 
