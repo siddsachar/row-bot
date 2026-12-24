@@ -389,6 +389,74 @@ for (const phone of PHONES)
       await tapPath(page, [notice.getByRole('link', { name: 'Go to Home' })]);
       await expect(page).toHaveURL(/\/app-v2\/?$/);
     });
+
+    test('says what stops search, only when there is something to do (A2)', async ({
+      page,
+    }, info) => {
+      await asPairedPhone(page);
+      const action = (label: string, anchor: string) => ({
+        kind: label.toLowerCase(),
+        label,
+        href: `/settings/models#${anchor}`,
+      });
+      const HEALTH = {
+        ready: ['ready', 'Search ready · on this computer', null],
+        'model-missing': [
+          'needs_model',
+          'Search needs its model (671 MB).',
+          action('Download', 'search-model-files'),
+        ],
+        rebuild: [
+          'needs_rebuild',
+          'Search model changed: rebuild 1,312 memories and 114 documents.',
+          action('Rebuild', 'search-index'),
+        ],
+      } as const;
+      let health: keyof typeof HEALTH = 'rebuild';
+      await page.route('**/api/v1/knowledge/search-health', (route) => {
+        const [state, line, fix] = HEALTH[health];
+        return route.fulfill({
+          json: {
+            schema_version: 1,
+            state,
+            line,
+            detail: '',
+            percent: null,
+            action: fix,
+          },
+        });
+      });
+      for (health of ['rebuild', 'model-missing'] as const) {
+        const [, line, fix] = HEALTH[health];
+        await page.goto('/app-v2/?tab=knowledge');
+        await expect(page.getByText(line)).toBeInViewport();
+        const link = page.getByRole('link', { name: fix.label, exact: true });
+        const box = await link.boundingBox();
+        expect(box!.height).toBeGreaterThanOrEqual(44);
+        await assertNoOverflow(page);
+        for (const appearance of ['light', 'dark'] as const) {
+          await page.emulateMedia({ colorScheme: appearance });
+          await screenshot(
+            page,
+            info,
+            `phone-search-${health}-${width}-${appearance}`,
+          );
+        }
+      }
+      // A paired phone gets the Download itself, not a word about the computer.
+      await page.getByRole('link', { name: 'Download', exact: true }).click();
+      await expect(page).toHaveURL(
+        /\/app-v2\/settings\/models#search-model-files$/,
+      );
+
+      health = 'ready';
+      const read = page.waitForResponse('**/api/v1/knowledge/search-health');
+      await page.goto('/app-v2/?tab=knowledge');
+      await read;
+      await expect(list(page)).toBeVisible();
+      await expect(page.getByText(HEALTH.ready[1])).toHaveCount(0);
+      await screenshot(page, info, `phone-search-ready-${width}`);
+    });
   });
 
 test.describe('desktop', () => {

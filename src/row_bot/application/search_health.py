@@ -25,7 +25,7 @@ _INDEX = f"{_PAGE}#search-index"
 _MANIFEST_BYTES = 64 * 1024 * 1024
 CHANGED_MODEL = {
     "state": "stale",
-    "detail": "Built with a different search model. Rebuild to search with the current one.",
+    "detail": "Built with a different search model. Rebuild to search by meaning with the current one.",
 }
 _BY_WORDS = "Memories are still saved and found by their words."
 
@@ -104,7 +104,7 @@ def combine(
     if old_memories or old_documents:
         what = _things(memories if old_memories else 0, documents if old_documents else 0)
         return answer("needs_rebuild",
-                      f"Search model changed: rebuild {what or 'the index'} to search by meaning.",
+                      f"Search model changed: rebuild {what or 'the index'}.",
                       (memory_index if old_memories else document_vectors)["detail"], "rebuild", "Rebuild", _INDEX)
     if not memory_on:
         kept = f" Your {_count(memories, 'memory is', 'memories are')} kept." if memories else ""
