@@ -37,8 +37,9 @@ Row-Bot uses semantic versioning:
 - **Release** (`release.yml`): the `release-gate` job checks the lock files,
   checks that the requested version matches `src/row_bot/version.py` and
   `installer/row_bot_setup.iss`, refuses a run that is not from the tag
-  `vX.Y.Z`, refuses release notes for the version that still say `TODO:`, and
-  refuses a commit without a green `CI / ci-ok`. It runs the
+  `vX.Y.Z`, refuses release notes for the version that still say `TODO:`,
+  refuses an app catalog that isn't signed for the version, and refuses a
+  commit without a green `CI / ci-ok`. It runs the
   nightly suite once only if that commit has no green nightly run. Nothing else
   is re-tested; each build install-smokes its own package and rehearses a
   background update from the release's own update parts.
@@ -96,16 +97,32 @@ Node 24.15.0, `npm ci --ignore-scripts`), and the build scripts stage it into
    tag. The release refuses a section that still says `TODO:` (see the
    [Hosting checklist](#hosting-checklist)).
 
-   Refresh the app catalog's quality signals for the Registry snapshot this
-   release ships: run the **Catalog signals** workflow on the release-prep
-   branch (Actions → Catalog signals → Run workflow), download its
-   `registry-signals` artifact and commit it as
-   `src/row_bot/mcp_client/registry_signals.json.xz`. It reads stars, last
-   push, archived, fork parent and licence per repository from GitHub, and
-   first publish and version count per Registry record, with the workflow's own
-   read-only token (`scripts/build_catalog_signals.py`; locally,
-   `GITHUB_TOKEN=$(gh auth token) python scripts/build_catalog_signals.py`).
-   Searches only read the file. Without it, search ranks without stars.
+   Before those, it refreshes the app catalog this release ships: a full read
+   of the MCP Registry (`scripts/build_mcp_registry_snapshot.py --sync`), then
+   the quality signals for exactly those records
+   (`scripts/build_catalog_signals.py`: stars, last push, archived, fork parent
+   and licence per repository, first publish and version count per record), then
+   the directory checks (`scripts/catalog_pack.py check`): every catalog file
+   loads, the snapshot is complete, the signals belong to it, and both are at
+   most 14 days old. The signals are read with `GITHUB_TOKEN`, or the GitHub
+   CLI's token; the script only reads public repositories with it.
+   `--no-catalog` skips all of it. To read the signals in CI instead, run
+   `cut_release.py --no-catalog`, then
+   `uv run python scripts/build_mcp_registry_snapshot.py --sync --no-capture`,
+   commit and push the snapshot, run the **Catalog signals** workflow on the
+   branch, commit its `registry-signals` artifact as
+   `src/row_bot/mcp_client/registry_signals.json.xz`, and run
+   `uv run python scripts/catalog_pack.py check`. A Windows checkout from before
+   5.6 can still have the catalog files with Windows line endings, which are never
+   signed: `uv run python scripts/catalog_pack.py fix-line-endings` once fixes
+   them all.
+
+   Then the owner [signs the app catalog](#sign-the-app-catalog) on the signing
+   machine and commits `src/row_bot/integrations/catalog_pack.json`. One
+   signature covers the version and all its release candidates: cutting the next
+   one keeps a catalog that is signed for the version, and refreshes nothing.
+   Only a change to a catalog file needs it signed again. To refresh it anyway,
+   run `uv run python scripts/catalog_pack.py develop` before the cut.
 
    Then sweep the human-facing text: `RELEASE_NOTES.md`, `README.md` and the
    version sentence on `docs-site/docs/index.mdx` (publish again if you change
@@ -181,6 +198,70 @@ Node 24.15.0, `npm ci --ignore-scripts`), and the build scripts stage it into
    on the merge commit. To avoid running the nightly suite inside the release,
    dispatch `gh workflow run nightly.yml --ref main` on that commit first (or
    wait for the scheduled run).
+
+### Sign the app catalog
+
+The catalog files (`row_bot.integrations.pack.PARTS`: the app directory, the
+recipes, the Registry snapshot and its signals, icons, skills and broker apps)
+ship as one versioned pack. `src/row_bot/integrations/catalog_pack.json` holds
+each file's size and SHA-256 and an Ed25519 signature. Row-Bot checks it before
+it reads any of them: a pack that is unsigned, changed or signed by another key
+is refused, and the last good one, kept in the data folder, is used instead.
+
+The catalog key is separate from the code signing certificate. It lives on the
+owner's signing machine, encrypted with a passphrase, and never enters CI or
+the repository: `scripts/catalog_pack.py` refuses to make or use it there.
+
+**Once: make the key.** On the signing machine, in the owner's own terminal:
+
+1. Pick a folder outside every git checkout and every synced folder, and make
+   the key there. The passphrase (12 characters or more) is asked for at the
+   prompt; keep it in the password manager, not beside the file.
+
+   ```powershell
+   uv run python scripts/catalog_pack.py new-key --out "<private folder>\row-bot-catalog-key.pem"
+   ```
+
+2. Keep one offline copy of the file (a USB stick in a drawer). If the key is
+   lost, no pack can be signed until a release ships another public key.
+3. The command prints one line with the key's **public** half. Add it to
+   `PUBLIC_KEYS` in `src/row_bot/integrations/pack.py`, in a pull request that
+   says so. It must be merged before the first pack is signed.
+
+**Once per version**, and again only when a catalog file changed: after
+`cut_release.py` has refreshed the catalog and before the release-prep pull
+request is opened, on the signing machine:
+
+- [ ] Check out the release-prep branch and review the catalog's changes.
+- [ ] Sign it and enter the passphrase. It runs the directory checks again and
+      refuses a catalog that is old, incomplete or not what the app reads:
+
+      ```powershell
+      uv run python scripts/catalog_pack.py sign --key "<private folder>\row-bot-catalog-key.pem"
+      ```
+
+- [ ] Check it as the release will, then commit
+      `src/row_bot/integrations/catalog_pack.json` with the catalog files:
+
+      ```powershell
+      uv run python scripts/catalog_pack.py verify
+      ```
+
+`release.yml` runs `verify` in its `release-gate` before anything builds, and
+refuses a catalog that is not signed for the version it releases, or whose
+Registry snapshot is more than 30 days old (a dry run skips it). A pack is signed
+for the base version, so one signature for 5.6.0 covers 5.6.0-rc.1, every later
+candidate and 5.6.0 itself, but not 5.6.1. If the candidates outlast the 30 days,
+refresh the catalog and sign it again.
+
+**After a release**, the first pull request that changes a catalog file runs
+`uv run python scripts/catalog_pack.py develop`. It marks the catalog as a
+development one until the next release signs it; the tests fail without it.
+
+**To change the key**, ship the new public half in `PUBLIC_KEYS` beside the old
+one in one release, sign with the new key from the next, and then remove the
+old one. If a key may have leaked, remove it at once: Row-Bot then refuses
+every pack it signed, including the copies kept in data folders.
 
 ### Hosting checklist
 

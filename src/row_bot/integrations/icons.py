@@ -17,6 +17,7 @@ import re
 import time
 from typing import TYPE_CHECKING
 
+from row_bot.integrations import pack
 from row_bot.integrations.safe import write_atomic
 
 if TYPE_CHECKING:
@@ -37,7 +38,7 @@ _SEEN: dict = {"key": None, "names": frozenset(), "checked": 0.0}
 @cache
 def marks() -> dict[str, dict]:
     """Bundled marks by slug, each with its licence and source."""
-    raw = json.loads(Path(__file__).with_name("icons.json").read_text(encoding="utf-8"))
+    raw = pack.load("icons.json", {"schema_version": 1, "icons": {}})
     if raw.get("schema_version") != 1:
         raise ValueError("invalid_icon_catalog")
     for slug, mark in raw["icons"].items():

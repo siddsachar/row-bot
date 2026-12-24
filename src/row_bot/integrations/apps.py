@@ -19,7 +19,7 @@ import re
 from typing import Any
 from urllib.parse import urlsplit
 
-from row_bot.integrations import inputs
+from row_bot.integrations import inputs, pack
 
 CATEGORIES = ("productivity", "developer", "data", "design", "communication", "finance", "local_tools")
 VARIANTS = ("hosted_mcp", "local_mcp", "package", "account", "channel", "api_key_tool", "broker")
@@ -27,7 +27,7 @@ AUTH = ("", "oauth", "api_key", "none", "account", "mixed")
 _DOCKER_FLAGS = {"-i", "-t", "-it", "-d", "--rm", "--interactive", "--tty", "--detach", "--init", "--privileged", "--read-only"}
 _REF = re.compile(r"(curated|registry|endpoint|npm|pypi|oci|repo|hermes|bundled|account|channel|tool):[a-z0-9@._/+-]{1,200}")
 _DOMAIN = re.compile(r"(?=.{3,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}")
-_PATH = Path(__file__).with_name("apps.json")
+_PATH = pack.part("apps.json")
 WAY_KINDS = ("hosted", "local", "account", "channel")
 # How a hosted way knows Row-Bot when signing in: Row-Bot's published metadata (cimd), registering itself (dcr),
 # Row-Bot's own registered app, the person's own app, or one an admin has to allow first. "" when no one checked.
@@ -229,7 +229,7 @@ def _app(row: dict) -> App:
 @cache
 def catalog() -> tuple[dict[str, App], dict[str, str]]:
     """Every app by id, and the reviewed reference index (reference -> app id)."""
-    raw = json.loads(_PATH.read_text(encoding="utf-8"))
+    raw = json.loads(_PATH.read_text(encoding="utf-8")) if _PATH.exists() else {"schema_version": 2, "apps": []}
     if raw.get("schema_version") != 2:
         raise ValueError("invalid_app_catalog")
     apps, index, ranks = {}, {}, set()
@@ -260,7 +260,10 @@ def catalog() -> tuple[dict[str, App], dict[str, str]]:
 @cache
 def digest() -> str:
     """Changes whenever attachment or verification rules change, so derived indexes rebuild."""
-    return hashlib.sha256(_PATH.read_bytes()).hexdigest()[:16]
+    try:
+        return hashlib.sha256(_PATH.read_bytes()).hexdigest()[:16]
+    except FileNotFoundError:  # The catalog pack was refused: no app rules at all.
+        return ""
 
 
 def match(refs: list[str]) -> App | None:

@@ -2,7 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import KnowledgeHome from './KnowledgeHome';
-import { empty, populated, props } from './knowledge-test-data';
+import { empty, props } from './knowledge-test-data';
 
 vi.mock('./KnowledgeDocuments', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./KnowledgeDocuments')>()),
@@ -22,32 +22,24 @@ it.each([
 ])('shows documents alone %s', (_, state) => {
   render(<KnowledgeHome {...props({ ...state, initialView: 'documents' })} />);
   expect(screen.getByText('The document list')).toBeVisible();
+  // The way to the other views stays, whatever the memories are doing.
+  expect(screen.getByRole('radio', { name: 'Memories' })).toBeVisible();
   for (const words of [
     'Loading knowledge graph',
     'Knowledge could not be refreshed',
-    'Your memory map is empty',
+    'No memories yet',
     'Knowledge unavailable',
   ])
     expect(screen.queryByText(words, { exact: false })).toBeNull();
 });
 
-it('leads back to the memory map from documents with no memories yet', async () => {
+it('leads back to memories from documents with none yet', async () => {
   render(
     <KnowledgeHome {...props({ snapshot: empty, initialView: 'documents' })} />,
   );
   const views = screen.getByRole('radiogroup', { name: 'Knowledge view' });
-  expect(within(views).getAllByRole('radio')).toHaveLength(2);
-  await userEvent.click(within(views).getByRole('radio', { name: 'Graph' }));
-  expect(screen.getByText('Your memory map is empty')).toBeVisible();
+  expect(within(views).getByRole('radio', { name: 'Documents' })).toBeChecked();
+  await userEvent.click(within(views).getByRole('radio', { name: 'Memories' }));
+  expect(screen.getByText('No memories yet')).toBeVisible();
   expect(screen.queryByText('The document list')).toBeNull();
-});
-
-it('keeps every view beside documents once there are memories', () => {
-  render(
-    <KnowledgeHome
-      {...props({ snapshot: populated, initialView: 'documents' })}
-    />,
-  );
-  const views = screen.getByRole('radiogroup', { name: 'Knowledge view' });
-  expect(within(views).getByRole('radio', { name: 'List' })).toBeVisible();
 });

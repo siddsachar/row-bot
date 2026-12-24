@@ -113,3 +113,5 @@ export function batchTitle(item: {
 
 /** Knowledge › Documents, where the library lives (C1). */
 export const KNOWLEDGE_DOCUMENTS_HREF = '/?tab=knowledge&view=documents';
+/** Where the search model is chosen and downloaded. */
+export const SEARCH_MODEL_HREF = '/settings/models#search-model';
