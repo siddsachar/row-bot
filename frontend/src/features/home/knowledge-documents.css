@@ -68,18 +68,26 @@
   position: relative;
 }
 
-/* With nothing being added, Refresh sits beside this line (it has no other). */
+.document-queue-finished summary {
+  cursor: pointer;
+  color: var(--text-secondary);
+  font-size: var(--text-13);
+  padding: var(--space-1, 4px) 0;
+}
+
+/* With nothing being added, Refresh sits beside this line (it has no other):
+   the line is as tall as the button, 44px for touch. */
 .document-queue-finished > .icon-button {
   position: absolute;
   inset-block-start: 0;
   inset-inline-end: 0;
 }
 
-.document-queue-finished summary {
-  cursor: pointer;
-  color: var(--text-secondary);
-  font-size: var(--text-13);
-  padding: var(--space-1, 4px) 0;
+@media (pointer: coarse) {
+  .document-queue-finished:has(> .icon-button) summary {
+    padding-block: calc((44px - var(--leading-13)) / 2);
+    line-height: var(--leading-13);
+  }
 }
 
 .knowledge-documents-review ul {

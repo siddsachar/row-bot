@@ -445,3 +445,79 @@ test('A document’s row keeps its buttons beside it, and its projects outside i
     await accessibility(page, info, `knowledge-document-rows-${appearance}`);
   }
 });
+
+test('The uploads line waits until there is something to say, and Refresh sits beside Finished', async ({
+  page,
+}, info) => {
+  let release = () => {};
+  const loaded = new Promise<void>((resolve) => (release = resolve));
+  await page.route('**/api/v1/documents/queue?**', async (route) => {
+    await loaded;
+    await route.fulfill({
+      json: {
+        schema_version: 1,
+        revision: 'b'.repeat(64),
+        availability: 'available',
+        total: 1,
+        next_cursor: null,
+        items: [
+          {
+            id: 'client_done',
+            batch_id: null,
+            name: 'Garden notes.pdf',
+            status: 'completed',
+            stage: null,
+            pause_requested: false,
+            cancel_requested: false,
+            attempt: null,
+            index_current: null,
+            index_total: null,
+            extraction_current: null,
+            extraction_total: null,
+            error_code: null,
+            revision: 'c'.repeat(64),
+            document_count: 1,
+            failed_count: 0,
+          },
+        ],
+      },
+    });
+  });
+  const asked = page.waitForRequest('**/api/v1/documents/queue?**');
+  await page.goto('/app-v2/?tab=knowledge&view=documents');
+  await asked;
+  const queue = page.getByRole('region', { name: 'Document ingestion queue' });
+  await expect(page.locator('.document-dropzone-input')).toBeAttached();
+  await expect(queue).toHaveCount(0);
+  release();
+  const finished = queue.getByText('Finished · 1');
+  await expect(finished).toBeVisible();
+  await expect(queue.getByText(/being added/i)).toHaveCount(0);
+  const refresh = queue.getByRole('button', { name: 'Refresh queue' });
+  // Measured together: the page above it may still be settling.
+  const offset = () =>
+    queue.evaluate((region) => {
+      const middle = (box: DOMRect) => box.y + box.height / 2;
+      // The words themselves: the line's box can be taller than they are.
+      const words = document.createRange();
+      words.selectNodeContents(region.querySelector('summary')!);
+      const button = region.querySelector('[aria-label="Refresh queue"]')!;
+      return Math.abs(
+        middle(words.getBoundingClientRect()) -
+          middle(button.getBoundingClientRect()),
+      );
+    });
+  await expect(refresh).toBeVisible();
+  expect(await offset()).toBeLessThan(3);
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await assertNoOverflow(page);
+    await screenshot(page, info, `knowledge-uploads-finished-${appearance}`);
+    await accessibility(page, info, `knowledge-uploads-finished-${appearance}`);
+  }
+  // Opened, its own buttons stand clear of Refresh.
+  await finished.click();
+  await expect(queue.getByText('Garden notes.pdf')).toBeVisible();
+  expect(await offset()).toBeLessThan(3);
+  await screenshot(page, info, 'knowledge-uploads-finished-open');
+});

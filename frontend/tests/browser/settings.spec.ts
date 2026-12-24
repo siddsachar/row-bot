@@ -1042,9 +1042,6 @@ test('Document queue reviews pause resume cancellation and clearing while preser
     .click();
   // A finished upload waits under Finished (C1), where it can be cleared.
   await expect(queue.getByText('Nothing being added')).toHaveCount(0);
-  await page.emulateMedia({ colorScheme: 'light' });
-  await queue.scrollIntoViewIfNeeded();
-  await screenshot(page, info, 'document-queue-finished-light');
   await queue.getByText(/^Finished · \d+$/).click();
   await queue.getByLabel('Select Synthetic queue.txt', { exact: true }).check();
   await queue
