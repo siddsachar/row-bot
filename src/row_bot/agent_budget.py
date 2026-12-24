@@ -8,6 +8,7 @@ import functools
 import hashlib
 import hmac
 import inspect
+import io
 import json
 import re
 import secrets
@@ -403,27 +404,79 @@ def _result_digest(tool_name: str, result: Any) -> bytes:
 
 # The poll a tool call made, by turn and tool-call id, until its result comes back.
 _PENDING_POLLS: dict[tuple[str, str], tuple[str, bytes]] = {}
+# A poll's picture (a screenshot), as a small grey thumbnail, until its result comes back; then a turn's last two.
+_PENDING_PICTURES: dict[tuple[str, str], bytes | None] = {}
+_POLL_PICTURES: dict[str, tuple[bytes, ...]] = {}
+# A screenshot's thumbnail: this many cells a side, each the average grey of its part of the picture. A cell
+# changes when it moves by more than ``_THUMBNAIL_CHANGE`` of 255 grey levels: a progress bar's step, a render,
+# a video do; a caret, a blinking cursor or JPEG noise, a few dozen pixels of a cell of about a thousand, don't.
+_THUMBNAIL_CELLS = 32
+_THUMBNAIL_CHANGE = 16
+
+
+def _thumbnail(image: bytes) -> bytes | None:
+    """The picture's thumbnail, in memory only; None when it can't be read."""
+
+    try:
+        from PIL import Image
+
+        with Image.open(io.BytesIO(image)) as picture:
+            picture.draft("L", (_THUMBNAIL_CELLS * 4, _THUMBNAIL_CELLS * 4))  # a JPEG decodes at a fraction
+            return picture.convert("L").resize((_THUMBNAIL_CELLS, _THUMBNAIL_CELLS), Image.BOX).tobytes()
+    except Exception:
+        return None
+
+
+def _same_picture(thumbnail: bytes | None, recent: tuple[bytes, ...]) -> bool:
+    """No cell of *thumbnail* moved past the change level from one of the last two: a cursor that blinks off
+    and on again matches the one before last."""
+
+    if thumbnail is None:
+        return not recent
+    return any(len(old) == len(thumbnail) and max(abs(a - b) for a, b in zip(old, thumbnail)) <= _THUMBNAIL_CHANGE
+               for old in recent)
+
+
+def note_result_picture(image: bytes | None) -> None:
+    """The picture a poll returns (the computer tool's screenshot, which goes to the model separately from its
+    text): a change on screen is progress, as a changed result is. Only a pending poll's picture is kept, as a
+    thumbnail in memory; it is never stored, logged or sent."""
+
+    budget_id, call_id = current_execution_budget_id(), current_tool_call_id()
+    if not (budget_id and call_id and image):
+        return
+    with _REGISTRY_LOCK:
+        if (budget_id, call_id) not in _PENDING_POLLS:
+            return
+    thumbnail = _thumbnail(bytes(image))
+    with _REGISTRY_LOCK:
+        _PENDING_PICTURES[(budget_id, call_id)] = thumbnail
 
 
 def note_poll_result(tool_call_id: str, result: Any) -> None:
     """After a poll returns: the same poll with the same result (``POLLING_RESULT_CLOCK`` left out) as the one
     before it makes the run one longer; any change starts it again. The ``POLLING_REPEAT_LIMIT``th in a row ends
-    the turn at its next model call. Results are digested in memory only, like calls."""
+    the turn at its next model call. Results are digested in memory only, like calls; a screenshot's picture
+    (``note_result_picture``) changing counts as a changed result."""
 
     budget_id = current_execution_budget_id()
     if not budget_id:
         return
     with _REGISTRY_LOCK:
         pending = _PENDING_POLLS.pop((budget_id, str(tool_call_id or "")), None)
+        thumbnail = _PENDING_PICTURES.pop((budget_id, str(tool_call_id or "")), None)
     if pending is None:
         return
     tool_name, call = pending
     outcome = _result_digest(tool_name, result)
     with _REGISTRY_LOCK:
         previous = _POLL_RUNS.get(budget_id)
-        same = bool(previous and hmac.compare_digest(previous[0], call) and hmac.compare_digest(previous[1], outcome))
+        recent = _POLL_PICTURES.get(budget_id, ())
+        same = bool(previous and hmac.compare_digest(previous[0], call) and hmac.compare_digest(previous[1], outcome)
+                    and _same_picture(thumbnail, recent))
         count = previous[2] + 1 if same else 1
         _POLL_RUNS[budget_id] = (call, outcome, count)
+        _POLL_PICTURES[budget_id] = (thumbnail, *recent[:1]) if thumbnail is not None else ()
         if count >= POLLING_REPEAT_LIMIT:
             entry = _REPEAT_REGISTRY.get(budget_id, (call, count, False))
             _remember(budget_id, (entry[0], entry[1], True))
@@ -529,8 +582,11 @@ def _forget_turn(budget_id: str) -> None:
     _REPLAYING_CALLS.pop(budget_id, None)
     _POLL_RUNS.pop(budget_id, None)
     _NO_PROGRESS_KIND.pop(budget_id, None)
+    _POLL_PICTURES.pop(budget_id, None)
     for key in [key for key in _PENDING_POLLS if key[0] == budget_id]:
         _PENDING_POLLS.pop(key, None)
+    for key in [key for key in _PENDING_PICTURES if key[0] == budget_id]:
+        _PENDING_PICTURES.pop(key, None)
 
 
 def register_exact_tool_request(
@@ -645,7 +701,8 @@ def reset_agent_budget_test_state() -> None:
     with _REGISTRY_LOCK:
         _REPEAT_REGISTRY.clear()
         _FINALIZATION_CLAIMS.clear()
-        for budget_id in {*_PAUSED_CALLS, *_REPLAYING_CALLS, *_POLL_RUNS, *_NO_PROGRESS_KIND}:
+        for budget_id in {*_PAUSED_CALLS, *_REPLAYING_CALLS, *_POLL_RUNS, *_NO_PROGRESS_KIND, *_POLL_PICTURES}:
             _forget_turn(budget_id)
         _PENDING_POLLS.clear()
+        _PENDING_PICTURES.clear()
     _ACTIVE_BUDGET_ID.set("")

@@ -387,6 +387,94 @@ def test_fifty_identical_polls_with_the_same_result_end_the_turn(monkeypatch, na
     assert len(ran) == 50  # never blocked; the fiftieth's result, unchanged again, ended the turn
 
 
+def _screen(*boxes: tuple[int, int, int, int], size: tuple[int, int] = (1280, 800)) -> bytes:
+    """A window picture (1280×800 by default), white with black *boxes* (left, top, right, bottom), as the
+    driver's PNG."""
+    import io
+
+    from PIL import Image, ImageDraw
+
+    picture = Image.new("RGB", size, "white")
+    draw = ImageDraw.Draw(picture)
+    for box in boxes:
+        draw.rectangle(box, fill="black")
+    out = io.BytesIO()
+    picture.save(out, "PNG")
+    return out.getvalue()
+
+
+def _screenshots(monkeypatch, ran: list, pictures: list[bytes]) -> StructuredTool:
+    """The computer tool's screenshot result, made by its own ``_result`` from a real Shot of each picture: the
+    same words every time, while the picture is what it is."""
+    import io
+
+    from row_bot.browser import model_view
+    from row_bot.computer_use.screen import Window, take
+    from row_bot.tools import computer_use_tool
+
+    monkeypatch.setattr(model_view, "model_sees_images", lambda *args, **kwargs: False)
+    window = Window(pid=7, window_id=70, app="render", title="Render - Studio", bounds=(0, 0, 1280, 800))
+    shots = iter(pictures)
+
+    def computer(action: str) -> str:
+        ran.append(action)
+        picture = next(shots)
+        from PIL import Image
+
+        with Image.open(io.BytesIO(picture)) as image:
+            size = image.size
+        shot = take(window, picture, size, ())
+        return computer_use_tool._result("Took a screenshot.", shot, "budget-thread")
+
+    return StructuredTool.from_function(func=computer, name="computer", description="The computer.")
+
+
+def test_screenshots_of_a_picture_that_keeps_changing_are_never_stopped(monkeypatch):
+    """A render's progress bar grows with no words changing: what changes on screen is progress."""
+    ran: list = []
+    pictures = [_screen((100, 700, 100 + 10 * index, 720)) for index in range(1, 56)]
+    turns = Turns(monkeypatch, [_screenshots(monkeypatch, ran, pictures)])
+    turns.use([*(_step(_call("computer", action="screenshot")) for _ in range(55)), AIMessage(content="rendered")])
+
+    assert turns.invoke() == "rendered"
+    assert len(ran) == 55
+
+
+# Pictures are made when the test runs, not when it is collected.
+_NO_CHANGE_ON_SCREEN = {
+    "identical": lambda index: _screen((100, 700, 600, 720)),
+    # A pixel here, then there: noise, not progress.
+    "one-pixel": lambda index: _screen((100, 700, 600, 720), (200 + index, 300, 200 + index, 300)),
+    # A caret moving along a line of text, as the person types elsewhere: not progress.
+    "cursor": lambda index: _screen((100, 700, 600, 720), (300 + 8 * index, 200, 301 + 8 * index, 215)),
+    "blinking-cursor": lambda index: _screen((100, 700, 600, 720), *([(300, 200, 301, 215)] if index % 2 else [])),
+}
+
+
+@pytest.mark.parametrize("change", sorted(_NO_CHANGE_ON_SCREEN))
+def test_fifty_screenshots_with_no_change_on_screen_end_the_turn(monkeypatch, change):
+    ran: list = []
+    pictures = [_NO_CHANGE_ON_SCREEN[change](index) for index in range(50)]
+    turns = Turns(monkeypatch, [_screenshots(monkeypatch, ran, pictures)])
+    turns.use([*(_step(_call("computer", action="screenshot")) for _ in range(50)), AIMessage(content="must not run")])
+
+    assert _ended(turns.invoke(), NO_CHANGE)
+    assert len(ran) == 50
+
+
+def test_a_cursor_blinking_in_a_small_window_is_not_progress(monkeypatch):
+    """In a small window a caret is a big part of a thumbnail cell, so its first blink is a change; after that it
+    blinks back to the picture before last, which is no change."""
+    ran: list = []
+    pictures = [_screen((20, 170, 200, 180), *([(100, 60, 101, 75)] if index % 2 else []), size=(320, 200))
+                for index in range(51)]
+    turns = Turns(monkeypatch, [_screenshots(monkeypatch, ran, pictures)])
+    turns.use([*(_step(_call("computer", action="screenshot")) for _ in range(51)), AIMessage(content="must not run")])
+
+    assert _ended(turns.invoke(), NO_CHANGE)
+    assert len(ran) == 51
+
+
 def test_a_change_late_in_a_run_of_polls_starts_the_count_again(monkeypatch):
     ran: list = []
     results = ["40% done."] * 45 + ["41% done."] * 49
