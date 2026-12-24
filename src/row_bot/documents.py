@@ -1088,7 +1088,10 @@ def rebuild_vector_store_from_vault() -> int:
     """Boundedly rebuild the vault's raw copies into an atomic shard directory.
 
     Each keeps its document's id, so removing the document finds it. The copy of a document the person removed is
-    left out: Remove all kept those in ``raw`` before 5.6, and a copy they edited stays there."""
+    left out: Remove all kept those in ``raw`` before 5.6, and a copy they edited stays there.
+
+    Returns 0, with an empty index, when there are no documents at all. When the library has some and the vault has
+    no copy of them, it raises instead and leaves the index as it is."""
     from row_bot.document_index import (
         build_unpublished_document,
         initialize_index,
@@ -1113,13 +1116,16 @@ def rebuild_vector_store_from_vault() -> int:
     ids = {str(row["stored_name"]): str(row["document_id"]) for row in service.list_document_records()}
     removed = service.removed_stored_names()
     published: dict[str, str] = {}
-    indexed = 0
+    # Documents from before the library kept records are known only by these.
+    library = bool(ids) or VECTOR_STORE_DIR.exists() or bool(_strict_names(PROCESSED_FILES_PATH))
+    tried = indexed = 0
     try:
         for path in sorted(raw_dir.iterdir(), key=lambda item: item.name.casefold()):
             if not path.is_file() or path.suffix.lower() not in DocumentLoader.supported_file_types:
                 continue
             if path.name in removed:
                 continue
+            tried += 1
             content_hash = _hash_file(path)
             document_id = ids.get(path.name) or uuid.uuid5(
                 uuid.NAMESPACE_URL, f"row-bot:{path.name}:{content_hash}").hex
@@ -1159,7 +1165,7 @@ def rebuild_vector_store_from_vault() -> int:
             publish_document(work_document_dir, manifest, index_root=temp_root)
             published[path.name] = document_id
             indexed += 1
-        if indexed == 0:
+        if indexed == 0 and (tried or library):
             raise ValueError("No valid text content was found in vault/raw documents.")
 
         with _removal_lock:

@@ -1137,12 +1137,13 @@ def _run_system_action(field: str) -> dict[str, str] | None:
     raise SettingsCommandError("settings_action_unavailable")
 
 
-def _run_documents_action(field: str, root: Path) -> None:
+def _run_documents_action(field: str, root: Path) -> dict | None:
     if field == "vectors.rebuild":
         from row_bot.documents import rebuild_vector_store_from_vault
 
-        rebuild_vector_store_from_vault()
-        return
+        if rebuild_vector_store_from_vault() == 0:
+            return {"code": "document_index_empty", "message": "There are no documents to index.", "remediation": ""}
+        return None
     if field == "memory_index.rebuild":
         from row_bot import knowledge_graph
 
@@ -1226,7 +1227,7 @@ def _apply(
             action_result = _run_system_action(field)
     elif page == "documents" and (page, field) in _ACTION_FIELDS:
         with settings_downloads.running(field):
-            _run_documents_action(field, root)
+            action_result = _run_documents_action(field, root)
     elif intent["secret"]:
         from row_bot import api_keys
 

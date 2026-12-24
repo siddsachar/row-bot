@@ -437,8 +437,25 @@ def test_remove_all_leaves_a_vault_copy_the_person_edited_and_still_finishes(sta
     assert edited["raw"].read_bytes() == b"Synthetic document in the person's own words"
     assert {"kind": "externally_edited_raw", "path": str(edited["raw"])} in result["retained_copies"]
     assert not plain["raw"].exists()
+    # The document was removed, whichever version is there.
+    assert stack["docs"].rebuild_vector_store_from_vault() == 0 and search() == []
+
+
+def test_a_rebuild_never_empties_search_when_the_vault_has_no_copy_of_the_documents(stack, search):
+    """The vault was turned on after they were added, or its files were deleted by hand."""
+    doc = document(stack)
+    docs, index = stack["docs"], stack["index"]
+    listed = index.read_corpus_manifest(docs.DOCUMENT_INDEX_DIR)
+    doc["raw"].unlink()
     with pytest.raises(ValueError, match="No valid text"):
-        stack["docs"].rebuild_vector_store_from_vault()  # The document was removed, whichever version is there.
+        docs.rebuild_vector_store_from_vault()
+    assert index.read_corpus_manifest(docs.DOCUMENT_INDEX_DIR) == listed and doc["live"].exists()
+    # The same for documents known only by name, in the old single index.
+    assert docs.clear_documents_details()["status"] == "complete"
+    docs.VECTOR_STORE_DIR.mkdir()
+    with pytest.raises(ValueError, match="No valid text"):
+        docs.rebuild_vector_store_from_vault()
+    assert docs.VECTOR_STORE_DIR.exists()
 
 
 def test_remove_all_carries_on_after_a_vault_file_was_in_use(stack, monkeypatch):
