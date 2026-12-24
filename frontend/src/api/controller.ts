@@ -369,12 +369,19 @@ export class ClientController {
   getSnapshot = (): ClientState => this.state;
   getSelectionVersion = (): number => this.selectionNumber;
   dictationScope(): DictationScope | null {
-    const { handshake, selectedConversationId, loadingConversation, status } =
-      this.state;
+    return this.state.loadingConversation ? null : this.voiceControlsScope();
+  }
+  /**
+   * The scope a chat's Dictate and Talk are drawn for: also while the chat
+   * opens, so they hold their place in the composer from its first frame
+   * (drawn later, they pushed its actions aside). They act only once
+   * dictationScope() gives the same scope: every voice call checks it.
+   */
+  voiceControlsScope(): DictationScope | null {
+    const { handshake, selectedConversationId, status } = this.state;
     if (
       !handshake ||
       !selectedConversationId ||
-      loadingConversation ||
       status !== 'ready' ||
       this.disposed
     )

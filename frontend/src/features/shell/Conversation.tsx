@@ -507,6 +507,8 @@ export default function Conversation({
   const project = projects.byId(projectId);
   const draft = controller.getDraft(id ?? 'new');
   const voiceScope = controller.dictationScope();
+  // Drawn while the chat opens too; they start nothing until voiceScope is set.
+  const voiceShown = controller.voiceControlsScope();
   const [talkBusy, setTalkBusy] = useState(false);
   // The Agents rail section stays hidden until delegated work exists (B7).
   const [agentsContent, setAgentsContent] = useState<{
@@ -5281,23 +5283,23 @@ export default function Conversation({
                   {!singleLine && (
                     <ContextUsage usage={state.workspace?.context_usage} />
                   )}
-                  {voiceScope && (
+                  {voiceShown && (
                     <span className="composer-voice">
                       <VoiceControls
                         compact
-                        scope={voiceScope}
+                        scope={voiceShown}
                         available={
                           voiceExposure.key === voiceHostKey &&
                           voiceExposure.dictate
                         }
                         unavailableReason={voiceExposure.dictateReason}
-                        disabled={busy || talkBusy}
+                        disabled={busy || talkBusy || !voiceScope}
                         start={(request, signal) =>
-                          controller.startDictation(voiceScope, request, signal)
+                          controller.startDictation(voiceShown, request, signal)
                         }
                         transcribe={(handle, utterance, audio, signal) =>
                           controller.transcribeDictation(
-                            voiceScope,
+                            voiceShown,
                             handle,
                             utterance,
                             audio,
@@ -5305,19 +5307,19 @@ export default function Conversation({
                           )
                         }
                         stop={(handle, signal) =>
-                          controller.stopDictation(voiceScope, handle, signal)
+                          controller.stopDictation(voiceShown, handle, signal)
                         }
                         applyTranscript={(scope, result) =>
                           controller.applyDictation(scope, result)
                         }
                       />
                       <ConversationVoice
-                        key={`talk:${voiceScope.clientSessionId}:${voiceScope.serverEpoch}:${voiceScope.conversationId}:${voiceScope.selectionKey}`}
+                        key={`talk:${voiceShown.clientSessionId}:${voiceShown.serverEpoch}:${voiceShown.conversationId}:${voiceShown.selectionKey}`}
                         compact
                         chevron
                         startOnOpen={singleLine}
                         controller={controller}
-                        scope={voiceScope}
+                        scope={voiceShown}
                         available={
                           voiceExposure.key === voiceHostKey &&
                           voiceExposure.talk
@@ -5335,7 +5337,7 @@ export default function Conversation({
                             : []
                         }
                         incognito={incognito}
-                        disabled={busy}
+                        disabled={busy || !voiceScope}
                         running={isRunning}
                         onBusy={setTalkBusy}
                         context={
