@@ -107,6 +107,18 @@ const SIGN_IN_HOW = {
   own_app: 'Your Claude app’s own sign-in, never copied',
 } as const;
 
+/**
+ * The name a new unnamed sandbox gets, as Row-Bot names it: *base*, else
+ * "*base* 2", "*base* 3"…, whichever no sandbox has yet.
+ */
+export function unusedName(base: string, taken: readonly string[]): string {
+  const names = new Set(taken.map((name) => name.toLocaleLowerCase()));
+  let name = base;
+  for (let number = 2; names.has(name.toLocaleLowerCase()); number += 1)
+    name = `${base} ${number}`;
+  return name;
+}
+
 function signInNote(signIns: { how?: keyof typeof SIGN_IN_HOW }[]) {
   return signIns.some((item) => (item.how ?? 'copied') === 'copied')
     ? 'Copied keys are removed when the sandbox is deleted. Others sign in inside it.'
@@ -208,7 +220,10 @@ export function SandboxPanel({
             // mounts once the panel has loaded, so it takes focus then).
             <Input
               aria-label="Name"
-              placeholder="Sandbox"
+              placeholder={unusedName(
+                'Sandbox',
+                page.items.map((item) => item.name),
+              )}
               data-initial-focus
               autoFocus
               maxLength={60}
