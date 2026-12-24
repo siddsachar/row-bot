@@ -128,11 +128,29 @@ def test_an_old_or_mismatched_catalog_is_never_signed(machine, key_file):
     assert pack.shipped_manifest().read_bytes() == before
 
 
-def test_windows_line_endings_are_never_signed(machine, key_file):
-    path = pack.shipped("apps.json")
-    path.write_bytes(path.read_bytes() + b"\r\n")
-    with pytest.raises(release.Refused, match="line endings"):
+def test_windows_line_endings_are_never_signed_and_one_command_fixes_every_file(machine, key_file, capsys):
+    old = ("apps.json", "icons.json", "skills.json")
+    before = {name: pack.shipped(name).read_bytes().replace(b", ", b",\n") for name in old}
+    for name in old:
+        pack.shipped(name).write_bytes(before[name].replace(b"\n", b"\r\n"))
+    with pytest.raises(release.Refused) as refusal:
         release.sign(key_file, PASSPHRASE, now=NOW)
+    said = str(refusal.value)
+    assert "apps.json, icons.json, skills.json have Windows line endings" in said and "catalog_pack.py fix-line-endings" in said
+    with pytest.raises(release.Refused, match="apps.json, icons.json, skills.json"):
+        release.build_manifest(pack.shipped, version="2026.12.11", release="9.8.7", captured_at=NOW)
+    assert release.main(["fix-line-endings"]) == 0 and "apps.json, icons.json, skills.json" in capsys.readouterr().out
+    assert {name: pack.shipped(name).read_bytes() for name in old} == before
+    release.sign(key_file, PASSPHRASE, now=NOW)
+    assert release.main(["fix-line-endings"]) == 0 and "nothing to change" in capsys.readouterr().out
+
+
+def test_a_signed_catalog_with_windows_line_endings_says_so_rather_than_that_it_was_changed(machine, key_file):
+    release.sign(key_file, PASSPHRASE, now=NOW)
+    path = pack.shipped("icons.json")
+    path.write_bytes(path.read_bytes() + b"\r\n")
+    problem, = release.check(now=NOW)
+    assert "icons.json has Windows line endings" in problem
 
 
 def test_a_key_the_app_does_not_ship_cannot_sign(machine, key_file, monkeypatch):

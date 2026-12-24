@@ -112,7 +112,10 @@ Node 24.15.0, `npm ci --ignore-scripts`), and the build scripts stage it into
    commit and push the snapshot, run the **Catalog signals** workflow on the
    branch, commit its `registry-signals` artifact as
    `src/row_bot/mcp_client/registry_signals.json.xz`, and run
-   `uv run python scripts/catalog_pack.py check`.
+   `uv run python scripts/catalog_pack.py check`. A Windows checkout from before
+   5.6 can still have the catalog files with Windows line endings, which are never
+   signed: `uv run python scripts/catalog_pack.py fix-line-endings` once fixes
+   them all.
 
    Then the owner [signs the app catalog](#sign-the-app-catalog) on the signing
    machine and commits `src/row_bot/integrations/catalog_pack.json`. One
