@@ -1,0 +1,32 @@
+/* Knowledge's search pill: whether search works, and the one thing that fixes it. */
+.search-health {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+  max-width: 100%;
+  min-height: 28px;
+  padding: 4px 12px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 14px;
+  background: var(--surface-raised);
+  font-size: var(--text-12);
+  line-height: var(--leading-12);
+}
+.search-health .status-indicator {
+  align-items: baseline;
+  font-size: inherit;
+  line-height: inherit;
+}
+.search-health a {
+  color: var(--text-link);
+  font-weight: 500;
+}
+@media (pointer: coarse) {
+  .search-health a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    margin-block: -8px;
+  }
+}

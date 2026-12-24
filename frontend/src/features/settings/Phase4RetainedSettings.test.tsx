@@ -46,6 +46,7 @@ import {
   type SettingsMutationIO,
 } from './SettingsSnapshotPanels';
 import { ComputerUseSetupCard } from './ComputerUseSetupCard';
+import type { SearchHealthRead } from '../knowledge/SearchHealth';
 import SearchModelSetting, { SearchModelMoved } from './SearchModelSetting';
 import { SettingsGroup } from './anatomy';
 
@@ -427,10 +428,12 @@ function SearchModel({
   snapshot: documents,
   mutation: io,
   memories = 0,
+  readHealth,
 }: {
   snapshot: SettingsSnapshot['documents'];
   mutation: SettingsMutationIO;
   memories?: number;
+  readHealth?: SearchHealthRead;
 }) {
   return (
     <>
@@ -440,6 +443,7 @@ function SearchModel({
           snapshot={documents}
           memories={memories}
           mutation={io}
+          readHealth={readHealth}
         />
       </SettingsGroup>
       <SearchModelSetting
@@ -2673,6 +2677,42 @@ it.each([
     expect(row).not.toHaveTextContent(/cache|recall|index/);
   },
 );
+
+it('the search model’s row says what stops search, as Knowledge does', async () => {
+  mutation.page = 'models';
+  const line =
+    'Search model changed: rebuild 312 memories to search by meaning.';
+  render(
+    <MemoryRouter>
+      <SearchModel
+        snapshot={{
+          ...snapshot.documents,
+          local_runtime: { state: 'ready', detail: 'Loaded.' },
+        }}
+        mutation={mutation}
+        readHealth={async () => ({
+          schema_version: 1,
+          state: 'needs_rebuild',
+          line,
+          detail: '',
+          action: {
+            kind: 'rebuild',
+            label: 'Rebuild',
+            href: '/settings/models#search-index',
+          },
+        })}
+      />
+    </MemoryRouter>,
+  );
+  const row = (await screen.findByText(line)).closest<HTMLElement>(
+    '[data-setting-anchor]',
+  )!;
+  expect(row).toHaveAttribute('data-setting-anchor', 'search-model');
+  expect(within(row).getByRole('link', { name: 'Rebuild' })).toHaveAttribute(
+    'href',
+    '/settings/models#search-index',
+  );
+});
 
 it('while the search model is repaired, its row shows only the progress', async () => {
   mutation.page = 'models';

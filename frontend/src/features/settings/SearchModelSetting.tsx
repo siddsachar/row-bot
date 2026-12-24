@@ -5,6 +5,11 @@ import { usePlace, type PlaceWords } from '../../api/place';
 import { useSmallServer } from '../../api/server-memory';
 import type { DocumentRuntimeStatus, SettingsSnapshot } from '../../api/types';
 import { humanizeToken } from '../../ui/format';
+import {
+  SEARCH_HEALTH_TONES,
+  useSearchHealth,
+  type SearchHealthRead,
+} from '../knowledge/SearchHealth';
 import { plural } from '../home/home-format';
 import {
   SettingsAdvanced,
@@ -24,6 +29,13 @@ import {
 
 /** Where the search model is set: Settings › Models › Defaults (A1). */
 export const SEARCH_MODEL_HREF = '/settings/models#search-model';
+
+const HEALTH_ON_ROW = [
+  'needs_key',
+  'needs_rebuild',
+  'index_failed',
+  'catching_up',
+];
 
 // Every state an index or the search model reports, in words (B339); the server's ids never show.
 const INDEX_WORDS: Record<DocumentRuntimeStatus['state'], string> = {
@@ -122,6 +134,8 @@ type SearchModelProps = {
   /** How many memories are saved, for the question a new model asks; null when unknown. */
   memories: number | null;
   mutation: SettingsMutationIO;
+  /** Whether search works, as Knowledge says it. */
+  readHealth?: SearchHealthRead;
 };
 
 /**
@@ -133,6 +147,7 @@ export default function SearchModelSetting({
   memories,
   mutation,
   part,
+  readHealth,
 }: SearchModelProps & { part: 'row' | 'advanced' }) {
   const embedding = snapshot.embedding;
   const place = usePlace();
@@ -150,6 +165,10 @@ export default function SearchModelSetting({
   // Its files are on their way (Download or Repair).
   const [fetching, setFetching] = useState(false);
   const [needsModel, setNeedsModel] = useState(false);
+  const health = useSearchHealth(
+    part === 'row' ? readHealth : undefined,
+    mutation.revision,
+  );
   // It loads in the background, after a download too: the page follows it (once, from the row).
   const loading = part === 'row' && snapshot.local_runtime?.state === 'loading';
   const { refreshSnapshot, onSnapshot } = mutation;
@@ -357,15 +376,35 @@ export default function SearchModelSetting({
     );
   }
   const icon = <Search size={16} aria-hidden />;
+  // What the model itself doesn't show: a key it needs, an index to rebuild, memories that wait.
+  const searchLine =
+    health && HEALTH_ON_ROW.includes(health.state)
+      ? {
+          status: (
+            <StatusLine
+              tone={SEARCH_HEALTH_TONES[health.state]}
+              action={
+                health.action && (
+                  <Link className="settings-link" to={health.action.href}>
+                    {health.action.label}
+                  </Link>
+                )
+              }
+            >
+              {health.line}
+            </StatusLine>
+          ),
+        }
+      : undefined;
   const modelStatus = needsModel
     ? undefined // The files row below says it, with its button.
-    : {
+    : (searchLine ?? {
         status: (
           <StatusLine tone={healthTone(localRuntime.state)}>
             {healthWords(localRuntime.state, true)}
           </StatusLine>
         ),
-      };
+      });
   return (
     <>
       {local ? (
@@ -408,7 +447,7 @@ export default function SearchModelSetting({
                 ?.label ?? String(next)
             }`
           }
-          row={{ icon, tone: '6' }}
+          row={{ icon, tone: '6', ...searchLine }}
         />
       )}
       {local && needsModel && modelFiles}
