@@ -50,7 +50,7 @@ def service(hosted, monkeypatch):
                 return httpx.Response(200, json=document)
             return httpx.Response(404)
 
-        document = {"resource": resource or url, "authorization_servers": [ISSUER]}
+        document = start.document = {"resource": resource or url, "authorization_servers": [ISSUER]}
         monkeypatch.setattr(auth, "PublicTransport", lambda: httpx.MockTransport(handle))
         saved = json.loads(config.CONFIG_PATH.read_text())
         saved["servers"]["Notes"].update(url=url, **({"headers": headers} if headers else {}))
@@ -96,6 +96,28 @@ def test_connecting_a_reviewed_app_that_publishes_no_sign_in_says_so(service):
 def test_a_connection_with_the_persons_own_header_is_never_pushed_into_a_sign_in(service):
     _, done = service(headers={"X-Team": "one"})
     assert done["pause"] == "access" and [str(r.url) for r in service.sent] == [OPEN]
+
+
+@pytest.mark.parametrize("opening", [200, 401])
+def test_signing_in_again_refuses_metadata_that_now_names_another_address(service, opening):
+    """Signing in again goes on whatever the look-up says, so the sign-in itself must refuse it, before its sign-in
+    service hears anything. The MCP library does today; this keeps it so."""
+    plan_id, _ = service(opening=opening)
+    approve(until_waiting(plan_id))
+    signed_in(plan_id)
+    plans.resume(context(), plan_id)
+    plans.cancel(context(), plan_id)
+    before = saved()["auth"]
+    service.document["resource"] = "https://mcp.other.example/mcp"
+    service.sent.clear()
+    _, plan = api.read_item(owner_id="owner", item_id=item_id(), intent="sign_in")
+    again = str(uuid4())
+    api.start_plan(context(), plan_id=again, item_id=item_id(), digest=plan["digest"], intent="sign_in")
+    done = signed_in(again)
+    assert done["state"] == "failed" and saved()["auth"] == before  # The sign-in it had is kept.
+    assert len(asked_at(service, OPEN)) >= 2  # The look-up asked, then the sign-in itself.
+    assert {r.method for r in service.sent if str(r.url) != OPEN} == {"GET"}
+    assert not [r for r in service.sent if str(r.url).startswith(ISSUER) and "/.well-known/" not in r.url.path]
 
 
 def test_signing_in_again_where_nothing_is_published_any_more_says_so(service):
