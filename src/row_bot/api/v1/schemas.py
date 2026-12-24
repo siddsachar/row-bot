@@ -2472,6 +2472,13 @@ class KnowledgeGraphSnapshot(WireModel):
     )
     # Every saved memory's status, not only the shown ones (B264).
     status_counts: KnowledgeStatusCounts
+    # The scope asked for: '' everything, 'general' or a project's id. The memories, links, totals, types and sources
+    # above are its own; the counts below, as the statuses, are of every saved memory.
+    project: str = Field(max_length=64)
+    saved_entities: int = Field(ge=0, le=9007199254740991)
+    project_counts: dict[OpaqueId, Annotated[int, Field(ge=1, le=9007199254740991)]] = Field(max_length=1000)
+    # In no scope, because which projects they belong to can't be read now.
+    left_out: int = Field(ge=0, le=9007199254740991)
 
 
 MonitorAvailability = Literal["available", "missing", "unavailable", "corrupt"]
