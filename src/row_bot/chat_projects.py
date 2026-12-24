@@ -423,7 +423,7 @@ def document_links(project_id: str) -> list[dict[str, Any]]:
         return [{"document_id": row["document_id"], "always_include": bool(row["always_include"]),
                  "added_at": row["added_at"]} for row in conn.execute(
             "SELECT document_id, always_include, added_at FROM chat_project_documents WHERE project_id = ? "
-            "ORDER BY added_at, document_id", (str(project_id or ""),))]
+            "ORDER BY rowid", (str(project_id or ""),))]
 
 
 def _document_ids(values: Iterable[str]) -> list[str]:

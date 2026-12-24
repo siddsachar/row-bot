@@ -813,7 +813,7 @@ def document_text(
     document_id: str,
     *,
     limit: int,
-    index_root: pathlib.Path = DOCUMENT_INDEX_DIR,
+    index_root: pathlib.Path | None = None,
 ) -> str | None:
     """A saved document's text in order, put back together from its indexed chunks (5.6 P4, Always include).
 
@@ -822,6 +822,7 @@ def document_text(
     for without loading a whole book. No search model is needed.
     """
     from row_bot.documents import CHUNK_OVERLAP, CHUNK_SIZE
+    index_root = pathlib.Path(index_root) if index_root is not None else DOCUMENT_INDEX_DIR
 
     entry = next((item for item in read_corpus_manifest(index_root)["documents"]
                   if isinstance(item, dict) and str(item.get("document_id") or "") == str(document_id or "")), None)
