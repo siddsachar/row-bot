@@ -354,8 +354,9 @@ def suggest_apps(need: str, changes: bool = False) -> str:
                       + " Don't suggest other apps, websites or commands."})
     if not found and not allow:
         return _json({"ok": True, "kind": "no_apps", "display_summary": "No app found",
-                      "next": (alone or "No app in Row-Bot's catalog does this. ") + "Say so briefly. Don't suggest websites, "
-                              "downloads or commands to install anything."})
+                      "next": (alone or "No app in Row-Bot's catalog does this. ") + "Say so briefly. If a website can do "
+                              "it, use or offer Row-Bot's browser when you have it. Don't suggest downloads or commands to "
+                              "install anything."})
     names = [app["name"] for app in [*allow, *found]]
     offer = [f"{app['name']} is already connected, but isn't allowed to do that yet: the button on its card is Allow "
              "more, which may ask the person to sign in again. Changes still ask first." for app in allow]

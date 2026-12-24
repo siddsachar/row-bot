@@ -118,6 +118,14 @@ def turned_off() -> list[str]:
     return [_name(item) for item in _items() if item["lifecycle"] == "off"][:8]
 
 
+def awaiting_account() -> set[str]:
+    """The built-in tools whose account isn't set up here (Gmail without a Google account): switching one on
+    does nothing, so they are an app to connect, not a tool that is off."""
+    from row_bot.integrations import builtin
+    return {tool for row in builtin.rows() if row["id"].startswith("builtin:account:") and row["lifecycle"] == "available"
+            for tool in row.get("tools") or ()}
+
+
 def servers_off(conversation_id: str) -> set[str]:
     """The servers of the apps switched off in this chat (a mention never turns one back on)."""
     from row_bot.threads import get_thread_apps_off

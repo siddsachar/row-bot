@@ -1456,7 +1456,9 @@ def _setup_guidance(tool_names: list[str]) -> str:
             "APPS: if the work needs an app, account or channel you have no tool for (email, a calendar, "
             "Notion, a messaging channel), or needs an app to do what it can't yet (the turn context lists them), "
             "call suggest_apps (changes: true for that) so the person gets a card to "
-            "connect it or allow more, then stop; don't just say the app or its tool can't. When the "
+            "connect it or allow more, then stop; don't just say the app or its tool can't. Do that before opening "
+            "the service's website: the browser comes first only when the person asks for a website or page, and "
+            "next when no app can do it. When the "
             "person names an app or service, the need is its name alone (\"ElevenLabs\"), not the task. Only the person "
             "connects apps; never suggest installing anything another way."
         )
@@ -1591,12 +1593,15 @@ def _runtime_turn_fields(tool_names: list[str]) -> list:
     reading: list[str] = []
     if "row_bot_status" in tool_names:
         try:
+            from row_bot.integrations.scope import awaiting_account
             from row_bot.tools.row_bot_status_tool import _tool_display_label
 
+            # Found live: asked for an email with no account set up, qwen offered to turn Gmail on.
+            waiting = awaiting_account()
             off = sorted(
                 f"{_tool_display_label(tool)} ({tool.name})"
                 for tool in tool_registry.get_all_tools()
-                if not tool_registry.is_enabled(tool.name)
+                if not tool_registry.is_enabled(tool.name) and tool.name not in waiting
             )[:16]
         except Exception:
             off = []
