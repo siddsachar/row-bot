@@ -12,6 +12,8 @@ import type {
   KnowledgeMemoryChangePage,
   KnowledgeRecallPage,
 } from '../../api/types';
+import type { ReactNode } from 'react';
+import type { KnowledgeDreamRun } from './KnowledgeActivity';
 import type { KnowledgeNodeDetail, MemoryPanelServices } from './MemoryPanel';
 
 export { default } from './KnowledgeShell';
@@ -69,6 +71,10 @@ export type KnowledgeGraphSnapshot = {
 /** A whole-library read of saved memories (search, the review queue). */
 export type KnowledgeMemoryQuery = { query?: string; status?: KnowledgeStatus };
 
+/** Knowledge's views; Memories shows as a graph or a list. */
+export type KnowledgeView =
+  'graph' | 'list' | 'documents' | 'review' | 'activity';
+
 /** What is known of a memory opened from outside the loaded map. */
 export type MemorySummary = Pick<
   EntitySummary,
@@ -91,6 +97,10 @@ export type KnowledgeHomeProps = MemoryPanelServices & {
   snapshot: KnowledgeGraphSnapshot | null;
   /** Open filtered to one project's memories (a project page's link). */
   initialProject?: string;
+  /** Open on this view (a link); otherwise the last one chosen, or Graph. */
+  initialView?: KnowledgeView;
+  /** Open Documents on this document (a link: ?tab=knowledge&doc=<id>). */
+  initialDocument?: string;
   loading: boolean;
   error: string;
   reload: () => void;
@@ -101,8 +111,16 @@ export type KnowledgeHomeProps = MemoryPanelServices & {
   onImport?: () => void;
   /** Documents: the files Row-Bot searches and learns from (Settings › Documents). */
   onDocuments?: () => void;
-  /** Review memory: suggestions to keep, merge, rewrite or remove, approved in a list. */
-  onReview?: () => void;
+  /** Review's clean-up suggestions: keep, merge, rewrite or remove, approved in a list. */
+  cleanUp?: ReactNode;
+  /** The search status pill (the search model's state, one line and its action). */
+  searchStatus?: ReactNode;
+  /** ⋯ › Export memories. */
+  onExportMemories?: () => void;
+  /** ⋯ › Memory & documents settings. */
+  onMemorySettings?: () => void;
+  /** ⋯ › Search model settings. */
+  onSearchSettings?: () => void;
   /** Review, confirm and delete up to 100 memories at once. */
   onDeleteMany?: (
     memories: { id: string; subject: string }[],
@@ -120,5 +138,7 @@ export type KnowledgeHomeProps = MemoryPanelServices & {
   onShowAll?: () => void;
   dream: KnowledgeDreamState;
   dreamLastRun?: string | null;
+  /** Monitor's Dream Cycle journal, listed in Activity. */
+  dreamRuns?: readonly KnowledgeDreamRun[];
   onDream: () => void | Promise<void>;
 };

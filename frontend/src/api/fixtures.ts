@@ -134,6 +134,31 @@ export class FixtureTransport implements ClientTransport {
   private subscriptions = new Map<string, string>();
   /** Projects (5.6), as the server keeps them; a deleted one is held for Undo. */
   projectsData: wire.ProjectView[] = [];
+  /** Knowledge's saved documents, as Settings › Documents lists them. */
+  knowledgeDocuments: wire.DocumentSummary[] = [
+    'Field notes.md',
+    'Budget 2027.pdf',
+    'Reading list.txt',
+  ].map((name, index) => ({
+    id: `document-${index + 1}`,
+    name,
+    status: 'completed',
+    stage: 'completed',
+    record_state: 'saved',
+    searchability: 'unknown',
+    truncated: false,
+    error_code: null,
+    extraction_current: null,
+    extraction_total: null,
+    index_current: null,
+    index_total: null,
+    updated_at: '2026-12-01T09:00:00',
+  }));
+  /** Each project's documents (5.6 P4): links to Knowledge's, in the order added. */
+  projectDocumentLinks = new Map<
+    string,
+    { id: string; always_include: boolean; added_at: string }[]
+  >();
   private heldProjects = new Map<
     string,
     {
@@ -360,6 +385,139 @@ export class FixtureTransport implements ClientTransport {
       if (held.deletedChats.includes(row) || held.keptChats.includes(row.id))
         row.project_id = id;
     return { project_id: id, restored_chats: held.deletedChats.length };
+  }
+  async savedDocuments(
+    query = '',
+    status?: string,
+    _cursor?: string,
+    signal?: AbortSignal,
+  ): Promise<wire.DocumentSummaryPage> {
+    this.available(signal);
+    const words = query.trim().toLowerCase();
+    const items = this.knowledgeDocuments.filter(
+      (item) =>
+        (!words || item.name.toLowerCase().includes(words)) &&
+        (!status || item.status === status),
+    );
+    return {
+      schema_version: 1,
+      availability: 'available',
+      revision: String(this.knowledgeDocuments.length),
+      // Each names the open projects using it (5.6 P4), as the server does.
+      items: items.map((item) => {
+        const projects = this.projectsData
+          .filter(
+            (project) =>
+              !project.archived &&
+              this.projectDocumentLinks
+                .get(project.id)
+                ?.some((link) => link.id === item.id),
+          )
+          .slice(0, 20)
+          .map((project) => ({ id: project.id, name: project.name }));
+        return {
+          ...structuredClone(item),
+          ...(projects.length ? { projects } : {}),
+        };
+      }),
+      next_cursor: null,
+      total: items.length,
+    };
+  }
+  private projectDocumentList(project: string): wire.ProjectDocumentList {
+    const links = this.projectDocumentLinks.get(project) ?? [];
+    const items = links.flatMap((link) => {
+      const found = this.knowledgeDocuments.find(
+        (item) => item.id === link.id && item.record_state !== 'removed',
+      );
+      if (!found) return [];
+      const state: wire.ProjectDocument['state'] =
+        found.status === 'failed' || found.status === 'cancelled'
+          ? 'failed'
+          : found.status === 'completed'
+            ? 'ready'
+            : // A reviewed upload waits, paused, until it is processed.
+              found.stage === 'paused'
+              ? 'waiting'
+              : 'reading';
+      return [{ ...link, name: found.name, state }];
+    });
+    return {
+      schema_version: 1,
+      project_id: project,
+      revision: JSON.stringify(
+        items.map((item) => [item.id, item.state, item.always_include]),
+      ),
+      items,
+      limit: 100,
+    };
+  }
+  private documentProject(project: string, open: boolean) {
+    const found = this.projectsData.find((item) => item.id === project);
+    if (!found) throw { code: 'not_found', status: 404 };
+    if (open && found.archived) throw { code: 'project_archived', status: 409 };
+    return found;
+  }
+  async listProjectDocuments(
+    project: string,
+    signal?: AbortSignal,
+  ): Promise<wire.ProjectDocumentList> {
+    this.available(signal);
+    this.documentProject(project, false);
+    return this.projectDocumentList(project);
+  }
+  async addProjectDocuments(
+    project: string,
+    body: wire.ProjectDocumentsAddRequest,
+    signal?: AbortSignal,
+  ): Promise<wire.ProjectDocumentList> {
+    this.available(signal);
+    this.documentProject(project, true);
+    const known = body.document_ids.filter((id) =>
+      this.knowledgeDocuments.some((item) => item.id === id),
+    );
+    if (!known.length) throw { code: 'not_found', status: 404 };
+    const links = this.projectDocumentLinks.get(project) ?? [];
+    const fresh = [...new Set(known)].filter(
+      (id) => !links.some((link) => link.id === id),
+    );
+    if (links.length + fresh.length > 100)
+      throw { code: 'project_documents_full', status: 409 };
+    const now = new Date(this.clock.now()).toISOString();
+    this.projectDocumentLinks.set(project, [
+      ...links,
+      ...fresh.map((id) => ({ id, always_include: false, added_at: now })),
+    ]);
+    return this.projectDocumentList(project);
+  }
+  async updateProjectDocument(
+    project: string,
+    document: string,
+    body: wire.ProjectDocumentUpdateRequest,
+    signal?: AbortSignal,
+  ): Promise<wire.ProjectDocumentList> {
+    this.available(signal);
+    this.documentProject(project, true);
+    const link = this.projectDocumentLinks
+      .get(project)
+      ?.find((item) => item.id === document);
+    if (!link) throw { code: 'not_found', status: 404 };
+    link.always_include = body.always_include;
+    return this.projectDocumentList(project);
+  }
+  async removeProjectDocument(
+    project: string,
+    document: string,
+    signal?: AbortSignal,
+  ): Promise<wire.ProjectDocumentList> {
+    this.available(signal);
+    this.documentProject(project, false);
+    const links = this.projectDocumentLinks.get(project) ?? [];
+    this.projectDocumentLinks.set(
+      project,
+      links.filter((link) => link.id !== document),
+    );
+    return this.projectDocumentList(project);
   }
   async connect(signal?: AbortSignal): Promise<wire.HandshakeView> {
     this.counters.connects += 1;

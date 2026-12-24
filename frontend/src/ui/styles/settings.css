@@ -5439,6 +5439,26 @@ a.settings-row-open:hover {
   white-space: normal;
 }
 
+/* The projects using a document (5.6 P4): one quiet line under the name. */
+.settings-page-content
+  .settings-document-result
+  summary
+  > .settings-document-projects {
+  flex-basis: 100%;
+  color: var(--text-muted);
+  font-size: var(--type-size-metadata);
+}
+/* Plain links in the line, not the result cards `.settings-results a` draws. */
+.settings-page-content .settings-results .settings-document-projects a {
+  display: inline;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  color: var(--text-link);
+  text-decoration: underline;
+}
+
 /* A document's details: its note, then label–value pairs in the card's small text (S5 review). */
 .settings-page-content .settings-document-detail {
   display: grid;

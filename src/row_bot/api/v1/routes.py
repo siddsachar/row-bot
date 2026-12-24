@@ -262,6 +262,7 @@ _STATUS.update(
             "board_full",
             "project_revision_conflict",
             "project_archived",
+            "project_documents_full",
         ),
         409,
     )
@@ -7366,6 +7367,43 @@ def create_router(
         return await respond(request, dto.ProjectDeleteResult,
                              await call(delete_project, service, project_id[:128], delete_chats=body.delete_chats))
 
+    @router.get("/projects/{project_id}/documents")
+    async def project_documents_view(project_id: str, request: Request) -> JSONResponse:
+        """A project's documents from Knowledge (5.6 P4); removed ones are left out."""
+        await session(request)
+        from row_bot.project_documents import view
+
+        return await respond(request, dto.ProjectDocumentList, await call(view, project_id[:128]))
+
+    @router.post("/projects/{project_id}/documents")
+    async def project_documents_add(project_id: str, request: Request) -> JSONResponse:
+        await session(request, lane="mutation")
+        body = await _body(request, dto.ProjectDocumentsAddRequest, 16 * 1024)
+        from row_bot.project_documents import add, view
+
+        await call(add, project_id[:128], body.document_ids)
+        return await respond(request, dto.ProjectDocumentList, await call(view, project_id[:128]))
+
+    @router.post("/projects/{project_id}/documents/{document_id}")
+    async def project_document_update(project_id: str, document_id: str, request: Request) -> JSONResponse:
+        await session(request, lane="mutation")
+        body = await _body(request, dto.ProjectDocumentUpdateRequest, 1024)
+        from row_bot.chat_projects import set_always_include
+        from row_bot.project_documents import view
+
+        await call(set_always_include, project_id[:128], document_id[:128], body.always_include)
+        return await respond(request, dto.ProjectDocumentList, await call(view, project_id[:128]))
+
+    @router.delete("/projects/{project_id}/documents/{document_id}")
+    async def project_document_remove(project_id: str, document_id: str, request: Request) -> JSONResponse:
+        """Take a document out of a project; it stays in Knowledge."""
+        await session(request, lane="mutation")
+        from row_bot.chat_projects import unlink_document
+        from row_bot.project_documents import view
+
+        await call(unlink_document, project_id[:128], document_id[:128])
+        return await respond(request, dto.ProjectDocumentList, await call(view, project_id[:128]))
+
     @router.post("/projects/{project_id}/restore")
     async def project_restore(project_id: str, request: Request) -> JSONResponse:
         """Undo a project's deletion, with the chats deleted with it."""
@@ -7994,6 +8032,13 @@ def create_router(
         )
         return await respond(request, dto.DreamRunReceipt, result)
 
+    @router.get("/knowledge/search-health")
+    async def knowledge_search_health(request: Request) -> JSONResponse:
+        await session(request)
+        from row_bot.application.search_health import read_search_health
+
+        return await respond(request, dto.SearchHealthView, await call(read_search_health))
+
     @router.get("/knowledge/entities/editor")
     async def knowledge_editor(
         request: Request, entity_id: str | None = None
@@ -8406,19 +8451,25 @@ def create_router(
         await session(request)
         from row_bot.knowledge_views import list_saved_documents
 
-        return await respond(
-            request,
-            dto.DocumentSummaryPage,
-            asdict(
-                await call(
-                    list_saved_documents,
-                    query=query,
-                    status=status,
-                    cursor=cursor,
-                    limit=limit,
-                )
-            ),
+        page = asdict(
+            await call(
+                list_saved_documents,
+                query=query,
+                status=status,
+                cursor=cursor,
+                limit=limit,
+            )
         )
+        try:
+            from row_bot.chat_projects import projects_using
+
+            using = await call(projects_using, [item["id"] for item in page["items"]])
+        except Exception:
+            logger.debug("Projects using documents unavailable", exc_info=True)
+            using = {}
+        for item in page["items"]:
+            item["projects"] = using.get(item["id"], [])
+        return await respond(request, dto.DocumentSummaryPage, page)
 
     @router.post("/knowledge/documents/removal-review")
     async def document_removal_review(request: Request) -> JSONResponse:

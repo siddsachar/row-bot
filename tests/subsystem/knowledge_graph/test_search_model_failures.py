@@ -296,11 +296,36 @@ def test_searching_memories_never_passes_a_refused_key_for_nothing_found(refused
         return []
 
     monkeypatch.setattr(memory_tool.kg, "retrieve_memory_candidates", candidates)
-    monkeypatch.setattr(memory_tool.kg, "count_entities", lambda: 0)
+    monkeypatch.setattr(memory_tool.kg, "iter_entities_snapshot", lambda _category=None: iter(()))
     assert memory_tool._search_memory("Atlas") == "No memories found matching that query."  # There are none.
-    monkeypatch.setattr(memory_tool.kg, "count_entities", lambda: 1)
+    monkeypatch.setattr(memory_tool.kg, "iter_entities_snapshot", lambda _category=None: iter([{"id": "m1"}]))
     said = memory_tool._search_memory("Atlas")
     assert "OpenAI refused the API key saved in Row-Bot." in said and "Settings › Models" in said
     assert KEY not in said and MASKED not in said
     monkeypatch.setattr(memory_tool.kg, "retrieve_memory_candidates", lambda query, **kwargs: [])
     assert memory_tool._search_memory("Atlas") == "No memories found matching that query."
+
+
+def test_memories_found_by_their_words_only_say_so(monkeypatch):
+    """Found live: without the search model qwen searched, got a match on the words and said search works properly."""
+    from row_bot.tools import memory_tool
+
+    found = [{"id": "m1", "category": "person", "subject": "Biscuit", "content": "The user's dog.", "score": 0.9}]
+    how = {"semantic_status": "fallback", "semantic_fallback_code": "local_model_missing",
+           "semantic_fallback_detail": "The search model isn't downloaded yet."}
+
+    def candidates(_query, *, diagnostics=None, **_kwargs):
+        diagnostics.update(how)
+        return [dict(row) for row in found]
+
+    monkeypatch.setattr(memory_tool.kg, "retrieve_memory_candidates", candidates)
+    monkeypatch.setattr(memory_tool.kg, "touch_recalled", lambda _ids: None)
+    said = memory_tool._search_memory("Biscuit")
+    rows, _, note = said.partition("\n\n")
+    assert [row["subject"] for row in json.loads(rows)] == ["Biscuit"]
+    assert note.startswith("Found by their words only, so others may be missing: ")
+    assert "The search model isn't downloaded yet." in note
+    assert "Settings › Models" in note and "choose Download" in note
+    how.clear()
+    how["semantic_status"] = "used"  # Searched by meaning: only the memories, as before.
+    assert [row["subject"] for row in json.loads(memory_tool._search_memory("Biscuit"))] == ["Biscuit"]

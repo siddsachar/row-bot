@@ -29,8 +29,8 @@ pytestmark = pytest.mark.subsystem
 
 @pytest.fixture
 def data(tmp_path, monkeypatch):
-    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
     (tmp_path / "data").mkdir()
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
     yield tmp_path / "data"
     activity_log.flush()
 

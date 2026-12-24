@@ -95,13 +95,14 @@ def summary(page):
     ("github", "github", [("github", "official", "exact"), ("GitHub helper", "community", "name")]),
     # The vendor's own app answers for its name and its job, whatever stars a wrapper's repository has.
     ("elevenlabs", "elevenlabs", [("elevenlabs", "official", "exact"), ("elevenlabs", "community", "exact")]),
-    ("text to speech", "elevenlabs", [("elevenlabs", "official", "name"), ("elevenlabs", "community", "description")]),
+    ("text to speech", "elevenlabs", [("elevenlabs", "official", "name"), ("assemblyai", "official", "name"),
+                                      ("elevenlabs", "community", "description")]),
     ("slack", "slack", [("slack", "official", "exact"), ("Slack bot", "community", "name")]),
     # No vendor makes Postgres itself: hosts that run it first, then a reviewed connector, then the community.
-    ("postgres", "supabase", [("supabase", "official", "name"), ("render", "official", "name"), ("dbhub", "reviewed", "name"),
-                              ("Postgres MCP Pro", "community", "name"), ("Postgres", "community", "exact")]),
+    ("postgres", "supabase", [("supabase", "official", "name"), ("render", "official", "name"), ("prisma", "official", "name"),
+                              ("dbhub", "reviewed", "name"), ("Postgres MCP Pro", "community", "name")]),
     ("calendar", "google", [("google", "built_in", "name"), ("outlook", "built_in", "name"),
-                            ("Calendar sync", "community", "name"), ("microsoft-365", "official", "description")]),
+                            ("akiflow", "official", "name"), ("cal-com", "official", "name"), ("Calendar sync", "community", "name")]),
     ("filesystem", "filesystem", [("filesystem", "reviewed", "exact"), ("Filesystem", "community", "exact")]),
 ])
 def test_golden_queries(local, monkeypatch, query, best, first):

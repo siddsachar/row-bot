@@ -1,5 +1,7 @@
 """The featured app catalog: real routes, sourced facts, findable by name and job, featured first."""
 import json
+from pathlib import Path
+import re
 
 import pytest
 
@@ -48,6 +50,11 @@ def test_the_top_50_apps_are_findable_by_name_and_by_job(app):
     assert app.id in [found["id"] for found in api.list_apps(app.jobs[0])["items"]]
 
 
+def test_every_app_answers_first_for_its_own_name():
+    wrong = {app.id: found for app in apps.catalog()[0].values() if (found := api.list_apps(app.name)["items"][0]["id"]) != app.id}
+    assert not wrong
+
+
 @pytest.fixture
 def shipped(tmp_path, monkeypatch):
     """The real release snapshot (tens of thousands of records), indexed as start-up does."""
@@ -72,6 +79,16 @@ def test_discover_opens_on_featured_apps_and_the_top_50_connect_by_name(shipped)
         assert rows and rows[0]["app"] and rows[0]["app"]["id"] == app.id, app.id
 
 
+def test_a_name_made_of_everyday_words_says_whether_it_reads_as_one():
+    """"send a plain text email" once offered Plain. Whoever adds such an app decides, beside it in apps.json:
+    "ordinary_name": true (Plain, Box) or false (Slack, Notion: people who write the word mean the app)."""
+    ordinary = set((Path(__file__).parents[2] / "fixtures" / "ordinary_words.txt").read_text(encoding="utf-8").split())
+    rows = json.loads(apps._PATH.read_text(encoding="utf-8"))["apps"]
+    undecided = [row["name"] for row in rows if "ordinary_name" not in row
+                 and all({word, word.removesuffix("s")} & ordinary for word in re.findall(r"[^\W_]+", row["name"].casefold()))]
+    assert undecided == []
+
+
 def test_a_shared_hosting_subdomain_never_borrows_a_vendor_badge():
     netlify = apps.catalog()[0]["netlify"]
     assert apps.verified(netlify, ["endpoint:netlify-mcp.netlify.app"])  # The endpoint Netlify documents.
@@ -84,7 +101,7 @@ def test_each_way_opens_its_own_reviewed_recipe_at_the_addresses_the_vendor_docu
     for app in apps.catalog()[0].values():
         for way in app.ways:
             assert app.sources and apps.match(list(way.refs())) is app
-            assert way.kind != "hosted" or apps.verified(app, list(way.refs())), (app.id, way.endpoint)
+            assert way.kind != "hosted" or apps.verified(app, [*way.refs(), *apps.recipe_refs({"url": way.endpoint})]), (app.id, way.endpoint)
             if not way.recipe:
                 continue
             install = recipes[way.recipe].install
