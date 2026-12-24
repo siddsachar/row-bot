@@ -124,6 +124,17 @@ def test_an_app_answers_for_its_own_name(local, monkeypatch, query, app):
     assert summary(page)[0] == app and page["items"][0]["app"]["id"] == app
 
 
+@pytest.mark.parametrize(("american", "british"), [
+    ("summarize meeting", "summarise meeting"), ("analyze funnel", "analyse funnel"), ("organize folders", "organise folders"),
+    ("noise canceling", "noise cancelling"),
+])
+def test_american_and_british_spellings_find_the_same_apps(local, monkeypatch, american, british):
+    use_registry(monkeypatch, local, REGISTRY, repositories=SIGNALS)
+    found = [[row["app"]["id"] for row in search_catalog(kind="app", query=query)["items"] if row["app"]]
+             for query in (american, british)]
+    assert found[0] and found[0] == found[1]
+
+
 def test_a_query_word_starts_a_word_in_every_source():
     assert sources.matches("reddit", "Reddit tools") and sources.matches("redd", "reddit-mcp")
     assert not sources.matches("reddit", "Subreddit digest") and not sources.matches("hub", "GitHub")
