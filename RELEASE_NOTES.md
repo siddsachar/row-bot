@@ -13,7 +13,7 @@ one chat can run a whole project.
   in it from its page, or move chats in with **Move to project…** in a chat's menu, by dragging, or several at once
   from the Library. On a phone, projects are chips above the chats.
 - **Instructions for every chat** - a project's instructions reach every chat in it, and new chats start with its
-  model, reasoning, agent, approval level and code folder. A chat's own choice still wins.
+  model, agent, approval level and code folder. Chats already in it keep their own settings.
 - **Memory that stays with the project** - what Row-Bot learns in a project's chats is recalled there, never in
   another project's chats. What it knows about you stays general memory, and chats outside projects recall
   everything as before. Knowledge filters memories by project, and **Move to general memory** shares one with every
