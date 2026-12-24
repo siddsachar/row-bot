@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from row_bot.integrations import catalogs, index, pack
+from row_bot.integrations import apps, catalogs, index, pack
 from row_bot.mcp_client import marketplace, registry_signals, registry_snapshot
 import scripts.catalog_pack as release
 from tests.helpers.catalog_pack import (catalog_readers, public, refuse, throwaway_key, use_package, write_parts,
@@ -214,6 +214,23 @@ def refused(monkeypatch, tmp_path):
     yield
     for reader in catalog_readers():
         reader.cache_clear()
+
+
+def test_a_refused_catalog_names_no_way_and_raises_nowhere(request):
+    """What asks which reviewed way a connection or a catalog row is gets no answer, as for any app it doesn't know."""
+    ways = [(app, way) for app in apps.catalog()[0].values() for way in app.ways]
+    app, hosted = next(pair for pair in ways if pair[1].endpoint)
+    package = next(way.package for _, way in ways if way.package)
+    name = package.partition(":")[2]
+    connections = ({"url": hosted.endpoint}, {"command": "uvx" if package.startswith("pypi:") else "npx", "args": [name]},
+                   {"source": {"marketplace": "curated", "id": "github-hosted"}}, {}, None)
+    rows = (("mcp:official:any", "mcp:endpoint:http:" + hosted.endpoint.removeprefix("https://")),
+            ("mcp:official:any", f"mcp:{package}@1.2.3"), ("mcp:curated:github-hosted", ""), ("", ""))
+    assert apps.way_of(connections[0]) == (app, hosted) and apps.way_of(connections[1])[1].package == package
+    assert apps.way_at(*rows[0]) == hosted and apps.way_at(*rows[1]).package == package
+    request.getfixturevalue("refused")
+    assert [apps.way_of(cfg) for cfg in connections] == [None] * 5
+    assert [apps.way_at(*row) for row in rows] == [None] * 4
 
 
 def test_a_refused_catalog_says_so_and_never_breaks_the_app(refused):

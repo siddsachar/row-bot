@@ -219,8 +219,9 @@ the repository: `scripts/catalog_pack.py` refuses to make or use it there.
    uv run python scripts/catalog_pack.py new-key --out "<private folder>\row-bot-catalog-key.pem"
    ```
 
-2. Keep one offline copy of the file (a USB stick in a drawer). If the key is
-   lost, no pack can be signed until a release ships another public key.
+2. Keep one offline copy of the file (a USB stick in a drawer). If the file or
+   its passphrase is lost, installed copies keep working, but no pack can be
+   signed until a new key is made and its public half is merged.
 3. The command prints one line with the key's **public** half. Add it to
    `PUBLIC_KEYS` in `src/row_bot/integrations/pack.py`, in a pull request that
    says so. It must be merged before the first pack is signed.
@@ -255,9 +256,10 @@ refresh the catalog and sign it again.
 `uv run python scripts/catalog_pack.py develop`. It marks the catalog as a
 development one until the next release signs it; the tests fail without it.
 
-**To change the key**, ship the new public half in `PUBLIC_KEYS` beside the old
-one in one release, sign with the new key from the next, and then remove the
-old one. If a key may have leaked, remove it at once: Row-Bot then refuses
+**To change the key**, make a new one under a new file name and add its public
+half to `PUBLIC_KEYS` beside the old one. The catalog ships inside the app with
+the public halves, so the same release can be signed with the new key. Remove the
+old one in a later release. If a key may have leaked, remove it at once: Row-Bot then refuses
 every pack it signed, including the copies kept in data folders.
 
 ### Hosting checklist

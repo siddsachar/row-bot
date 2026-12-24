@@ -116,6 +116,8 @@ def guard_key_file(path: Path) -> Path:
     path = path.expanduser().resolve()
     if in_checkout(path):
         raise Refused("the catalog key must be kept outside every git checkout")
+    if not path.parent.is_dir():
+        raise Refused(f"there is no folder {path.parent}; make it first")
     return path
 
 
