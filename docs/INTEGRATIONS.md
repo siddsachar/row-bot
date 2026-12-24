@@ -107,7 +107,9 @@ delivery, combined-search fields and catalog updates.
 Settings › Apps (MCP servers, packages and the built-in accounts and channels,
 one card per app) and Settings › Skills each list the person's own items first,
 then featured ones, then everything, searched locally as they type. Only an
-explicit **Search online catalogs** fans out to eligible catalogs. Official
+explicit **Refresh catalogs** (for skills, **Search online catalogs**) fans out to
+eligible catalogs. Only skill catalogs are sent the words; app and plugin
+catalogs are whole lists. Official
 Registry search always uses the local mirror; a catalog **Update** (Apps ›
 Advanced › Catalogs, or the optional schedule) is the only other time a catalog
 is contacted. Server eligibility remains authoritative. Source/publisher and
@@ -184,7 +186,14 @@ The domain package composes the owners above; it never replaces them.
   channel). Anything else is a community entry. The vendor badge comes only from
   rules: a Registry namespace that is a vendor domain reversed or
   `io.github.<vendor org>`, or a vendor endpoint. Shared hosting domains can never
-  be vendor domains. To add an app, add one record.
+  be vendor domains. Where a vendor lets customers put servers of their own at its
+  host, by path or query, the app lists it in `shared_hosts`: there only an
+  address of the app's reviewed ways is the vendor's, compared exactly, query and
+  headers included, and anything else shows like any unlisted server. Where each
+  customer has a host of their own, the reviewed address with its blank is the
+  vendor's only in the directory's recipe or the vendor's own listing, which leave
+  the blank to the person. A connection that loses the name this way keeps its
+  tools, access and sign-in. To add an app, add one record.
 - `index.py`: the local Registry mirror, a SQLite FTS5 index in `catalogs/` under the
   data folder. Start-up builds it from the shipped snapshot; an update builds a new
   generation and swaps one pointer. Searching only reads it.

@@ -3929,6 +3929,9 @@ export class ClientController {
         throw clientError({ code: 'capability_unavailable' });
       return this.transport.repairLocalModelRuntime(signal);
     });
+  /** Whether memories and documents can be searched by meaning: one state, its cause first. */
+  searchHealth = (signal?: AbortSignal) =>
+    this.query(() => this.transport.searchHealth?.(signal));
   /** The downloads Settings' Install buttons start: how big each is, and how far. */
   settingsDownloads = (signal?: AbortSignal) =>
     this.query(() => this.transport.settingsDownloads?.(signal));

@@ -8032,6 +8032,13 @@ def create_router(
         )
         return await respond(request, dto.DreamRunReceipt, result)
 
+    @router.get("/knowledge/search-health")
+    async def knowledge_search_health(request: Request) -> JSONResponse:
+        await session(request)
+        from row_bot.application.search_health import read_search_health
+
+        return await respond(request, dto.SearchHealthView, await call(read_search_health))
+
     @router.get("/knowledge/entities/editor")
     async def knowledge_editor(
         request: Request, entity_id: str | None = None

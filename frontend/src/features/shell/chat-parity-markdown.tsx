@@ -289,7 +289,8 @@ function TaskItem({
   const state = useAnswerState(controller, tasks?.conversationId);
   const [local, setLocal] = useState<boolean | null>(null);
   const kept = tasks ? state.ticks[tasks.blockId]?.[id] : undefined;
-  const checked = local ?? kept ?? done;
+  // One ticked before its reply was saved shows as saved from then on.
+  const checked = (tasks ? kept : local) ?? done;
   async function tick(value: boolean) {
     if (!tasks) return setLocal(value);
     const saved = await changeAnswerState(controller, tasks.conversationId, {

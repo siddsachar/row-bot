@@ -1,5 +1,7 @@
 """The featured app catalog: real routes, sourced facts, findable by name and job, featured first."""
 import json
+from pathlib import Path
+import re
 
 import pytest
 
@@ -75,6 +77,16 @@ def test_discover_opens_on_featured_apps_and_the_top_50_connect_by_name(shipped)
             continue  # Built-in ways are found through their own source.
         rows = api.read_items(owner_id="owner", scope="catalog", kind="mcp", query=app.name, limit=5)["items"]
         assert rows and rows[0]["app"] and rows[0]["app"]["id"] == app.id, app.id
+
+
+def test_a_name_made_of_everyday_words_says_whether_it_reads_as_one():
+    """"send a plain text email" once offered Plain. Whoever adds such an app decides, beside it in apps.json:
+    "ordinary_name": true (Plain, Box) or false (Slack, Notion: people who write the word mean the app)."""
+    ordinary = set((Path(__file__).parents[2] / "fixtures" / "ordinary_words.txt").read_text(encoding="utf-8").split())
+    rows = json.loads(apps._PATH.read_text(encoding="utf-8"))["apps"]
+    undecided = [row["name"] for row in rows if "ordinary_name" not in row
+                 and all({word, word.removesuffix("s")} & ordinary for word in re.findall(r"[^\W_]+", row["name"].casefold()))]
+    assert undecided == []
 
 
 def test_a_shared_hosting_subdomain_never_borrows_a_vendor_badge():
@@ -168,6 +180,23 @@ def test_elevenlabs_is_known_by_any_of_its_addresses_and_says_what_its_permissio
     assert apps.match(apps.recipe_refs({"url": "https://api.elevenlabs.io.example.test/v1/mcp"})) is None
     assert apps.verified(app, apps.registry_refs("io.elevenlabs/mcp"))
     assert not apps.verified(app, apps.registry_refs("com.example/elevenlabs"))
+
+
+def test_a_host_customers_share_has_a_reviewed_address_of_its_own(tmp_path, monkeypatch):
+    """Without one, nothing there would be the vendor's any more, its own recipe included."""
+    row = {"id": "example", "name": "Example", "publisher": "Example", "category": "data", "summary": "An example.",
+           "refs": ["endpoint:mcp.example.test"], "variants": ["hosted_mcp"]}
+
+    def load(**listed):
+        path = tmp_path / "apps.json"
+        path.write_text(json.dumps({"schema_version": 2, "apps": [{**row, **listed}]}), encoding="utf-8")
+        monkeypatch.setattr(apps, "_PATH", path)
+        return apps.catalog.__wrapped__()[0]["example"]
+    assert load(shared_hosts=["mcp.example.test"], ways=[HOSTED]).shared_hosts == ("mcp.example.test",)
+    for listed in ({"shared_hosts": ["mcp.example.test"]}, {"shared_hosts": ["mcp.example.test"], "ways": [LOCAL]},
+                   {"shared_hosts": ["other.example.test"], "ways": [HOSTED]}):
+        with pytest.raises((ValueError, TypeError)):
+            load(**listed)
 
 
 HOSTED = {"kind": "hosted", "auth": "oauth", "endpoint": "https://mcp.example.test/mcp", "reviewed": "2026-12-24"}

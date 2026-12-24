@@ -3179,6 +3179,27 @@ class SettingsDownloadsView(WireModel):
     downloads: list[SettingsDownload] = Field(max_length=8)
 
 
+class SearchHealthAction(WireModel):
+    """The setting that fixes it; a Download there still shows its size and asks."""
+
+    kind: Literal["download", "retry", "rebuild", "add_key", "turn_on"]
+    label: str = Field(max_length=32)
+    href: str = Field(max_length=128)
+
+
+class SearchHealthView(WireModel):
+    """Whether memories and documents can be searched by meaning: one state, its cause first."""
+
+    schema_version: Literal[1]
+    state: Literal["ready", "needs_model", "downloading", "loading", "model_failed", "needs_key", "index_failed",
+                   "needs_rebuild", "memory_paused", "catching_up"]
+    line: str = Field(max_length=256)
+    detail: str = Field(max_length=512)
+    # How far the search model's download is; only while it runs.
+    percent: int | None = Field(default=None, ge=0, le=100)
+    action: SearchHealthAction | None = None
+
+
 class SpeechModelInstallRequest(WireModel):
     model_id: SpeechModelId
     # The size the Download button showed; the download starts only while it still holds.
@@ -11441,6 +11462,9 @@ class TraceAppRef(WireModel):
     # A Connect card's app offered to allow changes: the work changes something in an app that only looks
     # things up. Any other ready app's card continues the request.
     allow_changes: bool = False
+    # A Connect card's app: who publishes it, and the service it is named after when that one has no app of its own.
+    publisher: str = Field(default="", max_length=160)
+    no_app_from: str = Field(default="", max_length=128)
 
 
 class AppViewRenderRequest(WireModel):
@@ -13167,6 +13191,8 @@ class IntegrationEntry(WireModel):
     # Forks of it folded into this result (a fork with more stars than its parent stays apart).
     forks: int = Field(default=0, ge=0)
     publisher: str = Field(max_length=160)
+    # A community listing named after a vendor it doesn't belong to: that vendor's name ("Not made by Spotify").
+    not_made_by: str = Field(default="", max_length=128)
     version: str = Field(max_length=128)
     installed: bool
     enabled: bool
