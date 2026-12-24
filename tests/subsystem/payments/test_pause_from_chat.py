@@ -220,3 +220,30 @@ def test_search_follows_the_persons_switch_between_binds(data):
     assert _found("payments") == ["row_bot_update_setting"]
     payments.save_settings(payments.Settings(enabled=False, monthly_limit=Decimal("200"), currency="GBP"))
     assert _found("payments") == []
+
+
+def _state_line() -> list[str]:
+    from row_bot.self_knowledge import get_dynamic_state
+
+    return [line for line in get_dynamic_state().splitlines() if "Payments" in line]
+
+
+def test_row_bot_knows_it_has_payments_only_while_the_person_has_them_on(data):
+    assert _state_line() == []  # The preview, the switch off.
+    payments.save_settings(payments.Settings(enabled=True, monthly_limit=Decimal("200"), currency="GBP"))
+    assert _state_line() == ["- Payments (preview): on. Row-Bot's own; pause_payments pauses them, resuming is the "
+                             "person's own in Settings › Payments"]
+    payments.save_settings(payments.Settings(enabled=True, paused=True, monthly_limit=Decimal("200"), currency="GBP"))
+    assert _state_line()[0].startswith("- Payments (preview): paused.")
+
+
+def test_without_the_preview_payments_cost_the_prompt_nothing(tmp_path, monkeypatch):
+    from row_bot.self_knowledge import get_dynamic_state
+
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv(payments.PREVIEW_ENV, raising=False)
+    before = get_dynamic_state()
+    # Even a saved switch left on (a build that had the preview) adds not one byte while the preview is off.
+    payments.save_settings(payments.Settings(enabled=True, monthly_limit=Decimal("200"), currency="GBP"))
+
+    assert get_dynamic_state() == before and "Payments" not in before
