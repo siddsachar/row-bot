@@ -334,6 +334,17 @@ def test_looking_things_up_asks_for_the_reads_of_what_a_server_lists(listed, rea
     assert auth.limited(listed, reads) is bool(reads)  # A sign-in granted only those can't make changes.
 
 
+@pytest.mark.parametrize(("listed", "declared", "reads"), [
+    # What the connection's own reviewed way says beats a scope's name, both ways.
+    ("voices text_to_speech", {"voices": True}, "voices"),
+    ("speech_history_read speech_history", {"speech_history": False}, "speech_history_read"),
+    ("read:notes write:notes", {"write:other": True}, "read:notes"),  # It speaks only for the scopes it names.
+])
+def test_a_reviewed_way_says_which_of_its_scopes_only_read(listed, declared, reads):
+    assert auth.read_scope(listed, declared) == reads
+    assert auth.limited(listed, reads, declared)
+
+
 def _through(factory, url):
     """Send one request with a connection's own client; what it raised, if anything."""
     async def send():
