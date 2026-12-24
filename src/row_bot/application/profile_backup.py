@@ -206,6 +206,15 @@ def _size(path: Path) -> int:
         return 0
 
 
+def room(data_dir: Path, destination: Path, *, outside: Iterable[Path] = ()):
+    """None when the disk holding *destination* has room for a backup of the profile now, else the
+    ``disk_space.Shortfall``: at most the profile's own size, since the archive is compressed, plus the margin."""
+    from row_bot import disk_space
+
+    kept = outside_profile(data_dir, (destination, *outside))
+    return disk_space.shortfall(destination, sum(_size(path) for path in _files(data_dir, kept)))
+
+
 def create_backup(data_dir: Path, destination: Path, *, now: datetime | None = None,
                   outside: Iterable[Path] = ()) -> dict:
     """Write one archive of the profile into ``destination`` and return its facts.
@@ -225,10 +234,8 @@ def create_backup(data_dir: Path, destination: Path, *, now: datetime | None = N
         counter += 1
     partial = target.with_suffix(".zip.partial")
     chosen = list(_files(data_dir, kept))
-    from row_bot import disk_space
-
-    # Room first (S6): at most the profile's own size, since the archive is compressed.
-    if disk_space.shortfall(destination, sum(_size(path) for path in chosen)) is not None:
+    # Room first (S6), as ``room`` says: nothing is written when it isn't there.
+    if room(data_dir, destination, outside=outside) is not None:
         raise BackupError("backup_storage_full")
     files = 0
     total = 0

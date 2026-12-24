@@ -276,6 +276,14 @@ def back_up_and_wait(token: str) -> dict:
     return {**record, "folder": _folder_words()}
 
 
+def backup_room():
+    """The ``disk_space.Shortfall`` a backup into the Backups folder would hit now, or None (nothing is made)."""
+    root = _workspace()
+    if root is None:
+        return None
+    return profile_backup.room(_data_dir(), root / _BACKUPS_FOLDER, outside=(root,))
+
+
 def job_code() -> str:
     with _LOCK:
         return str(_JOB.get("code") or "")

@@ -669,6 +669,10 @@ def _prepare_back_up_now(setting: Setting, value: str) -> Change:
     if backups._workspace() is None:  # Nothing is made before it's approved, the Backups folder included.
         raise SettingRefused("There's no workspace folder to keep backups in. The person chooses one in "
                              "[Workspace folder](/settings/system#workspace-folder).")
+    missing = backups.backup_room()
+    if missing is not None:
+        raise SettingRefused(f"There isn't room for a backup: {missing.words()} The person can free up space in "
+                             "[Storage](/settings/storage).")
     token = uuid.uuid4().hex
 
     def apply() -> str:
@@ -678,6 +682,11 @@ def _prepare_back_up_now(setting: Setting, value: str) -> Change:
             if error.code == "data_job_running":
                 raise SettingRefused("A backup or restore is already running; Settings › Data shows it.") from None
             raise
+        if not made and backups.job_code() == "backup_storage_full":
+            missing = backups.backup_room()
+            words = f" {missing.words()}" if missing is not None else ""
+            return (f"There wasn't room for the backup, so nothing was written.{words} The person can free up space "
+                    "in [Storage](/settings/storage).")
         if not made:
             return (f"The backup didn't finish ({backups.job_code() or 'backup_failed'}). Settings › Data says "
                     "what happened.")

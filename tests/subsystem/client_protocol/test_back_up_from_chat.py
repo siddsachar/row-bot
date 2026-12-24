@@ -127,3 +127,55 @@ def test_a_declined_backup_makes_nothing(places, level, person):  # noqa: F811
 
     assert self_settings.change("back_up_now", "now") == "No backup was made."
     assert not backups.exists()
+
+
+def test_without_room_it_says_the_sizes_before_the_card_and_makes_nothing(places, level, person, monkeypatch):  # noqa: F811
+    from row_bot import disk_space
+
+    _profile, backups = places
+    monkeypatch.setattr(disk_space, "free_bytes", lambda _path: 5_000_000)
+
+    answer = self_settings.change("back_up_now", "now")
+
+    assert answer.startswith("There isn't room for a backup: Needs 1.1 GB, 5 MB free on ")
+    assert "/settings/storage" in answer and person["cards"] == [] and not backups.exists()
+
+
+def test_a_disk_that_fills_while_the_card_waits_writes_nothing_and_says_the_sizes(places, level, person,  # noqa: F811
+                                                                                  monkeypatch):
+    from row_bot import disk_space
+
+    _profile, backups = places
+    room = {"free": 50 * 1024**3}
+    monkeypatch.setattr(disk_space, "free_bytes", lambda _path: room["free"])
+    original = person.copy()
+
+    def answer_then_fill(payload):
+        original["cards"].append(payload)
+        room["free"] = 5_000_000  # Something else filled the disk meanwhile.
+        return True
+
+    import langgraph.types
+
+    monkeypatch.setattr(langgraph.types, "interrupt", answer_then_fill)
+
+    answer = self_settings.change("back_up_now", "now")
+
+    assert answer.startswith("There wasn't room for the backup, so nothing was written. Needs ")
+    assert not backups.exists() or not any(backups.iterdir())
+
+
+def test_a_disk_full_part_way_leaves_no_partial_file(places, level, person, monkeypatch):  # noqa: F811
+    import errno
+
+    _profile, backups = places
+
+    def full(*_args, **_kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(zipfile.ZipFile, "writestr", full)
+
+    answer = self_settings.change("back_up_now", "now")
+
+    assert answer.startswith("The backup didn't finish")
+    assert not any(backups.iterdir()), "no .zip and no .zip.partial"
