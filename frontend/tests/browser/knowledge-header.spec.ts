@@ -157,3 +157,101 @@ for (const appearance of ['light', 'dark'] as const) {
     ).toBeChecked();
   });
 }
+
+// The search pill (A2) in that header: + Add and ⋯ keep their place whatever it says, and its action opens the
+// setting that fixes search.
+const HEALTH = [
+  {
+    name: 'ready',
+    state: 'ready',
+    line: 'Search ready · on this computer',
+    detail: '',
+    action: null,
+  },
+  {
+    name: 'model-missing',
+    state: 'needs_model',
+    line: 'Search needs its model (671 MB).',
+    detail:
+      "Row-Bot's memory search model isn't downloaded yet. Download it in Settings › Models. Memories are still saved and found by their words.",
+    action: {
+      kind: 'download',
+      label: 'Download',
+      href: '/settings/models#search-model-files',
+    },
+  },
+  {
+    name: 'indexing',
+    state: 'catching_up',
+    line: '12 new memories are waiting to be added to search.',
+    detail:
+      'New memories are waiting to be added to search; Row-Bot will add them when its search model is free.',
+    action: null,
+  },
+  {
+    // The longest line there is.
+    name: 'rebuild',
+    state: 'needs_rebuild',
+    line: 'Search model changed: rebuild 1,312 memories and 114 documents.',
+    detail:
+      'Built with a different search model. Rebuild to search by meaning with the current one.',
+    action: {
+      kind: 'rebuild',
+      label: 'Rebuild',
+      href: '/settings/models#search-index',
+    },
+  },
+] as const;
+
+test('Knowledge says whether search works beside + Add (A2)', async ({
+  page,
+}, info) => {
+  test.skip(phone(info), 'The phone has its own Knowledge header (track E)');
+  await knowledge(page, 'seeded');
+  let health: (typeof HEALTH)[number] = HEALTH[0];
+  await page.route('**/api/v1/knowledge/search-health', (route) =>
+    route.fulfill({
+      json: {
+        schema_version: 1,
+        state: health.state,
+        line: health.line,
+        detail: health.detail,
+        percent: null,
+        action: health.action,
+      },
+    }),
+  );
+  const header = page.locator('.knowledge-header');
+  const add = header.getByRole('button', { name: 'Add', exact: true });
+  const scope = header.getByRole('combobox', { name: 'Scope' });
+  for (const width of [1440, 1024]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (health of HEALTH) {
+      await page.goto('/app-v2/?tab=knowledge&view=list');
+      await expect(header).toContainText(health.line);
+      // + Add stays on the header's first line, at its end.
+      const [first, added, row] = await Promise.all([
+        scope.boundingBox(),
+        add.boundingBox(),
+        header.boundingBox(),
+      ]);
+      expect(Math.abs(added!.y - first!.y)).toBeLessThan(24);
+      expect(added!.x + added!.width).toBeGreaterThan(row!.x + row!.width - 90);
+      await assertNoOverflow(page);
+      for (const appearance of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme: appearance });
+        await screenshot(
+          page,
+          info,
+          `knowledge-search-${health.name}-${width}-${appearance}`,
+        );
+      }
+    }
+  }
+  health = HEALTH[1];
+  await page.goto('/app-v2/?tab=knowledge');
+  await header.getByRole('link', { name: 'Download', exact: true }).click();
+  await expect(page).toHaveURL(
+    /\/app-v2\/settings\/models#search-model-files$/,
+  );
+});

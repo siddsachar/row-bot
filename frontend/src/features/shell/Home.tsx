@@ -54,6 +54,7 @@ import MemoryReviewDialog, {
   MemoryReview,
 } from '../knowledge/MemoryReviewDialog';
 import { memoryReviewIO } from '../knowledge/memory-review-io';
+import SearchHealth from '../knowledge/SearchHealth';
 import { neverUsed, type HomeVoice } from './new-chat';
 import { useAttention } from './needs';
 import { LEARNING_VIEWS, type LearningView } from '../learning/learning-views';
@@ -865,8 +866,9 @@ export default function Home({
                   }
                   onMemorySettings={() => navigate('/settings/knowledge')}
                   onSearchSettings={() =>
-                    navigate('/settings/documents#embedding')
+                    navigate('/settings/models#search-model')
                   }
+                  searchStatus={<SearchHealth />}
                   onMerge={mergeMemory}
                   onDelete={(id, subject) => deleteMemories([{ id, subject }])}
                   onDeleteMany={deleteMemories}

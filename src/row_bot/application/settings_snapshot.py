@@ -1378,7 +1378,7 @@ def _document_vector_status(root: Path, config: Mapping[str, Any]) -> dict[str, 
     if stale:
         return {
             "state": "stale",
-            "detail": "Built with a different search model. Rebuild to search with the current one.",
+            "detail": "Built with a different search model. Rebuild to search by meaning with the current one.",
         }
     if partial:
         return {

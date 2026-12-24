@@ -58,9 +58,9 @@ def health(**changed):
     ({"memory_index": {"state": "failed", "detail": "Building it failed. Rebuild to try again."}},
      "index_failed", "Memory search couldn't be built.", "rebuild"),
     ({"memory_index": STALE, "document_vectors": STALE}, "needs_rebuild",
-     "Search model changed: rebuild 312 memories and 4 documents to search by meaning.", "rebuild"),
+     "Search model changed: rebuild 312 memories and 4 documents.", "rebuild"),
     ({"document_vectors": STALE, "documents": 1}, "needs_rebuild",
-     "Search model changed: rebuild 1 document to search by meaning.", "rebuild"),
+     "Search model changed: rebuild 1 document.", "rebuild"),
     ({"provider": "cloud", "place": "OpenAI", "key_saved": False}, "needs_key",
      "Cloud search needs an API key from OpenAI.", "add_key"),
     ({"memory_on": False}, "memory_paused",
@@ -92,7 +92,7 @@ def test_the_cause_comes_first(index, cause, state):
 def test_memory_that_is_off_hides_its_own_index_but_not_the_documents():
     assert health(memory_on=False, memory_index=FAILED)["state"] == "memory_paused"
     found = health(memory_on=False, memory_index=STALE, document_vectors=STALE)
-    assert found["line"] == "Search model changed: rebuild 4 documents to search by meaning."
+    assert found["line"] == "Search model changed: rebuild 4 documents."
 
 
 def test_a_model_that_is_back_says_its_memories_are_being_added():
@@ -122,7 +122,7 @@ def test_memories_built_with_another_search_model_need_a_rebuild(projection_stac
     kg.rebuild_index()  # with the fixture's own model, not the one Settings has
     found = search_health.read_search_health(root)
     assert (found["state"], found["line"]) == (
-        "needs_rebuild", "Search model changed: rebuild 1 memory to search by meaning.")
+        "needs_rebuild", "Search model changed: rebuild 1 memory.")
     assert settings_snapshot.memory_index_for(root) == search_health.CHANGED_MODEL
 
     chosen = settings_snapshot._active_embedding_metadata({"provider": "local", "local_model": "mxbai-large-v1"})

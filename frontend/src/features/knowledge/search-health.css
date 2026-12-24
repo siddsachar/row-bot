@@ -12,6 +12,27 @@
   font-size: var(--text-12);
   line-height: var(--leading-12);
 }
+/* In Knowledge's header + Add and ⋯ keep their place: a long line wraps inside the pill, and in a narrow
+   window the pill takes the line below. */
+.knowledge-header-space:has(+ .search-health) {
+  display: none;
+}
+.knowledge-header-row > .search-health {
+  flex: 1 1 200px;
+  max-width: max-content;
+  margin-inline-start: auto;
+}
+@container home (max-width: 900px) {
+  .knowledge-header-space:has(+ .search-health) {
+    display: block;
+  }
+  .knowledge-header-row > .search-health {
+    order: 1;
+    flex: 0 1 auto;
+    max-width: 100%;
+    margin-inline-start: 0;
+  }
+}
 /* Nothing to do: it says so quietly. */
 .search-health.status-indicator[data-state='ready'] {
   padding-inline: 0;
@@ -20,7 +41,6 @@
   color: var(--text-muted);
 }
 .search-health a {
-  margin-inline-start: 4px;
   color: var(--text-link);
   font-weight: 500;
 }
