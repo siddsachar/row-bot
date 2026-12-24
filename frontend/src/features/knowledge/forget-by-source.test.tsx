@@ -4,6 +4,7 @@ import { expect, it, vi } from 'vitest';
 import type { ClientController } from '../../api/controller';
 import type {
   KnowledgeMaintenanceReceipt,
+  KnowledgeMaintenanceRequest,
   KnowledgeMaintenanceReview,
 } from '../../api/types';
 import { RuntimeContext } from '../../runtime';
@@ -36,7 +37,9 @@ function review(
 }
 
 function controllerFor(found: KnowledgeMaintenanceReview) {
-  const reviewKnowledgeMaintenance = vi.fn(async () => found);
+  const reviewKnowledgeMaintenance = vi.fn(
+    async (_body: KnowledgeMaintenanceRequest) => found,
+  );
   const executeKnowledgeMaintenance = vi.fn(
     async (command: {
       command_id: string;
