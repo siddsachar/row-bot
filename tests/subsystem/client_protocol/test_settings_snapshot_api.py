@@ -388,7 +388,7 @@ def test_older_copies_with_the_persons_notes_are_a_read_of_their_own_and_setting
     client, headers, data, _ = api
     wiki = data / "saved-vault" / "wiki"
     _write(wiki / ".row-bot-ownership.json", {"version": 1, "files": {}, "naming": 2})
-    article = '---\nid: "ada"\ntype: person\nsubject: "Ada"\nsource: live\n---\n\n# Ada\n\nKeeps the records.\n'
+    article = '---\nid: "c"\ntype: person\nsubject: "Ada"\nsource: live\n---\n\n# Ada\n\nKeeps the records.\n'
     links = "\n\n## Connections\n\n- knows → [[Bob]]\n"
     recovery = wiki / ".row-bot-recovery"
     for name, text in {"plain": article + links, "notes": article + links + "\n## My notes\n\nCall first.\n"}.items():

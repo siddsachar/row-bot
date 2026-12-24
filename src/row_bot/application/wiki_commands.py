@@ -63,6 +63,16 @@ def open_configured_wiki_folder(
         return {"status": "unavailable"}
 
 
+def delete_kept_note(note_id: str, *, validate: Callable[[], None]) -> dict[str, str]:
+    """Delete one file of a person's notes the settings page lists, for good. Twice is once."""
+    validate()
+    try:
+        wiki.delete_kept_notes(note_id)
+    except (OSError, ValueError):  # Still there (a file held open, say): never reported as deleted.
+        raise common._error("wiki_note_not_deleted") from None
+    return {"id": note_id, "status": "deleted"}
+
+
 @dataclass(frozen=True)
 class WikiScope:
     """Server-only folder grant/resource binding; never a renderer path input."""
