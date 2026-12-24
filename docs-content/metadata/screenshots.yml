@@ -413,7 +413,7 @@ screenshots:
     docs_pages: [/docs/mobile-native/]
     route: /app-v2/?tab=knowledge
     capture_selector: '[data-home-tab="knowledge"]'
-    expected_text: ["Community Workshop"]
+    expected_text: ["Book Club"]
   mobile-settings:
     <<: *mobile
     title: Phone Settings
