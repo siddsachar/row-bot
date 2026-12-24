@@ -957,6 +957,9 @@ export class HttpTransport implements ClientTransport {
       signal,
     );
   }
+  diagnosticsCopy(signal?: AbortSignal) {
+    return wire.getDiagnosticsCopy(this.base, this.session(), signal);
+  }
   installCount(signal?: AbortSignal) {
     return wire.getInstallCount(this.base, this.session(), signal);
   }

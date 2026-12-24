@@ -7349,6 +7349,14 @@ def create_router(
         result = await call(set_hourly_network_checks, body.hourly_network_checks)
         return await respond(request, dto.SystemDiagnosis, result)
 
+    # Copy diagnostics (P2-10): Settings › System › Logs shows this text first; only the person copies it.
+    @router.get("/system/diagnostics")
+    async def system_diagnostics(request: Request) -> JSONResponse:
+        await session(request)
+        from row_bot import diagnostics_copy
+
+        return await respond(request, dto.DiagnosticsCopy, await call(diagnostics_copy.build))
+
     # Install stats (N6): Settings › System › Privacy.
     @router.get("/system/install-count")
     async def install_count_snapshot(request: Request) -> JSONResponse:
