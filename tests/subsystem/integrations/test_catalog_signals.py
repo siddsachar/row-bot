@@ -94,21 +94,43 @@ def _version(name, published, status="active"):
 
 
 def test_the_app_reads_the_shipped_file_and_ranks_without_it_when_it_is_missing_or_damaged(tmp_path, monkeypatch):
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
     path = tmp_path / "registry_signals.json.xz"
     monkeypatch.setattr(registry_signals, "SHIPPED", path)
+    registry_signals.prepare()
     assert registry_signals.repository("github.com/a/b") is None and registry_signals.digest() == ""
     path.write_bytes(registry_signals.encode(captured_at=1.0, snapshot_digest="d", records={"io.github.a/b": (5, 2)},
         repositories={"github.com/a/b": Repository(10, 20, False, "", "MIT"),
                       "github.com/c/fork": Repository(1, 2, False, "github.com/a/b", ""),
                       "github.com/d/fork": Repository(1, 2, False, "github.com/not/listed", "")}))
+    assert registry_signals.repository("github.com/a/b") is None  # Start-up copies them before the index is built.
+    registry_signals.prepare()
     assert registry_signals.repository("github.com/a/b") == Repository(10, 20, False, "", "MIT")
     assert registry_signals.repository("github.com/c/fork").fork and not registry_signals.repository("github.com/d/fork").fork
     assert registry_signals.record("io.github.a/b") == (5, 2) and registry_signals.record("other") == (0, 0)
     assert registry_signals.digest()
-    damaged = tmp_path / "damaged.json.xz"
-    damaged.write_bytes(lzma.compress(json.dumps({"schema_version": 99}).encode()))
-    monkeypatch.setattr(registry_signals, "SHIPPED", damaged)
-    assert registry_signals.repository("github.com/a/b") is None and registry_signals.digest() == ""
+    header = json.dumps({"schema_version": 2, "captured_at": 1, "snapshot_digest": "d", "repositories": 1, "records": 1})
+    row = '["github.com/a/b",10,20,0,"","MIT"]'
+    for number, text in enumerate(('{"schema_version": 99}', header, header + "\n" + row, f'{header}\n{row}\n["r",1]\n',
+                                   f'{header}\n{row}\n["r",1,1]\n["more",1,1]\n', header + "\n{}\n{}\n")):
+        damaged = tmp_path / f"damaged-{number}.json.xz"
+        damaged.write_bytes(lzma.compress(text.encode()))
+        monkeypatch.setattr(registry_signals, "SHIPPED", damaged)
+        registry_signals.prepare()
+        assert registry_signals.repository("github.com/a/b") is None, text
+    assert not list((tmp_path / "data").rglob("*.building"))
+
+
+def test_a_new_release_replaces_the_prepared_signals(tmp_path, monkeypatch):
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
+    for stars in (1, 22):
+        path = tmp_path / f"signals-of-release-{stars}.json.xz"
+        path.write_bytes(registry_signals.encode(captured_at=1.0, snapshot_digest="d", records={},
+                                                 repositories={"github.com/a/b": Repository(stars, 2, False, "", "")}))
+        monkeypatch.setattr(registry_signals, "SHIPPED", path)
+        registry_signals.prepare()
+        assert registry_signals.repository("github.com/a/b").stars == stars
+        assert len(list((tmp_path / "data" / "catalogs").glob("signals-*"))) == 1
 
 
 def test_stars_let_a_well_kept_community_server_lead_and_the_index_follows_the_shipped_signals(local, monkeypatch):

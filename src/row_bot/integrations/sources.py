@@ -241,8 +241,9 @@ class _McpCatalog(Source):
         return row, {"kind": "mcp", "entry": entry}
 
     def search(self, search: Search) -> Found:
+        from row_bot.mcp_client import registry_signals
         found = Found()
-        for entry in self.entries():
+        for entry in registry_signals.during(self.entries()):
             app = apps.match(["curated:" + entry.id.lower()] + apps.recipe_refs(entry.install))
             if matches(search.query, entry.id, entry.name, entry.description, entry.publisher, apps.text(app)):
                 found.add(*self.row(entry))
@@ -277,6 +278,7 @@ class Registry(_McpCatalog):
         return index.lookup(reference.removeprefix(self.id + ":"))
 
     def search(self, search: Search) -> Found:
+        from row_bot.mcp_client import registry_signals
         from row_bot.mcp_client.registry_snapshot import MAX_AGE, read_header
         try:
             results, total, current, hidden = index.search(search.query, everything=search.everything, labels=search.labels,
@@ -291,7 +293,7 @@ class Registry(_McpCatalog):
                 fetched_at=shipped.get("captured_at"), snapshot_version="v0.1" if shipped else "",
                 snapshot_digest=shipped.get("digest", ""))])
         found = Found(hidden=hidden)
-        for entry in results:
+        for entry in registry_signals.during(results):
             found.add(*self.row(entry))
         fetched = max(current["captured_at"], current.get("updated_at", 0))
         found.statuses.append(self.status(status="stale" if time.time() - fetched > MAX_AGE else "cached", fetched_at=fetched,
@@ -310,20 +312,23 @@ class Registry(_McpCatalog):
         except ValueError:
             fresh = False
         since = (mark - timedelta(minutes=10)).strftime("%Y-%m-%dT%H:%M:%SZ") if fresh else ""
-        result = registry_snapshot.sync(since=since, etag=current.get("etag", "") if since else "", cancelled=cancelled)
-        if not result["not_modified"]:
-            rows = {e.metadata["canonical_name"]: e for e in index.rows(current)} if since else {}
-            rows.update((e.metadata["canonical_name"], e) for e in result["entries"])
-            for name in result["deleted"]:
-                rows.pop(name, None)
-            current = index.build(rows.values(), captured_at=current["captured_at"], etag=result["etag"],
-                                  watermark=max(current["watermark"], result["watermark"], key=registry_snapshot.instant),
-                                  updated_at=time.time(), cancelled=cancelled)
+        changed = index.Staged()  # A long gap can change most of the Registry; it waits on disk, not in memory.
+        try:
+            result = registry_snapshot.sync(since=since, etag=current.get("etag", "") if since else "", cancelled=cancelled,
+                                            into=changed)
+            count = len(changed) + len(result["deleted"])
+            if not result["not_modified"]:
+                current = index.build(index.merged(index.rows(current) if since else (), changed, set(result["deleted"])),
+                                      captured_at=current["captured_at"], etag=result["etag"],
+                                      watermark=max(current["watermark"], result["watermark"], key=registry_snapshot.instant),
+                                      updated_at=time.time(), cancelled=cancelled)
+        finally:
+            changed.close()
         try:  # The mirror is already updated; icons are a best-effort extra.
             cached = icons.cache_remote(index.icon_urls(current), cancelled=cancelled)["cached"]
         except (OSError, ValueError):
             cached = 0
-        return {"changed": len(result["entries"]) + len(result["deleted"]), "entries": current["count"], "icons": cached}
+        return {"changed": count, "entries": current["count"], "icons": cached}
 
 
 class WindowsConnectors(_McpCatalog):
