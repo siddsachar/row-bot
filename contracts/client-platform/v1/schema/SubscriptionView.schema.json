@@ -1383,7 +1383,8 @@
             "pinned_surface",
             "row_bot_sandbox",
             "sandbox_reply",
-            "computer_use_setup"
+            "computer_use_setup",
+            "memory_saved"
           ],
           "title": "Kind",
           "type": "string"
@@ -1407,6 +1408,25 @@
           "default": "",
           "maxLength": 64,
           "title": "Media Kind",
+          "type": "string"
+        },
+        "memory_action": {
+          "default": "",
+          "enum": [
+            "",
+            "added",
+            "updated",
+            "replaced",
+            "unchanged"
+          ],
+          "title": "Memory Action",
+          "type": "string"
+        },
+        "memory_id": {
+          "default": "",
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9_-]{0,128}$",
+          "title": "Memory Id",
           "type": "string"
         },
         "newly_active": {

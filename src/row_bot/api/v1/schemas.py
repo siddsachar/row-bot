@@ -11476,6 +11476,8 @@ class TraceSpecialization(WireModel):
         "sandbox_reply",
         # Computer use's setup steps, each the person's own click: the card asked for when it isn't set up.
         "computer_use_setup",
+        # A memory a save_memory step saved (G1): the Remembered chip, with Edit and (for a new one) Undo.
+        "memory_saved",
     ]
     skill_id: str = Field(default="", max_length=180)
     display_name: str = Field(default="", max_length=180)
@@ -11525,6 +11527,10 @@ class TraceSpecialization(WireModel):
     sandbox_id: str = Field(default="", max_length=32, pattern=r"^(box-[0-9a-f]{8})?$")
     # sandbox_reply: the sandbox's words, quoted under its name (display_name).
     reply: str = Field(default="", max_length=6000)
+    # memory_saved: the memory (its subject in display_name), re-read by id, and what the save did. Undo and
+    # Redo send the step's result message id; only "added" can be undone.
+    memory_id: str = Field(default="", max_length=128, pattern=r"^[A-Za-z0-9_-]{0,128}$")
+    memory_action: Literal["", "added", "updated", "replaced", "unchanged"] = ""
 
 
 class TranscriptTraceItem(WireModel):
@@ -12278,6 +12284,19 @@ class SettingChangeUndoRequest(WireModel):
 
 class SettingChangeUndoResult(WireModel):
     status: Literal["undone", "changed_since", "unavailable"]
+    message: str = Field(max_length=512)
+
+
+class SavedMemoryUndoRequest(WireModel):
+    """Undo or Redo on the Remembered chip: the save step's result message, read again by the server."""
+
+    message_id: str = Field(min_length=1, max_length=256)
+
+
+class SavedMemoryUndoResult(WireModel):
+    # forgotten (Undo deleted it) · restored (Redo put it back) · gone (deleted already) · unavailable
+    status: Literal["forgotten", "restored", "gone", "unavailable"]
+    subject: str = Field(max_length=256)
     message: str = Field(max_length=512)
 
 

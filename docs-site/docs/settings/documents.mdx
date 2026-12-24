@@ -19,11 +19,12 @@ Open **Settings**, then choose **Documents** in the **Knowledge** group, or sear
 
 - **Search runs** chooses where search works: **This computer** (your documents never leave it) or **Cloud** (the text of your documents and memories, and the words of each search, go to the search model's provider). Switching to Cloud asks first.
 - **Search model** chooses the embedding model. Mixedbread Embed Large v1 is the recommended local one.
-- **Search model files** offers **Download** until the search model is on the computer, and **Retry** and **Repair** when it didn't load. While it downloads, the row shows how far it is. Once the model works, the row moves to **Index health and maintenance**. Download and Repair need network access.
+- **Search model files** offers **Download** until the search model is on the computer, and **Retry** and **Repair** when it didn't load. While it downloads, the row shows how far it is. A download that stopped says why (the disk is full, Hugging Face can't be reached, Windows didn't allow links) and shows **Partly downloaded**: **Download** carries on, keeping the files already there. Once the model works, the row moves to **Index health and maintenance**. Download and Repair need network access.
 - **Free memory when idle** releases the local search model's memory after heavy document work.
 - **Index health and maintenance** shows the state of your document vectors and memory index:
   - **Index size** is for advanced search models that need a fixed number of dimensions.
   - **Document index** and **Memory index** each offer **Rebuild**, which recreates them with the current search settings.
+  - A memory saved while the search model was busy or unavailable is saved all the same, and recall finds it by its words. **Memory index** says it is waiting, and Row-Bot adds it to search by itself: a minute later, then less often, and right after a download. If the search model's files are gone, **Memory index** says so and offers **Download** instead of **Rebuild**. A rebuild that failed says why.
   - **Search model files** offers **Repair**, which downloads the search model again if it's damaged.
 - **Read documents with** chooses the model that reads your documents (your default chat model unless you pick another).
 - **Your documents** are in [Home › Knowledge › Documents](/docs/knowledge/#documents): add files, see how far each one is read, and remove them there. **Open Documents** goes straight to it. Row-Bot keeps a removed document's recovery copy until you let it go in **Settings › Storage › Document processing copies**.
