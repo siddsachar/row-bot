@@ -46,6 +46,7 @@ import { PageCard } from '../pages/PageCard';
 import { PinnedSurfaceCard } from './surfaces/HomeBoard';
 import { VideoProjectCard } from '../video/VideoProjectCard';
 import { LinkedConversationCard } from './LinkedConversationCard';
+import { MemorySavedCard, type MemorySaveAction } from './MemorySavedCard';
 import { MediaPreview } from './MediaPreview';
 import type { GeneratedMedia } from './TranscriptMessage';
 
@@ -120,6 +121,15 @@ export type TranscriptCard =
       messageId: string;
       change: SettingChange;
     }
+  /** A memory a save step saved: Remembered, with Edit and (for a new one) Undo (G1). */
+  | {
+      kind: 'memory';
+      callId: string;
+      messageId: string;
+      memoryId: string;
+      subject: string;
+      action: MemorySaveAction;
+    }
   /** Row-Bot's question, answered (or skipped), collapsed to what was chosen (N4). */
   | {
       kind: 'answer';
@@ -138,6 +148,15 @@ export function cardOf(
   messageId = '',
 ) {
   if (!value) return null;
+  if (value.kind === 'memory_saved' && value.memory_id && value.memory_action)
+    return {
+      kind: 'memory',
+      callId,
+      messageId,
+      memoryId: value.memory_id,
+      subject: value.display_name ?? '',
+      action: value.memory_action,
+    } satisfies TranscriptCard;
   if (value.kind === 'setting_change' && value.setting_change)
     return {
       kind: 'setting',
@@ -252,6 +271,7 @@ export function cardOf(
 
 export function cardKey(card: TranscriptCard) {
   if (card.kind === 'setting') return `setting:${card.callId}`;
+  if (card.kind === 'memory') return `memory:${card.callId}`;
   if (card.kind === 'computer_use') return `computer_use:${card.callId}`;
   return card.kind === 'resource'
     ? `resource:${card.bindingId}`
@@ -319,6 +339,10 @@ export function liveCards(
     const card = cardOf(
       record.event.payload.specialization,
       record.event.payload.tool_call_id,
+      // A finished step names its result message: Undo on a memory it saved reads it again (G1).
+      record.event.payload.state === 'tool_done'
+        ? record.event.payload.message_id
+        : '',
     );
     if (!card) continue;
     const key = cardKey(card);
@@ -670,8 +694,8 @@ function ConnectCard({
 }
 
 /**
- * Computer use's setup in the chat: Settings' own steps (Cua's notice, turn on
- * and install, check), each the person's click on the reviewed action. Once
+ * Computer use's setup in the chat: Settings' own steps (turn on and install,
+ * check), each the person's click on the reviewed action. Once
  * they finish it here, the chat carries on; a card already set up when it
  * opens sends nothing.
  */
@@ -809,6 +833,64 @@ function workingKey(
   return first ? `${conversation ?? ''}|${first}` : '';
 }
 
+const UNLISTED_AFTER_SECONDS = 5;
+
+/**
+ * A chat's recordings still running that no card in the transcript shows
+ * (the reply that started one isn't loaded, or left no step to show it
+ * under), each with Stop: a recording is never running out of sight in its
+ * chat. `shown` holds the cards the transcript has (`recording:rec-…`).
+ *
+ * With no card to ask for it, a recording that starts after the chat's list
+ * was read would never show: the list is read again when a turn starts or
+ * ends, and every few seconds while one runs (only a turn starts one).
+ */
+export function UnlistedRecordings({
+  conversation,
+  shown,
+  turn,
+  running = false,
+}: {
+  conversation?: string | null;
+  shown: ReadonlySet<string>;
+  /** The chat's latest turn, and whether it still runs. */
+  turn?: string;
+  running?: boolean;
+}) {
+  const io = useContext(RecordingIoContext);
+  // Only a chat's own: never every chat's.
+  const recordings = useRecordings(
+    conversation ? io : null,
+    conversation ?? undefined,
+  );
+  const { refresh } = recordings;
+  useEffect(() => {
+    refresh();
+    if (!running) return;
+    const timer = setInterval(refresh, UNLISTED_AFTER_SECONDS * 1000);
+    return () => clearInterval(timer);
+  }, [refresh, turn, running]);
+  const live = recordings.items.filter(
+    (view) =>
+      recordingLive(view) &&
+      !shown.has(`recording:${view.recording_id}`) &&
+      // One just started is on its way into the transcript with its step.
+      view.seconds >= UNLISTED_AFTER_SECONDS,
+  );
+  if (!conversation || !live.length) return null;
+  return (
+    <div className="transcript-cards" data-kind="unlisted-recordings">
+      {live.map((view) => (
+        <RecordingCard
+          key={view.recording_id}
+          recordingId={view.recording_id}
+          conversationId={conversation}
+        />
+      ))}
+    </div>
+  );
+}
+
 /**
  * What a reply made on the way (finals first): recordings, edits, frames,
  * contact sheets and screenshots, as one quiet row under its steps,
@@ -944,6 +1026,14 @@ function CardView({
     <AnsweredCard card={card} />
   ) : card.kind === 'setting' ? (
     <SettingCard card={card} conversation={conversation} />
+  ) : card.kind === 'memory' ? (
+    <MemorySavedCard
+      memoryId={card.memoryId}
+      subject={card.subject}
+      action={card.action}
+      messageId={card.messageId}
+      conversation={conversation}
+    />
   ) : card.kind === 'page' ? (
     <PageCard pageId={card.pageId} conversationId={conversation} />
   ) : card.kind === 'pinned_surface' ? (

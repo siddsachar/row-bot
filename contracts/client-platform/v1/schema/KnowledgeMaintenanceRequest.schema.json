@@ -20,6 +20,31 @@
       ],
       "title": "KnowledgeDeleteTarget",
       "type": "object"
+    },
+    "KnowledgeForgetSource": {
+      "additionalProperties": false,
+      "description": "One chat or one document whose memories are forgotten (5.6 F2).",
+      "properties": {
+        "id": {
+          "pattern": "^[A-Za-z0-9:_.-]{1,128}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "chat",
+            "document"
+          ],
+          "title": "Kind",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "id"
+      ],
+      "title": "KnowledgeForgetSource",
+      "type": "object"
     }
   },
   "additionalProperties": false,
@@ -28,7 +53,8 @@
       "enum": [
         "knowledge.delete",
         "knowledge.delete.bulk",
-        "knowledge.delete_all"
+        "knowledge.delete_all",
+        "knowledge.forget_source"
       ],
       "title": "Action",
       "type": "string"
@@ -37,6 +63,17 @@
       "pattern": "^[0-9a-f]{64}$",
       "title": "Catalog Revision",
       "type": "string"
+    },
+    "source": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/KnowledgeForgetSource"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "targets": {
       "items": {

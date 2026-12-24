@@ -19,6 +19,7 @@ import {
   Network,
   Pencil,
   Play,
+  Search,
   Trash2,
 } from 'lucide-react';
 import type { ConversationView, ProjectView } from '../../api/types';
@@ -34,6 +35,7 @@ import {
   Input,
   ListSkeleton,
   Menu,
+  StatusDot,
 } from '../../ui/primitives';
 import { ConversationGlyph } from '../shell/ConversationGlyph';
 import { shortTime } from '../shell/conversation-groups';
@@ -43,8 +45,14 @@ import {
   AgentStatus,
   type AgentState,
 } from '../shell/agent-status';
+import {
+  controlKeepGoing,
+  keepGoingState,
+  keepGoingUsage,
+} from '../shell/KeepGoing';
 import { useWorkspaceActions } from '../shell/workspace-actions';
 import { ProjectDefaults } from './ProjectDefaults';
+import { ProjectDocuments } from './ProjectDocuments';
 import { ProjectMark } from './ProjectMark';
 import { useProjectActions } from './project-actions';
 import { PhoneBack } from './PhoneProjects';
@@ -53,7 +61,7 @@ import { useProjects } from './projects-store';
 /**
  * A project's page (5.6): its chats, newest first with its coordinator at the
  * top, what each is doing and Stop (the board, P10), a box that starts a new
- * chat in it, and its instructions. Documents and memory join it later.
+ * chat in it, its instructions, its documents (P4) and its memory.
  */
 export default function ProjectPage() {
   const { projectId = '' } = useParams();
@@ -183,6 +191,7 @@ function Project({ project }: { project: ProjectView }) {
         <ProjectChats project={project} chats={chats} />
         <aside className="project-cards" aria-label="About this project">
           <Instructions project={project} />
+          <ProjectDocuments project={project} />
           <ProjectDefaults project={project} />
           <ProjectMemory project={project} />
         </aside>
@@ -282,9 +291,16 @@ function ProjectChats({
   const workspace = useWorkspaceActions();
   const { controller } = useRuntime();
   const { notify } = useOverlay();
+  const navigate = useNavigate();
   const headingId = useId();
   const [filter, setFilter] = useState('');
   const coordinator = project.coordinator_id ?? '';
+  // Titles filter here; messages are searched in the Library, kept to this project (5.6 P6).
+  const searchMessages = (words: string) =>
+    navigate(
+      `/library?project=${encodeURIComponent(project.id)}` +
+        (words ? `&q=${encodeURIComponent(words)}` : ''),
+    );
   const shown = useMemo(() => {
     const words = filter.trim().toLowerCase();
     return chats.rows
@@ -296,16 +312,33 @@ function ProjectChats({
   const waiting = useWaitingResults(coordinator);
   // While a chat works, the board reads again every few seconds, so it shows
   // each one finishing even if no live update arrives (as the sidebar does).
-  const busy = chats.rows.some((row) => boardState(row) !== null);
+  const busy = chats.rows.some(
+    (row) =>
+      boardState(row) !== null ||
+      (row.keep_going?.status === 'active' && !row.keep_going.resting),
+  );
   const { reload } = chats;
   useEffect(() => {
     if (!busy) return;
     const timer = setInterval(reload, 5000);
     return () => clearInterval(timer);
   }, [busy, reload]);
+  // Stop on a chat that keeps going ends its run too, as the chat's own Stop does.
   const stop = async (row: ConversationView) => {
     try {
-      await controller.stopOther(row.id);
+      if (boardState(row) === 'working' || !keepsGoing(row))
+        await controller.stopOther(row.id);
+      if (keepsGoing(row)) {
+        const page = await controller.goals(row.id, '');
+        if (page?.current_goal_id)
+          await controlKeepGoing(
+            { review: controller.reviewGoal, execute: controller.executeGoal },
+            row.id,
+            page,
+            'clear',
+            { reason: 'Stopped by you.' },
+          );
+      }
       chats.reload();
     } catch (cause) {
       notify(clientError(cause).message, 'warning');
@@ -315,13 +348,32 @@ function ProjectChats({
     <section className="project-chats" aria-labelledby={headingId}>
       <div className="project-section-head">
         <h2 id={headingId}>Chats</h2>
-        {chats.rows.length > 8 && (
-          <Input
-            aria-label={`Find a chat in ${project.name}`}
-            placeholder="Find a chat"
-            value={filter}
-            onChange={(event) => setFilter(event.target.value)}
-          />
+        {chats.rows.length > 8 ? (
+          <form
+            role="search"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (filter.trim()) searchMessages(filter.trim());
+            }}
+          >
+            <Input
+              type="search"
+              aria-label={`Find a chat in ${project.name}`}
+              placeholder="Find a chat"
+              value={filter}
+              onChange={(event) => setFilter(event.target.value)}
+            />
+          </form>
+        ) : (
+          chats.rows.length > 0 && (
+            <IconButton
+              size="sm"
+              label={`Search ${project.name}'s chats and messages`}
+              onClick={() => searchMessages('')}
+            >
+              <Search size={16} aria-hidden />
+            </IconButton>
+          )
         )}
       </div>
       {/* With two chats or more, one quiet way in to running them together (P9). */}
@@ -355,6 +407,28 @@ function ProjectChats({
           {shown.map((row) => {
             const now = boardState(row);
             const leads = row.id === coordinator;
+            // A chat that keeps going shows its run's state, time and tokens (5.6 K4).
+            const run = row.keep_going;
+            const runState = run
+              ? run.status === 'waiting_approval'
+                ? {
+                    tone: 'warning' as const,
+                    label: AGENT_STATE_WORDS.waiting,
+                    pulse: false,
+                  }
+                : keepGoingState(run, now === 'working', run.resting)
+              : null;
+            const usage = run
+              ? keepGoingUsage(
+                  {
+                    status: run.status,
+                    tokens_used: run.tokens_used ?? 0,
+                    started_at: run.started_at ?? '',
+                  },
+                  null,
+                  new Date(),
+                ).join(' · ')
+              : '';
             return (
               <li key={row.id} data-coordinator={leads || undefined}>
                 <Link
@@ -368,13 +442,25 @@ function ProjectChats({
                   )}
                   <span className="project-chat-title">
                     {row.title}
-                    {leads && (
+                    {leads ? (
                       <span className="project-chat-meta">
-                        {waiting.words || 'Runs the other chats'}
+                        {waiting.words || usage || 'Runs the other chats'}
                       </span>
+                    ) : (
+                      usage && (
+                        <span className="project-chat-meta">{usage}</span>
+                      )
                     )}
                   </span>
-                  {now ? (
+                  {runState ? (
+                    <StatusDot
+                      className="agent-status"
+                      tone={runState.tone}
+                      pulse={runState.pulse}
+                      label={runState.label}
+                      showLabel
+                    />
+                  ) : now ? (
                     <AgentStatus state={now} label={AGENT_STATE_WORDS[now]} />
                   ) : (
                     <time
@@ -395,7 +481,7 @@ function ProjectChats({
                     <Play size={14} aria-hidden />
                   </IconButton>
                 )}
-                {now && (
+                {(now || keepsGoing(row)) && (
                   <IconButton
                     size="sm"
                     className="project-chat-live"
@@ -435,6 +521,16 @@ function ProjectChats({
           })}
         </ul>
       )}
+      {filter.trim() && (
+        <button
+          type="button"
+          className="project-text-action"
+          onClick={() => searchMessages(filter.trim())}
+        >
+          Search messages for &ldquo;{filter.trim()}&rdquo;
+          <ChevronRight size={14} aria-hidden />
+        </button>
+      )}
       {chats.hasMore && (
         <Button variant="ghost" disabled={chats.loading} onClick={chats.more}>
           Show more
@@ -442,6 +538,12 @@ function ProjectChats({
       )}
     </section>
   );
+}
+
+/** A chat whose Keep going run is going: working, resting, or waiting for an approval. */
+function keepsGoing(row: ConversationView) {
+  const status = row.keep_going?.status;
+  return status === 'active' || status === 'waiting_approval';
 }
 
 /** What a chat on the board is doing: working, waiting for the person, or nothing to show. */

@@ -38,6 +38,7 @@ import {
   LayoutTemplate,
   MousePointerClick,
   MoreHorizontal,
+  SquareTerminal,
   X,
   type LucideIcon,
 } from 'lucide-react';
@@ -48,6 +49,7 @@ import type {
 } from '../../api/types';
 import { clientError } from '../../api/errors';
 import { useRuntime } from '../../runtime';
+import { UsedMemories } from './UsedMemories';
 import {
   Button,
   CopyGlyph,
@@ -1027,6 +1029,13 @@ export const TranscriptMessage = memo(function TranscriptMessage({
             Pressed in an interface
           </small>
         )}
+        {row.role === 'user' && row.from_editor && (
+          // Typed in an editor (row-bot mcp, E4): the person's own words, sent from there.
+          <small className="message-source" data-source="editor">
+            <SquareTerminal size={14} aria-hidden />
+            From {row.from_editor.name}
+          </small>
+        )}
         {row.content_status && row.content_status !== 'inline' && (
           <small className="message-delivery-state">
             {row.content_status === 'lazy'
@@ -1141,6 +1150,18 @@ export const TranscriptMessage = memo(function TranscriptMessage({
             Used a lesson
           </span>
         )}
+        {!!row.used_memories &&
+          hasText &&
+          !failure &&
+          conversationId &&
+          row.message_id && (
+            <UsedMemories
+              count={row.used_memories}
+              all={row.used_memories_all}
+              conversation={conversationId}
+              messageId={row.message_id}
+            />
+          )}
         {row.cut_short && (
           // The provider stopped this reply at its output token limit.
           <span

@@ -177,6 +177,31 @@ test('an ordinary action may be allowed for the rest of the chat', async ({
   ).toBeVisible();
 });
 
+test('replacing a file in the workspace asks, saying what is replaced (#1822)', async ({
+  page,
+}, info) => {
+  await newConversation(page);
+  await send(page, 'Summarise the page replace a file fixture');
+  const card = page.getByRole('complementary', {
+    name: /^Approval required/,
+  });
+  await expect(card).toContainText('Replace thesis.txt in the workspace?');
+  await expect(card).toContainText(
+    'Row-Bot will overwrite thesis.txt in the workspace with new text. What is there now is replaced.',
+  );
+  await views(page, info, 'replace-file-card');
+  await page.setViewportSize(PHONE);
+  await views(page, info, 'replace-file-card-phone');
+  await page.setViewportSize({ width: 1280, height: 900 });
+  // Answer it: an approval left waiting shows in every later spec's sidebar and Buddy.
+  await card.getByRole('button', { name: 'Deny', exact: true }).click();
+  await expect(
+    page
+      .getByRole('log', { name: 'Conversation' })
+      .getByText('You said no, so Row-Bot stopped there.', { exact: true }),
+  ).toBeVisible();
+});
+
 test('a proposed conversation starts with one tap and reads as from this chat (5.3.1 C)', async ({
   page,
 }, info) => {

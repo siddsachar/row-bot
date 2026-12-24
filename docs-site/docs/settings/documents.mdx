@@ -9,7 +9,7 @@ import Screenshot from '@site/src/components/Screenshot';
 
 Documents let Row-Bot search files you add to its local document library. This is different from attaching a file to one chat: indexed documents become reusable context for future questions. Mixedbread Embed Large v1 is the recommended local embedding model; it is separate from the chat model and normal use loads it only from Row-Bot's private cache.
 
-<Screenshot id="settings-documents" alt="Settings: Documents in Row-Bot." caption="The Documents page sets where search runs and its model, shows index health with its download, retry, repair and rebuild actions, and lists your documents." />
+<Screenshot id="settings-documents" alt="Settings: Documents in Row-Bot." caption="The Documents page adds and lists your documents, and links to the search model in Models." />
 
 ## Where To Find It
 
@@ -17,28 +17,22 @@ Open **Settings**, then choose **Documents** in the **Knowledge** group, or sear
 
 ## Controls
 
-- **Search runs** chooses where search works: **This computer** (your documents never leave it) or **Cloud** (document text goes to the embedding provider). Switching to Cloud asks first.
-- **Search model** chooses the embedding model. Mixedbread Embed Large v1 is the recommended local one.
-- **Search model files** offers **Download** until the search model is on the computer, and **Retry** and **Repair** when it didn't load. While it downloads, the row shows how far it is. Once the model works, the row moves to **Index health and maintenance**. Download and Repair need network access.
-- **Free memory when idle** releases the local search model's memory after heavy document work.
-- **Index health and maintenance** shows the state of your document vectors and memory index:
-  - **Index size** is for advanced search models that need a fixed number of dimensions.
-  - **Document index** and **Memory index** each offer **Rebuild**, which recreates them with the current search settings.
-  - **Search model files** offers **Repair**, which downloads the search model again if it's damaged.
+- The status line says how many documents are searchable, or that the search model has to be downloaded first.
+- **Search model** says how the search model is and opens it in [Settings › Models](/docs/settings/models#search-model). The search model serves your memories as well as your documents, so where search runs, the model, its files and the index health and rebuilds are all there.
 - **Upload documents** adds files to Row-Bot-managed storage for indexing.
 - **Your documents** lists what Row-Bot has processed, newest first, with each document's status and progress. Filter it by status, including **Removed**.
-- **Remove** (the bin on a document's row) asks once, then takes the document out of search and deletes the memories Row-Bot took from it. Row-Bot keeps a recovery copy. If a removal stops part way, **Finish removing** above the list carries it on. **Danger zone** removes all documents, after saying how many there are.
+- **Remove** (the bin on a document's row) asks once, then takes the document out of search and deletes the memories Row-Bot took from it. Row-Bot keeps a recovery copy, until you let it go in **Settings › Storage › Document processing copies**. With the [wiki vault](/docs/knowledge/wiki-vault) on, the vault keeps its own copy, in `raw/.row-bot-retired`. If a removal stops part way, **Finish removing** above the list carries it on. **Danger zone** removes all documents, after saying how many there are.
 
 ## Common Workflow
 
-1. Under **Search model files**, choose **Download** before adding a large document library.
+1. In **Settings › Models**, under **Search model**, choose **Download** before adding a large document library.
 2. Upload a small test document and wait until it is indexed.
 3. Ask a question in a chat that should require the document.
-4. Rebuild vectors only when you change the search model or suspect stale results.
+4. Rebuild the document index (Settings › Models › Search index) only when you change the search model or suspect stale results.
 
 ## What Is Saved
 
-Uploaded files, extracted text, vectors, and local embedding model caches are stored under the active Row-Bot data directory. In Docker, the named /data volume preserves the cache. The active chat only sees relevant results when document search is enabled. A cloud embedding provider is opt-in and sends indexed text to that provider; the recommended local model does not.
+Uploaded files, extracted text, vectors, and local embedding model caches are stored under the active Row-Bot data directory. In Docker, the named /data volume preserves the cache. The active chat only sees relevant results when document search is enabled. A cloud embedding provider is opt-in (Cloud in **Search runs**, in Settings › Models) and sends the text of your documents and memories, and the words of each search, to that provider; the recommended local model sends nothing.
 
 ## Privacy And Safety
 
@@ -50,7 +44,7 @@ The [generated Settings Controls reference](/docs/reference/generated/settings-c
 
 ## Troubleshooting
 
-- If search misses obvious content, rebuild vectors and check the embedding provider.
-- If the local model is missing, use **Download** under **Search model files**. If it's there but didn't load, use **Retry**, then **Repair**.
-- If local indexing uses too much memory, turn on **Free memory when idle**.
+- If search misses obvious content, rebuild the document index and check the search model, in Settings › Models.
+- If the local search model is missing, use **Download** under **Search model** in Settings › Models. If it's there but didn't load, use **Retry**, then **Repair**.
+- If local indexing uses too much memory, turn on **Free memory when idle** under **Search model**.
 - If a document contains private material, remove it from the document library before sharing screenshots or logs.

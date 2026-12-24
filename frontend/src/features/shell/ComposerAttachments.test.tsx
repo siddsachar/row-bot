@@ -5,17 +5,22 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { AttachmentView } from '../../api/types';
 import {
   ComposerAttachments,
+  cutWords,
   shortName,
   type AttachmentUpload,
 } from './ComposerAttachments';
 import { forgetMediaPreviews } from './MediaPreview';
 
 const mock = vi.hoisted(() => ({
+  attachmentFit: vi.fn(),
   attachmentThumbnail: vi.fn(),
   download: vi.fn(),
   open: vi.fn(),
 }));
-vi.mock('../../runtime', () => ({ useRuntime: () => ({ controller: mock }) }));
+vi.mock('../../runtime', () => ({
+  useRuntime: () => ({ controller: mock }),
+  useOptionalRuntime: () => ({ controller: mock }),
+}));
 vi.mock('../../ui/overlays', () => ({
   useOverlay: () => ({ open: mock.open, close: vi.fn() }),
 }));
@@ -200,4 +205,110 @@ it('keeps the start and the extension of a long name', () => {
   expect(shortName('no-extension-but-a-rather-long-name')).toBe(
     'no-extension-but-a-rath…',
   );
+});
+
+it('says on a long file’s tile how much the chat’s model sees, and asks only for files a cut can reach', async () => {
+  mock.attachmentFit.mockResolvedValue({
+    conversation_id: 'conversation-a',
+    model_ref: 'ollama:qwen3.8:27b',
+    cuts: [
+      {
+        attachment_ref: report.attachment_ref,
+        unit: 'page',
+        shown: 15,
+        total: 310,
+        partial: false,
+      },
+    ],
+  });
+  render(
+    <ComposerAttachments
+      attachments={[photo, report]}
+      conversation="conversation-a"
+      modelRef="ollama:qwen3.8:27b"
+      {...handlers}
+    />,
+  );
+  const file = screen.getByRole('button', {
+    name: 'Preview quarterly-planning-report-final.pdf',
+  });
+  expect(file).toHaveTextContent('2.0 MB · PDF');
+  await vi.waitFor(() =>
+    expect(file).toHaveTextContent('Sees 1–15 of 310 pages'),
+  );
+  expect(file).toHaveAccessibleDescription(
+    'Long file: Row-Bot sees pages 1–15 of 310 at first, and reads the rest when it needs to.',
+  );
+  // A picture is never cut, so only the PDF is asked about.
+  expect(mock.attachmentFit).toHaveBeenCalledExactlyOnceWith(
+    'conversation-a',
+    {
+      attachment_refs: [report.attachment_ref],
+      model_ref: 'ollama:qwen3.8:27b',
+    },
+    expect.any(AbortSignal),
+  );
+  expect(
+    screen.getByRole('button', { name: 'Preview photo.png' }),
+  ).not.toHaveAccessibleDescription();
+});
+
+it('keeps the size line when the model isn’t known or the read fails', async () => {
+  mock.attachmentFit.mockRejectedValue({ code: 'capability_unavailable' });
+  const { rerender } = render(
+    <ComposerAttachments
+      attachments={[report]}
+      conversation="c"
+      {...handlers}
+    />,
+  );
+  await new Promise((resolve) => setTimeout(resolve, 260));
+  expect(mock.attachmentFit).not.toHaveBeenCalled();
+  rerender(
+    <ComposerAttachments
+      attachments={[report]}
+      conversation="c"
+      modelRef="ollama:qwen3.8:27b"
+      {...handlers}
+    />,
+  );
+  await vi.waitFor(() => expect(mock.attachmentFit).toHaveBeenCalledOnce());
+  const file = screen.getByRole('button', {
+    name: 'Preview quarterly-planning-report-final.pdf',
+  });
+  expect(file).toHaveTextContent('2.0 MB · PDF');
+  expect(file).not.toHaveAccessibleDescription();
+});
+
+it('words a cut by its unit', () => {
+  expect(
+    cutWords({
+      attachment_ref: 'r',
+      unit: 'paragraph',
+      shown: 1,
+      total: 1200,
+      partial: false,
+    }),
+  ).toEqual({
+    short: 'Sees 1 of 1,200 paragraphs',
+    long: 'Long file: Row-Bot sees paragraph 1 of 1,200 at first, and reads the rest when it needs to.',
+  });
+  expect(
+    cutWords({
+      attachment_ref: 'r',
+      unit: 'line',
+      shown: 1,
+      total: 3,
+      partial: true,
+    }).short,
+  ).toBe('Sees the start only');
+  expect(
+    cutWords({
+      attachment_ref: 'r',
+      unit: 'section',
+      shown: 4,
+      total: 30,
+      partial: false,
+    }).short,
+  ).toBe('Sees 1–4 of 30 sections');
 });

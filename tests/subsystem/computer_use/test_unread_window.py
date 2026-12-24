@@ -3,7 +3,8 @@
 A driver that sends no elements (Cua 0.64 before Row-Bot asked for them) left every click with "no control" under
 it, and a click on a Send button just ran. A window whose read gives no controls at all (a driver that sends none, a
 remote desktop's picture) may hide a Send, Pay or Delete button, so a click or Enter there asks first, as a Send
-does. A click on nothing in a window that was read (Paint's canvas) still just runs.
+does. In a window that was read, a click on a canvas or a document still just runs; one on nothing Row-Bot read is
+refused (``test_off_a_control``).
 """
 
 from __future__ import annotations
@@ -65,13 +66,3 @@ def test_enter_and_a_typed_newline_ask_first_in_an_unread_window_but_plain_typin
     assert questions_asked(turn) == ["Go ahead in RemoteView?", "Go ahead in RemoteView?"]
     assert entered.startswith("Approval: asked; denied by you") and sent.startswith("Approval: asked; denied by you")
     assert [text for _window, text in desktop.typed] == ["see you at 1"]
-
-
-def test_a_click_on_nothing_in_a_window_that_was_read_just_runs(turn, desktop):
-    pressed: list[str] = []
-    _mail(desktop, pressed)
-    _ready(turn, "Mailer")
-
-    result = turn.call("click", x=700, y=500)  # Below the message, on no control.
-
-    assert turn.asked == [] and result.startswith("Clicked at 700,500")

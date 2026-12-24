@@ -49,16 +49,27 @@ def test_monitor_says_how_the_memory_index_really_is(tmp_path, monkeypatch):
     """Its row read a file Row-Bot no longer writes, so it said "Not yet created" beside a working index."""
     import sqlite3
 
-    from row_bot import status_checks
-    from tests.fixtures.search_5_5_1 import unpack
+    from row_bot import embedding_providers, status_checks
+    from row_bot.application import settings_snapshot
+    from tests.fixtures.search_5_5_1 import MODEL, unpack
+
+    from tests.helpers.fake_hugging_face import write_snapshot
 
     monkeypatch.setattr(status_checks, "_DATA_DIR", tmp_path)
+    embedding_providers.release_embedding_resources("test", collect=False)  # What an earlier load ended with.
+    # Its local search model is downloaded (without it, the check points at the Download).
+    monkeypatch.setenv("ROW_BOT_DOWNLOADS_DIR", str(tmp_path / "models"))
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "shared-cache"))
+    write_snapshot(tmp_path / "models" / "cache" / "embeddings")
     empty = status_checks.check_memory_index()
     assert (empty.name, empty.status, empty.detail) == (
-        "Memory Index", "ok", "Nothing to index yet: no memories are saved.")
+        "Memory Index", "ok", "Search ready · on this computer")
     unpack(tmp_path)
+    changed = status_checks.check_memory_index()  # The search model chosen now isn't the one it was built with.
+    assert changed.status == "warn" and changed.detail.startswith("Search model changed: rebuild ")
+    monkeypatch.setattr(settings_snapshot, "_active_embedding_metadata", lambda _config: dict(MODEL))
     ready = status_checks.check_memory_index()
-    assert ready.status == "ok" and ready.detail.startswith("Its records are up to date.")
+    assert (ready.status, ready.detail) == ("ok", "Search ready · on this computer")
     with sqlite3.connect(tmp_path / "memory.db") as saved:
         saved.execute("UPDATE knowledge_projection_state SET vector_error='failed'")
     saved.close()

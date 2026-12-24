@@ -176,6 +176,14 @@
     "PlanInput": {
       "additionalProperties": false,
       "properties": {
+        "choice_labels": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 64,
+          "title": "Choice Labels",
+          "type": "array"
+        },
         "choices": {
           "items": {
             "type": "string"
@@ -524,6 +532,11 @@
           "title": "Message",
           "type": "string"
         },
+        "plain_http": {
+          "default": false,
+          "title": "Plain Http",
+          "type": "boolean"
+        },
         "review": {
           "anyOf": [
             {
@@ -707,6 +720,7 @@
         "fix",
         "access",
         "settings",
+        "sign_in",
         "turn_off",
         "remove",
         "update"

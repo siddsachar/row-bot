@@ -1,5 +1,5 @@
 import type { Page, TestInfo } from '@playwright/test';
-import { expect, screenshot, test } from './evidence';
+import { assertNoOverflow, expect, screenshot, test } from './evidence';
 import { composer, newConversation } from './unified-helpers';
 import { fixtureHeaders } from './surface-helpers';
 
@@ -252,6 +252,73 @@ test('a setting change is asked in words, with its row and Not now', async ({
   await expect(card).toHaveCount(0);
 });
 
+test('an action is asked as itself, with why and its own verb, on a wide screen and a phone', async ({
+  page,
+}, testInfo) => {
+  const actions = [
+    {
+      ask: 'Restart Telegram self action fixture restart',
+      title: 'Restart Telegram',
+      why: 'nothing is sent',
+      verb: 'Restart',
+      shot: 'restart-telegram',
+    },
+    {
+      ask: 'Pause payments self action fixture pause',
+      title: 'Pause payments',
+      why: 'Only you resume them',
+      verb: 'Pause',
+      shot: 'pause-payments',
+    },
+    {
+      ask: 'Back up now self action fixture back up',
+      title: 'Back up now',
+      why: 'beside your other backups',
+      verb: 'Back up',
+      shot: 'back-up-now',
+    },
+  ];
+  for (const [width, height, size] of [
+    [1440, 900, 'desktop'],
+    [390, 844, 'phone'],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    for (const action of actions) {
+      await newConversation(page);
+      await send(page, action.ask);
+      const card = page.getByRole('complementary', {
+        name: action.title,
+        exact: true,
+      });
+      await expect(card.getByText(`${action.title}?`)).toBeVisible();
+      await expect(card).toContainText(action.why);
+      await expect(card).not.toContainText('Change');
+      await expect(
+        card.getByRole('button', { name: action.verb, exact: true }),
+      ).toBeEnabled();
+      await assertNoOverflow(page);
+      await bothThemes(page, testInfo, `action-${action.shot}-${size}`);
+      // Not now leaves it undone: the card leaves the chat.
+      await card.getByRole('button', { name: 'Not now', exact: true }).click();
+      await expect(card).toHaveCount(0);
+    }
+    // A plain setting change beside them still reads as a change.
+    await newConversation(page);
+    await send(page, 'Move the dream hours to 2-6 self change fixture');
+    const change = page.getByRole('complementary', {
+      name: 'Change Dream Cycle',
+      exact: true,
+    });
+    await expect(change).toContainText('1:00–5:00 → 2:00–6:00');
+    await expect(
+      change.getByRole('button', { name: 'Change', exact: true }),
+    ).toBeEnabled();
+    await bothThemes(page, testInfo, `action-plain-change-${size}`);
+    await change.getByRole('button', { name: 'Not now', exact: true }).click();
+    await expect(change).toHaveCount(0);
+  }
+});
+
 test('computer use not set up shows its steps in the chat, pressed only by the person', async ({
   page,
 }, testInfo) => {
@@ -277,11 +344,11 @@ async function showComputerUseCard(page: Page, testInfo: TestInfo) {
     await send(page, 'Open Calculator computer use setup fixture');
     const card = page.getByRole('region', { name: 'Set up computer use' });
     await expect(card).toContainText('Only you can do these steps');
-    // Settings' own first step, waiting for the person: Cua's notice and Accept.
+    // Settings' own first step, waiting for the person: turning it on. No notice to accept (S12).
     await expect(
-      card.getByRole('button', { name: 'Accept the Cua Driver notice' }),
+      card.getByRole('button', { name: 'Turn on computer use' }),
     ).toBeVisible({ timeout: 30_000 });
-    await expect(card.getByText('Read the full notice')).toBeVisible();
+    await expect(card.getByText(/telemetry/i)).toHaveCount(0);
     await bothThemes(page, testInfo, `computer-use-card-${size}`);
   }
 }

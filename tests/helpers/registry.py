@@ -1,6 +1,8 @@
 """Fixture Registry snapshots (a test's mirror holds exactly the records it lists) and typed catalog searches."""
 from __future__ import annotations
 
+import functools
+import json
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +27,21 @@ def use_registry(monkeypatch: pytest.MonkeyPatch, folder: Path, entries: list, *
         monkeypatch.setattr(registry_signals, "SHIPPED", signals)
     index.ensure()
     return path
+
+
+def use_directory(monkeypatch: pytest.MonkeyPatch, folder: Path, *extra: dict) -> None:
+    """The shipped app directory plus ``extra`` apps (as ``apps.json`` writes them), each replacing a shipped app of its id."""
+    from row_bot.integrations import apps
+    raw = json.loads(apps._PATH.read_text(encoding="utf-8"))
+    ids = {app["id"] for app in extra}
+    raw["apps"] = [app for app in raw["apps"] if app["id"] not in ids] + list(extra)
+    path = folder / "apps.json"
+    path.write_text(json.dumps(raw), encoding="utf-8")
+    caches = (apps.catalog, apps.digest, apps._name_index, apps._topics)
+    monkeypatch.setattr(apps, "_PATH", path)
+    for cached in caches:
+        cached.cache_clear()
+        monkeypatch.setattr(apps, cached.__name__, functools.cache(cached.__wrapped__))  # Undone with the patch.
 
 
 def search_catalog(owner_id: str = "owner", **fields: Any) -> dict:

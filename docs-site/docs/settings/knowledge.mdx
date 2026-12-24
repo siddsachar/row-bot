@@ -39,12 +39,12 @@ Open **Settings**, then choose **Memory** in the **Knowledge** group, or search 
 
 ## Related Settings
 
-- Where memory and document search runs, and its search model, are in **Settings › Documents**.
+- Where memory and document search runs, and its search model, are in **Settings › Models**, under **Search model**.
 
 ## Common Workflow
 
 1. Keep memory on if you want Row-Bot to remember useful details.
-2. Install the private search model in Settings › Documents before building a large memory.
+2. Install the private search model in Settings › Models before building a large memory.
 3. Review and correct important memories in Home › Knowledge.
 4. Turn on the wiki vault when you want a readable local copy outside the app.
 
@@ -62,7 +62,9 @@ The [generated Settings Controls reference](/docs/reference/generated/settings-c
 
 ## Troubleshooting
 
-- If recall feels stale, rebuild the memory index in Settings › Documents.
+- If recall feels stale, rebuild the memory index in Settings › Models › Search index.
+- **Memory index** says new memories are waiting to be added to search: nothing is wrong. They were saved while the search model was busy or unavailable, recall finds them by their words meanwhile, and Row-Bot adds them to search by itself.
+- **Memory index** says the search model isn't on this computer (or is only partly downloaded): press **Download** on that row. A stopped download carries on, keeping the files already there. Memories are still saved meanwhile.
 - If Row-Bot remembers something wrong, edit or archive the memory in Home › Knowledge.
 - If Dream Cycle is noisy, change its hours or turn it off under **Overnight tidy-up**.
 - If Dream Cycle never runs, check that it is on and that its hours include times your computer is awake.

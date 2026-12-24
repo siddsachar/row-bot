@@ -1,0 +1,33 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "message": {
+      "maxLength": 512,
+      "title": "Message",
+      "type": "string"
+    },
+    "status": {
+      "enum": [
+        "forgotten",
+        "restored",
+        "gone",
+        "changed",
+        "unavailable"
+      ],
+      "title": "Status",
+      "type": "string"
+    },
+    "subject": {
+      "maxLength": 256,
+      "title": "Subject",
+      "type": "string"
+    }
+  },
+  "required": [
+    "status",
+    "subject",
+    "message"
+  ],
+  "title": "SavedMemoryUndoResult",
+  "type": "object"
+}

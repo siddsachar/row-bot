@@ -330,13 +330,163 @@ def test_legacy_removal_tombstones_without_mutating_index(stack):
     assert "legacy.txt" not in docs.load_processed_files()
 
 
-def test_bulk_clear_retains_raw_copies_and_is_retryable(stack):
+@pytest.fixture
+def search(stack, monkeypatch):
+    """Which documents a search finds, by name, on a fake search model."""
+    from langchain_core.embeddings import Embeddings
+
+    size = stack["index"].active_embedding_metadata()["dimension"]
+
+    class FakeEmbeddings(Embeddings):
+        def embed_documents(self, texts):
+            return [self.embed_query(text) for text in texts]
+
+        def embed_query(self, text):
+            return [1.0] * size
+
+    docs, index = stack["docs"], stack["index"]
+    monkeypatch.setattr(docs, "get_embedding_model", lambda config=None: FakeEmbeddings())
+
+    def names():
+        store = index.DocumentVectorStoreFacade(index_root=docs.DOCUMENT_INDEX_DIR, legacy_root=docs.VECTOR_STORE_DIR,
+                                                embedding_factory=FakeEmbeddings)
+        found = store.similarity_search("Synthetic document", k=20)
+        return sorted({str(row.metadata["stored_name"]) for row in found})
+    return names
+
+
+def owned(stack):
+    """The vault's own copies of documents still in the library's ``raw`` folder."""
+    raw = stack["wiki"].get_vault_path() / "raw"
+    return sorted(path.name for path in raw.iterdir() if path.is_file())
+
+
+def test_nothing_removed_comes_back_when_search_is_rebuilt(stack, search):
+    """5.6: Remove all kept every document's copy in the vault, and a rebuild put them all back in search."""
+    first, second = document(stack, "first.txt"), document(stack, "second.txt")
+    mine = stack["wiki"].get_vault_path() / "raw" / "my own notes.txt"
+    mine.write_text("Synthetic document the person put there", encoding="utf-8")
+    result = stack["docs"].clear_documents_details()
+    assert result["status"] == "complete"
+    retired = {Path(row["path"]).read_bytes() for row in result["retained_copies"] if row["kind"] == "raw_copy"}
+    assert retired == {first["content"], second["content"]}, "each is kept aside, as removing one does"
+    assert owned(stack) == ["my own notes.txt"]
+
+    assert stack["docs"].rebuild_vector_store_from_vault() == 1
+    assert search() == ["my own notes.txt"]
+
+
+def test_a_rebuild_leaves_out_what_remove_all_left_in_the_vault_before(stack, search):
+    """Someone who used Remove all before 5.6 still has the copies: the removal's records name them."""
+    first, second, kept = (document(stack, name) for name in ("first.txt", "second.txt", "kept.txt"))
+    docs = stack["docs"]
+    for gone in (first, second):
+        assert docs.remove_document_details(gone["job"].id)["removed"]
+        gone["raw"].write_bytes(gone["content"])  # as the old Remove all left it
+    assert docs.rebuild_vector_store_from_vault() == 1
+    assert search() == [kept["job"].stored_name]
+    assert first["raw"].read_bytes() == first["content"], "left out, never deleted"
+
+
+def test_removing_a_document_after_a_rebuild_takes_it_out_of_search(stack, search):
+    leaving, staying = document(stack, "leaving.txt"), document(stack, "staying.txt")
+    docs, index = stack["docs"], stack["index"]
+    assert docs.rebuild_vector_store_from_vault() == 2
+    listed = {row["document_id"] for row in index.read_corpus_manifest(docs.DOCUMENT_INDEX_DIR)["documents"]}
+    assert listed == {leaving["job"].id, staying["job"].id}, "a rebuild keeps each document's id"
+    assert docs.remove_document_details(leaving["job"].id)["status"] == "complete"
+    assert search() == [staying["job"].stored_name]
+
+
+def test_removing_a_document_finds_the_entry_an_older_rebuild_made(stack, search):
+    """Rebuilds before 5.6 gave each document a new id in the index, which its removal never looked for."""
+    leaving, staying = document(stack, "leaving.txt"), document(stack, "staying.txt")
+    docs, service = stack["docs"], stack["service"]
+    with pytest.MonkeyPatch.context() as older:
+        older.setattr(type(service), "list_document_records", lambda self: [])
+        assert docs.rebuild_vector_store_from_vault() == 2
+    assert search() == sorted([leaving["job"].stored_name, staying["job"].stored_name])
+
+    result = docs.remove_document_details(leaving["job"].id)
+
+    assert result["status"] == "complete" and search() == [staying["job"].stored_name]
+    assert not list((docs.DOCUMENT_INDEX_DIR / "retired").iterdir()), "its text goes from the index folder too"
+
+
+def test_a_document_removed_while_search_is_rebuilt_stays_out(stack, search, monkeypatch):
+    leaving, staying = document(stack, "leaving.txt"), document(stack, "staying.txt")
+    docs, index = stack["docs"], stack["index"]
+    publish = index.publish_document
+    calls = []
+    def publish_then_remove(*args, **kwargs):
+        value = publish(*args, **kwargs)
+        calls.append(value)
+        if len(calls) == 2:
+            assert docs.remove_document_details(leaving["job"].id)["status"] == "complete"
+        return value
+    monkeypatch.setattr(index, "publish_document", publish_then_remove)
+    assert docs.rebuild_vector_store_from_vault() == 1
+    assert search() == [staying["job"].stored_name]
+
+
+def test_remove_all_leaves_a_vault_copy_the_person_edited_and_still_finishes(stack, search):
+    edited, plain = document(stack, "edited.txt"), document(stack, "plain.txt")
+    edited["raw"].write_bytes(b"Synthetic document in the person's own words")
+    result = stack["docs"].clear_documents_details()
+    assert result["status"] == "complete" and not stack["service"].list_document_records()
+    assert edited["raw"].read_bytes() == b"Synthetic document in the person's own words"
+    assert {"kind": "externally_edited_raw", "path": str(edited["raw"])} in result["retained_copies"]
+    assert not plain["raw"].exists()
+    with pytest.raises(ValueError, match="No valid text"):
+        stack["docs"].rebuild_vector_store_from_vault()  # The document was removed, whichever version is there.
+
+
+def test_remove_all_carries_on_after_a_vault_file_was_in_use(stack, monkeypatch):
+    first, second = document(stack, "first.txt"), document(stack, "second.txt")
+    docs, rename = stack["docs"], os.rename
+    def in_use(source, target, *args, **kwargs):
+        if Path(source) == second["raw"]:
+            raise PermissionError("synthetic file in use")
+        return rename(source, target, *args, **kwargs)
+    monkeypatch.setattr(os, "rename", in_use)
+    failed = docs.clear_documents_details()
+    assert failed["status"] == "partial"
+    assert second["raw"].read_bytes() == second["content"] and not first["raw"].exists()
+    monkeypatch.setattr(os, "rename", rename)
+    result = docs.clear_documents_details(removal_id=failed["removal_id"])
+    assert result["status"] == "complete" and owned(stack) == []
+    kept = {Path(row["path"]).read_bytes() for row in result["retained_copies"] if row["kind"] == "raw_copy"}
+    assert kept == {first["content"], second["content"]}
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_remove_all_with_the_vault_away_is_safe_to_run_again(stack, search, tmp_path, enabled):
+    document(stack, "first.txt"), document(stack, "second.txt")
+    stack["wiki"].set_enabled(enabled)
+    vault, away = stack["wiki"].get_vault_path(), tmp_path / "unplugged"
+    os.rename(vault, away)
+    vault.write_bytes(b"")  # As an unplugged drive: nothing there, and nothing can be made there.
+    result = stack["docs"].clear_documents_details()
+    # With the vault on, the memories' own pages there wait for it.
+    assert result["status"] == ("partial" if enabled else "complete")
+    vault.unlink()
+    os.rename(away, vault)
+    if enabled:
+        result = stack["docs"].clear_documents_details(removal_id=result["removal_id"])
+        assert result["status"] == "complete" and owned(stack) == []
+    else:
+        assert len(owned(stack)) == 2, "nobody is told to try again, so a rebuild must leave them out"
+    kept = document(stack, "kept.txt")
+    assert stack["docs"].rebuild_vector_store_from_vault() == 1
+    assert search() == [kept["job"].stored_name]
+
+
+def test_bulk_clear_moves_the_vault_copies_and_is_retryable(stack):
     first, second = document(stack, "first.txt"), document(stack, "second.txt")
     result = stack["docs"].clear_documents_details()
     assert result["status"] == "complete"
     assert result["derived_entities_removed"] == 2
-    assert first["raw"].read_bytes() == first["content"]
-    assert second["raw"].read_bytes() == second["content"]
+    assert not first["raw"].exists() and not second["raw"].exists()
     assert not stack["service"].list_document_records()
     assert stack["docs"].clear_documents_details(removal_id=result["removal_id"]) == result
 
@@ -363,7 +513,8 @@ def test_bulk_partial_failure_retries_remaining_target_and_counts(stack, monkeyp
     monkeypatch.setattr(kg, "delete_entities_by_source", fail_second)
     failed = docs.clear_documents_details()
     assert failed["status"] == "partial"
-    assert first["raw"].exists() and second["raw"].exists()
+    assert not first["raw"].exists() and first["content"] in {
+        Path(row["path"]).read_bytes() for row in failed["retained_copies"] if row["kind"] == "raw_copy"}
     monkeypatch.setattr(kg, "delete_entities_by_source", original_delete)
     result = docs.clear_documents_details(removal_id=failed["removal_id"])
     assert result["status"] == "complete" and result["derived_entities_removed"] == 2
@@ -723,3 +874,33 @@ def test_bulk_clear_never_forgets_finished_queue_rows(stack):
     result = stack["docs"].clear_documents_details()
     assert result["status"] == "complete"
     assert stack["service"].get_job(job.id).status == "failed"
+
+
+@pytest.mark.parametrize("end", ["failed", "cancelled"])
+def test_a_document_whose_source_start_up_set_aside_in_5_5_can_be_removed(stack, end):
+    """5.5's start-up moved the source of a listed document to recovery_orphans once its queue row was cleared, and
+    removing it then ended partial. This version's start-up puts it back first."""
+    docs, service, index = stack["docs"], stack["service"], stack["index"]
+    doc = document(stack, active=True)
+    job = doc["job"]
+    service.transition_job(job.id, end)
+    with service._connect() as conn:
+        conn.execute("DELETE FROM document_batches WHERE id=?", (job.batch_id,))  # Clear finished, as reviewed.
+        conn.commit()
+    conn.close()
+    aside = service.root / "recovery_orphans" / f"staging-{job.id}-20261220T101500123456"
+    aside.parent.mkdir(parents=True, exist_ok=True)
+    os.rename(Path(job.staged_path).parent, aside)
+    assert [row["document_id"] for row in service.list_document_records()] == [job.id]
+
+    service = stack["jobs"].DocumentJobService(service.data_dir)  # The updated app starts.
+    service.recover_unfinished()
+    result = docs.remove_document_details(job.id)
+    assert result["status"] == "complete" and result["removed"]
+    assert not service.list_document_records()
+    assert not index.read_corpus_manifest(docs.DOCUMENT_INDEX_DIR)["documents"] and not doc["live"].exists()
+    assert stack["kg"].get_entity(doc["entity"]["id"]) is None and not doc["article"].exists()
+    kept = service.root / "retired" / result["removal_id"] / job.stored_name
+    assert kept.read_bytes() == doc["content"]
+    assert {"kind": "document_source", "path": str(kept)} in result["retained_copies"]
+    assert not aside.exists() and not Path(job.staged_path).exists()

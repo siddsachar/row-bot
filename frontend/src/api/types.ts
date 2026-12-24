@@ -46,6 +46,8 @@ export type DownloadsMovePlan = Wire.DownloadsMovePlan;
 export type StorageView = Wire.StorageView;
 /** A project (5.6): related chats with shared instructions and settings. */
 export type ProjectView = Wire.ProjectView;
+export type ProjectDocument = Wire.ProjectDocument;
+export type ProjectDocumentList = Wire.ProjectDocumentList;
 export type StorageAreaView = Wire.StorageAreaView;
 export type StorageFreeUp = Wire.StorageFreeUp;
 /** What the outputs list shows (W3): one chat's or every chat's, made, uploads or working files. */
@@ -845,6 +847,8 @@ export interface ClientTransport {
     query: string,
     conversation?: string,
     cursor?: string,
+    /** One project's chats; `none`: chats in no project (5.6 P6). */
+    project?: string,
     signal?: AbortSignal,
   ): Promise<Wire.SearchPage>;
   openConversation?(
@@ -866,6 +870,12 @@ export interface ClientTransport {
     body: Wire.ConversationComposerQuery,
     signal?: AbortSignal,
   ): Promise<Wire.ConversationComposer>;
+  /** How much of each draft file the chat's model would see (H1). */
+  attachmentFit?(
+    conversation: string,
+    body: Wire.AttachmentFitRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.AttachmentFitView>;
   composerCommand?(
     conversation: string,
     body: Wire.SlashCommandRead,
@@ -876,6 +886,31 @@ export interface ClientTransport {
     body: Wire.SettingChangeUndoRequest,
     signal?: AbortSignal,
   ): Promise<Wire.SettingChangeUndoResult>;
+  usedMemories?(
+    conversation: string,
+    message_id: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.UsedMemoriesView>;
+  holdUsedMemoryForReview?(
+    conversation: string,
+    body: Wire.UsedMemoryHoldRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.UsedMemoryHoldResult>;
+  undoHoldUsedMemory?(
+    conversation: string,
+    body: Wire.UsedMemoryHoldRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.UsedMemoryHoldResult>;
+  forgetSavedMemory?(
+    conversation: string,
+    body: Wire.SavedMemoryForgetRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.SavedMemoryUndoResult>;
+  restoreSavedMemory?(
+    conversation: string,
+    body: Wire.SavedMemoryUndoRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.SavedMemoryUndoResult>;
   guidePage?(route: string, signal?: AbortSignal): Promise<Wire.GuidePageView>;
   library?(
     kind: 'artifact' | 'workspace',
@@ -1019,6 +1054,10 @@ export interface ClientTransport {
     entity: string,
     signal?: AbortSignal,
   ): Promise<Wire.KnowledgeEntityDetail>;
+  knowledgeEntityProvenance?(
+    entity: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.KnowledgeMemoryProvenance>;
   knowledgeRecalls?(signal?: AbortSignal): Promise<Wire.KnowledgeRecallPage>;
   knowledgeChangeLog?(
     signal?: AbortSignal,
@@ -1166,6 +1205,27 @@ export interface ClientTransport {
     project: string,
     signal?: AbortSignal,
   ): Promise<Wire.ProjectRestoreResult>;
+  /** A project's documents (5.6 P4): documents from Knowledge its chats search. */
+  listProjectDocuments?(
+    project: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.ProjectDocumentList>;
+  addProjectDocuments?(
+    project: string,
+    body: Wire.ProjectDocumentsAddRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.ProjectDocumentList>;
+  updateProjectDocument?(
+    project: string,
+    document: string,
+    body: Wire.ProjectDocumentUpdateRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.ProjectDocumentList>;
+  removeProjectDocument?(
+    project: string,
+    document: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.ProjectDocumentList>;
   /** The Home Board (generative UI): pinned surfaces; pin one; unpin one. */
   board?(signal?: AbortSignal): Promise<Wire.BoardView>;
   pinToBoard?(
@@ -1266,7 +1326,7 @@ export interface ClientTransport {
   videoBrand?(signal?: AbortSignal): Promise<Wire.VideoBrand>;
   /** What conversations wait for (5.3.1); a stopped one starts nothing. */
   waits?(signal?: AbortSignal): Promise<Wire.WaitPage>;
-  stopWait?(waitId: string): Promise<Wire.WaitPage>;
+  stopWait?(waitId: string, keepalive?: boolean): Promise<Wire.WaitPage>;
   controlWatch?(
     waitId: string,
     body: Wire.WatchControl,
@@ -1378,7 +1438,16 @@ export interface ClientTransport {
     area: string,
     signal?: AbortSignal,
   ): Promise<Wire.StorageFreeUp>;
-  freeUpStorage?(area: string): Promise<Wire.StorageFreeUp>;
+  freeUpStorage?(
+    area: string,
+    include?: Wire.StorageFreeUpRequest['include'],
+  ): Promise<Wire.StorageFreeUp>;
+  /** R11: a document processing copy set aside, put back; or all of them deleted now. */
+  putBackStorageHeld?(
+    area: string,
+    holdId: string,
+  ): Promise<Wire.StorageFreeUp>;
+  deleteStorageHeld?(area: string): Promise<Wire.StorageFreeUp>;
   openStorageFolder?(area: string): Promise<Wire.StorageOpenResult>;
   removeProjectsPython?(): Promise<Wire.DownloadsLocationView>;
   rowBotSandboxes?(signal?: AbortSignal): Promise<Wire.RowBotSandboxPage>;
@@ -1440,6 +1509,8 @@ export interface ClientTransport {
     enabled: boolean,
     signal?: AbortSignal,
   ): Promise<Wire.SystemDiagnosis>;
+  /** Copy diagnostics (P2-10): the text shown before it is copied. */
+  diagnosticsCopy?(signal?: AbortSignal): Promise<Wire.DiagnosticsCopy>;
   installCount?(signal?: AbortSignal): Promise<Wire.InstallCountSnapshot>;
   chooseInstallCount?(
     enabled: boolean,
@@ -1466,6 +1537,11 @@ export interface ClientTransport {
   ): Promise<Wire.MigrationApplyReceipt>;
   migrationReceipt?(
     commandId: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.MigrationApplyReceipt>;
+  restoreMigrationKey?(
+    commandId: string,
+    request: Wire.MigrationKeyRestoreRequest,
     signal?: AbortSignal,
   ): Promise<Wire.MigrationApplyReceipt>;
   githubAccess?(signal?: AbortSignal): Promise<Wire.GitHubAccessSnapshot>;
@@ -1529,6 +1605,7 @@ export interface ClientTransport {
     signal?: AbortSignal,
   ): Promise<Wire.LocalModelRuntimeView>;
   settingsDownloads?(signal?: AbortSignal): Promise<Wire.SettingsDownloadsView>;
+  searchHealth?(signal?: AbortSignal): Promise<Wire.SearchHealthView>;
   speechModels?(signal?: AbortSignal): Promise<Wire.SpeechModelsView>;
   installSpeechModel?(
     body: Wire.SpeechModelInstallRequest,
@@ -1570,6 +1647,18 @@ export interface ClientTransport {
     command: Wire.KnowledgeMaintenanceCommand,
     signal?: AbortSignal,
   ): Promise<Wire.KnowledgeMaintenanceReceipt>;
+  undoKnowledgeForget?(
+    command: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.KnowledgeForgetUndoReceipt>;
+  knowledgeForgetCopies?(
+    source: Wire.KnowledgeForgetSource,
+    signal?: AbortSignal,
+  ): Promise<Wire.KnowledgeForgetCopies>;
+  deleteKnowledgeForgetCopy?(
+    command: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.KnowledgeForgetCopyDeleted>;
   knowledgeRelations?(
     entity: string,
     cursor?: string,

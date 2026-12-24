@@ -116,3 +116,84 @@ def test_ci_ok_passes_only_when_every_required_job_did() -> None:
     assert "success|skipped" in gate["steps"][0]["run"]
     # A push to main is never cancelled, so every main commit gets a result.
     assert workflow["concurrency"]["cancel-in-progress"] == "${{ github.event_name == 'pull_request' }}"
+
+
+def _group(template: str, values: dict[str, str]) -> str:
+    """A concurrency group as Actions writes it for these values of its expressions."""
+    return re.sub(r"\$\{\{\s*([\w.]+)\s*\}\}", lambda found: values[found[1]], template)
+
+
+def test_the_nightlys_installer_calls_and_a_run_by_hand_never_share_a_concurrency_group() -> None:
+    """Sharing one let a third queued run cancel the pending one: the RC nightly's Linux package job (L4F)."""
+    template = _load(Path(".github/workflows/installer-verify.yml"))["concurrency"]["group"]
+    nightly = _load(Path(".github/workflows/nightly.yml"))
+    calls = [job["with"] for job in nightly["jobs"].values()
+             if str(job.get("uses", "")).endswith("installer-verify.yml")]
+    assert len(calls) == 2
+    ref = "refs/heads/release/5.6.0"
+    groups = [_group(template, {"github.workflow": nightly["name"], "github.ref": ref,
+                                **{f"inputs.{name}": call.get(name, "false") for name in ("windows", "linux", "macos")}})
+              for call in calls]
+    by_hand = _group(template, {"github.workflow": "Installer Verify", "github.ref": ref,
+                                "inputs.windows": "true", "inputs.linux": "true", "inputs.macos": "true"})
+
+    assert len({*groups, by_hand}) == 3
+
+
+def test_browser_evidence_is_kept_when_a_run_fails_or_is_cancelled_at_its_limit() -> None:
+    """A weekly engine job cancelled at its time limit left no record of which specs ran (L4F)."""
+    uploads = [step for name in ("ci.yml", "nightly.yml")
+               for job in _load(Path(".github/workflows") / name)["jobs"].values()
+               for step in job.get("steps", []) if step.get("name") == "Upload browser evidence"]
+
+    assert len(uploads) == 3
+    assert all(step["if"] == "failure() || cancelled()" for step in uploads)
+
+
+def test_a_browser_smoke_shard_stops_itself_inside_its_steps_limits() -> None:
+    """A slow mirror took 16 minutes of a shard's 30, and the tests then ran silently into the job's limit: a
+    cancelled job says nothing. The run's own limit comes first, so it ends saying which tests were running."""
+    job = _load(Path(".github/workflows/ci.yml"))["jobs"]["browser-smoke"]
+    steps = {step.get("name"): step for step in job["steps"]}
+    install = steps["Install Chromium and its system libraries"]
+    smoke = steps["Browser smoke set (Chromium desktop, one shard)"]
+
+    minutes = {name: int(step["timeout-minutes"]) for name, step in (("install", install), ("smoke", smoke), ("job", job))}
+
+    assert int(smoke["env"]["ROW_BOT_BROWSER_TIMEOUT"]) < minutes["smoke"] * 60
+    assert minutes["install"] + minutes["smoke"] < minutes["job"]
+
+
+def test_the_catalog_check_can_only_read_and_holds_no_secret() -> None:
+    """It reads what strangers publish, so nothing it reads may reach a token that can write (Apps WP6)."""
+    workflow = _load(Path(".github/workflows/catalog-health.yml"))
+    assert _triggers(workflow) == {"schedule", "workflow_dispatch"}
+    check, keep = (entry["cron"] for entry in workflow["on"]["schedule"])
+    for cron in (check, keep):
+        assert cron.split()[2:4] == ["*", "*"] and cron.split()[4].isdigit()  # One day a week.
+    # The second day only reads the cache: nothing is probed twice a week.
+    assert workflow["jobs"]["report"]["if"] == f"github.event.schedule != '{keep}'"
+    assert workflow["jobs"]["remember"]["if"] == f"github.event.schedule == '{keep}'"
+    assert not any("run" in step for step in workflow["jobs"]["remember"]["steps"])
+    assert workflow["permissions"] == {"contents": "read"}
+    for name, job in workflow["jobs"].items():
+        assert "permissions" not in job, name  # No job asks for more.
+        assert "secrets" not in str(job), name
+        assert "timeout-minutes" in job, name
+        for step in job["steps"]:
+            if str(step.get("uses", "")).startswith("actions/checkout@"):
+                assert step["with"]["persist-credentials"] == "false"
+            assert set(step.get("env", {})) <= {"GITHUB_TOKEN"}, name
+            assert "${{" not in str(step.get("run", "")), name  # Nothing is pasted into a shell line.
+    script = [step for job in workflow["jobs"].values() for step in job["steps"] if "catalog_health.py" in str(step.get("run", ""))]
+    assert len(script) == 1
+
+
+def test_the_app_catalog_has_named_owners() -> None:
+    rules = [line.split() for line in Path(".github/CODEOWNERS").read_text(encoding="utf-8").splitlines()
+             if line.strip() and not line.startswith("#")]
+    owned = {rule[0]: rule[1:] for rule in rules}
+    for path in ("/src/row_bot/integrations/*.json", "/src/row_bot/integrations/pack.py",
+                 "/src/row_bot/mcp_client/recommended_servers.json", "/src/row_bot/mcp_client/registry_*.xz"):
+        assert owned.get(path), path
+        assert list(Path(".").glob(path.lstrip("/"))), path  # A rule for a file that moved protects nothing.

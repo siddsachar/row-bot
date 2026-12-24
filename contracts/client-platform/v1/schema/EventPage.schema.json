@@ -1592,6 +1592,29 @@
       "title": "FiguresBlock",
       "type": "object"
     },
+    "FromEditor": {
+      "additionalProperties": false,
+      "description": "The editor the person typed a message in (``row-bot mcp``, E4).",
+      "properties": {
+        "id": {
+          "pattern": "^[a-z][a-z0-9-]{0,31}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "title": "FromEditor",
+      "type": "object"
+    },
     "GenerationActivity": {
       "additionalProperties": false,
       "properties": {
@@ -3390,10 +3413,52 @@
       "title": "SandboxAsking",
       "type": "object"
     },
+    "SettingAction": {
+      "additionalProperties": false,
+      "description": "An action Row-Bot would take (no 'before'): its card asks \"{after}?\" with this verb, and says these.",
+      "properties": {
+        "declined": {
+          "maxLength": 240,
+          "minLength": 1,
+          "title": "Declined",
+          "type": "string"
+        },
+        "doing": {
+          "maxLength": 160,
+          "minLength": 1,
+          "title": "Doing",
+          "type": "string"
+        },
+        "verb": {
+          "maxLength": 40,
+          "minLength": 1,
+          "title": "Verb",
+          "type": "string"
+        }
+      },
+      "required": [
+        "verb",
+        "doing",
+        "declined"
+      ],
+      "title": "SettingAction",
+      "type": "object"
+    },
     "SettingChange": {
       "additionalProperties": false,
       "description": "A change to one of Row-Bot's settings, in words: the row's name, where it is, what it was and becomes.",
       "properties": {
+        "action": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SettingAction"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "after": {
           "maxLength": 240,
           "minLength": 1,
@@ -4235,6 +4300,18 @@
           "title": "Name",
           "type": "string"
         },
+        "no_app_from": {
+          "default": "",
+          "maxLength": 128,
+          "title": "No App From",
+          "type": "string"
+        },
+        "publisher": {
+          "default": "",
+          "maxLength": 160,
+          "title": "Publisher",
+          "type": "string"
+        },
         "tool": {
           "default": "",
           "maxLength": 128,
@@ -4449,7 +4526,8 @@
             "pinned_surface",
             "row_bot_sandbox",
             "sandbox_reply",
-            "computer_use_setup"
+            "computer_use_setup",
+            "memory_saved"
           ],
           "title": "Kind",
           "type": "string"
@@ -4473,6 +4551,25 @@
           "default": "",
           "maxLength": 64,
           "title": "Media Kind",
+          "type": "string"
+        },
+        "memory_action": {
+          "default": "",
+          "enum": [
+            "",
+            "added",
+            "updated",
+            "replaced",
+            "unchanged"
+          ],
+          "title": "Memory Action",
+          "type": "string"
+        },
+        "memory_id": {
+          "default": "",
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9_-]{0,128}$",
+          "title": "Memory Id",
           "type": "string"
         },
         "newly_active": {
@@ -5001,6 +5098,17 @@
           "title": "Cut Short",
           "type": "boolean"
         },
+        "from_editor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FromEditor"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "held": {
           "items": {
             "$ref": "#/$defs/HeldMessage"
@@ -5033,6 +5141,19 @@
             }
           ],
           "default": null
+        },
+        "live_row_id": {
+          "anyOf": [
+            {
+              "maxLength": 1024,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Live Row Id"
         },
         "message_id": {
           "anyOf": [
@@ -5174,6 +5295,18 @@
         "used_lesson": {
           "default": false,
           "title": "Used Lesson",
+          "type": "boolean"
+        },
+        "used_memories": {
+          "default": 0,
+          "maximum": 64,
+          "minimum": 0,
+          "title": "Used Memories",
+          "type": "integer"
+        },
+        "used_memories_all": {
+          "default": false,
+          "title": "Used Memories All",
           "type": "boolean"
         }
       },

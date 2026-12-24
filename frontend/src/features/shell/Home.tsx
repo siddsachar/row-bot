@@ -32,10 +32,12 @@ import { useOverlay } from '../../ui/overlays';
 import type {
   KnowledgeDreamState,
   KnowledgeMemoryQuery,
+  KnowledgeView,
 } from '../home/KnowledgeHome';
 import type { KnowledgeLifecycleAction } from '../home/KnowledgeReview';
 import type { BackgroundProcessesIo } from '../home/BackgroundProcesses';
-import OverviewHome from '../home/OverviewHome';
+import OverviewHome, { type KnowledgeCounts } from '../home/OverviewHome';
+import { useBackgroundReady } from '../../shell-settled';
 import PhoneNotificationsOffer from '../home/PhoneNotificationsOffer';
 import { BuddyPortrait } from '../buddy/BuddySurface';
 import { AppLink } from '../../ui/app-link';
@@ -48,7 +50,9 @@ import { loadedPage } from './loaded-page';
 import KnowledgeEditorDialog from '../knowledge/KnowledgeEditorDialog';
 import MemoryImportDialog from '../knowledge/MemoryImportDialog';
 import { memoryImportIO } from '../knowledge/memory-import-io';
-import MemoryReviewDialog from '../knowledge/MemoryReviewDialog';
+import MemoryReviewDialog, {
+  MemoryReview,
+} from '../knowledge/MemoryReviewDialog';
 import { memoryReviewIO } from '../knowledge/memory-review-io';
 import { neverUsed, type HomeVoice } from './new-chat';
 import { useAttention } from './needs';
@@ -104,6 +108,14 @@ const homeTabs = [
   'monitor',
   'insights',
   'learning',
+];
+/** Knowledge's views a link can open (`?tab=knowledge&view=…`). */
+const KNOWLEDGE_VIEWS: readonly KnowledgeView[] = [
+  'graph',
+  'list',
+  'documents',
+  'review',
+  'activity',
 ];
 /** Snapshots read in the last few seconds are reused when switching tabs. */
 const REUSE_MS = 20_000;
@@ -167,6 +179,12 @@ export default function Home({
   );
   const requestedView = search.get('view') ?? '';
   const memoryProject = search.get('project') ?? '';
+  // A link may open Knowledge on one view (?tab=knowledge&view=review).
+  const knowledgeView = KNOWLEDGE_VIEWS.find(
+    (item) => tab === 'knowledge' && item === requestedView,
+  );
+  const knowledgeDocument =
+    (tab === 'knowledge' && search.get('doc')) || undefined;
   const projects = useProjects(tab === 'knowledge');
   const projectNames = useMemo(
     () =>
@@ -257,6 +275,36 @@ export default function Home({
     );
     return () => abort.abort();
   }, [controller, identity, tab]);
+  // A phone's Home says how much Knowledge holds, once its first screen is up.
+  const backgroundReady = useBackgroundReady();
+  const [known, setKnown] = useState<KnowledgeCounts>({});
+  useEffect(() => {
+    if (!phone || !identity || !backgroundReady || tab !== 'overview') return;
+    const abort = new AbortController();
+    const count = (
+      key: keyof KnowledgeCounts,
+      read: Promise<{ availability: string; total: number | null }>,
+    ) =>
+      read.then(
+        (page) => {
+          if (abort.signal.aborted) return;
+          const total =
+            page.availability === 'missing' ? 0 : (page.total ?? undefined);
+          setKnown((value) => ({ ...value, [key]: total }));
+        },
+        // Its row still opens Knowledge; only the number is left out.
+        () => undefined,
+      );
+    void count(
+      'memories',
+      controller.savedEntities('', undefined, undefined, abort.signal),
+    );
+    void count(
+      'documents',
+      controller.savedDocuments('', undefined, undefined, abort.signal),
+    );
+    return () => abort.abort();
+  }, [backgroundReady, controller, identity, knowledgeReload, phone, tab]);
   const { value: attention, refresh: refreshAttention } =
     useAttention(loadAttention);
   const reloadMonitor = () => {
@@ -326,13 +374,10 @@ export default function Home({
     return () => abort.abort();
   }, [controller, graphLimit, identity, knowledgeReload, tab]);
   useEffect(() => {
-    // A phone's Home lists nothing from Monitor (its Today and Monitor stay on the computer).
-    if (
-      !['overview', 'monitor', 'knowledge'].includes(tab) ||
-      !identity ||
-      phone
-    )
-      return;
+    // A phone reads it only for Knowledge's Dream Cycle: its Home lists nothing
+    // from Monitor (its Today and Monitor stay on the computer).
+    const reads = phone ? ['knowledge'] : ['overview', 'monitor', 'knowledge'];
+    if (!reads.includes(tab) || !identity) return;
     const key = `${identity}:${monitorReload}`;
     if (
       monitorRead.current.key === key &&
@@ -666,11 +711,11 @@ export default function Home({
         </p>
       )}
       {phone && tab === 'knowledge' && (
-        // Your memories open from Settings › Memory on a phone (B4): the way back.
+        // Knowledge opens from Home's own row on a phone (5.6 E1): the way back.
         <header className="phone-home-back">
-          <AppLink to="/settings/knowledge" className="button ghost">
+          <AppLink to="/" className="button ghost">
             <ChevronLeft size={20} aria-hidden />
-            Memory
+            Home
           </AppLink>
         </header>
       )}
@@ -693,6 +738,7 @@ export default function Home({
                 <OverviewHome
                   board={<HomeBoard order={1} />}
                   conversations={usedConversations}
+                  reconnecting={state.status === 'reconnecting'}
                   setup={setup}
                   monitor={monitor}
                   loadTasks={identity ? loadTasks : undefined}
@@ -744,6 +790,7 @@ export default function Home({
                     chooseTab('workflows', taskId ? { workflow: taskId } : {})
                   }
                   onOpenTab={(next) => chooseTab(next)}
+                  knowledge={known}
                   refreshConversation={refreshConversation}
                   onResumeAgentWork={async (row) => {
                     await controller.intent(
@@ -793,6 +840,8 @@ export default function Home({
                   snapshot={knowledge}
                   projectNames={projectNames}
                   initialProject={memoryProject}
+                  initialView={knowledgeView}
+                  initialDocument={knowledgeDocument}
                   loading={knowledgeLoading}
                   error={knowledgeError}
                   reload={() => setKnowledgeReload((value) => value + 1)}
@@ -807,7 +856,17 @@ export default function Home({
                   }
                   onImport={() => setImporting(true)}
                   onDocuments={() => navigate('/settings/documents')}
-                  onReview={() => setReviewing({})}
+                  cleanUp={
+                    <MemoryReview
+                      io={reviewIO}
+                      refreshKey={knowledge?.revision}
+                      onChanged={() => setKnowledgeReload((value) => value + 1)}
+                    />
+                  }
+                  onMemorySettings={() => navigate('/settings/knowledge')}
+                  onSearchSettings={() =>
+                    navigate('/settings/documents#embedding')
+                  }
                   onMerge={mergeMemory}
                   onDelete={(id, subject) => deleteMemories([{ id, subject }])}
                   onDeleteMany={deleteMemories}
@@ -815,9 +874,11 @@ export default function Home({
                   listMemories={listMemories}
                   loadRecalls={controller.knowledgeRecalls}
                   loadChangeLog={controller.knowledgeChangeLog}
+                  loadProvenance={controller.knowledgeEntityProvenance}
                   onOpenConversation={openConversation}
                   dream={dreamState}
                   dreamLastRun={monitor?.dream.last_run ?? null}
+                  dreamRuns={monitor?.dream_journal}
                   onDream={dream}
                 />
               ),

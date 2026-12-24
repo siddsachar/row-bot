@@ -275,6 +275,77 @@ def _seed_conversations(state: dict) -> None:
     ]
 
 
+WORKSHOP_PROJECT = "docs-demo-project-workshop"
+# Projects (5.6): (id, name, icon, colour, description, instructions, [(chat id, title, minutes ago, ask, answer)]).
+_PROJECTS = [
+    (WORKSHOP_PROJECT, "Community Workshop", "graduation", "blue", "A free evening workshop on safer local AI",
+     "Write in plain English. Keep answers under 150 words. Venue: Community Hall, forty seats.", [
+         ("docs-demo-workshop-agenda", "Workshop agenda", 12, "Draft a 90-minute agenda for the workshop.",
+          "Here is a 90-minute agenda: welcome (10 min), how local models work (25 min), a hands-on try (40 min) "
+          "and questions (15 min)."),
+         ("docs-demo-workshop-volunteers", "Volunteer emails", 40, "Write a short thank-you to the volunteers.",
+          "Thank you for giving your evening to the workshop. Doors open at 18:00; we start at 18:30."),
+         ("docs-demo-workshop-slides", "Slides outline", 95, "Outline the slides for the hands-on part.",
+          "Six slides: what runs on your computer, picking a model, a first prompt, approvals, files, and next steps."),
+         ("docs-demo-workshop-room", "Room booking", 300, "What do we still need from the hall?",
+          "A projector, forty chairs and the room from 17:30 to 21:00."),
+     ]),
+    ("docs-demo-project-garden", "Balcony Garden", "sprout", "green", "Herbs and tomatoes on a small balcony",
+     "Suggest only plants that grow in pots.", [
+         ("docs-demo-garden-herbs", "Herb planting plan", 600, "Which herbs grow well together in one pot?",
+          "Basil, parsley and chives share a pot well; keep mint in its own."),
+         ("docs-demo-garden-watering", "Watering schedule", 1500, "How often should I water the tomatoes?",
+          "Water deeply every two to three days, and daily in a heatwave."),
+     ]),
+    ("docs-demo-project-books", "Book Club", "book", "violet", "Monthly reading and discussion notes", "", [
+         ("docs-demo-books-questions", "Discussion questions", 2900, "Suggest five discussion questions.",
+          "Here are five questions about the characters, the ending and the setting."),
+     ]),
+    ("docs-demo-project-rides", "Weekend Rides", "plane", "teal", "Cycling routes for the weekends", "", []),
+]
+# Existing demo memories learned in a project's chats (Projects keep them together; the count stays 36).
+_MEMORY_PROJECTS = {
+    **dict.fromkeys(("hall", "makers", "dryrun", "workshopday", "deck"), WORKSHOP_PROJECT),
+    **dict.fromkeys(("tomatoes", "basil", "watering"), "docs-demo-project-garden"),
+    **dict.fromkeys(("questions", "mystery"), "docs-demo-project-books"),
+}
+
+
+def _seed_chat_projects(state: dict) -> None:
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from row_bot import chat_projects, threads
+
+    for project_id, name, icon, colour, description, instructions, chats in _PROJECTS:
+        made = chat_projects.create_project(name, icon=icon, colour=colour, description=description,
+                                            instructions=instructions,
+                                            defaults={"approval_mode": "auto"} if project_id == WORKSHOP_PROJECT else None)
+        with sqlite3.connect(threads.DB_PATH) as conn:  # A fixed id, so the shots can open its page.
+            conn.execute("UPDATE chat_projects SET id = ? WHERE id = ?", (project_id, made["id"]))
+        for chat_id, title, minutes, ask, answer in chats:
+            threads.create_thread(title, thread_id=chat_id, approval_mode="auto", name_source="manual")
+            threads.append_checkpoint_messages(chat_id, [HumanMessage(content=ask), AIMessage(content=answer)])
+            moment = _ago(minutes=minutes).isoformat()
+            with sqlite3.connect(threads.DB_PATH) as conn:
+                conn.execute("UPDATE thread_meta SET created_at = ?, updated_at = ? WHERE thread_id = ?",
+                             (moment, moment, chat_id))
+        if chats:
+            chat_projects.move_conversations([chat[0] for chat in chats], project_id)
+    coordinator = "docs-demo-workshop-coordinator"
+    threads.create_thread("Community Workshop coordinator", thread_id=coordinator, approval_mode="auto",
+                          name_source="manual")
+    threads.append_checkpoint_messages(coordinator, [
+        HumanMessage(content="Get everything ready for the workshop."),
+        AIMessage(content="I've asked Volunteer emails to send the thank-you and Slides outline to finish the slides."),
+    ])
+    chat_projects.move_conversations([coordinator], WORKSHOP_PROJECT)
+    chat_projects.make_coordinator(WORKSHOP_PROJECT, coordinator)
+    rides = chat_projects.get_project("docs-demo-project-rides") or {}
+    chat_projects.update_project("docs-demo-project-rides", expected_revision=str(rides.get("revision") or ""),
+                                 archived=True)
+    state["projects"] = [{"id": item[0], "name": item[1]} for item in _PROJECTS]
+
+
 def _seed_demo_files(data_dir: Path, state: dict) -> None:
     workspace = data_dir / "docs-demo-workspace"
     workspace.mkdir(parents=True, exist_ok=True)
@@ -325,7 +396,6 @@ def _seed_profiles_goals_and_agents(state: dict) -> None:
     goal = start_goal(
         state["goal"]["thread_id"],
         state["goal"]["objective"],
-        max_turns=state["goal"]["max_turns"],
     )
     with sqlite3.connect(Path(os.environ["ROW_BOT_DATA_DIR"]) / "tasks.db") as conn:
         conn.execute(
@@ -625,7 +695,8 @@ def _seed_knowledge_and_wiki(data_dir: Path, state: dict) -> None:
                 subject,
                 description,
                 tags="demo,documentation",
-                properties={"provenance": "docs demo fixture", "reviewed": True},
+                properties={"provenance": "docs demo fixture", "reviewed": True,
+                            **({"chat_project_id": _MEMORY_PROJECTS[key]} if key in _MEMORY_PROJECTS else {})},
                 source="docs-demo",
             )
             by_key[key] = entity["id"]
@@ -993,10 +1064,12 @@ def main() -> int:
     _seed_app_config(data_dir, first_run=first_run)
     if not first_run:
         _seed_conversations(state)
+        _seed_chat_projects(state)
         _seed_demo_files(data_dir, state)
         _seed_profiles_goals_and_agents(state)
-        _seed_chat_approval()
-        _seed_workflows(state)
+        if scenario != "projects":  # The Projects shots show the same world with nothing waiting on you.
+            _seed_chat_approval()
+            _seed_workflows(state)
         _seed_knowledge_and_wiki(data_dir, state)
         _seed_developer_workspace(data_dir, state)
         _seed_designer_project(state)

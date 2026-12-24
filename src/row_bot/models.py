@@ -90,6 +90,7 @@ def _maintained_context_limit(provider_id: str, model_name: str) -> int:
     bare = _runtime_model_name(model_name).split("/")[-1].lower()  # strip provider/ slug
     aliases = {
         "codex": "openai",
+        "chatgpt_siwc": "openai",
         "claude_subscription": "anthropic",
         "xai_oauth": "xai",
     }
@@ -185,6 +186,7 @@ _OPENCODE_REGISTRY_UNSET = object()
 REFRESHABLE_CLOUD_PROVIDER_IDS: tuple[str, ...] = (
     "openai",
     "codex",
+    "chatgpt_siwc",
     "ollama_cloud",
     "openrouter",
     "requesty",
@@ -200,7 +202,17 @@ REFRESHABLE_CLOUD_PROVIDER_IDS: tuple[str, ...] = (
     *PRESETS,
 )
 
-_SUBSCRIPTION_CATALOG_PROVIDER_IDS = frozenset({"codex", "claude_subscription", "xai_oauth"})
+_SUBSCRIPTION_CATALOG_PROVIDER_IDS = frozenset({"codex", "chatgpt_siwc", "claude_subscription", "xai_oauth"})
+
+
+def _chatgpt_siwc_status_infos() -> list:
+    """The official ChatGPT route's models as last fetched for this account (C1)."""
+    try:
+        from row_bot.providers.chatgpt_siwc import list_chatgpt_siwc_model_infos_for_status
+
+        return list_chatgpt_siwc_model_infos_for_status()
+    except Exception:
+        return []
 
 
 @dataclass(frozen=True)
@@ -384,7 +396,7 @@ def validate_context_size(value: object) -> int:
     return parsed
 
 
-_DATA_DIR = get_row_bot_data_dir()
+_DATA_DIR = get_row_bot_data_dir(create=False)  # made by the first save, not at import
 _SETTINGS_PATH = _DATA_DIR / "model_settings.json"
 _CLOUD_CACHE_PATH = _DATA_DIR / "cloud_models_cache.json"
 _CONTEXT_CATALOG_PATH = _DATA_DIR / "context_catalog_cache.json"
@@ -1823,6 +1835,7 @@ _PROVIDER_EMOJI: dict[str | None, str] = {
     "ollama": "☁️",
     "ollama_cloud": "☁️",
     "codex": "C",
+    "chatgpt_siwc": "C",
     "claude_subscription": "C",
     "xai_oauth": "X",
     "opencode_zen": "OZ",
@@ -1944,6 +1957,8 @@ def list_cloud_models(provider: str | None = None) -> list[str]:
                         seen.add(model_info.model_id)
             except Exception:
                 pass
+        if provider == "chatgpt_siwc":
+            models.extend(info.model_id for info in _chatgpt_siwc_status_infos() if info.model_id not in models)
         return models
     return list(_cloud_model_cache.keys())
 
@@ -2041,6 +2056,10 @@ def get_cloud_model_context(model_name: str) -> int:
                     return int(model_info.context_window)
         except Exception:
             pass
+    if provider_id == "chatgpt_siwc":
+        for model_info in _chatgpt_siwc_status_infos():
+            if model_info.model_id == runtime_model and model_info.context_window:
+                return int(model_info.context_window)
     return _catalog_or_heuristic(provider_id or "", runtime_model)
 
 
@@ -2118,6 +2137,13 @@ def is_cloud_vision_model(model_name: str) -> bool:
             )
         except Exception:
             return False
+    if parsed and parsed[0] == "chatgpt_siwc":
+        from row_bot.providers.capabilities import snapshot_supports_surface
+        return any(
+            model_info.model_id == runtime_model
+            and snapshot_supports_surface(model_info.capability_snapshot(), "vision")
+            for model_info in _chatgpt_siwc_status_infos()
+        )
     info = _cloud_cache_entry_for(model_name, parsed[0] if parsed else None)
     if not info:
         return False
@@ -2522,6 +2548,8 @@ def _fetch_cloud_models(provider: str) -> int:
         return _fetch_preset_models(provider, api_key)
     elif provider == "codex":
         return _fetch_codex_models()
+    elif provider == "chatgpt_siwc":
+        return _fetch_chatgpt_siwc_models()
     elif provider == "claude_subscription":
         return _fetch_claude_subscription_models()
     else:
@@ -3544,6 +3572,24 @@ def _fetch_codex_models() -> int:
     return count
 
 
+def _fetch_chatgpt_siwc_models() -> int:
+    """The official ChatGPT route's models: the account's own list (``GET /v1/models``), chat only (C1)."""
+    from row_bot.providers.catalog import model_info_to_cache_entry
+    from row_bot.providers.chatgpt_siwc import list_chatgpt_siwc_model_infos
+
+    try:
+        infos = list_chatgpt_siwc_model_infos(force_refresh=True)
+    except Exception as exc:
+        logger.warning("Failed to fetch the official ChatGPT route's models: %s", exc)
+        return 0
+    if not infos:
+        return 0
+    entries = {info.selection_ref: model_info_to_cache_entry(info) for info in infos}
+    count = _replace_provider_cloud_cache_entries("chatgpt_siwc", entries)
+    logger.info("Fetched %d chatgpt_siwc models", count)
+    return count
+
+
 def _fetch_claude_subscription_models() -> int:
     """Populate the Claude plan's models from Claude Code's own model list."""
     from row_bot.providers.catalog import model_info_to_cache_entry
@@ -3768,6 +3814,8 @@ def _cloud_model_available_after_refresh(model_name: str) -> bool:
             )
         except Exception:
             logger.debug("Could not validate xAI OAuth default model after refresh", exc_info=True)
+    if provider_id == "chatgpt_siwc":
+        return any(model_info.model_id == parsed_model for model_info in _chatgpt_siwc_status_infos())
     return False
 
 

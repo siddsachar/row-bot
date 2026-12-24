@@ -155,6 +155,11 @@ def _get_current_weather(location: str) -> str:
 #  Forecast
 # ---------------------------------------------------------------------------
 
+def _weather(location: str, days: int = 0) -> str:
+    """Now, or a forecast of *days* days: get_current_weather and get_weather_forecast before tools audit WP3."""
+    return _get_weather_forecast(location, days) if days and days > 0 else _get_current_weather(location)
+
+
 def _get_weather_forecast(location: str, days: int = 3) -> str:
     """Return a daily weather forecast for *location* (1-14 days)."""
     days = max(1, min(days, 14))
@@ -259,45 +264,19 @@ class WeatherTool(BaseTool):
 
     def as_langchain_tools(self) -> list:
 
-        class _CurrentInput(BaseModel):
-            location: str = Field(
-                description=(
-                    "City or place name to get current weather for. "
-                    "Examples: 'London', 'New York', 'Tokyo, Japan'."
-                )
-            )
-
-        class _ForecastInput(BaseModel):
-            location: str = Field(
-                description=(
-                    "City or place name to get the forecast for. "
-                    "Examples: 'London', 'New York', 'Tokyo, Japan'."
-                )
-            )
-            days: int = Field(
-                default=3,
-                description="Number of forecast days (1-14). Default: 3.",
-            )
+        class _WeatherInput(BaseModel):
+            location: str = Field(description="City or place, e.g. 'Tokyo, Japan'.")
+            days: int = Field(default=0, description="0 or left out: now. 1-14: a daily forecast of that many days.")
 
         return [
             StructuredTool.from_function(
-                func=_get_current_weather,
-                name="get_current_weather",
+                func=_weather,
+                name="weather",
                 description=(
-                    "Get current weather conditions for a location — temperature, "
-                    "feels-like, humidity, wind, precipitation, UV index."
+                    "Current weather for a place (temperature, feels-like, humidity, wind, rain, UV), or a daily "
+                    "weather forecast with days (highs/lows, chance of rain, wind, UV, sunrise/sunset)."
                 ),
-                args_schema=_CurrentInput,
-            ),
-            StructuredTool.from_function(
-                func=_get_weather_forecast,
-                name="get_weather_forecast",
-                description=(
-                    "Get a daily weather forecast for a location (1-14 days). "
-                    "Includes highs/lows, precipitation chance, wind, UV, "
-                    "sunrise/sunset times."
-                ),
-                args_schema=_ForecastInput,
+                args_schema=_WeatherInput,
             ),
         ]
 

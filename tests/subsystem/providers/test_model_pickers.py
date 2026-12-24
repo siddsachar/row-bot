@@ -101,7 +101,7 @@ def saved_state(tmp_path, monkeypatch):
                          (cache, "refresh_model_catalog_cache")):
         monkeypatch.setattr(module, name, lambda *_a, **_kw: pytest.fail("a picker read contacted a provider"))
 
-    vision = SimpleNamespace(model="", enabled=True, camera_index=0)
+    vision = SimpleNamespace(model="", enabled=True, camera_index=0, watch_route="frames")
     monkeypatch.setattr(models, "get_current_model", lambda: "")
     monkeypatch.setattr(models, "get_context_policy", lambda ref, **_kw: SimpleNamespace(
         policy_kind="provider", native_max=None, effective_context=0, warning=""))

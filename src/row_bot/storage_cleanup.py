@@ -9,6 +9,9 @@ Nothing else is ever touched: never the person's chats, files, media, models or 
 never a sandbox's own folder (its own Row-Bot cleans up after itself), and never a link. Video drafts are the
 video projects' own to keep. Each pass that deletes something, or gives a sandbox notice, says so in Activity.
 
+Document processing copies the person set aside in Settings › Storage (``document_copies``) are deleted here 30
+days later; Settings › Storage can put them back until then, or delete them at once.
+
 Settings › Storage frees one area now by the same rule (``free_up``), after showing what goes (``leftovers``).
 Only there, as the person's own choice, does the rule reach the backups in the workspace's Backups folder: they
 are the person's safety net, so the daily pass leaves them. It also offers, once, to delete the second copies of
@@ -228,6 +231,46 @@ def free_up(area: str, *, now: float | None = None) -> list[Leftover]:
     return gone
 
 
+def _copies_words(kinds: list[str], sizes: list[int]) -> str:
+    from row_bot import document_copies
+
+    return ", ".join(words for _kind, words, _size in document_copies.counted(kinds, sizes))
+
+
+def set_aside_document_copies(*, include: frozenset[str] = frozenset(), now: float | None = None) -> list:
+    """Settings › Storage › Free up for the document processing copies: set aside for 30 days, said in Activity."""
+    from row_bot import disk_space, document_copies
+
+    moved = document_copies.set_aside(include=include, now=now)
+    if moved:
+        size = sum(copy.size for copy in moved)
+        when = time.strftime("%d %b %Y", time.strptime(document_copies.deleted_on(now), "%Y-%m-%d")).lstrip("0")
+        _note("Set aside document processing copies",
+              f"Set aside {_copies_words([copy.kind for copy in moved], [copy.size for copy in moved])} "
+              f"({disk_space.size_words(size)}). They're deleted on {when}; until then Settings › Storage › "
+              "Document processing copies can put them back.")
+    return moved
+
+
+def _say_held_deleted(gone: list, why: str) -> None:
+    from row_bot import disk_space
+
+    if gone:
+        size = sum(item.size for item in gone)
+        _note("Deleted document processing copies",
+              f"Deleted {_copies_words([item.kind for item in gone], [item.size for item in gone])} "
+              f"({disk_space.size_words(size)}) {why}.")
+
+
+def delete_held_document_copies() -> list:
+    """Settings › Storage: delete what is set aside now, as the person's choice; said in Activity."""
+    from row_bot import document_copies
+
+    gone = document_copies.delete_held()
+    _say_held_deleted(gone, "set aside earlier")
+    return gone
+
+
 def clean_up(*, now: float | None = None) -> dict[str, int]:
     """Apply the rule to each kind, and the idle-sandbox rule; what went, as counts by kind and bytes freed."""
     from row_bot import sandboxes
@@ -235,6 +278,14 @@ def clean_up(*, now: float | None = None) -> dict[str, int]:
     moment = time.time() if now is None else now
     gone = _delete_all(leftovers(now=moment))
     _say_deleted(gone)
+    try:
+        from row_bot import document_copies
+
+        expired = document_copies.delete_held(older_than_days=document_copies.HOLD_DAYS, now=moment)
+        _say_held_deleted(expired, f"set aside {document_copies.HOLD_DAYS} days ago")
+    except Exception:
+        logger.warning("Set-aside document processing copies weren't checked", exc_info=True)
+        expired = []
     try:
         deleted, noticed = sandboxes.sweep_idle(now=moment)
     except Exception:
@@ -251,5 +302,6 @@ def clean_up(*, now: float | None = None) -> dict[str, int]:
     counts: dict[str, int] = {}
     for item in gone:
         counts[item.words[1]] = counts.get(item.words[1], 0) + 1
-    return {**counts, "bytes_freed": sum(item.size for item in gone), "sandboxes_deleted": len(deleted),
+    return {**counts, "bytes_freed": sum(item.size for item in gone) + sum(item.size for item in expired),
+            "document_copies_deleted": len(expired), "sandboxes_deleted": len(deleted),
             "sandboxes_noticed": len(noticed)}

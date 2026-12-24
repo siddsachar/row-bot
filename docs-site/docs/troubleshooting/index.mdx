@@ -45,7 +45,7 @@ Start with what Row-Bot already tells you. The sidebar's attention indicator app
 ## Chat, Tool, And Approval Problems
 
 - Check the model picker, the composer's **Mode** (Agent or Chat only), the conversation's agent profile, its **Approvals** setting, and the enabled tools.
-- If an action is waiting, approve or deny it in the conversation, from the sidebar's attention indicator, or from Overview. Approvals wait until you answer.
+- If an action is waiting, approve or deny it in the conversation, from the sidebar's attention indicator, or from Overview. Approvals wait until you answer, except a workflow run's: a newer run of that workflow replaces a run still waiting on its card.
 - If a step shows as skipped, it was denied and did not run.
 - If the sidebar says **View only on this computer**, this tab was opened by typing Row-Bot's address, so it can't change anything. Open Row-Bot from its window, or choose **Open in Browser** from its tray icon. See [Privacy And Safety](/docs/privacy-safety/#programs-on-this-computer-cant-act-as-you).
 - Ask Row-Bot to explain the last tool result if the transcript is unclear.
@@ -53,7 +53,7 @@ Start with what Row-Bot already tells you. The sidebar's attention indicator app
 
 ## Workflow Problems
 
-- Confirm the workflow is enabled, and that an earlier run isn't still waiting for approval: while one waits, the next scheduled run is skipped.
+- Confirm the workflow is enabled. If an earlier run is still working, the next scheduled run is skipped. If an earlier run is waiting for approval, the next run replaces it and withdraws that run's card, so answer approvals before the next run is due.
 - Run it once with **Run** before trusting a schedule.
 - Check delivery defaults and the channel's status in Monitor.
 
@@ -67,6 +67,8 @@ Start with what Row-Bot already tells you. The sidebar's attention indicator app
 
 - If Knowledge is empty, turn on memory in Settings › Memory or add documents in Settings › Documents.
 - If a memory is wrong, edit, merge or archive it in Home › Knowledge.
+- If Settings › Models › Search index says new memories are waiting to be added to search, leave it: Row-Bot adds them by itself, a minute later, then less often, and right after the search model downloads. Only a rebuild that failed says **Needs a rebuild**, with why (the disk is full, the search model didn't load, and so on).
+- If the search model's download stopped, Settings › Models says why (the disk is full, Hugging Face can't be reached, Windows didn't allow links, or Row-Bot can't write to its models folder) and shows **Partly downloaded**. Fix the cause and press **Download** again: the files already downloaded are kept.
 - Use Monitor's **Needs attention**, **History** and **Logs** for background issues, and **Copy diagnosis report** when asking for help.
 
 ## Apps And Skills
@@ -96,7 +98,7 @@ An app that isn't ready shows one status and one fix: the main action on its pag
 ### Catalogs And Proxies
 
 - **Couldn't update. The last copy is still used.**: the catalog couldn't be reached. Search keeps working with the last copy; choose **Update** again later.
-- Behind a proxy, Row-Bot sends catalog updates and **Search online catalogs** through the proxy set in Windows or macOS settings or in the `HTTPS_PROXY` environment variable. It doesn't run automatic proxy configuration (PAC) scripts, so set the proxy's address itself.
+- Behind a proxy, Row-Bot sends catalog updates, **Refresh catalogs** and **Search online catalogs** through the proxy set in Windows or macOS settings or in the `HTTPS_PROXY` environment variable. It doesn't run automatic proxy configuration (PAC) scripts, so set the proxy's address itself.
 - Logos, bundles downloaded from the Registry and app sign-ins connect directly, not through the proxy, so they fail on a network that allows only proxied traffic.
 
 ### Windows Connectors, Composio And App Views

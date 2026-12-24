@@ -48,6 +48,12 @@ _TRAILING = ".!?,;:。！？…"
 # quote, a list item's bullet, number or checkbox. A code fence line goes whole.
 _LINE_MARKUP = re.compile(r"^\s*(?:#{1,6}\s+|>\s*|(?:[-*+]|\d{1,3}[.)])\s+(?:\[[ xX]\]\s+)?)+")
 _FENCE = re.compile(r"^\s*(?:```|~~~)")
+# Markdown inside a line that means nothing in a title (A10): bold and strike-through
+# markers, code's backticks and a link's address; their words stay. A single * or _
+# stays, as it may be part of a word or a sum.
+_INLINE_PAIRED = re.compile(r"(\*\*|__|~~)(?=\S)(.+?)(?<=\S)\1")
+_INLINE_CODE = re.compile(r"`+([^`]+?)`+")
+_INLINE_LINK = re.compile(r"\[([^\]]+)\]\([^()\s]*\)")
 
 # The first message of each conversation still waiting for its first finished reply.
 _AWAITING_REPLY: dict[str, str] = {}
@@ -64,9 +70,11 @@ def _at_word(text: str) -> str:
 
 def _first_words(text: str) -> str:
     """The instant name: the message's first words, at most 60 characters, without the
-    Markdown that starts its lines ("1. Plan" names it "Plan")."""
+    Markdown that starts its lines ("1. Plan" names it "Plan") or marks words inside them
+    ("**Plan** my trip" names it "Plan my trip")."""
     lines = (_LINE_MARKUP.sub("", line) for line in str(text or "").splitlines() if not _FENCE.match(line))
-    return _at_word(" ".join(lines)).rstrip(" ,;:-")
+    words = _INLINE_LINK.sub(r"\1", _INLINE_CODE.sub(r"\1", " ".join(lines)))
+    return _at_word(_INLINE_PAIRED.sub(r"\2", words)).rstrip(" ,;:-")
 
 
 def _clean_title(raw: str) -> str:

@@ -1074,6 +1074,57 @@ def test_a_failed_download_is_reported_as_failed_not_unconfirmed(api, monkeypatc
     assert receipt.status_code == 200 and receipt.json() == body
 
 
+def test_a_search_model_download_that_stopped_says_why_and_that_download_again_carries_on(api, monkeypatch):
+    """Not "couldn't be downloaded. Check your connection": the disk was full, and the files it has are kept."""
+    import errno
+
+    from row_bot import embedding_providers
+
+    client, headers, _data, _ = api
+    snapshot = client.get(BASE, headers=headers).json()
+    request = {
+        "settings_revision": snapshot["revision"],
+        "page": "documents",
+        "field": "local_model.download",
+        "value": True,
+    }
+    review = _review(client, headers, request)
+
+    def full(*_args, **_kwargs):
+        raise RuntimeError("snapshot_download failed") from OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(embedding_providers, "download_local_embedding_model", full)
+    result = _execute(client, headers, request, review, str(uuid4()))
+
+    assert result.status_code == 200, result.text
+    body = result.json()
+    assert body["status"] == "rejected" and body["code"] == "settings_action_failed"
+    assert body["action_result"]["message"] == "The search model couldn't be downloaded: the disk is full."
+    assert body["action_result"]["remediation"] == (
+        "Free some space, then press Download again: what's already downloaded is kept.")
+
+
+def test_settings_says_what_the_search_model_needs_beside_its_own_buttons(api, monkeypatch):
+    """Home and a chat name the page with Download and Repair; on that page the row has them."""
+    from row_bot.application import settings_snapshot
+    from row_bot.data_paths import get_row_bot_data_dir
+
+    client, headers = api[0], api[1]
+    didnt_load = settings_snapshot._INDEX_FAILURE_WORDS["local_model_failed"]
+    for detail, in_place in (
+        (settings_snapshot.MODEL_GONE, " any more. Download it again. Memories are still saved"),
+        (settings_snapshot.MODEL_NOT_YET, " yet. Download it. Memories are still saved"),
+        (settings_snapshot.MODEL_PARTLY_DOWNLOADED, " downloaded. Download finishes it. Memories are still saved"),
+        (didnt_load, " didn't load. Repair it, then Rebuild."),
+    ):
+        monkeypatch.setattr(settings_snapshot, "memory_index_status",
+                            lambda _path, *, model=None, detail=detail: {"state": "missing", "detail": detail})
+        shown = client.get(BASE, headers=headers).json()["documents"]["memory_index"]["detail"]
+        assert in_place in shown and "Settings ›" not in shown
+        elsewhere = settings_snapshot.memory_index_for(get_row_bot_data_dir())["detail"]
+        assert f" in {settings_snapshot.SEARCH_MODEL_PLACE}" in elsewhere
+
+
 def test_set_up_voice_reviews_what_it_downloads_and_runs_once(api, monkeypatch):
     """Set up voice (5.5.1): one reviewed action for what Talk, Dictate and spoken replies still need."""
     from row_bot.application import settings_commands
@@ -1199,7 +1250,7 @@ def test_system_actions_are_reviewed_passive_and_execute_once(api, monkeypatch, 
     assert calls == [field]
 
 
-def test_computer_use_disclosure_and_check_are_explicit_and_recoverable(
+def test_computer_use_install_note_and_check_are_explicit_and_recoverable(
     api, monkeypatch
 ):
     from row_bot.computer_use import readiness
@@ -1217,33 +1268,17 @@ def test_computer_use_disclosure_and_check_are_explicit_and_recoverable(
 
     monkeypatch.setattr(readiness, "run_cua_diagnostics", check)
     snapshot = client.get(BASE, headers=headers).json()
-    assert (
-        snapshot["system"]["computer_use"]["disclosure_text"]
-        == readiness.DISCLOSURE_TEXT
-    )
+    # No notice to accept (S12): one plain line next to Install says Cua's telemetry is off.
+    assert "telemetry and update check off" in snapshot["system"]["computer_use"]["install_note"]
+    assert "disclosure_acknowledged" not in snapshot["system"]["computer_use"]
     assert snapshot["system"]["computer_use"]["runtime_state"] == "disabled"
     # Left out, not null: a page left open by 5.5.1 refuses a field it doesn't know.
     assert "mac_permissions" not in snapshot["system"]["computer_use"]
     assert calls == []
     assert not (data / "computer_use_settings.json").exists()
 
-    accept = {
-        "settings_revision": snapshot["revision"],
-        "page": "system",
-        "field": "computer_use.disclosure_acknowledged",
-        "value": True,
-    }
-    review = _review(client, headers, accept)
-    assert "Cua Driver notice" in review["value_summary"]
-    assert not (data / "computer_use_settings.json").exists()
-    result = _execute(client, headers, accept, review, str(uuid4()))
-    assert result.status_code == 200, result.text
-    assert result.json()["snapshot"]["system"]["computer_use"][
-        "disclosure_acknowledged"
-    ]
-
     check = {
-        "settings_revision": result.json()["settings_revision"],
+        "settings_revision": snapshot["revision"],
         "page": "system",
         "field": "computer_use.check",
         "value": True,
@@ -1283,11 +1318,7 @@ def test_a_failed_cua_check_says_so_and_logs_why_without_the_user_name(api, monk
     monkeypatch.setattr(readiness, "run_cua_diagnostics", fail)
     monkeypatch.setattr(readiness, "test_local_computer_use", fail)
     snapshot = client.get(BASE, headers=headers).json()
-    accept = {"settings_revision": snapshot["revision"], "page": "system",
-              "field": "computer_use.disclosure_acknowledged", "value": True}
-    accepted = _execute(client, headers, accept, _review(client, headers, accept), str(uuid4()))
-    request = {"settings_revision": accepted.json()["settings_revision"], "page": "system", "field": field,
-               "value": True}
+    request = {"settings_revision": snapshot["revision"], "page": "system", "field": field, "value": True}
     review = _review(client, headers, request)
     caplog.set_level(logging.WARNING, logger="row_bot.application.settings_commands")
 
@@ -1325,8 +1356,7 @@ def test_a_rebuild_refused_by_the_search_model_says_why_and_how_to_fix_it(api, m
                                      "remediation": "Check it in Settings › Models, or save a new one."}
 
 
-def test_system_cua_override_requires_disclosure_and_redacts_path(api, monkeypatch):
-    from row_bot.application.settings_commands import _apply, _intent
+def test_system_cua_override_is_reviewed_and_redacts_its_path(api, monkeypatch):
     from row_bot.computer_use import readiness
 
     client, headers, data, _ = api
@@ -1342,14 +1372,6 @@ def test_system_cua_override_requires_disclosure_and_redacts_path(api, monkeypat
     assert request["value"] not in str(review)
     assert _tree(data) == before
 
-    with pytest.raises(readiness.CuaDisclosureRequired):
-        _apply(_intent(**request), validate=lambda: None)
-    assert _tree(data) == before
-
-    readiness.acknowledge_disclosure()
-    snapshot = client.get(BASE, headers=headers).json()
-    request["settings_revision"] = snapshot["revision"]
-    review = _review(client, headers, request)
     calls = []
 
     def fake_verify():
@@ -1643,7 +1665,7 @@ def _remote_command(remote, headers, handshake, request):
 
 @pytest.mark.parametrize(
     "field",
-    ["tunnel.start_main", "computer_use.check", "computer_use.disclosure_acknowledged"],
+    ["tunnel.start_main", "computer_use.check"],
 )
 def test_every_signed_in_device_sees_the_public_link_and_reviews_system_actions(
     tmp_path, monkeypatch, field
@@ -1947,6 +1969,49 @@ def test_each_snapshot_owned_page_has_a_reviewed_saved_mutation(
     for part in saved_path:
         saved = saved[part]
     assert saved == value
+
+
+@pytest.mark.parametrize("page", ["models", "documents"])
+def test_the_search_model_is_saved_from_models_or_documents(api, page):
+    """A1: Settings › Models › Search model sends the search model's fields; an older client still sends
+    them from Documents. Either way the one saved file changes, and the review names the page that asked."""
+    client, headers, data, _ = api
+    snapshot = client.get(BASE, headers=headers).json()
+    request = {"settings_revision": snapshot["revision"], "page": page,
+               "field": "embedding.local_model", "value": "nomic-v1.5"}
+    review = _review(client, headers, request)
+    assert review["page"] == page
+    response = _execute(client, headers, request, review)
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "completed"
+    assert json.loads((data / "embedding_config.json").read_text())["local_model"] == "nomic-v1.5"
+    assert response.json()["snapshot"]["documents"]["embedding"]["local_model"] == "nomic-v1.5"
+    # A review from one page doesn't carry out a change sent as the other's.
+    other = "documents" if page == "models" else "models"
+    latest = response.json()["snapshot"]["revision"]
+    again = {**request, "settings_revision": latest, "value": "qwen3-0.6b"}
+    moved = _execute(client, headers, {**again, "page": other}, _review(client, headers, again))
+    assert moved.status_code in {403, 409, 422}, moved.text
+    assert json.loads((data / "embedding_config.json").read_text())["local_model"] == "nomic-v1.5"
+
+
+def test_models_sends_only_the_search_model_s_fields(api, monkeypatch):
+    """The Models page is no back door to other pages' settings, and its actions run like Documents'."""
+    from row_bot.application import settings_commands
+
+    client, headers, data, _ = api
+    revision = client.get(BASE, headers=headers).json()["revision"]
+    for field, value in (("processing_model", ""), ("memory_enabled", False), ("shell.enabled", True)):
+        refused = client.post(BASE + "/review", headers=headers, json={
+            "settings_revision": revision, "page": "models", "field": field, "value": value})
+        assert refused.status_code == 422, field
+    calls = []
+    monkeypatch.setattr(settings_commands, "_run_documents_action", lambda action, root: calls.append(action))
+    request = {"settings_revision": revision, "page": "models", "field": "memory_index.rebuild", "value": True}
+    result = _execute(client, headers, request, _review(client, headers, request))
+    assert result.status_code == 200, result.text
+    assert result.json()["status"] == "completed"
+    assert calls == ["memory_index.rebuild"]
 
 
 def test_removed_trim_search_results_setting_loads_and_is_ignored(api):

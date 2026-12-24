@@ -1,7 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { homeOpened } from './phone-helpers';
 import { fileURLToPath } from 'node:url';
-import type { Locator, Page } from '@playwright/test';
+import type { Locator, Page, TestInfo } from '@playwright/test';
 import {
   accessibility,
   assertNoOverflow,
@@ -65,6 +64,23 @@ test.afterEach(async ({ page }) => {
   await fixture(page, '/__e1_fixture/local-runtime/restore');
   await fixture(page, '/__p10_fixture/first-run/restore');
 });
+
+async function shootBothSchemes(page: Page, info: TestInfo, name: string) {
+  for (const scheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await assertNoOverflow(page);
+    await screenshot(page, info, `${name}-${scheme}`);
+  }
+  await page.emulateMedia({ colorScheme: null });
+}
+
+/** After Use, the first chat opens with its one suggested message (P2-2). */
+async function expectFirstChat(page: Page) {
+  await expect(page.locator('.chat-empty-first-message')).toBeVisible({
+    timeout: 15_000,
+  });
+  await expect(page).toHaveURL(/\/app-v2\/conversations\/[^/?]+/);
+}
 
 test('with nothing running here, setup leads with Row-Bot’s download, open and recommended (P1-3)', async ({
   page,
@@ -237,13 +253,54 @@ test('On this computer: what is running first, every way to run models as an equ
   await assertNoOverflow(page);
   await reviewShots(page, '4-download-progress', row);
 
+  // A models folder too deep for Windows to start the program: how short its path must be, and where to change it.
+  await fixture(
+    page,
+    '/__e1_fixture/local-runtime/failed?failure=path_too_long_models&fits=172',
+  );
+  await expect(row.getByRole('alert')).toHaveText(
+    'Windows can’t start llama.cpp from your models folder: its path is too long. Choose a models folder of 172 characters or fewer, such as C:\\RowBot, in Settings › Storage.',
+    { timeout: 10_000 },
+  );
+  // A setting to change, not a download to try again.
+  await expect(
+    row.getByRole('link', { name: 'Open Settings › Storage' }),
+  ).toHaveAttribute('href', /\/settings\/storage#downloads-location$/);
+  await expect(row.getByRole('button', { name: /^Download/ })).toHaveCount(0);
+  await assertNoOverflow(page);
+  await reviewShots(page, '4b-path-too-long', row);
+
   await fixture(page, '/__e1_fixture/local-runtime/installed');
   await expect(
     page.getByText('Qwen3.8 27B · 2-bit is on this computer and ready.'),
   ).toBeVisible({ timeout: 10_000 });
   await reviewShots(page, '5-ready', row);
   await page.getByRole('button', { name: 'Use Qwen3.8 27B · 2-bit' }).click();
-  await expect(homeOpened(page)).toBeVisible({ timeout: 15_000 });
+  await expectFirstChat(page);
+  await shootBothSchemes(page, testInfo, 'first-chat');
+
+  // Setup Center with no goals picked (as on a new install; the fixture seeds
+  // some, so they're unticked here): no count and no "To do" chips (P2-4).
+  await page.goto('/app-v2/setup');
+  const setup = page.getByRole('region', { name: 'Setup Center' });
+  const goals = setup.getByRole('region', { name: 'Your goals' });
+  await expect(setup.getByRole('progressbar')).toBeVisible();
+  for (
+    let left = await goals.getByRole('checkbox', { checked: true }).count();
+    left > 0;
+    left--
+  ) {
+    await goals.getByRole('checkbox', { checked: true }).first().click();
+    await expect(goals.getByRole('checkbox', { checked: true })).toHaveCount(
+      left - 1,
+    );
+  }
+  await expect(setup.getByText(/Every area is optional\./)).toBeVisible();
+  // The shots show the page at rest, not the last tile still under the pointer.
+  await page.mouse.move(0, 0);
+  await expect(setup.getByRole('progressbar')).toHaveCount(0);
+  await expect(setup.getByText('To do', { exact: true })).toHaveCount(0);
+  await shootBothSchemes(page, testInfo, 'setup-center-after-first-run');
 });
 
 test('on a phone, a long model name truncates in its row and the page never scrolls sideways (W2)', async ({
@@ -302,7 +359,7 @@ test('Use on a found server’s model connects it and makes the model the defaul
     .getByRole('list', { name: 'LM Studio models' })
     .getByRole('button', { name: /qwen3\.8-27b/ })
     .click();
-  await expect(homeOpened(page)).toBeVisible({ timeout: 15_000 });
+  await expectFirstChat(page);
 });
 
 test('Ollama running with models shows under Found, beside the other ways', async ({

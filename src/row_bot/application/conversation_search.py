@@ -56,8 +56,11 @@ def _readable(service: Any, conversation_id: str) -> bool:
 
 
 def search(service: Any, query: str, *, conversation_id: str | None = None,
-           cursor: str | None = None, limit: int = 25) -> dict:
+           cursor: str | None = None, limit: int = 25, project: str = "") -> dict:
     """Search all public history, returning bounded results and scan continuation.
+
+    ``project`` keeps one project's chats (``none``: chats in no project), as the
+    Library's list does (5.6 P6).
 
     Titles are library metadata, already read whole for the revision, so every
     title is matched at once; messages are read newest first, bounded per page.
@@ -74,7 +77,13 @@ def search(service: Any, query: str, *, conversation_id: str | None = None,
         _require_readable(service, conversation_id)
     with closing(sqlite3.connect(threads.DB_PATH)) as conn:
         revision = _library_revision(conn)
-        signature = hashlib.sha256(json.dumps([query.casefold(), conversation_id, revision]).encode()).hexdigest()
+        scope = ""
+        if project:
+            from row_bot.chat_projects import projects_revision
+
+            # A project deleted or restored changes which chats are in it, though no chat's own row changed.
+            scope = project + ":" + projects_revision(conn)
+        signature = hashlib.sha256(json.dumps([query.casefold(), conversation_id, revision, scope]).encode()).hexdigest()
         phase, after, offset, checkpoint = "title", "", 0, ""
         if cursor:
             values = _decode(cursor)
@@ -85,12 +94,17 @@ def search(service: Any, query: str, *, conversation_id: str | None = None,
                     or offset < 0 or not isinstance(checkpoint, str) or _version != 2):
                 raise ClientPlatformError("cursor_expired")
         # The pinned revision fixes this order for every page of one search.
+        in_project = ("" if not project else
+                      "AND chat_project_id NOT IN (SELECT id FROM chat_projects WHERE deleted_at='') "
+                      if project == "none" else
+                      "AND chat_project_id=? AND chat_project_id IN (SELECT id FROM chat_projects WHERE deleted_at='') ")
         rows = conn.execute(
             "SELECT thread_id,name FROM thread_meta "
             + ("WHERE thread_id=? " if conversation_id else "WHERE COALESCE(thread_type,'')<>'proactive' ")
+            + in_project
             + "ORDER BY CASE WHEN COALESCE(pinned_at,'')<>'' THEN 1 ELSE 0 END DESC,"
             "COALESCE(updated_at,'') DESC,thread_id DESC",
-            (conversation_id,) if conversation_id else (),
+            ((conversation_id,) if conversation_id else ()) + ((project,) if project and project != "none" else ()),
         ).fetchall()
     order = [identity for identity, _title in rows]
     if after and after not in order:

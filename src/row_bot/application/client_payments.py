@@ -8,8 +8,9 @@
 - ``add_allowance`` / ``pause_allowance`` / ``delete_allowance``: payees the person lets Row-Bot pay without asking.
 - ``link_sign_in`` / ``link_sign_out``: Link's own sign-in page and phrase; Row-Bot never sees Link's password.
 
-Only the person changes any of this, here in the app: no tool, workflow, reviewer or Hands-off can. Nothing here
-carries a card number. Reading creates no payments file while there is none.
+Only the person changes any of this, here in the app: no tool, workflow, reviewer or Hands-off can, apart from Pause,
+which Row-Bot may also do when asked in a chat (``self_settings``' ``pause_payments``, approved by the chat's level):
+it only stops payments. Resume stays the person's. Nothing here carries a card number. Reading creates no payments file while there is none.
 """
 
 from __future__ import annotations
@@ -139,6 +140,12 @@ def update_settings(changes: dict[str, Any]) -> dict[str, Any]:
         # Payments go on only with a monthly limit: with none, nothing would pay.
         raise ClientPlatformError("invalid_command")
     payments.save_settings(updated)
+    if updated.enabled != saved.enabled:
+        # The next turn's tools offer Pause payments, or stop offering it (self_settings.offered_ids). A turn already
+        # running keeps the tools it was given.
+        from row_bot.channels.registry import clear_agent_cache_if_loaded
+
+        clear_agent_cache_if_loaded()
     return read_payments()
 
 

@@ -7,13 +7,13 @@ import json
 import re
 import urllib.parse
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
 
+from row_bot.integrations import pack
 from row_bot.mcp_client.conflicts import conflicts_for_entry
 from row_bot.mcp_client.logging import log_event
 
-CATALOG_PATH = Path(__file__).with_name("recommended_servers.json")
+CATALOG_PATH = pack.part("recommended_servers.json")
 DEFAULT_TIMEOUT = 3
 
 
@@ -62,6 +62,11 @@ def _load_curated_catalog() -> list[MarketplaceEntry]:
     if not isinstance(raw, list):
         log_event("mcp.catalog.invalid", level=30, path=str(CATALOG_PATH), error="catalog root must be a list")
         return []
+    try:  # The recipes the app catalog writes itself, from each vendor's own reviewed address.
+        from row_bot.integrations import recipes
+        raw = raw + recipes.written(item.get("id") for item in raw if isinstance(item, dict))
+    except ValueError as exc:
+        log_event("mcp.catalog.ways_invalid", level=30, error=str(exc))
     entries = [_entry_from_mapping(item) for item in raw if isinstance(item, dict)]
     return [entry for entry in entries if entry is not None]
 

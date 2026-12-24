@@ -82,18 +82,19 @@ Useful secret-free checks are:
 ```bash
 docker compose -f compose.yaml exec row-bot row-bot access list
 docker compose -f compose.yaml exec row-bot row-bot access doctor --host 127.0.0.1
-docker compose -f compose.yaml logs --tail 200 row-bot
 ```
+
+The logs help too (`docker compose -f compose.yaml logs --tail 200 row-bot`), but they aren't secret-free until someone owns the server: until then, every start prints the one-time setup code, and a sign-in link with it when `ROW_BOT_PUBLIC_URL` is set. Whoever enters that code becomes the owner, so keep the logs to yourself until you've signed in.
 
 Do not paste invitation URLs, cookies, provider credentials, or unredacted logs into issues or chat.
 
 ## Finish Setup And Install Private Knowledge Search
 
-First launch is the same in desktop, source, and Docker installations: answer **How should Row-Bot think?** to choose your first model. Private knowledge search uses **Mixedbread Embed Large v1**, a separate local model for semantic memory and document search, as a 671 MB download you start from Settings → Documents (Setup Center links there). The download requires internet access to Hugging Face and does not upload documents or memories.
+First launch is the same in desktop, source, and Docker installations: answer **How should Row-Bot think?** to choose your first model. Private knowledge search uses **Mixedbread Embed Large v1**, a separate local model for semantic memory and document search, as a 671 MB download you start from Settings → Models › Search model (Setup Center links there). The download requires internet access to Hugging Face and does not upload documents or memories.
 
-In Docker, the downloaded files live in the `/data` cache, so the named volume preserves them across restarts and container replacement. Install it for the recommended semantic search experience. Until then, Row-Bot still works and uses bounded lexical and graph fallback; install the model from [Settings → Documents](/docs/settings/documents) under **Search model files**.
+In Docker, the downloaded files live in the `/data` cache, so the named volume preserves them across restarts and container replacement. Install it for the recommended semantic search experience. Until then, Row-Bot still works and uses bounded lexical and graph fallback; install the model from [Settings → Models](/docs/settings/models#search-model) under **Search model**.
 
-<Screenshot id="settings-documents" alt="Row-Bot Documents settings showing the local search model and its download, retry, repair and rebuild controls." caption="Settings → Documents shows where search runs, the search model, and the Download, Retry, Repair and Rebuild actions." />
+<Screenshot id="settings-models" alt="Row-Bot Models settings, whose defaults end with the search model." caption="Settings → Models lists the defaults; the last, Search model, has where search runs and the Download, Retry, Repair and Rebuild actions." />
 
 After changing an embedding provider or model, rebuild the document and memory vectors from this screen. A cloud embedding provider is a separate opt-in choice and sends the indexed text to that provider; the recommended default stays local after the initial download.
 
@@ -346,9 +347,9 @@ Revoked, expired, or device-revoked credentials stay invalid.
 
 There are three distinct Developer execution cases:
 
-1. **Row-Bot installed on a host:** Docker Sandbox can use the host's supported Docker runtime when it is available. Local mode remains an explicit workspace choice.
-2. **The official Row-Bot application container:** Developer Docker Sandbox is unavailable and fails closed. The image contains no Docker daemon or CLI, and you must not mount the host Docker socket. Local mode can use only a workspace path you explicitly mount into the application container.
-3. **An approved Custom Tool inside the application container:** risky approved execution deliberately uses Local mode inside that same container against the selected visible path. It is not a nested Docker sandbox and is not a silent fallback from a requested Docker workspace.
+1. **Row-Bot installed on a host:** Developer Studio's container mode can use the host's supported Docker runtime when it is available. Local mode remains an explicit workspace choice.
+2. **The official Row-Bot application container:** Developer Studio's container mode is unavailable and fails closed. The image contains no Docker daemon or CLI, and you must not mount the host Docker socket. Local mode can use only a workspace path you explicitly mount into the application container.
+3. **An approved Custom Tool inside the application container:** risky approved execution deliberately uses Local mode inside that same container against the selected visible path. It is not a nested container and is not a silent fallback from a requested Docker workspace.
 
 The container has no native tray/window, native desktop Computer Use, physical host microphone or speaker, camera, display server, or GPU by default. Browser-local voice and bundled headless browser automation remain available. Selected local models and runtimes are explicit downloads into `/data`; cache growth depends on what the owner installs and uses.
 

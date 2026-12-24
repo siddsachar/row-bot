@@ -81,6 +81,8 @@ type Props = {
   onDeleteConversation: () => void;
   /** Learning (preview): "Don't learn from this chat", as in the sidebar item's menu (FL11). */
   learningMenu?: MenuAction | null;
+  /** "Forget what Row-Bot learned from this chat" and "Bring back…" (5.6 F2); none in an incognito chat. */
+  forgetMenu?: readonly MenuAction[];
   onOpenSuggestion: (suggestion: ClientPanelSuggestion) => void;
   onDismissSuggestion: (suggestion: ClientPanelSuggestion) => void;
   /** A phone's context line, first in the details (B2). */
@@ -121,6 +123,7 @@ export default function ConversationContextRail({
   onManageBrowser,
   onDeleteConversation,
   learningMenu = null,
+  forgetMenu = [],
   onOpenSuggestion,
   onDismissSuggestion,
   contextLine,
@@ -322,6 +325,7 @@ export default function ConversationContextRail({
                 onSelect: onManageBrowser,
               },
               ...(learningMenu ? [learningMenu] : []),
+              ...forgetMenu,
               {
                 label: 'Delete conversation',
                 icon: <Trash2 size={16} />,

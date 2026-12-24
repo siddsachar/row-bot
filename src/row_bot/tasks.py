@@ -1,25 +1,21 @@
-"""Tasks — scheduled and on-demand agent actions with optional channel delivery.
+"""Workflows, stored as *tasks*: chats that run on their own, by hand, on a schedule or once at a set time.
 
-A *task* is a named action (one or more prompts) that can run manually,
-on a recurring schedule, or once at a specific time.  Tasks subsume both
-the old "workflow" concept (multi-step prompt chains) and the old "timer"
-concept (notify-only one-shot reminders).
+A workflow is a chat that runs on its own (F31): each run sends the workflow's messages to its own conversation
+as chat turns (``workflow_turns``), with every tool a chat has and the conversation's approval level. A reminder
+(``notify_only``) only notifies.
 
-Key features beyond v2.2.0 workflows
--------------------------------------
-* Cron expressions via APScheduler ``CronTrigger``
-* One-shot ``at`` field (ISO datetime) for "remind me at 3 PM" style tasks
-* ``notify_only`` flag — fire a desktop / channel notification without
-  invoking the agent (replaces timer_tool)
-* ``delivery_channel`` / ``delivery_target`` — send results to Telegram
-  or Email in addition to the always-on desktop + in-app notification
-* ``model_override`` — per-task model selection
-* ``persistent_thread_id`` — opt-in to reuse the same conversation thread
-  across runs
+What a workflow keeps
+---------------------
+* ``schedule`` — daily, weekly, weekdays, weekends, an interval, a cron expression (APScheduler
+  ``CronTrigger``) or a one-shot delay; ``at`` — one future local date and time
+* ``notify_only`` — a desktop or channel notification without a chat turn
+* ``delivery_channel`` / ``delivery_target`` — also send the result through a connected channel, besides the
+  in-app notification
+* ``model_override`` — the workflow's own model
+* ``persistent_thread_id`` — the workflow's ongoing conversation, where each run is a dated turn
 
-Storage: SQLite at ``~/.row-bot/tasks.db``.
-Migration: on first import, existing ``workflows.db`` data is migrated
-automatically and the old file is kept as a backup.
+Storage: SQLite ``tasks.db`` in the data folder (``data_paths.get_tasks_db_path``). An old ``workflows.db`` is
+migrated on first import and kept as a backup.
 """
 
 from __future__ import annotations
@@ -57,12 +53,12 @@ logger = logging.getLogger(__name__)
 # ── Subtask Depth Tracking ───────────────────────────────────────────────────
 _subtask_depth_var: ContextVar[int] = ContextVar("subtask_depth", default=0)
 # ── Persistence ──────────────────────────────────────────────────────────────
-_DATA_DIR = get_row_bot_data_dir()
-_DATA_DIR.mkdir(parents=True, exist_ok=True)
+# The database is made, repaired and migrated on first use (``_get_conn``), not at import.
+_DATA_DIR = get_row_bot_data_dir(create=False)
 # Two connections switching a new file to WAL at once: SQLite refuses one at once,
 # without waiting ("database is locked"), so connections switch one at a time.
 _WAL_SWITCH_LOCK = threading.Lock()
-_DB_PATH = str(get_tasks_db_path())
+_DB_PATH = str(get_tasks_db_path(create_parent=False))
 _OLD_WF_DB = str(_DATA_DIR / "workflows.db")
 _TASK_CONFIG_PATH = str(_DATA_DIR / "task_config.json")
 _SCHEMA_VERSION = 1
@@ -120,7 +116,9 @@ _CREATE_TABLE_SQL = {
             always_ask          TEXT DEFAULT '[]',
             send_results        TEXT DEFAULT 'every_run',
             disabled_reason     TEXT DEFAULT '',
-            re_enabled_at       TEXT DEFAULT ''
+            re_enabled_at       TEXT DEFAULT '',
+            say_to_run          TEXT DEFAULT '[]',
+            chat_project_id     TEXT DEFAULT ''
         )
     """,
     "task_runs": """
@@ -280,6 +278,11 @@ _COLUMN_MIGRATIONS = {
         ("disabled_reason", "TEXT DEFAULT ''"),
         # When it was last turned back on: a failure streak counts only the runs since.
         ("re_enabled_at", "TEXT DEFAULT ''"),
+        # Say to run (5.6): up to three phrases the person set, a JSON list; said alone in Talk, one starts
+        # a run as Run now does (voice.phrases). Only the person's editor sets them, never a model's tool.
+        ("say_to_run", "TEXT DEFAULT '[]'"),
+        # The project its runs land in (5.6 P7): where its conversation starts, while it has none yet.
+        ("chat_project_id", "TEXT DEFAULT ''"),
     ],
     "task_runs": [
         ("finished_at", "TEXT"),
@@ -332,7 +335,7 @@ _REQUIRED_COLUMNS = {
         "advanced_mode", "agent_profile_id", "profile_migration_status",
         "profile_migration_note", "profile_migration_snapshot_json",
         "workspace_id", "workspace_name", "timezone", "missed_runs", "always_ask", "send_results",
-        "disabled_reason", "re_enabled_at",
+        "disabled_reason", "re_enabled_at", "say_to_run", "chat_project_id",
     },
     "task_runs": {
         "id", "task_id", "thread_id", "started_at", "finished_at", "status",
@@ -676,7 +679,36 @@ def _schema_retry(fn: F) -> F:
     return wrapper  # type: ignore[return-value]
 
 
+_ready_lock = threading.RLock()
+_ready_for: str | None = None
+_readying = threading.local()
+
+
+def _ensure_ready() -> None:
+    """Set up, repair and migrate the task database once per path, on first use.
+
+    Importing the module opens nothing: a plain ``import row_bot.tasks`` (a script, a test, a ``--help``)
+    once repaired whatever data folder the environment named. The set-up's own connections come back
+    through ``_get_conn`` and skip this while it runs.
+    """
+    global _ready_for
+    if _ready_for == _DB_PATH or getattr(_readying, "busy", False):
+        return
+    with _ready_lock:
+        if _ready_for == _DB_PATH:
+            return
+        _readying.busy = True
+        try:
+            _init_db()
+            _migrate_from_workflows()
+            _convert_step_workflows_best_effort()
+            _ready_for = _DB_PATH
+        finally:
+            _readying.busy = False
+
+
 def _get_conn() -> sqlite3.Connection:
+    _ensure_ready()
     ensure_task_schema()
     return _raw_conn()
 
@@ -1088,10 +1120,6 @@ def _convert_step_workflows_best_effort() -> None:
         logger.warning("Saved workflows could not be converted to messages", exc_info=True)
 
 
-_init_db()
-_migrate_from_workflows()
-_convert_step_workflows_best_effort()
-
 
 # ── Template Variables ───────────────────────────────────────────────────────
 
@@ -1254,12 +1282,16 @@ def create_task(
     workspace_name: str = "",
     missed_runs: str = "skip",
     always_ask: list[str] | None = None,
+    say_to_run: list[str] | None = None,
+    chat_project_id: str = "",
 ) -> str:
     """Create a new task and return its ID.
 
     *delay_minutes* is a convenience for quick timers: it computes
     ``at = now + N minutes`` and automatically sets ``delete_after_run``
     so the LLM never needs to compute an ISO datetime.
+
+    *chat_project_id* is the project its runs land in (5.6 P7).
 
     Only ONE of *schedule*, *at*, *delay_minutes* may be provided.
     """
@@ -1329,9 +1361,9 @@ def create_task(
             "steps, safety_mode, concurrency_group, trigger, tools_override, channels, "
             "advanced_mode, agent_profile_id, profile_migration_status, "
             "profile_migration_note, profile_migration_snapshot_json, timezone, "
-            "workspace_id, workspace_name, missed_runs, always_ask) "
+            "workspace_id, workspace_name, missed_runs, always_ask, say_to_run, chat_project_id) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
-            "?, ?, ?, ?, ?)",
+            "?, ?, ?, ?, ?, ?, ?)",
             (
                 task_id, name, description, icon, json.dumps(prompts),
                 schedule, at, int(notify_only), notify_label,
@@ -1354,6 +1386,8 @@ def create_task(
                 str(workspace_name or ""),
                 missed_runs,
                 json.dumps(list(always_ask or [])),
+                json.dumps(list(say_to_run or [])),
+                str(chat_project_id or ""),
             ),
         )
         if validate is not None:
@@ -1419,6 +1453,7 @@ def iter_task_summary_snapshot() -> Iterator[dict[str, Any]]:
             "THEN json_array_length(t.prompts) ELSE 0 END AS step_count, "
             "substr(t.schedule, 1, 256) AS schedule, substr(t.at, 1, 80) AS at, "
             "substr(t.last_run, 1, 80) AS last_run, t.persistent_thread_id, "
+            "COALESCE(t.chat_project_id, '') AS chat_project_id, "
             # The schedule's own zone: its next run is at its wall-clock time there (RM3).
             "substr(COALESCE(t.timezone, ''), 1, 64) AS timezone, "
             "substr(COALESCE(t.disabled_reason, ''), 1, 32) AS disabled_reason, "
@@ -1634,11 +1669,11 @@ def update_task(
         "profile_migration_status", "profile_migration_note",
         "profile_migration_snapshot_json",
         "timezone", "workspace_id", "workspace_name", "missed_runs", "always_ask", "send_results",
-        "disabled_reason",
+        "disabled_reason", "say_to_run", "chat_project_id",
     }
     if expected_revision is not None and set(kwargs) - {
         "name", "description", "icon", "prompts", "schedule", "at", "enabled",
-        "notify_only", "notify_label", "channels", "timezone",
+        "notify_only", "notify_label", "channels", "timezone", "say_to_run", "chat_project_id",
     }:
         # The reviewed editor does not run legacy profile conversion or graph
         # rewrites before CAS. Existing unreviewed callers retain their API.
@@ -1701,10 +1736,12 @@ def update_task(
                 raise TaskMutationError("invalid_task_settings", task_id)
             if key == "send_results" and value not in SEND_RESULTS:
                 raise TaskMutationError("invalid_task_settings", task_id)
-            if key == "always_ask":
+            if key in ("always_ask", "say_to_run"):
                 value = list(value or [])
+            if key == "chat_project_id":
+                value = str(value or "")
             if key in ("prompts", "allowed_commands", "allowed_recipients",
-                       "skills_override", "steps", "trigger", "always_ask",
+                       "skills_override", "steps", "trigger", "always_ask", "say_to_run",
                        "tools_override", "channels", "profile_migration_snapshot_json"):
                 value = json.dumps(value, sort_keys=True) if value is not None else None
             if key in ("notify_only", "delete_after_run", "advanced_mode"):
@@ -1887,6 +1924,7 @@ def duplicate_task(task_id: str, *, new_task_id: str | None = None,
         safety_mode=task.get("safety_mode") or "block",
         channels=task.get("channels"),
         agent_profile_id=task.get("agent_profile_id"),
+        chat_project_id=task.get("chat_project_id") or "",
         apply_default_skills=False,
         enabled=False,
         **({"task_id": new_task_id} if new_task_id is not None else {}),
@@ -1926,6 +1964,7 @@ def _row_to_dict(row: sqlite3.Row) -> dict:
     d["workspace_id"] = str(d.get("workspace_id") or "")
     d["workspace_name"] = str(d.get("workspace_name") or "")
     d["timezone"] = str(d.get("timezone") or "")
+    d["chat_project_id"] = str(d.get("chat_project_id") or "")
     d["missed_runs"] = d.get("missed_runs") if d.get("missed_runs") in MISSED_RUN_RULES else "skip"
     d["send_results"] = d.get("send_results") if d.get("send_results") in SEND_RESULTS else "every_run"
     try:
@@ -1933,6 +1972,11 @@ def _row_to_dict(row: sqlite3.Row) -> dict:
     except (TypeError, ValueError):
         raw_ask = []
     d["always_ask"] = [str(item) for item in raw_ask if isinstance(item, str)] if isinstance(raw_ask, list) else []
+    try:
+        raw_said = json.loads(d.get("say_to_run") or "[]")
+    except (TypeError, ValueError):
+        raw_said = []
+    d["say_to_run"] = [str(item) for item in raw_said if isinstance(item, str)][:3] if isinstance(raw_said, list) else []
     return d
 
 
@@ -2857,6 +2901,7 @@ def _load_task_config() -> dict:
 
 
 def _save_task_config(data: dict) -> None:
+    pathlib.Path(_TASK_CONFIG_PATH).parent.mkdir(parents=True, exist_ok=True)
     with open(_TASK_CONFIG_PATH, "w") as f:
         json.dump(data, f, indent=2)
 
@@ -4065,6 +4110,47 @@ def _job_id(task_id: str) -> str:
     return f"task_{task_id}"
 
 
+def _live_project(project_id: object) -> str:
+    """*project_id* while that project is not deleted (archived ones still hold their chats), else ``""``."""
+    project_id = str(project_id or "")
+    if not project_id:
+        return ""
+    from row_bot.chat_projects import live_project_ids
+
+    return project_id if project_id in live_project_ids() else ""
+
+
+def workflow_project(task: Mapping[str, Any]) -> str:
+    """The project a workflow's runs land in (5.6 P7): its conversation's, once it has one (a move in the app
+    moves the workflow too), else the one chosen for it; ``""`` for none."""
+    thread_id = str(task.get("persistent_thread_id") or "")
+    if thread_id and not task.get("notify_only"):
+        from row_bot.threads import _thread_exists
+
+        if _thread_exists(thread_id):
+            from row_bot.chat_projects import project_of
+
+            return project_of(thread_id)
+    return _live_project(task.get("chat_project_id"))
+
+
+def place_workflow_conversation(task: Mapping[str, Any], project_id: str) -> None:
+    """Move a workflow's conversation, if it has one, into *project_id* (``""``: out of any) (5.6 P7)."""
+    thread_id = str(task.get("persistent_thread_id") or "")
+    if not thread_id or task.get("notify_only"):
+        return
+    from row_bot import chat_projects
+    from row_bot.threads import _thread_exists
+
+    if not _thread_exists(thread_id) or chat_projects.project_of(thread_id) == project_id:
+        return
+    try:
+        chat_projects.move_conversations([thread_id], project_id)
+    except chat_projects.ChatProjectError:
+        logger.info("Workflow %s: its conversation stays where it is (project %s refused it)",
+                    task.get("id"), project_id)
+
+
 def _prepare_task_thread(task: dict) -> str:
     """Canonical thread setup for firing a task.
 
@@ -4088,8 +4174,15 @@ def _prepare_task_thread(task: dict) -> str:
     # Every workflow has one conversation of its own; each run is a new turn in it (F31).
     if not thread_id or not _thread_exists(thread_id):
         thread_id = thread_id if thread_id and not _thread_write_blocked(thread_id) else uuid.uuid4().hex[:12]
+        # It starts in the workflow's project (5.6 P7), on the project's model unless the workflow has its own.
+        project_id = _live_project(task.get("chat_project_id"))
+        project_model = ""
+        if project_id and not task.get("model_override"):
+            from row_bot.application.chat_project_commands import new_chat_defaults
+
+            project_model = new_chat_defaults(project_id).model_ref
         create_thread(f"\u26a1 {task['name']}", thread_id=thread_id, name_source="manual",
-                      seed_default_skills=False)
+                      seed_default_skills=False, chat_project_id=project_id, model_override=project_model)
         update_task(task["id"], persistent_thread_id=thread_id)
     else:
         # Its name follows the workflow's; the chat moves up the list only when its run's turn starts
@@ -4108,8 +4201,9 @@ def _prepare_task_thread(task: dict) -> str:
 def _on_task_fire(task_id: str, late_for: str = "") -> None:
     """Callback invoked by APScheduler when a task's trigger fires.
 
-    A recurring run never starts while the workflow's last run still waits
-    for an approval: it is recorded as skipped instead, so runs don't pile up.
+    A run never starts while the workflow's last run is still going: it is
+    recorded as skipped instead, so runs don't pile up. A last run still
+    waiting on its approval card is replaced instead (``run_task_background``).
     *late_for*: the scheduled time this run missed while Row-Bot was closed (N9).
     """
     from row_bot.tools import registry as tool_registry
@@ -4425,7 +4519,7 @@ def start_task_scheduler() -> None:
             from row_bot.goals import settle_interrupted_goals
             settle_interrupted_goals()
         except Exception:
-            logger.warning("Could not pause goals left working", exc_info=True)
+            logger.warning("Could not settle the goals left working", exc_info=True)
         try:
             closed_since = scheduler_seen_at()
             note_scheduler_alive()
@@ -4541,6 +4635,7 @@ def set_global_approval_mode(mode: str) -> None:
     except (FileNotFoundError, json.JSONDecodeError):
         pass
     data["safety_mode"] = normalized
+    pathlib.Path(_RETRY_CONFIG_PATH).parent.mkdir(parents=True, exist_ok=True)
     with open(_RETRY_CONFIG_PATH, "w") as f:
         json.dump(data, f, indent=2)
 

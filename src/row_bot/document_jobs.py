@@ -1118,6 +1118,22 @@ class DocumentJobService:
             ).fetchone()
         return self.get_removal(str(row["id"])) if row else None
 
+    def removed_stored_names(self) -> set[str]:
+        """Row-Bot's own names (``collision_safe_stored_name``) for every document the person asked to remove,
+        however far the removal got. A document added again has a new name."""
+        with contextlib.closing(self._connect()) as conn:
+            removals = conn.execute("SELECT target, snapshot FROM document_removals").fetchall()
+            stored = {str(row["id"]): str(row["stored_name"])
+                      for row in conn.execute("SELECT id, stored_name FROM document_jobs")}
+        names: set[str] = set()
+        for row in removals:
+            snapshot = json.loads(row["snapshot"])
+            targets = snapshot.get("documents") or [] if row["target"] == "*" else [row["target"]]
+            names.update(stored[str(target)] for target in targets if str(target) in stored)
+            if snapshot.get("record"):
+                names.add(str(snapshot["record"]["stored_name"]))
+        return names - {""}
+
     def begin_removal(self, target: str, snapshot: dict, result: dict, *, removal_id: str) -> dict:
         """Persist recovery information before any removal effects."""
         if not re.fullmatch(r"[a-f0-9]{32}", removal_id):
@@ -1552,6 +1568,81 @@ class DocumentJobService:
                 staged.parent.rmdir()
         return completed
 
+    def drop_finished_work(self, job_id: str) -> bool:
+        """R11: a finished document's processing folder goes once its success is recorded.
+
+        ``work/<job>`` holds the copy parsing took of the saved source and the index built before it was
+        published. ``completed`` is final (no job leaves it), search reads the published index, and a rebuild
+        reads the vault's copies, so nothing reads the folder again. It goes only for a completed job whose
+        searchable record is saved and whose removal isn't under way; a failed, paused or unfinished job keeps
+        it for its retry. Called once the parser's snapshot is closed (Windows holds it open while parsing).
+
+        Two more guards, since it deletes. The kept source must be there, whole: the document's saved copy and,
+        with the vault on, the vault's copy, each with the size and hash the job recorded; otherwise the
+        folder stays. And only a real folder directly in ``work``, holding no link or junction, is deleted:
+        nothing is followed, and nothing outside ``work`` can be reached.
+        """
+        with self._write_lock:
+            try:
+                job = self.get_job(job_id)
+            except KeyError:
+                return False
+            if job.status != "completed" or self.latest_removal(job_id) is not None:
+                return False
+            with contextlib.closing(self._connect()) as conn, conn:
+                if conn.execute("SELECT 1 FROM document_records WHERE document_id=?", (job_id,)).fetchone() is None:
+                    return False
+            folder = self.work_root / job_id
+            if pathlib.Path(job_id).name != job_id or job_id in {".", ".."}:
+                return False
+            if not folder.exists() and not folder.is_symlink() and not os.path.isjunction(folder):
+                return True  # Already gone.
+            if not self._plain_folder(folder):
+                logger.warning("A finished document's processing folder holds a link, so it stays")
+                return False
+            missing = self._kept_source_missing(job)
+            if missing:
+                logger.warning("A finished document's processing copy stays: its %s copy isn't whole", missing)
+                return False
+            try:
+                shutil.rmtree(folder)
+            except OSError:
+                logger.warning("A finished document's processing copy couldn't be deleted yet", exc_info=True)
+                return False
+        return True
+
+    def _plain_folder(self, folder: pathlib.Path) -> bool:
+        """A real folder directly in ``work`` (not a link or junction), holding no link or junction anywhere."""
+        def linked(path: pathlib.Path) -> bool:
+            return path.is_symlink() or os.path.isjunction(path)
+
+        if linked(folder) or not folder.is_dir() or folder.parent != self.work_root or linked(self.work_root):
+            return False
+        for parent, names, files in os.walk(folder):
+            if any(linked(pathlib.Path(parent) / name) for name in (*names, *files)):
+                return False
+        return True
+
+    def _kept_source_missing(self, job: DocumentJob) -> str:
+        """Which kept copy of a finished document isn't whole ("" when both are): its saved copy in ``completed``
+        and, with the vault on, the vault's copy in ``raw``."""
+        kept = [("saved", self.completed_root / job.id / job.stored_name)]
+        try:
+            from row_bot import wiki_vault
+
+            if wiki_vault.is_enabled():
+                kept.append(("vault", wiki_vault.get_vault_path() / "raw" / job.stored_name))
+        except Exception:
+            return "vault"
+        for name, path in kept:
+            try:
+                if (path.is_symlink() or not path.is_file() or path.stat().st_size != job.size_bytes
+                        or self._source_hash(path) != job.content_sha256):
+                    return name
+            except OSError:
+                return name
+        return ""
+
     def mark_completed(self, job_id: str, *, validate: Callable[[], None] | None = None) -> DocumentJob:
         initial = self.get_job(job_id)
         if initial.batch_id.startswith("client_") and validate is None:
@@ -1683,6 +1774,7 @@ class DocumentJobService:
                         elif is_finalizing:
                             was_current = self._record_is_current(job, self.completed_root / job.id / job.stored_name)
                             self.mark_completed(job.id)
+                            self.drop_finished_work(job.id)
                             counts["finalization_recovered"] += not was_current
                         else:
                             self._owned_source_locations(job)
@@ -1812,6 +1904,7 @@ class DocumentJobService:
             conn.commit()
             if finalized:
                 result = self.mark_completed(target, validate=validate)
+                self.drop_finished_work(target)
                 with contextlib.closing(self._connect()) as final_conn, final_conn:
                     final_conn.execute("BEGIN IMMEDIATE")
                     validate()
@@ -1978,6 +2071,7 @@ class DocumentJobService:
                     conn.execute("UPDATE document_batches SET status='queued',cancel_requested=0,pause_requested=0,updated_at=? WHERE id=?",
                                  (self._now(), job.batch_id))
                 finalized = self.mark_completed(job_id)
+                self.drop_finished_work(job_id)
                 self.finalize_batch(job.batch_id)
                 return finalized
         if not pathlib.Path(job.staged_path).is_file():
@@ -2053,10 +2147,12 @@ class DocumentJobService:
                     ).fetchall()
                 )
                 conn.execute("DELETE FROM document_batches WHERE id=?", (batch_id,))
+            listed = {row[0] for row in conn.execute("SELECT document_id FROM document_records")}
             conn.commit()
         for row in job_rows:
             self._remove_owned_tree(self.work_root / row["id"], self.work_root)
-            self._remove_owned_tree(self.staging_root / row["id"], self.staging_root)
+            if row["id"] not in listed:  # A document in the library that never finished has its source there.
+                self._remove_owned_tree(self.staging_root / row["id"], self.staging_root)
         return len(batch_ids)
 
     def claim_next(self, owner: str, *, lease_seconds: int = LEASE_SECONDS) -> DocumentJob | None:
@@ -2286,6 +2382,8 @@ class DocumentJobService:
                 temp.unlink()
                 removed_temps += 1
         known_ids = {job.id for job in self.list_jobs()}
+        # In the library, but its queue row was cleared before it finished: its only source is in staging.
+        listed_ids = {str(record["document_id"]) for record in self.list_document_records()}
         recovered_orphans = 0
         orphan_root = self.root / "recovery_orphans"
         for owner, label in (
@@ -2296,6 +2394,7 @@ class DocumentJobService:
                 if (
                     not child.is_dir()
                     or child.name in known_ids
+                    or (label == "staging" and child.name in listed_ids)
                     or child.name.startswith("rebuild-")
                 ):
                     continue
@@ -2305,6 +2404,7 @@ class DocumentJobService:
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 os.replace(child, destination)
                 recovered_orphans += 1
+        self._put_back_listed_sources()
         return {
             **finalizations,
             "cancellations_acknowledged": acknowledged,
@@ -2314,6 +2414,39 @@ class DocumentJobService:
             "upload_temps_removed": removed_temps,
             "orphan_directories_retired": recovered_orphans,
         }
+
+    def _put_back_listed_sources(self) -> int:
+        """Put back the sources start-up set aside (until 5.6) although their documents are in the library.
+
+        Only a plain file in a folder Row-Bot named for that document, with the size and hash its record has, goes
+        back to where the record says. Anything else stays where it is; nothing is overwritten or deleted.
+        """
+        put_back = 0
+        for record in self.list_document_records():
+            document_id, stored_name = str(record["document_id"]), str(record["stored_name"])
+            homes = [root / document_id / stored_name for root in (self.staging_root, self.completed_root)]
+            home = self._saved_source(record["staged_path"])
+            if any(path.exists() for path in homes) or home not in {path.absolute() for path in homes}:
+                continue
+            for folder in (*self.root.glob(f"recovery_orphans/staging-{document_id}-*"),
+                           *self.root.glob(f"held/*/interrupted/staging-{document_id}-*")):
+                source = folder / stored_name
+                try:
+                    self._validate_source_path(source)
+                    if (not source.is_file() or source.stat().st_size != record["size_bytes"]
+                            or self._source_hash(source) != record["content_sha256"]):
+                        continue
+                    self._validate_source_path(home)
+                    home.parent.mkdir(parents=True, exist_ok=True)
+                    _rename_source_no_replace(source, home)
+                except (OSError, DocumentJobError):
+                    logger.warning("A document's source set aside earlier couldn't be put back yet", exc_info=True)
+                    continue
+                with contextlib.suppress(OSError):
+                    folder.rmdir()
+                put_back += 1
+                break
+        return put_back
 
     def active_summary(self) -> dict[str, object]:
         with contextlib.closing(self._connect()) as conn, conn:
@@ -2680,6 +2813,7 @@ class DocumentSupervisor:
                     extract_document_job(job,self.service)
                     self.service.raise_if_cancelled(job.id)
                     self.service.mark_completed(job.id)
+                    self.service.drop_finished_work(job.id)
                 return
             with self.service.source_snapshot(job,validate=policy.validate) as (path,extension,source_check):
                 policy.add_source_guard(source_check)
@@ -2694,6 +2828,8 @@ class DocumentSupervisor:
                         extract_document_job(job,self.service,source_path=path,original_extension=extension)
                     self.service.raise_if_cancelled(job.id)
                     self.service.mark_completed(job.id,validate=policy.validate)
+            # After the snapshot is closed: Windows can't delete a file it still holds.
+            self.service.drop_finished_work(job.id)
 
     def _finalize_ready_batches(self) -> None:
         for batch_id in self.service.finalizable_batches():

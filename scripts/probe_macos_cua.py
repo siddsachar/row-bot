@@ -8,7 +8,6 @@ import json
 import os
 import platform
 import subprocess
-import sys
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -55,11 +54,6 @@ def _parser() -> argparse.ArgumentParser:
             "Install and start the reviewed Cua runtime on an isolated macOS host. "
             "This probe does not grant privacy permissions or mark Calculator verification complete."
         )
-    )
-    parser.add_argument(
-        "--accept-cua-notice",
-        action="store_true",
-        help="Confirm explicit acceptance of the reviewed Cua telemetry notice for this run.",
     )
     parser.add_argument(
         "--data-dir",
@@ -174,8 +168,6 @@ def _sanitize_health_report(details: Mapping[str, Any] | None) -> dict[str, Any]
 
 def run_probe(report: dict[str, Any]) -> bool:
     from row_bot.computer_use.readiness import (
-        acknowledge_disclosure,
-        disclosure_acknowledged,
         install_cua_runtime,
         load_cua_manifest,
         readiness,
@@ -208,14 +200,6 @@ def run_probe(report: dict[str, Any]) -> bool:
             },
         }
     )
-
-    acknowledge_disclosure()
-    if not disclosure_acknowledged():
-        raise RuntimeError("Cua disclosure acknowledgement was not recorded")
-    report["disclosure"] = {
-        "accepted": True,
-        "notice_version": int(manifest["telemetry_notice_version"]),
-    }
 
     install_result = install_cua_runtime(
         progress=lambda message: print(message, flush=True)
@@ -250,10 +234,6 @@ def _write_report(path: Path, report: Mapping[str, Any]) -> None:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
-    if not args.accept_cua_notice:
-        print("Explicit --accept-cua-notice is required.", file=sys.stderr)
-        return 2
-
     report: dict[str, Any] = {"schema_version": 1, "status": "failed"}
     accepted = False
     try:

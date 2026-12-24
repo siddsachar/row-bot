@@ -63,11 +63,9 @@ class _RecordingTransport:
 @pytest.fixture
 def screen(service, tmp_path, monkeypatch):  # noqa: F811
     from row_bot import threads
-    from row_bot.computer_use.readiness import acknowledge_disclosure
 
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setattr("platform.system", lambda: "Windows")
-    acknowledge_disclosure()
     chat = threads.create_thread("Demo", seed_default_skills=False)
     from row_bot import ffmpeg_runtime
 
@@ -96,8 +94,7 @@ def _computer(action: str, **kwargs) -> str:
     return computer_record({"start_recording": "start", "stop_recording": "stop"}.get(action, action), **kwargs)
 
 
-@pytest.mark.parametrize("code", [ReadinessCode.NOT_INSTALLED, ReadinessCode.DISCLOSURE_REQUIRED,
-                                  ReadinessCode.HASH_MISMATCH])
+@pytest.mark.parametrize("code", [ReadinessCode.NOT_INSTALLED, ReadinessCode.HASH_MISMATCH])
 def test_without_computer_use_set_up_it_says_how_to_set_it_up(screen, code):
     screen.ready = code
     result = _computer("start_recording")
@@ -138,6 +135,28 @@ def test_it_asks_records_into_a_private_folder_and_saves_the_video_to_the_chat(s
     assert not Path(args["output_dir"]).exists()  # Cua's turn folders (screenshots, typed text) go too.
 
 
+def test_a_screen_recording_started_in_a_turn_ends_with_it_and_its_video_is_saved(screen, monkeypatch):
+    """5.6: one Row-Bot started stops when the turn that started it ends without stopping it (the agent's
+    seam calls ``end_turn`` for every turn that ends), within its time limit."""
+    from row_bot.application.attachments import read_attachment
+
+    monkeypatch.setattr("row_bot.agent.get_active_runtime_context",
+                        lambda: {"thread_id": screen.chat, "runtime_surface": "normal_chat", "generation_id": "turn-3"})
+    started = _computer("start_recording", minutes=30)
+    record = recordings.active_for(screen.chat, "screen")
+    assert "until it's stopped, this turn ends or 30 minutes pass." in started
+    assert "for up to 30 minutes while it works on this reply" in screen.asked[0]["description"]
+    assert (record.started_by, record.turn) == ("agent", "turn-3")
+
+    assert recordings.end_turn(screen.chat, "turn-2") == 0 and record.status == "recording", "another turn's end"
+    assert recordings.end_turn(screen.chat, "turn-3") == 1
+    assert recordings.wait(record, 10)
+
+    assert (record.status, record.stopped_by) == ("saved", "turn_ended")
+    assert "stop_recording" in [name for name, _args in screen.transport.calls]
+    assert read_attachment(record.media_ref)[1] == _MP4
+
+
 def test_without_ffmpeg_it_says_so_and_leaves_nothing_running(screen):
     screen.transport = _RecordingTransport(video_active=False, last_error="ffmpeg not found on PATH")
     result = _computer("start_recording")
@@ -171,8 +190,9 @@ def test_without_ffmpeg_one_card_asks_to_download_it_and_record_and_cua_finds_it
     started = _computer("start_recording", minutes=2)
 
     [asked] = screen.asked
-    assert asked["question"] == ("Recording your screen needs ffmpeg (about 30 MB) from PyPI. Download it and "
-                                 "record your screen?")
+    assert asked["question"] == ("To record your screen, Row-Bot needs a one-time 30 MB video tool download. "
+                                 "Download it and record your screen?")
+    assert "approve_verb" not in asked, "its yes also records, so the button isn't just Download"
     assert "from PyPI (files.pythonhosted.org)" in asked["description"]
     assert "This happens once. Then Row-Bot will record everything on your main screen" in asked["description"]
     assert asked["args"]["from"] == "files.pythonhosted.org" and asked["args"]["minutes"] == 2
@@ -313,3 +333,12 @@ def test_a_screen_recording_of_row_bot_records_normally_while_computer_use_stays
     assert (record.status, record.stopped_by) == ("saved", "agent")
     assert read_attachment(record.media_ref)[1] == _MP4
 
+
+
+def test_the_model_is_told_the_same_time_limit_a_recording_keeps() -> None:
+    from row_bot.tools.computer_use_tool import ComputerRecordInput
+
+    told = ComputerRecordInput.model_json_schema()["properties"]["minutes"]["description"]
+    longest, default = recordings.minutes(10_000), recordings.minutes(0)
+
+    assert f"default {default}, at most {longest})" in told

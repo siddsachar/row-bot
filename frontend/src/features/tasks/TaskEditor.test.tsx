@@ -136,10 +136,14 @@ it('shows schedule, delivery and policy in the rail of a new workflow with manua
   expect(
     within(delivery).getByText(/Set up a channel in Settings › Apps/),
   ).toBeVisible();
-  // New workflows are saved with the block policy, so the note says so.
-  const policyNote = within(rail).getByText(/Change this after the first save/);
+  // New workflows start at the level new chats do (the server's new_level), so the note says so.
+  const policyNote = within(rail).getByText(
+    /Change these after the first save/,
+  );
   expect(policyNote).toBeVisible();
-  expect(policyNote).toHaveTextContent('block actions until you allow them');
+  expect(policyNote).toHaveTextContent(
+    'the approval level new chats start at: the last one you chose, Auto until you choose',
+  );
   expect(policyNote).not.toHaveTextContent(/ask before/i);
   expect(
     screen.queryByRole('button', { name: 'Change model and approvals' }),
@@ -260,6 +264,23 @@ it('starts a new workflow from a seed and saves it through the same create (B4)'
       enabled: true,
     }),
   );
+});
+
+it('keeps saying Saving… until what follows the save has finished', async () => {
+  const after = deferred<void>();
+  const callbacks = props({ onSaved: vi.fn(() => after.promise) });
+  render(<TaskEditor {...callbacks} />);
+  fillNew();
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: 'Save workflow' })),
+  );
+  expect(callbacks.onSaved).toHaveBeenCalledOnce();
+  expect(screen.getByRole('button', { name: 'Saving…' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+  await act(async () => after.resolve());
+  expect(
+    screen.getByRole('button', { name: 'Save workflow' }),
+  ).not.toBeDisabled();
 });
 
 it('saves [] for in-app only once the defaults are unticked', async () => {
@@ -988,10 +1009,10 @@ it('shows the saved model and approval policy in words and opens their settings'
 it.each([
   ['block', 'Block actions'],
   ['approve', 'Ask before actions'],
-  ['auto', 'Auto, reviewed within the profile'],
+  ['auto', 'Auto, reviewed'],
   ['full', 'Hands-off'],
   // A workflow saved before approval levels: the old Auto is reviewed Auto.
-  ['allow_all', 'Auto, reviewed within the profile'],
+  ['allow_all', 'Auto, reviewed'],
   // An unset policy follows the global setting; it is not "Ask".
   ['', 'Default'],
 ])('describes the %j approval policy as %s', async (mode, words) => {
@@ -1103,4 +1124,53 @@ it('leaves a scheduled workflow someone switched off off when its time changes',
     target: { value: '10:00' },
   });
   expect(screen.getByLabelText('Enabled')).not.toBeChecked();
+});
+
+it('saves Say to run phrases typed with commas, beside the schedule', async () => {
+  const callbacks = props({ taskId: 'task-a' });
+  render(<TaskEditor {...callbacks} />);
+  await screen.findByDisplayValue('Saved workflow');
+  const rail = screen.getByRole('complementary', {
+    name: 'Schedule, delivery and policy',
+  });
+  fireEvent.change(within(rail).getByLabelText('Say to run'), {
+    target: { value: 'morning brief,  daily   brief, ' },
+  });
+  expect(within(rail).getByLabelText('Say to run')).toHaveValue(
+    'morning brief,  daily   brief, ',
+  );
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: 'Save workflow' })),
+  );
+  expect(callbacks.save).toHaveBeenCalledWith(
+    'task-a',
+    'a'.repeat(64),
+    expect.objectContaining({ say_to_run: ['morning brief', 'daily brief'] }),
+  );
+});
+
+it('shows a refused phrase by its field, and clears it once the field changes', async () => {
+  const callbacks = props({
+    taskId: 'task-a',
+    save: vi.fn().mockRejectedValue({ code: 'say_to_run_end_voice' }),
+  });
+  render(<TaskEditor {...callbacks} />);
+  await screen.findByDisplayValue('Saved workflow');
+  const field = screen.getByLabelText('Say to run');
+  fireEvent.change(field, { target: { value: 'end voice' } });
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: 'Save workflow' })),
+  );
+  const reason = 'Talk keeps that phrase for End voice. Choose other words.';
+  // Only by the field: the page-top alert is for the whole workflow.
+  expect(screen.getAllByRole('alert')).toHaveLength(1);
+  expect(field).toHaveAccessibleDescription(reason);
+  expect(field).toHaveAttribute('aria-invalid', 'true');
+  expect(field).toHaveValue('end voice');
+  expect(screen.getByRole('button', { name: 'Save workflow' })).toBeEnabled();
+  // Changing the words takes the old reason away at once.
+  fireEvent.change(field, { target: { value: 'daily standup' } });
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(field).not.toHaveAttribute('aria-invalid');
+  expect(field).not.toHaveAccessibleDescription(reason);
 });

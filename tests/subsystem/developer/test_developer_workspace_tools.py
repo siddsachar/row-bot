@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import pytest
 
-import json
 import pathlib
 import subprocess
 from types import SimpleNamespace
@@ -47,9 +46,39 @@ def test_developer_native_tools_read_search_and_status(tmp_path, monkeypatch, re
         assert "README.md" in developer_tool._list_files()
         assert "Hello Developer" in developer_tool._read_file("README.md")
         assert "README.md:1:Hello Developer" in developer_tool._search("Developer")
-        assert json.loads(developer_tool._git_status())["is_git"] is True
+        assert "Git dirty: yes" in developer_tool._workspace_info()  # developer_git_status before WP7
     finally:
         tool_context.reset_context(tokens)
+
+
+def test_workspace_info_says_the_git_state_git_status_said(tmp_path, monkeypatch, reload_for_data_dir):
+    """Tools audit WP7: developer_git_status merged into developer_workspace_info, which now also says a folder
+    inside a larger repository and how far the branch is from its upstream."""
+    storage, tool_context, _edits, _ledger, _sandbox_runtime, developer_tool = _fresh_modules(tmp_path, reload_for_data_dir)
+    repo = tmp_path / "repo"
+    _init_repo(repo)
+    (repo / "app").mkdir()
+    (repo / "app" / "main.py").write_text("print('hi')\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "add", "."], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-m", "one"], check=True, capture_output=True)
+    upstream = tmp_path / "upstream.git"
+    subprocess.run(["git", "clone", "--bare", str(repo), str(upstream)], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", str(upstream)], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(repo), "fetch", "origin"], check=True, capture_output=True)
+    branch = subprocess.run(["git", "-C", str(repo), "branch", "--show-current"], check=True, capture_output=True,
+                            text=True).stdout.strip()
+    subprocess.run(["git", "-C", str(repo), "branch", "-u", f"origin/{branch}"], check=True, capture_output=True)
+    (repo / "app" / "main.py").write_text("print('hello')\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "commit", "-am", "two"], check=True, capture_output=True)
+    workspace = storage.add_or_update_local_workspace(str(repo / "app"))
+    tokens = tool_context.set_context(workspace_id=workspace.id, thread_id=storage.ensure_workspace_thread(workspace.id))
+    try:
+        info = developer_tool._workspace_info()
+    finally:
+        tool_context.reset_context(tokens)
+
+    assert f"Git status: {branch}...origin/{branch} [ahead 1]" in info
+    assert "(this folder is inside it)" in info
 
 
 def test_developer_runtime_treats_quoted_code_as_running_code():
@@ -330,7 +359,7 @@ def test_developer_write_file_uses_docker_shadow_when_enabled(tmp_path, monkeypa
 
     pending = sandbox_runtime.list_pending_changes(workspace_id=workspace.id, thread_id=thread_id)
 
-    assert "Docker Sandbox as pending change" in result
+    assert "in the container as pending change" in result
     assert pending and pending[0].files == ["sandbox_only.txt"]
     assert not (repo / "sandbox_only.txt").exists()
 
@@ -381,7 +410,7 @@ def test_developer_apply_patch_uses_docker_shadow_when_enabled(tmp_path, monkeyp
 
     pending = sandbox_runtime.list_pending_changes(workspace_id=workspace.id, thread_id=thread_id)
 
-    assert "Docker Sandbox as pending change" in result
+    assert "in the container as pending change" in result
     assert pending and pending[0].files == ["README.md"]
     assert (repo / "README.md").read_text(encoding="utf-8") == "before\n"
 
@@ -508,7 +537,7 @@ def test_developer_patch_rejects_path_traversal(tmp_path, monkeypatch, reload_fo
 """
     try:
         try:
-            developer_tool._preview_patch(bad_patch)
+            developer_tool._apply_patch(bad_patch, dry_run=True)
         except ValueError as exc:
             assert "escapes workspace" in str(exc)
         else:
@@ -750,7 +779,7 @@ def test_docker_network_off_blocks_network_commands_before_docker(tmp_path, monk
     finally:
         tool_context.reset_context(tokens)
 
-    assert "Docker Sandbox network is Off" in result
+    assert "The container network is Off" in result
     assert "not run" in result.splitlines()[1]
 
 
@@ -774,7 +803,7 @@ def test_docker_network_off_blocks_package_installs_before_docker(tmp_path, monk
     finally:
         tool_context.reset_context(tokens)
 
-    assert "Docker Sandbox network is Off" in result
+    assert "The container network is Off" in result
     assert "package install" in result
     assert "not run" in result.splitlines()[1]
 
@@ -841,7 +870,7 @@ def test_developer_write_file_in_docker_mode_requires_verified_sandbox(tmp_path,
 
     pending = sandbox_runtime.list_pending_changes(workspace_id=workspace.id, thread_id=thread_id)
 
-    assert "Docker Sandbox is not available" in result
+    assert "The container is not available" in result
     assert not pending
     assert not (repo / "sandbox_only.txt").exists()
 
@@ -982,7 +1011,7 @@ def test_import_sandbox_changes_applies_patch_to_host_workspace(tmp_path, monkey
     finally:
         tool_context.reset_context(tokens)
 
-    assert "Imported sandbox change" in result
+    assert "Imported container change" in result
     assert (repo / "README.md").read_text(encoding="utf-8") == "after\n"
     assert sandbox_runtime.get_pending_change(outcome.pending_change_id).imported is True
 
@@ -1056,7 +1085,7 @@ def test_one_approval_applies_every_pending_sandbox_change(tmp_path, monkeypatch
     assert [request["label"] for request in approvals] == ["Apply these changes"]
     assert approvals[0]["args"]["changes"] == 2
     assert (repo / "README.md").read_text(encoding="utf-8") == "after\nand more\n"
-    assert again == f"Sandbox change {second.pending_change_id} was already imported."
+    assert again == f"Container change {second.pending_change_id} was already imported."
 
 
 def test_an_agent_branch_switch_makes_the_workspace_card_read_the_folder_again(tmp_path, monkeypatch,
@@ -1070,8 +1099,10 @@ def test_an_agent_branch_switch_makes_the_workspace_card_read_the_folder_again(t
     workspace = storage.add_or_update_local_workspace(str(repo))
     storage.set_workspace_approval_mode(workspace.id, "full")
     thread_id = storage.ensure_workspace_thread(workspace.id)
-    monkeypatch.setattr(inspector_snapshot, "_snapshots", {
-        (workspace.id, thread_id): object(), (workspace.id, "parent-chat"): object(), ("other", thread_id): object()})
+    monkeypatch.setattr(inspector_snapshot, "_changes", {})
+    cards = [SimpleNamespace(workspace_id=workspace.id, changes_seen=0),  # this chat's card and its parent's
+             SimpleNamespace(workspace_id="other", changes_seen=0)]
+    assert all(inspector_snapshot.snapshot_is_current(card) for card in cards)
     branch_tool = next(tool for tool in developer_tool.DeveloperTool().as_langchain_tools()
                        if tool.name == "developer_create_branch")
     tokens = tool_context.set_context(workspace_id=workspace.id, thread_id=thread_id)
@@ -1080,7 +1111,41 @@ def test_an_agent_branch_switch_makes_the_workspace_card_read_the_folder_again(t
     finally:
         tool_context.reset_context(tokens)
 
-    assert list(inspector_snapshot._snapshots) == [("other", thread_id)]
+    # The folder's cards read it again; another folder's card keeps its snapshot.
+    assert [inspector_snapshot.snapshot_is_current(card) for card in cards] == [False, True]
+
+
+def test_a_git_step_in_a_folder_that_isnt_a_repository_says_so(tmp_path, reload_for_data_dir):
+    """qwen's WP7 check: a branch asked for in a new code folder came back as 'exit status 128'."""
+    storage, tool_context, _edits, _ledger, _sandbox_runtime, developer_tool = _fresh_modules(tmp_path, reload_for_data_dir)
+    folder = tmp_path / "notes-app"
+    folder.mkdir()
+    (folder / "README.md").write_text("Notes app", encoding="utf-8")
+    workspace = storage.add_or_update_local_workspace(str(folder))
+    storage.set_workspace_approval_mode(workspace.id, "full")
+    thread_id = storage.ensure_workspace_thread(workspace.id)
+    tools = {tool.name: tool for tool in developer_tool.DeveloperTool().as_langchain_tools()}
+    tokens = tool_context.set_context(workspace_id=workspace.id, thread_id=thread_id)
+    try:
+        for name, args in (("developer_create_branch", {"branch_name": "readme-update"}),
+                           ("developer_commit_changes", {"message": "Add README"})):
+            with pytest.raises(Exception) as failed:  # the agent's tool error is its text
+                tools[name].invoke(args)
+            assert str(failed.value).startswith("This code folder isn't a Git repository yet")
+    finally:
+        tool_context.reset_context(tokens)
+
+    assert not (folder / ".git").exists()
+
+
+def test_a_git_step_that_fails_says_what_git_said(tmp_path):
+    from row_bot.developer import git as dev_git
+
+    repo = tmp_path / "repo"
+    _init_repo(repo)
+
+    with pytest.raises(dev_git.GitError, match="^git switch failed: fatal: invalid reference: no-such-branch"):
+        dev_git.switch_branch(str(repo), "no-such-branch")
 
 
 _DATES = "line one\nline two\nline three\nline four\nline five\nline six\nline seven\n"
@@ -1164,7 +1229,7 @@ def test_a_later_sandbox_change_that_can_t_be_carried_over_is_set_aside_and_said
         aside = sandbox_runtime.get_pending_change(later.pending_change_id)
         assert not aside.imported and aside.set_aside
         assert sandbox_runtime.list_pending_changes(workspace_id=workspace.id, thread_id=thread_id) == []
-        assert f"Set aside, not imported: sandbox change {later.pending_change_id} (dates.txt)" in result
+        assert f"Set aside, not imported: container change {later.pending_change_id} (dates.txt)" in result
         assert "Make the change again" in result
         # The sandbox's copy matches the code folder again, so the change can be made afresh.
         assert shadow.read_text(encoding="utf-8") == fixed
@@ -1177,3 +1242,47 @@ def test_a_later_sandbox_change_that_can_t_be_carried_over_is_set_aside_and_said
         reset()
 
     assert (repo / "dates.txt").read_text(encoding="utf-8") == fixed.replace("line three", "line THREE")
+
+
+def test_a_patch_dry_run_leaves_every_file_in_the_folder_as_it_was(tmp_path, monkeypatch, reload_for_data_dir):
+    """Security (tools audit WP7): apply_patch now carries the old preview as its dry run. A dry run writes
+    nothing: every file in the folder, .git included, keeps its bytes and modification time, and no change set is
+    recorded. The same patch then applies, so the check ran on a patch that would change the file."""
+    import os
+
+    storage, tool_context, _edits, change_ledger, _sandbox_runtime, developer_tool = _fresh_modules(
+        tmp_path, reload_for_data_dir)
+    repo = tmp_path / "repo"
+    _init_repo(repo)
+    (repo / "README.md").write_text("Hello\n", encoding="utf-8")
+    for path in repo.rglob("*"):  # a fixed time in the past, so any write shows
+        if path.is_file():
+            os.utime(path, ns=(1_700_000_000_000_000_000, 1_700_000_000_000_000_000))
+    workspace = storage.add_or_update_local_workspace(str(repo))
+    storage.set_workspace_approval_mode(workspace.id, "full")
+    thread_id = storage.ensure_workspace_thread(workspace.id)
+
+    def files() -> dict[str, tuple[bytes, int]]:
+        return {str(path.relative_to(repo)): (path.read_bytes(), path.stat().st_mtime_ns)
+                for path in sorted(repo.rglob("*")) if path.is_file()}
+
+    patch = """diff --git a/README.md b/README.md
+--- a/README.md
++++ b/README.md
+@@ -1 +1 @@
+-Hello
++Hello Developer
+"""
+    tokens = tool_context.set_context(workspace_id=workspace.id, thread_id=thread_id)
+    try:
+        before = files()
+        checked = developer_tool._apply_patch(patch, "Update README", dry_run=True)
+
+        assert "README.md" in checked
+        assert files() == before
+        assert change_ledger.list_change_sets(workspace_id=workspace.id, thread_id=thread_id) == []
+
+        assert "Applied patch as change set" in developer_tool._apply_patch(patch, "Update README")
+        assert (repo / "README.md").read_text(encoding="utf-8") == "Hello Developer\n"
+    finally:
+        tool_context.reset_context(tokens)

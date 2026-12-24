@@ -95,6 +95,19 @@
           "title": "Network",
           "type": "boolean"
         },
+        "settings_href": {
+          "anyOf": [
+            {
+              "maxLength": 256,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Settings Href"
+        },
         "settings_tab": {
           "maxLength": 64,
           "title": "Settings Tab",

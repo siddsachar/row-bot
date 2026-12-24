@@ -98,18 +98,21 @@ def capture_chat_runtime(
         if not claude_plan_status().ready:
             raise ValueError("document_provider_unavailable")
         return CapturedChatRuntime(replace(resolved, base_url=""), "", plan, None, capabilities=capabilities)
-    if provider in {"codex", "xai_oauth"}:
+    if provider in {"codex", "chatgpt_siwc", "xai_oauth"}:
         from row_bot.providers.auth_store import read_provider_oauth_bundle_snapshot
-        from row_bot.providers import codex, xai_oauth
+        from row_bot.providers import chatgpt_siwc, codex, xai_oauth
         oauth_snapshot = deepcopy(read_provider_oauth_bundle_snapshot(provider))
-        owner = {"codex":codex,"xai_oauth":xai_oauth}[provider]
+        owner = {"codex":codex,"chatgpt_siwc":chatgpt_siwc,"xai_oauth":xai_oauth}[provider]
         credentials = getattr(owner, provider + "_runtime_credentials")(refresh_if_needed=False, _snapshot=oauth_snapshot)
         credential = credentials.access_token
-        if not credential or (provider == "codex" and not credentials.account_id):
+        if not credential or (provider == "codex" and not credentials.account_id) or (
+                provider == "chatgpt_siwc" and not credentials.plan_usage):
             raise ValueError("document_provider_unavailable")
         if provider == "codex":
             from row_bot.providers.transports.codex_responses import CODEX_RESPONSES_BASE_URL
             resolved = replace(resolved,base_url=CODEX_RESPONSES_BASE_URL)
+        elif provider == "chatgpt_siwc":
+            resolved = replace(resolved, base_url=chatgpt_siwc.SIWC_BASE_URL)
         elif provider == "xai_oauth":
             # Unlike the compatibility getter, this read must never repair config.
             base = xai_oauth._validated_xai_base_url(str(oauth_snapshot[1].get("base_url") or xai_oauth.XAI_OAUTH_BASE_URL))
@@ -439,9 +442,11 @@ def captured_chat_model(
             from row_bot.providers.transports.ollama_cloud import ChatOllamaCloud
             model = ChatOllamaCloud(model_name=resolved.runtime_model,api_key=capture.credential,
                 base_url=resolved.base_url,http_client=sync,reasoning_plan=capture.reasoning_plan)
-        elif provider in {"codex", "xai_oauth"}:
+        elif provider in {"codex", "chatgpt_siwc", "xai_oauth"}:
             if provider == "codex":
                 from row_bot.providers.transports.codex_responses import ChatCodexResponses as Transport
+            elif provider == "chatgpt_siwc":
+                from row_bot.providers.transports.chatgpt_siwc_responses import ChatGPTPlanResponses as Transport
             else:
                 from row_bot.providers.transports.xai_oauth_responses import ChatXAIOAuthResponses as Transport
             model = Transport(model_name=resolved.runtime_model,base_url=resolved.base_url,
@@ -599,6 +604,13 @@ def list_configured_provider_ids() -> list[str]:
     except Exception:
         pass
     try:
+        from row_bot.hosting import official_chatgpt_sign_in
+
+        if official_chatgpt_sign_in() and provider_status("chatgpt_siwc").get("configured"):
+            configured.append("chatgpt_siwc")
+    except Exception:
+        pass
+    try:
         if provider_status("claude_subscription").get("configured"):
             configured.append("claude_subscription")
     except Exception:
@@ -635,6 +647,12 @@ def require_signed_in(provider_id: str) -> None:
                 "codex", "ChatGPT",
                 "ChatGPT isn't signed in. Sign in again in Settings › Models, then try again."
             )
+    elif provider_id == "chatgpt_siwc":
+        from row_bot.providers.chatgpt_siwc import CHATGPT_SIWC_LABEL, check_chatgpt_siwc_token_health
+
+        health = check_chatgpt_siwc_token_health(refresh_if_needed=True)
+        if not health.runnable:
+            raise ProviderSignInRequired("chatgpt_siwc", CHATGPT_SIWC_LABEL, health.detail)
     elif provider_id == "claude_subscription":
         from row_bot.providers.claude_subscription import require_claude_plan
 
@@ -700,6 +718,29 @@ def provider_status(provider_id: str, *, refresh_tokens: bool = True) -> dict:
         from row_bot.providers.claude_subscription import claude_plan_provider_status
 
         return claude_plan_provider_status()
+    if provider_id == "chatgpt_siwc":
+        from row_bot.providers.chatgpt_siwc import CHATGPT_SIWC_PROVIDER_ID, check_chatgpt_siwc_token_health
+        from row_bot.providers.config import load_provider_config
+
+        token_health = check_chatgpt_siwc_token_health(refresh_if_needed=refresh_tokens)
+        token_status = provider_secret_status(CHATGPT_SIWC_PROVIDER_ID, "access_token")
+        refresh_status = provider_secret_status(CHATGPT_SIWC_PROVIDER_ID, "refresh_token")
+        provider_cfg = load_provider_config().get("providers", {}).get(CHATGPT_SIWC_PROVIDER_ID, {})
+        return {
+            "provider_id": CHATGPT_SIWC_PROVIDER_ID,
+            "configured": bool(token_status.get("configured") or refresh_status.get("configured")),
+            "source": str(token_status.get("source") or provider_cfg.get("source") or ""),
+            "fingerprint": token_status.get("fingerprint") or provider_cfg.get("fingerprint") or "",
+            "auth_method": provider_cfg.get("auth_method") or "",
+            "expires_at": provider_cfg.get("expires_at") or "",
+            "plan_usage": bool(provider_cfg.get("plan_usage")),
+            "runtime_enabled": token_health.runnable,
+            "token_health": token_health.status,
+            "token_health_detail": token_health.detail,
+            "token_refresh_allowed": bool(refresh_tokens),
+            "token_health_refreshed": token_health.status == "refreshed",
+            "last_error": provider_cfg.get("last_error") or "",
+        }
     if provider_id == "xai_oauth":
         from row_bot.providers.config import load_provider_config
         from row_bot.providers.xai_oauth import (
@@ -1036,6 +1077,11 @@ def _create_chat_model(
 
         require_signed_in(provider)
         return ChatClaudePlan(model_name=model_name, reasoning_plan=reasoning_plan)
+    if provider == "chatgpt_siwc":
+        from row_bot.providers.transports.chatgpt_siwc_responses import ChatGPTPlanResponses
+
+        require_signed_in(provider)
+        return ChatGPTPlanResponses(model_name=model_name, reasoning_plan=reasoning_plan)
     if provider == "xai_oauth":
         from row_bot.providers.transports.xai_oauth_responses import ChatXAIOAuthResponses
 

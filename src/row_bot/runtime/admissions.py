@@ -165,6 +165,14 @@ def _running(row: sqlite3.Row) -> bool:
     return holder.is_alive() if isinstance(holder, threading.Thread) else holder is not None and not holder.over
 
 
+def being_run(owner_id: str, command_id: str) -> bool:
+    """Whether something still works on an unfinished command: its own request or plan, in a live process."""
+    with reading() as conn:
+        row = conn.execute(f"SELECT owner_id,key,owner_pid,owner_birth FROM client_commands WHERE owner_id=? AND command_id=? "
+                           f"AND {_UNFINISHED}", (owner_id, command_id)).fetchone()
+    return row is not None and _running(row)
+
+
 def _recovers_itself(row: sqlite3.Row) -> bool:
     # The plugin catalogue is only read again: nothing recovers that.
     return str(row["type"]).startswith(_OWN_RECOVERY) and row["type"] != "plugin.lifecycle.refresh"
@@ -408,17 +416,24 @@ def unfinished(command_id: str) -> bool:
                             "(status NOT IN ('completed','rejected') OR status IS NULL) LIMIT 1", (command_id,)).fetchone() is not None
 
 
+# A checked app's receipt keeps every tool it was found to have (capability_catalog_controls._SNAPSHOT_BYTES).
+_RECEIPT_BYTES = {"mcp.runtime.control": 896 * 1024}
+
+
 def read_command_receipt(owner_id: str, command_id: str) -> dict | None:
     """Read one bounded saved receipt without schema, key or command writes."""
     with _read_command_connection() as conn:
         if conn is None:
             return None
-        row = conn.execute("SELECT status,substr(result_json,1,262145) FROM client_commands "
-                           "WHERE owner_id=? AND command_id=?", (owner_id, command_id)).fetchone()
+        kind = conn.execute("SELECT type FROM client_commands WHERE owner_id=? AND command_id=?",
+                            (owner_id, command_id)).fetchone()
+        limit = _RECEIPT_BYTES.get(kind[0], 262144) if kind is not None else 262144
+        row = conn.execute("SELECT status,substr(result_json,1,?) FROM client_commands "
+                           "WHERE owner_id=? AND command_id=?", (limit + 1, owner_id, command_id)).fetchone()
         if row is None:
             return None
         try:
-            if not isinstance(row[1], str) or len(row[1].encode('utf-8')) > 262144:
+            if not isinstance(row[1], str) or len(row[1].encode('utf-8')) > limit:
                 raise ValueError
             result = json.loads(row[1])
             if not isinstance(result, dict):

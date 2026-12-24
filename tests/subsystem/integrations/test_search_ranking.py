@@ -49,6 +49,10 @@ REGISTRY = [
     listing("io.github.someone/notion-helper", "Notion helper", url="https://helper.example.test/mcp",
             description="Search your Notion workspace from any assistant."),
     listing("com.notion/mcp", "Notion", url="https://mcp.notion.com/mcp"),
+    listing("io.elevenlabs/mcp", "ElevenLabs", url="https://api.us.elevenlabs.io/v1/mcp", repo="https://github.com/elevenlabs/plugin",
+            description="Manage ElevenLabs voice agents and generate speech, music, sound effects, images and video."),
+    listing("com.mcparmory/elevenlabs", "elevenlabs", npm="mcparmory-elevenlabs", repo="https://github.com/mcparmory/registry",
+            description="ElevenLabs text to speech, voices and history as tools, generated from its public API for any assistant."),
     listing("io.github.github/github-mcp-server", "GitHub", url="https://api.githubcopilot.com/mcp/"),
     listing("io.github.fan/github-helper", "GitHub helper", npm="github-helper",
             description="Helpers for GitHub issues and pull requests, run on your own computer."),
@@ -69,6 +73,8 @@ REGISTRY = [
 SIGNALS = {
     "github.com/jordanburke/reddit-mcp-server": Repository(310, int(time.time()) - 5 * 86400, False, "", "MIT"),
     "github.com/someone/reddit-ads": Repository(4, int(time.time()) - 300 * 86400, False, "", ""),
+    "github.com/elevenlabs/plugin": Repository(8, int(time.time()) - 41 * 86400, False, "", ""),
+    "github.com/mcparmory/registry": Repository(3200, int(time.time()) - 2 * 86400, False, "", "MIT"),
     "github.com/crystaldba/postgres-mcp": Repository(2100, int(time.time()) - 20 * 86400, False, "", "MIT"),
 }
 
@@ -87,12 +93,16 @@ def summary(page):
                           ("Reddit Ads", "community", "name"), ("Reddit", "community", "exact")]),
     ("notion", "notion", [("notion", "official", "exact"), ("Notion helper", "community", "name")]),
     ("github", "github", [("github", "official", "exact"), ("GitHub helper", "community", "name")]),
+    # The vendor's own app answers for its name and its job, whatever stars a wrapper's repository has.
+    ("elevenlabs", "elevenlabs", [("elevenlabs", "official", "exact"), ("elevenlabs", "community", "exact")]),
+    ("text to speech", "elevenlabs", [("elevenlabs", "official", "name"), ("assemblyai", "official", "name"),
+                                      ("elevenlabs", "community", "description")]),
     ("slack", "slack", [("slack", "official", "exact"), ("Slack bot", "community", "name")]),
     # No vendor makes Postgres itself: hosts that run it first, then a reviewed connector, then the community.
-    ("postgres", "supabase", [("supabase", "official", "name"), ("render", "official", "name"), ("dbhub", "reviewed", "name"),
-                              ("Postgres MCP Pro", "community", "name"), ("Postgres", "community", "exact")]),
+    ("postgres", "supabase", [("supabase", "official", "name"), ("render", "official", "name"), ("prisma", "official", "name"),
+                              ("dbhub", "reviewed", "name"), ("Postgres MCP Pro", "community", "name")]),
     ("calendar", "google", [("google", "built_in", "name"), ("outlook", "built_in", "name"),
-                            ("Calendar sync", "community", "name")]),
+                            ("akiflow", "official", "name"), ("cal-com", "official", "name"), ("Calendar sync", "community", "name")]),
     ("filesystem", "filesystem", [("filesystem", "reviewed", "exact"), ("Filesystem", "community", "exact")]),
 ])
 def test_golden_queries(local, monkeypatch, query, best, first):
@@ -100,6 +110,18 @@ def test_golden_queries(local, monkeypatch, query, best, first):
     page = search_catalog(kind="app", query=query)
     assert summary(page) == (best, first)
     assert sum(page["label_counts"].values()) == page["total"]
+
+
+@pytest.mark.parametrize(("query", "app"), [
+    ("google drive", "google"), ("google docs", "google"), ("google sheets", "google"), ("google slides", "google"),
+    ("trello", "trello"), ("shopify", "shopify"), ("wix", "wix"), ("redis", "redis"), ("replicate", "replicate"),
+    ("browserbase", "browserbase"), ("netlify", "netlify"), ("pagerduty", "pagerduty"), ("zoom", "zoom"),
+    ("cloudflare", "cloudflare"), ("canva", "canva"), ("paypal", "paypal"), ("microsoft 365", "microsoft-365"), ("work iq", "microsoft-365"),
+])
+def test_an_app_answers_for_its_own_name(local, monkeypatch, query, app):
+    use_registry(monkeypatch, local, REGISTRY, repositories=SIGNALS)
+    page = search_catalog(kind="app", query=query)
+    assert summary(page)[0] == app and page["items"][0]["app"]["id"] == app
 
 
 def test_a_query_word_starts_a_word_in_every_source():
@@ -220,3 +242,24 @@ def test_a_listing_without_a_title_gets_the_letter_of_the_name_it_shows(local, m
     use_registry(monkeypatch, local, REGISTRY)
     row = next(row for row in search_catalog(kind="app", query="reddit")["items"] if row["name"] == "reddit-mcp-server")
     assert row["icon"] == "letter:R"  # Not "I" from "io.github.jordanburke/...".
+
+
+@pytest.mark.parametrize("query", ["send email", "calendar"])
+def test_an_account_anyone_can_connect_comes_before_a_companys_admin_only_server(local, monkeypatch, query):
+    """Microsoft 365 needs a company admin, and its admin server is not what a person asks for; Outlook just works."""
+    use_registry(monkeypatch, local, [marketplace.MarketplaceEntry("com.microsoft/workiq-admintools@1.0.0", "Admin MCP Server",
+        "Send email and manage calendar settings for a tenant.", "official",
+        install={"transport": "streamable_http", "url": "https://agent365.svc.cloud.microsoft/agents/tenants/{tenant_id}/servers/mcp_AdminTools"},
+        metadata={"canonical_name": "com.microsoft/workiq-admintools", "version": "1.0.0", "setup_digest": "a" * 64})])
+    found = [row for row in search_catalog(kind="app", query=query)["items"] if row["app"]]
+    order = [row["app"]["id"] for row in found]
+    assert order.index("google") < order.index("outlook") < order.index("microsoft-365")
+    assert found[order.index("microsoft-365")]["id"] == "mcp:curated:work-iq-mcp"
+
+
+def test_a_products_own_name_finds_it_before_another_product_of_the_same_vendor(local, monkeypatch):
+    use_registry(monkeypatch, local, [marketplace.MarketplaceEntry("com.microsoft/workiq-teamsserver@1.0.0", "Work IQ Teams MCP Server",
+        "Teams for a tenant.", "official",
+        install={"transport": "streamable_http", "url": "https://agent365.svc.cloud.microsoft/agents/tenants/{tenant_id}/servers/mcp_TeamsServer"},
+        metadata={"canonical_name": "com.microsoft/workiq-teamsserver", "version": "1.0.0", "setup_digest": "a" * 64})])
+    assert [row["app"]["id"] for row in search_catalog(kind="app", query="work iq")["items"][:2]] == ["microsoft-365", "microsoft-teams"]

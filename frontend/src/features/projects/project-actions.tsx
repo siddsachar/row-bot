@@ -13,6 +13,7 @@ import type { ProjectView } from '../../api/types';
 import { clientError } from '../../api/errors';
 import { useRuntime } from '../../runtime';
 import { useDialogFooter } from '../../ui/dialog-footer';
+import { usePhone } from '../../ui/on-your-computer';
 import { useOverlay } from '../../ui/overlays';
 import { Button, Field, Input } from '../../ui/primitives';
 import {
@@ -238,8 +239,10 @@ function MoveToProject({
   // The dialog opens on the first choice (or the search), never on its ×.
   const first = shown.find((project) => project.id !== only)?.id;
   const removable = [...current].some(Boolean);
+  // On a phone, each project is a full-width row, as in the phone's other sheets.
+  const phone = usePhone();
   return (
-    <div className="project-move">
+    <div className={`project-move${phone ? ' is-phone' : ''}`}>
       {searching && (
         <Input
           aria-label="Find a project"
@@ -403,53 +406,85 @@ export function useProjectActions() {
   const failed = (cause: unknown) =>
     overlay.notify(clientError(cause).message, 'warning');
 
-  const moveTo = async (
+  const moveNow = async (
     chats: MovableChat[],
     project: ProjectView | null,
     onMoved?: () => void,
   ) => {
     const target = project?.id ?? '';
-    const before = new Map<string, string[]>();
-    for (const chat of chats) {
-      const from = chat.project_id || '';
-      if (from === target) continue;
-      before.set(from, [...(before.get(from) ?? []), chat.id]);
-    }
-    const ids = [...before.values()].flat();
-    if (!ids.length) return;
+    // The server says where each chat was: a row dragged, or a dialog opened,
+    // before the lists were read again still shows the project it left.
+    let was: Record<string, string>;
     try {
-      await controller.moveToProject(ids, target);
+      ({ was } = await controller.moveToProject(
+        chats.map((chat) => chat.id),
+        target,
+      ));
     } catch (cause) {
       failed(cause);
       return;
     }
     void store.refresh();
     onMoved?.();
+    const found = chats.filter((chat) => chat.id in was);
+    const moved = found.filter((chat) => was[chat.id] !== target);
+    const one = (chat: MovableChat) => `'${chat.title}'`;
+    if (!found.length) {
+      overlay.notify(
+        chats.length === 1
+          ? `${one(chats[0])} is no longer here.`
+          : 'Those chats are no longer here.',
+        'warning',
+      );
+      return;
+    }
+    if (!moved.length) {
+      const which =
+        found.length === 1
+          ? `${one(found[0])} is`
+          : `Those ${plural(found.length, 'chat')} are`;
+      overlay.notify(
+        project
+          ? `${which} already in ${project.name}.`
+          : `${which} not in a project.`,
+      );
+      return;
+    }
+    const before = new Map<string, string[]>();
+    for (const { id } of moved)
+      before.set(was[id], [...(before.get(was[id]) ?? []), id]);
     const what =
-      ids.length === 1
-        ? `'${chats.find((chat) => chat.id === ids[0])?.title ?? 'Chat'}'`
-        : plural(ids.length, 'chat');
+      moved.length === 1 ? one(moved[0]) : plural(moved.length, 'chat');
     overlay.notify(
       project
         ? `Moved ${what} to ${project.name}.`
-        : `Moved ${what} out of its project.`,
+        : `Moved ${what} out of ${moved.length === 1 ? 'its' : 'their'} project.`,
       undefined,
       {
         label: 'Undo',
         title: 'Undo the move',
         onAction: () => {
-          void Promise.all(
-            [...before].map(([from, back]) =>
-              controller.moveToProject(back, from),
-            ),
-          ).then(() => {
-            void store.refresh();
-            onMoved?.();
-          }, failed);
+          void store
+            .inTurn(() =>
+              Promise.all(
+                [...before].map(([from, back]) =>
+                  controller.moveToProject(back, from),
+                ),
+              ),
+            )
+            .then(() => {
+              void store.refresh();
+              onMoved?.();
+            }, failed);
         },
       },
     );
   };
+  const moveTo = (
+    chats: MovableChat[],
+    project: ProjectView | null,
+    onMoved?: () => void,
+  ) => store.inTurn(() => moveNow(chats, project, onMoved));
 
   const newProject = (
     opener?: HTMLElement | null,
@@ -514,6 +549,30 @@ export function useProjectActions() {
       ),
     });
   };
+
+  /** Start a chat in a project chosen here (5.6 P10): New chat's ▾ and a phone's Chats ⋯. */
+  const newChatIn = (
+    start: (projectId: string) => void,
+    opener?: HTMLElement | null,
+  ) =>
+    overlay.open({
+      title: 'New chat in a project',
+      description:
+        "It follows the project's instructions and starts with its settings.",
+      kind: 'dialog',
+      footer: false,
+      returnFocusTo: opener,
+      content: (
+        <MoveToProject
+          chats={[]}
+          onChoose={(project) => {
+            overlay.close();
+            if (project) start(project.id);
+          }}
+          onNew={() => newProject(opener, (project) => start(project.id))}
+        />
+      ),
+    });
 
   const setArchived = async (project: ProjectView, archived: boolean) => {
     let saved: ProjectView;
@@ -627,6 +686,7 @@ export function useProjectActions() {
     editProject,
     moveChats,
     moveTo,
+    newChatIn,
     adoptChatSettings,
     archiveProject: (project: ProjectView) => setArchived(project, true),
     unarchiveProject: (project: ProjectView) => setArchived(project, false),

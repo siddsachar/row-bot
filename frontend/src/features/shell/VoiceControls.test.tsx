@@ -129,7 +129,7 @@ it('does not acquire anything before an explicit gesture and finishes into the s
     expect.any(String),
     expect.any(AbortSignal),
   );
-  expect(media).toHaveBeenCalledWith({ audio: true });
+  expect(media).toHaveBeenCalledWith({ audio: {} });
   fireEvent.click(screen.getByRole('button', { name: 'Finish dictation' }));
   await screen.findByRole('button', { name: 'Dictate' });
   expect(p.transcribe).toHaveBeenCalledTimes(1);
@@ -419,7 +419,7 @@ it('starts dictating once in a chat opened from Home’s mic, the tap there bein
   view.rerender(<VoiceControls {...p} />);
   await screen.findByRole('button', { name: 'Finish dictation' });
   expect(p.start).toHaveBeenCalledTimes(1);
-  expect(media).toHaveBeenCalledWith({ audio: true });
+  expect(media).toHaveBeenCalledWith({ audio: {} });
   view.unmount();
 
   // Once: the chat opened again waits for its own Dictate.
@@ -465,4 +465,24 @@ it('Dictate without a speech model offers the set-up, and what stopped it goes a
   expect(setUp).toBeVisible();
   fireEvent.pointerDown(document.body);
   expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('is drawn disabled while its chat opens, promising nothing, and starts from Home’s mic once it has', async () => {
+  startVoiceOnOpen('conversation-A', 'dictate');
+  const p = props();
+  const view = render(<VoiceControls {...p} opening />);
+  const dictate = screen.getByRole('button', { name: 'Dictate' });
+  expect(dictate).toBeDisabled();
+  expect(dictate).not.toHaveAttribute('title');
+  expect(p.start).not.toHaveBeenCalled();
+  view.rerender(<VoiceControls {...p} />);
+  await screen.findByRole('button', { name: 'Finish dictation' });
+  expect(p.start).toHaveBeenCalledTimes(1);
+});
+
+it('is described by what it does, not by its name again', () => {
+  render(<VoiceControls {...props()} />);
+  expect(
+    screen.getByRole('button', { name: 'Dictate' }),
+  ).toHaveAccessibleDescription('Dictate into the draft');
 });

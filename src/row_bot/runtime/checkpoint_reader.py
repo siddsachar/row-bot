@@ -5,14 +5,17 @@ values by encoded length and never instantiates persisted Python objects.
 """
 from __future__ import annotations
 
+from array import array
 import codecs
 import hashlib
 import json
 import re
 import struct
+import threading
+from collections import OrderedDict
 from contextlib import contextmanager
 from dataclasses import dataclass
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from typing import Any
 
 
@@ -23,7 +26,31 @@ _PUBLIC_REFERENCE = re.compile(r"^[A-Za-z0-9:_-]{1,256}$")
 PUBLIC_NOTES = frozenset({"continuation", "agent_task", "agent_guidance", "page", "surface", "linked"})
 # A workflow run's line shows at most this many messages left for it, each cut to this many characters.
 MAX_HELD_SHOWN = 10
+# A turn's recalled memories listed under its reply (G2): saved memories' ids, at most this many.
+MAX_TURN_MEMORIES = 64
+_MEMORY_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 HELD_TEXT_CHARS = 4_000
+
+
+@dataclass(frozen=True)
+class _Starts:
+    """Where each message of a read save starts, from its messages' first byte, and the end of the last one;
+    with a digest of those bytes. A later save whose messages begin with the same bytes holds the same
+    messages in the same places, so its last ones are found without walking the ones before them."""
+    starts: Sequence[int]  # an array of 8-byte offsets: a 10,000-message chat keeps 80 KB
+    digest: bytes
+
+
+# The newest save read of each recent chat. An entry never decides what a read shows: it is used only when the
+# save's bytes match it exactly, so a save rewritten, compacted, restored or changed in any way walks again.
+_STARTS: OrderedDict[str, _Starts] = OrderedDict()
+_STARTS_LOCK = threading.Lock()
+_STARTS_CHATS = 64
+_DIGEST_CHUNK = 1 << 20
+
+
+def _digest_start():
+    return hashlib.blake2b(digest_size=16)
 
 
 @dataclass(frozen=True)
@@ -41,9 +68,13 @@ class BlobReader:
     # read still can't run on without end.
     NODES_PER_BYTE = 8
 
-    def __init__(self, blob: Any, revision: str) -> None:
+    def __init__(self, blob: Any, revision: str, chat: str = "") -> None:
         self.blob = blob
         self.revision = revision
+        self.chat = chat
+        # A map read here named one key twice: never what Row-Bot writes. fields() takes the first value, so
+        # this save's message starts are neither used nor kept (records() walks from the first message).
+        self.duplicate_keys = False
         self._nodes = 0
         blob.seek(0, 2)
         self._budget = max(self.MAX_NODES, self.NODES_PER_BYTE * blob.tell())
@@ -52,6 +83,14 @@ class BlobReader:
         # recalled one ("Used a lesson" under its reply). One path check while there is none.
         self._lessons: frozenset[str] | None = None
         self._recalled_lesson = False
+        # The memories the turn being read recalled (its turn context's ids), for "Used N memories" under its
+        # reply (G2); ``turn_memories`` keeps them by that reply's message id.
+        self._recalled_memories: list[str] = []
+        # Whether the turn recalled one that can't be listed, and whether an earlier turn recalled any: its
+        # memories may still be in view, so a reply's list isn't all it had.
+        self._recalled_unlisted = False
+        self._recalled_earlier = False
+        self.turn_memories: dict[str, tuple[str, ...]] = {}
 
     def _read(self, size: int) -> bytes:
         value = self.blob.read(size)
@@ -114,12 +153,20 @@ class BlobReader:
         if node.kind != "map":
             return {}
         found = {}
+        seen: set[str] = set()
         position = node.body
         for _ in range(node.size):
             key = self.text(position)
+            if key in seen:
+                self.duplicate_keys = True
+            seen.add(key)
             position = self.end(position)
             if key in wanted:
-                found[key] = position
+                found.setdefault(key, position)
+                # Every wanted key found: the rest is never walked (a chat's messages, when the save's
+                # map has them before other keys, are not walked just to step past them).
+                if len(found) == len(wanted):
+                    break
             position = self.end(position)
         return found
 
@@ -336,21 +383,76 @@ class BlobReader:
         messages = self.node(channel["messages"])
         if messages.kind != "array":
             raise ValueError("checkpoint_format_invalid")
-        position = messages.body
         first = max(0, messages.size + start) if start < 0 else start
-        for index in range(messages.size):
+        self._recalled_earlier = first > 0  # What came before this read is unknown.
+        remembering = bool(self.chat) and not self.duplicate_keys
+        known, digest = self._known_starts(messages) if first and remembering else ((0,), None)
+        resume = min(first, len(known) - 1)
+        starts = list(known[:resume + 1])
+        position = messages.body + starts[-1]
+        for index in range(resume, messages.size):
             end = self.end(position)
+            starts.append(end - messages.body)
             if index >= first:
                 record = self.message(position)
                 if record:
                     if record["role"] == "user":
                         self._recalled_lesson = False
-                    elif (self._recalled_lesson and record["role"] == "assistant" and not record["tool_call_ids"]
+                        self._end_recall()
+                    elif (record["role"] == "assistant" and not record["tool_call_ids"]
                           and not record["tool_ids_lazy"] and not record["note"]):
-                        record["used_lesson"] = True
-                        self._recalled_lesson = False
+                        if self._recalled_lesson:
+                            record["used_lesson"] = True
+                            self._recalled_lesson = False
+                        if self._recalled_memories:
+                            record["used_memories"] = len(self._recalled_memories)
+                            record["used_memories_all"] = not (self._recalled_earlier or self._recalled_unlisted)
+                            if record["message_id"]:
+                                self.turn_memories[record["message_id"]] = tuple(self._recalled_memories)
+                        self._end_recall()
                     yield index, record
             position = end
+        if remembering and not self.duplicate_keys:
+            self._keep_starts(messages, starts, known, digest)
+
+    def _known_starts(self, messages: Node) -> tuple[Sequence[int], Any]:
+        """The message starts this chat's last read save holds, when this save's messages begin with exactly
+        its bytes (with the digest of them, to go on from); else only the first message's."""
+        with _STARTS_LOCK:
+            kept = _STARTS.get(self.chat)
+        if kept is None or len(kept.starts) - 1 > messages.size:
+            return (0,), None
+        digest, remaining = _digest_start(), kept.starts[-1]
+        self.blob.seek(messages.body)
+        while remaining:
+            chunk = self.blob.read(min(remaining, _DIGEST_CHUNK))
+            if not chunk:
+                return (0,), None
+            digest.update(chunk)
+            remaining -= len(chunk)
+        if digest.digest() != kept.digest:
+            return (0,), None
+        return kept.starts, digest
+
+    def _keep_starts(self, messages: Node, starts: list[int], known: Sequence[int], digest: Any) -> None:
+        """Remember where every message of this save starts (read to its end), for the chat's next read."""
+        if len(starts) != messages.size + 1:
+            return
+        if digest is None or len(known) > len(starts):
+            digest, known = _digest_start(), (0,)
+        position, remaining = known[-1], starts[-1] - known[-1]
+        self.blob.seek(messages.body + position)
+        while remaining:
+            chunk = self.blob.read(min(remaining, _DIGEST_CHUNK))
+            if not chunk:
+                return
+            digest.update(chunk)
+            remaining -= len(chunk)
+        with _STARTS_LOCK:
+            _STARTS[self.chat] = _Starts(array("q", starts), digest.digest())
+            _STARTS.move_to_end(self.chat)
+            while len(_STARTS) > _STARTS_CHATS:
+                _STARTS.popitem(last=False)
 
     def lesson_memories(self) -> frozenset[str]:
         if self._lessons is None:
@@ -362,23 +464,35 @@ class BlobReader:
                 self._lessons = frozenset()
         return self._lessons
 
-    def _note_turn_context(self, position: int) -> None:
-        """A turn context's recalled memories: does any of them hold a lesson in use?"""
+    def _end_recall(self) -> None:
+        """The turn's recall is done: later replies may still have it in view."""
+        if self._recalled_memories or self._recalled_unlisted:
+            self._recalled_earlier = True
+        self._recalled_memories = []
+        self._recalled_unlisted = False
 
-        lessons = self.lesson_memories()
-        if not lessons:
-            return
+    def _note_turn_context(self, position: int) -> None:
+        """A turn context's recalled memories: the turn's reply lists them (G2), and does any of them hold a
+        lesson in use?"""
+
         context = self.fields(position, {"memory_ids"})
         if "memory_ids" not in context:
             return
         ids = self.node(context["memory_ids"])
         if ids.kind != "array":
             return
+        lessons = self.lesson_memories()
         current = ids.body
-        for _ in range(min(ids.size, 64)):
-            if self.text(current, 128) in lessons:
+        self._recalled_unlisted = self._recalled_unlisted or ids.size > MAX_TURN_MEMORIES
+        for _ in range(min(ids.size, MAX_TURN_MEMORIES)):
+            memory_id = self.text(current, 128)
+            if memory_id in lessons:
                 self._recalled_lesson = True
-                return
+            # A memory without an id is keyed by a digest of its words: nothing to open, so not listed.
+            if not _MEMORY_ID.fullmatch(memory_id):
+                self._recalled_unlisted = True
+            elif memory_id not in self._recalled_memories:
+                self._recalled_memories.append(memory_id)
             current = self.end(current)
 
     def message(self, position: int) -> dict | None:
@@ -436,6 +550,7 @@ class BlobReader:
         note = ""
         mid_turn = False
         linked_from: dict[str, str] | None = None
+        from_editor: dict[str, str] | None = None
         held: list[dict[str, str]] = []
         kept_out: list[dict[str, str]] = []
         approval_id = ""
@@ -474,7 +589,7 @@ class BlobReader:
                     attachments = self.safe_attachments(metadata["platform_attachments"])
                 if "row_bot_ui" in metadata:
                     ui = self.fields(metadata["row_bot_ui"], {"learning_fallback", "backup_model", "linked_from",
-                                                               "held", "kept_out"})
+                                                               "held", "kept_out", "from_editor"})
                     if "kept_out" in ui and not note:
                         kept_out = self.kept_out(ui["kept_out"])
                     if "held" in ui and note == "continuation":
@@ -485,6 +600,12 @@ class BlobReader:
                         if re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", found.get("id", "")) and found.get("title"):
                             linked_from = {"id": found["id"], "title": found["title"],
                                            "kind": "reply" if found.get("kind") == "reply" else "message"}
+                    if "from_editor" in ui and not note:
+                        # Typed in an editor (E4): the row says which one.
+                        origin = self.fields(ui["from_editor"], {"id", "name"})
+                        found = {key: self.text(origin[key], 64) for key in ("id", "name") if key in origin}
+                        if re.fullmatch(r"[a-z][a-z0-9-]{0,31}", found.get("id", "")) and found.get("name"):
+                            from_editor = {"id": found["id"], "name": found["name"]}
                     if "learning_fallback" in ui:
                         # Learning (preview): the main model finished a stuck personal model's turn. The
                         # row is the note's public sentence; the handover's own text (written for the
@@ -529,7 +650,7 @@ class BlobReader:
                 "tool_call_id": self.text(fields["tool_call_id"]) if "tool_call_id" in fields else "",
                 "attachments": attachments, "media": media, "media_error": media_error, "note": note,
                 "mid_turn": mid_turn,
-                "linked_from": linked_from, "held": held, "kept_out": kept_out,
+                "linked_from": linked_from, "from_editor": from_editor, "held": held, "kept_out": kept_out,
                 "approval_id": approval_id, "chart_position": chart_position, "chart_label": chart_label,
                 "cut_short": cut_short, "answered_by": answered_by}
 
@@ -720,6 +841,8 @@ class BlobReader:
             row["mid_turn"] = True
         if record.get("linked_from"):
             row["linked_from"] = record["linked_from"]
+        if record.get("from_editor"):
+            row["from_editor"] = record["from_editor"]
         if record.get("held"):
             row["held"] = record["held"]
         if record.get("kept_out"):
@@ -732,6 +855,10 @@ class BlobReader:
             row["answered_by"] = record["answered_by"]
         if record.get("used_lesson"):
             row["used_lesson"] = True
+        if record.get("used_memories"):
+            row["used_memories"] = record["used_memories"]
+            if record.get("used_memories_all"):
+                row["used_memories_all"] = True
         content = bytearray()
         for chunk in self.content_chunks(record):
             if len(content) + len(chunk) > maximum:
@@ -773,4 +900,4 @@ def open_checkpoint(conversation_id: str, revision: str = "") -> Iterator[BlobRe
         if row[2] != "msgpack":
             raise ValueError("checkpoint_format_unsupported")
         with saver.conn.blobopen("checkpoints", "checkpoint", int(row[0]), readonly=True) as blob:
-            yield BlobReader(blob, str(row[1]))
+            yield BlobReader(blob, str(row[1]), conversation_id)

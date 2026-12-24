@@ -760,7 +760,7 @@ it('asks to download ffmpeg in plain words: how big, from where, and its licence
     ...view,
     action_label: 'edit_video',
     question:
-      'Video editing needs ffmpeg (about 30 MB) from PyPI. Download it now?',
+      'To edit videos, Row-Bot needs a one-time 30 MB video tool download.',
     reason:
       "Row-Bot will download imageio-ffmpeg 0.6.0 for Windows (30 MB) from PyPI (files.pythonhosted.org), check it against the fingerprint saved in Row-Bot, and keep only its ffmpeg program in Row-Bot's data folder. ffmpeg is free software (GPL version 3 or later); Row-Bot runs it as a separate program. This happens once.",
     risk_class: 'medium',
@@ -770,7 +770,7 @@ it('asks to download ffmpeg in plain words: how big, from where, and its licence
   await renderCard();
 
   const card = screen.getByRole('complementary', {
-    name: 'Approval required: Video editing needs ffmpeg (about 30 MB) from PyPI. Download it now?',
+    name: 'Approval required: To edit videos, Row-Bot needs a one-time 30 MB video tool download.',
   });
   expect(card).toHaveTextContent('keep only its ffmpeg program');
   fireEvent.click(within(card).getByRole('button', { name: 'Details' }));
@@ -1107,8 +1107,8 @@ it('keeps the details read-only on a wide layout, where the card stays in view',
 
 const change = {
   label: 'Dream Cycle',
-  where: 'Settings › Preferences › Dream Cycle',
-  href: '/settings/preferences#dream-cycle',
+  where: 'Settings › Memory › Dream Cycle',
+  href: '/settings/knowledge#dream-cycle',
   before: '1:00–5:00',
   after: '2:00–6:00',
 };
@@ -1129,7 +1129,7 @@ it('asks about a setting change in words: what it is, what it becomes, and where
   expect(card).toHaveTextContent('1:00–5:00 → 2:00–6:00');
   expect(
     within(card).getByRole('link', { name: 'Show in Settings' }),
-  ).toHaveAttribute('href', '/app-v2/settings/preferences#dream-cycle');
+  ).toHaveAttribute('href', '/app-v2/settings/knowledge#dream-cycle');
   await waitFor(() =>
     expect(within(card).getByRole('button', { name: 'Change' })).toBeEnabled(),
   );
@@ -1182,6 +1182,92 @@ it('shows the shortcut only where it works', async () => {
 
   const button = await screen.findByRole('button', { name: 'Change' });
   expect(button).not.toHaveAttribute('aria-keyshortcuts');
+});
+
+const restart = {
+  label: 'Restart a chat app',
+  where: 'Settings › Channels › Telegram',
+  href: '/settings/channels#telegram',
+  before: '',
+  after: 'Restart Telegram',
+  action: {
+    verb: 'Restart',
+    doing: 'Restarting Telegram…',
+    declined: "Telegram wasn't restarted.",
+  },
+};
+const restartWhy =
+  "Stop Telegram and start it again as it's set up. Its settings, pairing and who may message it stay the same, and nothing is sent.";
+
+it('asks an action as itself: what it does, why, and its own verb', async () => {
+  approval.mockResolvedValue({
+    ...view,
+    action_label: 'row_bot_update_setting',
+    reason: restartWhy,
+    setting_change: restart,
+  });
+  render(<ApprovalCard id="approval-a" />);
+
+  const card = await screen.findByRole('complementary', {
+    name: 'Restart Telegram',
+  });
+  expect(within(card).getByText('Restart Telegram?')).toBeVisible();
+  expect(within(card).getByText(restartWhy)).toBeVisible();
+  expect(card).not.toHaveTextContent('Change');
+  const button = within(card).getByRole('button', { name: 'Restart' });
+  expect(button).toHaveAttribute(
+    'aria-keyshortcuts',
+    'Control+Enter Meta+Enter',
+  );
+  await waitFor(() => expect(button).toBeEnabled());
+
+  await act(async () => {
+    fireEvent.click(button);
+  });
+
+  expect(intent).toHaveBeenCalledWith(
+    'approval-a',
+    'approval.resolve',
+    { decision: 'approve', nonce: 'nonce-a' },
+    '3',
+  );
+  expect(await screen.findByRole('status')).toHaveTextContent(
+    'Restarting Telegram…',
+  );
+});
+
+it('says what an action declined left undone, in its own words', async () => {
+  approval.mockResolvedValue({
+    ...view,
+    action_label: 'row_bot_update_setting',
+    reason: restartWhy,
+    setting_change: restart,
+  });
+  render(<ApprovalCard id="approval-a" />);
+  const notNow = await screen.findByRole('button', { name: 'Not now' });
+  await waitFor(() => expect(notNow).toBeEnabled());
+
+  await act(async () => {
+    fireEvent.click(notNow);
+  });
+
+  expect(await screen.findByRole('status')).toHaveTextContent(
+    "Telegram wasn't restarted.",
+  );
+});
+
+it('shows an action from its streamed hint before the approval loads', async () => {
+  approval.mockReturnValue(new Promise(() => {}));
+  render(
+    <ApprovalCard
+      id="approval-a"
+      hint={{ reason: restartWhy, setting_change: restart }}
+    />,
+  );
+
+  const card = screen.getByRole('complementary', { name: 'Restart Telegram' });
+  expect(within(card).getByText(restartWhy)).toBeVisible();
+  expect(within(card).getByRole('button', { name: 'Restart' })).toBeDisabled();
 });
 
 it('names what a sandbox asks for as its own card does, shows all of it, and says when it changed', async () => {

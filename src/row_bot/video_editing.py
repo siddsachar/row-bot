@@ -2289,17 +2289,38 @@ def stills_arguments(source: str, times: list[float], pattern: str, *, max_width
             "-fps_mode", "vfr", "-q:v", "3", file_argument(pattern)]
 
 
-def range_stills_arguments(source: str, times: list[float], pattern: str, *, max_width: int = 0) -> list[str]:
+def range_stills_arguments(source: str, times: list[float], pattern: str, *, max_width: int = 0,
+                           crop: tuple[int, int, int, int] | None = None) -> list[str]:
     """One ffmpeg run that reads only the stretch from the first time to the last (found by seeking) and saves the
-    first picture at or after each time, numbered in time order (``frame-%03d.jpg``): ``watch_video``'s frames."""
+    first picture at or after each time, numbered in time order (``frame-%03d.jpg``): ``watch_video``'s frames.
+    *crop*: (x, y, width, height) of the source picture, in its pixels, taken before scaling."""
     times = sorted(times)
     first = max(0.0, times[0])
     # After the seek the stretch's own times start at 0; the first picture read has no previous one (prev_t NAN).
     chosen = "+".join(f"gte(t,{_seconds_text(moment - first)})*(isnan(prev_t)+lt(prev_t,{_seconds_text(moment - first)}))"
                       for moment in times)
+    cut = f",crop={crop[2]}:{crop[3]}:{crop[0]}:{crop[1]}" if crop else ""
     scale = f",scale='min({max_width},iw)':-2" if max_width else ""
     return ["-hide_banner", "-nostdin", "-y", *input_arguments(source, (first, times[-1] - first + 1.0)),
-            "-vf", f"select='{chosen}'{scale}", "-fps_mode", "vfr", "-q:v", "3", file_argument(pattern)]
+            "-vf", f"select='{chosen}'{cut}{scale}", "-fps_mode", "vfr", "-q:v", "3", file_argument(pattern)]
+
+
+def sound_arguments(source: str, start: float, seconds: float, output: str) -> list[str]:
+    """One ffmpeg run that saves *seconds* of the video's sound from *start* as 16 kHz mono WAV (32 KB a second)."""
+    return ["-hide_banner", "-nostdin", "-y", *input_arguments(source, (max(0.0, start), seconds)), "-vn",
+            "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", file_argument(output)]
+
+
+def watch_clip_arguments(source: str, start: float, seconds: float, output: str, *, encoder: str,
+                         sound: bool) -> list[str]:
+    """One ffmpeg run that cuts *seconds* from *start* into a small MP4 (at most 720 high, H.264 and AAC) for a model
+    that watches it: only the stretch asked about leaves the computer."""
+    picture = (["-c:v", "libx264", "-preset", "veryfast", "-crf", "28"] if encoder == "libx264"
+               else ["-c:v", encoder, "-b:v", "2M"])
+    audio = ["-map", "0:a:0", "-c:a", "aac", "-b:a", "96k"] if sound else ["-an"]
+    return ["-hide_banner", "-nostdin", "-y", *input_arguments(source, (max(0.0, start), seconds)),
+            "-map", "0:v:0", *audio, "-vf", "scale=-2:'min(720,ih)'", "-pix_fmt", "yuv420p", *picture,
+            "-movflags", "+faststart", file_argument(output)]
 
 
 # ── Progress ────────────────────────────────────────────────────────────────

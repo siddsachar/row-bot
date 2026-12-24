@@ -240,6 +240,39 @@ describe('Settings › System › Activity', () => {
     expect(screen.getByText('Paid by your allowance')).toBeVisible();
   });
 
+  it('fades the Show chips only at an edge that hides one', async () => {
+    setup();
+    await screen.findByText('Reviewer approved');
+    const row = screen.getByRole('radiogroup', { name: 'Show' });
+    const size = (scrollWidth: number, scrollLeft: number) => {
+      Object.defineProperty(row, 'scrollWidth', {
+        configurable: true,
+        value: scrollWidth,
+      });
+      Object.defineProperty(row, 'clientWidth', {
+        configurable: true,
+        value: 300,
+      });
+      row.scrollLeft = scrollLeft;
+      fireEvent.scroll(row);
+    };
+    const faded = () =>
+      ['alog-clip-start', 'alog-clip-end'].filter((edge) =>
+        row.classList.contains(edge),
+      );
+
+    size(300, 0);
+    await waitFor(() => expect(faded()).toEqual([]));
+    size(460, 0);
+    await waitFor(() => expect(faded()).toEqual(['alog-clip-end']));
+    size(460, 80);
+    await waitFor(() =>
+      expect(faded()).toEqual(['alog-clip-start', 'alog-clip-end']),
+    );
+    size(460, 160);
+    await waitFor(() => expect(faded()).toEqual(['alog-clip-start']));
+  });
+
   it('filters by outcome, by where it ran and by words', async () => {
     const io = setup();
     await screen.findByText('Reviewer approved');

@@ -100,16 +100,20 @@ function dismissRun(id: string) {
 
 /**
  * The run's state in words. "Keeping going" pulses only while a turn of this
- * conversation actually runs (B123); between turns it is about to go on.
+ * conversation actually runs (B123); between turns it is about to go on, or
+ * it rests while the chat waits for something it set (5.6 K2).
  */
 export function keepGoingState(
   goal: Pick<GoalSummary, 'status'>,
   running: boolean,
+  resting = false,
 ): { label: string; tone: Tone; pulse?: boolean } {
   switch (goal.status) {
     case 'active':
-      return running
-        ? { label: 'Keeping going', tone: 'accent', pulse: true }
+      if (running)
+        return { label: 'Keeping going', tone: 'accent', pulse: true };
+      return resting
+        ? { label: 'Resting', tone: 'neutral' }
         : { label: 'Keeping going', tone: 'accent' };
     case 'waiting_approval':
       return { label: 'Waiting for your approval', tone: 'warning' };
@@ -337,6 +341,41 @@ export function GoalCheckConfirm({
 /** Pages read per conversation, reused across remounts in a session. */
 const pages = new Map<string, GoalPage>();
 
+/**
+ * One reviewed goal command on a chat's run (resume, clear, edit), as the row
+ * and the project board send it. Resolves whether the server confirmed it.
+ */
+export async function controlKeepGoing(
+  io: Pick<KeepGoingIO, 'review' | 'execute'>,
+  conversationId: string,
+  page: Pick<GoalPage, 'current_goal_id' | 'current_revision'>,
+  operation: GoalCommandPayload['operation'],
+  extra: Partial<GoalCommandPayload> = {},
+) {
+  const payload: GoalCommandPayload = {
+    conversation_id: conversationId,
+    goal_id: page.current_goal_id,
+    revision: page.current_revision,
+    operation,
+    objective: null,
+    reason: operation === 'edit' ? null : '',
+    ...extra,
+  };
+  const review = await io.review(conversationId, payload);
+  if (
+    review.conversation_id !== conversationId ||
+    review.operation !== operation
+  )
+    throw { code: 'protocol_incompatible' };
+  const receipt = await io.execute(conversationId, {
+    command_id: crypto.randomUUID(),
+    type: 'goal.control',
+    payload: { ...payload, review_id: review.review_id },
+  });
+  pages.delete(conversationId);
+  return receipt.status === 'completed';
+}
+
 /** Forget a conversation's page: a command elsewhere (/keepgoing) changed it. */
 export function resetKeepGoing(conversationId: string) {
   pages.delete(conversationId);
@@ -356,6 +395,7 @@ export default function KeepGoingRow({
   io,
   onStopTurn,
   onLive,
+  resting = false,
   now: suppliedNow,
 }: {
   conversationId: string;
@@ -369,6 +409,9 @@ export default function KeepGoingRow({
   onStopTurn?: () => void;
   /** Whether a run is going on in this conversation, for the composer. */
   onLive?: (live: boolean) => void;
+  /** This chat waits for something it set: the run rests until it happens,
+   * at no cost, and the chat's waiting chip says what (5.6 K2). */
+  resting?: boolean;
   /** The clock for "time running"; it advances by itself when not given. */
   now?: Date;
 }) {
@@ -462,34 +505,15 @@ export default function KeepGoingRow({
     extra: Partial<GoalCommandPayload> = {},
   ) {
     if (!page || busy) return false;
-    const payload: GoalCommandPayload = {
-      conversation_id: conversationId,
-      goal_id: page.current_goal_id,
-      revision: page.current_revision,
-      operation,
-      objective: null,
-      reason: operation === 'edit' ? null : '',
-      ...extra,
-    };
     setBusy(true);
     setMessage('');
     try {
-      const review = await io.review(conversationId, payload);
       if (
-        review.conversation_id !== conversationId ||
-        review.operation !== operation
-      )
-        throw { code: 'protocol_incompatible' };
-      const receipt = await io.execute(conversationId, {
-        command_id: crypto.randomUUID(),
-        type: 'goal.control',
-        payload: { ...payload, review_id: review.review_id },
-      });
-      if (receipt.status !== 'completed') {
+        !(await controlKeepGoing(io, conversationId, page, operation, extra))
+      ) {
         setMessage("That change wasn't confirmed. Try again.");
         return false;
       }
-      pages.delete(conversationId);
       await read();
       return true;
     } catch (cause) {
@@ -517,11 +541,12 @@ export default function KeepGoingRow({
         {message}
       </p>
     ) : null;
-  const state = keepGoingState(shown, running);
+  const state = keepGoingState(shown, running, resting);
   const usage = keepGoingUsage(shown, page?.spend, now);
   const handedBack = shown.status === 'paused' || shown.status === 'blocked';
   // Done with a check that passed: the check line says so, so the row says
-  // what Row-Bot did instead.
+  // what Row-Bot did instead. Resting names no wait: the chat's waiting chip
+  // already does.
   const reason = handedBack
     ? shown.last_reason || shown.last_progress
     : shown.status === 'completed'

@@ -114,15 +114,15 @@ _WRITES = frozenset({
 # Steps that only look something up or read it.
 _READS = frozenset({
     "web_search", "duckduckgo", "wikipedia", "arxiv", "read_url", "youtube_search", "youtube_transcript",
-    "documents", "analyze_image", "calculate", "get_current_weather", "get_weather_forecast",
+    "documents", "analyze_image", "calculate", "weather",
     "get_system_info", "read_terminal", "search_memory", "list_memories", "explore_connections",
-    "list_conversations", "search_conversations", "conversation_links", "conversation_read", "media_find", "page_read", "board_show",
+    "search_conversations", "conversation_links", "conversation_read", "media_find", "page_read", "board_show",
     "tracker_query", "task_list", "wiki_read", "browser_navigate", "browser_extract",
     "browser_screenshot", "browser_scroll", "browser_tabs", "browser_wait_for", "browser_viewport",
     "browser_download", "workspace_read_file", "workspace_find", "workspace_list_directory", "workspace_file_search",
-    "developer_read_file", "developer_list_files", "developer_search", "developer_git_status",
+    "developer_read_file", "developer_list_files", "developer_search",
     "developer_get_diff", "developer_workspace_info", "developer_list_agent_changes",
-    "developer_preview_patch", "transcribe", "x_read", "outlook_read_mail", "agent_profiles",
+    "transcribe", "x_read", "outlook_read_mail", "agent_profiles",
     "use_code_folder", "transcript",
 })
 # For tools Row-Bot doesn't list (an app's, a plugin's): the verbs in their names.

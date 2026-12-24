@@ -11,6 +11,7 @@ import {
   BrushCleaning,
   CheckCircle2,
   FileCode2,
+  FileStack,
   Files,
   FlaskConical,
   Folder,
@@ -413,6 +414,7 @@ const AREA_ICONS: Record<string, ReactNode> = {
   videos: <Video size={16} aria-hidden />,
   backups: <Archive size={16} aria-hidden />,
   logs: <ScrollText size={16} aria-hidden />,
+  documents: <FileStack size={16} aria-hidden />,
   duplicates: <Files size={16} aria-hidden />,
 };
 
@@ -423,10 +425,14 @@ function staysWords(area: StorageAreaView): string {
     : 'The newest 3 of each kind stay, and anything from the last 30 days.';
 }
 
-/** Models have their own section above; duplicate received files show only while there are some. */
+/** Models have their own section above; duplicate received files and document processing copies show only while
+ * there are some. */
 function listed(area: StorageAreaView): boolean {
   if (area.area_id === 'models') return false;
-  return area.area_id !== 'duplicates' || (area.size_bytes ?? 0) > 0;
+  return (
+    !['duplicates', 'documents'].includes(area.area_id) ||
+    (area.size_bytes ?? 0) > 0
+  );
 }
 
 /** An area's size: empty, under a megabyte, or as a file manager says it. */
@@ -551,6 +557,265 @@ function FreeUp({
           </Button>
         )}
       </div>
+    </div>
+  );
+}
+
+/** "2027-01-23" as "23 Jan 2027". */
+function dateWords(iso: string): string {
+  const [year, month, day] = iso.split('-').map(Number);
+  if (!year || !month || !day) return iso;
+  return new Date(year, month - 1, day).toLocaleDateString(undefined, {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
+/** How a Put back or Delete now went, when it needs saying. */
+function outcomeNote(plan: StorageFreeUp): string {
+  if (plan.outcome === 'taken')
+    return 'It couldn’t be put back: something else has its place now. It stays set aside.';
+  if (plan.outcome === 'gone') return 'It was already gone.';
+  return '';
+}
+
+/**
+ * Free up for the document processing copies (R11): they're set aside for 30
+ * days, not deleted at once, and each can be put back until then. The
+ * recovery copies of removed documents go only when ticked. What is set
+ * aside is listed with the day it's deleted, and can be deleted now.
+ */
+function DocumentCopies({
+  area,
+  onClose,
+  onChanged,
+}: {
+  area: StorageAreaView;
+  onClose: () => void;
+  onChanged: () => void;
+}) {
+  const { controller } = useRuntime();
+  const [plan, setPlan] = useState<StorageFreeUp | null>(null);
+  const [done, setDone] = useState<StorageFreeUp | null>(null);
+  const [ticked, setTicked] = useState<string[]>([]);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let alive = true;
+    controller
+      .planStorageFreeUp(area.area_id)
+      .then((next) => {
+        if (alive && next) setPlan(next);
+      })
+      .catch((cause) => {
+        if (alive) setError(clientError(cause).message);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [controller, area.area_id]);
+
+  async function run(
+    action: () => Promise<StorageFreeUp | null | undefined>,
+    after?: (next: StorageFreeUp) => void,
+  ) {
+    setBusy(true);
+    setError('');
+    try {
+      const next = await action();
+      if (next) {
+        setPlan(next);
+        after?.(next);
+      }
+      onChanged();
+    } catch (cause) {
+      setError(clientError(cause).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const goes = plan?.goes ?? [];
+  const chosen = goes.filter(
+    (item) => !item.optional || (item.kind && ticked.includes(item.kind)),
+  );
+  const chosenBytes = chosen.reduce((sum, item) => sum + item.size_bytes, 0);
+  const held = plan?.held ?? [];
+  const until = plan?.deleted_on ? dateWords(plan.deleted_on) : '';
+  const note = plan ? outcomeNote(plan) : '';
+  const single =
+    done?.goes.length === 1 && /^1 /.test(done.goes[0]?.words ?? '');
+  return (
+    <div
+      className="storage-free-up"
+      role="group"
+      aria-label={`Free up ${area.label.toLowerCase()}`}
+    >
+      {done ? (
+        <SettingsItem
+          label={
+            done.goes.length
+              ? `Set aside until ${until}`
+              : 'Nothing was set aside'
+          }
+          icon={<CheckCircle2 size={16} aria-hidden />}
+          tone="accent"
+          bind={false}
+          help={
+            done.goes.length
+              ? `${goesWords(done)}. Then ${single ? 'it’s' : 'they’re'} deleted; until then you can put ${single ? 'it' : 'each one'} back below.`
+              : 'They were already gone, or still in use.'
+          }
+        />
+      ) : !plan ? (
+        error ? null : (
+          <Skeleton label="Checking what can go" />
+        )
+      ) : goes.length ? (
+        <>
+          <p>
+            Row-Bot sets these aside for 30 days, then deletes them. Until then
+            you can put each one back.
+          </p>
+          <ul className="storage-copy-list">
+            {goes.map((item) =>
+              item.optional ? (
+                <li
+                  key={item.kind ?? item.words}
+                  className="storage-copy-ticked"
+                >
+                  <label className="storage-copy-option">
+                    <input
+                      type="checkbox"
+                      checked={!!item.kind && ticked.includes(item.kind)}
+                      disabled={busy}
+                      onChange={(event) => {
+                        const kind = item.kind;
+                        if (!kind) return;
+                        setTicked((current) =>
+                          event.target.checked
+                            ? [...current, kind]
+                            : current.filter((value) => value !== kind),
+                        );
+                      }}
+                    />
+                    <span>
+                      {item.words} ({diskWords(item.size_bytes)})
+                      {item.note && <small>{item.note}</small>}
+                    </span>
+                  </label>
+                </li>
+              ) : (
+                <li key={item.kind ?? item.words}>
+                  {item.words} ({diskWords(item.size_bytes)})
+                </li>
+              ),
+            )}
+          </ul>
+        </>
+      ) : (
+        <p>Nothing else to set aside. Your documents keep what they need.</p>
+      )}
+      {error && (
+        <p role="alert" className="settings-error">
+          {error}
+        </p>
+      )}
+      <div className="downloads-location-plan-actions">
+        <Button variant="ghost" onClick={onClose}>
+          {done || !goes.length ? 'Close' : 'Cancel'}
+        </Button>
+        {!done && goes.length > 0 && (
+          <Button
+            variant="primary"
+            disabled={busy || chosen.length === 0}
+            onClick={() =>
+              void run(
+                () =>
+                  controller.freeUpStorage(
+                    area.area_id,
+                    ticked as NonNullable<
+                      StorageFreeUp['goes'][number]['kind']
+                    >[],
+                  ),
+                setDone,
+              )
+            }
+          >
+            {chosen.length
+              ? `Set aside ${diskWords(chosenBytes)}`
+              : 'Set aside'}
+          </Button>
+        )}
+      </div>
+      {held.length > 0 && (
+        <div className="storage-held" role="group" aria-label="Set aside">
+          <h4>Set aside · {diskWords(plan?.held_bytes ?? 0)}</h4>
+          <ul className="storage-copy-list">
+            {held.map((item) => (
+              <li key={item.hold_id} className="storage-held-item">
+                <span>
+                  {item.words} · {diskWords(item.size_bytes)}
+                  <small>Deleted on {dateWords(item.deleted_on)}</small>
+                </span>
+                <Button
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={() =>
+                    void run(
+                      () =>
+                        controller.putBackStorageHeld(
+                          area.area_id,
+                          item.hold_id,
+                        ),
+                      () => setDone(null),
+                    )
+                  }
+                >
+                  Put back
+                </Button>
+              </li>
+            ))}
+          </ul>
+          {note && <p role="status">{note}</p>}
+          {confirmDelete ? (
+            <div className="downloads-location-plan-actions storage-held-confirm">
+              <span>
+                Delete {diskWords(plan?.held_bytes ?? 0)} now?{' '}
+                {held.length === 1 ? 'It' : 'They'} can’t be put back after
+                this.
+              </span>
+              <Button variant="ghost" onClick={() => setConfirmDelete(false)}>
+                {held.length === 1 ? 'Keep it' : 'Keep them'}
+              </Button>
+              <Button
+                variant="danger"
+                disabled={busy}
+                onClick={() =>
+                  void run(
+                    () => controller.deleteStorageHeld(area.area_id),
+                    () => {
+                      setConfirmDelete(false);
+                      setDone(null);
+                    },
+                  )
+                }
+              >
+                Delete now
+              </Button>
+            </div>
+          ) : (
+            <div className="downloads-location-plan-actions">
+              <Button variant="ghost" onClick={() => setConfirmDelete(true)}>
+                <Trash2 size={16} aria-hidden /> Delete now
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -686,7 +951,14 @@ export function StorageAreas() {
                     </span>
                   }
                 >
-                  {freeing === area.area_id && (
+                  {freeing === area.area_id && area.area_id === 'documents' && (
+                    <DocumentCopies
+                      area={area}
+                      onClose={() => setFreeing('')}
+                      onChanged={() => void refresh()}
+                    />
+                  )}
+                  {freeing === area.area_id && area.area_id !== 'documents' && (
                     <FreeUp
                       area={area}
                       onClose={() => setFreeing('')}

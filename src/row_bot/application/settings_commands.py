@@ -43,6 +43,20 @@ _PAGES = {
     "preferences",
     "learning",
 }
+# The search model serves memories and documents, so it is set in Settings › Models (A1). Its fields keep
+# their Documents names and files, and either page may send them: an older client still sends "documents".
+_SEARCH_MODEL_FIELDS = {
+    "embedding.provider",
+    "embedding.local_model",
+    "embedding.cloud_model",
+    "embedding.dimension",
+    "embedding.auto_unload",
+    "vectors.rebuild",
+    "memory_index.rebuild",
+    "local_model.retry",
+    "local_model.download",
+    "local_model.repair",
+}
 _TOOL_IDS = {
     "web_search",
     "duckduckgo",
@@ -141,7 +155,6 @@ _BOOL_FIELDS = {
     ("system", "shell.allow_data_folder"),
     ("system", "browser.enabled"),
     ("system", "computer_use.enabled"),
-    ("system", "computer_use.disclosure_acknowledged"),
     ("system", "file_operations.enabled"),
     ("tracker", "enabled"),
     ("knowledge", "memory_enabled"),
@@ -155,6 +168,7 @@ _BOOL_FIELDS = {
     ("preferences", "identity.self_improvement_enabled"),
     ("preferences", "dream_cycle.enabled"),
     ("preferences", "desktop_notifications"),
+    ("preferences", "keep_awake"),
     ("learning", "enabled"),
     ("learning", "paused"),
     ("learning", "sources.my_chats"),
@@ -301,7 +315,13 @@ def _uuid(value: Any) -> str:
     return value
 
 
+def _owner_page(page: Any, field: Any) -> Any:
+    """The page that saves a field: Models sends the search model's, which Documents saves."""
+    return "documents" if page == "models" and field in _SEARCH_MODEL_FIELDS else page
+
+
 def _normal_value(page: Any, field: Any, value: Any) -> tuple[str, str, Any, bool]:
+    page = _owner_page(page, field)
     if page not in _PAGES or type(field) is not str or not 1 <= len(field) <= 128:
         raise SettingsCommandError("invalid_settings_command")
     key = (page, field)
@@ -469,6 +489,8 @@ def review_settings_update(
 ) -> dict[str, Any]:
     validate()
     intent = _intent(settings_revision, page, field, value)
+    # The review names the page that asked; the change is the saving page's, on either page.
+    requested_page, page = page, intent["page"]
     current = read_settings_snapshot(validate=validate)
     if current["revision"] != settings_revision:
         raise SettingsCommandError("settings_changed", current["revision"])
@@ -588,12 +610,6 @@ def review_settings_update(
         summary = "Show Row-Bot in Finder, to drag into a macOS permission list"
     elif (page, field) == ("system", "computer_use.restart"):
         summary = "Restart Row-Bot so it can use the permissions macOS gave it"
-    elif (page, field) == ("system", "computer_use.disclosure_acknowledged"):
-        summary = (
-            "Accept the Cua Driver notice"
-            if intent["value"]
-            else "Withdraw acceptance of the Cua Driver notice"
-        )
     elif (page, field) == ("system", "tunnel.check"):
         summary = "Check saved ngrok configuration without opening a tunnel"
     elif (page, field) == ("system", "tunnel.start_main"):
@@ -621,7 +637,7 @@ def review_settings_update(
         "schema_version": 1,
         "operation": "settings.update",
         "settings_revision": settings_revision,
-        "page": page,
+        "page": requested_page,
         "field": field,
         "value_summary": summary,
         "secret": intent["secret"],
@@ -703,8 +719,8 @@ def _write_json_setting(root: Path, page: str, field: str, value: Any) -> None:
         path, keys = root / "user_config.json", ("identity", key)
     elif page == "preferences" and field == "window_mode":
         path, keys = root / "app_config.json", ("window_mode",)
-    elif page == "preferences" and field == "desktop_notifications":
-        path, keys = root / "user_config.json", ("desktop_notifications",)
+    elif page == "preferences" and field in {"desktop_notifications", "keep_awake"}:
+        path, keys = root / "user_config.json", (field,)
     elif page == "preferences" and field.startswith("dream_cycle."):
         path, keys = root / "dream_config.json", (field.split(".", 1)[1],)
     elif page == "preferences" and field == "updates.channel":
@@ -1195,24 +1211,9 @@ def _apply(
         _clear_tracker_data(root, intent["settings_revision"], validate=validate)
     elif (page, field) == ("tracker", "delete_tracker"):
         _delete_tracker(root, intent["settings_revision"], value, validate=validate)
-    elif (page, field) == ("system", "computer_use.disclosure_acknowledged"):
-        from row_bot.computer_use.readiness import (
-            acknowledge_disclosure,
-            cancel_disclosure,
-        )
-
-        if value:
-            acknowledge_disclosure()
-        else:
-            cancel_disclosure()
     elif (page, field) == ("system", "computer_use.system_binary_verify"):
-        from row_bot.computer_use.readiness import (
-            configure_system_cua,
-            require_cua_disclosure,
-            verify_system_cua,
-        )
+        from row_bot.computer_use.readiness import configure_system_cua, verify_system_cua
 
-        require_cua_disclosure()
         configure_system_cua(value, enabled=True)
         state = verify_system_cua()
         action_result = {
@@ -1272,10 +1273,6 @@ def _apply(
         }
         or page == "accounts"
     ):
-        if page == "system" and field == "computer_use.enabled" and value:
-            from row_bot.computer_use.readiness import require_cua_disclosure
-
-            require_cua_disclosure()
         _write_tool_setting(root, page, field, value)
         if page == "system" and field == "computer_use.enabled" and not value:
             from row_bot.computer_use.service import get_computer_use_service
@@ -1333,7 +1330,7 @@ def execute_settings_update(
         return replay
     review = review_settings_update(
         intent["settings_revision"],
-        intent["page"],
+        payload["page"],
         intent["field"],
         intent["value"],
         validate=validate,
@@ -1404,6 +1401,14 @@ def execute_settings_update(
                 _LOG.warning("Settings action %s.%s failed: %s", intent["page"], intent["field"], _why(exc))
             else:
                 _LOG.warning("Settings action %s.%s failed", intent["page"], intent["field"], exc_info=True)
+            remediation = _ACTION_REMEDIATION.get(
+                (intent["page"], intent["field"]),
+                "Check your connection and try again. Settings › System › Logs says why.")
+            if intent["page"] == "documents" and intent["field"] in {"local_model.download", "local_model.repair"}:
+                # Says why it stopped, and that pressing Download again carries on from the files it has.
+                from row_bot.search_model_files import download_failure
+
+                failure, remediation = download_failure(exc, repair=intent["field"] == "local_model.repair")
             result = {
                 "command_id": command_id,
                 "status": "rejected",
@@ -1413,9 +1418,7 @@ def execute_settings_update(
                 "action_result": {
                     "code": "failed",
                     "message": failure,
-                    "remediation": _ACTION_REMEDIATION.get(
-                        (intent["page"], intent["field"]),
-                        "Check your connection and try again. Settings › System › Logs says why."),
+                    "remediation": remediation,
                 },
             }
     return admissions.complete_command(owner_id, key, result)

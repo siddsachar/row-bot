@@ -1099,7 +1099,7 @@ def run_workspace_command(
         return refused
     decision = decide_action(approval_mode, action)  # type: ignore[arg-type]
     if decision.requires_approval and detected_test and getattr(workspace, "execution_mode", "") == "docker":
-        decision = ApprovalDecision("allow", "The project's detected commands run in the sandbox without asking.")
+        decision = ApprovalDecision("allow", "The project's detected commands run in the container without asking.")
     if decision.requires_approval and confirmed:
         decision = ApprovalDecision("allow", "User explicitly approved this command.")
     decision = _apply_docker_network_policy(workspace, action, decision)
@@ -1195,7 +1195,7 @@ def run_workspace_shell_command(
     """
     from row_bot.data_paths import is_private_data_path
     from row_bot.tools.command_paths import Reach
-    from row_bot.tools.shell_tool import private_data_reach, private_data_refusal
+    from row_bot.tools.shell_tool import outside_workspace_reach, private_data_reach, private_data_refusal
 
     root = pathlib.Path(workspace_path).expanduser().resolve()
     if not root.exists() or not root.is_dir():
@@ -1222,7 +1222,8 @@ def run_workspace_shell_command(
         if reach is Reach.YES and (refused := private_data_refusal()):
             return CommandResult(command=command, cwd=str(root), returncode=None, stderr=refused,
                                  decision=ApprovalDecision("block", refused))
-        if reach is not Reach.NO and action == "run_safe_command":
+        # A read outside the code folder asks, as the file tools do (5.6 run_cmd); in the container it can't reach.
+        if action == "run_safe_command" and (reach is not Reach.NO or outside_workspace_reach(command, root, root)):
             action = "run_command"
     decision = decide_action(approval_mode, action)  # type: ignore[arg-type]
     decision = _apply_docker_network_policy(workspace, action, decision)
@@ -1339,7 +1340,7 @@ def _apply_docker_network_policy(workspace, action: str, decision: ApprovalDecis
         label = "package install" if action == "run_install" else "network command"
         return ApprovalDecision(
             "block",
-            f"Docker Sandbox network is Off. Switch the sandbox network policy to Ask or On before running this {label}.",
+            f"The container network is Off. Switch the container network to Ask or On before running this {label}.",
         )
     return decision
 

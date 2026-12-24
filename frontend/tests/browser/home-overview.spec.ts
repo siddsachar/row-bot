@@ -296,7 +296,7 @@ const busy: Staged = {
       stale: false,
       fix: {
         kind: 'open',
-        href: '/settings/documents#embedding',
+        href: '/settings/documents',
         target: null,
         name: 'Documents',
       },

@@ -21,7 +21,7 @@ import uuid
 from pathlib import Path
 from contextlib import AsyncExitStack
 from dataclasses import asdict, dataclass, field
-from typing import Any, Callable, Iterable
+from typing import Any, Awaitable, Callable, Iterable
 from urllib.parse import urlsplit
 
 from langchain_core.tools import StructuredTool
@@ -31,12 +31,13 @@ from row_bot.application.live_updates import publish as _publish_live
 from row_bot.cancellation import current_cancellation_scope
 from row_bot.mcp_client import config as mcp_config
 from row_bot.mcp_client.logging import log_event, redact
+from row_bot.windows_start_paths import check_start
 from row_bot.mcp_client.requirements import apply_managed_runtime_env, missing_command_message, resolve_command
 from row_bot.mcp_client.results import normalize_call_result
 from row_bot.integrations.presets import locked as recorded_locked
 from row_bot.mcp_client.safety import (asks_first, classify_tool_effect, hints, is_destructive_tool, moves_money,
                                        prefixed_tool_name,
-                                       sanitize_name_component, saved_schema_digest, schema_digest)
+                                       sanitize_name_component, saved_schema_digest, schema_digest, server_title)
 
 logger = logging.getLogger(__name__)
 
@@ -108,6 +109,9 @@ class McpServerStatus:
     source: dict[str, Any] = field(default_factory=dict)
     # How the tools differ from the accepted ones ({"added", "removed", "changed"} counts); empty when they don't.
     tools_changed: dict[str, int] = field(default_factory=dict)
+    # When the server offers more tools than Row-Bot reads (_list_pages' bounds): how many it read.
+    tools_more: int = 0
+    title: str = ""  # What the server calls itself, cleaned; only ever a name to show.
 
 
 _loop: asyncio.AbstractEventLoop | None = None
@@ -219,12 +223,15 @@ class PrivateMcpSession:
         env: dict[str, str] | None = None,
         cwd: str | None = None,
         timeout: float = 120.0,
+        errlog: Any = None,
     ) -> None:
         self.command = str(command)
         self.args = tuple(str(arg) for arg in args)
         self.env = dict(env or {})
         self.cwd = cwd
         self.timeout = float(timeout)
+        # Where the server's stderr goes (a file the child inherits); None: Row-Bot's own stderr.
+        self.errlog = errlog
         self._session: Any = None
         self._exit_stack: AsyncExitStack | None = None
         self._session_lock: asyncio.Lock | None = None
@@ -234,6 +241,7 @@ class PrivateMcpSession:
             raise RuntimeError(sdk_problem() or "Python package 'mcp' with stdio support is not installed")
         if self._session is not None:
             return
+        check_start("this MCP server", program=self.command, folder=self.cwd)
         stack = AsyncExitStack()
         try:
             params = StdioServerParameters(
@@ -242,7 +250,8 @@ class PrivateMcpSession:
                 env=dict(self.env),
                 cwd=self.cwd,
             )
-            read_stream, write_stream = await stack.enter_async_context(stdio_client(params))
+            client = stdio_client(params) if self.errlog is None else stdio_client(params, errlog=self.errlog)
+            read_stream, write_stream = await stack.enter_async_context(client)
             session = await stack.enter_async_context(ClientSession(read_stream, write_stream))
             await asyncio.wait_for(session.initialize(), timeout=min(self.timeout, 30.0))
         except BaseException:
@@ -272,13 +281,15 @@ class PrivateMcpSession:
                     raise RuntimeError("Private MCP session is not connected")
                 return await self._session.call_tool(str(tool_name), dict(arguments or {}))
 
-    def call_raw(self, tool_name: str, arguments: dict[str, Any] | None = None) -> Any:
-        """Return the SDK CallToolResult without generic text normalization."""
+    def call_raw(self, tool_name: str, arguments: dict[str, Any] | None = None, *,
+                 timeout: float | None = None) -> Any:
+        """Return the SDK CallToolResult without generic text normalization. *timeout*: this call's own
+        deadline in seconds, instead of the session's."""
 
         scope = current_cancellation_scope()
         if scope is not None and scope.is_cancelled():
             raise concurrent.futures.CancelledError()
-        deadline = time.monotonic() + self.timeout
+        deadline = time.monotonic() + (self.timeout if timeout is None else float(timeout))
         future = _schedule(self._call_raw_async(tool_name, dict(arguments or {}), deadline=deadline))
         unregister = scope.register(self.close, "private_mcp.close") if scope is not None else None
         try:
@@ -472,6 +483,47 @@ def _future_result_with_generation_cancellation(
 def _problem(status: McpServerStatus) -> tuple:
     """What an app's Monitor and Apps problems are read from: on, its state, why it failed, changed tools."""
     return status.enabled, status.status, status.last_error, dict(status.tools_changed)
+
+
+# A list (tools, resources, prompts) a server pages with nextCursor is read to its end, within these bounds: the
+# SDK reads one page a call. Past them Row-Bot keeps what it read, and an app's page says so.
+_LIST_PAGES = 50
+_LIST_ITEMS = 1000  # As many tools as accepting an app's tools takes.
+_LIST_TEXT = 384 * 1024  # Their names and descriptions, so that what was read always fits what is accepted.
+_CURSOR_CHARS = 2048
+
+
+class McpListError(RuntimeError):
+    """A server's list Row-Bot can't read to its end."""
+
+
+async def _list_pages(list_page: Callable[..., Awaitable[Any]], kind: str) -> tuple[list[Any], int, bool]:
+    """Every page of a server's list of *kind*: (items, pages read, whether it offers more than was read).
+
+    The caller's timeout covers all the pages. A repeated or oversized cursor is an error: half a list is
+    never passed off as all of it."""
+    items: list[Any] = []
+    pages, text, seen = 0, 0, set()
+    params: dict[str, Any] = {}
+    while True:
+        result = await list_page(**params)
+        pages += 1
+        for item in result if isinstance(result, list) else getattr(result, kind, None) or []:
+            text += len(json.dumps([str(_tool_attr(item, key, default="") or "") for key in ("name", "description")]))
+            if len(items) >= _LIST_ITEMS or text > _LIST_TEXT:
+                return items, pages, True
+            items.append(item)
+        cursor = None if isinstance(result, list) else getattr(result, "nextCursor", None)
+        if not cursor:
+            return items, pages, False
+        if not isinstance(cursor, str) or len(cursor) > _CURSOR_CHARS or cursor in seen:
+            raise McpListError(f"Its list of {kind} doesn't end properly (after page {pages}), so Row-Bot stopped "
+                               "reading it. The app's publisher needs to fix this.")
+        if pages >= _LIST_PAGES:
+            return items, pages, True
+        seen.add(cursor)
+        from mcp import types
+        params = {"params": types.PaginatedRequestParams(cursor=cursor)}
 
 
 def _update_status(name: str, **updates: Any) -> None:
@@ -683,13 +735,21 @@ def _schema_to_model(tool_info: McpToolInfo) -> type[BaseModel]:
 
 def _own_folder(server_name: str) -> str:
     """Where a server that names no folder starts: one of its own in the data folder, made when first needed. Never
-    the install, where what it writes would land, nor the home folder, which a server given "." would then serve."""
+    the install, where what it writes would land, nor the home folder, which a server given "." would then serve.
+
+    Its name is 12 digits, short so that Windows can start the server from a deep data folder. A server that had a
+    folder named after it (5.5 and earlier) keeps it, with whatever it wrote there."""
     from row_bot.data_paths import get_row_bot_data_dir
     from row_bot.mcp_client.safety import sanitize_name_component
+    from row_bot.windows_start_paths import short_name
 
+    root = get_row_bot_data_dir() / "mcp_servers"
     # Two names can read the same once simplified; the digest keeps their folders apart.
     digest = hashlib.sha256(server_name.encode()).hexdigest()[:8]
-    folder = get_row_bot_data_dir() / "mcp_servers" / f"{sanitize_name_component(server_name)[:40]}-{digest}"
+    earlier = root / f"{sanitize_name_component(server_name)[:40]}-{digest}"
+    if earlier.is_dir():
+        return str(earlier)
+    folder = root / short_name("mcp-server", server_name)
     folder.mkdir(parents=True, exist_ok=True)
     return str(folder)
 
@@ -720,6 +780,7 @@ class McpServerRuntime:
         self._finished = threading.Event()
         self._connected_admitted = False
         self._probe_result: dict[str, Any] | None = None
+        self.title = ""  # What the server calls itself, once it has opened.
         self._before_release: Callable[["McpServerRuntime"], None] | None = None
         self._release_confirmed = True
         self._release_inflight = False
@@ -869,11 +930,14 @@ class McpServerRuntime:
                 secret_env = {item["name"] for item in self.cfg.get("auth", {}).get("bindings", [])
                     if item.get("kind") == "env"}
                 env.update({str(k): str(v) for k, v in launch_cfg.get("env", {}).items() if k in secret_env})
+            cwd = self.cfg.get("cwd") or _own_folder(self.name)
+            # Windows refuses a long program or folder path with its own words; these say what to do.
+            check_start("this MCP server", program=command, folder=cwd)
             params = StdioServerParameters(
                 command=command,
                 args=args,
                 env=env,
-                cwd=self.cfg.get("cwd") or _own_folder(self.name),
+                cwd=cwd,
             )
             spawning = _spawning.set(self)  # The program the SDK starts now is this connection's.
             self._stderr = _StderrTail()
@@ -907,8 +971,10 @@ class McpServerRuntime:
         # The SDK's own session says it can show app views; any other (a test's fake) is used as it is.
         session_type = _AppsSession if ClientSession is _SDK_SESSION and _AppsSession is not None else ClientSession
         self.session = await self.exit_stack.enter_async_context(session_type(read_stream, write_stream))
-        await asyncio.wait_for(self.session.initialize(), timeout=float(self.cfg.get("connect_timeout", 30)))
-        self._status(status="connected", last_connected_at=_now(), last_error="")
+        opened = await asyncio.wait_for(self.session.initialize(), timeout=float(self.cfg.get("connect_timeout", 30)))
+        said = getattr(opened, "serverInfo", None)
+        self.title = server_title(getattr(said, "title", None)) or server_title(getattr(said, "name", None))
+        self._status(status="connected", last_connected_at=_now(), last_error="", title=self.title)
         with _runtime_lock:
             _stderr_tails.pop(self.name, None)
         host = ""  # Only where it connected: an address's path, query or sign-in, or an argument, can hold a key.
@@ -922,10 +988,10 @@ class McpServerRuntime:
         if not self.session:
             return
         session = self.session
-        result = await asyncio.wait_for(session.list_tools(), timeout=float(self.cfg.get("connect_timeout", 30)))
+        tools, pages, more = await asyncio.wait_for(_list_pages(session.list_tools, "tools"),
+                                                    timeout=float(self.cfg.get("connect_timeout", 30)))
         if self._launch_validate is not None:
             self._validate_launch()
-        tools = list(getattr(result, "tools", result if isinstance(result, list) else []))
         normalized = _normalize_tools(self.name, self.cfg, tools)
         with _runtime_lock:
             if (self.session is not session or (self.stop_event is not None and self.stop_event.is_set())
@@ -947,10 +1013,11 @@ class McpServerRuntime:
             tool_count=len(normalized),
             enabled_tool_count=sum(1 for info in normalized.values() if info.enabled),
             destructive_tool_count=sum(1 for info in normalized.values() if info.destructive),
+            tools_more=len(tools) if more else 0,
             last_discovered_at=_now(),
             last_error="Tool catalog changed. Test and accept the current tools before using changed capabilities." if changed else "",
         )
-        log_event("mcp.tools.discovered", server=self.name, tools=len(normalized))
+        log_event("mcp.tools.discovered", server=self.name, tools=len(normalized), pages=pages, more=more)
         mcp_config.clear_agent_cache_if_loaded()
 
     async def call_tool(self, tool_name: str, arguments: dict[str, Any], *,
@@ -1016,8 +1083,8 @@ class McpServerRuntime:
             raise RuntimeError(f"MCP server '{self.name}' is not connected")
         if not hasattr(self.session, "list_resources"):
             return "This MCP server/session does not expose resource listing."
-        result = await asyncio.wait_for(self.session.list_resources(), timeout=float(self.cfg.get("tool_timeout", 120)))
-        resources = list(getattr(result, "resources", []) or [])
+        resources, _pages, more = await asyncio.wait_for(_list_pages(self.session.list_resources, "resources"),
+                                                         timeout=float(self.cfg.get("tool_timeout", 120)))
         if not resources:
             return "No MCP resources found."
         lines = ["MCP resources:"]
@@ -1026,6 +1093,8 @@ class McpServerRuntime:
             name = getattr(resource, "name", "") or uri
             description = getattr(resource, "description", "") or ""
             lines.append(f"- {name}: {uri}" + (f" — {description}" if description else ""))
+        if more:
+            lines.append(f"(The server has more resources; these are the first {len(resources)}.)")
         return "\n".join(lines)
 
     async def read_resource(self, uri: str) -> str:
@@ -1051,8 +1120,8 @@ class McpServerRuntime:
             raise RuntimeError(f"MCP server '{self.name}' is not connected")
         if not hasattr(self.session, "list_prompts"):
             return "This MCP server/session does not expose prompt listing."
-        result = await asyncio.wait_for(self.session.list_prompts(), timeout=float(self.cfg.get("tool_timeout", 120)))
-        prompts = list(getattr(result, "prompts", []) or [])
+        prompts, _pages, more = await asyncio.wait_for(_list_pages(self.session.list_prompts, "prompts"),
+                                                       timeout=float(self.cfg.get("tool_timeout", 120)))
         if not prompts:
             return "No MCP prompts found."
         lines = ["MCP prompts:"]
@@ -1060,6 +1129,8 @@ class McpServerRuntime:
             name = getattr(prompt, "name", "")
             description = getattr(prompt, "description", "") or ""
             lines.append(f"- {name}" + (f": {description}" if description else ""))
+        if more:
+            lines.append(f"(The server has more prompts; these are the first {len(prompts)}.)")
         return "\n".join(lines)
 
     async def get_prompt(self, name: str, arguments: dict[str, Any] | None = None) -> str:
@@ -1343,6 +1414,7 @@ def launch_server_owned(name: str, cfg: dict[str, Any], *, before_start: Callabl
         # No coroutine was scheduled: this reservation cannot have connected.
         runtime._stop_requested.set()
         runtime.cleanup_complete = True
+        runtime._confirm_release()  # Its command ends here too: nothing can start it later.
         runtime._finished.set()
         runtime._ready.set()
         runtime._started.set()
@@ -1422,10 +1494,11 @@ async def probe_server_async(name: str, server_cfg: dict[str, Any], *,
             runtime._validate_launch()
             await runtime._connect()
             runtime._validate_launch()
-            result = await runtime.session.list_tools()
+            tools, pages, more = await _list_pages(runtime.session.list_tools, "tools")
             runtime._validate_launch()
-        tools = list(getattr(result, "tools", result if isinstance(result, list) else []))
         normalized = _normalize_tools(name, server_cfg, tools)
+        runtime._status(tools_more=len(tools) if more else 0)  # Its Access says so, while the person reviews it.
+        log_event("mcp.tools.discovered", server=name, tools=len(normalized), pages=pages, more=more, probe=True)
         outcome = {
             "ok": True,
             "tools": [info.__dict__ for info in normalized.values()],
@@ -1905,12 +1978,17 @@ def get_destructive_tool_names(
         }
 
 
+def info_moves_money(info: McpToolInfo) -> bool:
+    """Whether this app tool moves money (PAY0): the one rule for the agent's tools and an app view's calls."""
+    return moves_money(info.name, info.destructive)
+
+
 def get_money_tool_names() -> set[str]:
     """App tools that move money (PAY0): only the person approves them, at every level, Hands-off too."""
     _sync_catalog_from_config()
     with _runtime_lock:
         return {info.prefixed_name for tools in _catalog.values() for info in tools.values()
-                if moves_money(info.name, info.destructive)}
+                if info_moves_money(info)}
 
 
 def get_plugin_destructive_tool_names(
@@ -2032,6 +2110,8 @@ def get_passive_server_statuses(names: tuple[str, ...]) -> dict[str, dict[str, A
                 "tools_changed": {key: min(value, 10000) for key, value in changed.items()
                                   if key in {"added", "removed", "changed"} and type(value) is int and value > 0}
                                  if type(changed) is dict else {},
+                "tools_more": more if type(more := getattr(status, "tools_more", 0)) is int and 0 < more <= 10000 else 0,
+                "title": server_title(getattr(status, "title", "")),
             }
         return result
 

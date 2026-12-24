@@ -184,7 +184,7 @@ def person_status(conversation_id: str, conversations: Iterable[dict] = ()) -> s
 def channel_words(text: str) -> str:
     """In-app links as words for a chat app, where nothing in Row-Bot can open them.
 
-    ``[Dream Cycle](/settings/preferences#dream-cycle)`` → "Dream Cycle (Settings › Preferences)";
+    ``[Dream Cycle](/settings/knowledge#dream-cycle)`` → "Dream Cycle (Settings › Memory)";
     a guide becomes its public page; a Home tab keeps its name.
     """
 

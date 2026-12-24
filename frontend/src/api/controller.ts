@@ -5,6 +5,7 @@ import {
   type AppearancePreference,
   type ProjectCreateRequest,
   type ProjectUpdateRequest,
+  type StorageFreeUpRequest,
 } from '../../../contracts/client-platform/v1/typescript/client';
 import { aborted, clientError, failureStatus } from './errors';
 import { LiveUpdates } from './live-updates';
@@ -307,6 +308,8 @@ export class ClientController {
   private draftRevisions = new Map<string, string>();
   private draftWrites = new Set<string>();
   private dirtyDrafts = new Set<string>();
+  /** Edits made here, per chat: a draft read back from the server is none. */
+  private draftEditCounts = new Map<string, number>();
   private draftStates = new Map<string, ClientState['draftStatus']>();
   private seen = new Set<string>();
   private sequences = new Map<string, bigint>();
@@ -357,6 +360,7 @@ export class ClientController {
   ) {
     this.transport = reportNetworkFailures(transport);
     this.live = new LiveUpdates(this.transport, undefined, random);
+    this.live.onDrop = (error) => this.liveDropped(error);
     // A run started in the background, a conversation named, pinned or
     // deleted elsewhere: the sidebar shows it within a second.
     this.live.subscribe('conversations', () => this.conversationsChanged());
@@ -366,12 +370,19 @@ export class ClientController {
   getSnapshot = (): ClientState => this.state;
   getSelectionVersion = (): number => this.selectionNumber;
   dictationScope(): DictationScope | null {
-    const { handshake, selectedConversationId, loadingConversation, status } =
-      this.state;
+    return this.state.loadingConversation ? null : this.voiceControlsScope();
+  }
+  /**
+   * The scope a chat's Dictate and Talk are drawn for: also while the chat
+   * opens, so they hold their place in the composer from its first frame
+   * (drawn later, they pushed its actions aside). They act only once
+   * dictationScope() gives the same scope: every voice call checks it.
+   */
+  voiceControlsScope(): DictationScope | null {
+    const { handshake, selectedConversationId, status } = this.state;
     if (
       !handshake ||
       !selectedConversationId ||
-      loadingConversation ||
       status !== 'ready' ||
       this.disposed
     )
@@ -814,6 +825,18 @@ export class ClientController {
       loadingConversations: false,
     });
     this.scheduleRecovery();
+  }
+  /**
+   * The window's own stream failed, as on Home with no conversation open
+   * (R12): Row-Bot not answering shows the calm Reconnecting notice there
+   * too, not "Connected". Only a failure to reach Row-Bot counts, never a
+   * stream that merely ended, and only while all was well.
+   */
+  private liveDropped(error: unknown): void {
+    if (this.disposed || !this.online || this.state.status !== 'ready') return;
+    if (aborted(error)) return;
+    if (failureStatus(clientError(error)) !== 'disconnected') return;
+    this.failed(error);
   }
   /**
    * A read of the open conversation failed. One deleted meanwhile (here or
@@ -2219,6 +2242,14 @@ export class ClientController {
   getDraft(id: string) {
     return this.drafts.get(id) ?? { text: '', attachments: [] };
   }
+  /**
+   * How many times this window changed the chat's draft. A draft read back
+   * from the server or adopted from another window never counts, so a change
+   * in it says the person (or this app for them) wrote something here.
+   */
+  draftEdits(id: string): number {
+    return this.draftEditCounts.get(id) ?? 0;
+  }
   private trimCleanDrafts(): void {
     // The retained server draft remains authoritative. Keep the selected draft
     // and at most 31 other clean drafts; never evict unsaved or active work.
@@ -2246,6 +2277,7 @@ export class ClientController {
   ): void {
     if (draft.text.length > 200000 || draft.attachments.length > 32) return;
     this.drafts.set(id, draft);
+    this.draftEditCounts.set(id, this.draftEdits(id) + 1);
     this.dirtyDrafts.add(id);
     this.setDraftStatus(id, 'saving');
     void this.saveDraft(id);
@@ -2331,6 +2363,15 @@ export class ClientController {
     body: import('./types').ConversationComposerQuery,
     signal?: AbortSignal,
   ) => this.query(() => this.transport.composer?.(conversation, body, signal));
+  /** How much of each draft file the chat's model would see if sent now (H1): read only. */
+  attachmentFit = (
+    conversation: string,
+    body: import('./types').AttachmentFitRequest,
+    signal?: AbortSignal,
+  ) =>
+    this.query(() =>
+      this.transport.attachmentFit?.(conversation, body, signal),
+    );
   composerCommand = (
     conversation: string,
     command_id: import('./types').SlashCommandRead['command_id'],
@@ -2347,6 +2388,66 @@ export class ClientController {
   ) =>
     this.query(() =>
       this.transport.undoSettingChange?.(conversation, { message_id }, signal),
+    );
+  /** The memories one reply used ("Recalled N memories this turn", G2). */
+  usedMemories = (
+    conversation: string,
+    message_id: string,
+    signal?: AbortSignal,
+  ) =>
+    this.query(() =>
+      this.transport.usedMemories?.(conversation, message_id, signal),
+    );
+  /** Hold for review on a memory a reply used: it waits in Knowledge's Review (G2). */
+  holdUsedMemoryForReview = (
+    conversation: string,
+    message_id: string,
+    memory_id: string,
+    signal?: AbortSignal,
+  ) =>
+    this.query(() =>
+      this.transport.holdUsedMemoryForReview?.(
+        conversation,
+        { message_id, memory_id },
+        signal,
+      ),
+    );
+  /** Undo Hold for review: the memory comes back as it was, unless changed since. */
+  undoHoldUsedMemory = (
+    conversation: string,
+    message_id: string,
+    memory_id: string,
+    signal?: AbortSignal,
+  ) =>
+    this.query(() =>
+      this.transport.undoHoldUsedMemory?.(
+        conversation,
+        { message_id, memory_id },
+        signal,
+      ),
+    );
+  /** Undo on the Remembered chip: forget the memory its save step added (G1). */
+  forgetSavedMemory = (
+    conversation: string,
+    message_id: string,
+    revision: string,
+    signal?: AbortSignal,
+  ) =>
+    this.query(() =>
+      this.transport.forgetSavedMemory?.(
+        conversation,
+        { message_id, revision },
+        signal,
+      ),
+    );
+  /** Redo after that Undo: the memory comes back exactly as it was. */
+  restoreSavedMemory = (
+    conversation: string,
+    message_id: string,
+    signal?: AbortSignal,
+  ) =>
+    this.query(() =>
+      this.transport.restoreSavedMemory?.(conversation, { message_id }, signal),
     );
   /** One of Row-Bot's guides, from the copy this install ships. */
   guidePage = (route: string, signal?: AbortSignal) =>
@@ -2509,6 +2610,7 @@ export class ClientController {
     query: string,
     conversation?: string,
     cursor?: string,
+    project?: string,
   ): Promise<void> {
     const ticket = ++this.searchNumber,
       authentication = this.authenticationNumber;
@@ -2523,6 +2625,7 @@ export class ClientController {
           query,
           conversation,
           cursor,
+          project,
           this.lifetime.signal,
         ),
       );
@@ -2562,6 +2665,7 @@ export class ClientController {
             query,
             undefined,
             found.next_cursor!,
+            undefined,
             this.lifetime.signal,
           ),
         );
@@ -3060,6 +3164,10 @@ export class ClientController {
     this.query(() => this.transport.knowledgeEditor?.(entity, signal));
   knowledgeEntityDetail = (entity: string, signal?: AbortSignal) =>
     this.query(() => this.transport.knowledgeEntityDetail?.(entity, signal));
+  knowledgeEntityProvenance = (entity: string, signal?: AbortSignal) =>
+    this.query(() =>
+      this.transport.knowledgeEntityProvenance?.(entity, signal),
+    );
   knowledgeRecalls = (signal?: AbortSignal) =>
     this.query(() => this.transport.knowledgeRecalls?.(signal));
   knowledgeChangeLog = (signal?: AbortSignal) =>
@@ -3245,6 +3353,16 @@ export class ClientController {
         signal,
       );
     });
+    // The rows say so at once: until the lists are read again they would
+    // still show, and carry when dragged, the project each chat left.
+    const moved = new Set(conversationIds);
+    const place = (row: import('./types').ConversationView) =>
+      moved.has(row.id) ? { ...row, project_id: project || null } : row;
+    const typed = this.state.typedConversations;
+    this.update({
+      conversations: this.state.conversations.map(place),
+      typedConversations: typed && { ...typed, rows: typed.rows.map(place) },
+    });
     void this.loadMoreConversations(true);
     return result;
   };
@@ -3270,6 +3388,43 @@ export class ClientController {
     void this.loadMoreConversations(true);
     return result;
   };
+  /** A project's documents (5.6 P4), in the order they were added. */
+  projectDocuments = (project: string, signal?: AbortSignal) =>
+    this.query(() => this.transport.listProjectDocuments?.(project, signal));
+  /** Add documents from Knowledge to a project; the list comes back. */
+  addProjectDocuments = (project: string, documentIds: string[]) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.addProjectDocuments)
+        throw clientError({ code: 'capability_unavailable' });
+      return this.transport.addProjectDocuments(
+        project,
+        { document_ids: documentIds },
+        signal,
+      );
+    });
+  /** Always include a project document in full with every message, or only search it. */
+  updateProjectDocument = (
+    project: string,
+    document: string,
+    alwaysInclude: boolean,
+  ) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.updateProjectDocument)
+        throw clientError({ code: 'capability_unavailable' });
+      return this.transport.updateProjectDocument(
+        project,
+        document,
+        { always_include: alwaysInclude },
+        signal,
+      );
+    });
+  /** Take a document out of a project; it stays in Knowledge. */
+  removeProjectDocument = (project: string, document: string) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.removeProjectDocument)
+        throw clientError({ code: 'capability_unavailable' });
+      return this.transport.removeProjectDocument(project, document, signal);
+    });
   /** The Home Board (generative UI): the surfaces the person pinned. */
   board = (signal?: AbortSignal) =>
     this.query(() => this.transport.board?.(signal));
@@ -3421,8 +3576,9 @@ export class ClientController {
   /** What conversations wait for (5.3.1); a stopped one starts nothing. */
   waits = (signal?: AbortSignal) =>
     this.query(() => this.transport.waits?.(signal));
-  stopWait = (waitId: string) =>
-    this.query(() => this.transport.stopWait?.(waitId));
+  /** *keepalive*: it still reaches the server if the page goes away meanwhile. */
+  stopWait = (waitId: string, keepalive = false) =>
+    this.query(() => this.transport.stopWait?.(waitId, keepalive));
   /** A watch's Pause, Resume, Check now and Extend; /watch with no model call (B4). */
   controlWatch = (waitId: string, body: import('./types').WatchControl) =>
     this.query(() => this.transport.controlWatch?.(waitId, body));
@@ -3536,8 +3692,12 @@ export class ClientController {
     this.query(() => this.transport.storage?.(signal));
   planStorageFreeUp = (area: string, signal?: AbortSignal) =>
     this.query(() => this.transport.planStorageFreeUp?.(area, signal));
-  freeUpStorage = (area: string) =>
-    this.query(() => this.transport.freeUpStorage?.(area));
+  freeUpStorage = (area: string, include?: StorageFreeUpRequest['include']) =>
+    this.query(() => this.transport.freeUpStorage?.(area, include));
+  putBackStorageHeld = (area: string, holdId: string) =>
+    this.query(() => this.transport.putBackStorageHeld?.(area, holdId));
+  deleteStorageHeld = (area: string) =>
+    this.query(() => this.transport.deleteStorageHeld?.(area));
   openStorageFolder = (area: string) =>
     this.query(() => this.transport.openStorageFolder?.(area));
   /** The Python installed for the person's code (L3-5). */
@@ -3618,6 +3778,9 @@ export class ClientController {
       return this.transport.setHourlyConnectionChecks(enabled, signal);
     });
   /** Install stats (N6): Settings › System › Privacy, the only place they show. */
+  /** Copy diagnostics (P2-10): shown first, then only ever copied. */
+  diagnosticsCopy = (signal?: AbortSignal) =>
+    this.query(() => this.transport.diagnosticsCopy?.(signal));
   installCount = (signal?: AbortSignal) =>
     this.query(() => this.transport.installCount?.(signal));
   chooseInstallCount = (enabled: boolean) =>
@@ -3648,6 +3811,18 @@ export class ClientController {
     this.query(() => this.transport.applyMigration?.(command, signal));
   migrationReceipt = (commandId: string, signal?: AbortSignal) =>
     this.query(() => this.transport.migrationReceipt?.(commandId, signal));
+  restoreMigrationKey = (
+    commandId: string,
+    itemId: string,
+    signal?: AbortSignal,
+  ) =>
+    this.query(() =>
+      this.transport.restoreMigrationKey?.(
+        commandId,
+        { item_id: itemId },
+        signal,
+      ),
+    );
   githubAccess = (signal?: AbortSignal) =>
     this.query(() => this.transport.githubAccess?.(signal));
   githubAccessCommand = (command: GitHubAccessCommand, signal?: AbortSignal) =>
@@ -3754,6 +3929,9 @@ export class ClientController {
         throw clientError({ code: 'capability_unavailable' });
       return this.transport.repairLocalModelRuntime(signal);
     });
+  /** Whether memories and documents can be searched by meaning: one state, its cause first. */
+  searchHealth = (signal?: AbortSignal) =>
+    this.query(() => this.transport.searchHealth?.(signal));
   /** The downloads Settings' Install buttons start: how big each is, and how far. */
   settingsDownloads = (signal?: AbortSignal) =>
     this.query(() => this.transport.settingsDownloads?.(signal));
@@ -3872,6 +4050,24 @@ export class ClientController {
       return this.transport.executeKnowledgeMaintenance(command, signal);
     });
   };
+  undoKnowledgeForget = (command: string) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.undoKnowledgeForget)
+        throw clientError({ code: 'unsupported_command' });
+      return this.transport.undoKnowledgeForget(command, signal);
+    });
+  knowledgeForgetCopies = (source: import('./types').KnowledgeForgetSource) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.knowledgeForgetCopies)
+        throw clientError({ code: 'unsupported_command' });
+      return this.transport.knowledgeForgetCopies(source, signal);
+    });
+  deleteKnowledgeForgetCopy = (command: string) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.deleteKnowledgeForgetCopy)
+        throw clientError({ code: 'unsupported_command' });
+      return this.transport.deleteKnowledgeForgetCopy(command, signal);
+    });
   knowledgeRelations = (
     entity: string,
     cursor?: string,

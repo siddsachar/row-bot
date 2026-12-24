@@ -26,6 +26,7 @@ class FakeSessionAuthenticator:
     def __init__(self) -> None:
         self.active = {"owner-token": "owner-session"}
         self.calls = 0
+        self.streamed = threading.Event()  # The event stream's first heartbeat was sent.
 
     def revoke(self, token: str) -> None:
         self.active.pop(token, None)
@@ -78,6 +79,7 @@ def _build_app(authenticator: FakeSessionAuthenticator, clock: dict | None = Non
                 while True:
                     await v1_routes._context(request)
                     yield ": heartbeat\n\n"
+                    authenticator.streamed.set()
                     await asyncio.sleep(0.02)
             except ProtocolError:
                 return
@@ -152,7 +154,8 @@ def test_revocation_blocks_http_immediately_and_ends_an_open_stream_within_bound
     revoked_at: list[float] = []
 
     def revoke_soon() -> None:
-        time.sleep(0.2)
+        # On a slow runner a fixed wait could revoke the session before anything was streamed.
+        assert authenticator.streamed.wait(10)
         authenticator.revoke("owner-token")
         revoked_at.append(time.monotonic())
 

@@ -155,6 +155,8 @@ export type WorkspaceInspectorProps = {
   undo?: ReactNode;
   /** Sandbox changes waiting to be imported, shown in Changes. */
   imports?: ReactNode;
+  /** The imports still have something to say (a result, an error, one to recover). */
+  importsHaveNews?: boolean;
 };
 
 function scopeUnavailable(error: unknown): boolean {
@@ -824,6 +826,14 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
       (complete || !Object.values(setPaths).flat().includes(item.path)),
   );
   const policy = current.policy;
+  // Commands on this computer write straight to the folder: there is nothing to import, so the
+  // container's rows stay out of the way unless an earlier container run left changes (X9), or an
+  // import still has its outcome to tell: the last import leaves none waiting.
+  const inContainer = policy.execution_mode === 'docker';
+  const showImports =
+    inContainer ||
+    !!props.importsHaveNews ||
+    (props.repository?.sandbox?.pending_imports ?? 0) > 0;
   // A sandbox with its network on runs without it while its network gate can't start.
   const networkNote =
     policy.execution_mode === 'docker' ? current.sandbox_network_note : '';
@@ -1227,7 +1237,7 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
             </ul>
           </Disclosure>
         )}
-        {props.imports}
+        {showImports && props.imports}
       </div>
       {diffPath && (
         <div className="dev-detail">
@@ -1769,9 +1779,13 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
         )}
         <span
           className="dev-strip-item"
-          title={`Network in the sandbox: ${humanizeToken(policy.sandbox_network)}${networkNote ? ', off for now' : ''}`}
+          title={
+            inContainer
+              ? `Network in the container: ${humanizeToken(policy.sandbox_network)}${networkNote ? ', off for now' : ''}`
+              : `Commands run ${place.on}`
+          }
         >
-          {policy.execution_mode === 'docker' ? 'Docker sandbox' : 'Local'}
+          {policy.execution_mode === 'docker' ? 'Container' : place.label}
           {policy.execution_mode === 'docker'
             ? ` · network ${sandboxNetwork}`
             : ''}
@@ -1809,11 +1823,15 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
                   <dt>Runs in</dt>
                   <dd>
                     {policy.execution_mode === 'docker'
-                      ? 'Docker sandbox'
+                      ? 'A container (Docker)'
                       : place.label}
                   </dd>
-                  <dt>Sandbox network</dt>
-                  <dd>{humanizeToken(policy.sandbox_network)}</dd>
+                  {inContainer && (
+                    <>
+                      <dt>Container network</dt>
+                      <dd>{humanizeToken(policy.sandbox_network)}</dd>
+                    </>
+                  )}
                   {(
                     [
                       ['developer.repository.clone', 'Clone'],
@@ -1831,17 +1849,17 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
                     ) : null;
                   })}
                 </dl>
-                <p className="muted dev-safety-network">
-                  {policy.execution_mode === 'docker'
-                    ? policy.sandbox_network === 'off'
-                      ? 'The sandbox’s network is off, as it is by default: commands there can’t reach the internet.'
-                      : `The sandbox’s network is ${humanizeToken(policy.sandbox_network).toLowerCase()} for this folder (it is off by default).`
-                    : 'In the Docker sandbox, commands run with the network off by default.'}{' '}
-                  Prepare sandbox turns it on only while it installs the
-                  project’s test tools (from pyproject.toml, requirements files
-                  or package.json), then turns it off again. It follows your
-                  Approvals, like any install.
-                </p>
+                {inContainer && (
+                  <p className="muted dev-safety-network">
+                    {policy.sandbox_network === 'off'
+                      ? 'The container’s network is off, as it is by default: commands there can’t reach the internet.'
+                      : `The container’s network is ${humanizeToken(policy.sandbox_network).toLowerCase()} for this folder (it is off by default).`}{' '}
+                    Prepare container turns it on only while it installs the
+                    project’s test tools (from pyproject.toml, requirements
+                    files or package.json), then turns it off again. It follows
+                    your Approvals, like any install.
+                  </p>
+                )}
                 <p className="muted">
                   This inspector reads files; it never changes them. Commits,
                   branches and commands go through a review first, and pushing

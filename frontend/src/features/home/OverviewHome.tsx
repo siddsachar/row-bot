@@ -100,8 +100,13 @@ import { useProactive, useProactiveOn } from '../proactive/proactive-state';
 import { daysAhead, forYouLead } from '../proactive/words';
 import { voiceReasons } from '../shell/voice-reasons';
 
+/** How much Knowledge holds; a number not read (yet) is left out. */
+export type KnowledgeCounts = { memories?: number; documents?: number };
+
 export type OverviewHomeProps = {
   conversations: readonly ConversationView[];
+  /** Row-Bot isn't answering: Buddy's dot says so with the banner (R12). */
+  reconnecting?: boolean;
   setup: OnboardingSnapshot | null;
   monitor: MonitorSnapshot | null;
   /** Absent until the workspace is connected. */
@@ -165,6 +170,8 @@ export type OverviewHomeProps = {
   /** Workflows tab, optionally with one workflow's runs open. */
   onOpenWorkflows: (taskId?: string) => void;
   onOpenTab: (tab: 'knowledge' | 'monitor') => void;
+  /** What the phone's Knowledge row counts. */
+  knowledge?: KnowledgeCounts;
   onHideSetup?: () => void;
   setupError?: string;
   /** Re-read one listed conversation (approvals and runs change live). */
@@ -222,6 +229,18 @@ function slotWords(at: string, now: Date) {
   return when.toDateString() === now.toDateString()
     ? `Today, ${time}`
     : `${when.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}, ${time}`;
+}
+
+/** "240 memories · 3 documents", or what Knowledge is until they are counted. */
+function knowledgeWords({ memories, documents }: KnowledgeCounts) {
+  return (
+    [
+      memories === undefined ? '' : plural(memories, 'memory', 'memories'),
+      documents ? plural(documents, 'document') : '',
+    ]
+      .filter(Boolean)
+      .join(' · ') || 'What Row-Bot remembers'
+  );
 }
 
 /** "A", "A and B", "A, B and C". */
@@ -601,6 +620,7 @@ function ModelStepWords() {
 
 export default function OverviewHome({
   conversations,
+  reconnecting = false,
   setup,
   monitor,
   loadTasks,
@@ -622,6 +642,7 @@ export default function OverviewHome({
   onOpenConversation,
   onOpenWorkflows,
   onOpenTab,
+  knowledge = {},
   onHideSetup,
   setupError = '',
   refreshConversation,
@@ -852,6 +873,13 @@ export default function OverviewHome({
     problems,
     conversations,
   });
+  // While Row-Bot isn't answering, Buddy's dot says so with the banner,
+  // never a green "all calm" (R12).
+  const buddyState = reconnecting
+    ? 'reconnecting'
+    : attention
+      ? 'waiting'
+      : 'calm';
   const conversationNeeds = conversationsWaiting(conversations, waiting).map(
     (row): Item => {
       const title = titleOf(row);
@@ -1231,15 +1259,12 @@ export default function OverviewHome({
                 className="overview-buddy"
                 to="/settings/buddy"
                 aria-label="Buddy settings"
-                data-state={attention ? 'waiting' : 'calm'}
+                data-state={buddyState}
               >
                 {buddy}
               </Link>
             ) : (
-              <span
-                className="overview-buddy"
-                data-state={attention ? 'waiting' : 'calm'}
-              >
+              <span className="overview-buddy" data-state={buddyState}>
                 {buddy}
               </span>
             ))}
@@ -1594,6 +1619,23 @@ export default function OverviewHome({
             ))}
           </ul>
         </Section>
+      )}
+
+      {/* The phone has no Home tabs: Knowledge is one tap from here. */}
+      {!needsModel && phone && (
+        <ul className="overview-rows phone-home-knowledge">
+          <Row
+            item={{
+              key: 'knowledge',
+              icon: <Brain size={16} />,
+              tone: '3',
+              title: 'Knowledge',
+              meta: knowledgeWords(knowledge),
+              label: `Open Knowledge: ${knowledgeWords(knowledge)}`,
+              onOpen: () => onOpenTab('knowledge'),
+            }}
+          />
+        </ul>
       )}
 
       {!needsModel && phone && learningIntro}

@@ -9,14 +9,17 @@ way Cua and the Stop bar see the screen, and puts the thread back after.
 
 from __future__ import annotations
 
+import io
 import logging
 import re
 import sys
+import threading
 import time
 import unicodedata
+from pathlib import Path
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from row_bot.computer_use.screen import Scaling
@@ -297,6 +300,137 @@ def owner_of(window_id: int) -> int:
         return 0
 
 
+def is_popup(window_id: int) -> bool:
+    """Windows: whether a window is a popup without a title bar (a menu, a flyout), which Windows doesn't make the
+    window in front; False for any other window, and off Windows."""
+
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.WinDLL("user32")
+        user32.GetWindowLongW.restype = ctypes.c_long
+        user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+        style = user32.GetWindowLongW(window_id, -16) & 0xFFFFFFFF  # GWL_STYLE
+    except Exception:
+        logger.debug("Could not read a window's style", exc_info=True)
+        return False
+    caption = 0x00C00000  # WS_CAPTION
+    return bool(style & 0x80000000) and style & caption != caption  # WS_POPUP
+
+
+# A dropdown's open list, by its window class: Windows' own combo box list ("ComboLBox"), a list box an app shows as
+# one (Office's "REListBox20W", style LBS_COMBOBOX), or a class that says it ("…DropDown…").
+_LIST_CLASS = re.compile(r"listbox|combolbox|dropdown", re.IGNORECASE)
+_WS_POPUP, _WS_CAPTION, _WS_EX_TOOLWINDOW = 0x80000000, 0x00C00000, 0x00000080
+
+
+def dropdown_kind(class_name: str, style: int, ex_style: int) -> str:
+    """What a top-level window may be to a dropdown: "list" when its class says it is a list (a dropdown's open
+    list), "popup" when it is a popup or tool window without a title bar (which may be one, as anything else an app
+    shows next to a control), else ""."""
+
+    if _LIST_CLASS.search(class_name or ""):
+        return "list"
+    if style & _WS_CAPTION != _WS_CAPTION and (style & _WS_POPUP or ex_style & _WS_EX_TOOLWINDOW):
+        return "popup"
+    return ""
+
+
+def dropdown_list_kind(window_id: int) -> str:
+    """Windows: ``dropdown_kind`` of a window, from its class and styles; "" off Windows and when Windows can't say."""
+
+    if sys.platform != "win32" or not window_id:
+        return ""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.WinDLL("user32")
+        user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+        user32.GetWindowLongW.restype = ctypes.c_long
+        user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+        name = ctypes.create_unicode_buffer(256)
+        if not user32.GetClassNameW(window_id, name, 256):
+            return ""
+        style = user32.GetWindowLongW(window_id, -16) & 0xFFFFFFFF  # GWL_STYLE
+        ex_style = user32.GetWindowLongW(window_id, -20) & 0xFFFFFFFF  # GWL_EXSTYLE
+    except Exception:
+        logger.debug("Could not read a window's class", exc_info=True)
+        return ""
+    return dropdown_kind(name.value, style, ex_style)
+
+
+# List box messages (below WM_USER, so Windows itself carries them and their text and rectangles between processes).
+_LB_GETTEXT, _LB_GETTEXTLEN, _LB_GETCOUNT, _LB_GETTOPINDEX, _LB_GETITEMRECT = 0x0189, 0x018A, 0x018B, 0x018E, 0x0198
+_LBS_OWNERDRAW, _LBS_HASSTRINGS = 0x0030, 0x0040
+_LIST_WAIT_MS = 200
+_MOST_LIST_ITEMS = 60
+
+
+def list_items(window_id: int) -> list[tuple[str, tuple[int, int, int, int]]] | None:
+    """Windows: the items a dropdown's open list shows now (a list box: Windows' own, or Office's), each with its
+    rectangle on screen (left, top, right, bottom, physical pixels), top to bottom; None when the window isn't a
+    list box that answers with items, holds no words (an owner-drawn list without strings), or doesn't answer within
+    ``_LIST_WAIT_MS`` a message; and off Windows. Nothing escapes: any failure is None."""
+
+    if sys.platform != "win32" or not window_id:
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    try:
+        with _physical():
+            user32 = ctypes.WinDLL("user32")  # Its own function objects: their types touch no other caller.
+            user32.SendMessageTimeoutW.restype = ctypes.c_ssize_t
+            user32.SendMessageTimeoutW.argtypes = [wintypes.HWND, ctypes.c_uint, ctypes.c_size_t, ctypes.c_void_p,
+                                                   ctypes.c_uint, ctypes.c_uint, ctypes.POINTER(ctypes.c_size_t)]
+            user32.GetWindowLongW.restype = ctypes.c_long
+            user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+            user32.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+            user32.MapWindowPoints.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_void_p, ctypes.c_uint]
+            hwnd = wintypes.HWND(window_id)
+
+            def send(message: int, wparam: int = 0, lparam: Any = None) -> int | None:
+                out = ctypes.c_size_t()
+                if not user32.SendMessageTimeoutW(hwnd, message, wparam, lparam, _SMTO_ABORTIFHUNG, _LIST_WAIT_MS,
+                                                  ctypes.byref(out)):
+                    return None
+                return ctypes.c_ssize_t(out.value).value
+
+            style = user32.GetWindowLongW(hwnd, -16) & 0xFFFFFFFF
+            if style & _LBS_OWNERDRAW and not style & _LBS_HASSTRINGS:
+                return None  # Its items are the app's data, not words.
+            count, top = send(_LB_GETCOUNT), send(_LB_GETTOPINDEX)
+            client = wintypes.RECT()
+            if not count or top is None or count < 0 or top < 0 or not user32.GetClientRect(hwnd,
+                                                                                                 ctypes.byref(client)):
+                return None
+            items: list[tuple[str, tuple[int, int, int, int]]] = []
+            for index in range(top, min(count, top + _MOST_LIST_ITEMS)):
+                rect = wintypes.RECT()
+                if send(_LB_GETITEMRECT, index, ctypes.cast(ctypes.byref(rect), ctypes.c_void_p)) in {None, -1}:
+                    return None
+                if rect.top >= client.bottom:
+                    break  # Past the part that shows.
+                length = send(_LB_GETTEXTLEN, index)
+                if length is None or length < 0:
+                    return None
+                text = ctypes.create_unicode_buffer(min(length, 1024) + 1)
+                if length > 1024 or send(_LB_GETTEXT, index, ctypes.cast(text, ctypes.c_void_p)) in {None, -1}:
+                    return None
+                corners = (wintypes.POINT * 2)(wintypes.POINT(rect.left, rect.top),
+                                               wintypes.POINT(rect.right, min(rect.bottom, client.bottom)))
+                user32.MapWindowPoints(hwnd, None, ctypes.cast(corners, ctypes.c_void_p), 2)
+                items.append((text.value, (corners[0].x, corners[0].y, corners[1].x, corners[1].y)))
+    except Exception:
+        logger.debug("Could not read a dropdown's list", exc_info=True)
+        return None
+    return items
+
+
 def takes_input(window_id: int) -> bool:
     """Windows: whether a window takes the mouse and keyboard; it doesn't while a dialog of its own waits."""
 
@@ -312,6 +446,101 @@ def takes_input(window_id: int) -> bool:
     except Exception:
         logger.debug("Could not read whether a window takes input", exc_info=True)
         return True
+
+
+def mac_waits_for(pid: int, window_id: int) -> str:
+    """macOS: what keeps a window from taking clicks, as Accessibility tells it: "modal" while another window of its
+    app is modal (an app-modal panel or alert: AXModal), "sheet" while a sheet is open on it. "" when nothing does,
+    off a Mac, and when Accessibility can't say (not allowed, the window not found): the window is taken to take
+    input, as Windows' check does when Windows doesn't say."""
+
+    if sys.platform != "darwin" or pid <= 0 or not window_id:
+        return ""
+    try:
+        return _mac_waits_for(pid, window_id)
+    except Exception:
+        logger.debug("Could not read whether a Mac window takes input", exc_info=True)
+        return ""
+
+
+def _mac_waits_for(pid: int, window_id: int) -> str:  # pragma: no cover  # needs a Mac
+    """The app's own windows (AXWindows) only, not the element scan ``_mac_window`` does: it runs before every
+    action. A window on another desktop isn't listed there, so it is taken to take input."""
+
+    import ctypes
+    import ctypes.util
+
+    pointer, number = ctypes.c_void_p, ctypes.c_uint32
+    ax = ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
+    cf = ctypes.CDLL(ctypes.util.find_library("CoreFoundation"))
+    ax.AXIsProcessTrusted.restype = ctypes.c_bool
+    if not ax.AXIsProcessTrusted():
+        return ""
+    ax.AXUIElementCreateApplication.restype, ax.AXUIElementCreateApplication.argtypes = pointer, [ctypes.c_int32]
+    ax.AXUIElementSetMessagingTimeout.restype = ctypes.c_int32
+    ax.AXUIElementSetMessagingTimeout.argtypes = [pointer, ctypes.c_float]
+    ax.AXUIElementCopyAttributeValue.restype = ctypes.c_int32
+    ax.AXUIElementCopyAttributeValue.argtypes = [pointer, pointer, ctypes.POINTER(pointer)]
+    ax._AXUIElementGetWindow.restype = ctypes.c_int32
+    ax._AXUIElementGetWindow.argtypes = [pointer, ctypes.POINTER(number)]
+    cf.CFStringCreateWithCString.restype, cf.CFStringCreateWithCString.argtypes = pointer, [pointer, ctypes.c_char_p,
+                                                                                            number]
+    cf.CFRelease.argtypes = [pointer]
+    cf.CFGetTypeID.restype, cf.CFGetTypeID.argtypes = ctypes.c_ulong, [pointer]
+    cf.CFArrayGetTypeID.restype = cf.CFBooleanGetTypeID.restype = ctypes.c_ulong
+    cf.CFArrayGetCount.restype, cf.CFArrayGetCount.argtypes = ctypes.c_long, [pointer]
+    cf.CFArrayGetValueAtIndex.restype, cf.CFArrayGetValueAtIndex.argtypes = pointer, [pointer, ctypes.c_long]
+    cf.CFBooleanGetValue.restype, cf.CFBooleanGetValue.argtypes = ctypes.c_bool, [pointer]
+    cf.CFEqual.restype, cf.CFEqual.argtypes = ctypes.c_bool, [pointer, pointer]
+    held: list[Any] = []  # Everything created or copied here, released at the end.
+
+    def text(value: str) -> Any:
+        made = cf.CFStringCreateWithCString(None, value.encode(), 0x08000100)  # UTF-8
+        held.append(made)
+        return made
+
+    def copy(element: Any, name: str) -> Any:
+        value = pointer()
+        if ax.AXUIElementCopyAttributeValue(element, text(name), ctypes.byref(value)) != 0 or not value.value:
+            return None
+        held.append(value.value)
+        return value.value
+
+    def items(array: Any) -> list[Any]:  # Borrowed from the array, which is held.
+        if array is None or cf.CFGetTypeID(array) != cf.CFArrayGetTypeID():
+            return []
+        return [cf.CFArrayGetValueAtIndex(array, index) for index in range(min(cf.CFArrayGetCount(array), 64))]
+
+    def flag(element: Any, name: str) -> bool:
+        value = copy(element, name)
+        return value is not None and cf.CFGetTypeID(value) == cf.CFBooleanGetTypeID() and cf.CFBooleanGetValue(value)
+
+    app = ax.AXUIElementCreateApplication(pid)
+    if not app:
+        return ""
+    held.append(app)
+    try:
+        ax.AXUIElementSetMessagingTimeout(app, 0.5)  # A hung app doesn't hold the action for long.
+        target, modal = None, False
+        for element in items(copy(app, "AXWindows")):
+            found = number(0)
+            if ax._AXUIElementGetWindow(element, ctypes.byref(found)) == 0 and found.value == window_id:
+                target = element
+            elif flag(element, "AXModal") and not flag(element, "AXMinimized"):
+                modal = True
+        if target is None:
+            return ""
+        if modal:
+            return "modal"
+        sheet = text("AXSheet")
+        if items(copy(target, "AXSheets")) or any(
+                cf.CFEqual(role, sheet) for role in (copy(child, "AXRole") for child in items(copy(target, "AXChildren")))
+                if role is not None):
+            return "sheet"
+        return ""
+    finally:
+        for value in reversed(held):
+            cf.CFRelease(value)
 
 
 def app_name(pid: int) -> str:
@@ -394,6 +623,88 @@ def foreground() -> tuple[int, int, int] | None:
     return int(root), int(pid.value), focus
 
 
+def window_title(window_id: int) -> str:
+    """Windows: a window's title; "" when it has none, and off Windows."""
+
+    if sys.platform != "win32":
+        return ""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.WinDLL("user32")
+        user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+        text = ctypes.create_unicode_buffer(256)
+        user32.GetWindowTextW(window_id, text, len(text))
+        return text.value
+    except (AttributeError, OSError):
+        return ""
+
+
+def titled_window_of(pid: int) -> str:
+    """Windows: the title of process *pid*'s first visible top-level window that has one; "" when none, and off
+    Windows. Never raises."""
+
+    if sys.platform != "win32" or pid <= 0:
+        return ""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.WinDLL("user32")
+        found: list[str] = []
+
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        def visit(hwnd: int, _lparam: int) -> bool:
+            owner = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+            if owner.value == pid and user32.IsWindowVisible(hwnd):
+                text = ctypes.create_unicode_buffer(256)
+                if user32.GetWindowTextW(hwnd, text, len(text)) and text.value.strip():
+                    found.append(text.value)
+                    return False
+            return True
+
+        user32.EnumWindows(visit, 0)
+        return found[0] if found else ""
+    except (AttributeError, OSError, ValueError):
+        return ""
+
+
+def process_name(pid: int) -> str:
+    """A process's program ("pythonw.exe"); "" when it can't be told."""
+
+    try:
+        import psutil
+
+        return str(psutil.Process(pid).name())
+    except Exception:
+        return ""
+
+
+def idle_seconds() -> float | None:
+    """Windows: seconds since the last mouse or keyboard input on this desktop (``GetLastInputInfo``), anyone's;
+    None off Windows, or when Windows doesn't say."""
+
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    class _LastInput(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.UINT), ("dwTime", wintypes.DWORD)]
+
+    try:
+        user32, kernel32 = ctypes.WinDLL("user32"), ctypes.WinDLL("kernel32")
+        kernel32.GetTickCount.restype = wintypes.DWORD
+        info = _LastInput(cbSize=ctypes.sizeof(_LastInput))
+        if not user32.GetLastInputInfo(ctypes.byref(info)):
+            return None
+        return ((kernel32.GetTickCount() - info.dwTime) & 0xFFFFFFFF) / 1000  # Both wrap after 49.7 days.
+    except (AttributeError, OSError):
+        return None
+
+
 # SendInput: real input, as a hand on the mouse and keyboard gives it (the Stop bar knows it as injected).
 _MOVE, _LEFT_DOWN, _LEFT_UP, _ABSOLUTE, _VIRTUAL_DESK = 0x0001, 0x0002, 0x0004, 0x8000, 0x4000
 _KEY_UP, _UNICODE = 0x0002, 0x0004
@@ -408,7 +719,8 @@ CHARACTERS_PER_BATCH = 16
 
 
 def _send(events: list[tuple[str, tuple[int, ...]]]) -> bool:
-    """Send ``("mouse", (dx, dy, flags))`` and ``("key", (vk, scan, flags))`` events; True when Windows took all."""
+    """Send ``("mouse", (dx, dy, flags[, wheel]))`` and ``("key", (vk, scan, flags))`` events; True when Windows
+    took all."""
 
     import ctypes
     from ctypes import wintypes
@@ -430,7 +742,8 @@ def _send(events: list[tuple[str, tuple[int, ...]]]) -> bool:
     batch = (_Input * len(events))()
     for item, (kind, values) in zip(batch, events):
         if kind == "mouse":
-            item.type, item.u.mi = 0, _Mouse(values[0], values[1], 0, values[2], 0, 0)
+            wheel = values[3] if len(values) > 3 else 0
+            item.type, item.u.mi = 0, _Mouse(values[0], values[1], wheel & 0xFFFFFFFF, values[2], 0, 0)
         else:
             item.type, item.u.ki = 1, _Key(values[0], values[1], values[2], 0, 0)
     user32 = ctypes.WinDLL("user32")
@@ -472,6 +785,73 @@ def drag(start: tuple[float, float], end: tuple[float, float], before_press: Cal
             return "done" if _send(mouse(end, _LEFT_UP)) and took else "refused"
     except (AttributeError, OSError):
         logger.debug("Windows didn't take a drag", exc_info=True)
+        return "refused"
+
+
+_RIGHT_DOWN, _RIGHT_UP = 0x0008, 0x0010
+# Between the clicks of a double click: well inside Windows' double-click time.
+DOUBLE_CLICK_GAP_SECONDS = 0.05
+
+
+def click(point: tuple[float, float], count: int = 1, button: str = "left",
+          before_press: Callable[[], bool] = lambda: True, sleep: Callable[[float], None] = time.sleep) -> str:
+    """A real click at a screen point (physical pixels), *count* times: the pointer there, then press and release,
+    without making any window the one in front first (an app's open flyout stays open). ``"done"`` when Windows
+    took every event, ``"not_pressed"`` when *before_press* (asked with the pointer there) said no, else
+    ``"refused"`` (and off Windows)."""
+
+    if sys.platform != "win32":
+        return "refused"
+    down, up = (_RIGHT_DOWN, _RIGHT_UP) if button == "right" else (_LEFT_DOWN, _LEFT_UP)
+    try:
+        with _physical() as user32:
+            left, top = user32.GetSystemMetrics(76), user32.GetSystemMetrics(77)  # the virtual screen
+            width, height = max(user32.GetSystemMetrics(78), 2), max(user32.GetSystemMetrics(79), 2)
+            x = round((point[0] - left) * 65535 / (width - 1))
+            y = round((point[1] - top) * 65535 / (height - 1))
+            if not _send([("mouse", (x, y, _MOVE | _ABSOLUTE | _VIRTUAL_DESK))]):
+                return "refused"
+            if not before_press():
+                return "not_pressed"
+            for done in range(count):
+                if done:
+                    sleep(DOUBLE_CLICK_GAP_SECONDS)
+                if not _send([("mouse", (0, 0, down)), ("mouse", (0, 0, up))]):
+                    return "refused"
+            return "done"
+    except (AttributeError, OSError):
+        logger.debug("Windows didn't take a click", exc_info=True)
+        return "refused"
+
+
+_WHEEL, _HWHEEL, _WHEEL_CLICK = 0x0800, 0x01000, 120
+
+
+def wheel(point: tuple[float, float], direction: str, amount: int,
+          before_press: Callable[[], bool] = lambda: True) -> str:
+    """*amount* real clicks of the mouse wheel at a screen point (physical pixels): the pointer there, then the
+    turns. Windows gives them to the window under the pointer and the app to the innermost area there that
+    scrolls: a dialog's list, not the page behind it (S19). ``"done"`` when Windows took every event,
+    ``"not_pressed"`` when *before_press* (asked with the pointer there) said no, else ``"refused"`` (and off
+    Windows)."""
+
+    if sys.platform != "win32":
+        return "refused"
+    flags = _HWHEEL if direction in {"left", "right"} else _WHEEL
+    turn = _WHEEL_CLICK if direction in {"up", "right"} else -_WHEEL_CLICK
+    try:
+        with _physical() as user32:
+            left, top = user32.GetSystemMetrics(76), user32.GetSystemMetrics(77)  # the virtual screen
+            width, height = max(user32.GetSystemMetrics(78), 2), max(user32.GetSystemMetrics(79), 2)
+            x = round((point[0] - left) * 65535 / (width - 1))
+            y = round((point[1] - top) * 65535 / (height - 1))
+            if not _send([("mouse", (x, y, _MOVE | _ABSOLUTE | _VIRTUAL_DESK))]):
+                return "refused"
+            if not before_press():
+                return "not_pressed"
+            return "done" if _send([("mouse", (0, 0, flags, turn))] * max(1, amount)) else "refused"
+    except (AttributeError, OSError):
+        logger.debug("Windows didn't take a turn of the wheel", exc_info=True)
         return "refused"
 
 
@@ -563,6 +943,28 @@ def activate_app(pid: int) -> bool:
         return False
 
 
+def restore_window(window_id: int) -> bool:
+    """Windows: show a minimized window again at its size and place, without making it the window in front (which
+    Windows leaves to whoever is using the keyboard). Whether it was minimized and Windows took the request; False
+    off Windows."""
+
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.WinDLL("user32")
+        user32.IsIconic.argtypes = [wintypes.HWND]
+        user32.ShowWindowAsync.argtypes = [wintypes.HWND, ctypes.c_int]
+        if not user32.IsIconic(window_id):
+            return False
+        return bool(user32.ShowWindowAsync(window_id, 4))  # SW_SHOWNOACTIVATE
+    except Exception:
+        logger.debug("Could not restore a minimized window", exc_info=True)
+        return False
+
+
 _raise_failed_said = False
 
 
@@ -632,6 +1034,200 @@ def _mac_window(pid: int, window_id: int) -> tuple[Any, Any, Any, Callable[[str]
     return None
 
 
+# The apps that open web addresses, by Windows' ProgId for https or a Mac's bundle id, when the app's own name
+# can't be read.
+_BROWSERS = {"msedgehtm": "Microsoft Edge", "chromehtml": "Google Chrome", "firefoxurl": "Firefox",
+             "bravehtml": "Brave", "operastable": "Opera", "com.apple.safari": "Safari",
+             "com.google.chrome": "Google Chrome", "com.microsoft.edgemac": "Microsoft Edge",
+             "org.mozilla.firefox": "Firefox", "com.brave.browser": "Brave"}
+
+
+def default_browser() -> str:
+    """The name of the app that opens web addresses here (the person's choice for https), or "" when it can't be
+    told: Windows' UserChoice and the app's own name, or a Mac's LaunchServices choice (Safari when none)."""
+
+    try:
+        if sys.platform == "win32":
+            import winreg
+
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\Shell\Associations"
+                                r"\UrlAssociations\https\UserChoice") as key:
+                prog = str(winreg.QueryValueEx(key, "ProgId")[0])
+            try:
+                with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, prog + r"\Application") as key:
+                    name = str(winreg.QueryValueEx(key, "ApplicationName")[0])
+            except OSError:
+                name = ""
+            if name and not name.startswith("@"):
+                return name
+            return _BROWSERS.get(prog.split(".")[0].split("-")[0].casefold(), "")
+        if sys.platform == "darwin":
+            import plistlib
+
+            secure = Path.home() / "Library/Preferences/com.apple.LaunchServices/com.apple.launchservices.secure.plist"
+            handlers = plistlib.loads(secure.read_bytes()).get("LSHandlers", []) if secure.is_file() else []
+            chosen = next((str(item.get("LSHandlerRoleAll") or "") for item in handlers
+                           if str(item.get("LSHandlerURLScheme") or "").casefold() == "https"), "")
+            return _BROWSERS.get(chosen.casefold(), "") if chosen else "Safari"
+    except (OSError, ValueError, AttributeError):
+        logger.debug("Couldn't tell the default browser", exc_info=True)
+    return ""
+
+
+def open_uri(uri: str) -> bool:
+    """Open a Settings page's address (ms-settings: on Windows, x-apple.systempreferences: on a Mac), or a web
+    address open_url checked (http or https), with the system's own handler; whether it was handed over."""
+
+    import os
+    import subprocess
+
+    web = uri.startswith(("http://", "https://"))
+    try:
+        if sys.platform == "win32" and (uri.startswith("ms-settings:") or web):
+            os.startfile(uri)  # noqa: S606 - Row-Bot's own ms-settings: addresses, or a checked web address
+            return True
+        if sys.platform == "darwin" and (uri.startswith("x-apple.systempreferences:") or web):
+            return subprocess.run(["/usr/bin/open", uri], check=False, timeout=15).returncode == 0  # noqa: S603
+    except (OSError, ValueError, subprocess.SubprocessError):
+        logger.info("Couldn't open %s", uri, exc_info=True)
+    return False
+
+
+_MOST_SHORTCUTS = 4000
+_SHORTCUT_BYTES = 1 << 16
+_LNK_HEADER = b"\x4c\x00\x00\x00\x01\x14\x02\x00\x00\x00\x00\x00\xc0\x00\x00\x00\x00\x00\x00\x46"
+_ENVIRONMENT_BLOCK = 0xA0000001
+
+
+def program_exists(path: str) -> bool:
+    """Whether *path* is a program file (.exe) on this computer. Never raises."""
+
+    try:
+        return str(path).casefold().endswith(".exe") and Path(path).is_file()
+    except (OSError, ValueError):
+        return False
+
+
+def process_path(pid: int) -> str:
+    """The full path of process *pid*'s program file; "" when it can't be told (and off Windows). Never raises."""
+
+    if sys.platform != "win32" or pid <= 0:
+        return ""
+    import ctypes
+    from ctypes import wintypes
+
+    try:
+        kernel32 = ctypes.WinDLL("kernel32")
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
+                                                        ctypes.POINTER(wintypes.DWORD)]
+        process = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not process:
+            return ""
+        path, length = ctypes.create_unicode_buffer(1024), wintypes.DWORD(1024)
+        try:
+            return path.value if kernel32.QueryFullProcessImageNameW(process, 0, path, ctypes.byref(length)) else ""
+        finally:
+            kernel32.CloseHandle(process)
+    except (AttributeError, OSError, ValueError):
+        return ""
+
+
+def start_menu_apps() -> list[tuple[str, str]]:
+    """Windows: the Start menu's shortcuts, everyone's and the person's own, as (the name it shows, the path its
+    shortcut starts); [] off Windows. A shortcut that can't be read is left out; this never raises."""
+
+    import os
+
+    if sys.platform != "win32":
+        return []
+    found: list[tuple[str, str]] = []
+    try:
+        roots = [Path(os.environ[variable]) / "Microsoft" / "Windows" / "Start Menu" / "Programs"
+                 for variable in ("ProgramData", "APPDATA") if os.environ.get(variable)]
+        for root in roots:
+            for folder, _folders, files in os.walk(root):
+                for file in files:
+                    if len(found) >= _MOST_SHORTCUTS:
+                        return found
+                    if not file.casefold().endswith(".lnk"):
+                        continue
+                    try:
+                        with open(Path(folder) / file, "rb") as shortcut:
+                            target = shortcut_target(shortcut.read(_SHORTCUT_BYTES))
+                    except OSError:
+                        continue
+                    name = " ".join(file[:-4].split())
+                    if name and target:
+                        found.append((name, target))
+    except (OSError, ValueError):
+        logger.debug("Couldn't read the Start menu", exc_info=True)
+    return found
+
+
+def shortcut_target(data: bytes) -> str:
+    """The path a Windows shortcut (.lnk, [MS-SHLLINK]) starts: its local path, else its environment-variable
+    path, else its relative path; "" when it has none or isn't a shortcut. Never raises."""
+
+    import os
+    import struct
+
+    def u16(at: int) -> int:
+        return struct.unpack_from("<H", data, at)[0]
+
+    def u32(at: int) -> int:
+        return struct.unpack_from("<I", data, at)[0]
+
+    def text(at: int, wide: bool) -> str:
+        if wide:
+            end = at
+            while end + 1 < len(data) and data[end:end + 2] != b"\0\0":
+                end += 2
+            return data[at:end].decode("utf-16-le", "replace")
+        end = data.find(b"\0", at)
+        ansi = data[at:end if end >= 0 else len(data)]
+        try:
+            return ansi.decode("mbcs", "replace")  # The system's code page (Windows only).
+        except LookupError:
+            return ansi.decode("latin-1")
+
+    try:
+        if data[:20] != _LNK_HEADER:
+            return ""
+        flags, at, local = u32(0x14), 0x4C, ""
+        if flags & 0x1:  # HasLinkTargetIDList
+            at += 2 + u16(at)
+        if flags & 0x2:  # HasLinkInfo
+            size, header, info = u32(at), u32(at + 4), u32(at + 8)
+            if info & 0x1:  # VolumeIDAndLocalBasePath
+                if header >= 0x24:
+                    local = text(at + u32(at + 28), True) + text(at + u32(at + 32), True)
+                else:
+                    local = text(at + u32(at + 16), False) + text(at + u32(at + 24), False)
+            at += size
+        relative = ""
+        for flag in (0x4, 0x8, 0x10, 0x20, 0x40):  # Name, relative path, working dir, arguments, icon.
+            if flags & flag:
+                count = u16(at)
+                wide = bool(flags & 0x80)  # IsUnicode
+                value = data[at + 2:at + 2 + count * (2 if wide else 1)]
+                at += 2 + count * (2 if wide else 1)
+                if flag == 0x8:
+                    relative = value.decode("utf-16-le" if wide else "latin-1", "replace")
+        variable = ""
+        while at + 8 <= len(data) and u32(at) >= 8:
+            if u32(at + 4) == _ENVIRONMENT_BLOCK and u32(at) >= 0x314:
+                variable = os.path.expandvars(text(at + 268, True))
+                break
+            at += u32(at)
+        target = local or variable or relative
+    except (struct.error, IndexError, ValueError):
+        return ""
+    return target.strip().strip("\0")[:400] if target.isprintable() else ""
+
+
 def cursor_position() -> tuple[int, int] | None:
     """Where the pointer is on screen (physical pixels), or None off Windows."""
 
@@ -648,3 +1244,406 @@ def cursor_position() -> tuple[int, int] | None:
     except (AttributeError, OSError):
         return None
     return point.x, point.y
+
+
+# ── Row-Bot's own picture of a window (Windows) ──────────────────────────────
+#
+# When Cua has no picture of a window (Paint's open File menu: Cua 0.64.4's two captures time out and its screen
+# crop refuses a frame partly off-screen), Row-Bot copies the window's part of the screen itself, as Cua's last
+# rung does, but only when nothing but the app's own windows can be in it: no other app's pixels, nor the
+# person's, ever. Off Windows, and whenever a check fails, there is no picture.
+
+OWN_PICTURE_SECONDS = 0.3  # Longer than this (a busy desktop), and there's no picture.
+_GW_HWNDPREV = 3
+_GWL_EXSTYLE = -20
+_WS_EX_LAYERED = 0x00080000
+_LWA_ALPHA = 0x2
+_DWMWA_CLOAKED = 14
+_SRCCOPY = 0x00CC0020
+_MOST_ABOVE = 2000
+
+
+@dataclass(frozen=True)
+class Above:
+    """A shown top-level window in front of another: its id, process, frame on screen (left, top, right, bottom)
+    and title."""
+
+    window_id: int
+    pid: int
+    frame: tuple[int, int, int, int]
+    title: str = field(default="", repr=False)
+
+
+@dataclass(frozen=True)
+class OwnPicture:
+    """Row-Bot's own picture of a window, as Cua pictures one: of its frame (left, top, right, bottom) less a
+    one-pixel inset, the screen's pixels 1:1 (*size*), black where the screen isn't the app's or isn't there."""
+
+    png: bytes = field(repr=False)
+    frame: tuple[int, int, int, int]
+    size: tuple[int, int]
+
+
+def sample_points(box: tuple[int, int, int, int]) -> list[tuple[int, int]]:
+    """Nine points across a box (left, top, right, bottom): its corners two pixels in, its edges' middles and its
+    middle."""
+
+    left, top, right, bottom = box
+    across = (left + 2, (left + right) // 2, right - 3)
+    down = (top + 2, (top + bottom) // 2, bottom - 3)
+    return [(x, y) for y in down for x in across]
+
+
+def _overlap(a: tuple[int, int, int, int], b: tuple[int, int, int, int]) -> tuple[int, int, int, int] | None:
+    box = (max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3]))
+    return box if box[2] > box[0] and box[3] > box[1] else None
+
+
+def _its_own(window_id: int, pid: int, found: tuple[int, int] | None, owner_of: Callable[[int], int]) -> bool:
+    """Whether *found* (a window and its process) is the window, a window of its process, or one it owns."""
+
+    if found is None:
+        return False
+    if found[0] == window_id or found[1] == pid:
+        return True
+    owner = found[0]
+    for _hop in range(4):  # A flyout of a menu of the window: a short chain of owners.
+        owner = owner_of(owner)
+        if not owner:
+            return False
+        if owner == window_id:
+            return True
+    return False
+
+
+def _only_its_own(window_id: int, pid: int, box: tuple[int, int, int, int], desk: Any) -> bool:
+    """Whether only the app's own windows can show in *box*: nine points there land in the window, a window of its
+    process or one it owns, and every window in front of it that reaches into *box* is one of those, or one of
+    Row-Bot's own layers (Buddy's stage and pill, the Stop bar): by its title *and* its process, Row-Bot's own
+    (``row_bot_process``). Another program's window with that title is another app's."""
+
+    if not all(_its_own(window_id, pid, desk.window_at(*point), desk.owner_of) for point in sample_points(box)):
+        logger.info("Row-Bot's own picture: another app's window is where the window is; no picture taken")
+        return False
+    above = desk.windows_above(window_id)
+    if above is None:
+        return False
+    for item in above:
+        if _overlap(item.frame, box) is None:
+            continue
+        if item.title.casefold() in _OWN_LAYERS and desk.row_bot_process(item.pid):
+            continue
+        if not _its_own(window_id, pid, (item.window_id, item.pid), desk.owner_of):
+            logger.info("Row-Bot's own picture: another app's window lies over the window; no picture taken")
+            return False
+    return True
+
+
+def _under(window_id: int, pid: int, desk: Any) -> tuple[int, int, int, int] | None:
+    """The frame of the app's own window a see-through window (a menu, a layered popup) lies over: the first of
+    its owners that is the app's and not see-through itself."""
+
+    owner = window_id
+    for _hop in range(4):
+        owner = desk.owner_of(owner)
+        if not owner:
+            return None
+        if desk.pid_of(owner) != pid:
+            return None  # Another app's window: its pixels are never Row-Bot's to copy.
+        if desk.see_through(owner):
+            continue
+        facts = desk.window_display(owner)
+        return facts.frame if facts is not None else None
+    return None
+
+
+def picture_of_its_own(window_id: int, pid: int, desk: Any) -> OwnPicture | None:
+    """Row-Bot's own picture of a window of process *pid*, or None. *desk* says where windows are and copies the
+    screen: this module on Windows (``own_picture``), a fake desktop in tests.
+
+    The part copied is the window's frame less Cua's one-pixel inset, on its monitor; for a see-through window (a
+    menu's popup, whose shadow lets what's under it show), only where it lies over the app's own window. It is
+    copied only when nine points across it and every window in front of it reaching into it are the app's own,
+    checked again after the copy; the rest of the picture is black."""
+
+    facts = desk.window_display(window_id)
+    monitor = desk.monitor_box(window_id)
+    if facts is None or monitor is None:
+        return None
+    left, top, right, bottom = facts.frame
+    size = (right - left - 2, bottom - top - 2)
+    if min(size) < 4:
+        return None
+    box = _overlap((left + 1, top + 1, right - 1, bottom - 1), monitor)
+    if box is not None and desk.see_through(window_id):
+        under = _under(window_id, pid, desk)
+        box = _overlap(box, under) if under is not None else None
+    if box is None or box[2] - box[0] < 4 or box[3] - box[1] < 4:
+        return None
+    if not _only_its_own(window_id, pid, box, desk):
+        return None
+    pixels = desk.grab(box)
+    if pixels is None or not _only_its_own(window_id, pid, box, desk):  # It changed while it was copied.
+        return None
+    from PIL import Image
+
+    canvas = Image.new("RGB", size, (0, 0, 0))
+    canvas.paste(pixels.convert("RGB").crop((0, 0, box[2] - box[0], box[3] - box[1])),
+                 (box[0] - left - 1, box[1] - top - 1))
+    out = io.BytesIO()
+    canvas.save(out, "PNG")
+    return OwnPicture(out.getvalue(), facts.frame, size)
+
+
+def own_picture(window_id: int, pid: int) -> OwnPicture | None:
+    """Windows: Row-Bot's own picture of a window that is on screen and not minimized (``picture_of_its_own``),
+    within ``OWN_PICTURE_SECONDS``; None otherwise, and off Windows."""
+
+    if sys.platform != "win32" or not window_id:
+        return None
+    done: list[OwnPicture | None] = []
+
+    def work() -> None:
+        try:
+            with _physical():
+                done.append(picture_of_its_own(window_id, pid, sys.modules[__name__]) if _shown(window_id) else None)
+        except Exception:
+            logger.debug("Row-Bot's own picture of a window failed", exc_info=True)
+            done.append(None)
+
+    worker = threading.Thread(target=work, name="row-bot-own-picture", daemon=True)
+    worker.start()
+    worker.join(OWN_PICTURE_SECONDS)
+    if worker.is_alive() or not done:
+        logger.info("Row-Bot's own picture of a window took too long; none taken")
+        return None
+    return done[0]
+
+
+def _user32() -> Any:
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.WinDLL("user32")  # Its own function objects: their types touch no other caller.
+    for name in ("IsWindow", "IsWindowVisible", "IsIconic"):
+        getattr(user32, name).argtypes = [wintypes.HWND]
+    user32.GetWindow.restype = wintypes.HWND
+    user32.GetWindow.argtypes = [wintypes.HWND, ctypes.c_uint]
+    user32.GetWindowLongW.restype = ctypes.c_long
+    user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    user32.GetLayeredWindowAttributes.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD),
+                                                  ctypes.POINTER(ctypes.c_byte), ctypes.POINTER(wintypes.DWORD)]
+    user32.MonitorFromWindow.restype = wintypes.HMONITOR
+    user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+    user32.GetDC.restype = wintypes.HDC
+    user32.GetDC.argtypes = [wintypes.HWND]
+    user32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
+    return user32
+
+
+def _cloaked(window_id: int) -> bool:
+    import ctypes
+    from ctypes import wintypes
+
+    cloaked = wintypes.DWORD()
+    dwm = ctypes.WinDLL("dwmapi")
+    return dwm.DwmGetWindowAttribute(wintypes.HWND(window_id), _DWMWA_CLOAKED, ctypes.byref(cloaked),
+                                     ctypes.sizeof(cloaked)) == 0 and bool(cloaked.value)
+
+
+def _shown(window_id: int) -> bool:
+    """Windows: the window is there, shown, not minimized and not cloaked (on another desktop)."""
+
+    user32 = _user32()
+    return (bool(user32.IsWindow(window_id)) and bool(user32.IsWindowVisible(window_id))
+            and not user32.IsIconic(window_id) and not _cloaked(window_id))
+
+
+def row_bot_process(pid: int) -> bool:
+    """Whether a process is Row-Bot's own: this one or one it started, or, when Row-Bot's launcher started this one
+    (it says so: ``ROW_BOT_NATIVE``), the launcher or one it started: its window process shows Buddy's stage and
+    pill. Any other process is another app's, whatever its windows are called."""
+
+    import os
+
+    import psutil
+
+    from row_bot.brand import APP_NATIVE_ENV
+
+    roots = {os.getpid()}
+    try:
+        if os.environ.get(APP_NATIVE_ENV) == "1" and (launcher := psutil.Process().parent()) is not None:
+            roots.add(launcher.pid)
+        return pid in roots or any(parent.pid in roots for parent in psutil.Process(pid).parents())
+    except psutil.Error:
+        return False
+
+
+def pid_of(window_id: int) -> int:
+    """Windows: the process a window belongs to; 0 when Windows can't say."""
+
+    import ctypes
+    from ctypes import wintypes
+
+    try:
+        pid = wintypes.DWORD()
+        _user32().GetWindowThreadProcessId(window_id, ctypes.byref(pid))
+    except (AttributeError, OSError):
+        return 0
+    return int(pid.value)
+
+
+def monitor_box(window_id: int) -> tuple[int, int, int, int] | None:
+    """Windows: the monitor a window is on, as left, top, right, bottom (physical pixels); None when it can't say."""
+
+    import ctypes
+    from ctypes import wintypes
+
+    class _MonitorInfo(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT), ("rcWork", wintypes.RECT),
+                    ("dwFlags", wintypes.DWORD)]
+
+    try:
+        with _physical():
+            user32 = _user32()
+            user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(_MonitorInfo)]
+            monitor = user32.MonitorFromWindow(window_id, _MONITOR_DEFAULTTONEAREST)
+            info = _MonitorInfo(cbSize=ctypes.sizeof(_MonitorInfo))
+            if not monitor or not user32.GetMonitorInfoW(monitor, ctypes.byref(info)):
+                return None
+    except (AttributeError, OSError):
+        return None
+    rect = info.rcMonitor
+    return rect.left, rect.top, rect.right, rect.bottom
+
+
+def see_through(window_id: int) -> bool:
+    """Windows: a window whose see-through parts show what's under it: a popup (a menu) or a layered window."""
+
+    try:
+        style = _user32().GetWindowLongW(window_id, _GWL_EXSTYLE) & 0xFFFFFFFF
+    except (AttributeError, OSError):
+        return True
+    return bool(style & _WS_EX_LAYERED) or is_popup(window_id)
+
+
+def windows_above(window_id: int) -> list[Above] | None:
+    """Windows: the shown top-level windows in front of a window, nearest first; None when Windows can't say."""
+
+    import ctypes
+    from ctypes import wintypes
+
+    try:
+        with _physical():
+            user32 = _user32()
+            rows: list[Above] = []
+            hwnd = user32.GetWindow(window_id, _GW_HWNDPREV)
+            for _step in range(_MOST_ABOVE):
+                if not hwnd:
+                    return rows
+                if user32.IsWindowVisible(hwnd) and not user32.IsIconic(hwnd) and not _cloaked(hwnd) \
+                        and not _invisible_layer(user32, hwnd):
+                    frame = _frame(user32, hwnd)
+                    if frame is not None:
+                        pid = wintypes.DWORD()
+                        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                        title = ctypes.create_unicode_buffer(200)
+                        user32.GetWindowTextW(hwnd, title, 200)
+                        rows.append(Above(int(hwnd), int(pid.value), frame, title.value))
+                hwnd = user32.GetWindow(hwnd, _GW_HWNDPREV)
+    except (AttributeError, OSError):
+        logger.debug("Windows didn't list the windows in front of one", exc_info=True)
+    return None  # Too many to have been the real list, or Windows didn't say.
+
+
+def _frame(user32: Any, hwnd: Any) -> tuple[int, int, int, int] | None:
+    """A window's frame as drawn (DWM's, its rectangle when DWM doesn't say), or None when it has no size."""
+
+    import ctypes
+    from ctypes import wintypes
+
+    rect = wintypes.RECT()
+    if ctypes.windll.dwmapi.DwmGetWindowAttribute(hwnd, _DWMWA_EXTENDED_FRAME_BOUNDS, ctypes.byref(rect),
+                                                  ctypes.sizeof(rect)) != 0 \
+            and not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+        return None
+    return (rect.left, rect.top, rect.right, rect.bottom) if rect.right > rect.left and rect.bottom > rect.top \
+        else None
+
+
+def _invisible_layer(user32: Any, hwnd: Any) -> bool:
+    """A layered window drawn fully transparent: nothing of it shows."""
+
+    import ctypes
+    from ctypes import wintypes
+
+    if not user32.GetWindowLongW(hwnd, _GWL_EXSTYLE) & _WS_EX_LAYERED:
+        return False
+    alpha, flags = ctypes.c_byte(), wintypes.DWORD()
+    return bool(user32.GetLayeredWindowAttributes(hwnd, None, ctypes.byref(alpha), ctypes.byref(flags))
+                and flags.value & _LWA_ALPHA and alpha.value == 0)
+
+
+def grab(box: tuple[int, int, int, int]) -> Any:
+    """Windows: a copy of the screen in a box (left, top, right, bottom; physical pixels), as a PIL image; None
+    when Windows doesn't give one."""
+
+    import ctypes
+    from ctypes import wintypes
+
+    from PIL import Image
+
+    class _Header(ctypes.Structure):
+        _fields_ = [("biSize", wintypes.DWORD), ("biWidth", ctypes.c_long), ("biHeight", ctypes.c_long),
+                    ("biPlanes", wintypes.WORD), ("biBitCount", wintypes.WORD), ("biCompression", wintypes.DWORD),
+                    ("biSizeImage", wintypes.DWORD), ("biXPelsPerMeter", ctypes.c_long),
+                    ("biYPelsPerMeter", ctypes.c_long), ("biClrUsed", wintypes.DWORD),
+                    ("biClrImportant", wintypes.DWORD)]
+
+    left, top, right, bottom = box
+    width, height = right - left, bottom - top
+    if width <= 0 or height <= 0:
+        return None
+    gdi32 = ctypes.WinDLL("gdi32")
+    gdi32.CreateCompatibleDC.restype = wintypes.HDC
+    gdi32.CreateCompatibleDC.argtypes = [wintypes.HDC]
+    gdi32.CreateCompatibleBitmap.restype = wintypes.HBITMAP
+    gdi32.CreateCompatibleBitmap.argtypes = [wintypes.HDC, ctypes.c_int, ctypes.c_int]
+    gdi32.SelectObject.restype = wintypes.HGDIOBJ
+    gdi32.SelectObject.argtypes = [wintypes.HDC, wintypes.HGDIOBJ]
+    gdi32.BitBlt.argtypes = [wintypes.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.HDC,
+                             ctypes.c_int, ctypes.c_int, wintypes.DWORD]
+    gdi32.GetDIBits.argtypes = [wintypes.HDC, wintypes.HBITMAP, ctypes.c_uint, ctypes.c_uint, ctypes.c_void_p,
+                                ctypes.POINTER(_Header), ctypes.c_uint]
+    gdi32.DeleteObject.argtypes = [wintypes.HGDIOBJ]
+    gdi32.DeleteDC.argtypes = [wintypes.HDC]
+    with _physical():
+        user32 = _user32()
+        screen = user32.GetDC(None)
+        if not screen:
+            return None
+        memory = gdi32.CreateCompatibleDC(screen)
+        bitmap = gdi32.CreateCompatibleBitmap(screen, width, height) if memory else None
+        try:
+            if not bitmap:
+                return None
+            before = gdi32.SelectObject(memory, bitmap)
+            copied = gdi32.BitBlt(memory, 0, 0, width, height, screen, left, top, _SRCCOPY)
+            gdi32.SelectObject(memory, before)
+            if not copied:
+                return None
+            header = _Header(biSize=ctypes.sizeof(_Header), biWidth=width, biHeight=-height, biPlanes=1,
+                             biBitCount=32, biCompression=0)
+            pixels = ctypes.create_string_buffer(width * height * 4)
+            if gdi32.GetDIBits(memory, bitmap, 0, height, pixels, ctypes.byref(header), 0) != height:
+                return None
+        finally:
+            if bitmap:
+                gdi32.DeleteObject(bitmap)
+            if memory:
+                gdi32.DeleteDC(memory)
+            user32.ReleaseDC(None, screen)
+    return Image.frombuffer("RGB", (width, height), pixels.raw, "raw", "BGRX", 0, 1)

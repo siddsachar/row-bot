@@ -251,12 +251,16 @@ def test_channel_goal_terminal_notification_waits_until_answer_send(tmp_path, mo
         assert channel.messages == []
         send_order.append(text)
 
+    def run_turn(_prompt: str, _config: dict):
+        goals.update_goal_progress(thread_id=thread_id, status="completed", progress="Shipped.")
+        return "final answer", None
+
     result = runtime.run_channel_goal_sync(
         channel_name="fake",
         thread_id=thread_id,
         config={"configurable": {"thread_id": thread_id}},
         first_prompt=start.prompt,
-        run_turn=lambda _prompt, _config: ("final answer", None),
+        run_turn=run_turn,
         send_text=send_text,
     )
 
@@ -267,8 +271,9 @@ def test_channel_goal_terminal_notification_waits_until_answer_send(tmp_path, mo
     ]
 
 
-def test_goal_completed_during_channel_turn_counts_the_turn(tmp_path, reload_for_data_dir):
+def test_goal_completed_during_channel_turn_counts_the_turn(tmp_path, monkeypatch, reload_for_data_dir):
     _tasks, threads, _agent_runs, goals, _registry, runtime = _fresh_goal_runtime(tmp_path, reload_for_data_dir)
+    monkeypatch.setattr(goals, "_verify_goal", lambda *_args, **_kwargs: {"verdict": "complete", "reason": "done"})
     thread_id = threads.create_thread("Goal accounting")
     start = runtime.prepare_channel_goal_start("/goal finish accounting", thread_id)
     assert start is not None

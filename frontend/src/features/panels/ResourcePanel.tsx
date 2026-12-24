@@ -42,6 +42,7 @@ const Preview = memo(ArtifactPreview);
 const Inspector = memo(WorkspaceInspector);
 const noSubscription = () => () => {};
 const noSnapshot = () => null;
+const noNews = () => false;
 
 type ResourceApi = ReturnType<typeof resourceApi>;
 
@@ -254,6 +255,11 @@ function WorkspaceSurface({
     conversation,
     resource,
   );
+  const importsHaveNews = useSyncExternalStore(
+    importSession?.session.subscribe ?? noSubscription,
+    importSession?.session.hasNews ?? noNews,
+    importSession?.session.hasNews ?? noNews,
+  );
   const undoSession =
     undoSelection?.binding === binding
       ? workspaceUndoSessions?.forChangeSet(
@@ -394,9 +400,10 @@ function WorkspaceSurface({
             </p>
           ) : null
         }
+        importsHaveNews={importsHaveNews}
         imports={
           <Disclosure
-            summary="Sandbox changes"
+            summary="Container changes"
             meta={pendingImports ? `${pendingImports} waiting` : undefined}
             defaultOpen={pendingImports > 0}
             className="dev-disclosure"
@@ -410,7 +417,7 @@ function WorkspaceSurface({
               />
             ) : (
               <p className="dev-muted-line" role="status">
-                Finish the sandbox imports another workspace kept open first.
+                Finish the container imports another workspace kept open first.
               </p>
             )}
           </Disclosure>

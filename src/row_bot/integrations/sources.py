@@ -12,13 +12,12 @@ from functools import cache
 import hashlib
 import json
 import math
-from pathlib import Path
 import re
 import time
 from urllib.parse import parse_qsl, urlsplit
 
 from row_bot.hosting import on_server
-from row_bot.integrations import apps, facts, icons, index
+from row_bot.integrations import apps, facts, icons, index, inputs, pack
 from row_bot.integrations.safe import public_url
 
 
@@ -124,6 +123,11 @@ class Source:
                 "enabled": self.eligibility == "eligible", "status": "unavailable" if self.access == "unavailable" else "empty",
                 "message": self.message, "fetched_at": None, "snapshot_version": "", "snapshot_digest": "", "truncated": False, **fields}
 
+    def shipped_status(self) -> dict:
+        """The status of a catalog that is a file of the pack: it says so when the pack was refused."""
+        refused = pack.message()
+        return self.status(status="unavailable", message=refused) if refused else self.status(status="cached")
+
     def search(self, search: Search) -> Found:
         return Found(statuses=[self.status()])
 
@@ -159,7 +163,9 @@ def mcp_identity(install: dict | None, version: str = "", registry: str = "", *,
         fixed += sorted(["?" + name, value] for name, value in parse_qsl(parts.query) if "{" not in value)
         suffix = "#" + hashlib.sha256(json.dumps(fixed).encode()).hexdigest()[:12] if fixed else ""
         suffix += "#own-client" if own_client else ""
-        return f"mcp:endpoint:{install.get('transport', '')}:{parts.hostname.lower()}{parts.path.rstrip('/') or '/'}{suffix}"
+        # A choice between whole hosts is known by the first: two vendors' ``https://{region}/mcp`` are not one server.
+        host = next(iter(inputs.named_hosts(parts.hostname, install.get("inputs") or [])), parts.hostname)
+        return f"mcp:endpoint:{install.get('transport', '')}:{host.lower()}{parts.path.rstrip('/') or '/'}{suffix}"
     refs = apps.recipe_refs(install)
     if refs:
         return "mcp:" + refs[0] + ("@" + version if version else "")
@@ -213,12 +219,15 @@ class _McpCatalog(Source):
         if canonical:  # A Registry record: its server part when it has no title, its owner as publisher.
             name = canonical.rpartition("/")[2] if name == canonical else name
             publisher = apps.publisher_of(canonical.partition("/")[0])
+        claimed = (apps.not_made_by(refs, name, canonical.rpartition("/")[2], about=entry.description)
+                   if canonical and app is None else None)
         supported = launchable(entry.install)
         known = metadata.get("auth_mode") in {"oauth", "api_key", "none"} or not (entry.install or {}).get("url") or bool(
             app and app.auth in {"oauth", "api_key", "none"})
         updated = index.epoch(metadata.get("updated_at", ""))
         shipped = shipped_signals(entry.url, canonical, updated)
         row = _available("mcp", entry.source + ":" + entry.id, name, app=app, source=entry.source,
+            not_made_by=claimed.id if claimed else "",
             verified=apps.verified(app, refs), setup_tier=0 if supported and known else 1 if supported else 2,
             updated_at=updated, icon=icons.entry_icon(app, metadata.get("icon", ""), name),
             # A Registry record is also known by its server part ("reddit-mcp-buddy"), as the index matches it.
@@ -237,6 +246,10 @@ class _McpCatalog(Source):
             evidence_stage="inspected" if self.id == "recommended" else "listed",
             # Set in a reviewed recipe only once a live account worked through Row-Bot (the live harness).
             tested_with_row_bot=self.id == "recommended" and metadata.get("tested_with_row_bot") is True)
+        # Another listing of any address its reviewed way answers at (the Registry's record) is the same server.
+        way = apps.way_at(row["id"], row["canonical_identity"]) if self.id == "recommended" and row["app"] else None
+        transport = (entry.install or {}).get("transport", "")
+        row["identities"] += [mcp_identity({"transport": transport, "url": url}) for url in (way.addresses() if way else ())]
         row["blockers"] += [facts.blocker("note", note) for note in entry.notes[:8]]
         return row, {"kind": "mcp", "entry": entry}
 
@@ -262,7 +275,7 @@ class Curated(_McpCatalog):
 
     def search(self, search: Search) -> Found:
         found = super().search(search)
-        found.statuses.append(self.status(status="cached"))
+        found.statuses.append(self.shipped_status())
         return found
 
 
@@ -287,6 +300,8 @@ class Registry(_McpCatalog):
                 shipped = read_header()
             except (OSError, ValueError, EOFError, lzma.LZMAError):
                 shipped = {}
+            if refused := pack.message():
+                return Found(statuses=[self.status(status="unavailable", message=refused)])
             return Found(statuses=[self.status(status="pending", message=f"Preparing the Registry {on_server()}.",
                 fetched_at=shipped.get("captured_at"), snapshot_version="v0.1" if shipped else "",
                 snapshot_digest=shipped.get("digest", ""))])
@@ -504,7 +519,7 @@ class Native(Source):
 
     def search(self, search: Search) -> Found:
         from row_bot.application import plugin_commands
-        if search.refresh:  # Search online catalogs: the index is read again (no words of the search are sent).
+        if search.refresh:  # Refresh catalogs: the index is read again (no words of the search are sent).
             from row_bot.plugins import marketplace
             marketplace.fetch_index(force_refresh=True)
         found, cursor = Found(), None
@@ -593,7 +608,7 @@ class Skills(Source):
 def featured_skills() -> dict[str, dict]:
     """The featured library: references to pinned folders in official and maintainer repositories,
     each with the licence checked at that commit. Nothing third-party is bundled."""
-    raw = json.loads(Path(__file__).with_name("skills.json").read_text(encoding="utf-8"))
+    raw = pack.load("skills.json", {"schema_version": 1, "skills": []})
     if raw.get("schema_version") != 1:
         raise ValueError("invalid_skill_catalog")
     found = {}
@@ -662,7 +677,7 @@ class FeaturedSkills(Source):
             if matches(search.query, skill["name"], skill["summary"], skill["publisher"], *skill["synonyms"], *skill["jobs"],
                        app.name if app else ""):
                 found.add(*self.row(skill, installed))
-        found.statuses.append(self.status(status="cached"))
+        found.statuses.append(self.shipped_status())
         return found
 
     def lookup(self, reference: str) -> dict | None:
@@ -860,14 +875,18 @@ def wanted(labels: frozenset[str] | None, where: str, no_sign_in: bool) -> Calla
 
 
 def way_order(row: dict, app: apps.App | None) -> tuple:
-    """One app's ways to connect, recommended first: reviewed ways (the vendor's own, or built into
-    Row-Bot) before community ones, then the app's own order (Tavily: web search, then hosted)."""
+    """One app's ways to connect, recommended first: reviewed ways (the vendor's own, reviewed as its entry's, or
+    built into Row-Bot) before community ones; the vendor's ended ways and its admins' tools after its others; the one its
+    entry leads with (Zoom meetings, not Zoom Docs); then the app's own order (Tavily: web search, then hosted)."""
     how = method(row)
     kind = row["owner_ref"].split(":", 1)[0] if how == "built_in" else "local_mcp" if how == "local" else "hosted_mcp"
     kind = {"account": "account", "channel": "channel", "tool": "api_key_tool"}.get(kind, kind)
     variants = app.variants if app else ()
-    return (row["compatibility"] == "unsupported", not (row["verified"] or how == "built_in"),
-            variants.index(kind) if kind in variants else len(variants), how == "local", row["name"].casefold(), row["id"])
+    way = apps.way_at(row["id"], row["canonical_identity"]) if app and app.ways else None
+    own = row["id"].startswith("mcp:curated:")  # Set up as reviewed, before the Registry's copy of the same server.
+    ended, admin, lead = (way.lifecycle in apps.ENDED, way.audience == "admin", way.lead) if way else (False, False, False)
+    return (row["compatibility"] == "unsupported", not (row["verified"] or how == "built_in" or way and own), ended, admin, not lead,
+            variants.index(kind) if kind in variants else len(variants), how == "local", not own, row["name"].casefold(), row["id"])
 
 
 def best_match(rows: list[dict]) -> str | None:

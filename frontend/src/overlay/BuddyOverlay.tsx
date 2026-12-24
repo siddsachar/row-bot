@@ -28,7 +28,11 @@ import type { ApprovalView, WriteTarget } from '../api/types';
 import type { ClientPlatform, PlatformInfo } from '../platform';
 import { BuddyAvatar, rememberBuddyMedia } from '../features/buddy/BuddyAvatar';
 import { resolveApproval } from '../features/shell/resolve-approval';
-import { actionWords, answersInline } from '../features/shell/approval-inline';
+import {
+  actionWords,
+  answersInline,
+  answerWords,
+} from '../features/shell/approval-inline';
 import { approvalQuestion, keyArgument } from '../features/shell/tool-activity';
 import { IconButton } from '../ui/primitives';
 import { useGlobalBuddy } from '../features/buddy/use-global-buddy';
@@ -558,6 +562,8 @@ export default function BuddyOverlay({
   const memory = approval?.memory_text
     ? { question: approval.question, text: approval.memory_text }
     : null;
+  // A one-time download's buttons say "Download" and "Not now", as on its card.
+  const answers = answerWords(approval);
   const approvalTitle = memory
     ? memory.question
     : approval
@@ -760,7 +766,7 @@ export default function BuddyOverlay({
             disabled={!approval || Boolean(resolving)}
             onClick={() => void resolve('reject')}
           >
-            {memory ? 'Don’t save' : 'Deny'}
+            {memory ? 'Don’t save' : answers.reject}
           </button>
           <button
             type="button"
@@ -775,12 +781,12 @@ export default function BuddyOverlay({
               type="button"
               className="buddy-overlay-text-action"
               data-variant="primary"
-              aria-label={memory ? 'Save' : 'Approve'}
+              aria-label={memory ? 'Save' : answers.approve}
               aria-keyshortcuts="Control+Enter Meta+Enter"
               disabled={!approval || Boolean(resolving)}
               onClick={() => void resolve('approve')}
             >
-              {memory ? 'Save' : 'Approve'}
+              {memory ? 'Save' : answers.approve}
             </button>
           )}
         </aside>

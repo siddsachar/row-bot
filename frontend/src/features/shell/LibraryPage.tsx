@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { useSearchParams } from 'react-router-dom';
 import {
   Clapperboard,
+  FolderInput,
   FolderPlus,
   LayoutTemplate,
   ListChecks,
@@ -16,6 +17,7 @@ import { IconButton, Menu, Segmented } from '../../ui/primitives';
 import LibraryPages from '../pages/LibraryPages';
 import PhoneProjects from '../projects/PhoneProjects';
 import { useProjectActions } from '../projects/project-actions';
+import { useProjects } from '../projects/projects-store';
 import ConversationLibrary from './ConversationLibrary';
 import LibraryFiles from './LibraryFiles';
 import LibraryMedia from './LibraryMedia';
@@ -89,6 +91,7 @@ function PhoneChats() {
   const [params, setParams] = useSearchParams();
   const actions = useWorkspaceActions();
   const projectActions = useProjectActions();
+  const projects = useProjects();
   const [selecting, setSelecting] = useState(false);
   // Refresh reads the list again by mounting it afresh.
   const [reads, setReads] = useState(0);
@@ -121,7 +124,8 @@ function PhoneChats() {
         />
       ) : (
         <>
-          {!selecting && <PhoneProjects />}
+          {/* Kept to one project (from its page), the list says so itself. */}
+          {!selecting && !params.get('project') && <PhoneProjects />}
           <ConversationLibrary
             key={reads}
             selecting={selecting}
@@ -153,6 +157,20 @@ function PhoneChats() {
                         icon: <ListChecks size={16} />,
                         onSelect: () => setSelecting(true),
                       },
+                      ...(actions?.newProjectChat && projects.projects.length
+                        ? [
+                            {
+                              label: 'New chat in a project…',
+                              icon: <FolderInput size={16} />,
+                              onSelect: (opener: HTMLButtonElement | null) =>
+                                projectActions.newChatIn(
+                                  (project) =>
+                                    actions.newProjectChat?.(project),
+                                  opener,
+                                ),
+                            },
+                          ]
+                        : []),
                       {
                         label: 'New project',
                         icon: <FolderPlus size={16} />,

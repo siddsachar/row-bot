@@ -1,6 +1,6 @@
 import { useEffect, useId, useState, type DragEvent } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { ChevronDown, ChevronRight, Plus } from 'lucide-react';
+import { ChevronDown, ChevronRight, Plus, SquarePen } from 'lucide-react';
 import type { ConversationView, ProjectView } from '../../api/types';
 import { useBackgroundReady } from '../../shell-settled';
 import { Button, IconButton } from '../../ui/primitives';
@@ -67,9 +67,12 @@ function draggedChat(event: DragEvent): MovableChat | null {
  */
 export default function NavProjects({
   onOpen,
+  onNewChat,
 }: {
   /** Called after a project opens (a phone's drawer closes). */
   onOpen?: (path: string) => void;
+  /** Start a chat in this project (5.6 P10): each row's New chat. */
+  onNewChat?: (projectId: string) => void;
 }) {
   const projects = useProjects(useBackgroundReady());
   const actions = useProjectActions();
@@ -86,7 +89,9 @@ export default function NavProjects({
     }
   };
   const shown = projects.projects.slice(0, SHOWN);
-  const more = projects.projects.length + projects.archived.length > SHOWN;
+  // All projects is the way to every project, archived ones too, so it shows
+  // whenever there is one.
+  const more = projects.projects.length + projects.archived.length > 0;
   const shape = `${Math.max(1, shown.length)}${more ? '+' : ''}`;
   useEffect(() => {
     if (!projects.loaded || projects.failed) return;
@@ -183,7 +188,7 @@ export default function NavProjects({
                 {shown.map((project) => {
                   const path = `/projects/${encodeURIComponent(project.id)}`;
                   return (
-                    <li key={project.id}>
+                    <li key={project.id} className="nav-project-item">
                       <Link
                         className="button ghost nav-row nav-project"
                         to={path}
@@ -197,6 +202,19 @@ export default function NavProjects({
                         <ProjectMark project={project} size={15} />
                         <span className="nav-row-label">{project.name}</span>
                       </Link>
+                      {onNewChat && (
+                        <IconButton
+                          size="sm"
+                          className="nav-project-new-chat"
+                          label={`New chat in ${project.name}`}
+                          onClick={() => {
+                            onOpen?.('');
+                            onNewChat(project.id);
+                          }}
+                        >
+                          <SquarePen size={14} aria-hidden />
+                        </IconButton>
+                      )}
                     </li>
                   );
                 })}

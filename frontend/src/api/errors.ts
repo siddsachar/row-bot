@@ -786,6 +786,40 @@ const CATALOG: Record<string, Entry> = {
     'Other people share this conversation, so it runs on Auto at most. Hands-off is only for your own chats.',
     'none',
   ],
+  full_autonomy_editor_conversation: [
+    'An editor wrote in this chat, so it runs on Auto at most. Hands-off is only for chats you have in Row-Bot.',
+    'none',
+  ],
+  // Editors (row-bot mcp): connecting one and writing its config.
+  keychain_unavailable: [
+    "Row-Bot couldn't keep the editor's key: this computer's keychain is locked or unavailable. Unlock it, then try again.",
+    'retry',
+    RETRY,
+  ],
+  config_changed: [
+    'The file changed since you looked at it. Look at the change again.',
+    'review',
+  ],
+  config_not_plain: [
+    "Row-Bot won't change this file: it has comments or isn't plain settings. Copy the settings into it yourself.",
+    'none',
+  ],
+  config_unreadable: [
+    "Row-Bot couldn't read this file. Copy the settings into it yourself.",
+    'none',
+  ],
+  config_too_large: [
+    'This file is too large for Row-Bot to change. Copy the settings into it yourself.',
+    'none',
+  ],
+  config_unwritable: [
+    "Row-Bot couldn't change this file. Copy the settings into it yourself.",
+    'none',
+  ],
+  config_not_written: [
+    'Add these settings to the editor yourself: Row-Bot only shows them.',
+    'none',
+  ],
   full_autonomy_person_only: [
     'Only you can turn on Hands-off, in Row-Bot.',
     'none',
@@ -871,8 +905,16 @@ const CATALOG: Record<string, Entry> = {
     'retry',
     RETRY,
   ],
+  project_default_hands_off: [
+    "Hands-off can't be a starting level; it's turned on in each chat.",
+    'review',
+  ],
   project_archived: [
     'This project is archived. Unarchive it to add chats.',
+    'none',
+  ],
+  project_documents_full: [
+    'This project has 100 documents, the most it can hold. Remove one first.',
     'none',
   ],
   generation_active: [
@@ -1246,6 +1288,16 @@ const CATALOG: Record<string, Entry> = {
     'There is too much to import at once. Choose fewer items.',
     'review',
   ],
+  migration_key_restore_failed: [
+    "Row-Bot couldn't put your old key back just now. Its backup is still in the key store, so you can try again.",
+    'retry',
+    RETRY,
+  ],
+  migration_key_backup_missing: [
+    "The backup of your old key isn't in Row-Bot's key store any more, so it can't be put back.",
+    'review',
+    MIGRATION,
+  ],
   migration_receipt_missing: [
     "Row-Bot can't find the earlier import. Check the target folder before scanning again.",
     'review',
@@ -1411,6 +1463,36 @@ const CATALOG: Record<string, Entry> = {
   task_schedule_too_often: [
     'Workflows run at most once a minute; choose 1 minute or more.',
     'review',
+  ],
+  // Say to run (5.6): a phrase refused on save; the field keeps its words.
+  say_to_run_invalid: ['Use up to 3 phrases, separated by commas.', 'review'],
+  say_to_run_too_long: [
+    'Keep each phrase to 6 words and 60 characters or fewer.',
+    'review',
+  ],
+  say_to_run_filler: [
+    'That phrase has only filler words like “please” or “Hey Row-Bot”. Add the words that name it.',
+    'review',
+  ],
+  say_to_run_end_voice: [
+    'Talk keeps that phrase for End voice. Choose other words.',
+    'review',
+  ],
+  say_to_run_answer: [
+    'Talk keeps that phrase for answering yes or no. Choose other words.',
+    'review',
+  ],
+  say_to_run_run_control: [
+    'Talk keeps that phrase for Stop and Status. Choose other words.',
+    'review',
+  ],
+  say_to_run_taken: [
+    'Another workflow or skill already has that phrase. Settings › Voice lists them all.',
+    'review',
+  ],
+  voice_phrase_gone: [
+    'That workflow is no longer there, so its phrase did nothing.',
+    'none',
   ],
   task_time_passed: [
     'That time has passed. Pick a later time, or switch the workflow off.',
@@ -1804,7 +1886,7 @@ const CATALOG: Record<string, Entry> = {
   ],
   dirty_git_root_required: ['There are no uncommitted changes to use.', 'none'],
   docker_sandbox_required: [
-    'This needs the Docker sandbox. Switch the code folder to Docker first.',
+    'This needs a container. Switch the code folder to run commands in a container first.',
     'review',
   ],
   edit_recovery_conflict: [
@@ -2072,13 +2154,13 @@ const CATALOG: Record<string, Entry> = {
     'none',
   ],
   sandbox_unavailable: [
-    'This conversation has no code folder with a sandbox.',
+    'This conversation has no code folder with a container.',
     'none',
   ],
-  sandbox_job_unavailable: ['That sandbox job is no longer listed.', 'none'],
+  sandbox_job_unavailable: ['That container job is no longer listed.', 'none'],
   sandbox_docker_required: [
     (place) =>
-      `This code folder runs commands ${place.on}, not in the Docker sandbox, so there is nothing to prepare.`,
+      `This code folder runs commands ${place.on}, not in a container, so there is nothing to prepare.`,
     'none',
   ],
   sandbox_nothing_to_install: [
@@ -2091,7 +2173,7 @@ const CATALOG: Record<string, Entry> = {
     'retry',
   ],
   sandbox_prepare_blocked: [
-    "Approvals are set to Block in this chat, so the sandbox can't be prepared. Change Approvals to prepare it.",
+    "Approvals are set to Block in this chat, so the container can't be prepared. Change Approvals to prepare it.",
     'none',
   ],
   clone_blocked: [
@@ -2152,7 +2234,7 @@ const CATALOG: Record<string, Entry> = {
     RETRY,
   ],
   sandbox_busy_or_pending_import: [
-    'The sandbox is busy or has changes waiting to import. Import or discard them first.',
+    'The container is busy or has changes waiting to import. Import or discard them first.',
     'review',
   ],
   sandbox_change_already_imported: [
@@ -2160,13 +2242,13 @@ const CATALOG: Record<string, Entry> = {
     'none',
   ],
   sandbox_change_revision_conflict: [
-    'The sandbox changed. Refresh it, then try again.',
+    'The container changed. Refresh it, then try again.',
     'retry',
     RETRY,
   ],
-  sandbox_change_unavailable: ['Those sandbox changes are gone.', 'none'],
+  sandbox_change_unavailable: ['Those container changes are gone.', 'none'],
   sandbox_history_unavailable: [
-    "The sandbox history couldn't be read. Try again.",
+    "The container history couldn't be read. Try again.",
     'retry',
     RETRY,
   ],
@@ -2179,11 +2261,11 @@ const CATALOG: Record<string, Entry> = {
     'none',
   ],
   sandbox_patch_unavailable: [
-    "The sandbox changes couldn't be read. Try again.",
+    "The container changes couldn't be read. Try again.",
     'retry',
     RETRY,
   ],
-  sandbox_process_unavailable: ["The sandbox isn't running.", 'review'],
+  sandbox_process_unavailable: ["The container isn't running.", 'review'],
   use_workspace_process_review: [
     'Installs and network commands run from the Run tab, where you check them first.',
     'review',
@@ -2929,15 +3011,15 @@ const CATALOG: Record<string, Entry> = {
     'none',
   ],
   document_processing_search_key_missing: [
-    'Documents need the search model, and Row-Bot has no API key for it. Save the key in Settings › Models, or choose another search model in Documents › Advanced.',
+    'Documents need the search model, and Row-Bot has no API key for it. Save the key in Settings › Models, or choose another search model in Settings › Models › Search model.',
     'none',
     PROVIDERS,
   ],
   document_processing_search_model_missing: [
     (place) =>
-      `Documents need the search model ${place.on} first. In Settings › Documents, under Search model files, choose Download.`,
+      `Documents need the search model ${place.on} first. In Settings › Models, under Search model, choose Download.`,
     'none',
-    open('documents', 'Search model files', 'search-model-files'),
+    open('models', 'Search model files', 'search-model-files'),
   ],
   document_processing_model_unavailable: [
     'Document processing needs a model. Choose one.',
@@ -3244,6 +3326,10 @@ const CATALOG: Record<string, Entry> = {
     'The skill changed after this was tested. Test again to try the change on what it says now.',
     'none',
   ],
+  learning_change_needs_more_work: [
+    'Needs more chats like this to test again.',
+    'none',
+  ],
   learning_skill_changed_in_use: [
     'The skill changed after this change went in, so Undo would remove those later changes too. Change the skill in Skills instead.',
     'none',
@@ -3275,6 +3361,19 @@ const CATALOG: Record<string, Entry> = {
     "Memory couldn't be read. Try again.",
     'retry',
     RETRY,
+  ],
+  knowledge_forget_too_many: [
+    'This holds more than 5,000 memories, too many to forget at once. Review memory can remove them in smaller groups.',
+    'review',
+  ],
+  knowledge_copy_not_deleted: [
+    'The copy couldn’t be deleted just now, so it is still kept. Try again.',
+    'retry',
+    RETRY,
+  ],
+  knowledge_undo_expired: [
+    'The copy is gone, so this can’t be brought back. A copy is kept for up to 30 days, or until you delete it.',
+    'review',
   ],
   relation_changed: ['The link changed. Try again.', 'retry', RETRY],
   relation_type_too_vague: [
@@ -3440,6 +3539,11 @@ const CATALOG: Record<string, Entry> = {
   ],
   voice_output_consumed: ['That spoken reply was already played.', 'none'],
   voice_output_too_large: ['The spoken reply was too long to play.', 'none'],
+  speech_engine_closed: [
+    'Row-Bot’s voice stopped unexpectedly. Try again.',
+    'retry',
+    RETRY,
+  ],
   voice_output_unavailable: [
     "The spoken reply isn't available.",
     'retry',

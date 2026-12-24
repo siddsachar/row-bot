@@ -68,7 +68,7 @@ export function ContextLive({ conversationId }: { conversationId: string }) {
 }
 
 function WaitingSection({ conversationId }: { conversationId: string }) {
-  const { waits, ended, stop, control } = useWaits();
+  const { waits, ended, stop, control, unstopped } = useWaits();
   const mine = [...waits, ...ended].filter(
     (wait) => wait.conversation_id === conversationId,
   );
@@ -88,6 +88,7 @@ function WaitingSection({ conversationId }: { conversationId: string }) {
               wait={wait}
               stop={stop}
               control={control}
+              stopFailed={unstopped.has(wait.wait_id)}
             />
           ) : (
             <li key={wait.wait_id} className="context-live-item">

@@ -41,6 +41,7 @@ import {
   stepElapsed,
   stepIcon,
   stepVerb,
+  videoWatchCost,
   summarizeActivity,
 } from './tool-activity';
 
@@ -358,6 +359,7 @@ function TraceItem({
   const reason = skipReason(item);
   const decidedBy = approvedWithoutYou(approval.approval);
   const paused = computerPause(item.canonical_name, item.safe_summary);
+  const cost = videoWatchCost(item.canonical_name, item.safe_summary);
   return (
     <li className="activity-step" data-trace-status={item.status}>
       <details
@@ -387,7 +389,12 @@ function TraceItem({
                   )}
                 </span>
               )}
-              {stepVerb(item.canonical_name, item.status, item.app)}
+              {stepVerb(
+                item.canonical_name,
+                item.status,
+                item.app,
+                approval.body,
+              )}
               {reason && <span className="activity-step-tag">{reason}</span>}
               {!reason && decidedBy && (
                 <span className="activity-step-tag">{decidedBy}</span>
@@ -402,9 +409,17 @@ function TraceItem({
             ) : (
               !open &&
               !paused &&
+              !cost &&
               approval.body && (
                 <span className="activity-step-preview">{approval.body}</span>
               )
+            )}
+            {/* A video watched on the person's key: who watched it and about what it cost (W4, D5). */}
+            {cost && (
+              <>
+                <span className="visually-hidden"> · </span>
+                <span className="activity-step-preview">{cost}</span>
+              </>
             )}
             {/* The pause in the person's words, then what the step did after it, never hidden (R24). */}
             {paused && (

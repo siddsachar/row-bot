@@ -201,6 +201,53 @@ test('connect a hosted app with sign-in, then turn it off and remove it', async 
   await expect(page.getByRole('heading', { name: 'Your apps' })).toHaveCount(0);
 });
 
+test('an app that pages its tools gets them all, and says when it offers more than Row-Bot can use', async ({
+  page,
+  context,
+}, info) => {
+  await seed(page, '/__p5_fixture/apps?more_tools=1100');
+  try {
+    await openApps(page, context);
+    await find(page, 'linear');
+    await page.getByRole('link', { name: /^Linear/ }).click();
+    await page.getByRole('button', { name: 'Connect', exact: true }).click();
+    await approveSignIn(context, page, () =>
+      page
+        .getByRole('dialog')
+        .getByRole('button', { name: 'Connect', exact: true })
+        .click(),
+    );
+    const access = page.getByRole('dialog');
+    await expect(access).toHaveAccessibleName("Here's what Linear can do");
+    await access.getByRole('button', { name: 'Allow', exact: true }).click();
+    await expect(
+      page.getByTestId('conversation-pane').getByText('Ready', { exact: true }),
+    ).toBeVisible();
+    const note = page.getByText(
+      /Linear offers more tools than Row-Bot can use: it has the first 1000, and this list shows 256\./,
+    );
+    await expect(note).toBeVisible();
+    await note.scrollIntoViewIfNeeded();
+    await checkLayout(page, info, 'apps-more-tools');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(note).toBeVisible();
+    await note.scrollIntoViewIfNeeded();
+    await checkLayout(page, info, 'apps-more-tools-phone');
+  } finally {
+    // The next journey connects Linear afresh, with its three tools.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await seed(page, '/__p5_fixture/apps');
+    await page.getByRole('button', { name: 'More for Linear' }).click();
+    await page.getByRole('menuitem', { name: 'Remove…' }).click();
+    const remove = page.getByRole('dialog');
+    await remove
+      .getByRole('switch', { name: 'Also delete saved keys and data' })
+      .click();
+    await remove.getByRole('button', { name: 'Remove', exact: true }).click();
+    await expect(page).toHaveURL(/settings\/apps$/);
+  }
+});
+
 test('connect an API-key app with one pasted key', async ({
   page,
   context,
@@ -268,6 +315,38 @@ test('fix sign-in after stopping half way', async ({ page, context }, info) => {
   await expect(
     page.getByTestId('conversation-pane').getByText('Ready', { exact: true }),
   ).toBeVisible();
+});
+
+test('a sign-in allowed only in part says so, and signing in again allows more', async ({
+  page,
+  context,
+}, info) => {
+  await seed(page, '/__p5_fixture/apps');
+  const asked = 'pages:read pages:write comments:read';
+  for (const granted of ['pages:read comments:read', asked])
+    await seed(
+      page,
+      `/__p5_fixture/apps/grant?${new URLSearchParams({ asked, granted })}`,
+    );
+  await openApps(page, context, '/app-v2/settings/apps/asana');
+  const dialog = page.getByRole('dialog');
+  await page.getByRole('button', { name: 'Connect', exact: true }).click();
+  await approveSignIn(context, page, () =>
+    dialog.getByRole('button', { name: 'Connect', exact: true }).click(),
+  );
+  await dialog.getByRole('button', { name: 'Allow', exact: true }).click();
+  await expect(page.getByText('Not allowed: Pages write')).toBeVisible();
+  await checkLayout(page, info, 'apps-sign-in-part');
+  await approveSignIn(context, page, () =>
+    page.getByRole('button', { name: 'Sign in again to allow more' }).click(),
+  );
+  await expect(page.getByText('Not allowed: Pages write')).toHaveCount(0);
+  const allowed = page.locator('summary', {
+    hasText: 'Allowed when you signed in',
+  });
+  await expect(allowed).toContainText('3');
+  await allowed.click();
+  await expect(page.getByText('Pages write', { exact: true })).toBeVisible();
 });
 
 test('add a skill turns it on and Try it only drafts', async ({
@@ -431,7 +510,7 @@ test('pending and unavailable catalogs explain themselves and offer a way on', a
     page.getByRole('heading', { name: /No apps match/ }),
   ).toBeVisible();
   await expect(
-    page.getByRole('button', { name: 'Search online catalogs' }).first(),
+    page.getByRole('button', { name: 'Refresh catalogs' }).first(),
   ).toBeVisible();
   await checkLayout(page, info, 'apps-empty');
 });

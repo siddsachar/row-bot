@@ -204,7 +204,7 @@ it('lists what the conversation waits for and what runs for it, each with its St
   await userEvent.click(
     within(waiting).getByRole('button', { name: 'Stop waiting' }),
   );
-  expect(controller.stopWait).toHaveBeenCalledWith('a1b2c3d4e5f6');
+  expect(controller.stopWait).toHaveBeenCalledWith('a1b2c3d4e5f6', false);
   // A chat is no workflow's: its workflows are never read.
   expect(controller.savedTasks).not.toHaveBeenCalled();
 });

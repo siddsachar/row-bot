@@ -28,12 +28,12 @@ TraceSpecializationKind = Literal[
     "skill_load", "delegated_agent", "media", "resource_created", "resource_bound", "setup_needed", "connect_apps",
     "background_process", "recording", "video_edit", "delivery", "sandbox_job", "sandbox_unprepared",
     "question_answered", "page", "request_corrected", "linked_conversation", "video_project", "setting_change",
-    "row_bot_sandbox", "sandbox_reply",
+    "row_bot_sandbox", "sandbox_reply", "memory_saved",
 ]
 CARD_SPECIALIZATIONS = frozenset({
     "resource_created", "resource_bound", "setup_needed", "connect_apps", "background_process", "recording",
     "video_edit", "delivery", "sandbox_job", "sandbox_unprepared", "question_answered", "page",
-    "linked_conversation", "video_project", "setting_change", "row_bot_sandbox", "sandbox_reply",
+    "linked_conversation", "video_project", "setting_change", "row_bot_sandbox", "sandbox_reply", "memory_saved",
 })
 # A recording of Row-Bot's browser or of the screen a step started or stopped (F2): the result's
 # first line after its approval line names it, and the card follows it by that id.
@@ -56,16 +56,17 @@ _VIDEO_PROJECT_LINE = re.compile(r"Video project (vid-[0-9a-f]{8}): ")
 # quiet line instead, never the arguments or Python.
 _REQUEST_TO_FIX = re.compile(r"Error invoking tool '[^'\n]{1,180}' with kwargs |Error: \S{1,180} is not a valid tool, try one of \[|"
                              r"There is no tool named \S{1,180}, and nothing ran\.")
-# Prepare sandbox (F18): the job a developer_prepare_sandbox step started or followed, by its handle line;
-# and a sandbox test run that failed for want of its tools, which the chat offers to prepare.
-_SANDBOX_JOB_LINE = re.compile(r"Sandbox job (prep-[0-9a-f]{8}): ")
+# Prepare container (F18): the job a developer_prepare_sandbox step started or followed, by its handle line;
+# and a container test run that failed for want of its tools, which the chat offers to prepare. Results
+# from before X9 said "Sandbox" for the container, so both words still match.
+_SANDBOX_JOB_LINE = re.compile(r"(?:Container|Sandbox) job (prep-[0-9a-f]{8}): ")
 # A sandbox (a second Row-Bot on made-up data) a sandbox step made, started, stopped or reset: its card.
 _ROW_BOT_SANDBOX_LINE = re.compile(r"Sandbox (box-[0-9a-f]{8}): ")
 # A sandbox's reply, the last line of a send or answer: its name, then its words on one line.
 _SANDBOX_REPLY_LINE = re.compile(r'^"(.{1,80})" sandbox replied: «(.+)»$')
 MAX_SANDBOX_REPLY_CHARS = 6000
 _SANDBOX_RUN_TOOLS = frozenset({"developer_run_detected_test", "developer_run_command"})
-_UNPREPARED_LINE = re.compile(r"^Sandbox not ready for tests: (pytest)?", re.MULTILINE)
+_UNPREPARED_LINE = re.compile(r"^(?:Container|Sandbox) not ready for tests: (pytest)?", re.MULTILINE)
 # A background process a step started (F1) or a command that carried on in the background (F6):
 # the result's first line after its approval line names it; command output only ever follows.
 _PROCESS_TOOLS = frozenset({"run_command", "start_process"})
@@ -205,6 +206,9 @@ class TraceSpecialization:
     sandbox_id: str = ""
     # sandbox_reply: what the sandbox said, quoted on its card under its name (display_name).
     reply: str = ""
+    # memory_saved (G1): the memory a save_memory step saved (re-read by id) and what the save did.
+    memory_id: str = ""
+    memory_action: str = ""
 
 
 @dataclass(frozen=True)
@@ -351,6 +355,8 @@ def _identifier(
 # tools audit WP3).
 _SEARCH_SOURCES = {"wikipedia": "wikipedia", "arxiv": "arxiv", "youtube": "youtube_search"}
 _CODE_FOLDER_ACTIONS = {"create": "create_code_folder", "use": "use_code_folder", "clone": "clone_repository"}
+_PROPOSAL_ACTIONS = {"apply": "row_bot_apply_proposal", "reject": "row_bot_reject_proposal",
+                     "verify": "row_bot_verify_proposal"}
 
 
 def canonical_tool_name(name: Any, args: Any = None) -> str:
@@ -363,6 +369,19 @@ def canonical_tool_name(name: Any, args: Any = None) -> str:
         return "row_bot_docs"
     if clean == "code_folder" and isinstance(args, Mapping):
         return _CODE_FOLDER_ACTIONS.get(str(args.get("action") or ""), clean)
+    # Each merged tool reads as the step it replaced (tools audit WP3): a forecast, a listing, an applied proposal.
+    if clean == "weather" and isinstance(args, Mapping):
+        try:
+            days = int(args.get("days") or 0)
+        except (TypeError, ValueError):
+            days = 0
+        return "get_weather_forecast" if days > 0 else "get_current_weather"
+    if clean == "search_conversations" and isinstance(args, Mapping) and not str(args.get("query") or "").strip():
+        return "list_conversations"
+    if clean == "row_bot_proposal" and isinstance(args, Mapping):
+        return _PROPOSAL_ACTIONS.get(str(args.get("action") or ""), clean)
+    if clean == "developer_apply_patch" and isinstance(args, Mapping) and args.get("dry_run") is True:
+        return "developer_preview_patch"  # A check that wrote nothing, not an edit (tools audit WP7).
     if clean.startswith("browser_"):
         return clean.replace("browser_", "Browser ").replace("_", " ").title()
     if clean in {"computer", "computer_use"}:  # computer_use: the tool's name before 5.3
@@ -873,6 +892,19 @@ def _setting_change_specialization(name: str, content: Any) -> TraceSpecializati
     return TraceSpecialization(kind="setting_change", display_name=change["label"], setting_change=change)
 
 
+def _memory_saved_specialization(name: str, content: Any) -> TraceSpecialization | None:
+    """The memory a save_memory step saved (G1): the Remembered chip, by the id and subject its result names."""
+    if name != "save_memory" or not isinstance(content, str):
+        return None
+    from row_bot.application.saved_memory_undo import read_saved_memory
+
+    saved = read_saved_memory(content)
+    if saved is None:
+        return None
+    return TraceSpecialization(kind="memory_saved", display_name=_clean_text(saved.subject, 180),
+                               memory_id=saved.memory_id, memory_action=saved.action)
+
+
 def _video_project_specialization(name: str, content: Any) -> TraceSpecialization | None:
     """The video project a video step made or changed (5.3.1 B3): its card opens the Video panel."""
     if name != "video" or not isinstance(content, str):
@@ -941,6 +973,7 @@ def specialize_tool_result(result: Any, media_prompt: str = "") -> TraceSpeciali
         or _video_project_specialization(name, _content(result))
         or _setting_change_specialization(name, _content(result))
         or _sandbox_specialization(name, _content(result))
+        or _memory_saved_specialization(name, _content(result))
         or _skill_specialization(name, payload)
         or _agent_specialization(name, payload)
         or _card_specialization(name, payload)
@@ -1105,6 +1138,8 @@ def _public_specialization(
             **({"pin_id": specialization.pin_id} if specialization.pin_id else {}),
             **({"sandbox_id": specialization.sandbox_id} if specialization.sandbox_id else {}),
             **({"reply": specialization.reply} if specialization.reply else {}),
+            **({"memory_id": specialization.memory_id, "memory_action": specialization.memory_action}
+               if specialization.memory_id else {}),
             **({"setting_change": dict(specialization.setting_change)} if specialization.setting_change else {}),
             **({"outcome": specialization.outcome,
                 "answers": [dict(answer) for answer in specialization.answers]}

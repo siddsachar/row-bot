@@ -745,185 +745,236 @@ test('Design inline edits in a row keep the selection, and colour, font and logo
   await expect(inspector.getByRole('alert')).toHaveCount(0);
 });
 
-test('Phase 4 sandbox import and Undo retain reviews and restore exact original files', async ({
-  page,
-}, info) => {
-  await installDesktopFolderBridge(page);
-  const conversation = await newConversation(page);
-  await composer(page).fill('Retained sandbox import draft');
-  await revealContextControl(page, 'Add resource');
-  await page.getByRole('button', { name: 'Add resource', exact: true }).click();
-  const setup = page.getByRole('dialog', { name: 'Add resource', exact: true });
-  await setup.getByRole('radio', { name: 'Code folder', exact: true }).click();
-  await setup
-    .getByRole('combobox', { name: 'Folder setup', exact: true })
-    .selectOption('empty_folder');
-  await setup
-    .getByRole('textbox', { name: 'New folder name', exact: true })
-    .fill(`phase4-import-${conversation}`);
-  await setup
-    .getByRole('button', { name: 'Choose parent folder', exact: true })
-    .click();
-  await setup
-    .getByRole('button', { name: 'Create empty workspace', exact: true })
-    .click();
-  await expect(
-    setup.getByText(/^(Design ready|Code folder ready)$/),
-  ).toBeVisible();
-  await page.keyboard.press('Escape');
-  const bindings = (await conversationState(page, conversation)).conversation
-    .resource_bindings;
-  const resource = bindings[0].resource_id;
-  const seed = await page.request.post(
-    `/__p4_fixture/resources/${resource}/import-probe`,
-    { headers: fixtureHeaders() },
-  );
-  expect(seed.ok()).toBe(true);
-  // Sandbox imports sit under the agent changes in the Changes tab.
-  const inspector = page.getByRole('region', { name: / inspector$/ });
-  await inspector.getByRole('button', { name: 'Refresh inspector' }).click();
-  await inspector.getByRole('tab', { name: /^Changes/ }).click();
-  const sandboxChanges = inspector
-    .locator('summary')
-    .filter({ hasText: 'Sandbox changes' });
-  const imports = page.getByRole('region', {
-    name: 'Sandbox imports',
-    exact: true,
+test.afterEach(async ({ page }, info) => {
+  // Put the real Docker seams back, however the container's import ended.
+  if (!info.title.endsWith('(a container)')) return;
+  const reset = await page.request.post('/__s6_fixture/reset', {
+    headers: fixtureHeaders(),
   });
-  // The section opens by itself once it counts a waiting import; opening it by
-  // hand before that could race the automatic open and close it again.
-  await expect(sandboxChanges).toContainText('waiting');
-  await expect(async () => {
-    const details = sandboxChanges.locator('xpath=..');
-    if ((await details.getAttribute('open')) === null)
-      await sandboxChanges.click();
-    await expect(imports).toBeVisible({ timeout: 1_000 });
-  }).toPass();
-  await imports.getByRole('button', { name: /^Pending · 2 files/ }).click();
-  await expect(
-    imports.getByText('Synthetic imported', { exact: false }),
-  ).toBeVisible();
-  // Selecting a saved change shows its patch; nothing is imported until the
-  // one reviewed Import step.
-  await expect(
-    imports.getByRole('textbox', { name: 'Saved patch', exact: true }),
-  ).toHaveValue(/new\/nested\/empty\.txt/);
-  const before = await page.request.get(
-    `/__p4_fixture/resources/${resource}/import-probe`,
-    { headers: fixtureHeaders() },
-  );
-  expect(await before.json()).toMatchObject({
-    content: 'Synthetic original\n',
-    empty_created: false,
-    imported: false,
-  });
-  for (const appearance of ['light', 'dark'] as const) {
-    await page.emulateMedia({ colorScheme: appearance });
-    await assertNoOverflow(page);
-    await screenshot(page, info, `sandbox-import-review-${appearance}`);
-    await accessibility(page, info, `sandbox-import-review-${appearance}`);
-  }
-  await imports
-    .getByRole('button', { name: 'Import selected changes', exact: true })
-    .click();
-  await expect(
-    imports.getByText(
-      'Sandbox changes imported. Original files and change history are retained.',
-      { exact: true },
-    ),
-  ).toBeVisible();
-  const after = await page.request.get(
-    `/__p4_fixture/resources/${resource}/import-probe`,
-    { headers: fixtureHeaders() },
-  );
-  expect(await after.json()).toMatchObject({
-    content: 'Synthetic imported\n',
-    empty_created: true,
-    imported: true,
-    change_sets: 1,
-    retained_original: true,
-  });
-  // The import is an agent change the panel can undo, after a confirmation.
-  const openUndo = async () => {
-    await inspector
-      .getByRole('button', {
-        name: 'More actions for Import sandbox changes',
-        exact: true,
-      })
-      .click();
-    await page
-      .getByRole('menuitem', {
-        name: 'Undo Import sandbox changes',
-        exact: true,
-      })
-      .click();
-  };
-  await openUndo();
-  const undo = page.getByRole('region', {
-    name: 'Undo workspace changes',
-    exact: true,
-  });
-  await expect(undo).toContainText('Undo “Import sandbox changes”?');
-  await undo.getByRole('button', { name: 'Keep changes', exact: true }).click();
-  await expect(undo).toHaveCount(0);
-  expect(
-    await (
-      await page.request.get(
-        `/__p4_fixture/resources/${resource}/import-probe`,
-        { headers: fixtureHeaders() },
-      )
-    ).json(),
-  ).toMatchObject({
-    content: 'Synthetic imported\n',
-    empty_created: true,
-    reverted: false,
-  });
-  await openUndo();
-  for (const appearance of ['light', 'dark'] as const) {
-    await page.emulateMedia({ colorScheme: appearance });
-    await assertNoOverflow(page);
-    await screenshot(page, info, `workspace-undo-review-${appearance}`);
-    await accessibility(page, info, `workspace-undo-review-${appearance}`);
-  }
-  const undoneResponse = page.waitForResponse(
-    (response) =>
-      response.url().endsWith('/undo/commands') &&
-      response.request().method() === 'POST',
-  );
-  await undo.getByRole('button', { name: 'Undo change', exact: true }).click();
-  const undone = await undoneResponse;
-  expect(undone.ok()).toBe(true);
-  expect(await undone.json()).toMatchObject({
-    status: 'undone',
-    reverted: true,
-    ledger_saved: true,
-  });
-  await expect(undo.getByRole('status')).toHaveText(
-    'Original files restored. Created directories remain.',
-  );
-  expect(
-    await (
-      await page.request.get(
-        `/__p4_fixture/resources/${resource}/import-probe`,
-        { headers: fixtureHeaders() },
-      )
-    ).json(),
-  ).toMatchObject({
-    content: 'Synthetic original\n',
-    empty_created: false,
-    directories_retained: true,
-    reverted: true,
-    change_sets: 1,
-    retained_original: true,
-  });
-  await returnToChat(page);
-  await expect(composer(page)).toHaveValue('Retained sandbox import draft');
-  expect(
-    (await fixtureState(page)).calls.filter(
-      (call) => call.conversation_id === conversation,
-    ),
-  ).toEqual([]);
+  expect(reset.ok()).toBe(true);
 });
+
+// Commands on this computer, and in a container (a fake Docker): what the import did stays said in both.
+for (const place of ['this computer', 'a container'] as const)
+  test(`Phase 4 sandbox import and Undo retain reviews and restore exact original files (${place})`, async ({
+    page,
+  }, info) => {
+    const suffix = place === 'a container' ? '-container' : '';
+    await installDesktopFolderBridge(page);
+    const conversation = await newConversation(page);
+    await composer(page).fill('Retained sandbox import draft');
+    await revealContextControl(page, 'Add resource');
+    await page
+      .getByRole('button', { name: 'Add resource', exact: true })
+      .click();
+    const setup = page.getByRole('dialog', {
+      name: 'Add resource',
+      exact: true,
+    });
+    await setup
+      .getByRole('radio', { name: 'Code folder', exact: true })
+      .click();
+    await setup
+      .getByRole('combobox', { name: 'Folder setup', exact: true })
+      .selectOption('empty_folder');
+    await setup
+      .getByRole('textbox', { name: 'New folder name', exact: true })
+      .fill(`phase4-import-${conversation}`);
+    await setup
+      .getByRole('button', { name: 'Choose parent folder', exact: true })
+      .click();
+    await setup
+      .getByRole('button', { name: 'Create empty workspace', exact: true })
+      .click();
+    await expect(
+      setup.getByText(/^(Design ready|Code folder ready)$/),
+    ).toBeVisible();
+    await page.keyboard.press('Escape');
+    const bindings = (await conversationState(page, conversation)).conversation
+      .resource_bindings;
+    const resource = bindings[0].resource_id;
+    const seed = await page.request.post(
+      `/__p4_fixture/resources/${resource}/import-probe`,
+      { headers: fixtureHeaders() },
+    );
+    expect(seed.ok()).toBe(true);
+    if (place === 'a container') {
+      const sandbox = await page.request.post('/__s6_fixture/sandbox', {
+        headers: fixtureHeaders(),
+        data: { conversation_id: conversation },
+      });
+      expect(sandbox.ok()).toBe(true);
+    }
+    // Sandbox imports sit under the agent changes in the Changes tab.
+    const inspector = page.getByRole('region', { name: / inspector$/ });
+    await inspector.getByRole('button', { name: 'Refresh inspector' }).click();
+    await inspector.getByRole('tab', { name: /^Changes/ }).click();
+    const sandboxChanges = inspector
+      .locator('summary')
+      .filter({ hasText: 'Container changes' });
+    const imports = page.getByRole('region', {
+      name: 'Container imports',
+      exact: true,
+    });
+    // The section opens by itself once it counts a waiting import; opening it by
+    // hand before that could race the automatic open and close it again.
+    await expect(sandboxChanges).toContainText('waiting');
+    await expect(async () => {
+      const details = sandboxChanges.locator('xpath=..');
+      if ((await details.getAttribute('open')) === null)
+        await sandboxChanges.click();
+      await expect(imports).toBeVisible({ timeout: 1_000 });
+    }).toPass();
+    await imports.getByRole('button', { name: /^Pending · 2 files/ }).click();
+    await expect(
+      imports.getByText('Synthetic imported', { exact: false }),
+    ).toBeVisible();
+    // Selecting a saved change shows its patch; nothing is imported until the
+    // one reviewed Import step.
+    await expect(
+      imports.getByRole('textbox', { name: 'Saved patch', exact: true }),
+    ).toHaveValue(/new\/nested\/empty\.txt/);
+    const before = await page.request.get(
+      `/__p4_fixture/resources/${resource}/import-probe`,
+      { headers: fixtureHeaders() },
+    );
+    expect(await before.json()).toMatchObject({
+      content: 'Synthetic original\n',
+      empty_created: false,
+      imported: false,
+    });
+    for (const appearance of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: appearance });
+      await assertNoOverflow(page);
+      await screenshot(
+        page,
+        info,
+        `sandbox-import-review${suffix}-${appearance}`,
+      );
+      await accessibility(
+        page,
+        info,
+        `sandbox-import-review${suffix}-${appearance}`,
+      );
+    }
+    await imports
+      .getByRole('button', { name: 'Import selected changes', exact: true })
+      .click();
+    // The last import leaves none waiting; what it did stays on the page.
+    await expect(sandboxChanges).not.toContainText('waiting');
+    await expect(
+      imports.getByRole('button', { name: /^Imported · 2 files/ }),
+    ).toBeVisible();
+    await expect(
+      imports.getByText(
+        'Container changes imported. Original files and change history are retained.',
+        { exact: true },
+      ),
+    ).toBeVisible();
+    const after = await page.request.get(
+      `/__p4_fixture/resources/${resource}/import-probe`,
+      { headers: fixtureHeaders() },
+    );
+    expect(await after.json()).toMatchObject({
+      content: 'Synthetic imported\n',
+      empty_created: true,
+      imported: true,
+      change_sets: 1,
+      retained_original: true,
+    });
+    // The import is an agent change the panel can undo, after a confirmation.
+    const openUndo = async () => {
+      await inspector
+        .getByRole('button', {
+          name: 'More actions for Import container changes',
+          exact: true,
+        })
+        .click();
+      await page
+        .getByRole('menuitem', {
+          name: 'Undo Import container changes',
+          exact: true,
+        })
+        .click();
+    };
+    await openUndo();
+    const undo = page.getByRole('region', {
+      name: 'Undo workspace changes',
+      exact: true,
+    });
+    await expect(undo).toContainText('Undo “Import container changes”?');
+    await undo
+      .getByRole('button', { name: 'Keep changes', exact: true })
+      .click();
+    await expect(undo).toHaveCount(0);
+    expect(
+      await (
+        await page.request.get(
+          `/__p4_fixture/resources/${resource}/import-probe`,
+          { headers: fixtureHeaders() },
+        )
+      ).json(),
+    ).toMatchObject({
+      content: 'Synthetic imported\n',
+      empty_created: true,
+      reverted: false,
+    });
+    await openUndo();
+    for (const appearance of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: appearance });
+      await assertNoOverflow(page);
+      await screenshot(
+        page,
+        info,
+        `workspace-undo-review${suffix}-${appearance}`,
+      );
+      await accessibility(
+        page,
+        info,
+        `workspace-undo-review${suffix}-${appearance}`,
+      );
+    }
+    const undoneResponse = page.waitForResponse(
+      (response) =>
+        response.url().endsWith('/undo/commands') &&
+        response.request().method() === 'POST',
+    );
+    await undo
+      .getByRole('button', { name: 'Undo change', exact: true })
+      .click();
+    const undone = await undoneResponse;
+    expect(undone.ok()).toBe(true);
+    expect(await undone.json()).toMatchObject({
+      status: 'undone',
+      reverted: true,
+      ledger_saved: true,
+    });
+    await expect(undo.getByRole('status')).toHaveText(
+      'Original files restored. Created directories remain.',
+    );
+    expect(
+      await (
+        await page.request.get(
+          `/__p4_fixture/resources/${resource}/import-probe`,
+          { headers: fixtureHeaders() },
+        )
+      ).json(),
+    ).toMatchObject({
+      content: 'Synthetic original\n',
+      empty_created: false,
+      directories_retained: true,
+      reverted: true,
+      change_sets: 1,
+      retained_original: true,
+    });
+    await returnToChat(page);
+    await expect(composer(page)).toHaveValue('Retained sandbox import draft');
+    expect(
+      (await fixtureState(page)).calls.filter(
+        (call) => call.conversation_id === conversation,
+      ),
+    ).toEqual([]);
+  });
 
 test('Phase 4 one-shot empty workspace save failure requires renewed parent and resumes exact identity', async ({
   page,

@@ -2268,6 +2268,37 @@
   font-size: var(--text-12);
   font-variant-numeric: tabular-nums;
 }
+/* The project a chat is in (5.6 P6), left out while the list shows only that project. */
+.library-row-project {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 6px;
+  max-width: 30%;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: var(--text-12);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The project filter: a menu button showing the chosen project's dot and name. */
+.library-toolbar > .button.library-project {
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: 220px;
+  gap: 6px;
+}
+.library-toolbar > .button.library-project .project-dot {
+  width: 8px;
+  height: 8px;
+}
+.library-project-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .library-pages {
   display: flex;
   align-items: center;
@@ -2374,6 +2405,18 @@
 }
 .search-result-group .button {
   width: 100%;
+}
+/* A hit's line is one run of text, its marks inline within it. */
+.search-result-group .search-result-copy {
+  display: block;
+}
+/* Where a hit matched: the theme's accent tint, readable in light and dark. */
+.search-hit-mark {
+  border-radius: 3px;
+  padding-inline: 1px;
+  background: var(--accent-subtle);
+  color: inherit;
+  font-weight: var(--weight-semibold);
 }
 .library-search-results .search-results {
   max-height: none;
@@ -2978,4 +3021,19 @@ button.nav-attention.is-compact {
   margin: 0;
   color: var(--status-danger-text);
   font-size: var(--text-12);
+}
+/* Something came to the closed details since the chat opened (5.6 K1): they
+   don't open under the person's eyes; the toggle says so instead. */
+[data-context-toggle] {
+  position: relative;
+}
+.context-toggle-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent-solid);
+  box-shadow: 0 0 0 2px var(--canvas);
 }

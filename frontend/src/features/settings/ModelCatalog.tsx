@@ -368,7 +368,13 @@ export default function ModelCatalog({
           </div>
           {!page.items.length && (
             <p className="settings-divided settings-catalog-note">
-              No matching models. Try another provider or search.
+              {/* In one provider's sheet: an empty chat list hasn't been
+                  loaded yet; another job may simply have none there. */}
+              {fixed && !query
+                ? surface === 'chat'
+                  ? 'No models listed yet. Refresh the list to load them.'
+                  : `${providerName(fixed)} lists no ${surfaceLabel.toLowerCase()} models.`
+                : 'No matching models. Try another provider or search.'}
             </p>
           )}
           <ul className="settings-model-row-list">

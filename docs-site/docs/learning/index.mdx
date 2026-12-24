@@ -17,7 +17,7 @@ Learning is on from the start, for learning from your corrections. Reading your 
   - a **lesson**: a short "do it this way" that Row-Bot recalls when it's relevant;
   - a **way of working**: a standing instruction about how Row-Bot approaches the work, how it uses its tools, or when it hands work to a helper;
   - a **skill**: a new skill, or an edit to one you have.
-- **Tests every change** before offering it: the same tasks with and without the change, at the same budget, on work it hasn't seen. A change that isn't better is not used.
+- **Tests every change** before offering it: the same tasks with and without the change, at the same budget, on work it hasn't seen. A change that isn't better is not used. One that did better on 5 chats or fewer of its kind of work isn't offered or used either: a test that small can't tell a gain from chance, so it waits for more work like it.
 - **Asks you first.** You see why the change was drafted, what it changes and how its test went, then choose **Use this change** or not. **Undo** takes a change back out at once.
 - **Can train a personal model**, if you turn it on, on your graphics card or in your own Hugging Face account. Row-Bot compares each new version with your main model, and you decide which kinds of work it answers. See [Personal Model](/docs/learning/personal-model).
 - **Experimental learning**, if you turn it on: it practises on tasks it makes up from its own mistakes, may ask you a quick question when it can't tell what to change, and tries new ways of finding and drafting changes against the current one, keeping a new way only if it does better. See [How Row-Bot Learns](/docs/learning/how-row-bot-learns).
@@ -27,7 +27,7 @@ Learning is on from the start, for learning from your corrections. Reading your 
 - It never changes how Row-Bot works without a test. With the default **Ask me first**, it never changes anything without you.
 - It can't change approvals, tools, permissions, spending or who can reach Row-Bot, whatever you choose. A change may never add addresses, links, passwords or permissions.
 - **Teach** changes nothing right away. What you teach is evidence for Learning's next look.
-- It never records chats with other people, incognito chats, or work Row-Bot does on its own, such as briefs and drafts.
+- It never records chats with other people, incognito chats, or work Row-Bot does on its own, such as briefs and drafts, and nothing of a chat once a payment is asked about or a Google tool returns something in it.
 - It sends nothing where you didn't choose. Its own model calls go to your default model's provider, the same one your chats use. Downloads ask first. It trains on this computer, or on Hugging Face only if you choose that. See [Privacy And Safety](/docs/privacy-safety/#learning).
 - It shows no score and no "getting smarter" meter. Results are counts out of a total, such as "21 of 24 passed", and "nothing new" is a normal result.
 - A new personal-model version always asks before it's used, whatever you choose for changes.
@@ -112,7 +112,9 @@ It never records:
 - **incognito chats**: a chat that is incognito, or ever was. What Learning recorded before a chat turned incognito stays; to delete it, delete the chat, or turn incognito off and choose **Don't learn from this chat**;
 - **work Row-Bot does on its own**, such as briefs and drafts it prepares;
 - **secrets**: keys, tokens, passwords and the secrets saved in Row-Bot are removed before anything is stored, and credentials passed to a tool are dropped;
-- **a chat you switched off** with **Don't learn from this chat**.
+- **a chat you switched off** with **Don't learn from this chat**;
+- **payments**: nothing of a chat from the moment a payment is asked about in it, so totals, shops, cards and order numbers stay out;
+- **Google data**: nothing of a chat from the moment a Google tool (Gmail, Calendar, Drive and the others) returns something in it, and no past chat that holds a Google tool's result. Google's terms don't allow training on it.
 
 Learning also keeps pictures from browser and computer use, up to 10 GB; the oldest go first.
 

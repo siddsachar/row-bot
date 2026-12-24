@@ -32,6 +32,22 @@ def test_shards_split_the_test_files_without_dropping_any() -> None:
         shard_files(files, "4/3")
 
 
+def test_shards_take_the_heavy_files_apart_so_they_finish_together() -> None:
+    from tests.conftest import shard_files
+
+    weights = {"tests/a/test_big.py": 300.0, "tests/a/test_big2.py": 290.0, "tests/b/test_mid.py": 150.0}
+    weights |= {f"tests/c/test_{number}.py": 10.0 for number in range(30)}
+    files = set(weights) | {"tests/d/test_new.py"}
+
+    shards = [shard_files(files, f"{index}/3", weights) for index in (1, 2, 3)]
+    loads = [sum(weights.get(path, 10.0) for path in shard) for shard in shards]
+
+    assert set().union(*shards) == files
+    assert sum(len(shard) for shard in shards) == len(files)
+    assert all(len({"tests/a/test_big.py", "tests/a/test_big2.py"} & shard) <= 1 for shard in shards)
+    assert max(loads) - min(loads) <= 10.0
+
+
 def test_browser_smoke_shards_run_every_spec_once(monkeypatch) -> None:
     def shard_specs(shard: str) -> list[str]:
         monkeypatch.setenv("ROW_BOT_TEST_SHARD", shard)
@@ -66,6 +82,24 @@ def test_the_weekly_engines_run_every_spec_once_in_their_shards(monkeypatch, eng
     assert sorted(sum(shards, [])) == sorted(specs(whole))
     assert len(set(sum(shards, []))) == len(specs(whole))
     assert all(shards)
+
+
+def test_a_browser_tier_refuses_a_spec_that_no_set_runs(tmp_path, monkeypatch, capsys) -> None:
+    ran: list[str] = []
+    monkeypatch.setattr(matrix, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(matrix, "run_commands", lambda commands, **_: ran.extend(spec.name for spec in commands) or 0)
+    specs = tmp_path / "frontend/tests/browser"
+    specs.mkdir(parents=True)
+    for name in ("shell", "compact", "brand-new"):  # in the smoke, in a window of its own, in no set
+        (specs / f"{name}.spec.ts").touch()
+
+    assert matrix.main(["browser-smoke"]) != 0 and ran == []
+    refusal = capsys.readouterr().err
+    assert "brand-new" in refusal and "shell" not in refusal and "compact" not in refusal
+
+    assert matrix.main(["contracts"]) == 0, "other tiers don't run browser specs"
+    (specs / "brand-new.spec.ts").unlink()
+    assert matrix.main(["browser-smoke"]) == 0 and "browser-smoke" in ran
 
 
 def test_changed_tier_selects_tests_by_convention(tmp_path) -> None:

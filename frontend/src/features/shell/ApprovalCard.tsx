@@ -53,6 +53,7 @@ import {
   answeredWords,
   answerWords,
   LONG_REASON,
+  settingChangeTitle,
 } from './approval-inline';
 import XPostDetails, { XPostEditor } from './XPostDetails';
 import { resolveApproval } from './resolve-approval';
@@ -909,25 +910,33 @@ export default function ApprovalCard({
   const change = view?.setting_change ?? hint?.setting_change ?? null;
   if (change || setup?.kind === 'tool') {
     const turnOn = setup?.kind === 'tool' ? setup.label : '';
-    const title = turnOn ? `Turn on ${turnOn}?` : `Change ${change?.label}?`;
-    // A change's reason is the change itself, shown above in words; only Turn on says why.
+    // An action (Restart Telegram, Run the Dream Cycle now) is asked as itself, with its own verb.
+    const selfAction = turnOn ? null : (change?.action ?? null);
+    const title = turnOn
+      ? `Turn on ${turnOn}?`
+      : change
+        ? settingChangeTitle(change)
+        : '';
+    // A change's reason is the change itself, shown above in words; Turn on and an action say why.
     const reason = turnOn
       ? view?.reason || hint?.reason || `Row-Bot needs ${turnOn} for this.`
-      : '';
+      : selfAction
+        ? view?.reason || hint?.reason || ''
+        : '';
     const settled = !view || busy || Boolean(resolution);
     return (
       <aside
         className="approval-card"
         data-kind="setting"
         data-layout={phone ? 'phone' : undefined}
-        aria-label={turnOn ? `Turn on ${turnOn}` : `Change ${change?.label}`}
+        aria-label={title.replace(/\?$/, '')}
       >
         <span className="approval-card-icon" aria-hidden>
           {turnOn ? <Power /> : <Settings2 />}
         </span>
         <div className="approval-card-context">
           <strong>{title}</strong>
-          {change && !turnOn && (
+          {change && !turnOn && !selfAction && (
             <span className="approval-card-change">
               {change.before && (
                 <>
@@ -970,7 +979,7 @@ export default function ApprovalCard({
             disabled={settled}
             onClick={() => void resolve('approve')}
           >
-            {turnOn ? 'Turn on' : 'Change'}
+            {turnOn ? 'Turn on' : (selfAction?.verb ?? 'Change')}
             {keyboard && shortcut && (
               <span aria-hidden className="approval-card-kbd">
                 <Kbd keys="Mod+Enter" />
@@ -983,10 +992,10 @@ export default function ApprovalCard({
             {resolution !== 'Approval submitted.'
               ? turnOn
                 ? `${turnOn} stays off.`
-                : `${change?.label} stays as it was.`
+                : (selfAction?.declined ?? `${change?.label} stays as it was.`)
               : turnOn
                 ? `Turning on ${turnOn}…`
-                : `Changing ${change?.label}…`}
+                : (selfAction?.doing ?? `Changing ${change?.label}…`)}
           </p>
         )}
         {error && (

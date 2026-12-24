@@ -64,6 +64,7 @@ def chats(platform, monkeypatch):  # noqa: F811
     """conversation-a and conversation-b with the real conversation tools, and a ``work`` tool that waits."""
     from row_bot import agent, linked_conversations as linked, threads
     from row_bot.application import client_platform, conversation_followups
+    from row_bot.tools.goal_tool import GoalTool
     from row_bot.tools.linked_conversations_tool import LinkedConversationsTool
 
     monkeypatch.setattr(client_platform, "client_platform_service", platform)
@@ -82,7 +83,8 @@ def chats(platform, monkeypatch):  # noqa: F811
         return "Worked."
 
     model = ChatModels(responses=[], seen=[], replies={}, asked={})
-    AgentTurns(monkeypatch, model, [work, *LinkedConversationsTool().as_langchain_tools()], thread_id=HERE)
+    AgentTurns(monkeypatch, model, [work, *LinkedConversationsTool().as_langchain_tools(),
+                                     *GoalTool().as_langchain_tools()], thread_id=HERE)
     for chat in (HERE, OTHER):
         threads._set_thread_model_override(chat, "fixture/model")
     platform.stream_factory, platform.resume_factory = agent.stream_agent, agent.resume_stream_agent
@@ -237,9 +239,11 @@ def test_a_coordinator_waits_for_its_chats_and_is_not_told_to_carry_on(chats, mo
 
     monkeypatch.setattr(conversation_followups, "_still_working", lambda *_args, **_kwargs: True)
     monkeypatch.setattr(goals, "_verify_goal", lambda *_args, **_kwargs: {"verdict": "complete", "reason": "Done."})
+    # With a goal, the step that reads the answer says it's done (5.6 K2).
+    done = [asks(call("goal_update", "g1", status="completed", progress="Part 1 is in."))] if goal else []
     chats.model.replies = {
         HERE: [asks(start("Part 1")), says("Part 1 is being written. Then I'll check the file."),
-               says("Part 1 is in.")],
+               *done, says("Part 1 is in.")],
         "Part 1": [asks(call("work", "w1")), says("Part 1 is in part1.md.")]}
     if goal:
         goals.start_goal(HERE, "Get the guide written")
@@ -270,7 +274,9 @@ def test_a_result_is_read_once_though_the_persons_message_and_a_due_goal_step_wa
         return says("Part 1 is in part1.md.")
 
     chats.model.replies = {HERE: [asks(start("Part 1")), says("Started."), asks(call("work", "w1")),
-                                  says("The title is set."), says("Part 1 is in.")], "Part 1": [part]}
+                                  says("The title is set."),
+                                  asks(call("goal_update", "g1", status="completed", progress="Part 1 is in.")),
+                                  says("Part 1 is in.")], "Part 1": [part]}
     goal = goals.start_goal(HERE, "Get the guide written")
     chats.person(HERE, "Coordinate this")
     chats.idle(HERE, 2)
@@ -291,15 +297,24 @@ def test_a_result_is_read_once_though_the_persons_message_and_a_due_goal_step_wa
     assert goals.get_goal(goal["id"])["status"] == "completed"
     assert "Part 1 is in part1.md." in chats.read(HERE, 3 if during else 4)
     assert "Take the step that was due" not in str(chats.model.asked[HERE])
-    assert len(chats.model.asked[HERE]) == (4 if during else 5)
+    # One more step either way: the one that says it's done with goal_update (5.6 K2).
+    assert len(chats.model.asked[HERE]) == 6
 
 
 def test_results_that_arrive_while_the_coordinator_works_are_read_together(chats):
     parts = ["Part 1", "Part 2", "Part 3"]
+
+    def written(part: str) -> Any:
+        # Only once the coordinator works: it reads one that is in by its step before, so three would never wait.
+        def reply() -> Any:
+            assert chats.working.wait(WAIT)
+            return says(f"{part} is written.")
+        return reply
+
     chats.model.replies = {
         HERE: [asks(*(start(part, f"c{n}") for n, part in enumerate(parts))), asks(call("work", "w1")),
                says("All three are in.")],
-        **{part: [says(f"{part} is written.")] for part in parts}}
+        **{part: [written(part)] for part in parts}}
     chats.person(HERE, "Coordinate this")
     assert chats.working.wait(WAIT)
     chats.queued(HERE, 3)
@@ -473,15 +488,17 @@ def test_a_chat_that_works_on_a_goal_answers_once_when_the_goal_ends(chats, monk
     from row_bot import goals
     from row_bot.application import conversation_followups
 
-    verdicts = ["continue", "complete"]
-    monkeypatch.setattr(goals, "_verify_goal", lambda *_args, **_kwargs: {"verdict": verdicts.pop(0), "reason": "So."})
+    # The verifier judges only the step that says the goal is done (5.6 K2).
+    monkeypatch.setattr(goals, "_verify_goal", lambda *_args, **_kwargs: {"verdict": "complete", "reason": "So."})
     if ends != "done":  # The next step can't start yet (a provider limit): the person pauses the goal meanwhile.
         monkeypatch.setattr(conversation_followups, "start", lambda service, chat, followup, start=(
             conversation_followups.start), **kwargs: start(service, chat, followup, **kwargs)
             if followup.kind != "goal" else None)
         monkeypatch.setattr(conversation_followups, "schedule", lambda *_args: None)
     chats.model.replies = {HERE: [asks(start("Part 1")), says("Started."), says("Part 1 is in.")],
-                           "Part 1": [asks(call("work", "w1")), says("The outline is there."), says("All written.")]}
+                           "Part 1": [asks(call("work", "w1")), says("The outline is there."),
+                                      asks(call("goal_update", "g1", status="completed", progress="All written.")),
+                                      says("All written.")]}
     chats.person(HERE, "Coordinate this")
     assert chats.working.wait(WAIT)
     part = chats.linked.links(HERE)[0]["conversation_id"]

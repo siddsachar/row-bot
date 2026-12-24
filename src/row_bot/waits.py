@@ -190,6 +190,16 @@ def stop(wait_id: str, *, conversation_id: str = "", by: str = "person") -> bool
     return True
 
 
+def end_run_waits(conversation_id: str, since: float) -> int:
+    """A Keep going run stopped going (5.6 K2): the waits it set (since *since*) end with it, so none wakes the
+    chat for work the person stopped. A watch stays: it watches beside the work and has its own Stop."""
+    ended = [record for record in waiting(conversation_id)
+             if record["kind"] != "watch" and float(record["created_at"]) >= since]
+    for record in ended:
+        _update(record["id"], status="stopped", result="Its Keep going run stopped.", ended_at=time.time())
+    return len(ended)
+
+
 def heard_from(conversation_id: str, sender_id: str) -> None:
     """A message from *sender_id* arrived in *conversation_id*: a wait there for that conversation has its
     answer in the message, so it ends without starting a turn of its own."""

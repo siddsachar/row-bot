@@ -16,13 +16,15 @@ import re
 import socket
 import threading
 import time
+from collections.abc import Mapping
+from types import MappingProxyType
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from uuid import uuid4
 
 import httpx
 
 from row_bot import secret_store
-from row_bot.integrations.safe import _global
+from row_bot.integrations.safe import _global, proxy_for
 
 _NAMESPACE = "mcp_connections"
 # Row-Bot's OAuth client identity for servers that accept Client ID Metadata Documents: a static file
@@ -91,16 +93,45 @@ def public_endpoint(url: str, *, resolve: bool = False) -> str:
     return value
 
 
+def remote_proxy(url: str) -> str | None:
+    """The proxy for a remote connection without a sign-in (one with a key, or none), as for a sign-in: the system's
+    or the environment's, honouring NO_PROXY. Such a connection may be the person's own server on this computer or
+    their network, so a loopback, private or local address never goes through it: it connects directly, as before."""
+    host = urlsplit(url).hostname or ""
+    if not host or host == "localhost" or host.endswith((".local", ".localhost")):
+        return None
+    try:
+        if not _global(ipaddress.ip_address(host)):
+            return None
+    except ValueError:
+        pass
+    return proxy_for(host)
+
+
 class PublicTransport(httpx.AsyncBaseTransport):
-    """Resolve once and connect to that public IP, preserving TLS/Host identity."""
+    """Resolve once and connect to that public IP, preserving TLS/Host identity. When the system or the
+    environment names a proxy for the host (HTTPS_PROXY, honouring NO_PROXY, as account sign-ins do), the
+    request goes through it instead. A name that resolves here must still reach only public addresses; one
+    that resolves only beyond the proxy (an office network) is left to the proxy."""
     def __init__(self):
         self.transports = {}
 
     async def handle_async_request(self, request):
         authority = public_endpoint(str(request.url))
-        addresses = await asyncio.to_thread(socket.getaddrinfo, request.url.host, 443, type=socket.SOCK_STREAM)
-        if not addresses or any(not _global(ipaddress.ip_address(item[4][0])) for item in addresses):
+        proxy = proxy_for(request.url.host)
+        try:
+            addresses = await asyncio.to_thread(socket.getaddrinfo, request.url.host, 443, type=socket.SOCK_STREAM)
+        except OSError:
+            if not proxy:
+                raise
+            addresses = []
+        if (not addresses and not proxy) or any(not _global(ipaddress.ip_address(item[4][0])) for item in addresses):
             raise McpAuthError("mcp_auth_endpoint_invalid")
+        if proxy:
+            transport = self.transports.get(("proxy", proxy))
+            if transport is None:
+                transport = self.transports[("proxy", proxy)] = httpx.AsyncHTTPTransport(proxy=proxy)
+            return await transport.handle_async_request(request)
         address = addresses[0][4][0]
         transport = self.transports.get(authority)
         if transport is None:
@@ -267,24 +298,29 @@ _CHANGES = {"write", "edit", "manage", "admin", "delete", "create", "update"}
 _ACCOUNT = {"openid", "profile", "email", "offline_access"}
 
 
-def _reads(name: str) -> bool:
+def reads_only(name: str, declared: Mapping[str, bool]) -> bool:
+    """Whether a scope only reads: as its reviewed way says, else by its name."""
+    if name in declared:
+        return declared[name]
     words = re.split(r"[:./_-]", name.lower())
     return name.lower() in _ACCOUNT or (bool({words[0], words[-1]} & _READS) and not _CHANGES & set(words))
 
 
-def read_scope(scope: str) -> str:
+def read_scope(scope: str, declared: Mapping[str, bool] = MappingProxyType({})) -> str:
     """The reads in a scope list ("read:jira", "search:confluence", "Mail.Read", "gmail.readonly", plus the
     account's own), or "" when it doesn't split: nothing to leave out, or nothing but the account left. A
-    scope Row-Bot can't place counts as a change, so looking things up never asks for it."""
+    scope Row-Bot can't place counts as a change, so looking things up never asks for it. ``declared``: whether
+    each scope the connection's reviewed way describes only reads, whatever the scope is called."""
     names = scope.split()
-    reads = [name for name in names if _reads(name)]
+    reads = [name for name in names if reads_only(name, declared)]
     useful = any(name.lower() not in _ACCOUNT for name in reads)
     return " ".join(reads) if useful and len(reads) < len(names) else ""
 
 
-def limited(listed: str, granted: str) -> bool:
+def limited(listed: str, granted: str, declared: Mapping[str, bool] = MappingProxyType({})) -> bool:
     """Whether a sign-in can only look things up although the server lists changes too."""
-    return bool(read_scope(listed)) and bool(granted.split()) and all(_reads(name) for name in granted.split())
+    return (bool(read_scope(listed, declared)) and bool(granted.split())
+            and all(reads_only(name, declared) for name in granted.split()))
 
 
 class TokenStorage:
@@ -342,10 +378,11 @@ class _SafeSdkLog(logging.Filter):
 
 
 def oauth_provider(url: str, callback_uri: str, storage: TokenStorage, *, redirect=None, callback=None,
-                   client_metadata_url: str | None = None, scope: str = "", read_only: bool = False):
+                   client_metadata_url: str | None = None, scope: str = "", read_only: bool = False,
+                   declared: Mapping[str, bool] = MappingProxyType({})):
     """``scope``: what a reviewed recipe asks for instead of everything the server lists (GitHub lists
     write and admin scopes a read-mostly connection never needs). ``read_only``: otherwise only the reads
-    of what it lists. A sign-in notes on ``storage`` what was listed and asked, to tell if it was limited."""
+    of what it lists (``declared``: see ``read_scope``). A sign-in notes on ``storage`` what was listed and asked, to tell if it was limited."""
     from mcp.client.auth import OAuthClientProvider
     from mcp.shared.auth import OAuthClientMetadata, OAuthMetadata
     public_endpoint(url)
@@ -359,7 +396,7 @@ def oauth_provider(url: str, callback_uri: str, storage: TokenStorage, *, redire
             parts = urlsplit(address)
             query = parse_qsl(parts.query, keep_blank_values=True)
             storage.listed = next((value for key, value in query if key == "scope"), "")
-            storage.asked = scope or (read_only and read_scope(storage.listed)) or storage.listed
+            storage.asked = scope or (read_only and read_scope(storage.listed, declared)) or storage.listed
             query = [(k, v) for k, v in query if k != "scope"] + ([("scope", storage.asked)] if storage.asked else [])
             await ask(urlunsplit(parts._replace(query=urlencode(query))))
     sdk_logger = logging.getLogger("mcp.client.auth.oauth2")
@@ -559,10 +596,14 @@ def transport_options(name: str, cfg: dict, *, validate=lambda: None) -> tuple[d
                 public_endpoint(str(request.url))
             elif origin(str(request.url)) != endpoint_origin:
                 raise McpAuthError("mcp_auth_origin_mismatch")
+        proxy = None if options.get("auth") else remote_proxy(effective["url"])
+
         def factory(headers=None, timeout=None, auth=None):
+            transport = (PublicTransport() if options.get("auth")
+                         else httpx.AsyncHTTPTransport(proxy=proxy) if proxy else None)
             return httpx.AsyncClient(headers=headers, timeout=timeout or 30, auth=auth,
                 follow_redirects=False, trust_env=False, event_hooks={"request": [request_guard]},
-                transport=PublicTransport() if options.get("auth") else None)
+                transport=transport)
         options["httpx_client_factory"] = factory
     # What must never appear in an error or a log line about this connection (a key in its address too).
     effective["_redact"] = [value for value in [*hidden, *secrets.values()] if len(value) >= 4]

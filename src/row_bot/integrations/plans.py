@@ -25,6 +25,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 import copy
 import hashlib
+import ipaddress
 import json
 import logging
 import re
@@ -34,8 +35,9 @@ from typing import Any
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+from row_bot.application.live_updates import publish as _publish_live
 from row_bot.hosting import on_server, where_row_bot_runs
-from row_bot.integrations import apps, facts, inputs, presets, safe, sources
+from row_bot.integrations import apps, facts, inputs, permissions, presets, safe, sources
 from row_bot.integrations.safe import public_url as public_link
 from row_bot.mcp_client.safety import saved_schema_digest
 
@@ -48,7 +50,8 @@ _CANCELLED: set[str] = set()
 # record, and shown only to the owner at this computer (F22).
 _LOGS: dict[str, tuple[str, list[str]]] = {}
 EXPIRES = 30 * 60
-INTENTS = ("connect", "add", "turn_on", "fix", "access", "settings", "turn_off", "remove", "update")
+INTENTS = ("connect", "add", "turn_on", "fix", "access", "settings", "sign_in", "turn_off", "remove", "update")
+_KEEPS_STATE = ("settings", "sign_in")  # Changes how it connects, then checks it again: never turns anything on.
 _DONE = {"turn_off": "Turned off.", "remove": "Removed.", "update": "Updated."}
 _MESSAGES = {
     "plan_changed": "Something changed since you agreed. Review it again.",
@@ -57,7 +60,7 @@ _MESSAGES = {
     "sign_in_expired": "The sign-in wasn't finished in time. Anything already done is kept.",
     "revision_conflict": "The settings changed while setting up. Start again.",
     "mcp_connection_failed": "The connection test failed. Check the details and try again.",
-    "change_unconfirmed": "Your last change didn't finish. Retry to check it again.",
+    "change_unconfirmed": "Row-Bot couldn't confirm your last change. Retry to check it again.",
     "mcp_configuration_recovery_required": "Another app is still being set up or signed in to. Finish or stop that, "
                                            "then try again.",
     "service_timeout": "A service this step checks didn't answer in time. Try again in a moment.",
@@ -171,18 +174,33 @@ def _mcp_steps(row: dict, cfg: dict, intent: str) -> tuple[list[dict], dict, dic
     if intent == "settings":
         # Every declared setting, optional ones too; a saved key is kept unless a new one is typed. Then the
         # connection is checked again, new tools wait for acceptance, and it reconnects only if it was on.
-        steps = [steps[0], _step("inputs", title="Change settings", inputs=fields), _step("test", title="Check the connection"),
+        steps = [steps[0], _step("inputs", title="Change settings", inputs=fields, plain_http=plain_http(cfg, fields)),
+                 _step("test", title="Check the connection"),
                  _step("access", title=f"Choose what {name} can do", access={"preset": presets.current(cfg.get("tools") or {}),
                                                                             "tools": [], "tools_digest": "", "note": ""}),
                  _step("enable", title="Save settings")]
         return steps, {"destinations": [], "runs_locally": not hosted, "downloads": [], "access_preset": presets.DEFAULT,
                        "turns_on_mcp": False, "cleanup": False}, {"settings": [f["key"] for f in fields]}
     if fields:
-        done = not (setup["auth_mode"] == "api_key" and not signed_in) and not setup["inputs_missing"]
+        done = (not (setup["auth_mode"] == "api_key" and not signed_in) and not setup["inputs_missing"]
+                and (signed_in or not inputs.places(cfg)))
+        if done and not signed_in and any(f["secret"] for f in fields) and row["lifecycle"] == "available":
+            done = False  # A key it can do without is still offered once, while connecting.
         steps.append(_step("inputs", "done" if done else "pending",
-                           "Add your key" if all(f["secret"] for f in fields) else "Add your settings", inputs=fields))
+                           "Add your key" if all(f["secret"] for f in fields) else "Add your settings", inputs=fields,
+                           plain_http=plain_http(cfg, fields)))
     steps += _local_app_step(app or apps.catalog()[0].get((row["app"] or {}).get("id", "")))
     method = "oauth_client" if (cfg.get("source") or {}).get("oauth_client") == "required" else "oauth_dcr"
+    if intent == "sign_in":
+        # Asks the service once more, so the person can allow what they didn't: the working sign-in stays until the
+        # new one is saved. Tools accepted before stay as they are, and new ones wait for the person.
+        steps = [steps[0], _step("sign_in", title="Sign in to " + name, sign_in={"method": method, "authorization_url": None}),
+                 _step("test", title="Check the connection"),
+                 _step("access", title=f"Choose what {name} can do", access={"preset": presets.current(cfg.get("tools") or {}),
+                                                                            "tools": [], "tools_digest": "", "note": ""}),
+                 _step("enable", title="Finish signing in")]
+        return steps, {"destinations": [], "runs_locally": False, "downloads": [], "access_preset": presets.DEFAULT,
+                       "turns_on_mcp": False, "cleanup": False}, {"sign_in": (cfg.get("auth") or {}).get("credential_ref")}
     if setup["auth_mode"] == "oauth":
         steps.append(_step("sign_in", "done" if signed_in else "pending", "Sign in to " + name,
                            sign_in={"method": method, "authorization_url": None}))
@@ -277,7 +295,7 @@ def _fields(cfg: dict, setup: dict, app: apps.App | None) -> list[dict]:
         label, description = _shown(item, keep)
         found.append({"key": item["key"], "label": label, "secret": item["secret"],
                       "required": item["required"], "target": item["target"], "name": item["name"], "template": "",
-                      "choices": item["choices"], "default": "" if item["secret"] else str(saved.get(item["key"]) or item["default"]),
+                      "choices": item["choices"], "choice_labels": item.get("choice_labels") or [], "default": "" if item["secret"] else str(saved.get(item["key"]) or item["default"]),
                       "help_url": item.get("help_url") or (help_url if item["secret"] else ""),
                       "description": description, "format": item.get("format", "string"),
                       "saved": item["secret"] and stored})
@@ -296,6 +314,24 @@ def settings(row: dict, cfg: dict) -> list[dict]:
     if row["kind"] != "mcp" or row["lifecycle"] == "available" or not cfg:
         return []
     return _fields(cfg, facts.mcp_setup({"requirements": []}, cfg), apps.match(facts._mcp_refs(cfg)))
+
+
+def plain_http(cfg: dict, fields: list[dict]) -> bool:
+    """Whether a key among FIELDS would go unencrypted across the network: a connection to a plain http:// address
+    that isn't this computer or its network, which anyone on the way (a proxy too) could read."""
+    if cfg.get("transport", "stdio") == "stdio" or not any(field_["secret"] for field_ in fields):
+        return False
+    try:
+        parts = urlsplit(_address(cfg))
+        host = parts.hostname or ""
+    except (ValueError, inputs.InputError):
+        return False
+    if parts.scheme != "http" or not host or host == "localhost" or host.endswith((".local", ".localhost")):
+        return False
+    try:
+        return safe._global(ipaddress.ip_address(host))
+    except ValueError:
+        return True  # A name: the public internet, as far as Row-Bot can tell.
 
 
 def _hub_record(row: dict):
@@ -340,7 +376,7 @@ def compute(row: dict, reference: dict, *, intent: str = "", cleanup: bool = Fal
         return None  # Set up in its own page, scoped to it; Row-Bot's owners run no plan for it.
     intent = intent or ("connect" if available and kind == "mcp" else "add" if available else
                         "turn_on" if action == "turn_on" else "fix" if action not in {"try", "none", "delete_data"} else "")
-    if (not intent or intent not in INTENTS or (intent in {"access", "settings"} and (kind != "mcp" or available))
+    if (not intent or intent not in INTENTS or (intent in {"access", *_KEEPS_STATE} and (kind != "mcp" or available))
             or (intent in _DONE and not changeable(row, intent))):
         return None
     name = row["name"] if kind == "skill" else (row["app"] or {}).get("name") or row["name"]
@@ -378,6 +414,8 @@ def compute(row: dict, reference: dict, *, intent: str = "", cleanup: bool = Fal
             steps, consent, declaration = _mcp_steps(row, cfg, intent)
             if intent == "settings" and not declaration["settings"]:
                 return None  # Nothing it declares can be changed.
+            if intent == "sign_in" and not (declaration["sign_in"] and facts.mcp_setup({}, cfg)["auth_mode"] == "oauth"):
+                return None  # Not signed in: setting it up signs in.
         except (ValueError, TypeError):  # No launch recipe Row-Bot can express.
             steps = [_step("consent", title="Before you connect"), _step("enable", "unsupported", "Turn on " + name,
                      "Row-Bot can't connect to this one yet.")]
@@ -511,17 +549,19 @@ def start(ctx: Context, row: dict, reference: dict, *, digest: str, intent: str 
         reference.update(source_url=row["source_url"], pin=row["pin"], lifecycle=row["lifecycle"],
                          identity=row["canonical_identity"])
     plan_id = plan_id or str(uuid4())
-    if plan["intent"] == "settings" and not preset:
+    if plan["intent"] in _KEEPS_STATE and not preset:
         current = next(s["access"]["preset"] for s in plan["steps"] if s["type"] == "access")
-        preset = current if current in presets.PRESETS else presets.DEFAULT
+        # Set tool by tool: those stay, and this is for new ones, within what its sign-in was made for.
+        limited = installed and row["kind"] == "mcp" and _limited({"target": target, "server_id": row["owner_ref"]})
+        preset = current if current in presets.PRESETS else "read_only" if limited else presets.DEFAULT
     record = {**plan, "plan_id": plan_id, "owner": ctx.owner_id, "state": "running", "preset": preset or presets.DEFAULT,
-              "_keep_off": plan["intent"] == "settings" and row["lifecycle"] != "installed",
+              "_keep_off": plan["intent"] in _KEEPS_STATE and row["lifecycle"] != "installed",
               "overrides": _overrides(overrides), "reference": {k: v for k, v in reference.items() if k != "cfg"},
               "target": None if target in (None, {"kind": "standalone"}) else target,
               "server_id": row["owner_ref"] if row["kind"] == "mcp" and installed else None, "_commands": {},
               # Agreed to let chats use apps (half of "Use apps"): only while its settings stay as they were (B308).
               "_chats": _chats_revision() if plan["consent"].get("turns_on_chats") else None}
-    if plan["intent"] != "settings" and preset:  # A Read only setting the app declares (Supabase's) follows the choice.
+    if plan["intent"] not in _KEEPS_STATE and preset:  # A Read only setting the app declares (Supabase's) follows the choice.
         for field_ in (f for s in record["steps"] if s["type"] == "inputs" for f in s.get("inputs") or []):
             if field_["key"] == "read_only" and field_["format"] == "boolean":
                 field_["default"] = "true" if preset == "read_only" else "false"
@@ -753,6 +793,7 @@ def _run(ctx: Context, record: dict) -> dict:
             return view(record)
         record.update(state="completed", current_step=None,
                       message=record.get("_done_message") or _DONE.get(record["intent"], "Ready to use."))
+        _supersede(ctx, record)  # Before the plan reads as finished: its page reads the app again then.
         _save(record, terminal=True)
     except Exception as error:
         # A read that timed out (the MCP Registry, a vendor's metadata) says so instead of "could not finish".
@@ -782,7 +823,18 @@ def _run(ctx: Context, record: dict) -> dict:
             _RUNNING.discard(plan_id)
             _CANCELLED.discard(plan_id)
         facts.invalidate()
+        _publish_live("monitor")  # What this app needs from the person may have changed: Home reads it again now.
     return view(record)
+
+
+def _supersede(ctx: Context, record: dict) -> None:
+    """The connection was set up and works: its earlier changes that never confirmed how they ended are over."""
+    if record["kind"] != "mcp" or record["intent"] in _DONE or not record.get("server_id"):
+        return
+    try:
+        facts.supersede(record["target"], record["server_id"], ctx.owner_id, ctx.mcp_owner_id, ctx.validate)
+    except Exception:  # The setup itself is done and saved; the next read checks what is left again.
+        logger.warning("An earlier unfinished change could not be settled", exc_info=True)
 
 
 # --- Observation (reads) -----------------------------------------------------
@@ -819,10 +871,10 @@ def _observe_commands(ctx: Context, record: dict, step: dict) -> str:
         if metadata["status"] in {"completed", "rejected"}:
             return "resume"
         try:
-            settled = facts.reconcile_command(owner, command_id, facts.command_kind(metadata["type"]), ctx.validate)["settled"]
+            checked = facts.reconcile_command(owner, command_id, facts.command_kind(metadata["type"]), ctx.validate)
         except Exception:
-            settled = False
-        return "resume" if settled else "uncertain"
+            return "uncertain"
+        return "resume" if checked["settled"] else "" if checked.get("running") else "uncertain"
     return "resume"  # Recorded but never admitted: nothing happened yet.
 
 
@@ -1133,6 +1185,10 @@ def _save_inputs(ctx: Context, record: dict, step: dict) -> str:
                and not any(keys.values()) and not any(given.get(i["key"], "").strip() for i in declared if i["secret"]))
     if keeping:
         declared = [dict(item, required=False) if item["secret"] else item for item in declared]
+    unmade = next((item for item in inputs.places(cfg) if not given.get(item["key"], "").strip()), None)
+    if unmade is not None:
+        step["message"] = f"Choose {_shown(unmade, ())[0][:1].lower() + _shown(unmade, ())[0][1:]} to continue."[:512]
+        return "inputs"
     try:
         plain, secret = inputs.values(declared, {**(cfg.get("input_values") or {}), **given})
     except inputs.InputError as error:
@@ -1187,6 +1243,12 @@ def _limited(record: dict) -> bool:
     return (_saved(record["target"], record["server_id"])[1].get("auth") or {}).get("read_only") is True
 
 
+def _reads_why(cfg: dict, name: str) -> str:
+    """Why a sign-in only reads: that was all Row-Bot asked for, or all it was given."""
+    return (f"{name} allowed read access only." if permissions.asked_reads_only(cfg) is False
+            else f"{name} was asked for read access only.")
+
+
 def _wants_changes(record: dict) -> bool:
     catalog = (_saved(record["target"], record["server_id"])[1].get("tools") or {}).get("catalog") or {}
     return record["preset"] != "read_only" or any(
@@ -1218,8 +1280,11 @@ def _mcp_sign_in(ctx: Context, record: dict, step: dict) -> str:
     revision = _revision(ctx, record)
     review = review_auth(server_id=record["server_id"], configuration_revision=revision, action="start", mode="oauth",
                          label=record["name"], validate=ctx.validate, target=record["target"])
-    # Reads only when the person chose to look things up before signing in, or its last sign-in did.
-    read_only = step["type"] == "sign_in" and (record["preset"] == "read_only" or _limited(record))
+    # Reads only when the person chose to look things up before signing in, or its last sign-in did. Signing in
+    # again asks for what that one asked for, never less: it may have been given less, or be set to look things up.
+    asked = permissions.asked_reads_only(_saved(record["target"], record["server_id"])[1]) if record["intent"] == "sign_in" else None
+    read_only = step["type"] == "sign_in" and (
+        asked if asked is not None else record["preset"] == "read_only" or _limited(record))
     record[key] = str(uuid4())
     _save(record)
     result = execute_auth(owner_id=ctx.owner_id, command_id=record[key], server_id=record["server_id"],
@@ -1474,18 +1539,51 @@ def _chats(ctx: Context, record: dict) -> None:
 
 
 def _recipe(record: dict) -> str:
-    """What runs and where it connects."""
+    """What runs and where it connects. Signing in moves an app between its full address and the one it keeps for
+    looking things up: both are the same reviewed way."""
     cfg = _saved(record["target"], record["server_id"])[1]
+    if apps.reads_only_at(cfg):
+        cfg = {**cfg, "url": apps.way_of(cfg)[1].endpoint}
     defaults = {"transport": "stdio", "url": "", "command": "", "args": []}  # A saved configuration may spell these out.
     return _digest({key: cfg.get(key) or default for key, default in defaults.items()})
 
 
-def _note(target: dict | None, server_id: str, name: str) -> str:
+_LISTED = 256  # As many tools as Access lists (PlanStep's access).
+
+
+def _listed(tools: list[dict]) -> list[dict]:
+    """The tools Access lists. Past the limit, those that only look things up are left out first: what the person
+    agrees to always shows the tools that change things."""
+    if len(tools) <= _LISTED:
+        return tools
+    looks_up = [tool["effect"] == "read_only" and not presets.locked(tool) for tool in tools]
+    kept = sorted(range(len(tools)), key=lambda n: (looks_up[n], n))[:_LISTED]
+    return [tools[n] for n in sorted(kept)]
+
+
+def _note(target: dict | None, server_id: str, name: str, tools: list[dict]) -> str:
     from row_bot.mcp_client.conflicts import overlap_note
     saved = _saved(target, server_id)
+    shown = name if len(name) <= 40 else name[:39] + "…"  # So the first two sentences always fit together.
     reads = ((saved[1].get("auth") or {}).get("read_only") is True
-             and f"{name} was asked for read access only. Allowing changes asks {name} for your OK once more.")
-    return " ".join(note for note in (reads, overlap_note(*saved)) if note)[:256]
+             and _reads_why(saved[1], shown)
+             + f" Allowing changes asks {shown if len(shown) <= 28 else 'the app'} for your OK once more.")
+    said = ""
+    for note in (_more_note(saved[0], shown, tools), reads, overlap_note(*saved)):
+        if note and len(said) + len(note) < 256:  # Whole sentences only: a note is never cut short.
+            said = f"{said} {note}".strip()
+    return said
+
+
+def _more_note(server: str, name: str, tools: list[dict]) -> str:
+    """Said, never silent: the app offers more tools than Row-Bot reads (runtime._list_pages' bounds) or lists here."""
+    import sys
+    runtime = sys.modules.get("row_bot.mcp_client.runtime")  # Not loaded: nothing connected to say so.
+    read = runtime.get_passive_server_statuses((server,)).get(server, {}).get("tools_more") if runtime and server else 0
+    if read:
+        listed = f", and this list shows {_LISTED}" if len(tools) > _LISTED else ""
+        return f"{name} offers more tools than Row-Bot can use: it has the first {read}{listed}."
+    return f"This list shows {_LISTED} of {len(tools)} tools; the rest follow this access." if len(tools) > _LISTED else ""
 
 
 def _tools(ctx: Context | None, record: dict) -> list[dict]:
@@ -1522,8 +1620,8 @@ def current_access(row: dict) -> dict | None:
     saved = (_saved(record["target"], record["server_id"])[1].get("tools") or {})
     tools = _tools(None, record)
     return {"preset": presets.current(saved) if saved.get("catalog") else presets.DEFAULT, "tools_digest": _digest(tools),
-            "tools": [_tool_view(t, presets.actual(saved, t["name"])) for t in tools[:256]],
-            "note": _note(record["target"], record["server_id"], (row.get("app") or {}).get("name") or row["name"]),
+            "tools": [_tool_view(t, presets.actual(saved, t["name"])) for t in _listed(tools)],
+            "note": _note(record["target"], record["server_id"], (row.get("app") or {}).get("name") or row["name"], tools),
             "limited": _limited(record)}
 
 
@@ -1546,14 +1644,15 @@ def _mcp_access(ctx: Context, record: dict, step: dict) -> str:
             return presets.actual(saved, tool["name"])
         return presets.tool_state(record["preset"], tool)
     limited = _limited(record)
-    step["access"] = {"preset": record["preset"], "tools_digest": digest, "tools": [_tool_view(t, state(t)) for t in tools[:256]],
-                      "note": _note(record["target"], record["server_id"], record["name"]), "limited": limited}
+    step["access"] = {"preset": record["preset"], "tools_digest": digest, "tools": [_tool_view(t, state(t)) for t in _listed(tools)],
+                      "note": _note(record["target"], record["server_id"], record["name"], tools), "limited": limited}
     # Checked again (new settings, or a sign-in that allows changes): tools exactly as accepted need no new review.
     if ctx.tools_digest == digest or (
-            record["intent"] in {"settings", "access"} and record.get("_test") and all(unchanged(t) for t in tools)):
+            record["intent"] in {"access", *_KEEPS_STATE} and record.get("_test") and all(unchanged(t) for t in tools)):
         if limited and record["intent"] != "access" and _wants_changes(record):
             # Its sign-in can't make changes: allowing them is its own sign-in, from its Access later.
-            step["message"] = f"{record['name']} was asked for read access only. Choose Read only for now."[:512]
+            why = _reads_why(_saved(record["target"], record["server_id"])[1], record["name"])
+            step["message"] = f"{why} Choose Read only for now."[:512]
             return "access"
         step["message"] = ""
         return "done"
@@ -1620,7 +1719,7 @@ def _mcp_enable(ctx: Context, record: dict, step: dict) -> str:
     from row_bot.application.capability_policy_controls import read_mcp_policy
     if record["intent"] in _DONE:
         return _mcp_change(ctx, record, step)
-    if (record["intent"] not in {"access", "settings"} and record["target"] is None and not record["consent"].get("turns_on_mcp")
+    if (record["intent"] not in {"access", *_KEEPS_STATE} and record["target"] is None and not record["consent"].get("turns_on_mcp")
             and not _mcp_on()):
         raise PlanError("plan_changed")  # Turning MCP on was not part of this consent.
     chosen = record.get("overrides") or {}
@@ -1636,13 +1735,14 @@ def _mcp_enable(ctx: Context, record: dict, step: dict) -> str:
         command, review = _once(record, "enable:accept", build)
         _completed(catalog.execute_mcp_catalog_command(owner_id=ctx.mcp_owner_id, key=command["command_id"], command=command,
             validate=ctx.validate, validate_review=_bound(review), target=record["target"]))
-    if record["intent"] == "settings":
-        # Saving settings never turns anything on: an app that was off stays off, and so does MCP if it was
-        # switched off meanwhile. (Saving a setting pauses the app itself; it is switched back on below.)
+    if record["intent"] in _KEEPS_STATE:
+        # Saving settings, or signing in again, never turns anything on: an app that was off stays off, and so does
+        # MCP if it was switched off meanwhile. (Saving a setting pauses the app itself; it is switched back on below.)
+        saved = "Settings saved." if record["intent"] == "settings" else "Signed in again."
         if record.get("_keep_off") or (record["target"] is None and not _mcp_on()):
-            record["_done_message"] = "Settings saved. It stays off until you turn it on."
+            record["_done_message"] = saved + " It stays off until you turn it on."
             return "done"
-        record["_done_message"] = "Settings saved."
+        record["_done_message"] = saved
     elif record["intent"] == "access":
         _policy(ctx, record, "enable:preset", {"operation": "preset", "server_id": record["server_id"], "preset": record["preset"],
                                                **({"overrides": chosen} if chosen else {})})
@@ -1655,7 +1755,7 @@ def _mcp_enable(ctx: Context, record: dict, step: dict) -> str:
         _policy(ctx, record, "enable:server", {"operation": "server_enabled", "server_id": record["server_id"], "enabled": True})
     if record["target"] is None and state.global_enabled is not True:
         _policy(ctx, record, "enable:global", {"operation": "global_enabled", "enabled": True})
-    if (record["intent"] != "settings" and record["target"] is None and "enable:chats" not in record["_commands"]
+    if (record["intent"] not in _KEEPS_STATE and record["target"] is None and "enable:chats" not in record["_commands"]
             and not _chats_on()):
         if record["consent"].get("turns_on_chats") and record.get("_chats") == _chats_revision():
             from row_bot.application.native_mcp_controls import NativeMcpError

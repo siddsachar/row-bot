@@ -424,3 +424,73 @@ screenshots:
     route: /app-v2/settings/providers
     capture_selector: body
     expected_text: ["Providers", "Ollama Local"]
+  projects-overview:
+    <<: *desktop
+    scenario: projects
+    title: Projects in the window
+    output: projects-overview.png
+    alt: Row-Bot with the fictional Community Workshop project open, the Projects section in the sidebar above the conversations, and the project's page with its chats and cards.
+    docs_pages: [/docs/projects/]
+    route: /app-v2/projects/docs-demo-project-workshop
+    capture_selector: .project-page
+    expected_text: ["Projects", "Community Workshop", "Balcony Garden"]
+  projects-page:
+    <<: *desktop
+    scenario: projects
+    title: A project's page
+    output: projects-page.png
+    alt: The fictional Community Workshop project's page with its chats, the coordinator chat first, and the Instructions, New chats start with and Memory cards.
+    docs_pages: [/docs/projects/]
+    route: /app-v2/projects/docs-demo-project-workshop
+    capture_selector: .project-page
+    crop_selector: .project-page
+    crop_margin: 24
+    expected_text: ["Community Workshop", "Community Workshop coordinator", "New chats start with", "Instructions"]
+  projects-move:
+    <<: *desktop
+    scenario: projects
+    title: Move a chat to a project
+    output: projects-move.png
+    alt: The Move to a project dialog for the Workshop agenda chat, with Community Workshop marked Here now, the other projects, Remove from project and New project.
+    docs_pages: [/docs/projects/]
+    route: /app-v2/projects/docs-demo-project-workshop
+    actions:
+      - click_selector: button[aria-label="Actions for Workshop agenda"]
+      - click_text: Move to project…
+    capture_selector: '[role="dialog"]'
+    crop_selector: '[role="dialog"]'
+    crop_margin: 96
+    expected_text: ["Here now", "Remove from project", "Balcony Garden"]
+  projects-delete:
+    <<: *desktop
+    scenario: projects
+    title: Delete a project
+    output: projects-delete.png
+    alt: The Delete Community Workshop dialog offering to move the chats out and keep them, the default, or to delete the chats too.
+    docs_pages: [/docs/projects/]
+    route: /app-v2/projects/docs-demo-project-workshop
+    actions:
+      - click_selector: button[aria-label="Project actions"]
+      - click_text: Delete…
+    capture_selector: '[role="dialog"], [role="alertdialog"]'
+    crop_selector: '[role="dialog"], [role="alertdialog"]'
+    crop_margin: 96
+    expected_text: ["Move the chats out and keep them", "Delete the chats too"]
+  mobile-projects-chips:
+    <<: *mobile
+    title: Projects on a phone
+    output: mobile-projects-chips.png
+    alt: The Chats tab on a phone with a scrolling row of project chips above the conversation list.
+    docs_pages: [/docs/projects/]
+    route: /app-v2/library
+    capture_selector: body
+    expected_text: ["Community Workshop", "All projects"]
+  mobile-project-page:
+    <<: *mobile
+    title: A project on a phone
+    output: mobile-project-page.png
+    alt: The fictional Community Workshop project on a phone in one column, with Back, the New chat in Community Workshop box and its chats.
+    docs_pages: [/docs/projects/]
+    route: /app-v2/projects/docs-demo-project-workshop
+    capture_selector: body
+    expected_text: ["Community Workshop", "Workshop agenda"]

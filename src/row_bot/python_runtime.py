@@ -14,6 +14,7 @@ from row_bot.refusals import BLOCKED_PREFIX
 import json
 import logging
 import os
+import platform
 import re
 import shutil
 import sys
@@ -45,6 +46,18 @@ def install_root() -> Path:
     from row_bot.mcp_client.requirements import runtimes_dir
 
     return runtimes_dir() / _FOLDER
+
+
+def _check_start_path(root: Path) -> None:
+    """Before downloading: uv puts it in ``cpython-<version>-windows-<machine>-none``; Windows must start it there."""
+    from row_bot.windows_start_paths import refusal
+
+    machine = "aarch64" if platform.machine().lower() in {"arm64", "aarch64"} else "x86_64"
+    # The patch number isn't known before uv picks it: two digits, the longest it has been.
+    program = root.absolute() / f"cpython-{VERSION}.99-windows-{machine}-none" / "python.exe"
+    reason = refusal("Python", program=program)
+    if reason is not None:
+        raise PythonRuntimeError(reason)
 
 
 def size_words() -> str:
@@ -201,6 +214,7 @@ def install() -> dict[str, str]:
         if found is not None:
             return found
         root = install_root()
+        _check_start_path(root)
         root.mkdir(parents=True, exist_ok=True)
         disk_space.require(root, DOWNLOAD_BYTES + DISK_BYTES)
         cache = root / ".uv-cache"

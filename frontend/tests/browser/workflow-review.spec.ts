@@ -161,15 +161,21 @@ test('run history shows the waiting run’s own X card, the folder, a late run a
   await expect(card.getByText('@rowbot').first()).toBeVisible();
   await expect(card.getByRole('button', { name: 'Approve' })).toBeEnabled();
   // A phone shows the runs in the workflow's sheet, the waiting run open (C2).
+  // Its card is the one in the sheet's runs, with the post: the computer's
+  // drawer (a dialog of the same name) can still be there as the window
+  // narrows, and the card shows a stand-in while the approval loads. WebKit
+  // once scrolled to the drawer's card as the drawer went.
   const sheet = page.getByRole('dialog', { name: NAME });
+  const sheetRuns = sheet.getByRole('list', { name: 'Recent runs' });
   await everywhere(
     page,
     info,
     'waiting-run-x-card',
     card,
-    sheet.getByRole('complementary', { name: /^Approval required/ }),
+    sheetRuns
+      .getByRole('complementary', { name: /^Approval required/ })
+      .filter({ hasText: /Landing checks passed for row-bot\.ai/ }),
   );
-  const sheetRuns = sheet.getByRole('list', { name: 'Recent runs' });
 
   await runs.getByRole('button', { name: 'Show run n9-late' }).click();
   await expect(selected.getByText('In row-bot-landing')).toBeVisible();

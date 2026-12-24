@@ -51,7 +51,10 @@ const surface = vi.hoisted(() => {
   const globalBuddyPack = vi.fn();
   const globalBuddyMedia = vi.fn();
   return {
-    state: { selectedConversationId: null as string | null },
+    state: {
+      selectedConversationId: null as string | null,
+      status: 'ready',
+    },
     buddyOwner: null as null | { get: () => { get: (id: string) => unknown } },
     navigate: vi.fn(),
     globalBuddy,
@@ -73,6 +76,8 @@ const surface = vi.hoisted(() => {
 
 vi.mock('../../runtime', () => ({
   useClientState: () => surface.state,
+  useClientSelector: <T,>(select: (state: typeof surface.state) => T) =>
+    select(surface.state),
   useRuntime: () => ({
     controller: surface.controller,
     buddyOwner: surface.buddyOwner,
@@ -181,6 +186,29 @@ it('shows the sidebar Buddy with a quiet Ready, its name in the tooltip and peek
   expect(
     within(peek).getByRole('button', { name: 'Settings' }),
   ).toBeInTheDocument();
+});
+
+it('says Reconnecting on the sidebar Buddy while Row-Bot isn’t answering, and Ready after (R12)', async () => {
+  surface.state.selectedConversationId = null;
+  surface.globalBuddy.mockResolvedValue({
+    ...snapshot,
+    conversation_id: null,
+    activity: 'idle',
+  });
+  surface.globalBuddyPack.mockResolvedValue(pack);
+  try {
+    surface.state.status = 'reconnecting';
+    const view = render(<BuddySurface />);
+    await screen.findByRole('button', { name: 'Open Buddy' });
+    const card = screen.getByRole('complementary', { name: 'Buddy companion' });
+    expect(within(card).getByRole('status')).toHaveTextContent('Reconnecting…');
+    expect(card).not.toHaveTextContent('Ready');
+    surface.state.status = 'ready';
+    view.rerender(<BuddySurface />);
+    expect(within(card).getByRole('status')).toHaveTextContent('Ready');
+  } finally {
+    surface.state.status = 'ready';
+  }
 });
 
 it('hides the duplicate docked Buddy while native overlay is out and restores it on Dock', async () => {

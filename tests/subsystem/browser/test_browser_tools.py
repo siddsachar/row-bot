@@ -744,3 +744,15 @@ def test_a_null_for_an_optional_field_is_the_same_as_leaving_it_out(browser):
         tools[name].invoke({**given, **nulls})
         assert browser.acts == left_out and left_out, name
     assert tools["browser_extract"].args_schema.model_validate({"ref": None}).ref == ""
+
+
+def test_a_no_says_what_the_card_asked(browser):
+    """The model and the person reading the chat see what was refused, and a card that asked the wrong thing shows."""
+    browser.targets["e8"] = {**NEXT, "name": "Delete account"}
+    browser.mode, browser.answer = "ask", False
+
+    result = _tool("browser_click", ref="e8")
+
+    [card] = browser.asked
+    assert f'The person said no to "{card["question"]}"' in result
+    assert browser.acts == []

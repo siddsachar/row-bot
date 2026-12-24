@@ -9,13 +9,15 @@ re-runs a tool node when its turn resumes.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import platform
 from typing import Any, Callable
 
 from langgraph.errors import GraphBubbleUp
 import pytest
 
+from row_bot import agent_budget
 from row_bot.computer_use.client import CuaClient
-from row_bot.computer_use.readiness import CuaReadiness, ReadinessCode, acknowledge_disclosure
+from row_bot.computer_use.readiness import CuaReadiness, ReadinessCode
 from row_bot.computer_use.service import ComputerUseService
 from tests.fixtures.fake_desktop import FakeBar, FakeClock, FakeControl, FakeDesktop, FakeWindow
 
@@ -192,6 +194,17 @@ class Turn:
         return {"row_bot_answer": "answered", "answers": [{"choices": [option], "other": ""}]}
 
 
+@pytest.fixture(autouse=True)
+def no_turn_left_over():
+    """Each test starts and ends with no turn active: a computer-use stop ends the turn active when it runs
+    (``agent_budget.end_turn_without_progress``), and one an earlier test left active in this worker would end
+    with it, failing other tests that run under it (#1801 nightly, 24 Dec: app-scope refusals said no_progress)."""
+
+    agent_budget.reset_agent_budget_test_state()
+    yield
+    agent_budget.reset_agent_budget_test_state()
+
+
 @pytest.fixture
 def desktop() -> FakeDesktop:
     return FakeDesktop(windows=desktop_windows(), apps=desktop_apps())
@@ -218,10 +231,14 @@ def computer(tmp_path, monkeypatch, desktop: FakeDesktop, stopped_turns: list[st
     from row_bot.tools import computer_use_tool
 
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
-    acknowledge_disclosure()
+    # The system is the fake desktop's, not the host's: its answers are Windows' unless a test says otherwise, and a
+    # test that patches ``platform.system`` itself still wins (it does so after this).
+    monkeypatch.setattr(platform, "system", lambda: desktop.system)
     monkeypatch.setattr("row_bot.computer_use.readiness.readiness",
                         lambda **_kw: CuaReadiness(ReadinessCode.READY, "ready", executable="cua-driver"))
     FakeBar.instances.clear()
+    # The fake desktop is the driver: its process is the one Windows may let bring a window forward.
+    monkeypatch.setattr(CuaClient, "process_id", lambda client: desktop.driver_pid if client.started else 0)
     service = ComputerUseService(
         client_factory=lambda: CuaClient("cua-driver", transport_factory=lambda *_args: desktop),
         bar_factory=FakeBar,
@@ -232,7 +249,7 @@ def computer(tmp_path, monkeypatch, desktop: FakeDesktop, stopped_turns: list[st
         wait=clock.wait,
         spawn=clock.spawn,
     )
-    service.SETTLE_SECONDS = 0
+    service.FIRST_LOOK_SECONDS = service.SETTLE_SECONDS = 0
     monkeypatch.setattr(computer_use_tool, "get_computer_use_service", lambda: service)
     monkeypatch.setattr(module, "_SERVICE", service)
     monkeypatch.setattr(model_view, "model_sees_images", lambda model=None: True)

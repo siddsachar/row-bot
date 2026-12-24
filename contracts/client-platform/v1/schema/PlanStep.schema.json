@@ -79,6 +79,14 @@
     "PlanInput": {
       "additionalProperties": false,
       "properties": {
+        "choice_labels": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 64,
+          "title": "Choice Labels",
+          "type": "array"
+        },
         "choices": {
           "items": {
             "type": "string"
@@ -489,6 +497,11 @@
       "maxLength": 512,
       "title": "Message",
       "type": "string"
+    },
+    "plain_http": {
+      "default": false,
+      "title": "Plain Http",
+      "type": "boolean"
     },
     "review": {
       "anyOf": [

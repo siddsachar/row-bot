@@ -10,7 +10,7 @@ import { Button } from '../../ui/primitives';
 import { Mic, RefreshCw, Square, X } from 'lucide-react';
 import { takeVoiceOnOpen } from './new-chat';
 import VoiceNote from './VoiceNote';
-import { deviceChoice } from '../voice/devices';
+import { deviceChoice, openMicrophone } from '../voice/devices';
 
 export type DictationScope = Readonly<{
   conversationId: string;
@@ -23,6 +23,8 @@ export type VoiceControlsProps = {
   scope: DictationScope;
   available: boolean;
   disabled?: boolean;
+  /** The chat is still opening: disabled, with no tooltip saying what it would do. */
+  opening?: boolean;
   compact?: boolean;
   unavailableReason?: string;
   start(requestId: string, signal: AbortSignal): Promise<DictationSnapshot>;
@@ -114,10 +116,16 @@ export default function VoiceControls(props: VoiceControlsProps) {
     if (
       props.available &&
       !props.disabled &&
+      !props.opening &&
       takeVoiceOnOpen(props.scope.conversationId, 'dictate')
     )
       beginNow();
-  }, [props.available, props.disabled, props.scope.conversationId]);
+  }, [
+    props.available,
+    props.disabled,
+    props.opening,
+    props.scope.conversationId,
+  ]);
 
   async function confirmStopped(attempt: Attempt) {
     if (!attempt.handle) return;
@@ -295,11 +303,8 @@ export default function VoiceControls(props: VoiceControlsProps) {
         () => fail(attempt, 'The dictation session expired. Try again.'),
         snapshot.expires_in_ms,
       );
-      // The microphone chosen in this browser, or the default when it isn't connected.
-      const chosen = deviceChoice().input;
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: chosen ? { deviceId: { ideal: chosen } } : true,
-      });
+      // The microphone chosen in this browser, or the default when it can't be opened.
+      const { stream } = await openMicrophone({}, deviceChoice().input);
       if (current.current !== attempt || attempt.cancelled) {
         stream.getTracks().forEach((track) => track.stop());
         return;
@@ -382,11 +387,15 @@ export default function VoiceControls(props: VoiceControlsProps) {
             variant="ghost"
             aria-label="Dictate"
             title={
-              props.available
-                ? 'Dictate'
-                : props.unavailableReason || 'Dictation is unavailable'
+              props.opening
+                ? undefined
+                : props.available
+                  ? // What it does, not its name again: a screen reader
+                    // reads the title after the name.
+                    'Dictate into the draft'
+                  : props.unavailableReason || 'Dictation is unavailable'
             }
-            disabled={!props.available || props.disabled}
+            disabled={!props.available || props.disabled || props.opening}
             onClick={() => void begin()}
           >
             {props.compact ? <Mic size={18} aria-hidden /> : 'Dictate'}

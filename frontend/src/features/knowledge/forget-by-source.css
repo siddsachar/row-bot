@@ -1,0 +1,41 @@
+/* What a forget by source removes and keeps (5.6 F2), under its question. */
+.forget-review {
+  display: grid;
+  gap: var(--space-2);
+}
+.forget-review p,
+.forget-review ul {
+  margin: 0;
+}
+.forget-copies {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.forget-copy {
+  display: grid;
+  gap: var(--space-2);
+}
+.forget-copy p {
+  margin: 0;
+}
+.forget-problem {
+  margin: 0;
+  color: var(--status-danger-text);
+}
+.forget-copies + .forget-problem {
+  margin-top: var(--space-3);
+}
+.forget-copy-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.forget-review ul {
+  display: grid;
+  gap: 2px;
+  padding-left: 1.25em;
+  overflow-wrap: anywhere;
+}

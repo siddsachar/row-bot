@@ -344,7 +344,7 @@ it('searches titles and messages from the one field and groups hits by conversat
         title: 'Sample conversation 2',
         message_id: 'message-2',
         row_id: 'user:message-2',
-        excerpt: 'Second needle',
+        excerpt: 'Second NEEDLE, and a Needle again',
         checkpoint_revision: '1',
       },
     ],
@@ -366,14 +366,21 @@ it('searches titles and messages from the one field and groups hits by conversat
     'needle',
     undefined,
     undefined,
+    '',
     expect.any(AbortSignal),
   );
   expect(within(results).getAllByText('Sample conversation 2')).toHaveLength(1);
   expect(
     within(results).getByRole('button', {
-      name: 'Sample conversation 2 Second needle',
+      name: 'Sample conversation 2 Second NEEDLE, and a Needle again',
     }),
   ).toBeVisible();
+  // Every place a hit matched is marked, in the text's own case.
+  expect(
+    Array.from(results.querySelectorAll('mark')).map(
+      (mark) => mark.textContent,
+    ),
+  ).toEqual(['needle', 'NEEDLE', 'Needle']);
   expect(screen.queryByRole('checkbox', { name: /^Select / })).toBeNull();
   await user.clear(field);
   expect(
@@ -381,6 +388,118 @@ it('searches titles and messages from the one field and groups hits by conversat
       name: 'Select Sample conversation 2',
     }),
   ).toBeVisible();
+});
+
+it('keeps to one project: lists its chats, names the project of the others, and searches only in it (5.6 P6)', async () => {
+  const user = userEvent.setup();
+  const transport = new FixtureTransport({ conversationCount: 3 });
+  const project = (id: string, name: string) => ({
+    id,
+    name,
+    icon: 'pen',
+    colour: 'green' as const,
+    description: '',
+    instructions: '',
+    defaults: {},
+    revision: '1',
+    created_at: '2026-12-01T09:00:00',
+    updated_at: '2026-12-01T09:00:00',
+    archived: false,
+    chat_count: 0,
+    last_used_at: '2026-12-01T09:00:00',
+  });
+  transport.projectsData.push(
+    project('p-garden', 'Garden'),
+    project('p-writing', 'Writing'),
+  );
+  const [first, second, third] = transport.conversations;
+  first.project_id = 'p-garden';
+  second.project_id = 'p-writing';
+  const search = vi.fn().mockResolvedValue({
+    items: [],
+    has_more: false,
+    next_cursor: null,
+    revision: 'library-1',
+    scanned_messages: 0,
+  });
+  Object.assign(transport, { search });
+  const controller = new ClientController(transport, () => 1);
+  clients.push(controller);
+  await controller.start();
+  render(
+    <MemoryRouter initialEntries={['/library?project=p-garden']}>
+      <RuntimeContext.Provider
+        value={{ controller, platform: createFakePlatform() }}
+      >
+        <OverlayProvider>
+          <ConversationLibrary />
+        </OverlayProvider>
+      </RuntimeContext.Provider>
+    </MemoryRouter>,
+  );
+  const rows = () =>
+    screen
+      .getAllByRole('checkbox', { name: /^Select (?!all)/ })
+      .map((box) => box.getAttribute('aria-label'));
+  await screen.findByRole('checkbox', { name: `Select ${first.title}` });
+  expect(rows()).toEqual([`Select ${first.title}`]);
+  // The filter is a menu button that names the chosen project.
+  const choose = async (name: string) => {
+    await user.click(screen.getByRole('button', { name: /^Project: / }));
+    await user.click(await screen.findByRole('menuitem', { name }));
+  };
+  expect(screen.getByRole('button', { name: 'Project: Garden' })).toBeVisible();
+  // In Garden's own list its chats need no label saying so.
+  expect(
+    screen.getByRole('link', { name: new RegExp(`^${first.title}`) }),
+  ).not.toHaveAccessibleName(/in Garden/);
+
+  await user.click(screen.getByRole('button', { name: 'Project: Garden' }));
+  // The current choice is marked, and every project is offered.
+  expect(screen.getByRole('menuitem', { name: 'Garden' })).toHaveAttribute(
+    'aria-current',
+    'true',
+  );
+  await user.click(screen.getByRole('menuitem', { name: 'All projects' }));
+  expect(
+    screen.getByRole('button', { name: 'Project: All projects' }),
+  ).toBeVisible();
+  await waitFor(() => expect(rows()).toHaveLength(3));
+  expect(
+    screen.getByRole('link', { name: new RegExp(`^${second.title}`) }),
+  ).toHaveAccessibleName(new RegExp(`^${second.title}, in Writing`));
+  expect(
+    screen.getByRole('link', { name: new RegExp(`^${third.title}`) }),
+  ).not.toHaveAccessibleName(/, in /);
+
+  await choose('No project');
+  await waitFor(() => expect(rows()).toEqual([`Select ${third.title}`]));
+
+  await choose('Writing');
+  await user.type(
+    screen.getByRole('searchbox', { name: 'Search Writing' }),
+    'needle',
+  );
+  await waitFor(() =>
+    expect(search).toHaveBeenCalledWith(
+      'needle',
+      undefined,
+      undefined,
+      'p-writing',
+      expect.any(AbortSignal),
+    ),
+  );
+  // Another project searches again for the same words.
+  await choose('Garden');
+  await waitFor(() =>
+    expect(search).toHaveBeenLastCalledWith(
+      'needle',
+      undefined,
+      undefined,
+      'p-garden',
+      expect.any(AbortSignal),
+    ),
+  );
 });
 
 it('opens an exact older deletion target on its library page for review', async () => {
@@ -553,7 +672,7 @@ it('shows retained Developer work and cleanup warnings in the deletion receipt',
     ...(await original(...args)),
     retained_developer_work: true,
     deletion_warnings: [
-      'A Developer sandbox with unimported changes was kept.',
+      'A Developer container with unimported changes was kept.',
     ],
   }));
   selectAllInFilter();
@@ -565,7 +684,7 @@ it('shows retained Developer work and cleanup warnings in the deletion receipt',
   );
   expect(
     await screen.findByText(
-      /A Developer sandbox with unimported changes was kept/,
+      /A Developer container with unimported changes was kept/,
     ),
   ).toBeVisible();
   expect(screen.getByText('Retained work and cleanup warnings:')).toBeVisible();
@@ -886,5 +1005,88 @@ describe('on a phone (D10)', () => {
 
     fireEvent.click(within(toolbar).getByRole('button', { name: 'Done' }));
     expect(onSelectingChange).toHaveBeenCalledWith(false);
+  });
+
+  it('filters by project from a button beside the search, archived ones marked, and one tap shows every chat (P11)', async () => {
+    onPhone();
+    const user = userEvent.setup();
+    const transport = new FixtureTransport({ conversationCount: 4 });
+    const project = (id: string, name: string, archived = false) => ({
+      id,
+      name,
+      icon: 'pen',
+      colour: 'green' as const,
+      description: '',
+      instructions: '',
+      defaults: {},
+      revision: '1',
+      created_at: '2026-12-01T09:00:00',
+      updated_at: '2026-12-01T09:00:00',
+      archived,
+      chat_count: 1,
+      last_used_at: '2026-12-01T09:00:00',
+    });
+    transport.projectsData.push(
+      project('p-garden', 'Garden'),
+      project('p-old', 'Old notes', true),
+    );
+    // Not conversation-3: an earlier test leaves it waiting out its Undo.
+    const [first, second, , third] = transport.conversations;
+    first.project_id = 'p-garden';
+    second.project_id = 'p-old';
+    const controller = new ClientController(transport, () => 1);
+    clients.push(controller);
+    await controller.start();
+    render(
+      <MemoryRouter initialEntries={['/library']}>
+        <RuntimeContext.Provider
+          value={{ controller, platform: createFakePlatform() }}
+        >
+          <OverlayProvider>
+            <ConversationLibrary />
+          </OverlayProvider>
+        </RuntimeContext.Provider>
+      </MemoryRouter>,
+    );
+    const titles = [first.title, second.title, third.title];
+    const chats = () =>
+      screen
+        .getAllByRole('link', {
+          name: (name) => titles.some((title) => name.startsWith(title)),
+        })
+        .map((link) =>
+          titles.find((title) => link.textContent?.startsWith(title)),
+        );
+    await waitFor(() => expect(chats()).toHaveLength(3));
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Project: All projects' }),
+    );
+    expect(
+      screen.getAllByRole('menuitem').map((entry) => entry.textContent),
+    ).toEqual(['All projects', 'No project', 'Garden', 'Old notes (archived)']);
+    await user.click(screen.getByRole('menuitem', { name: 'Garden' }));
+    await waitFor(() => expect(chats()).toEqual([first.title]));
+    expect(screen.getByText('In Garden')).toBeVisible();
+    expect(
+      screen.getByRole('button', { name: 'Project: Garden' }),
+    ).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: 'Project: Garden' }));
+    await user.click(
+      screen.getByRole('menuitem', { name: 'Old notes (archived)' }),
+    );
+    await waitFor(() => expect(chats()).toEqual([second.title]));
+    await user.click(
+      screen.getByRole('button', { name: 'Project: Old notes' }),
+    );
+    await user.click(screen.getByRole('menuitem', { name: 'No project' }));
+    await waitFor(() => expect(chats()).toEqual([third.title]));
+
+    await user.click(screen.getByRole('button', { name: 'Show every chat' }));
+    await waitFor(() => expect(chats()).toHaveLength(3));
+    expect(
+      screen.getByRole('button', { name: 'Project: All projects' }),
+    ).toBeVisible();
   });
 });

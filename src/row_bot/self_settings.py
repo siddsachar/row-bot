@@ -27,9 +27,10 @@ from __future__ import annotations
 from row_bot.refusals import BLOCKED_PREFIX, is_blocked
 import json
 import logging
+import os
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 logger = logging.getLogger(__name__)
@@ -72,12 +73,22 @@ class Value:
 
 
 @dataclass(frozen=True)
+class Action:
+    """How an action's card reads (a change with no 'before': run, open, restart): its button and its status.
+
+    Each action says it in its own words; a change without one reads as a setting change ("Change …?")."""
+
+    verb: str  # The card's button: "Run", "Open", "Restart".
+    doing: str  # Its status once the person agrees: "Running the Dream Cycle…".
+
+
+@dataclass(frozen=True)
 class Change:
     """A checked change, ready for its approval."""
 
     setting: str
     label: str
-    where: str  # "Settings › Preferences › Dream Cycle" ("" when it has no row).
+    where: str  # "Settings › Memory › Dream Cycle" ("" when it has no row).
     href: str  # The row in the app ("" when it has no row).
     before: Value | None  # None for an action (run the Dream Cycle now).
     after: Value
@@ -88,6 +99,10 @@ class Change:
     cancelled: str
     setup: dict | None = None
     question: str = ""  # A download's card asks this, as Row-Bot's other download cards do.
+    # An action's card asks "{after}?" with this verb, and shows *cancelled* when the person declines.
+    action: Action | None = None
+    # False: the card shows before → after, but only the person puts it back (a chat's looser approval level).
+    undoable: bool = True
 
 
 @dataclass(frozen=True)
@@ -101,6 +116,7 @@ class Setting:
     takes: str  # What values it takes, in words, for the model.
     prepare: Callable[["Setting", str], Change]
     current: Callable[[], Value] | None = None
+    offered: Callable[[], bool] | None = None  # Listed for the model only while this is true (a preview's own row).
 
     @property
     def href(self) -> str:
@@ -127,11 +143,11 @@ def _switch(on: bool) -> Value:
 
 
 def _change(setting: Setting, before: Value | None, after: Value, apply: Callable[[], str], *,
-            title: str = "", description: str = "", cancelled: str = "") -> Change:
+            title: str = "", description: str = "", cancelled: str = "", action: Action | None = None) -> Change:
     words = f"{before.words} → {after.words}" if before is not None else after.words
     return Change(setting.id, setting.label, setting.where, setting.href, before, after, setting.tier,
                   title or f"Change {setting.label}", description or f"{setting.label}: {words}", apply,
-                  cancelled or f"{setting.label} wasn't changed.")
+                  cancelled or f"{setting.label} wasn't changed.", action=action)
 
 
 # ── Saving through the Settings service (the same validation and write as the Settings page) ────
@@ -349,6 +365,47 @@ def _prepare_vision_model(setting: Setting, value: str) -> Change:
     before = _vision_now()
     return _change(setting, before, after, apply,
                    description=f"{setting.label}: {before.words} → {after.words}" + _ref_cost_words(model))
+
+
+def _watch_route_now() -> Value:
+    from row_bot import video_watch_routes
+
+    route = video_watch_routes.chosen()
+    return (Value(route.id, f"{route.label} ({route.key})") if route is not None
+            else Value(video_watch_routes.FRAMES, f"{video_watch_routes.FRAMES_LABEL} (on this computer)"))
+
+
+def _prepare_watch_route(setting: Setting, value: str) -> Change:
+    """Row-Bot's frames, or a native route that is offered and whose key is connected (5.6 W4, D4): turned on in
+    chat only after the person said yes to what it sends and costs, which the change's card repeats."""
+    from row_bot import video_watch_routes
+
+    routes = {route.id: route for route in video_watch_routes.available()}
+    options = {video_watch_routes.FRAMES: video_watch_routes.FRAMES_LABEL,
+               **{route.id: route.label for route in routes.values()}}
+    key = _pick(value, options)
+    if key is None:
+        waiting = _pick(value, {route.id: route.label for route in video_watch_routes.offered()})
+        if waiting:
+            route = video_watch_routes.ROUTES[waiting]
+            raise SettingRefused(f"{route.label} needs {route.key} first, which only the person adds: "
+                                 f"[Models](/settings/models?provider={route.provider}). Row-Bot never asks for "
+                                 "keys in a chat.")
+        raise SettingRefused(f"'{value}' isn't one of the choices. Use one of: {', '.join(options)}.")
+    route = routes.get(key)
+    after = (Value(route.id, f"{route.label} ({route.key})") if route is not None
+             else Value(key, f"{video_watch_routes.FRAMES_LABEL} (on this computer)"))
+
+    def apply() -> str:
+        from row_bot.vision_runtime import get_vision_service
+
+        get_vision_service().watch_route = key
+        return f"Videos are now watched with {after.words}."
+
+    before = _watch_route_now()
+    cost = (". Nothing is sent." if route is None else f". {route.hint}" if route.plan
+            else f". {route.hint} Each watch shows its cost.")
+    return _change(setting, before, after, apply, description=f"{setting.label}: {before.words} → {after.words}{cost}")
 
 
 def _media_options(setting_id: str) -> dict[str, str]:
@@ -586,9 +643,114 @@ def _prepare_run_dream(setting: Setting, value: str) -> Change:
         threading.Thread(target=run, name="manual-dream-cycle", daemon=True).start()
         return "Dream cycle started in background. It may take a few minutes to complete."
 
-    return _change(setting, None, Value("now", "Run now"), apply, title="Run the Dream Cycle now",
+    return _change(setting, None, Value("now", "Run the Dream Cycle now"), apply, title="Run the Dream Cycle now",
                    description="Tidy up memory now instead of waiting for its hours.",
-                   cancelled="Dream cycle run cancelled.")
+                   cancelled="The Dream Cycle didn't run.", action=Action("Run", "Running the Dream Cycle…"))
+
+
+_PAYMENTS = "[Payments](/settings/payments)"
+_RESUME = {"off", "resume", "unpause", "start", "no", "false", "0"}
+
+
+# payments.PREVIEW_ENV, read here: every turn binds its tools, and with the preview off Payments import nothing.
+_PAYMENTS_PREVIEW = "ROW_BOT_PAYMENTS_PREVIEW"
+
+
+def _payments_offered() -> bool:
+    """Offered with the preview and the person's own switch on: with Payments off there's nothing to pause. Turning
+    the switch on or off rebuilds the tools for the next turn (client_payments.update_settings)."""
+    if os.environ.get(_PAYMENTS_PREVIEW, "").strip() != "1":
+        return False
+    import row_bot.payments as payments
+
+    return payments.preview() and payments.settings().enabled
+
+
+def _prepare_pause_payments(setting: Setting, value: str) -> Change:
+    """The kill switch, asked for in a chat: pause only. Resuming is the person's own, in Settings › Payments: no
+    value resumes, and there is no Undo for the model to call."""
+    import row_bot.payments as payments
+
+    text = value.strip().lower()
+    if text in _RESUME:
+        raise SettingRefused(f"Only the person resumes payments, in {_PAYMENTS}. Row-Bot can pause them, never "
+                             "resume them.")
+    if text not in {"", "now", "on", "pause", "paused", "yes", "true", "1"}:
+        raise SettingRefused("Use 'now' to pause every payment.")
+    if not payments.preview():
+        raise SettingRefused("Payments aren't part of this Row-Bot, so there's nothing to pause.")
+    current = payments.settings()
+    if current.paused:
+        raise SettingRefused(f"Payments are already paused. Only the person resumes them, in {_PAYMENTS}.")
+    if not current.enabled:
+        raise SettingRefused("Payments are off, so nothing pays and there's nothing to pause.")
+
+    def apply() -> str:
+        from row_bot.application.client_payments import set_paused
+
+        set_paused(True)  # As Settings › Payments' Pause: every payment not yet sent stops, Link's requests too.
+        return (f"Payments are paused: nothing pays, and every payment not yet sent was stopped. Only the person "
+                f"resumes them, in {_PAYMENTS}.")
+
+    # No Undo (no 'before'): resuming is the person's own, in Settings › Payments.
+    change = _change(setting, None, Value("paused", "Pause payments"), apply, title="Pause payments",
+                     description="Pause every payment at once: nothing pays, and every payment not yet sent stops. "
+                                 "Only you resume them, in Settings › Payments.",
+                     cancelled="Payments weren't paused.", action=Action("Pause", "Pausing payments…"))
+    # Its card opens Payments, where resuming is: a page of its own while the preview is on, with no searchable row.
+    return replace(change, where="Settings › Payments", href="/settings/payments")
+
+
+def _chat_apps() -> dict[str, str]:
+    from row_bot.channels import registry
+
+    return {channel.name: str(getattr(channel, "display_name", "") or channel.name)
+            for channel in registry.all_channels()}
+
+
+def _prepare_restart_channel(setting: Setting, value: str) -> Change:
+    """Restart a chat app that's meant to be running: stopped by a fault, or stuck. Never one the person turned off,
+    and never one that isn't set up; its settings, pairing and allow-list stay, and nothing is sent."""
+    from row_bot.channels import config as channel_config, registry
+
+    apps = _chat_apps()
+    name = _pick(value, apps)
+    if name is None:
+        known = ", ".join(apps) or "none here"
+        raise SettingRefused(f"'{value}' isn't a chat app Row-Bot has. Use one of: {known}.")
+    channel, label = registry.get(name), apps[name]
+    here = f"[Apps](/settings/apps/{name})" if re.fullmatch(r"[A-Za-z0-9._:-]{1,120}", name) else "[Apps](/settings/apps)"
+    if channel is None or not channel.is_set_up():
+        raise SettingRefused(f"{label} isn't set up: the person sets it up in {here}.")
+    if not channel.is_running() and not bool(channel_config.get(name, "auto_start", False)):
+        raise SettingRefused(f"{label} is off because the person turned it off; they turn it on in {here}. Row-Bot "
+                             "restarts only a chat app that's meant to be running.")
+
+    def apply() -> str:
+        from row_bot.channels.base import ChannelStartRefused
+
+        try:
+            started = registry.restart(name)
+        except ChannelStartRefused as refused:
+            return f"{label} didn't start again: {refused}"
+        except registry.RestartUnavailable:
+            return f"{label} can't be restarted right now. The person can restart it in {here}."
+        finally:
+            try:
+                from row_bot.integrations import builtin
+
+                builtin.changed()  # Apps and Monitor show it as it is now.
+            except Exception:
+                logger.debug("Couldn't refresh the apps after restarting %s", name, exc_info=True)
+        if not started:
+            return f"{label} didn't start again. Check it in {here}."
+        # Who checks is said: a model read "Send it a message" as its own next step (qwen3.8:27b, #1852).
+        return f"Restarted {label}. Nothing was sent; to check it, the person messages it from {label}."
+
+    return _change(setting, None, Value(name, f"Restart {label}"), apply, title=f"Restart {label}",
+                   description=f"Stop {label} and start it again as it's set up. Its settings, pairing and who may "
+                               "message it stay the same, and nothing is sent.",
+                   cancelled=f"{label} wasn't restarted.", action=Action("Restart", f"Restarting {label}…"))
 
 
 def _log_now() -> Value:
@@ -697,7 +859,7 @@ def _prepare_search_model(setting: Setting, value: str) -> Change:
     config = get_embedding_config()
     if config.get("provider") != "local":
         raise SettingRefused("Documents and memory are searched with a cloud model, so there's nothing to "
-                             "download. [Search model](/settings/documents#embedding) chooses.")
+                             "download. [Search model](/settings/models#search-model) chooses.")
     status = get_local_embedding_status(config=config)
     if status["state"] in {"ready", "cached", "loading"}:
         raise SettingRefused(f"The search model ({status['label']}) is already downloaded.")
@@ -1071,9 +1233,9 @@ def _prepare_chat_level(setting: Setting, value: str) -> Change:
         return (f"This chat's approval level is now {_STRICTER[key]} ({_LEVEL_DOES[key]}), from the person's next "
                 "message. Only the person loosens it again, in the chat's level menu.")
 
-    # No Undo (no 'before'): putting the looser level back is the person's own, in the chat's level menu.
-    return _change(setting, None, Value(key, _STRICTER[key]), apply, title="Make this chat stricter",
-                   description=f"{setting.label}: {before.words} → {_STRICTER[key]}")
+    # No Undo: putting the looser level back is the person's own, in the chat's level menu.
+    return replace(_change(setting, before, Value(key, _STRICTER[key]), apply, title="Make this chat stricter"),
+                   undoable=False)
 
 
 def _chat_model_ref() -> str:
@@ -1138,9 +1300,10 @@ def _prepare_open_logs(setting: Setting, value: str) -> Change:
         _run_system_action("logging.open")
         return "Opened Row-Bot's log folder."
 
-    return _change(setting, None, Value("now", "Open the log folder"), apply, title="Open Row-Bot's log folder",
+    return _change(setting, None, Value("now", "Open Row-Bot's log folder"), apply,
+                   title="Open Row-Bot's log folder",
                    description="Open the folder with Row-Bot's logs on this computer.",
-                   cancelled="The log folder wasn't opened.")
+                   cancelled="The log folder wasn't opened.", action=Action("Open", "Opening the log folder…"))
 
 
 # ── Phone notifications (saved by the push store, as Settings › Devices does) ──
@@ -1247,17 +1410,16 @@ def _tool_is_on(name: str) -> bool:
 
 
 def _computer_use_ready() -> None:
-    from row_bot.computer_use.readiness import disclosure_acknowledged, resolve_cua_executable
+    from row_bot.computer_use.readiness import resolve_cua_executable
 
-    if not disclosure_acknowledged() or not resolve_cua_executable():
+    if not resolve_cua_executable():
         raise SetupNeeded(
-            "Computer use needs its setup first, which only you can do: read Cua Driver's notice and install it in "
-            "[Browser and computer use](/settings/system#browser-computer-use). Row-Bot can't accept the notice or "
-            "install it for you.",
+            "Computer use needs its setup first, which only you can do: install Cua Driver in "
+            "[Browser and computer use](/settings/system#browser-computer-use). Row-Bot can't install it for you.",
             # Its steps in the chat: each is the person's own click on Settings' reviewed action, never Row-Bot's.
             {"ok": True, "kind": "computer_use_setup", "display_summary": "Set up computer use",
-             "next": "The person sees computer use's setup steps (Cua Driver's notice, turning it on and installing, "
-                     "a check); only they can press them. Say in one sentence what you'll do once it's set up, then "
+             "next": "The person sees computer use's setup steps (turning it on and installing Cua Driver, a "
+                     "check); only they can press them. Say in one sentence what you'll do once it's set up, then "
                      "stop: their next message says when it is."},
         )
 
@@ -1531,6 +1693,9 @@ SETTINGS: tuple[Setting, ...] = (
             _prepare_default_model, _main_model_now),
     Setting("vision_model", "Vision model", "models", "Models", "vision-model", "preference",
             "a Vision model's ref or label, or 'same as chat'", _prepare_vision_model, _vision_now),
+    Setting("video_watch_route", "Watch videos with", "models", "Models", "video-watch", "preference",
+            "'frames' (Row-Bot's, on this computer) or a route a watch_video result offers, only after the person "
+            "says yes to what it sends and costs", _prepare_watch_route, _watch_route_now),
     Setting("image_gen_model", "Image model", "models", "Models", "image-model", "preference",
             "an image model's provider/model-id or exact label", _prepare_media_model,
             lambda: _media_now("image_gen_model")),
@@ -1612,6 +1777,12 @@ SETTINGS: tuple[Setting, ...] = (
             _switch_setting("preferences", "desktop_notifications", ("desktop_notifications",),
                             lambda on: f"Desktop notifications are {'on' if on else 'off'}."),
             _switch_now("preferences", "desktop_notifications")),
+    Setting("keep_awake", "Keep the computer awake", "preferences", "Preferences", "keep_awake", "preference",
+            "'on' or 'off' (while Row-Bot keeps going and the computer is plugged in; the screen still turns off)",
+            _switch_setting("preferences", "keep_awake", ("keep_awake",),
+                            lambda on: ("The computer stays awake while Row-Bot keeps going and it's plugged in."
+                                        if on else "The computer sleeps as usual while Row-Bot keeps going.")),
+            _switch_now("preferences", "keep_awake")),
     # Downloads the person asks for: only the person approves them, under every level.
     Setting("voice_setup", "Talk", "voice", "Voice", "talk", "download",
             "'now' downloads what Talk, Dictate and spoken replies still need (row_bot_status 'voice' lists it)",
@@ -1625,9 +1796,17 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("speech_model", "Talk", "voice", "Voice", "talk", "download",
             "'recommended' (the faster model that suits this computer) or a model's name; downloads it and Talk "
             "listens with it", _prepare_speech_model),
-    Setting("search_model", "Search model", "documents", "Documents", "embedding", "download",
+    Setting("search_model", "Search model", "models", "Models", "search-model", "download",
             "'now' downloads the local model that searches documents and memory, when it isn't there",
             _prepare_search_model),
+    # No Settings row to point at: Payments is a preview's page, kept out of Settings search.
+    Setting("pause_payments", "Pause payments", "", "", "", "preference",
+            "'now' pauses every payment at once and stops those not yet sent (the kill switch); resuming is the "
+            "person's own, in Settings › Payments", _prepare_pause_payments, offered=_payments_offered),
+    Setting("restart_channel", "Restart a chat app", "apps", "Apps", "", "repair",
+            "a chat app's id or name (telegram, discord, slack, whatsapp, sms, or a package's), when it's set up and "
+            "meant to be running: it stops and starts again, keeping its settings and pairing, and sends nothing",
+            _prepare_restart_channel),
     Setting("log_detail", "Log detail", "system", "System", "logging.level", "preference",
             "debug, info, warning or error", _prepare_log_detail, _log_now),
     Setting("open_logs", "Log detail", "system", "System", "logging.level", "repair",
@@ -1682,7 +1861,10 @@ def connect_card(value: str) -> str:
     """
     from row_bot.providers.catalog import PROVIDER_DEFINITIONS
 
-    providers = {provider_id: definition.display_name for provider_id, definition in PROVIDER_DEFINITIONS.items()}
+    from row_bot.hosting import official_chatgpt_sign_in
+
+    providers = {provider_id: definition.display_name for provider_id, definition in PROVIDER_DEFINITIONS.items()
+                 if provider_id != "chatgpt_siwc" or official_chatgpt_sign_in()}
     provider_id = _pick(value, providers)
     if provider_id is None:
         raise SettingRefused(f"'{value}' isn't a provider Row-Bot knows. Use one of: {', '.join(providers)}.")
@@ -1703,6 +1885,19 @@ _CARDS: dict[str, Callable[[str], str]] = {"connect_provider": connect_card}
 
 BY_ID = {setting.id: setting for setting in SETTINGS}
 IDS = (*BY_ID, *_CARDS)
+
+
+def search_words() -> tuple[str, ...]:
+    """What tool_search finds row_bot_update_setting by: each offered setting's id and label ("pause_payments",
+    "Pause payments"), as bound, so a setting that isn't offered here isn't found either."""
+    offered = offered_ids()
+    return tuple(word for key in offered for word in (key, BY_ID[key].label if key in BY_ID else ""))
+
+
+def offered_ids() -> tuple[str, ...]:
+    """The ids the model may name now. A setting offered only to some installations (Payments' preview) is left out
+    elsewhere, so its name never reaches the model's tool schema."""
+    return tuple(key for key in IDS if key not in BY_ID or BY_ID[key].offered is None or BY_ID[key].offered())
 # Names the settings had before (U2), still understood.
 ALIASES = {"context_size": "local_model_context", "cloud_context_size": "cloud_reading_limit"}
 
@@ -1733,6 +1928,9 @@ def approval_payload(change: Change) -> dict:
     payload["change"] = {"label": change.label, "where": change.where, "href": change.href,
                          "before": change.before.words if change.before else "", "after": change.after.words,
                          "tier": change.tier}
+    if change.action:  # Asked as the action it is: "{after}?", its verb, and what it says either way.
+        payload["change"]["action"] = {"verb": change.action.verb, "doing": change.action.doing,
+                                       "declined": change.cancelled}
     if change.setup:
         payload["setup"] = change.setup
     return payload
@@ -1756,7 +1954,7 @@ _UNDO_WORDS = ("label", "where", "href", "before", "after")
 def undo_line(change: Change) -> str:
     """The call that puts the setting back, with the change in words: for Row-Bot, and for the step's card
     and its Undo button."""
-    if change.before is None:
+    if change.before is None or not change.undoable:
         return ""
     return UNDO_PREFIX + json.dumps({"setting": change.setting, "value": change.before.canonical,
                                      "now": change.after.canonical, "label": change.label, "where": change.where,
@@ -1862,6 +2060,8 @@ def describe() -> str:
     lines = ["**Settings Row-Bot can change** (row_bot_update_setting; the chat's approval level decides who "
              "approves, and each change can be undone; a download is approved only by the person and isn't undone)"]
     for setting in SETTINGS:
+        if setting.offered is not None and not setting.offered():
+            continue
         now = ""
         if setting.current is not None:
             try:
@@ -1870,10 +2070,15 @@ def describe() -> str:
                 now = f" Now: unavailable ({exc})."
         where = f" [{setting.where.removeprefix('Settings › ')}]({setting.href})" if setting.href else ""
         lines.append(f"- {setting.id}: {setting.label}{where}.{now} Takes {setting.takes}.")
+    from row_bot.hosting import official_chatgpt_sign_in
+
+    official = (" chatgpt_siwc (OpenAI's official ChatGPT sign-in: chat on paid plans),"
+                if official_chatgpt_sign_in() else "")
     lines.append("- connect_provider: a card that opens a model provider in [Models](/settings/models), where the "
                  "person adds its key or signs in (never in the chat). Takes a provider id: openai, anthropic, "
-                 "google, xai, openrouter, codex (ChatGPT sign-in), claude_subscription (Claude plan), xai_oauth "
-                 "(Grok sign-in), ollama_cloud, requesty, minimax and others in Models.")
+                 f"google, xai, openrouter, codex (ChatGPT sign-in: every plan, chat and pictures),{official} "
+                 "claude_subscription (Claude plan), xai_oauth (Grok sign-in), ollama_cloud, requesty, minimax and "
+                 "others in Models.")
     lines.append(
         "Row-Bot never changes these, only shows where they are: approval levels (apart from making this chat "
         "stricter), keys and sign-ins, devices and "

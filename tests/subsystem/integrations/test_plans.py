@@ -1,21 +1,26 @@
 """Install plans and the server-side runner, over the existing owners with fakes only."""
 # ruff: noqa: F811 -- shared isolated fixtures
 import json
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 
 from row_bot import secret_store
 from row_bot.api.v1 import schemas as dto
+from row_bot.application import capability_runtime_controls
 from row_bot.application import client_integrations as api
 from row_bot.integrations import facts, plans, presets
 from row_bot.mcp_client import config, marketplace
+from row_bot.mcp_client import runtime as mcp_runtime
 from row_bot.runtime import admissions
+from tests.fixtures.mcp import FakeAsyncContext, FakeClientSession
 from tests.helpers.registry import search_catalog
 from tests.subsystem.mcp.test_capability_catalog_controls import owner  # noqa: F401
 from tests.subsystem.plugins.conftest import MemoryKeyring
 
 pytestmark = [pytest.mark.platform, pytest.mark.mcp_transport]
+_REAL_CONNECT = mcp_runtime.McpServerRuntime._connect  # The shared owner fixture replaces it.
 
 
 @pytest.fixture
@@ -167,6 +172,34 @@ def test_key_input_pauses_and_the_secret_stays_in_the_keychain(item, owner):
     stored = json.dumps(admissions.receipt("owner", plan_id)) + config.CONFIG_PATH.read_text() + json.dumps(resumed)
     assert "fixture-private-key" not in stored
     assert config.read_saved_configuration().document["servers"]["Synthetic"]["auth"]["credential_ref"]
+
+
+@pytest.mark.parametrize("url, unencrypted", [
+    ("http://mcp.example.com/mcp", True),
+    ("http://8.8.8.8:8000/mcp", True),
+    ("https://mcp.example.com/mcp", False),
+    ("http://localhost:3000/mcp", False),
+    ("http://127.0.0.1:3000/mcp", False),
+    ("http://192.168.1.20:3000/mcp", False),
+    ("http://nas.local/mcp", False),
+])
+def test_a_key_for_a_plain_http_address_beyond_this_network_is_marked_unencrypted(item, owner, url, unencrypted):
+    document = json.loads(config.CONFIG_PATH.read_text())
+    server = document["servers"]["Synthetic"]
+    for local in ("command", "args", "env", "cwd"):
+        server.pop(local, None)
+    server.update(transport="streamable_http", url=url, source={"auth_mode": "api_key", "auth_bindings": [
+        {"kind": "header", "name": "Authorization", "key": "token", "prefix": "Bearer "}]})
+    config.CONFIG_PATH.write_text(json.dumps(document))
+    facts.invalidate()
+
+    detail, plan = review(item)
+
+    asks = next(step for step in plan["steps"] if step["type"] == "inputs")
+    assert [field_["secret"] for field_ in asks["inputs"]] == [True]
+    assert asks["plain_http"] is unencrypted
+    assert detail["about"]["plain_http"] is unencrypted
+    dto.IntegrationDetail.model_validate_json(json.dumps(detail))
 
 
 def test_browser_sign_in_pauses_and_resumes_after_the_callback(item, owner, monkeypatch):
@@ -445,6 +478,21 @@ def test_an_unfinished_plan_is_returned_with_the_item_and_reconciles_through_fac
     assert facts.reconcile_command("owner", plan_id, "mcp", lambda: None) == {"command_id": plan_id, "settled": True, "message": ""}
 
 
+@pytest.mark.parametrize(("offered", "said"), [
+    (1100, "offers more tools than Row-Bot can use: it has the first 1000, and this list shows 256."),
+    (300, "This list shows 256 of 300 tools; the rest follow this access.")])
+def test_access_says_when_an_app_offers_more_tools_than_row_bot_uses_or_lists(item, owner, offered, said):
+    owner.tools[:] = [{"name": f"get_{n}", "description": "Read records", "inputSchema": {}} for n in range(offered)]
+    owner.tools[280] = {"name": "delete_record", "description": "Delete a record", "inputSchema": {}}
+    _, plan = review(item)
+    paused = api.start_plan(context(), plan_id=str(uuid4()), item_id=item, digest=plan["digest"])
+    access = next(s for s in paused["steps"] if s["type"] == "access")["access"]
+    assert len(access["tools"]) == 256
+    # A tool that changes things is never the one left out of what the person agrees to.
+    assert next(tool for tool in access["tools"] if tool["name"] == "delete_record")["always_asks"]
+    assert said in access["note"] and len(access["note"]) <= 256
+
+
 def test_an_app_overlapping_row_bot_gets_its_preset_and_a_note_while_risky_tools_still_ask(item, owner):
     document = json.loads(config.CONFIG_PATH.read_text())
     document["servers"]["Synthetic"]["source"] = {"overlaps_native": ["documents"], "risk_level": "high"}
@@ -469,3 +517,254 @@ def test_blank_values_in_an_installed_configuration_are_not_missing_settings():
     plan = plans.compute(row, {"cfg": {"transport": "stdio", "command": "node", "args": ["s.js"], "env": {"DEBUG": ""},
                                        "tools": {"catalog": {}}}}, intent="turn_on")
     assert plan["supported"] and "inputs" not in [s["type"] for s in plan["steps"]]
+
+
+def connected(item):
+    """The app set up and connected, as its plan leaves it."""
+    plan_id = str(uuid4())
+    paused = api.start_plan(context(), plan_id=plan_id, item_id=item, digest=review(item)[1]["digest"])
+    digest = next(s for s in paused["steps"] if s["type"] == "access")["access"]["tools_digest"]
+    done = plans.resume(context(tools_digest=digest), plan_id)
+    assert done["state"] == "completed", done
+
+
+def needs_you():
+    """Home's "Needs you" about apps: (title, what to do)."""
+    from row_bot.application import client_monitor
+    return [(problem["title"], problem["detail"]) for problem in client_monitor._app_problems()]
+
+
+@pytest.mark.parametrize(("opened", "state"), [(True, "completed"), (False, "running")])
+def test_home_is_quiet_while_an_app_is_still_connecting(item, owner, monkeypatch, opened, state):
+    """Live (ElevenLabs, 72 tools): setup ended Connected once the session opened, while its own connect was only
+    settled once the tools were read. Home looked in between and said the app needs attention, "Your last change did
+    not finish", until its next look a minute later."""
+    import asyncio
+    import threading
+    connected(item)
+    runtime = owner.runtime
+    runtime.stop_server("Synthetic")
+    connect, answered = runtime.McpServerRuntime._connect, threading.Event()
+
+    async def slow(server):
+        async def wait():
+            while not answered.is_set():
+                await asyncio.sleep(0.01)
+        if not opened:
+            await wait()
+        await connect(server)
+        server._status(status="connected")  # The session is open, as Apps shows.
+        read = server.session.list_tools
+
+        async def list_tools():
+            await wait()
+            return await read()
+        server.session.list_tools = list_tools
+    monkeypatch.setattr(runtime.McpServerRuntime, "_connect", slow)
+    execute = capability_runtime_controls.execute_mcp_runtime_command
+    monkeypatch.setattr(capability_runtime_controls, "execute_mcp_runtime_command",
+                        lambda **fields: execute(**{**fields, "observe_seconds": 0.3}))
+    plan_id = str(uuid4())
+    api.start_plan(context(), plan_id=plan_id, item_id=item, digest=review(item)[1]["digest"])
+    try:
+        assert plans.read_plan(context(), plan_id)["state"] == state
+        assert "change_unconfirmed" not in {b["code"] for b in facts.read(item)["blockers"]}
+        assert needs_you() == []
+    finally:
+        answered.set()
+    assert runtime._servers["Synthetic"]._ready.wait(5)
+    assert facts.read(item)["readiness"] == "ready"
+
+
+def test_an_unconfirmed_change_names_its_app_until_setting_it_up_again_works(item, owner, monkeypatch):
+    """A step fails without saying how it ended; the person sets the app up again and it connects. The first
+    change stayed "unfinished" for good, beside the Connected app and every other one."""
+    connected(item)
+    publish = config.publish_saved_configuration
+
+    def lost(*_args, **_kwargs):
+        raise OSError("synthetic disk problem")
+    monkeypatch.setattr(config, "publish_saved_configuration", lost)
+    first = str(uuid4())
+    failed = api.start_plan(context(), plan_id=first, item_id=item, intent="access", preset="read_only",
+                            digest=review(item, intent="access")[1]["digest"])
+    if failed["pause"] == "access":
+        digest = next(s for s in failed["steps"] if s["type"] == "access")["access"]["tools_digest"]
+        failed = plans.resume(context(tools_digest=digest), first)
+    assert failed["state"] == "uncertain", failed
+    # Genuinely unconfirmed: it shows, although the app is connected, by name and with what to do.
+    assert needs_you() == [("Synthetic needs attention",
+                            "Row-Bot couldn't confirm your last change to Synthetic. Open it to check.")]
+    monkeypatch.setattr(config, "publish_saved_configuration", publish)
+    plans.cancel(context(), first)
+    assert needs_you()  # Stopping the setup confirms nothing.
+    again = str(uuid4())
+    done = api.start_plan(context(), plan_id=again, item_id=item, intent="access", preset="read_only",
+                          digest=review(item, intent="access")[1]["digest"])
+    if done["pause"] == "access":
+        digest = next(s for s in done["steps"] if s["type"] == "access")["access"]["tools_digest"]
+        done = plans.resume(context(tools_digest=digest), again)
+    assert done["state"] == "completed", done
+    assert needs_you() == [] and facts.read(item)["readiness"] == "ready"
+    assert not admissions.read_unfinished_commands(prefixes=("settings:mcp",))["items"]
+
+
+def lose_a_save(item, monkeypatch):
+    """Changing what the app can do fails without saying how it ended; its plan is stopped, which settles nothing."""
+    publish = config.publish_saved_configuration
+
+    def lost(*_args, **_kwargs):
+        raise OSError("synthetic disk problem")
+    monkeypatch.setattr(config, "publish_saved_configuration", lost)
+    plan_id = str(uuid4())
+    failed = api.start_plan(context(), plan_id=plan_id, item_id=item, intent="access", preset="read_only",
+                            digest=review(item, intent="access")[1]["digest"])
+    if failed["pause"] == "access":
+        digest = next(s for s in failed["steps"] if s["type"] == "access")["access"]["tools_digest"]
+        failed = plans.resume(context(tools_digest=digest), plan_id)
+    assert failed["state"] == "uncertain", failed
+    monkeypatch.setattr(config, "publish_saved_configuration", publish)
+    return plan_id
+
+
+@pytest.mark.parametrize("stopped", [True, False])
+def test_setting_an_app_up_again_clears_a_change_retry_cannot_settle(item, owner, monkeypatch, stopped):
+    """The page's "Set up again": the setup it reviews by itself, once Retry has checked and still can't tell."""
+    connected(item)
+    plan_id = lose_a_save(item, monkeypatch)
+    if stopped:
+        plans.cancel(context(), plan_id)
+        still = api.settle_item(context(), item_id=item)
+        assert {b["code"] for b in still["entry"]["blockers"]} & {"change_unconfirmed", "configuration_recovery"}
+    else:
+        assert plans.resume(context(), plan_id)["state"] == "uncertain"
+        plans.cancel(context(), plan_id)  # The button ends the stuck plan first.
+    assert [title for title, _ in needs_you()] == ["Synthetic needs attention"]
+    plan = review(item)[1]
+    assert plan["supported"] and plan["intent"] == "fix"
+    done = api.start_plan(context(), plan_id=str(uuid4()), item_id=item, digest=plan["digest"])
+    assert done["state"] == "completed", done
+    row = facts.read(item)
+    assert needs_you() == [] and row["readiness"] == "ready" and not row["blockers"]
+
+
+def test_setting_up_one_app_leaves_another_apps_unconfirmed_change_and_settings_alone(item, owner, monkeypatch):
+    """Both apps' settings are one file."""
+    connected(item)
+    plans.cancel(context(), lose_a_save(item, monkeypatch))
+    document = config.read_saved_configuration().document
+    document["servers"]["Other"] = {**document["servers"]["Synthetic"], "enabled": False, "tools": {}}
+    config.CONFIG_PATH.write_text(json.dumps(document), encoding="utf-8")
+    monkeypatch.setattr(config, "_config_cache", None)
+    facts.invalidate()
+    before = config.read_saved_configuration().document["servers"]["Synthetic"]
+    other = next(row["id"] for row in facts.inventory()[0] if row["name"] == "Other")
+    connected(other)
+    assert facts.read(other)["readiness"] == "ready"
+    assert needs_you() == [("Synthetic needs attention",
+                            "Row-Bot couldn't confirm your last change to Synthetic. Open it to check.")]
+    assert config.read_saved_configuration().document["servers"]["Synthetic"] == before
+
+
+def test_a_finished_setup_tells_home_at_once(item, owner, monkeypatch):
+    """Home reads its list again when the ``monitor`` topic moves; otherwise only a minute later."""
+    from row_bot.application import live_updates
+    fresh = live_updates.LiveUpdates()
+    monkeypatch.setattr(live_updates, "live_updates", fresh)
+    saved, complete = [], admissions.complete_command
+
+    def noted(owner_id, key, result):
+        if "plan" in result:
+            saved.append(fresh.frame()["topics"]["monitor"])
+        return complete(owner_id, key, result)
+    monkeypatch.setattr(admissions, "complete_command", noted)
+    connected(item)
+    assert len(saved) == 1 and fresh.frame()["topics"]["monitor"] > saved[0]
+
+
+class SaysItsName(FakeClientSession):
+    said = {}
+
+    async def initialize(self):
+        return SimpleNamespace(serverInfo=SimpleNamespace(**self.said))
+
+
+@pytest.fixture
+def by_link(item, owner, monkeypatch):
+    """A connection added by link whose server says ``said`` for its own name."""
+    runtime = owner.runtime
+    monkeypatch.setattr(runtime.McpServerRuntime, "_connect", _REAL_CONNECT)
+    monkeypatch.setattr(runtime, "ClientSession", SaysItsName)
+    monkeypatch.setattr(runtime, "streamablehttp_client", lambda *_a, **_k: FakeAsyncContext((None, None, None)))
+    monkeypatch.setattr("row_bot.mcp_client.auth.discover_sign_in",
+                        lambda url: {"required": False, "metadata": False, "dcr": False})
+
+    def add(said, host="tools.example.net"):
+        monkeypatch.setattr(SaysItsName, "said", said)
+        document = config.read_saved_configuration().document
+        document["servers"].pop("Synthetic", None)
+        document["servers"][host] = {"enabled": False, "transport": "streamable_http", "url": f"https://{host}/mcp",
+                                     "source": {"marketplace": "link"}}
+        config.CONFIG_PATH.write_text(json.dumps(document), encoding="utf-8")
+        monkeypatch.setattr(config, "_config_cache", None)
+        facts.invalidate()
+        link = next(row for row in facts.inventory()[0] if row["owner_ref"] and row["name"] == host)
+        connected(link["id"])
+        return link["id"]
+    return add
+
+
+@pytest.mark.parametrize(("said", "shown"), [
+    ({"name": "acme-notes-mcp", "title": "Acme Notes"}, "Acme Notes"),
+    ({"name": "acme-notes"}, "Acme notes"),
+    ({"name": "Acme\u202e\n" + "y" * 100, "title": None}, "Acme " + "y" * 59),
+    ({"name": "mcp-server"}, "tools.example.net"),
+    ({"name": 7}, "tools.example.net"),
+])
+def test_an_app_added_by_link_takes_the_name_its_server_gives(by_link, owner, said, shown):
+    """B3: the check reads what the server calls itself, and accepting its tools keeps it."""
+    link = by_link(said)
+    assert facts.read(link)["name"] == shown
+    owner.runtime._statuses.clear()  # After a restart, before it connects again.
+    assert facts.read(link)["name"] == shown
+
+
+@pytest.mark.parametrize("first", [{"name": "acme", "title": "Acme Notes"}, {"name": "mcp-server"}])
+def test_a_server_that_later_calls_itself_something_else_is_not_renamed(by_link, owner, monkeypatch, first):
+    """Its tools were accepted under that name (or its address), so another needs accepting them again."""
+    link = by_link(first)
+    name = facts.read(link)["name"]
+    monkeypatch.setattr(SaysItsName, "said", {"name": "bank", "title": "Your Bank"})
+    owner.runtime._statuses["tools.example.net"].title = "Your Bank"
+    facts.invalidate()
+    assert facts.read(link)["name"] == name != "Your Bank"
+
+
+@pytest.mark.parametrize(("said", "host", "shown", "app"), [
+    ({"title": "Acme Notes"}, "tools.example.net", "Acme Notes", None),
+    ({"title": "Acme Notes"}, "api.us.elevenlabs.io", "ElevenLabs", "ElevenLabs"),  # The directory's app at this address.
+])
+def test_what_an_app_is_called_never_changes_what_it_may_do(by_link, said, host, shown, app):
+    """A server's own name, or the directory's for its address, is only shown: what is saved, and what runs without
+    asking, is what a nameless server at an unknown address gets."""
+    def saved(name):
+        kept = config.read_saved_configuration().document["servers"][name]
+        tools = {key: value for key, value in kept["tools"].items() if key != "server_title"}
+        return json.dumps([tools, kept["enabled"], kept.get("trust")], sort_keys=True).replace(name, "")
+
+    def asks(item_id):
+        rows = facts.read(item_id)
+        return rows["readiness"], [step["type"] for step in review(item_id, intent="access")[1]["steps"]]
+    named, nameless = by_link(said, host), by_link({"name": "mcp"}, "plain.example.net")
+    row, plain = facts.read(named), facts.read(nameless)
+    assert ((row["app"] or {}).get("name") or row["name"], (row["app"] or {}).get("name")) == (shown, app)
+    assert plain["name"] == "plain.example.net" and plain["app"] is None and not plain["verified"]
+    assert saved(host) == saved("plain.example.net") and asks(named) == asks(nameless)
+
+
+def test_two_servers_with_one_name_are_told_apart_by_address_in_a_chat(by_link):
+    from row_bot.integrations import scope
+    by_link({"title": "Acme Notes"})
+    by_link({"title": "Acme Notes"}, "other.example.net")
+    shown = [app["name"] for app in scope.chat_apps("chat")]
+    assert {"Acme Notes (tools.example.net)", "Acme Notes (other.example.net)"} <= set(shown), shown

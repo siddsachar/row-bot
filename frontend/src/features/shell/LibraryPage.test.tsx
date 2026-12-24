@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { MemoryRouter } from 'react-router-dom';
@@ -44,11 +44,13 @@ function Shell({ newChat }: { newChat: () => void }) {
   );
 }
 
-async function renderPage(path = '/library') {
-  const controller = new ClientController(
-    new FixtureTransport({ conversationCount: 3 }),
-    () => 1,
-  );
+async function renderPage(
+  path = '/library',
+  prepare?: (transport: FixtureTransport) => void,
+) {
+  const transport = new FixtureTransport({ conversationCount: 3 });
+  prepare?.(transport);
+  const controller = new ClientController(transport, () => 1);
   clients.push(controller);
   await controller.start();
   const newChat = vi.fn();
@@ -110,6 +112,46 @@ it('a phone opens a Library link to Media as Files with its Media chip on', asyn
       { name: 'Media' },
     ),
   ).toBeChecked();
+});
+
+it("a phone opened from a project's page keeps to that project, says so, and one tap shows every chat (5.6 P6)", async () => {
+  onPhone();
+  const user = userEvent.setup();
+  let titles: string[] = [];
+  await renderPage('/library?project=p-novel', (transport) => {
+    titles = transport.conversations.map((row) => row.title);
+    transport.projectsData.push({
+      id: 'p-novel',
+      name: 'Novel',
+      icon: 'book',
+      colour: 'violet',
+      description: '',
+      instructions: '',
+      defaults: {},
+      revision: '1',
+      created_at: '2026-12-01T09:00:00',
+      updated_at: '2026-12-01T09:00:00',
+      archived: false,
+      chat_count: 1,
+      last_used_at: '2026-12-01T09:00:00',
+    });
+    transport.conversations[0].project_id = 'p-novel';
+  });
+  expect(await screen.findByText('In Novel')).toBeVisible();
+  const chats = () =>
+    screen.getAllByRole('link', {
+      name: (name) => titles.some((title) => name.startsWith(title)),
+    });
+  await waitFor(() => expect(chats()).toHaveLength(1));
+  expect(chats()[0]).toHaveAccessibleName(new RegExp(`^${titles[0]}`));
+  expect(screen.getByRole('searchbox', { name: 'Search Novel' })).toBeVisible();
+  // The projects row leads elsewhere; while kept to one project it stays away.
+  expect(screen.queryByRole('link', { name: 'All projects' })).toBeNull();
+
+  await user.click(screen.getByRole('button', { name: 'Show every chat' }));
+  await waitFor(() => expect(chats()).toHaveLength(3));
+  expect(screen.queryByText('In Novel')).toBeNull();
+  expect(screen.getByRole('link', { name: 'All projects' })).toBeVisible();
 });
 
 it('desktop keeps the Library title and its three segments, and fills no header slot', async () => {

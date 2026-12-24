@@ -11,7 +11,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { RecordingView } from '../../api/types';
 import { forgetMediaPreviews } from './MediaPreview';
 import { RecordingCard } from './RecordingCard';
-import { cardOf } from './TranscriptCards';
+import { UnlistedRecordings, cardOf } from './TranscriptCards';
 import {
   RecordingIoContext,
   clockWords,
@@ -323,6 +323,129 @@ it('names its states in plain words', () => {
   expect(stoppedWords(view({ stopped_by: 'quit' }))).toBe(
     'Stopped when Row-Bot closed',
   );
+  expect(stoppedWords(view({ stopped_by: 'turn_ended' }))).toBe(
+    'Stopped when the reply ended',
+  );
+  expect(stoppedWords(view({ stopped_by: 'idle' }))).toBe(
+    'Stopped after 10 minutes with no change on the page',
+  );
+  expect(stoppedWords(view({ max_seconds: 3600, stopped_by: 'limit' }))).toBe(
+    'Stopped at its 60-minute limit',
+  );
+});
+
+it('shows a running recording no card in the transcript shows, with Stop, until it ends (5.6)', async () => {
+  // The reply that started it isn't among the rows loaded: nothing else in the chat shows it.
+  const current = [
+    view({ recording_id: 'rec-0000aaaa', seconds: 3600 * 19 }),
+    view({ recording_id: 'rec-0000bbbb', seconds: 30 }),
+    view({ recording_id: 'rec-0000cccc', seconds: 1 }),
+    view({ recording_id: 'rec-0000dddd', status: 'saved', seconds: 90 }),
+  ];
+  const recordings = io(current);
+  render(
+    <RecordingIoContext.Provider value={recordings}>
+      <UnlistedRecordings
+        conversation="conversation-a"
+        shown={new Set(['recording:rec-0000bbbb'])}
+      />
+    </RecordingIoContext.Provider>,
+  );
+
+  const card = await screen.findByRole('group', {
+    name: 'Browser recording: Recording · 19:00:00',
+  });
+  expect(
+    within(card).getByRole('button', { name: 'Stop' }),
+  ).toBeInTheDocument();
+  expect(screen.getAllByRole('group')).toHaveLength(1);
+  expect(recordings.load).toHaveBeenCalledWith(
+    'conversation-a',
+    expect.anything(),
+  );
+
+  fireEvent.click(within(card).getByRole('button', { name: 'Stop' }));
+  await waitFor(() =>
+    expect(recordings.stop).toHaveBeenCalledWith('rec-0000aaaa'),
+  );
+  await waitFor(() => expect(screen.queryAllByRole('group')).toHaveLength(0));
+});
+
+it.each([
+  ['during the turn that is running', 'turn-1', true],
+  ['in a turn that has already ended', 'turn-1', false],
+])(
+  'shows a recording with no card that started after the chat was read, %s',
+  async (_when, turn, running) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const current: RecordingView[] = [];
+      const recordings = io(current);
+      const chat = (props: { turn: string; running: boolean }) => (
+        <RecordingIoContext.Provider value={recordings}>
+          <UnlistedRecordings
+            conversation="conversation-a"
+            shown={new Set()}
+            {...props}
+          />
+        </RecordingIoContext.Provider>
+      );
+      // The turn is known before its recording starts, and the chat reads an empty list.
+      const { rerender } = render(chat({ turn: running ? turn : '', running }));
+      await act(() => vi.advanceTimersByTimeAsync(100));
+      expect(recordings.load).toHaveBeenCalled();
+      expect(screen.queryAllByRole('group')).toHaveLength(0);
+
+      current.push(view({ seconds: 12 }));
+      rerender(chat({ turn, running }));
+      await act(() => vi.advanceTimersByTimeAsync(6_000));
+
+      const card = screen.getByRole('group', {
+        name: /^Browser recording: Recording/,
+      });
+      expect(
+        within(card).getByRole('button', { name: 'Stop' }),
+      ).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
+it('asks for recordings again only while a turn runs', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const recordings = io([]);
+    render(
+      <RecordingIoContext.Provider value={recordings}>
+        <UnlistedRecordings
+          conversation="conversation-a"
+          shown={new Set()}
+          turn="turn-1"
+          running={false}
+        />
+      </RecordingIoContext.Provider>,
+    );
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    const reads = recordings.load.mock.calls.length;
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(recordings.load).toHaveBeenCalledTimes(reads);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("lists no chat's recordings without a chat", async () => {
+  const recordings = io([view()]);
+  const { container } = render(
+    <RecordingIoContext.Provider value={recordings}>
+      <UnlistedRecordings conversation={null} shown={new Set()} />
+    </RecordingIoContext.Provider>,
+  );
+
+  await act(async () => new Promise((settle) => setTimeout(settle, 0)));
+  expect(recordings.load).not.toHaveBeenCalled();
+  expect(container).toBeEmptyDOMElement();
 });
 
 it('reads the step that started or stopped a recording as its card', () => {
@@ -339,4 +462,42 @@ it('reads the step that started or stopped a recording as its card', () => {
     'Changed the page size',
   );
   expect(stepVerb('Browser Navigate', 'succeeded')).toBe('Opened page');
+});
+
+it('never gives up reading a recording that may be running: it tries again, waiting longer, until a read answers (5.6)', async () => {
+  vi.useFakeTimers();
+  const recordings = io([view({ seconds: 3600 })]);
+  const answer = recordings.load.getMockImplementation()!;
+  let failures = 7;
+  recordings.load.mockImplementation(async () => {
+    if (failures > 0) {
+      failures -= 1;
+      throw new Error('Row-Bot is not answering');
+    }
+    return answer();
+  });
+  renderCard(recordings);
+  await act(async () => vi.advanceTimersByTimeAsync(0));
+  expect(recordings.load).toHaveBeenCalledTimes(1);
+  expect(
+    screen.getByText("Couldn't check this recording."),
+  ).toBeInTheDocument();
+
+  // 1 s, 2 s, 4 s, 8 s, 16 s, then 30 s at most between tries.
+  for (const wait of [1000, 2000, 4000, 8000, 16_000, 30_000]) {
+    const before = recordings.load.mock.calls.length;
+    await act(async () => vi.advanceTimersByTimeAsync(wait - 1));
+    expect(recordings.load).toHaveBeenCalledTimes(before);
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(recordings.load).toHaveBeenCalledTimes(before + 1);
+  }
+  expect(failures).toBe(0);
+
+  await act(async () => vi.advanceTimersByTimeAsync(30_000));
+  const card = screen.getByRole('group', {
+    name: 'Browser recording: Recording · 1:00:00',
+  });
+  expect(
+    within(card).getByRole('button', { name: 'Stop' }),
+  ).toBeInTheDocument();
 });

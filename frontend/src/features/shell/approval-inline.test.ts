@@ -1,6 +1,11 @@
 import { expect, it } from 'vitest';
 import type { ApprovalView } from '../../api/types';
-import { answeredWords, answersInline, answerWords } from './approval-inline';
+import {
+  actionWords,
+  answeredWords,
+  answersInline,
+  answerWords,
+} from './approval-inline';
 
 const view = (parts: Partial<ApprovalView>) =>
   ({
@@ -33,4 +38,34 @@ it('names a download card’s buttons by what they do, and every other card’s 
     'Not installed.',
   );
   expect(answeredWords(view({}), 'reject')).toBe('Denied.');
+});
+
+it('words a setting change as a change, and an action as the action', () => {
+  const change = {
+    label: 'Live voice',
+    where: '',
+    href: '',
+    before: 'Marin',
+    after: 'Cedar',
+  };
+  expect(actionWords(view({ setting_change: change }))).toBe(
+    'Change Live voice?',
+  );
+  expect(
+    actionWords(
+      view({
+        setting_change: {
+          ...change,
+          label: 'Dream Cycle',
+          before: '',
+          after: 'Run the Dream Cycle now',
+          action: {
+            verb: 'Run',
+            doing: 'Running the Dream Cycle…',
+            declined: "The Dream Cycle didn't run.",
+          },
+        },
+      }),
+    ),
+  ).toBe('Run the Dream Cycle now?');
 });

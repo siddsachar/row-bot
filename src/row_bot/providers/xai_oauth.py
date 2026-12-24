@@ -7,7 +7,6 @@ import json
 import os
 import re
 import secrets
-import time
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -390,135 +389,13 @@ def wait_for_xai_oauth_loopback_authorization(
     receive_timeout: float | None = None,
 ) -> XAIOAuthAuthorization:
     """Wait for one xAI OAuth loopback callback and return a validated authorization."""
-    from http.server import BaseHTTPRequestHandler, HTTPServer
-    from socketserver import TCPServer
-    import html
-    import io
-    import webbrowser
+    from row_bot.providers.loopback import wait_for_loopback_callback
 
-    parsed_redirect = urlparse(flow.redirect_uri)
-    host = parsed_redirect.hostname or ""
-    port = int(parsed_redirect.port or 0)
-    path = parsed_redirect.path or ""
-    if host != XAI_OAUTH_REDIRECT_HOST or path != XAI_OAUTH_REDIRECT_PATH or not port:
-        raise XAIOAuthError("xAI OAuth loopback redirect URI must use 127.0.0.1 and /callback.", kind="loopback_invalid_redirect")
-
-    result: dict[str, Any] = {}
-    redirect_base = f"http://{XAI_OAUTH_REDIRECT_HOST}:{port}{XAI_OAUTH_REDIRECT_PATH}"
-
-    def _write_page(handler: BaseHTTPRequestHandler, status_code: int, title: str, detail: str) -> None:
-        body = (
-            "<!doctype html><html><head><meta charset=\"utf-8\"><title>"
-            f"{html.escape(title)}</title></head><body>"
-            f"<h1>{html.escape(title)}</h1><p>{html.escape(detail)}</p>"
-            "</body></html>"
-        ).encode("utf-8")
-        handler.send_response(status_code)
-        handler.send_header("Content-Type", "text/html; charset=utf-8")
-        handler.send_header("Content-Length", str(len(body)))
-        handler.end_headers()
-        handler.wfile.write(body)
-
-    class _BoundedCallbackReader(io.RawIOBase):
-        """Strict clients cannot hold the listener with a trickled header."""
-        def __init__(self, connection: Any):
-            self.connection = connection
-            self.deadline = time.monotonic() + max(0.05, min(1.0, float(receive_timeout)))
-
-        def readable(self) -> bool:
-            return True
-
-        def readinto(self, buffer: Any) -> int:
-            remaining = self.deadline - time.monotonic()
-            if remaining <= 0 or (cancel_event is not None and cancel_event.is_set()):
-                raise TimeoutError("Sign-in callback receive ended.")
-            self.connection.settimeout(remaining)
-            size = self.connection.recv_into(buffer)
-            if time.monotonic() >= self.deadline or (cancel_event is not None and cancel_event.is_set()):
-                raise TimeoutError("Sign-in callback receive ended.")
-            return size
-
-    class _CallbackHandler(BaseHTTPRequestHandler):
-        def setup(self) -> None:
-            super().setup()
-            if receive_timeout is not None:
-                self.rfile.close()
-                self.rfile = io.BufferedReader(_BoundedCallbackReader(self.connection))
-
-        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002 - stdlib signature
-            return
-
-        def do_GET(self) -> None:  # noqa: N802 - stdlib callback
-            if receive_timeout is not None and (len(self.path.encode("utf-8")) > 16384 or (cancel_event is not None and cancel_event.is_set())):
-                _write_page(self, 400, "Sign-in unavailable", "Return to Row-Bot to continue.")
-                return
-            request = urlparse(self.path)
-            if request.path != XAI_OAUTH_REDIRECT_PATH:
-                result["error"] = XAIOAuthError(
-                    "xAI OAuth callback arrived on an unexpected path.",
-                    kind="loopback_bad_path",
-                )
-                _write_page(self, 404, "xAI Grok sign-in failed", "This callback path is not accepted by Row-Bot.")
-                return
-            callback_value = f"{redirect_base}?{request.query}" if request.query else redirect_base
-            try:
-                result["authorization"] = authorization_from_xai_oauth_callback(flow, callback_value)
-            except XAIOAuthError as exc:
-                result["error"] = exc
-                _write_page(self, 400, "xAI Grok sign-in failed", str(exc))
-                return
-            _write_page(self, 200, "xAI Grok connected", "You can close this browser tab and return to Row-Bot.")
-
-    class _LoopbackHTTPServer(HTTPServer):
-        allow_reuse_address = True
-
-        def get_request(self):
-            connection, address = super().get_request()
-            if receive_timeout is not None:
-                connection.settimeout(max(0.05, min(1.0, receive_timeout)))
-            return connection, address
-
-        def server_bind(self) -> None:
-            TCPServer.server_bind(self)
-            host, port = self.socket.getsockname()[:2]
-            self.server_name = str(host)
-            self.server_port = int(port)
-
-    try:
-        server = _LoopbackHTTPServer((XAI_OAUTH_REDIRECT_HOST, port), _CallbackHandler)
-    except OSError as exc:
-        raise XAIOAuthError(
-            f"xAI OAuth callback port {port} is unavailable. Close the process using it and try again.",
-            kind="loopback_port_unavailable",
-        ) from exc
-
-    timeout = float(timeout_seconds or XAI_OAUTH_TIMEOUT_SECONDS)
-    deadline = time.monotonic() + timeout
-    try:
-        if callable(ready_callback):
-            ready_callback()
-        if open_browser:
-            opener = browser_open or webbrowser.open
-            try:
-                opener(flow.authorization_url)
-            except Exception as exc:
-                raise XAIOAuthError(f"Could not open xAI Grok sign-in page: {exc}", kind="browser_open_failed") from exc
-        while time.monotonic() < deadline:
-            if cancel_event is not None and getattr(cancel_event, "is_set", lambda: False)():
-                raise XAIOAuthError("xAI OAuth loopback sign-in was cancelled.", kind="loopback_cancelled")
-            remaining = max(0.0, deadline - time.monotonic())
-            server.timeout = min(remaining, 0.25) if cancel_event is not None else remaining
-            server.handle_request()
-            if result.get("authorization") is not None or result.get("error") is not None:
-                break
-    finally:
-        server.server_close()
-
-    if isinstance(result.get("authorization"), XAIOAuthAuthorization):
-        return result["authorization"]
-    if isinstance(result.get("error"), XAIOAuthError):
-        raise result["error"]
-    raise XAIOAuthError("Timed out waiting for xAI Grok browser sign-in callback.", kind="loopback_timeout")
+    return wait_for_loopback_callback(
+        flow, authorization_from_xai_oauth_callback, path=XAI_OAUTH_REDIRECT_PATH, label="xAI Grok",
+        error=lambda message, kind: XAIOAuthError(message, kind=kind), default_timeout=XAI_OAUTH_TIMEOUT_SECONDS,
+        open_browser=open_browser, browser_open=browser_open, ready_callback=ready_callback,
+        cancel_event=cancel_event, timeout_seconds=timeout_seconds, receive_timeout=receive_timeout)
 
 
 def exchange_xai_oauth_authorization(

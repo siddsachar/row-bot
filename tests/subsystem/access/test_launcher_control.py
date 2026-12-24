@@ -13,6 +13,7 @@ from row_bot.access.launcher_control import (
     LauncherControlServer,
     LauncherControlStatus,
     _is_loopback,
+    request_allow_foreground,
     request_launcher_relaunch,
     request_launcher_restart,
     request_open_browser,
@@ -433,3 +434,50 @@ def test_buddys_stage_opens_and_closes_only_with_the_launch_secret() -> None:
     finally:
         no_window.stop()
     assert request_stage(True, environ={}).accepted is False
+
+
+def _post_body(port: int, token: str, nonce: str, path: str, body: bytes) -> int:
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{port}{path}", data=body, method="POST",
+        headers={"Authorization": f"Bearer {token}", LAUNCHER_CONTROL_NONCE_HEADER: nonce,
+                 "Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(request, timeout=2) as response:
+        return int(response.status)
+
+
+def test_allow_foreground_takes_only_a_process_id_and_only_with_the_launch_secret() -> None:
+    """Computer use (Windows): the server asks the launcher to have its window let Cua Driver's process bring an
+    app forward. Only with the secret, only a plain process id, and the window's answer is passed back."""
+    asked: list[int] = []
+    server = LauncherControlServer(lambda: None, allow_foreground=lambda pid: asked.append(pid) or pid == 5100,
+                                   open_window=lambda: True, quit_launcher=lambda: None, secret="f" * 43)
+    port = server.start()
+    environ = {LAUNCH_SECRET_ENV: server.secret, LAUNCHER_CONTROL_PORT_ENV: str(port)}
+    try:
+        for index, token in enumerate((server.open_token, server.quit_token, "wrong" * 9)):
+            with pytest.raises(urllib.error.HTTPError) as refused:
+                _post_body(port, token, f"t{index}" * 12, "/v1/allow-foreground", b'{"pid":5100}')
+            assert refused.value.code == 403
+        for index, body in enumerate((b"", b'{"pid":true}', b'{"pid":-1}', b'{"pid":0}', b'{"pid":"5100"}',
+                                      b'{"pid":5100.0}', b'{"pid":4294967296}', b'{"pid":5100,"x":1}', b"[5100]",
+                                      b"not json", b'{"pid":' + b"1" * 70 + b"}")):
+            with pytest.raises(urllib.error.HTTPError) as bad:
+                _post_body(port, server.secret, f"b{index:02d}" * 8, "/v1/allow-foreground", body)
+            assert bad.value.code == 400, body
+        assert asked == []
+        assert request_allow_foreground(5100, environ=environ).accepted
+        # The window wasn't in front, or the process isn't one the server started: refused.
+        assert request_allow_foreground(4242, environ=environ).status is LauncherControlStatus.REJECTED
+        assert asked == [5100, 4242]
+    finally:
+        server.stop()
+    no_window = LauncherControlServer(lambda: None, secret="g" * 43)
+    port = no_window.start()
+    try:
+        result = request_allow_foreground(5100, environ={LAUNCH_SECRET_ENV: no_window.secret,
+                                                         LAUNCHER_CONTROL_PORT_ENV: str(port)})
+        assert result.accepted is False
+    finally:
+        no_window.stop()
+    assert request_allow_foreground(5100, environ={}).status is LauncherControlStatus.UNAVAILABLE

@@ -40,6 +40,7 @@ import {
   hostOf,
   InputsForm,
   PlanProgress,
+  UnconfirmedBanner,
   usePlan,
 } from './SetupFlow';
 import {
@@ -246,6 +247,58 @@ function useAppSkills(app: AppRef | null) {
     return () => abort.abort();
   }, [controller, id, name]);
   return found;
+}
+
+/** What the service let its sign-in do, by name; what it asked for and wasn't given can be asked for again. */
+function SignInPermissions({
+  permissions,
+  busy,
+  onSignIn,
+}: {
+  permissions: NonNullable<IntegrationDetail['about']['permissions']>;
+  busy: boolean;
+  onSignIn: () => void;
+}) {
+  const { allowed, not_allowed: missing, needed } = permissions;
+  const listed = missing.slice(0, 3).map((item) => item.label);
+  const rest = missing.length - listed.length;
+  const list = (summary: string, items: typeof allowed) =>
+    items.length > 0 && (
+      <Disclosure summary={summary} meta={String(items.length)}>
+        <ul className="access-tools">
+          {items.map((item) => (
+            <li key={item.name}>
+              <strong>{item.label}</strong>
+            </li>
+          ))}
+        </ul>
+      </Disclosure>
+    );
+  return (
+    <>
+      {missing.length > 0 && (
+        <StatusLine
+          tone={needed === false ? 'neutral' : 'warning'}
+          action={
+            <Button
+              className="settings-link"
+              disabled={busy}
+              onClick={onSignIn}
+            >
+              Sign in again to allow more
+            </Button>
+          }
+        >
+          Not allowed: {listed.join(', ')}
+          {rest > 0 ? ` and ${rest} more` : ''}
+        </StatusLine>
+      )}
+      <div className="access-groups">
+        {list('Allowed when you signed in', allowed)}
+        {rest > 0 && list('Not allowed', missing)}
+      </div>
+    </>
+  );
 }
 
 /** An app that shows views in chat: they show unless switched off here (or for every app in Advanced). */
@@ -524,6 +577,10 @@ function Detail({
           : listed;
   const action = entry.next_action;
   const recovering = entry.blockers.some((b) => RECOVERING.includes(b.code));
+  // Still at it (connecting, signing in), or a change whose end Row-Bot can't tell.
+  const unconfirmed = entry.blockers.some(
+    (b) => b.code !== 'change_in_progress' && RECOVERING.includes(b.code),
+  );
   // What Fix fixes, in words: never a lone Fix button (B349).
   const blocking = entry.blockers.find(
     (b) => b.severity === 'blocking' && b.message,
@@ -663,7 +720,18 @@ function Detail({
           .
         </p>
       )}
-      {recovering && !control.plan && (
+      {recovering && !control.plan && unconfirmed && (
+        <UnconfirmedBanner
+          name={name}
+          still={still}
+          busy={settling || control.busy}
+          onRetry={() => void settle()}
+          onSetUpAgain={
+            entry.kind === 'mcp' ? () => void control.setUpAgain() : undefined
+          }
+        />
+      )}
+      {recovering && !control.plan && !unconfirmed && (
         <div className="app-banner" role="status">
           <span>
             {still
@@ -794,6 +862,13 @@ function Detail({
               <p className="settings-help">{about.access.note}</p>
             )}
             <ToolGroups tools={about.access.tools} />
+            {about.permissions && (
+              <SignInPermissions
+                permissions={about.permissions}
+                busy={control.busy || Boolean(control.plan)}
+                onSignIn={() => void control.apply('sign_in', {})}
+              />
+            )}
           </div>
           <AccessSheet
             open={changing}
@@ -994,7 +1069,7 @@ function Detail({
         description="Row-Bot checks the connection again after you save."
       >
         <InputsForm
-          step={{ inputs: settings }}
+          step={{ inputs: settings, plain_http: about.plain_http }}
           busy={control.busy}
           submitLabel="Save"
           secondary={<Button onClick={() => setEditing(false)}>Cancel</Button>}

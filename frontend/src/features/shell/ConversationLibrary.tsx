@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useId, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ChevronLeft,
   ChevronRight,
@@ -10,7 +10,9 @@ import {
   FileDown,
   FileText,
   FolderInput,
+  FolderMinus,
   Layers,
+  ListFilter,
   MessageSquare,
   MoreHorizontal,
   Palette,
@@ -25,7 +27,7 @@ import {
 } from 'lucide-react';
 import type { ClientController } from '../../api/controller';
 import { clientError } from '../../api/errors';
-import type { Command, ConversationView } from '../../api/types';
+import type { Command, ConversationView, ProjectView } from '../../api/types';
 import type { CapabilityResult, SavedFile } from '../../platform';
 import { useClientSelector, useRuntime } from '../../runtime';
 import { absoluteTime } from '../../ui/format';
@@ -59,6 +61,8 @@ import {
 } from './conversation-groups';
 import { SearchResults } from './SearchConversations';
 import { useProjectActions } from '../projects/project-actions';
+import { ProjectDot, ProjectMark } from '../projects/ProjectMark';
+import { useProjects } from '../projects/projects-store';
 
 type FailedDelete = {
   row: ConversationView;
@@ -228,6 +232,7 @@ function PhoneRow({
   busy,
   onToggle,
   actions,
+  project,
 }: {
   row: ConversationView;
   now: Date;
@@ -236,6 +241,8 @@ function PhoneRow({
   busy: boolean;
   onToggle: () => void;
   actions: MenuAction[];
+  /** The project it is in, when the list shows more than that project. */
+  project?: ProjectView;
 }) {
   const item = useRef<HTMLLIElement>(null);
   const [pressed, setPressed] = useState(false);
@@ -255,6 +262,12 @@ function PhoneRow({
     <>
       <span className="phone-row-title">{title}</span>
       {row.incognito && <span className="sr-only"> (incognito)</span>}
+      {project && (
+        <span className="phone-row-project">
+          <ProjectDot colour={project.colour} />
+          <span className="sr-only">{`, in ${project.name}`}</span>
+        </span>
+      )}
       {date && (
         <time
           className="phone-row-date"
@@ -371,7 +384,32 @@ export default function ConversationLibrary({
   const [retainedNotices, setRetainedNotices] = useState<string[]>([]);
   const [pendingRecovery, setPendingRecovery] = useState(readPendingRecovery);
   const [recoveryStatus, setRecoveryStatus] = useState('');
-  const [query, setQuery] = useState('');
+  const [params, setParams] = useSearchParams();
+  // One project's chats ('none': chats in no project), from the address so a
+  // project's page can open its search here (5.6 P6).
+  const project = params.get('project') ?? '';
+  const projects = useProjects();
+  const scope = project === 'none' ? undefined : projects.byId(project);
+  const scopeName = scope
+    ? scope.name
+    : project === 'none'
+      ? 'No project'
+      : project
+        ? 'A project'
+        : 'All projects';
+  const [query, setQuery] = useState(() => params.get('q') ?? '');
+  // Words a project's page searched for start the search once, then leave the address.
+  useEffect(() => {
+    if (!params.has('q')) return;
+    setParams(
+      (previous) => {
+        const next = new URLSearchParams(previous);
+        next.delete('q');
+        return next;
+      },
+      { replace: true },
+    );
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [searchedFor, setSearchedFor] = useState('');
   const [searchError, setSearchError] = useState('');
   const cancel = useRef(false);
@@ -446,7 +484,11 @@ export default function ConversationLibrary({
   const now = new Date();
   const matching = inGroupOrder(
     withoutHelpers(rows ?? []).filter(
-      (row) => matchesType(row, filter) && !deleting.has(row.id),
+      (row) =>
+        matchesType(row, filter) &&
+        !deleting.has(row.id) &&
+        (!project ||
+          (project === 'none' ? !row.project_id : row.project_id === project)),
     ),
     now,
   );
@@ -498,10 +540,32 @@ export default function ConversationLibrary({
     setSearchError('');
     setSearchedFor(text);
     try {
-      await controller.searchLibrary(text, undefined, cursor);
+      await controller.searchLibrary(text, undefined, cursor, project);
     } catch (cause) {
       if (mounted.current) setSearchError(clientError(cause).message);
     }
+  }
+
+  // Another project searches again for the same words, from its first page.
+  const searchedIn = useRef(project);
+  useEffect(() => {
+    if (searchedIn.current === project) return;
+    searchedIn.current = project;
+    if (searchedFor) void runSearch();
+  }, [project]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function chooseProject(value: string) {
+    setParams(
+      (previous) => {
+        const next = new URLSearchParams(previous);
+        next.delete('q');
+        if (value) next.set('project', value);
+        else next.delete('project');
+        return next;
+      },
+      { replace: true },
+    );
+    setPage(0);
   }
 
   // Results follow typing after a short pause; Enter searches at once.
@@ -1051,6 +1115,59 @@ export default function ConversationLibrary({
       </IconButton>
     </>
   );
+  // The project filter (5.6 P6): every chat, chats in no project, or one
+  // project's, archived ones marked. A computer shows it as a menu button with
+  // the chosen project's name; a phone as a button beside the search (P11).
+  const offerProjects =
+    Boolean(project) || projects.projects.length + projects.archived.length > 0;
+  const projectFilter: MenuAction[] = [
+    {
+      label: 'All projects',
+      icon: <Layers size={16} />,
+      selected: !project,
+      onSelect: () => chooseProject(''),
+    },
+    {
+      label: 'No project',
+      icon: <FolderMinus size={16} />,
+      selected: project === 'none',
+      onSelect: () => chooseProject('none'),
+    },
+    ...[...projects.projects, ...projects.archived].map((item, index) => ({
+      label: item.archived ? `${item.name} (archived)` : item.name,
+      icon: <ProjectDot colour={item.colour} />,
+      selected: project === item.id,
+      separatorBefore: index === 0,
+      onSelect: () => chooseProject(item.id),
+    })),
+  ];
+  const search = (
+    <form
+      className="library-search"
+      role="search"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void runSearch();
+      }}
+    >
+      <Search size={16} aria-hidden />
+      <Input
+        type="search"
+        aria-label={
+          scope ? `Search ${scope.name}` : 'Search titles and messages'
+        }
+        placeholder={
+          scope ? `Search ${scope.name}` : 'Search titles and messages'
+        }
+        value={query}
+        maxLength={200}
+        onChange={(event) => {
+          setQuery(event.target.value);
+          if (!event.target.value.trim() && searchedFor) clearSearch();
+        }}
+      />
+    </form>
+  );
   return (
     <section
       className="conversation-library"
@@ -1072,27 +1189,27 @@ export default function ConversationLibrary({
       }}
     >
       <div className="library-toolbar">
-        <form
-          className="library-search"
-          role="search"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void runSearch();
-          }}
-        >
-          <Search size={16} aria-hidden />
-          <Input
-            type="search"
-            aria-label="Search titles and messages"
-            placeholder="Search titles and messages"
-            value={query}
-            maxLength={200}
-            onChange={(event) => {
-              setQuery(event.target.value);
-              if (!event.target.value.trim() && searchedFor) clearSearch();
-            }}
-          />
-        </form>
+        {/* On a phone the search keeps one place, so the projects arriving
+            never move a field being typed in. */}
+        {phone ? (
+          <div className="phone-library-search">
+            {search}
+            {offerProjects && (
+              <Menu
+                label={`Project: ${scopeName}`}
+                hint="Show one project's chats"
+                iconOnly
+                variant="secondary"
+                className="icon-action icon-action-md"
+                actions={projectFilter}
+              >
+                <ListFilter size={20} aria-hidden />
+              </Menu>
+            )}
+          </div>
+        ) : (
+          search
+        )}
         {/* A phone's filters are labelled chips; Refresh is in its ⋯. */}
         <Segmented
           size="sm"
@@ -1112,6 +1229,22 @@ export default function ConversationLibrary({
             };
           })}
         />
+        {!phone && offerProjects && (
+          <Menu
+            label={`Project: ${scopeName}`}
+            className="library-project"
+            actions={projectFilter}
+          >
+            {scope ? (
+              <ProjectDot colour={scope.colour} />
+            ) : project === 'none' ? (
+              <FolderMinus size={15} aria-hidden />
+            ) : (
+              <Layers size={15} aria-hidden />
+            )}
+            <span className="library-project-name">{scopeName}</span>
+          </Menu>
+        )}
         {!phone && (
           <IconButton
             label="Refresh library"
@@ -1122,6 +1255,19 @@ export default function ConversationLibrary({
           </IconButton>
         )}
       </div>
+      {phone && project && (
+        <p className="library-scope">
+          {scope && <ProjectMark project={scope} />}
+          <span>{scope ? `In ${scope.name}` : scopeName}</span>
+          <IconButton
+            size="sm"
+            label="Show every chat"
+            onClick={() => chooseProject('')}
+          >
+            <X size={16} aria-hidden />
+          </IconButton>
+        </p>
+      )}
       {error && <p role="alert">{error}</p>}
       {searchError && <p role="alert">{searchError}</p>}
       {pendingRecovery && (
@@ -1150,7 +1296,10 @@ export default function ConversationLibrary({
       )}
       {searching ? (
         <div className="library-search-results">
-          <SearchResults onContinue={(cursor) => void runSearch(cursor)} />
+          <SearchResults
+            words={searchedFor}
+            onContinue={(cursor) => void runSearch(cursor)}
+          />
         </div>
       ) : !rows ? (
         error && !refreshing ? (
@@ -1304,11 +1453,20 @@ export default function ConversationLibrary({
                             busy={Boolean(busy)}
                             onToggle={() => toggle(row.id, false)}
                             actions={rowActions(row)}
+                            project={
+                              row.project_id !== project
+                                ? projects.byId(row.project_id)
+                                : undefined
+                            }
                           />
                         );
                       const title = titleOf(row);
                       const date = shortTime(row.updated_at, now);
                       const checked = selected.has(row.id);
+                      const rowProject =
+                        row.project_id !== project
+                          ? projects.byId(row.project_id)
+                          : undefined;
                       return (
                         <li
                           key={row.id}
@@ -1348,6 +1506,13 @@ export default function ConversationLibrary({
                             <span className="library-row-title">{title}</span>
                             {row.incognito && (
                               <span className="sr-only"> (incognito)</span>
+                            )}
+                            {rowProject && (
+                              <span className="library-row-project">
+                                <ProjectDot colour={rowProject.colour} />
+                                <span aria-hidden>{rowProject.name}</span>
+                                <span className="sr-only">{`, in ${rowProject.name}`}</span>
+                              </span>
                             )}
                             {date && (
                               <time

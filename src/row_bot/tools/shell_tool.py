@@ -10,7 +10,8 @@ Safety
 * **Blocked commands** — patterns that match catastrophic/irreversible
   operations (e.g. ``rm -rf /``, ``format C:``) are refused outright.
 * **Safe commands** — read-only / informational commands (``ls``, ``pwd``,
-  ``git status``, …) execute automatically without user approval.
+  ``git status``, …) execute automatically without user approval, unless they
+  reach outside the workspace and the folder the shell is in (5.6 run_cmd).
 * **Everything else** — triggers a LangGraph ``interrupt()`` so the user
   can approve or deny before execution.
 
@@ -45,6 +46,7 @@ from row_bot.data_paths import (
     get_row_bot_data_dir,
     own_workspaces,
     private_data_dirs,
+    sandbox_files,
     shared_data_folder,
     workspace_folder,
 )
@@ -53,7 +55,7 @@ from row_bot.secret_store import SERVER_SECRETS_DIR_ENV
 from row_bot.tools.base import BaseTool
 from row_bot.tools import registry
 from row_bot.tools import approval_gate
-from row_bot.tools.command_paths import CommandPaths, Reach
+from row_bot.tools.command_paths import CommandPaths, Reach, command_words
 from row_bot.tools.workspace_delete import (UNREAD_DELETE_REFUSAL, UNREAD_DELETE_RISK, delete_check,
                                             workspace_delete_refusal)
 from row_bot.tools.approval_gate import (
@@ -482,6 +484,13 @@ def _slashes(text: str) -> str:
     return re.sub(r"/+", "/", text.lower().replace("\\", "/"))
 
 
+def _folded(path: str) -> str:
+    """*path* as this computer tells folders apart: case is folded only where the file system ignores it (Windows),
+    so on Linux a sibling "row-bot" is never taken for the workspace "Row-Bot". (`_slashes` folds case everywhere:
+    right for the private-data guard, which may only ever match more.)"""
+    return re.sub(r"/+", "/", os.path.normcase(path).replace("\\", "/"))
+
+
 def private_data_reach(command: str, cwd: str | os.PathLike[str] | None = None) -> Reach:
     """``YES`` when a command names a private part of Row-Bot's data folder or the server secrets folder: a
     path in any common spelling, or its variable; with *cwd*, the folder the command runs in, a relative path
@@ -567,6 +576,37 @@ def _private_place(path: str, folders: list[str], data_dir: str, owns: list[str]
             continue
         return True
     return False
+
+
+# Safe commands that read no file, whatever words they are given.
+_READS_NO_FILES = frozenset({
+    "pwd", "get-location", "echo", "write-output", "write-host", "whoami", "uname", "which", "where", "get-command",
+    "systeminfo", "ver", "lsb_release", "ps", "tasklist", "get-process", "ping", "nslookup", "dig", "traceroute",
+    "tracert", "hostname", "date",
+})
+
+
+def outside_workspace_reach(command: str, cwd: str | os.PathLike[str], *inside: str | os.PathLike[str]) -> bool:
+    """Whether *command*, run in *cwd*, reads or names a place outside the folders *inside*: a path that leads out
+    ("..", "~", another folder or drive), a pattern or search that may, or a *cwd* outside them. A read-only command
+    that does asks, as the file tools do outside the workspace (5.6 run_cmd). *inside* is the workspace and the
+    folder the shell is in, which is the workspace or one the person approved a "cd" to. A sandbox's workspace and
+    media count as inside, as they do for the file tools (SB6)."""
+    names = {words[0].replace("\\", "/").rsplit("/", 1)[-1].lower().removesuffix(".exe")
+             for _before, words in command_words(command, powershell=_IS_WINDOWS) if words}
+    if names and names <= _READS_NO_FILES:
+        return False  # "echo /usr is a folder" names a path and reads nothing.
+    try:
+        here = str(Path(cwd).expanduser().resolve())
+        roots = {_folded(str(Path(folder).expanduser().resolve())).rstrip("/") for folder in inside}
+    except OSError:
+        return True
+
+    def outside(path: str) -> bool:
+        place = _folded(path).rstrip("/")
+        return not any(place == root or place.startswith(root + "/") for root in roots) and not sandbox_files(path)
+
+    return outside(here) or CommandPaths([], outside, powershell=_IS_WINDOWS).reach(command, here) is not Reach.NO
 
 
 def _reaches_private_data(command: str, cwd: str | os.PathLike[str]) -> bool:
@@ -1408,6 +1448,10 @@ class ShellTool(BaseTool):
                 return blocked, approval
         return None, approval
 
+    def _workspace_root_for(self, runtime_config: RunnableConfig | None) -> str:
+        """The workspace this conversation's shell belongs to: what a read-only command may read without asking."""
+        return self._get_workspace_root(*self._get_shell_context_ids(runtime_config))
+
     def _session_for(self, runtime_config: RunnableConfig | None) -> tuple[str, str, ShellSession]:
         """This conversation's id, its shell session's key and the session (the folder ``cd`` left it in)."""
         thread_id, developer_workspace_id = self._get_shell_context_ids(runtime_config)
@@ -1457,8 +1501,14 @@ class ShellTool(BaseTool):
                 classification = "private_data"
             elif reach is Reach.UNSURE:
                 classification = "needs_approval"
+        # A read-only command that reaches outside the workspace asks, as the file tools do (5.6 run_cmd).
+        outside = classification == "safe" and outside_workspace_reach(
+            command, session.cwd, session.cwd, self._workspace_root_for(runtime_config))
+        if outside:
+            classification = "needs_approval"
 
-        risks: tuple[str, ...] = (COMMAND_RISK, *((UNREAD_DELETE_RISK,) if unread_delete else ()))
+        risks: tuple[str, ...] = (COMMAND_RISK, *((UNREAD_DELETE_RISK,) if unread_delete else ()),
+                                  *((OUTSIDE_WORKSPACE_RISK,) if outside else ()))
         if background:
             risks += (_BACKGROUND_RISK,)
         if _sets_git_identity(command):
@@ -1593,6 +1643,11 @@ class ShellTool(BaseTool):
             )
         if classification != "blocked" and is_private_data_path(where):
             classification = "private_data"
+        # The folder it starts in is the model's choice: only the workspace and the shell's own folder are inside.
+        outside = classification == "safe" and outside_workspace_reach(
+            whole, where, session.cwd, self._workspace_root_for(runtime_config))
+        if outside:
+            classification = "needs_approval"
         label = " ".join(str(name or "").split())[: processes.MAX_NAME_CHARS]
         unread_delete = delete_check(whole, where)[1]
         unread_refusal = _unread_delete_refusal(unread_delete)
@@ -1608,6 +1663,7 @@ class ShellTool(BaseTool):
             risks=(
                 COMMAND_RISK,
                 *((UNREAD_DELETE_RISK,) if unread_delete else ()),
+                *((OUTSIDE_WORKSPACE_RISK,) if outside else ()),
                 _BACKGROUND_RISK,
                 *((approval_gate.GIT_IDENTITY_RISK,) if _sets_git_identity(command) else ()),
             ),
@@ -1642,6 +1698,7 @@ class ShellTool(BaseTool):
         while time.monotonic() < deadline and not record.urls:
             if processes.wait(record, 0.1):
                 break
+        _saw_output(record)
         return with_approval(approval, process_text(record, lines=40, conversation_id=thread_id))
 
     def check_process(
@@ -1661,6 +1718,8 @@ class ShellTool(BaseTool):
         if record is None or record.conversation_id != thread_id:
             return (f"No background process {process_id!r} in this conversation. "
                     "Call check_process without a process_id to list them.")
+        _wait_for_news(record)
+        _saw_output(record)
         return process_text(record, lines=lines, conversation_id=thread_id, spill_full=True)
 
     def stop_process(self, process_id: str, runtime_config: RunnableConfig | None = None) -> str:
@@ -1796,7 +1855,8 @@ class ShellTool(BaseTool):
                 args_schema=_CheckProcessInput,
                 description=(
                     "A background process of this conversation: running or not, exit code, run time, local "
-                    "address and last output lines. Without a process_id, all of them."
+                    "address and last output lines; waits up to 60 s for new output or its end. Without a "
+                    "process_id, all of them."
                 ),
             ),
             StructuredTool.from_function(
@@ -1826,10 +1886,49 @@ class ShellTool(BaseTool):
 # BACKGROUND PROCESS TEXT
 # ═════════════════════════════════════════════════════════════════════════════
 
+OUTSIDE_WORKSPACE_RISK = "reaches files outside the workspace"
 _BACKGROUND_RISK = "keeps running in the background after this reply, until it ends, is stopped or Row-Bot quits"
 # start_process watches a new process this long for an early failure or its local address.
 START_WATCH_SECONDS = 5.0
 _TAIL_CHARS = 6_000
+# check_process on a running process with no new output since the last look waits for news, as agent_wait waits
+# for its helper: at most agent_wait's own wait a call (its timeout_seconds, 60 s), and at once on new output, the
+# end, or the turn's Stop, which it looks at every CHECK_PROCESS_WAIT_STEP seconds.
+CHECK_PROCESS_WAIT_SECONDS = 60.0
+CHECK_PROCESS_WAIT_STEP = 0.1
+_monotonic = time.monotonic
+# Where each process's output stood when the agent last saw it (start_process or check_process), in memory only.
+_SEEN_OUTPUT: dict[str, int] = {}
+_SEEN_LOCK = threading.Lock()
+
+
+def _saw_output(record) -> None:
+    with _SEEN_LOCK:
+        if record.running:
+            _SEEN_OUTPUT[record.process_id] = record.log.written
+        else:
+            _SEEN_OUTPUT.pop(record.process_id, None)
+
+
+def _wait_for_news(record) -> None:
+    """Wait while *record* runs with nothing new since the agent last saw it: up to CHECK_PROCESS_WAIT_SECONDS."""
+    from row_bot import background_processes as processes
+    from row_bot.cancellation import current_cancellation_scope
+
+    with _SEEN_LOCK:
+        seen = _SEEN_OUTPUT.get(record.process_id)
+    # A process with no tracked handle (still starting, or already retired) has nothing to wait on: answer now
+    # rather than spin.
+    if seen is None or record.tracked is None:
+        return
+    scope = current_cancellation_scope()
+    deadline = _monotonic() + CHECK_PROCESS_WAIT_SECONDS
+    while record.running and record.log.written == seen:
+        remaining = deadline - _monotonic()
+        if remaining <= 0 or (scope is not None and scope.is_cancelled()):
+            return
+        if processes.wait(record, min(CHECK_PROCESS_WAIT_STEP, remaining)):
+            return
 
 
 class _StartProcessInput(BaseModel):

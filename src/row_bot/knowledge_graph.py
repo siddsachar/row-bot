@@ -50,6 +50,7 @@ import threading
 import networkx as nx
 import numpy as np
 
+from row_bot import kept_copies
 from row_bot.data_paths import get_row_bot_data_dir
 
 logger = logging.getLogger(__name__)
@@ -130,8 +131,8 @@ def extract_json_block(text: str, bracket: str = "[") -> str | None:
     return None  # unbalanced brackets
 
 # ── Data directory ───────────────────────────────────────────────────────────
-_DATA_DIR = get_row_bot_data_dir()
-_DATA_DIR.mkdir(parents=True, exist_ok=True)
+# The database is made, migrated and indexed on first use (``_get_conn``), not at import.
+_DATA_DIR = get_row_bot_data_dir(create=False)
 
 DB_PATH = str(_DATA_DIR / "memory.db")
 _VECTOR_DIR = _DATA_DIR / "memory_vectors"
@@ -380,8 +381,41 @@ def _wiki_delete_entity(entity: dict) -> None:
 # SQLite schema & connection
 # ═════════════════════════════════════════════════════════════════════════════
 
+_ready_lock = threading.RLock()
+_ready_for: str | None = None
+_readying = threading.local()
+
+
+def _ensure_db() -> None:
+    """Create, migrate and index the memory database once per path, on first use.
+
+    Importing the module opens nothing, so a plain import (a script, a test, a ``--help``) never creates or
+    migrates a data folder's database. The set-up's own connections come back through ``_get_conn`` and
+    skip this while it runs.
+    """
+    global _ready_for
+    if _ready_for == DB_PATH or getattr(_readying, "busy", False):
+        return
+    with _ready_lock:
+        if _ready_for == DB_PATH:
+            return
+        _readying.busy = True
+        try:
+            pathlib.Path(DB_PATH).parent.mkdir(parents=True, exist_ok=True)
+            _init_db()
+            if _migrate_from_memories():
+                rebuild_fts_index()
+            else:
+                _ensure_fts_populated()
+            _scrub_surrogates()
+            _ready_for = DB_PATH
+        finally:
+            _readying.busy = False
+
+
 def _get_conn() -> sqlite3.Connection:
     """Return a connection with WAL mode and row-factory enabled."""
+    _ensure_db()
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
@@ -1223,13 +1257,64 @@ def _cancel_projection(cancelled) -> None:
         raise KnowledgeProjectionIncomplete("Knowledge projection cancelled")
 
 
-def _persist_projection_failure(code: str) -> None:
+# Saves and removals whose search update waits (the work stays queued and is retried by itself), as against a
+# rebuild or repair that failed. Settings tells them apart.
+DEFERRED_PROJECTION_CODES = frozenset({"upsert_incomplete", "removal_incomplete"})
+
+
+def deferred_search_work() -> bool:
+    """Whether a save or removal left search work waiting for the search model (``memory_index_retry``)."""
+    if not os.path.isfile(DB_PATH):
+        return False
     conn = _get_conn()
     try:
-        conn.execute("UPDATE knowledge_projection_state SET vector_error=? WHERE singleton=1", (code,))
+        row = conn.execute("SELECT vector_error FROM knowledge_projection_state WHERE singleton=1").fetchone()
+        # A repair that publishes clears it (with any queued work), so it is waiting until then.
+        return (str(row[0] or "").split(":", 1)[0] if row is not None else "") in DEFERRED_PROJECTION_CODES
+    finally:
+        conn.close()
+
+
+def projection_failure_cause(exc: BaseException | None) -> str:
+    """Why the search update didn't happen, as a short code Settings can say in words; "" when not known."""
+    import errno
+
+    from row_bot.embedding_providers import search_model_failure
+
+    if (failure := search_model_failure(exc)) is not None:
+        return str(failure.code)
+    while exc is not None:
+        if isinstance(exc, OSError):
+            if exc.errno == errno.ENOSPC or getattr(exc, "winerror", None) in {39, 112}:
+                return "disk_full"
+            if exc.errno in {errno.EACCES, errno.EPERM} or getattr(exc, "winerror", None) in {5, 1314}:
+                return "no_permission"
+        if isinstance(exc, TimeoutError):
+            return "timed_out"
+        exc = exc.__cause__ or exc.__context__
+    return ""
+
+
+def _persist_projection_failure(code: str, exc: BaseException | None = None) -> None:
+    cause = projection_failure_cause(exc) if exc is not None else ""
+    conn = _get_conn()
+    try:
+        if code == "repair_incomplete":
+            # A background repair (Dream Cycle, after extraction, the retry) that couldn't finish queued saves
+            # leaves them waiting: only a rebuild the person runs, or a repair of a built index, fails.
+            row = conn.execute("SELECT vector_error FROM knowledge_projection_state WHERE singleton=1").fetchone()
+            before = str(row[0] or "").split(":", 1)[0] if row is not None else ""
+            if before in DEFERRED_PROJECTION_CODES:
+                code = before
+        conn.execute("UPDATE knowledge_projection_state SET vector_error=? WHERE singleton=1",
+                     (f"{code}:{cause}" if cause else code,))
         conn.commit()
     finally:
         conn.close()
+    if code in DEFERRED_PROJECTION_CODES:
+        from row_bot import memory_index_retry
+
+        memory_index_retry.wake()
 
 
 def _projection_source_batches(conn: sqlite3.Connection, batch_size: int) -> Iterator[list[sqlite3.Row]]:
@@ -1672,8 +1757,8 @@ def rebuild_index(*, cancelled: Callable[[], bool] | None = None) -> None:
         _publish_vector_projection(cancelled=cancelled)
     except KnowledgeProjectionRaced:
         raise  # Nothing is broken: the change that came first is indexed by its own save, or stays queued.
-    except Exception:
-        _persist_projection_failure("rebuild_incomplete")
+    except Exception as exc:
+        _persist_projection_failure("rebuild_incomplete", exc)
         raise
 
 
@@ -1697,7 +1782,7 @@ def _upsert_index(entity_id: str) -> None:
     except Exception as exc:
         # The row is saved and its work stays queued for repair_projections once a
         # search model is available; recall matches it by its words until then.
-        _persist_projection_failure("upsert_incomplete")
+        _persist_projection_failure("upsert_incomplete", exc)
         logger.info("Memory search index update deferred: %s", exc)
 
 
@@ -1705,8 +1790,8 @@ def _remove_from_index(entity_id: str, *, cancelled: Callable[[], bool] | None =
     try:
         _publish_vector_projection(allow_embedding=False, incremental=True,
                                    **({"cancelled": cancelled} if cancelled is not None else {}))
-    except Exception:
-        _persist_projection_failure("removal_incomplete")
+    except Exception as exc:
+        _persist_projection_failure("removal_incomplete", exc)
         raise
 
 
@@ -1851,10 +1936,10 @@ def repair_projections(*, max_entities: int = 256, cancelled: Callable[[], bool]
     failures = []
     try:
         _publish_vector_projection(cancelled=cancelled, max_embeddings=max_entities)
-    except Exception:
+    except Exception as exc:
         if validate is not None:
             raise
-        _persist_projection_failure("repair_incomplete")
+        _persist_projection_failure("repair_incomplete", exc)
         failures.append("semantic_projection_incomplete")
     completed = 0
     try:
@@ -2225,17 +2310,6 @@ def _migrate_from_memories() -> int:
     return migrated
 
 
-# ═════════════════════════════════════════════════════════════════════════════
-# Initialise on import
-# ═════════════════════════════════════════════════════════════════════════════
-
-_init_db()
-_migrated_count = _migrate_from_memories()
-if _migrated_count:
-    rebuild_fts_index()
-else:
-    _ensure_fts_populated()
-
 
 def _scrub_surrogates() -> None:
     """One-time startup cleanup: strip surrogate chars from existing entities.
@@ -2276,9 +2350,6 @@ def _scrub_surrogates() -> None:
             "Scrubbed surrogate characters from %d entities.", len(updates)
         )
     conn.close()
-
-
-_scrub_surrogates()
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -2735,10 +2806,11 @@ _RELATION_COLUMNS = ("id", "source_id", "target_id", "relation_type", "confidenc
 
 def restore_entities(entities: Iterable[dict], relations: Iterable[dict] = (), *,
                      remove_relations: Iterable[str] = (), recall: dict[str, str] | None = None,
-                     validate: Callable[[], None] | None = None) -> list[dict]:
+                     keep_existing: bool = False, validate: Callable[[], None] | None = None) -> list[dict]:
     """Put memories back exactly as they were saved (an Undo): every column of each row, by id.
 
-    A row that still exists is overwritten, a deleted one inserted again; then the relations in
+    A row that still exists is overwritten (left alone, with its recall stamp, when ``keep_existing``), a
+    deleted one inserted again; then the relations in
     ``remove_relations`` (by id) go, and ``relations`` come back by id when both ends exist and no equal
     edge was saved since. ``recall`` puts back recall stamps. One transaction; returns the rows as saved.
     """
@@ -2748,6 +2820,10 @@ def restore_entities(entities: Iterable[dict], relations: Iterable[dict] = (), *
         conn.execute("BEGIN IMMEDIATE")
         if validate is not None:
             validate()
+        if keep_existing:
+            existing = _stored_ids(conn, "entities", [row["id"] for row in rows])
+            rows = [row for row in rows if row["id"] not in existing]
+            recall = {key: value for key, value in (recall or {}).items() if key not in existing}
         for row in rows:
             values = tuple(row[column] for column in _ENTITY_COLUMNS)
             if conn.execute("SELECT 1 FROM entities WHERE id=?", (row["id"],)).fetchone():
@@ -2878,28 +2954,241 @@ def delete_reviewed_entities(
         except Exception:
             cleanup["wiki"] = "failed"
     else:
-        for entity in captured:
-            try:
-                _delete_fts_entity(str(entity["id"]))
-            except Exception:
-                cleanup["lexical_index"] = "failed"
-            try:
-                if not _skip_reindex:
-                    _remove_from_index(str(entity["id"]))
-                else:
-                    cleanup["vector_index"] = "skipped"
-            except Exception:
-                cleanup["vector_index"] = "failed"
-            try:
-                _wiki_delete_entity(entity)
-            except Exception:
-                cleanup["wiki"] = "failed"
+        cleanup = _cleanup_deleted(captured)
     return {
         "deleted": [str(row["id"]) for row in captured],
         "stale": stale,
         "missing": missing,
         "cleanup": cleanup,
     }
+
+
+def _cleanup_deleted(captured: list[dict[str, Any]]) -> dict[str, str]:
+    """Take deleted memories out of the word index, search and the Markdown copy; say what didn't go."""
+    cleanup = {"lexical_index": "completed", "vector_index": "completed", "wiki": "completed"}
+    for entity in captured:
+        try:
+            _delete_fts_entity(str(entity["id"]))
+        except Exception:
+            cleanup["lexical_index"] = "failed"
+        try:
+            if not _skip_reindex:
+                _remove_from_index(str(entity["id"]))
+            else:
+                cleanup["vector_index"] = "skipped"
+        except Exception:
+            cleanup["vector_index"] = "failed"
+        try:
+            _wiki_delete_entity(entity)
+        except Exception:
+            cleanup["wiki"] = "failed"
+    return cleanup
+
+
+_FORGET_ID = re.compile(r"[0-9a-f]{32}")
+
+
+def _forget_folder() -> pathlib.Path:
+    return kept_copies.folder(kept_copies.FORGOTTEN)
+
+
+def _source_key(kind: str, source_id: str) -> str:
+    """A kept copy's name starts with its source's key, so one chat's copies are found without opening others'."""
+    return hashlib.sha256(f"{kind}:{source_id}".encode()).hexdigest()[:16]
+
+
+def _held_path(hold_id: str) -> pathlib.Path | None:
+    """The kept copy of one forget, or ``None`` when there is none (it ran out, was deleted or never was)."""
+    folder = _forget_folder()
+    if not folder.is_dir():
+        return None
+    # The first builds with a forget named a copy by its id alone.
+    for entry in (*folder.glob(f"*-{hold_id}.json"), folder / f"{hold_id}.json"):
+        if entry.is_symlink():
+            raise ValueError("knowledge_operation_unavailable")
+        if entry.is_file():
+            return entry
+    return None
+
+
+def forget_reviewed_source(kind: str, source_id: str, *, selection_revision: str, hold_id: str,
+                           validate: Callable[[], None]) -> dict[str, Any]:
+    """Forget what Row-Bot learned from one chat or one document, exactly as reviewed (5.6 F2).
+
+    The selection is read again inside the write transaction and must match the reviewed one, or nothing
+    changes (``knowledge_changed``). Before the delete commits, a kept copy of every forgotten row, its links and
+    recall stamps is written to the data folder, so :func:`bring_back_forgotten` can put them back exactly.
+    """
+    from row_bot import knowledge_views
+
+    if not _FORGET_ID.fullmatch(hold_id):
+        raise ValueError("invalid_knowledge_maintenance")
+    path = _forget_folder() / f"{_source_key(kind, source_id)}-{hold_id}.json"
+    conn = _get_conn()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        validate()
+        selection = knowledge_views.source_selection(conn, kind, source_id)
+        if selection.revision != selection_revision:
+            raise ValueError("knowledge_changed")
+        ids = [row["id"] for row in selection.entities]
+        marks = ",".join("?" * len(ids))
+        attached = [dict(row) for row in conn.execute(
+            f"SELECT * FROM relations WHERE source_id IN ({marks}) OR target_id IN ({marks})", (*ids, *ids))
+        ] if ids else []
+        recall = {str(row[0]): str(row[1]) for row in conn.execute(
+            f"SELECT entity_id, recalled_at FROM knowledge_recall_stamps WHERE entity_id IN ({marks})", ids)
+        } if ids and _has_table(conn, "knowledge_recall_stamps") else {}
+        now = kept_copies.now()
+        kept_copies.write(path, {
+            "schema_version": 1, "hold_id": hold_id, "kind": kind, "source_id": source_id,
+            "forgotten_at": now, "undo_until": now + kept_copies.KEEP_SECONDS, "status": "held",
+            "entity_count": len(selection.entities), "link_count": len(selection.links),
+            "entities": list(selection.entities), "relations": [*attached, *selection.links], "recall": recall,
+        })
+        conn.executemany("DELETE FROM relations WHERE id=?", [(row["id"],) for row in selection.links])
+        conn.executemany("DELETE FROM entities WHERE id=?", [(identifier,) for identifier in ids])
+        validate()
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        path.unlink(missing_ok=True)
+        raise
+    finally:
+        conn.close()
+    global _graph_ready
+    with _graph_lock:
+        _graph_ready = False
+    captured = list(selection.entities)
+    _learning_memories_deleted(captured)
+    cleanup = _cleanup_deleted(captured)
+    try:
+        from row_bot import memory_evolution
+
+        memory_evolution.append_journal(
+            "forgotten_by_source", entity_ids=ids[:200], actor="manual", source=f"{kind}:{source_id}",
+            reason=f"Forgot what Row-Bot learned from this {kind}", details={"hold_id": hold_id})
+    except Exception:
+        logger.debug("The forget couldn't be journaled", exc_info=True)
+    return {"deleted": ids, "links_deleted": len(selection.links), "stale": [], "missing": [], "cleanup": cleanup,
+            "undo_until": datetime.fromtimestamp(now + kept_copies.KEEP_SECONDS).isoformat(timespec="seconds")}
+
+
+def _has_table(conn: sqlite3.Connection, name: str) -> bool:
+    return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
+
+
+def _stored_ids(conn: sqlite3.Connection, table: str, ids: list[str]) -> set[str]:
+    return {identifier for identifier in ids
+            if conn.execute(f"SELECT 1 FROM {table} WHERE id=?", (identifier,)).fetchone()}
+
+
+def _is_back(conn: sqlite3.Connection, held: dict[str, Any]) -> bool:
+    """Whether everything a copy holds is in the store: brought back, though the copy couldn't be made a note."""
+    for table in ("entities", "relations"):
+        if ids := [str(row["id"]) for row in held.get(table) or []]:
+            return len(_stored_ids(conn, table, ids)) == len(set(ids))
+    return False
+
+
+def bring_back_forgotten(hold_id: str, *, validate: Callable[[], None] | None = None) -> dict[str, Any]:
+    """Undo a forget-by-source: put back exactly the rows, links and recall stamps it kept. Twice is once."""
+    if not isinstance(hold_id, str) or not _FORGET_ID.fullmatch(hold_id):
+        raise ValueError("knowledge_operation_unavailable")
+    path = _held_path(hold_id)
+    if path is None:
+        raise ValueError("knowledge_undo_expired")
+    try:
+        held = kept_copies.read(path)
+    except FileNotFoundError:
+        raise ValueError("knowledge_undo_expired") from None
+    except OSError:
+        raise ValueError("knowledge_operation_unavailable") from None
+    if held is None or held.get("hold_id") != hold_id:
+        raise ValueError("knowledge_undo_expired")  # Nothing in it can come back: the copy is as good as gone.
+    if held.get("status") == "restored":
+        return {"status": "restored", "restored_count": int(held.get("entity_count") or 0)}
+    if kept_copies.is_over(held):
+        raise ValueError("knowledge_undo_expired")
+    entities = held.get("entities") or []
+    # A forgotten memory that is in the store came back before: what it says now stays.
+    restore_entities(entities, held.get("relations") or [], recall=held.get("recall") or {}, keep_existing=True,
+                     validate=validate)
+    # Brought back, the memories are in the store again: the copy keeps only a note, so a second Undo is once.
+    try:
+        kept_copies.write(path, {
+            "schema_version": 1, "hold_id": hold_id, "kind": held.get("kind"), "source_id": held.get("source_id"),
+            "status": "restored", "entity_count": len(entities), "undo_until": held["undo_until"]})
+    except OSError as error:  # They are back all the same; the copy goes with its 30 days.
+        logger.warning("The kept copy %s couldn't be made a note (%s)", path.name, type(error).__name__)
+    try:
+        from row_bot import memory_evolution
+
+        memory_evolution.append_journal(
+            "forget_undone", entity_ids=[row["id"] for row in entities][:200], actor="manual",
+            source=f"{held.get('kind')}:{held.get('source_id')}", reason="The forget was undone",
+            details={"hold_id": hold_id})
+    except Exception:
+        logger.debug("The undo couldn't be journaled", exc_info=True)
+    return {"status": "restored", "restored_count": len(entities)}
+
+
+def forgotten_copies(kind: str, source_id: str) -> list[dict[str, Any]]:
+    """The kept copies of one chat's or document's forgets that can still be brought back, newest first. Only
+    their counts and times: what they hold is read by Undo alone."""
+    folder = _forget_folder()
+    if not folder.is_dir():
+        return []
+    found = []
+    conn = _get_conn()
+    first_builds = (entry for entry in folder.glob("*.json") if _FORGET_ID.fullmatch(entry.stem))
+    try:
+        for entry in (*folder.glob(f"{_source_key(kind, source_id)}-*.json"), *first_builds):
+            try:
+                if entry.is_symlink() or not _FORGET_ID.fullmatch(entry.stem.rpartition("-")[2]):
+                    continue
+                held = kept_copies.read(entry)
+            except OSError:
+                continue
+            # Only left out, never rewritten here: a forget writes its copy just before its rows go.
+            if (held is None or held.get("status") != "held" or held.get("kind") != kind
+                    or held.get("source_id") != source_id or kept_copies.is_over(held) or _is_back(conn, held)):
+                continue
+            found.append({"hold_id": str(held["hold_id"]),
+                          "entity_count": int(held.get("entity_count", len(held.get("entities") or []))),
+                          "link_count": int(held.get("link_count") or 0),
+                          "forgotten_at": float(held.get("forgotten_at") or 0),
+                          "undo_until": float(held["undo_until"]),
+                          "dated": not kept_copies.is_far_ahead(held)})
+    finally:
+        conn.close()
+    return sorted(found, key=lambda item: item["forgotten_at"], reverse=True)
+
+
+def delete_forgotten_copy(hold_id: str) -> dict[str, Any]:
+    """Delete a forget's kept copy now, before its 30 days: what was forgotten can't be brought back after this.
+    Twice is once."""
+    if not isinstance(hold_id, str) or not _FORGET_ID.fullmatch(hold_id):
+        raise ValueError("knowledge_operation_unavailable")
+    path = _held_path(hold_id)
+    if path is None:
+        return {"status": "deleted"}
+    try:
+        held = kept_copies.read(path) or {}
+    except OSError:
+        held = {}
+    if not kept_copies.remove(path):
+        raise ValueError("knowledge_copy_not_deleted")
+    try:
+        from row_bot import memory_evolution
+
+        memory_evolution.append_journal(
+            "forget_copy_deleted", entity_ids=[], actor="manual",
+            source=f"{held.get('kind')}:{held.get('source_id')}", reason="The copy kept for Undo was deleted",
+            details={"hold_id": hold_id})
+    except Exception:
+        logger.debug("The copy's deletion couldn't be journaled", exc_info=True)
+    return {"status": "deleted"}
 
 
 def delete_entities_by_source(source: str, *, retry_entities: list[dict] | None = None,

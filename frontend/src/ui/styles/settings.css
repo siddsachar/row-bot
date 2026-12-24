@@ -1658,6 +1658,10 @@
 .settings-provider-sheet-body {
   gap: 14px;
 }
+/* A sideways scroller inside (the catalog's filter chips) never widens the sheet past a phone. */
+.settings-provider-sheet-body > * {
+  min-width: 0;
+}
 .settings-provider-sheet-actions {
   display: flex;
   flex-wrap: wrap;
@@ -3078,6 +3082,21 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* Say to run: the field, with its tick to save beside it once changed. */
+.settings-skill-phrases {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  max-width: 560px;
+}
+.settings-skill-phrases > .say-to-run-field {
+  flex: 1;
+  min-width: 0;
+}
+.settings-skill-phrases > .icon-action {
+  flex: none;
+  margin-bottom: 26px;
+}
 .settings-skills-page .settings-skill-duplicate {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -3447,6 +3466,16 @@ a.settings-row-open:hover {
   margin: 0;
   padding: 12px 16px 12px 62px;
   background: color-mix(in srgb, var(--surface-raised) 55%, var(--surface));
+}
+/* A key the import replaced: what happened, and Restore my old key. */
+.migration-replaced-key {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+}
+.migration-replaced-key p {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 .data-backup-review p,
 .data-backup-pending p,
@@ -4226,6 +4255,12 @@ a.settings-row-open:hover {
   background: none;
   text-decoration: underline;
 }
+/* A text action that ends a status line's words, wrapping with them ("Details"). */
+.settings-link.settings-link-inline {
+  display: inline;
+  min-height: 0;
+  padding: 0;
+}
 .settings-link.button:disabled {
   background: none;
   color: var(--text-disabled);
@@ -4488,7 +4523,8 @@ a.settings-row-open:hover {
   line-height: var(--leading-13);
 }
 .settings-row-control > .settings-default-model.button,
-.settings-row-control > .input.settings-camera-select {
+.settings-row-control > .input.settings-camera-select,
+.settings-row-control > .input.settings-search-model-select {
   width: var(--settings-picker-width);
   max-width: 100%;
 }
@@ -4613,6 +4649,59 @@ a.settings-row-open:hover {
   display: grid;
   gap: var(--space-2);
   margin-top: var(--space-2);
+}
+.storage-copy-list {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding-left: var(--space-4);
+}
+/* A tickable line has its tick box where the others have their bullet. */
+.storage-copy-list > .storage-copy-ticked {
+  list-style: none;
+  margin-left: calc(-1 * var(--space-4));
+}
+.storage-copy-option {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+.storage-copy-option small,
+.storage-held-item small {
+  display: block;
+  color: var(--text-muted);
+}
+.storage-held {
+  display: grid;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--border-subtle);
+}
+.storage-held h4 {
+  margin: 0;
+  font-size: inherit;
+}
+.storage-held .storage-copy-list {
+  list-style: none;
+  padding-left: 0;
+}
+.storage-held-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.storage-free-up .button {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+/* The question takes the line, and the buttons go under it when it's narrow. */
+.storage-held-confirm {
+  flex-wrap: wrap;
+  align-items: center;
+}
+.storage-held-confirm > span {
+  flex: 1 1 16rem;
 }
 .downloads-location-path {
   overflow-wrap: anywhere;
@@ -5348,6 +5437,26 @@ a.settings-row-open:hover {
   color: var(--text-secondary);
   font-size: var(--type-size-metadata);
   white-space: normal;
+}
+
+/* The projects using a document (5.6 P4): one quiet line under the name. */
+.settings-page-content
+  .settings-document-result
+  summary
+  > .settings-document-projects {
+  flex-basis: 100%;
+  color: var(--text-muted);
+  font-size: var(--type-size-metadata);
+}
+/* Plain links in the line, not the result cards `.settings-results a` draws. */
+.settings-page-content .settings-results .settings-document-projects a {
+  display: inline;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  color: var(--text-link);
+  text-decoration: underline;
 }
 
 /* A document's details: its note, then label–value pairs in the card's small text (S5 review). */
@@ -6581,4 +6690,108 @@ ul.sandbox-items-said {
   height: 12px;
   border-radius: 999px;
   box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 25%, transparent);
+}
+
+/* ChatGPT's card (C1): its two ways in, each with its state and its own sign-in. */
+.settings-chatgpt-route {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+}
+.settings-chatgpt-route-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.settings-chatgpt-route-head .settings-provider-copy {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+.settings-chatgpt-route-head strong {
+  font-size: var(--text-14);
+  font-weight: var(--weight-semibold);
+}
+.settings-chatgpt-route-head strong,
+.settings-chatgpt-route-head small {
+  /* Each way in says in full what it covers: no ellipsis, as the tiles have. */
+  overflow: visible;
+  white-space: normal;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+}
+.settings-chatgpt-route-head small,
+.settings-chatgpt-route-detail {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--type-size-metadata);
+  line-height: var(--type-line-metadata);
+}
+.settings-chatgpt-route-head .status-indicator {
+  flex: none;
+  font-size: var(--type-size-metadata);
+}
+.settings-chatgpt-route-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+/* OpenAI's "Continue with ChatGPT" style: a dark button (light on dark). */
+.button.primary.chatgpt-continue {
+  border-color: var(--text-primary);
+  background: var(--text-primary);
+  color: var(--surface);
+  box-shadow: none;
+}
+.button.primary.chatgpt-continue:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text-primary) 86%, var(--surface));
+}
+/* A way in not signed in: its tab says how to see its models. */
+.settings-chatgpt-route-models-off {
+  margin: 12px 0 0;
+  color: var(--text-muted);
+  font-size: var(--type-size-metadata);
+  line-height: var(--type-line-metadata);
+}
+.chatgpt-manage-usage {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+/* It shows the first time the official route is used, often from ChatGPT's own sheet: above it, as the media viewer is. */
+.overlay-backdrop:has(+ .dialog.chatgpt-plan-notice) {
+  z-index: 73;
+}
+.dialog.chatgpt-plan-notice {
+  z-index: 74;
+}
+.chatgpt-plan-notice-actions {
+  align-items: center;
+  justify-content: space-between;
+}
+.chatgpt-route-picker {
+  margin-block: 8px;
+}
+.chatgpt-route-picker .first-run-other-choice > span {
+  flex: 1;
+}
+
+/* Copy diagnostics (P2-10): the exact text, readable and scrollable before it is copied. */
+.diagnostics-preview {
+  max-height: min(50vh, 420px);
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  overflow: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--surface-sunken);
+  font: var(--text-12) / 18px var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }

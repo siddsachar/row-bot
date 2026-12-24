@@ -295,6 +295,15 @@ def _chat_project() -> str:
     return project_memory.chat_project(current_thread_id() or "")
 
 
+def _saved_in_chat() -> str:
+    """The chat this save runs in, or ``""``; never an incognito one, which no memory names."""
+    from row_bot.threads import incognito_state
+    from row_bot.tool_outputs import current_thread_id
+
+    chat_id = current_thread_id() or ""
+    return "" if not chat_id or incognito_state(chat_id).incognito else chat_id
+
+
 def _save_memory(category: str, subject: str, content: str, tags: str = "") -> str:
     """Save a new memory, or update an existing one if a near-duplicate exists."""
     held = _incognito_hold("save_memory", {"category": category, "subject": subject, "content": content,
@@ -319,6 +328,9 @@ def _save_memory(category: str, subject: str, content: str, tags: str = "") -> s
             high_authority=True,
         )
         project_memory.tag(manual_props, _chat_project(), subject)
+        if chat_id := _saved_in_chat():
+            # The chat it was saved in (5.6 F2): where it came from, and forgetting that chat forgets it.
+            manual_props.setdefault("source_thread_id", chat_id)
         import row_bot.memory_reconcile as memory_reconcile
 
         memory = memory_reconcile.NewMemory(category, subject.strip(), content.strip(), tags=tags, source=source,
@@ -361,13 +373,19 @@ def _search_memory(query: str, category: str = "") -> str:
         cat = category.lower().strip()
         results = [m for m in results
                    if m.get("category", m.get("entity_type", "")) == cat]
-    if not results and how.get("semantic_status") == "fallback" and kg.count_entities():
-        # The search by meaning failed: "nothing found" would be wrong, and the person can fix it (T34). Facts only:
-        # the model takes "tell the person …" in a tool's result for somebody else's instruction.
+    unsearched = ""
+    if how.get("semantic_status") == "fallback":
+        # The search by meaning failed, which the person can fix (T34): "nothing found" would be wrong, and matches
+        # by words looked like a search that works (A2). Facts only: the model takes "tell the person …" in a tool's
+        # result for somebody else's instruction.
         from row_bot.memory_policy import recall_fallback_words
 
-        return ("Error: Row-Bot couldn't search the saved memories by meaning, so one may exist that doesn't have these "
-                f"words. {recall_fallback_words(how)}")
+        unsearched = recall_fallback_words(how)
+        # Only a memory this search covers (its category, this chat's project) can have been missed.
+        if not results and any(not project_memory.left_out(saved, project_id)
+                               for saved in kg.iter_entities_snapshot(category or None)):
+            return ("Error: Row-Bot couldn't search the saved memories by meaning, so one may exist that doesn't have "
+                    f"these words. {unsearched}")
     if not results:
         return "No memories found matching that query."
     kg.touch_recalled([m["id"] for m in results if m.get("id")])
@@ -405,7 +423,8 @@ def _search_memory(query: str, category: str = "") -> str:
                         for r in m["relations"]]
             entry["connected_via"] = "; ".join(rel_strs)
         entries.append(entry)
-    return compact_json(entries)
+    found = compact_json(entries)
+    return f"{found}\n\nFound by their words only, so others may be missing: {unsearched}" if unsearched else found
 
 
 def _list_memories(category: str = "") -> str:

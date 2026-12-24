@@ -271,6 +271,22 @@ button.conversation-waiting-chip:hover {
   line-height: var(--type-line-reading);
   container: transcript / inline-size;
 }
+/* An empty chat taller than its space fades where it hides more (Conversation). */
+.transcript[data-clipped='end'] {
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent);
+}
+.transcript[data-clipped='start'] {
+  mask-image: linear-gradient(to bottom, transparent, #000 40px);
+}
+.transcript[data-clipped='both'] {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    #000 40px,
+    #000 calc(100% - 40px),
+    transparent
+  );
+}
 .transcript:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
@@ -2131,6 +2147,67 @@ button.conversation-waiting-chip:hover {
 .transcript-working-files .transcript-cards {
   margin-top: 4px;
 }
+/* One quiet line under the reply (G2): one quiet line under the reply, opened on demand;
+   each memory with Hold for review and Open. */
+.used-memories {
+  margin-top: 8px;
+}
+.used-memories > .disclosure-summary {
+  width: fit-content;
+  min-height: 28px;
+  padding-inline-end: 6px;
+  color: var(--text-muted);
+  font-size: var(--text-12);
+}
+.used-memories > .disclosure-summary:hover {
+  color: var(--text-secondary);
+}
+.used-memories-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.used-memories-note {
+  margin: 4px 0;
+  color: var(--text-muted);
+  font-size: var(--text-12);
+}
+.used-memories-list {
+  display: grid;
+  gap: 4px;
+  max-width: 560px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.used-memories-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 2px 4px 2px 12px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 10px;
+  background: var(--surface-raised);
+}
+.used-memories-subject {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text-primary);
+  font-size: var(--text-14);
+  overflow-wrap: anywhere;
+}
+.used-memories-list small {
+  flex: none;
+  color: var(--text-muted);
+  font-size: var(--text-12);
+}
+.used-memories-list li[data-state='deleted'] {
+  background: none;
+}
+.used-memories-list li[data-state='deleted'] .used-memories-subject {
+  color: var(--text-muted);
+}
 .working-media-grid {
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 160px), 1fr));
   margin: 8px 0 4px;
@@ -2225,6 +2302,21 @@ button.conversation-waiting-chip:hover {
     grid-column: 2 / -1;
     justify-content: flex-start;
   }
+  /* The Remembered chip has one or two icons: they stay on its line. */
+  .transcript-card.memory-saved {
+    grid-template-columns: 20px minmax(0, 1fr) auto;
+  }
+  .transcript-card.memory-saved .transcript-card-actions {
+    grid-column: auto;
+    justify-content: flex-end;
+  }
+}
+/* A memory Undo forgot (G1): quiet, as a removed card is. */
+.transcript-card.memory-saved[data-state='forgotten'] {
+  background: none;
+}
+.transcript-card.memory-saved[data-state='forgotten'] .transcript-card-icon {
+  color: var(--text-muted);
 }
 
 /* A background process a step left running (F1, F6): what runs, its state
@@ -3533,14 +3625,15 @@ button.conversation-waiting-chip:hover {
   }
 }
 /* A table wider than its box (a phone, a narrow panel or window) scrolls
-   sideways with its first column kept in view (R30). */
+   sideways with its first column kept in view (R30), edged with a line as
+   plain as the table's own, so what scrolls under it reads as hidden. */
 .markdown-table-scroll[data-sideways] th:first-child,
 .markdown-table-scroll[data-sideways] td:first-child {
   position: sticky;
   left: 0;
   z-index: 1;
   background: var(--surface);
-  box-shadow: inset -1px 0 0 var(--border-hairline);
+  box-shadow: inset -1px 0 0 var(--border-subtle);
 }
 .markdown-table-scroll[data-sideways] tbody tr:hover td:first-child {
   background: color-mix(in srgb, var(--surface-hover) 55%, var(--surface));
@@ -3557,7 +3650,7 @@ button.conversation-waiting-chip:hover {
     left: 0;
     z-index: 1;
     background: var(--surface);
-    box-shadow: inset -1px 0 0 var(--border-hairline);
+    box-shadow: inset -1px 0 0 var(--border-subtle);
   }
   .markdown-table-scroll tbody tr:hover td:first-child {
     background: color-mix(in srgb, var(--surface-hover) 55%, var(--surface));
@@ -4331,6 +4424,13 @@ button.attachment-tile-face:hover {
   color: var(--text-muted);
   font-size: var(--text-12);
 }
+.attachment-tile-text small[data-cut] {
+  color: var(--status-warning-text);
+}
+/* Room for "Sees 1–939 of 2,400 paragraphs". */
+.attachment-tile[data-cut] .attachment-tile-face {
+  max-width: 280px;
+}
 .attachment-tile[data-state='failed'] .attachment-tile-face {
   padding-inline-end: 44px;
   background: var(--status-danger-background);
@@ -4568,6 +4668,17 @@ button.attachment-tile-face:hover {
 }
 .composer-voice .button.icon-button:hover {
   color: var(--text-primary);
+}
+/* Dictate or Talk that can't start yet (no speech model, no voice): a dimmed glyph, never the disabled box.
+   .button:disabled's fill and edge made them look pressed beside the live ones, heaviest in light. Talk still takes
+   a tap, to say why. */
+.composer-voice .button.icon-button:disabled,
+.composer-voice .button.icon-button[aria-disabled='true'],
+.composer-voice .button.icon-button[aria-disabled='true']:hover {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  color: var(--text-disabled);
 }
 /* Composer actions keep the 34px fine-pointer minimum of text controls. */
 .composer-queue-button.button,
@@ -4865,6 +4976,64 @@ button.attachment-tile-face:hover {
   color: var(--text-muted);
   font-size: var(--text-12);
 }
+/* A phone with more than one wait (5.6): a watch on one line, a tap opens
+   its card; a problem stays under its line; more than two fold into a count. */
+.waits-compact {
+  display: grid;
+  gap: 0;
+  padding: 0;
+}
+.waits-compact-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 36px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.waits-compact-row > svg {
+  flex: none;
+  color: var(--text-muted);
+}
+.waits-compact-row:focus-visible,
+.waits-show:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+.waits-compact-problem {
+  min-width: 0;
+  padding: 0 0 4px 22px;
+  color: var(--status-warning-text);
+  font-size: var(--text-12);
+}
+/* Its card under its line: the line already shows the icon and name. */
+.watch-card.is-bare {
+  padding: 0 0 4px 22px;
+}
+.watch-card.is-bare .watch-body {
+  flex-basis: 100%;
+}
+.waits-count .waits-label {
+  color: var(--text-secondary);
+}
+.waits-show {
+  flex: none;
+  min-height: 36px;
+  padding: 0 8px;
+  border: 0;
+  background: none;
+  color: var(--text-link);
+  font: inherit;
+  font-size: var(--text-13);
+  cursor: pointer;
+}
 /* A watch (B4): its label, what it used, its last check and its controls. */
 .watch-card {
   align-items: flex-start;
@@ -4983,6 +5152,10 @@ button.attachment-tile-face:hover {
 }
 .keep-going[data-state='paused'] .keep-going-mark {
   color: var(--text-muted);
+}
+/* The state word never truncates; the time and tokens beside it give way. */
+.keep-going-summary .status-indicator {
+  flex: none;
 }
 .keep-going-meta {
   min-width: 0;
@@ -6126,4 +6299,19 @@ button.attachment-tile-face:hover {
 }
 .kept-out-inline svg {
   flex: none;
+}
+
+/* While a chat uses ChatGPT's official sign-in: whose plan pays (C1). */
+.chatgpt-plan-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 0 8px;
+  color: var(--text-muted);
+  font-size: var(--text-12);
+}
+.chatgpt-plan-line .chatgpt-manage-usage {
+  color: var(--text-link);
 }

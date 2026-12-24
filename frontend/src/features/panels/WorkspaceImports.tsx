@@ -117,6 +117,11 @@ export class WorkspaceImportsSession {
   hasRetained() {
     return !!(this.state.pending || this.state.reviewed || this.operation);
   }
+  /** Something the person still has to see or act on: an import under way or
+   * unconfirmed, or what the last one did. It outlives the "waiting" count. */
+  hasNews = () =>
+    this.state.active &&
+    (this.hasRetained() || !!(this.state.notice || this.state.error));
   dispose() {
     this.read?.abort();
     this.read = null;
@@ -136,12 +141,13 @@ export class WorkspaceImportsSession {
   }
   private async query(
     effect: (signal: AbortSignal) => Promise<Partial<State>>,
+    keepNews = false,
   ) {
     if (!this.state.active || this.state.busy || this.state.pending) return;
     this.read?.abort();
     const abort = new AbortController();
     this.read = abort;
-    this.publish({ reading: true, error: '' });
+    this.publish(keepNews ? { reading: true } : { reading: true, error: '' });
     try {
       const update = await effect(abort.signal);
       if (this.read === abort && !abort.signal.aborted) this.publish(update);
@@ -159,7 +165,12 @@ export class WorkspaceImportsSession {
       }
     }
   }
-  load(io: WorkspaceImportsProps, more = false) {
+  /** Fewer are waiting, because one was imported or set aside: read the list
+   * again, and keep what the last import said, which may not be read yet. */
+  refresh(io: WorkspaceImportsProps) {
+    return this.load(io, false, true);
+  }
+  load(io: WorkspaceImportsProps, more = false, keepNews = false) {
     if (more && (this.state.stale || !this.state.page?.next_cursor))
       return Promise.resolve();
     return this.query(async (signal) => {
@@ -177,10 +188,9 @@ export class WorkspaceImportsSession {
         patch: null,
         reviewed: null,
         stale: false,
-        error: '',
-        notice: '',
+        ...(keepNews ? {} : { error: '', notice: '' }),
       };
-    });
+    }, keepNews);
   }
   select(io: WorkspaceImportsProps, row: WorkspaceImportSummary, offset = 0) {
     return this.query(async (signal) => {
@@ -306,7 +316,7 @@ export class WorkspaceImportsSession {
           ? { ...this.state.selected, imported: true }
           : this.state.selected,
       notice: complete
-        ? 'Sandbox changes imported. Original files and change history are retained.'
+        ? 'Container changes imported. Original files and change history are retained.'
         : rejected
           ? 'Import was not applied. Reload and review the current workspace before trying again.'
           : 'Some import stages remain unconfirmed. Check the receipt or recover this original command.',
@@ -406,10 +416,13 @@ export default function WorkspaceImports(props: WorkspaceImportsProps) {
   const seenWaiting = useRef(props.waiting);
   useEffect(() => {
     if (seenWaiting.current === props.waiting) return;
+    const fewer = (props.waiting ?? 0) < (seenWaiting.current ?? 0);
     seenWaiting.current = props.waiting;
     const snapshot = session.getSnapshot();
     if (session.scope === props.scope && !snapshot.busy && !snapshot.pending)
-      void session.load(callbacks.current);
+      void (fewer
+        ? session.refresh(callbacks.current)
+        : session.load(callbacks.current));
   }, [session, props.scope, props.waiting]);
   if (!state.active || session.scope !== props.scope)
     return (
@@ -428,14 +441,14 @@ export default function WorkspaceImports(props: WorkspaceImportsProps) {
   return (
     <section
       className="stack studio-section"
-      aria-label="Sandbox imports"
+      aria-label="Container imports"
       aria-busy={state.busy || state.reading}
     >
       <header className="capability-header">
         <div>
-          <h3>Sandbox changes</h3>
+          <h3>Container changes</h3>
           <p>
-            Inspect saved sandbox changes before importing them into this
+            Inspect saved container changes before importing them into this
             workspace.
           </p>
         </div>
@@ -444,7 +457,7 @@ export default function WorkspaceImports(props: WorkspaceImportsProps) {
         <ErrorState title="Import requires attention">{state.error}</ErrorState>
       )}
       {state.notice && <p role="status">{state.notice}</p>}
-      {state.reading && <Skeleton label="Reading saved sandbox changes" />}
+      {state.reading && <Skeleton label="Reading saved container changes" />}
       {state.shifted && (
         <p role="status">
           Showing the latest 200 loaded changes. Reload returns to the start.
@@ -457,10 +470,10 @@ export default function WorkspaceImports(props: WorkspaceImportsProps) {
       )}
       <div className="actions">
         <Button disabled={locked} onClick={() => void session.load(props)}>
-          Reload sandbox changes
+          Reload container changes
         </Button>
       </div>
-      {state.page?.total === 0 && <p>No saved sandbox changes.</p>}
+      {state.page?.total === 0 && <p>No saved container changes.</p>}
       {state.page && state.page.total > 0 && (
         <p>
           {waiting
@@ -470,7 +483,7 @@ export default function WorkspaceImports(props: WorkspaceImportsProps) {
           {state.page.total} saved in all
         </p>
       )}
-      <ul className="stack" aria-label="Saved sandbox changes">
+      <ul className="stack" aria-label="Saved container changes">
         {state.page?.items.map((row) => (
           <li key={row.pending_change_id}>
             <Button
@@ -505,9 +518,9 @@ export default function WorkspaceImports(props: WorkspaceImportsProps) {
           {state.selected.set_aside && !state.selected.imported && (
             <p role="status">
               Not imported: its files changed in the code folder after the
-              sandbox made this change, in the same lines. The sandbox's copies
-              were put back to match the code folder, so the change can be made
-              again.
+              container made this change, in the same lines. The container's
+              copies were put back to match the code folder, so the change can
+              be made again.
             </p>
           )}
           <Field label="Saved patch">

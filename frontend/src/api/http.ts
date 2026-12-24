@@ -1,4 +1,5 @@
 import * as wire from '../../../contracts/client-platform/v1/typescript/client';
+import type { StorageFreeUpRequest } from '../../../contracts/client-platform/v1/typescript/client';
 import type {
   ClientTransport,
   OutputFilter,
@@ -286,6 +287,14 @@ export class HttpTransport implements ClientTransport {
   knowledgeEntityDetail(entity: string, signal?: AbortSignal) {
     return wire.getSavedEntityDetail(this.base, this.session(), entity, signal);
   }
+  knowledgeEntityProvenance(entity: string, signal?: AbortSignal) {
+    return wire.getSavedEntityProvenance(
+      this.base,
+      this.session(),
+      entity,
+      signal,
+    );
+  }
   knowledgeRecalls(signal?: AbortSignal) {
     return wire.getKnowledgeRecalls(this.base, this.session(), signal);
   }
@@ -450,6 +459,55 @@ export class HttpTransport implements ClientTransport {
   }
   restoreProject(project: string, signal?: AbortSignal) {
     return wire.restoreProject(this.base, this.session(), project, signal);
+  }
+  listProjectDocuments(project: string, signal?: AbortSignal) {
+    return wire.listProjectDocuments(
+      this.base,
+      this.session(),
+      project,
+      signal,
+    );
+  }
+  addProjectDocuments(
+    project: string,
+    body: wire.ProjectDocumentsAddRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.addProjectDocuments(
+      this.base,
+      this.session(),
+      project,
+      body,
+      signal,
+    );
+  }
+  updateProjectDocument(
+    project: string,
+    document: string,
+    body: wire.ProjectDocumentUpdateRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.updateProjectDocument(
+      this.base,
+      this.session(),
+      project,
+      document,
+      body,
+      signal,
+    );
+  }
+  removeProjectDocument(
+    project: string,
+    document: string,
+    signal?: AbortSignal,
+  ) {
+    return wire.removeProjectDocument(
+      this.base,
+      this.session(),
+      project,
+      document,
+      signal,
+    );
   }
   board(signal?: AbortSignal) {
     return wire.getBoard(this.base, this.session(), signal);
@@ -695,8 +753,14 @@ export class HttpTransport implements ClientTransport {
   waits(signal?: AbortSignal) {
     return wire.getWaits(this.base, this.session(), signal);
   }
-  stopWait(waitId: string) {
-    return wire.stopWait(this.base, this.session(), waitId);
+  stopWait(waitId: string, keepalive = false) {
+    return wire.stopWait(
+      this.base,
+      this.session(),
+      waitId,
+      undefined,
+      keepalive,
+    );
   }
   controlWatch(waitId: string, body: wire.WatchControl) {
     return wire.controlWatch(this.base, this.session(), waitId, body);
@@ -845,8 +909,16 @@ export class HttpTransport implements ClientTransport {
   planStorageFreeUp(area: string, signal?: AbortSignal) {
     return wire.planStorageFreeUp(this.base, this.session(), area, signal);
   }
-  freeUpStorage(area: string) {
-    return wire.freeUpStorage(this.base, this.session(), area);
+  freeUpStorage(area: string, include: StorageFreeUpRequest['include'] = []) {
+    return wire.freeUpStorage(this.base, this.session(), area, { include });
+  }
+  putBackStorageHeld(area: string, holdId: string) {
+    return wire.putBackStorageHeld(this.base, this.session(), area, {
+      hold_id: holdId,
+    });
+  }
+  deleteStorageHeld(area: string) {
+    return wire.deleteStorageHeld(this.base, this.session(), area);
   }
   openStorageFolder(area: string) {
     return wire.openStorageFolder(this.base, this.session(), area);
@@ -957,6 +1029,9 @@ export class HttpTransport implements ClientTransport {
       signal,
     );
   }
+  diagnosticsCopy(signal?: AbortSignal) {
+    return wire.getDiagnosticsCopy(this.base, this.session(), signal);
+  }
   installCount(signal?: AbortSignal) {
     return wire.getInstallCount(this.base, this.session(), signal);
   }
@@ -991,6 +1066,19 @@ export class HttpTransport implements ClientTransport {
   }
   applyMigration(command: wire.MigrationApplyCommand, signal?: AbortSignal) {
     return wire.applyMigration(this.base, this.session(), command, signal);
+  }
+  restoreMigrationKey(
+    commandId: string,
+    request: wire.MigrationKeyRestoreRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.restoreMigrationKey(
+      this.base,
+      this.session(),
+      commandId,
+      request,
+      signal,
+    );
   }
   migrationReceipt(commandId: string, signal?: AbortSignal) {
     return wire.getMigrationReceipt(
@@ -1125,6 +1213,9 @@ export class HttpTransport implements ClientTransport {
   repairLocalModelRuntime(signal?: AbortSignal) {
     return wire.repairLocalModelRuntime(this.base, this.session(), signal);
   }
+  searchHealth(signal?: AbortSignal) {
+    return wire.getSearchHealth(this.base, this.session(), signal);
+  }
   settingsDownloads(signal?: AbortSignal) {
     return wire.getSettingsDownloads(this.base, this.session(), signal);
   }
@@ -1182,6 +1273,28 @@ export class HttpTransport implements ClientTransport {
     signal?: AbortSignal,
   ) {
     return wire.sendKnowledgeMaintenance(
+      this.base,
+      this.session(),
+      command,
+      signal,
+    );
+  }
+  undoKnowledgeForget(command: string, signal?: AbortSignal) {
+    return wire.undoKnowledgeForget(this.base, this.session(), command, signal);
+  }
+  knowledgeForgetCopies(
+    source: wire.KnowledgeForgetSource,
+    signal?: AbortSignal,
+  ) {
+    return wire.getKnowledgeForgetCopies(
+      this.base,
+      this.session(),
+      source,
+      signal,
+    );
+  }
+  deleteKnowledgeForgetCopy(command: string, signal?: AbortSignal) {
+    return wire.deleteKnowledgeForgetCopy(
       this.base,
       this.session(),
       command,
@@ -2364,6 +2477,7 @@ export class HttpTransport implements ClientTransport {
     text: string,
     conversation?: string,
     cursor?: string,
+    project?: string,
     signal?: AbortSignal,
   ) {
     return wire.searchLibrary(
@@ -2372,6 +2486,7 @@ export class HttpTransport implements ClientTransport {
       text,
       conversation,
       cursor,
+      project || undefined,
       signal,
     );
   }
@@ -2406,6 +2521,19 @@ export class HttpTransport implements ClientTransport {
       signal,
     );
   }
+  attachmentFit(
+    conversation: string,
+    body: wire.AttachmentFitRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.fitAttachments(
+      this.base,
+      this.session(),
+      conversation,
+      body,
+      signal,
+    );
+  }
   composerCommand(
     conversation: string,
     body: wire.SlashCommandRead,
@@ -2425,6 +2553,67 @@ export class HttpTransport implements ClientTransport {
     signal?: AbortSignal,
   ) {
     return wire.undoSettingChange(
+      this.base,
+      this.session(),
+      conversation,
+      body,
+      signal,
+    );
+  }
+  usedMemories(conversation: string, message_id: string, signal?: AbortSignal) {
+    return wire.getUsedMemories(
+      this.base,
+      this.session(),
+      conversation,
+      message_id,
+      signal,
+    );
+  }
+  holdUsedMemoryForReview(
+    conversation: string,
+    body: wire.UsedMemoryHoldRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.holdUsedMemoryForReview(
+      this.base,
+      this.session(),
+      conversation,
+      body,
+      signal,
+    );
+  }
+  undoHoldUsedMemory(
+    conversation: string,
+    body: wire.UsedMemoryHoldRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.undoHoldUsedMemory(
+      this.base,
+      this.session(),
+      conversation,
+      body,
+      signal,
+    );
+  }
+  forgetSavedMemory(
+    conversation: string,
+    body: wire.SavedMemoryForgetRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.forgetSavedMemory(
+      this.base,
+      this.session(),
+      conversation,
+      body,
+      signal,
+    );
+  }
+  restoreSavedMemory(
+    conversation: string,
+    body: wire.SavedMemoryUndoRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.restoreSavedMemory(
       this.base,
       this.session(),
       conversation,

@@ -31,8 +31,11 @@ _OUTWARD = re.compile(r"send|post|reply|publish|pay|purchase|transfer|checkout|s
 _lock = threading.Lock()
 # Web browsers, by the names a card asks with. Used only in a browser task (``install(browser=True)``).
 BROWSERS = frozenset({"microsoftedge", "edge", "msedge", "googlechrome", "chrome", "firefox", "mozillafirefox",
-                      "brave", "opera", "vivaldi"})
+                      "brave", "opera", "vivaldi", "chromium", "googlechromefortesting"})
 _browser_allowed = False
+# The one browser a browser task may use when the runner started a scratch browser itself (its name as a card asks,
+# keyed): every other browser, the person's own included, is refused even in that task. Empty: no such browser.
+_scratch_browser = ""
 
 
 # The apps the suite's tasks use, by the names a card asks with (casefolded, letters and digits only).
@@ -56,7 +59,8 @@ def expected(payload: dict[str, Any], suite: str) -> bool:
     tool, action = str(payload.get("tool") or ""), str(payload.get("action") or "")
     if tool == "computer" and action == "use_app":
         name = str(args.get("app") or "")
-        return _key(name) in SUITE_APPS or _key(_SAME_APP_WINDOW.split(name)[0]) in SUITE_APPS
+        keys = {_key(name), _key(_SAME_APP_WINDOW.split(name)[0])}
+        return bool(keys & SUITE_APPS) or bool(_browser_allowed and _scratch_browser and _scratch_browser in keys)
     paths = args.get("paths")
     if tool.startswith("workspace_") and "delete" not in tool and isinstance(paths, list) and paths and suite:
         root = Path(suite).resolve()
@@ -75,12 +79,22 @@ def _browser(payload: dict[str, Any]) -> bool:
     return _key(name) in BROWSERS or _key(_SAME_APP_WINDOW.split(name)[0]) in BROWSERS
 
 
+def _scratch(payload: dict[str, Any]) -> bool:
+    """A card for the scratch browser the runner started (or one of its windows)."""
+
+    args = payload.get("args") if isinstance(payload.get("args"), dict) else {}
+    name = str(args.get("app") or "")
+    return bool(_scratch_browser) and _scratch_browser in {_key(name), _key(_SAME_APP_WINDOW.split(name)[0])}
+
+
 def refused(payload: dict[str, Any]) -> bool:
     """Whether the guard answers this card No itself."""
 
     if str(payload.get("tool") or "") == "computer":
-        if not _browser_allowed and _browser(payload):
+        if _browser(payload) and (not _browser_allowed or (_scratch_browser and not _scratch(payload))):
             return True
+        if _scratch_browser and str(payload.get("action") or "") == "open_url":
+            return True  # It opens the person's own default browser.
         return str(payload.get("action") or "") in REFUSED_KINDS
     return bool(_OUTWARD.search(f"{payload.get('tool') or ''} {payload.get('label') or ''}"))
 
@@ -89,18 +103,84 @@ def record(log: Path, payload: dict[str, Any]) -> None:
     args = payload.get("args") if isinstance(payload.get("args"), dict) else {}
     entry = {"kind": str(payload.get("action") or payload.get("tool") or ""), "app": str(args.get("app") or ""),
              "window": str(args.get("window") or ""), "doing": str(args.get("action") or payload.get("label") or "")}
+    if payload.get("question"):  # What the card asked: a No is read with its reason.
+        entry["question"] = str(payload["question"])
     if "answer" in payload:
         entry["answer"] = str(payload["answer"])
     with _lock, log.open("a", encoding="utf-8") as out:
         out.write(json.dumps(entry) + "\n")
 
 
-def install(out_dir: str, suite: str = "", browser: bool = False) -> None:
-    """Patch the build's approval gate. Call before ``row_bot.launcher.main``, with ROW_BOT_DATA_DIR set.
-    *browser*: this is a browser task on a scratch browser; otherwise every browser is refused."""
+# Browser programs, by their process names: a window of one is used only when it belongs to the scratch browser.
+BROWSER_PROGRAMS = frozenset({"msedge.exe", "chrome.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe"})
 
-    global _browser_allowed
+
+def scratch_family(root_pid: int) -> set[int]:
+    """The scratch browser's own processes: the one the runner started and those it started after it."""
+
+    import psutil
+
+    try:
+        root = psutil.Process(root_pid)
+        started = root.create_time()
+        return {root_pid, *(child.pid for child in root.children(recursive=True) if child.create_time() >= started)}
+    except psutil.Error:
+        return set()
+
+
+def foreign_browser(pid: int, root_pid: int) -> bool:
+    """Whether *pid* is a browser that isn't the scratch one (the person's own Edge, whatever its name says)."""
+
+    import psutil
+
+    try:
+        name = psutil.Process(pid).name().casefold()
+    except psutil.Error:
+        return False
+    return name in BROWSER_PROGRAMS and pid not in scratch_family(root_pid)
+
+
+def hold_to_scratch_browser(root_pid: int) -> None:
+    """In the Row-Bot under test: never choose a window of a browser that isn't the scratch one (refused before any
+    picture or input), and never start one: open_app of a browser and open_url would open the person's own."""
+
+    from row_bot.computer_use import service as computer
+
+    select, open_app = computer.ComputerUseService._select, computer.ComputerUseService.open_app
+
+    def _select(self: Any, session: Any, window: Any) -> Any:
+        if foreign_browser(int(window.pid), root_pid):
+            raise computer.ComputerError("That's not the suite's browser window. Use the browser window that's "
+                                         "already open.", code="input")
+        return select(self, session, window)
+
+    def _open_app(self: Any, app: str, *args: Any, **kwargs: Any) -> Any:
+        if _key(app) in BROWSERS:
+            raise computer.ComputerError(f"{app} is already open: use its window.", code="input")
+        return open_app(self, app, *args, **kwargs)
+
+    def _open_url(self: Any, url: str, *args: Any, **kwargs: Any) -> Any:
+        raise computer.ComputerError("open_url isn't used here: type the address in the browser window that's "
+                                     "already open.", code="input")
+
+    computer.ComputerUseService._select = _select
+    computer.ComputerUseService.open_app = _open_app
+    if hasattr(computer.ComputerUseService, "open_url"):
+        computer.ComputerUseService.open_url = _open_url
+
+
+def install(out_dir: str, suite: str = "", browser: bool = False, scratch_browser: str = "",
+            scratch_pid: int = 0) -> None:
+    """Patch the build's approval gate. Call before ``row_bot.launcher.main``, with ROW_BOT_DATA_DIR set.
+    *browser*: this is a browser task on a scratch browser; otherwise every browser is refused. *scratch_browser*:
+    the name of the browser the runner started for it; then only that browser may be used, never another.
+    *scratch_pid*: that browser's process; then only its own windows may be chosen, whatever their names."""
+
+    global _browser_allowed, _scratch_browser
     _browser_allowed = browser
+    _scratch_browser = _key(scratch_browser)
+    if scratch_pid:
+        hold_to_scratch_browser(scratch_pid)
 
     from row_bot.tools import approval_gate
 
@@ -129,7 +209,9 @@ def install(out_dir: str, suite: str = "", browser: bool = False) -> None:
     original_answer = headless_run._answer
 
     def answer(agent: Any, tools: list[str], config: dict[str, Any], waiting: list[dict[str, Any]],
-               result: Any) -> Any:
+               result: Any, stop: Any = None) -> Any:
+        """*stop*: the run's --timeout (T23), which a build from 5.6 hands over; the resumed turn keeps it, so a
+        task that went on after a card still ends at its budget and writes its trajectory."""
         from row_bot import questions
 
         yes = bool(waiting) and all(not questions.is_question(item) and not refused(item) and expected(item, suite)
@@ -138,8 +220,8 @@ def install(out_dir: str, suite: str = "", browser: bool = False) -> None:
             if not questions.is_question(item):
                 record(asked, {**item, "answer": "yes" if yes else "no"})
         if not yes:
-            return original_answer(agent, tools, config, waiting, result)
+            return original_answer(agent, tools, config, waiting, result, *(() if stop is None else (stop,)))
         ids = [str(item["__interrupt_id"]) for item in waiting if item.get("__interrupt_id")]
-        return agent.resume_stream_agent(tools, config, True, interrupt_ids=ids or None)
+        return agent.resume_stream_agent(tools, config, True, interrupt_ids=ids or None, stop_event=stop)
 
     headless_run._answer = answer

@@ -8,15 +8,39 @@ import {
 } from '@playwright/test';
 import fs from 'node:fs/promises';
 
+// Times are milliseconds since the test began, so a page error can be placed
+// among the requests and the steps a spec names (its screenshots): failed
+// tests keep no Playwright trace, whose headers would carry the fixture's
+// credentials.
 type BrowserEvidence = {
   networkMode: 'external-abort-routing' | 'native-with-verified-csp';
-  console: { type: string; text: string }[];
+  console: { at: number; type: string; text: string }[];
   pageErrors: string[];
-  pageErrorDetails: { name: string; stack: string }[];
-  network: { event: string; path: string; status?: number; method?: string }[];
+  pageErrorDetails: {
+    at: number;
+    name: string;
+    stack: string;
+    /** The last request answered or failed before it. */
+    after: string | null;
+  }[];
+  network: {
+    at: number;
+    event: string;
+    path: string;
+    status?: number;
+    method?: string;
+  }[];
+  /** The steps a spec names, by their screenshots. */
+  marks: { at: number; name: string }[];
   webSockets: { event: 'open' | 'close' | 'error'; path: string }[];
   blockedExternal: string[];
 };
+
+/** Each running test's start and named steps, for its evidence. */
+const timelines = new Map<
+  string,
+  { started: number; marks: BrowserEvidence['marks'] }
+>();
 
 function publicPath(url: string): string {
   try {
@@ -194,9 +218,13 @@ export const test = base.extend<{
         pageErrors: [],
         pageErrorDetails: [],
         network: [],
+        marks: [],
         webSockets: [],
         blockedExternal: [],
       };
+      const started = Date.now();
+      const at = () => Date.now() - started;
+      timelines.set(testInfo.testId, { started, marks: evidence.marks });
       const origin = new URL(baseURL!).origin;
       if (browserName === 'webkit') {
         await tapClicksLikeAnIPhone(context);
@@ -286,6 +314,15 @@ export const test = base.extend<{
             )
           )
             return;
+          // Firefox says the same of it in its own words (a click stopped
+          // Row-Bot Voice as its link opened).
+          const unopened =
+            browserName === 'firefox'
+              ? /^\[JavaScript Error: "Firefox can’t establish a connection to the server at (ws:\/\/[^/"]+)\/api\/v1\/voice\/stream\."/.exec(
+                  event.text(),
+                )
+              : null;
+          if (unopened && unopened[1] === origin.replace(/^http/, 'ws')) return;
           // WebKit logs a picture still loading when its page is left, without a
           // reason; a failed request says why after a colon.
           if (
@@ -311,6 +348,7 @@ export const test = base.extend<{
           )
             return;
           evidence.console.push({
+            at: at(),
             type: event.type(),
             text: safeText(event.text()),
           });
@@ -326,13 +364,19 @@ export const test = base.extend<{
           )
             return;
           evidence.pageErrors.push(safeText(error.message));
+          const last = evidence.network.at(-1);
           evidence.pageErrorDetails.push({
+            at: at(),
             name: error.name,
             stack: safeText(error.stack ?? ''),
+            after: last
+              ? safeText(`${last.method} ${last.path} (${last.at} ms)`)
+              : null,
           });
         });
         observed.on('response', (response) =>
           evidence.network.push({
+            at: at(),
             event: 'response',
             path: publicPath(response.url()),
             status: response.status(),
@@ -341,6 +385,7 @@ export const test = base.extend<{
         );
         observed.on('requestfailed', (request) =>
           evidence.network.push({
+            at: at(),
             event: 'failed',
             path: publicPath(request.url()),
             method: request.method(),
@@ -360,11 +405,16 @@ export const test = base.extend<{
       observe(page);
       context.on('page', observe);
       await use(evidence);
+      timelines.delete(testInfo.testId);
       // Playwright passes such a message on before its navigation's request.
       for (const { observed, url, text } of leaving) {
         const asked = documents.get(observed)!;
         if (!asked.slice(0, -1).some((document) => document.has(url)))
-          evidence.console.push({ type: 'error', text: safeText(text) });
+          evidence.console.push({
+            at: at(),
+            type: 'error',
+            text: safeText(text),
+          });
       }
       await writeEvidence(testInfo, 'browser-observations', evidence);
       expect(
@@ -417,6 +467,8 @@ export async function screenshot(
   testInfo: TestInfo,
   name: string,
 ): Promise<void> {
+  const timeline = timelines.get(testInfo.testId);
+  timeline?.marks.push({ at: Date.now() - timeline.started, name });
   const file = testInfo.outputPath(`${name}.png`);
   await page.screenshot({ path: file, fullPage: true, animations: 'disabled' });
   await testInfo.attach(name, { path: file, contentType: 'image/png' });

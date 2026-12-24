@@ -46,6 +46,17 @@ PROVIDER_DEFINITIONS: dict[str, ProviderDefinition] = {
         experimental=True,
         icon="C",
     ),
+    # OpenAI's official "Sign in with ChatGPT" programme (C1): beside the Codex sign-in, never instead of it.
+    "chatgpt_siwc": ProviderDefinition(
+        id="chatgpt_siwc",
+        display_name="ChatGPT (official)",
+        auth_methods=(AuthMethod.OAUTH_PKCE,),
+        default_transport=TransportMode.OPENAI_RESPONSES,
+        base_url="https://api.openai.com/v1",
+        risk_label="subscription",
+        experimental=True,
+        icon="C",
+    ),
     "claude_subscription": ProviderDefinition(
         id="claude_subscription",
         display_name="Claude (your Claude plan)",
@@ -228,6 +239,7 @@ def get_provider_definition(provider_id: str) -> ProviderDefinition | None:
 PROVIDER_BILLING: dict[str, str] = {
     "ollama": "local",
     "codex": "subscription",
+    "chatgpt_siwc": "subscription",
     "claude_subscription": "subscription",
     "xai_oauth": "subscription",
     "opencode_go": "subscription",
@@ -536,7 +548,7 @@ def classify_model_capabilities(
         default_transport = TransportMode.OPENAI_RESPONSES
         tasks = {ModelTask.RESPONSES.value}
         endpoint_compatibility = {TransportMode.OPENAI_RESPONSES}
-    if provider_id == "codex":
+    if provider_id in {"codex", "chatgpt_siwc"}:
         default_transport = TransportMode.OPENAI_RESPONSES
         tasks = {ModelTask.RESPONSES.value}
         endpoint_compatibility = {TransportMode.OPENAI_RESPONSES}
@@ -611,7 +623,7 @@ def classify_model_capabilities(
         inferred_vision = bool(metadata.get("vision"))
     else:
         inferred_vision = (
-            (provider_id in {"openai", "codex"} and _openai_name_suggests_vision(bare))
+            (provider_id in {"openai", "codex", "chatgpt_siwc"} and _openai_name_suggests_vision(bare))
             or (provider_id == "google" and bare.startswith("gemini"))
             or (provider_id == "anthropic" and bare.startswith(_ANTHROPIC_VISION_PREFIXES))
             or (provider_id.startswith("custom_openai_") and _name_suggests_vision_model(model_id))

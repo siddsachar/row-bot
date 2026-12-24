@@ -63,6 +63,60 @@ test.beforeEach(async ({ context, page }) => {
   });
 });
 
+// 1280 and 1024 wide, and 1280 at 125% zoom (1024 wide in CSS pixels) and 1024 at 125% (819).
+for (const width of [1280, 1024, 819]) {
+  test(`New workflow stays where it is while the list and its count arrive, ${width} wide`, async ({
+    page,
+  }, info) => {
+    await seed(page, 'tasks', 'populated');
+    await page.setViewportSize({ width, height: 900 });
+    // Hold the list back, as a slow start does, then answer with a long count and a list that goes on.
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let first: Record<string, unknown> | null = null;
+    await page.route(/\/api\/v1\/tasks(\?|$)/, async (route) => {
+      await held;
+      if (first && new URL(route.request().url()).searchParams.has('cursor')) {
+        await route.fulfill({
+          json: { ...first, items: [], next_cursor: 'more' },
+        });
+        return;
+      }
+      const response = await route.fetch();
+      first = { ...(await response.json()), total: 1248, next_cursor: 'more' };
+      await route.fulfill({ response, json: first });
+    });
+    await page.goto('/app-v2/?tab=workflows');
+    const create = page.getByRole('button', {
+      name: 'New workflow',
+      exact: true,
+    });
+    await expect(create).toBeVisible();
+    // The app's own font, as a person sees it once it has loaded.
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    const before = await create.boundingBox();
+    const count = page.locator('.workflow-header').getByRole('status');
+
+    release();
+    await expect(count).toHaveText('1,248 workflows');
+    expect(await create.boundingBox()).toEqual(before);
+    // The longest count: a filter Row-Bot checks page by page.
+    await page
+      .getByRole('radiogroup', { name: 'Show workflows' })
+      .getByRole('radio', { name: 'Failed' })
+      .click();
+    await expect(count).toHaveText(/^\d+ matching in the first \d+$/);
+    expect(await create.boundingBox()).toEqual(before);
+    await screenshot(page, info, `workflow-header-${width}`);
+    await create.click();
+    await expect(
+      page.getByRole('form', { name: 'Create task', exact: true }),
+    ).toBeVisible();
+  });
+}
+
 test('Phase 4 workflow create and edit retain saved fields without starting a run', async ({
   page,
 }, info) => {
@@ -152,6 +206,106 @@ test('Phase 4 workflow create and edit retain saved fields without starting a ru
   else await expect(description).toBeVisible();
   await expect(page.getByText('No runs yet', { exact: true })).toBeVisible();
   await screenshot(page, info, 'workflow-saved');
+});
+
+test('Say to run: a phrase set in the workflow editor is listed in Settings › Voice with a pencil back', async ({
+  page,
+}, info) => {
+  // Desktop and tablet: a phone gives a phrase from the workflow's sheet.
+  test.skip(
+    info.project.use.viewport!.width < 768,
+    'The editor is the computer’s',
+  );
+  await seed(page, 'tasks', 'empty');
+  await page.goto('/app-v2/?tab=workflows');
+  await page.getByRole('button', { name: 'New workflow', exact: true }).click();
+  const editor = page.getByRole('form', { name: 'Create task', exact: true });
+  const name = 'Daily standup';
+  await editor.getByRole('textbox', { name: 'Name', exact: true }).fill(name);
+  await editor
+    .getByRole('textbox', { name: 'Message 1', exact: true })
+    .fill('Summarize synthetic sample only');
+  const field = editor.getByRole('textbox', {
+    name: 'Say to run',
+    exact: true,
+  });
+  // A phrase Talk keeps for itself is refused on save (422), and the words stay.
+  // Its reason phrase depends on the server's Python ("Unprocessable Content" from 3.13).
+  for (const phrase of ['Unprocessable Content', 'Unprocessable Entity'])
+    test.info().annotations.push({
+      type: 'expected-console-error',
+      description: JSON.stringify({
+        owner: 'say-to-run',
+        fixture: 'a Say to run phrase Talk keeps for End voice',
+        signature: `Failed to load resource: the server responded with a status of 422 (${phrase})`,
+        count: 1,
+        upTo: true,
+      }),
+    });
+  await field.fill('end voice');
+  await editor
+    .getByRole('button', { name: 'Save workflow', exact: true })
+    .click();
+  // The reason is by the field (its description), not in the page-top alert.
+  await expect(field).toHaveAccessibleDescription(
+    'Talk keeps that phrase for End voice. Choose other words.',
+  );
+  await expect(editor.getByRole('alert')).toHaveCount(1);
+  await expect(field).toHaveValue('end voice');
+  await field.scrollIntoViewIfNeeded();
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await assertNoOverflow(page);
+    await screenshot(page, info, `say-to-run-editor-refused-${appearance}`);
+    await accessibility(page, info, `say-to-run-editor-refused-${appearance}`);
+  }
+  // Changing the words takes the reason away at once.
+  await field.fill('daily standup, standup');
+  await expect(editor.getByRole('alert')).toHaveCount(0);
+  await editor
+    .getByRole('button', { name: 'Save workflow', exact: true })
+    .click();
+  await expect(
+    page.getByRole('heading', { name: 'Workflows', exact: true }),
+  ).toBeVisible();
+
+  await page.goto('/app-v2/settings/voice');
+  const group = page.getByRole('region', { name: 'Say to run', exact: true });
+  await expect(group).toContainText('“daily standup”');
+  await expect(group).toContainText('“standup”');
+  await expect(group).toContainText('Starts Daily standup');
+  await expect(group).toContainText('Talk only');
+  await group.scrollIntoViewIfNeeded();
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await assertNoOverflow(page);
+    await screenshot(page, info, `say-to-run-voice-list-${appearance}`);
+    await accessibility(page, info, `say-to-run-voice-list-${appearance}`);
+  }
+  // The pencil opens the workflow's editor, where its phrases are.
+  await group
+    .getByRole('button', { name: `Edit ${name}`, exact: true })
+    .first()
+    .click();
+  const edit = page.getByRole('form', { name: 'Edit task', exact: true });
+  const saved = edit.getByRole('textbox', { name: 'Say to run', exact: true });
+  await expect(saved).toHaveValue('daily standup, standup');
+  await saved.scrollIntoViewIfNeeded();
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await assertNoOverflow(page);
+    await screenshot(page, info, `say-to-run-editor-saved-${appearance}`);
+    await accessibility(page, info, `say-to-run-editor-saved-${appearance}`);
+  }
+  await edit.getByRole('button', { name: 'Cancel', exact: true }).click();
+  // Leave nothing behind for the specs after this one.
+  await searchWorkflows(page, name);
+  await chooseWorkflowAction(page, name, 'Delete workflow');
+  await page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: 'Delete workflow', exact: true })
+    .click();
+  await expect(workflowCards(page).filter({ hasText: name })).toHaveCount(0);
 });
 
 test('Phase 4 workflow settings save in one reviewed step and preserve saved configuration', async ({

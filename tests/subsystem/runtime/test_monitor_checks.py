@@ -74,6 +74,7 @@ def test_kept_results_survive_a_restart_and_go_stale_on_their_own_schedule(profi
     assert fresh["disk"] == {
         "id": "disk", "name": "Disk", "status": "ok", "detail": "40.0 GB free",
         "checked_at": T0_S, "settings_tab": "System", "network": False, "stale": False, "fix": None,
+        "settings_href": "/settings/system",
     }
     assert fresh["github"]["network"] is True and fresh["github"]["stale"] is False
     # What a check says stays readable; credentials and private paths never do.
@@ -104,6 +105,7 @@ def test_a_result_kept_before_settings_renamed_its_page_opens_the_page_by_todays
     github = _by_id(client_diagnosis.read_system_health(now=T0_S + 60))["github"]
 
     assert github["settings_tab"] == "Apps"
+    assert github["settings_href"].startswith("/settings/apps")
     assert github["fix"]["href"].startswith("/settings/apps")
 
 

@@ -41,6 +41,10 @@ class FakeDevices extends EventTarget {
   ];
   asked: MediaTrackConstraints[] = [];
   tracks: FakeTrack[] = [];
+  /** Like a browser weighing an `ideal` id against the other settings and choosing another microphone. */
+  idealTradedAway = false;
+  /** Microphones another app holds, which can't be opened. */
+  busy = new Set<string>();
   async enumerateDevices() {
     return this.rows.map((row) => ({ ...row, groupId: '' }));
   }
@@ -51,7 +55,17 @@ class FakeDevices extends EventTarget {
     );
     if (!inputs.length)
       throw Object.assign(new Error('none'), { name: 'NotFoundError' });
-    const wanted = (constraints.audio.deviceId as { ideal?: string })?.ideal;
+    const asked = constraints.audio.deviceId as
+      { ideal?: string; exact?: string } | undefined;
+    if (asked?.exact) {
+      if (!inputs.some((row) => row.deviceId === asked.exact))
+        throw Object.assign(new Error('gone'), {
+          name: 'OverconstrainedError',
+        });
+      if (this.busy.has(asked.exact))
+        throw Object.assign(new Error('busy'), { name: 'NotReadableError' });
+    }
+    const wanted = asked?.exact ?? (this.idealTradedAway ? '' : asked?.ideal);
     const track = new FakeTrack(
       inputs.some((row) => row.deviceId === wanted) ? wanted! : 'laptop',
     );
@@ -191,14 +205,43 @@ it('asks for the chosen microphone and says when the default stood in', async ()
   const chosen = await openMicrophone(CAPTURE_CONSTRAINTS, 'headset', media);
   expect(devices.asked.at(-1)).toEqual({
     ...CAPTURE_CONSTRAINTS,
-    deviceId: { ideal: 'headset' },
+    deviceId: { exact: 'headset' },
   });
   expect(chosen.fellBack).toBe(false);
   const gone = await openMicrophone(CAPTURE_CONSTRAINTS, 'usb-mic', media);
+  expect(devices.asked.at(-1)).toEqual(CAPTURE_CONSTRAINTS);
   expect(gone.fellBack).toBe(true);
   const plain = await openMicrophone(CAPTURE_CONSTRAINTS, '', media);
   expect(devices.asked.at(-1)).toEqual(CAPTURE_CONSTRAINTS);
   expect(plain.fellBack).toBe(false);
+});
+
+it('listens with the chosen microphone while it is plugged in, whatever else the browser would weigh (VF6)', async () => {
+  const media = devices as unknown as MediaDevices;
+  devices.idealTradedAway = true;
+  const opened = await openMicrophone(CAPTURE_CONSTRAINTS, 'headset', media);
+  expect(opened.stream.getAudioTracks()[0].getSettings().deviceId).toBe(
+    'headset',
+  );
+  expect(opened.fellBack).toBe(false);
+});
+
+it('listens with the default when the chosen microphone is busy, and a refused permission still stops', async () => {
+  const media = devices as unknown as MediaDevices;
+  devices.busy.add('headset');
+  const busy = await openMicrophone(CAPTURE_CONSTRAINTS, 'headset', media);
+  expect(busy.stream.getAudioTracks()[0].getSettings().deviceId).toBe('laptop');
+  expect(busy.fellBack).toBe(true);
+  const refused = Object.assign(new Error('no'), { name: 'NotAllowedError' });
+  const denied = {
+    getUserMedia: vi.fn(async () => {
+      throw refused;
+    }),
+  } as unknown as MediaDevices;
+  await expect(
+    openMicrophone(CAPTURE_CONSTRAINTS, 'headset', denied),
+  ).rejects.toBe(refused);
+  expect(denied.getUserMedia).toHaveBeenCalledTimes(1);
 });
 
 it('offers a speaker choice only where audio contexts can play to one', () => {
@@ -211,7 +254,7 @@ it('offers a speaker choice only where audio contexts can play to one', () => {
 it('falls back to the default microphone when the chosen one is unplugged mid-session, and goes back when it returns', async () => {
   fakeContexts(true);
   const { audio, notices } = await started({ input: 'headset' });
-  expect(devices.asked.at(-1)?.deviceId).toEqual({ ideal: 'headset' });
+  expect(devices.asked.at(-1)?.deviceId).toEqual({ exact: 'headset' });
   expect(notices).toEqual([]);
   devices.unplug('headset');
   await vi.waitFor(() => expect(notices).toEqual(['input']));
@@ -401,5 +444,111 @@ it("starts when the browser closes the voice's audio before it resumes, with no 
   } finally {
     process.off('unhandledRejection', note);
   }
+  expect(stray).toEqual([]);
+});
+
+/** Collect unhandled rejections while *run* goes, and a turn after it. */
+async function strays(run: () => Promise<void>) {
+  const stray: unknown[] = [];
+  const note = (reason: unknown) => stray.push(reason);
+  process.on('unhandledRejection', note);
+  try {
+    await run();
+    await new Promise((settle) => setTimeout(settle, 0));
+  } finally {
+    process.off('unhandledRejection', note);
+  }
+  return stray;
+}
+
+it("ignores WebKit's echo loop candidates that come after the loop closed, with no stray error", async () => {
+  fakeContexts(false);
+  const Base = AudioContext as unknown as new () => object;
+  vi.stubGlobal(
+    'AudioContext',
+    class extends Base {
+      createMediaStreamDestination = () => ({
+        stream: { getTracks: () => [{}] },
+      });
+    },
+  );
+  const peers: {
+    onicecandidate: ((event: { candidate: object | null }) => void) | null;
+    added: number;
+  }[] = [];
+  vi.stubGlobal(
+    'RTCPeerConnection',
+    class {
+      closed = false;
+      added = 0;
+      onicecandidate = null;
+      ontrack: ((event: unknown) => void) | null = null;
+      // Not a vi.fn: a spy handles the promises it returns, hiding a stray one.
+      addIceCandidate = async () => {
+        this.added++;
+        if (this.closed)
+          throw new DOMException('The peer is closed', 'InvalidStateError');
+      };
+      constructor() {
+        peers.push(this);
+      }
+      addTrack() {}
+      createOffer = async () => ({});
+      createAnswer = async () => ({});
+      setLocalDescription = async () => undefined;
+      setRemoteDescription = async () => {
+        this.ontrack?.({ streams: [{}], track: {} });
+      };
+      close() {
+        this.closed = true;
+      }
+    },
+  );
+  // The loop gives up (as when it times out) and closes both peers.
+  vi.stubGlobal(
+    'Audio',
+    class {
+      play = () => Promise.reject(new Error('loopback_timeout'));
+    },
+  );
+  vi.stubGlobal('navigator', {
+    ...navigator,
+    userAgent: 'AppleWebKit Safari',
+    mediaDevices: devices,
+  });
+
+  const stray = await strays(async () => {
+    const audio = new BrowserVoiceAudio();
+    await audio.startCapture({ frame: vi.fn(), level: vi.fn() });
+    // Each side's last candidate arrives late, for a peer already closed.
+    peers.forEach((peer) => peer.onicecandidate?.({ candidate: {} }));
+    peers.forEach((peer) => peer.onicecandidate?.({ candidate: null }));
+    audio.close();
+  });
+
+  expect(peers).toHaveLength(2);
+  expect(peers.map((peer) => peer.added)).toEqual([1, 1]);
+  expect(stray).toEqual([]);
+});
+
+it('gives up on a microphone whose audio could not be set up, with no stray error from closing it', async () => {
+  fakeContexts(false);
+  const Base = AudioContext as unknown as new () => object;
+  vi.stubGlobal(
+    'AudioContext',
+    class extends Base {
+      audioWorklet = {
+        addModule: () => Promise.reject(new Error('no_worklet')),
+      };
+      close = () =>
+        Promise.reject(new DOMException('Already closed', 'InvalidStateError'));
+    },
+  );
+
+  const stray = await strays(async () => {
+    await expect(started()).rejects.toThrow('no_worklet');
+  });
+
+  expect(devices.tracks[0].stop).toHaveBeenCalled();
   expect(stray).toEqual([]);
 });

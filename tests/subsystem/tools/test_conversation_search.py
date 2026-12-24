@@ -377,3 +377,15 @@ def test_every_chat_holding_the_words_is_read_whatever_their_case(chats, said, q
     _chat(threads, "other", ["Nothing to see here.", "Right."])
 
     assert _matches(search(query)) == ["found"]
+
+
+def test_a_search_with_no_words_lists_the_conversations_by_name(chats) -> None:
+    """list_conversations became search_conversations with no query (tools audit WP3d)."""
+    threads, search, _current, _tool = chats
+    _chat(threads, "Tax return", ["When is the deadline?", "31 January."])
+    _chat(threads, "Lisbon trip", ["Book the flights.", "Done."])
+
+    listed = search("")
+
+    assert listed.startswith("2 conversation(s):") and '"Tax return"' in listed and '"Lisbon trip"' in listed
+    assert search("deadline") != listed

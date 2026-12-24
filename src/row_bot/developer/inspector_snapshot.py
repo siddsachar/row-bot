@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import itertools
 import json
 import logging
 import time
@@ -42,6 +43,8 @@ class InspectorSnapshot:
     project_notes: tuple[NoteFile, ...] = ()
     error: str = ""
     fingerprint: str = ""
+    # The workspace's change count when the collection began: an older count means a tool changed it since.
+    changes_seen: int = 0
 
 
 @dataclass
@@ -55,6 +58,8 @@ class _RefreshState:
 _snapshots: dict[tuple[str, str | None], InspectorSnapshot] = {}
 _states: dict[tuple[str, str | None], _RefreshState] = {}
 _version = 0
+_changes: dict[str, int] = {}
+_change_counter = itertools.count(1)
 
 
 def get_snapshot(workspace_id: str, thread_id: str | None) -> InspectorSnapshot | None:
@@ -62,10 +67,22 @@ def get_snapshot(workspace_id: str, thread_id: str | None) -> InspectorSnapshot 
 
 
 def invalidate_workspace_snapshots(workspace_id: str) -> None:
-    """Forget every conversation's cached snapshot of one workspace, so the next read scans it again: an agent
-    changed its branch or files, and the card kept "main · 0 changed" (B302)."""
-    for key in [key for key in _snapshots if key[0] == workspace_id]:
-        _snapshots.pop(key, None)
+    """Mark every conversation's cached snapshot of one workspace out of date, so the next Inspector read scans
+    it again: an agent changed its branch or files, and the card kept "main · 0 changed" (B302).
+
+    The snapshots stay readable meanwhile: dropping them made a read already under way, or the Changes
+    pages of the revision the client holds, answer 503 inspector_unavailable. Tools call this from worker
+    threads; the counter's next() is atomic."""
+    _changes[workspace_id] = next(_change_counter)
+
+
+def snapshot_is_current(snapshot: InspectorSnapshot) -> bool:
+    """False once a tool changed the workspace after this snapshot's collection began."""
+    return snapshot.changes_seen == _changes.get(snapshot.workspace_id, 0)
+
+
+def _collect(workspace_id: str, thread_id: str | None, changes_seen: int) -> InspectorSnapshot:
+    return replace(_collect_snapshot_sync(workspace_id, thread_id), changes_seen=changes_seen)
 
 
 def clear_thread_snapshots(thread_id: str) -> int:
@@ -112,7 +129,7 @@ def request_snapshot_refresh(
                 await asyncio.sleep(max(0.0, debounce))
                 state.pending = False
                 started = time.perf_counter()
-                snapshot = await asyncio.to_thread(_collect_snapshot_sync, workspace_id, thread_id)
+                snapshot = await asyncio.to_thread(_collect, workspace_id, thread_id, _changes.get(workspace_id, 0))
                 # Clearing a conversation invalidates an in-flight collection even
                 # when its thread cannot be interrupted during a filesystem read.
                 if _states.get(key) is not state:
@@ -138,7 +155,7 @@ def request_snapshot_refresh(
         loop = asyncio.get_running_loop()
     except RuntimeError:
         # Supported synchronous callers during startup have no event loop.
-        _store_snapshot(_collect_snapshot_sync(workspace_id, thread_id))
+        _store_snapshot(_collect(workspace_id, thread_id, _changes.get(workspace_id, 0)))
     else:
         state.task = loop.create_task(_runner(), name="developer inspector snapshot")
 
@@ -183,7 +200,7 @@ def update_snapshot_approval_mode(
 
 
 def refresh_snapshot_for_tests(workspace_id: str, thread_id: str | None) -> InspectorSnapshot:
-    snapshot = _collect_snapshot_sync(workspace_id, thread_id)
+    snapshot = _collect(workspace_id, thread_id, _changes.get(workspace_id, 0))
     _store_snapshot(snapshot)
     stored = get_snapshot(workspace_id, thread_id)
     assert stored is not None
@@ -195,6 +212,10 @@ def _store_snapshot(snapshot: InspectorSnapshot) -> None:
     snapshot = replace(snapshot, fingerprint=snapshot.fingerprint or _fingerprint_snapshot(snapshot))
     previous = _snapshots.get((snapshot.workspace_id, snapshot.thread_id))
     if previous is not None and previous.fingerprint == snapshot.fingerprint:
+        if previous.changes_seen != snapshot.changes_seen:
+            # Nothing the Inspector shows changed: the same revision, now current again.
+            _snapshots[(snapshot.workspace_id, snapshot.thread_id)] = replace(
+                previous, changes_seen=snapshot.changes_seen)
         return
     _version += 1
     _snapshots[(snapshot.workspace_id, snapshot.thread_id)] = replace(snapshot, version=_version)
@@ -395,7 +416,7 @@ def _collect_snapshot_sync(workspace_id: str, thread_id: str | None) -> Inspecto
                 message=str(exc),
             )
     else:
-        sandbox_probe = SandboxProbe(False, message="Docker Sandbox is not active.")
+        sandbox_probe = SandboxProbe(False, message="Commands don't run in a container.")
         sandbox_status = None
     try:
         sandbox_pending_changes = list_pending_changes(workspace_id=workspace.id, thread_id=thread_id)
