@@ -1297,6 +1297,24 @@ class WikiTidySummary(WireModel):
     review: list[Annotated[str, StringConstraints(max_length=512)]] = Field(default_factory=list, max_length=50)
 
 
+class WikiOlderCopy(WireModel):
+    article: str = Field(max_length=512)
+    file: str = Field(max_length=128)
+
+
+class WikiOlderCopies(WireModel):
+    """Copies from before 5.6 with a person's own text that their article no longer has."""
+
+    folder: str = Field(max_length=512)
+    count: int = Field(ge=1)
+    items: list[WikiOlderCopy] = Field(max_length=50)
+
+
+class WikiCopies(WireModel):
+    schema_version: Literal[1]
+    older: WikiOlderCopies | None = None
+
+
 class WikiSettingsSnapshot(WireModel):
     availability: Literal["available", "unavailable"]
     enabled: bool
@@ -2548,6 +2566,12 @@ class MonitorDreamJournalEntry(WireModel):
     errors: list[Annotated[str, StringConstraints(max_length=512)]] = Field(
         max_length=20
     )
+    # What else the run did, counted; an older journal row has none of these.
+    replaced: int = Field(default=0, ge=0)
+    links_weakened: int = Field(default=0, ge=0)
+    links_removed: int = Field(default=0, ge=0)
+    insights: int = Field(default=0, ge=0)
+    prepared: int = Field(default=0, ge=0)
 
 
 class MonitorLogEntry(WireModel):
@@ -3964,6 +3988,15 @@ class WikiImportPayload(WikiImportInput):
     folder_grant: str = Field(min_length=1, max_length=256)
 
 
+class WikiArticleLeft(WireModel):
+    """An edited article a sync left as it is, and why."""
+
+    title: str = Field(max_length=256)
+    reason: Literal[
+        "unreadable", "title", "details", "connection", "both_changed", "changed_meanwhile", "failed"
+    ]
+
+
 class WikiReceipt(WireModel):
     command_id: UUID
     status: Literal["completed", "partial"]
@@ -3971,6 +4004,7 @@ class WikiReceipt(WireModel):
     count: int = Field(ge=0, le=100000)
     conflicts: int = Field(ge=0, le=100000)
     code: Literal["wiki_conflict", "wiki_outcome_uncertain"] | None
+    left: list[WikiArticleLeft] = Field(default_factory=list, max_length=50)
 
 
 class WikiOpenFolderResult(WireModel):
@@ -7267,6 +7301,8 @@ class RowBotSandboxView(WireModel):
     needs_model: bool = False
     # The person's sign-ins it may use, by name (SB4): copied into its own keychain entry when it was made.
     sign_ins: list[str] = Field(max_length=64)
+    # Those lent to it that it can't use now, and why.
+    sign_in_problems: list[RowBotSignInProblem] = Field(default_factory=list, max_length=64)
     # When it was saved as its starting point (X3), where Reset goes back to; none: Reset goes back to how it began.
     saved_at: float | None = None
     # When the idle pass will delete it, unused for 30 days (S4); set a week before, and none once it's started.
@@ -7300,6 +7336,14 @@ class RowBotSignInView(WireModel):
     provider_id: str = Field(min_length=1, max_length=80)
     name: str = Field(min_length=1, max_length=80)
     how: Literal["copied", "lent", "own_app"] = "copied"
+
+
+class RowBotSignInProblem(WireModel):
+    """A sign-in lent to a sandbox that it can't use: it ``ended``, so the person signs in again, or it was ``unread``
+    just now, when this computer's secret storage couldn't be read."""
+    provider_id: str = Field(min_length=1, max_length=80)
+    name: str = Field(min_length=1, max_length=80)
+    why: Literal["ended", "unread"]
 
 
 class RowBotSandboxPage(WireModel):

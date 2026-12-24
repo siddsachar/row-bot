@@ -4793,9 +4793,11 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
                        "Pause every payment at once: nothing pays, and every payment not yet sent stops. Only you "
                        "resume them, in Settings › Payments.",
                        "Pause", "Pausing payments…", "Payments weren't paused.")),
-            ("back up", ("back_up_now", "Backups", "Settings › Data › Backups", "/settings/data",
-                         "Back up now", "Save a copy of your chats, memory and settings now, beside your other "
-                         "backups.", "Back up", "Backing up…", "Nothing was backed up.")),
+            ("back up", ("back_up_now", "Back up and restore", "Settings › Data › Back up and restore",  # As sent.
+                         "/settings/data#backup", "Back up now",
+                         "Back up Row-Bot's data now into a zip in Row-Bot › Backups on this computer, as Settings "
+                         "› Data does. Keys and passwords are never in it.",
+                         "Back up", "Backing up…", "No backup was made.")),
         ) if key in text)
         args = {"setting": setting, "value": "now"}
         try:
@@ -8441,7 +8443,7 @@ def p5_apps(more_tools: int = 0, credits: bool = False, x_fixture_token: str = H
     runtime.sdk_available = lambda: True
     runtime.McpServerRuntime._connect = connect
     # Synthetic hosted apps never ask for a sign-in they don't declare; declared ones register a client.
-    auth.discover_sign_in = lambda url: {"required": False, "metadata": True, "dcr": True}
+    auth.discover_sign_in = lambda url, **_: {"required": False, "metadata": True, "dcr": True}
 
     async def run_oauth(flow, label, client):
         state = secrets.token_urlsafe(24)
@@ -8550,7 +8552,7 @@ def p5_connect_anything(x_fixture_token: str = Header(default=""), x_fixture_ori
     from urllib.parse import unquote, urlsplit
     from row_bot.integrations import apps, facts, plans
     from row_bot.mcp_client import auth, config, packages, requirements
-    auth.discover_sign_in = lambda url: ({"required": True, "metadata": True, "dcr": False, "cimd": True}
+    auth.discover_sign_in = lambda url, **_: ({"required": True, "metadata": True, "dcr": False, "cimd": True}
         if urlsplit(url).hostname == "signs-in.example.test" else {"required": False, "metadata": True, "dcr": True})
     requirements.check_requirement = lambda requirement, env=None: requirements.RuntimeCheck(requirement=requirement, available=True)
     registry = _synthetic_registry()
@@ -8658,7 +8660,7 @@ def s7_sign_in_elsewhere(mode: str = "paste", x_fixture_token: str = Header(defa
             ctx = replace(ctx, remote=True, redirect_uri=_ELSEWHERE_PUBLIC if _elsewhere["mode"] == "public" else "")
         return original(ctx, record, step)
     plans._HANDLERS[("mcp", "sign_in")] = plans._HANDLERS[("mcp", "allow_changes")] = elsewhere
-    auth.discover_sign_in = lambda url: {"required": False, "metadata": True, "dcr": True, "device": mode == "device"}
+    auth.discover_sign_in = lambda url, **_: {"required": False, "metadata": True, "dcr": True, "device": mode == "device"}
 
     async def run_device(flow, label, client):
         with client_mcp_auth._LOCK:
@@ -11032,7 +11034,8 @@ def n6_install_count_sent(x_fixture_token: str = Header(default="")) -> dict:
 # --- N10: Outlook through your own Microsoft app, and Microsoft 365's tenant (B398) ----------------------
 # The Outlook account's states are seeded in an in-memory keychain (this run's own, restored by reset); a
 # sign-in from another device gets a fixed code and never an answer, so its wait stays on screen. The
-# approval cards come from the real Outlook card writer. Microsoft 365's Registry check answers with the
+# approval cards come from the real Outlook card writer. Row-Bot can't sign in to Microsoft's own servers, so the
+# record that needs a tenant's ID is at another host; its Registry check answers with the
 # record the catalog lists (or, for the error, as removed); nothing reaches Microsoft or the Registry.
 _N10_CLIENT = "11111111-2222-3333-4444-555555555555"
 _N10_ADDRESS = "you@yourdomain.com"
@@ -11042,7 +11045,7 @@ _N10_WORK_IQ = {"server": {
     "name": "com.microsoft/workiq-admintools", "title": "Admin MCP Server", "version": "1.0.0",
     "description": "MCP Server containing tools relating to Microsoft Admin Center",
     "remotes": [{"type": "streamable-http",
-                 "url": "https://agent365.svc.cloud.microsoft/agents/tenants/{tenant_id}/servers/mcp_AdminTools",
+                 "url": "https://tenants.example.test/agents/tenants/{tenant_id}/servers/mcp_AdminTools",
                  "variables": {"tenant_id": {"description": "Microsoft Entra tenant ID", "isRequired": True}}}]},
     "_meta": {"io.modelcontextprotocol.registry/official": {"status": "active"}}}
 

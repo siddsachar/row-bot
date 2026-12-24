@@ -20,6 +20,11 @@ from row_bot.runtime import admissions
 from row_bot.developer.edits import FileEditRecovery
 
 _LOCK = threading.RLock()
+PROBLEMS = {  # Why a sign-in stopped, for the reasons a person can understand.
+    "mcp_sign_in_not_published": ("This service doesn't publish how to sign in at its address, so Row-Bot can't sign in to it. "
+                                  "Its documentation may offer another way to connect."),
+    "mcp_auth_redirect_refused": "This service sent the sign-in to another address, so Row-Bot stopped. Existing sign-ins were kept.",
+}
 _FLOWS: dict[tuple[str, str], "Flow"] = {}
 _TTL = 300
 # How a sign-in's answer comes back. "this_computer" and "public": the service sends the browser to the callback
@@ -60,6 +65,7 @@ class Flow:
     delivery: str = "this_computer"  # One of DELIVERIES.
     expires_at: float = field(default_factory=lambda: time.time() + _TTL)  # Wall clock: only shown, never decides.
     device: dict | None = None  # The code and page a device sign-in shows while it waits.
+    problem: str = ""  # Why it failed, in plain words, when that is known.
     answered: str = ""  # The digest of the state its one answer brought, to tell a reused address apart.
 
     def active_authority(self) -> None:
@@ -121,7 +127,7 @@ def review_auth(*, server_id: str, configuration_revision: str, action: str, mod
 
 def _receipt(flow: Flow, *, message: str = "") -> dict:
     return {"command_id": flow.command_id, "server_id": flow.server_id, "state": flow.state,
-        "message": message or {"starting": "Contacting the authorization service.", "waiting": "Continue sign-in in your browser.",
+        "message": message or (flow.problem if flow.state == "failed" else "") or {"starting": "Contacting the authorization service.", "waiting": "Continue sign-in in your browser.",
             "signed_in": "Signed in; test the connection and review its tools.",
             "uncertain": "Local binding cleared; owned runtime or credential cleanup is incomplete. Use Cancel or clear sign-in to retry cleanup of the original operation.",
             "disconnected": "Local account binding cleared. Remote revocation was not verified; revoke the app or token in the service's account security controls. Configuration and tool permissions are retained.", "cancelled": "Sign-in cancelled.",
@@ -195,16 +201,19 @@ async def _run_oauth(flow: Flow, label: str, client: dict | None):
         if not flow.code:
             raise auth.McpAuthError("mcp_auth_denied")
         return flow.code, flow.oauth_state
-    provider = auth.oauth_provider(url, flow.callback_uri, storage, redirect=redirect, callback=callback,
+    import httpx
+    begin = False
+    if apps.signs_in_at(url):  # Reviewed, and the person pressed Connect or Sign in: see ``auth.oauth_provider``.
+        async with httpx.AsyncClient(timeout=30, follow_redirects=False, trust_env=False, transport=auth.PublicTransport()) as http:
+            begin = await auth.answers_openly(http, url)
+    provider = auth.oauth_provider(url, flow.callback_uri, storage, redirect=redirect, callback=callback, begin=begin,
                                    client_metadata_url=auth.CLIENT_METADATA_URL if not client and flow.document else None,
                                    scope=str((flow.cfg.get("source") or {}).get("oauth_scope") or ""), read_only=flow.read_only,
                                    declared=_declared(flow))
-    import httpx
     async with httpx.AsyncClient(auth=provider, timeout=30, follow_redirects=False, trust_env=False, transport=auth.PublicTransport()) as client_http:
         # This explicit unauthenticated request drives only authorization. Tool
         # discovery is a separate reviewed runtime command after sign-in.
-        await client_http.post(url, headers={"MCP-Protocol-Version": "2025-11-25", "Accept": "application/json, text/event-stream"},
-            json={"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "Row-Bot", "version": "1"}}})
+        await client_http.post(url, headers=auth.OPENING, json=auth.INITIALIZE)
     _save_sign_in(flow, storage, label)
 
 
@@ -252,7 +261,8 @@ async def _run_device(flow: Flow, label: str, client: dict | None) -> bool:
         try:
             code = await device_code.start(http, _address(flow), storage, callback_uri=flow.callback_uri,
                                            scope=str((flow.cfg.get("source") or {}).get("oauth_scope") or ""),
-                                           read_only=flow.read_only, declared=_declared(flow))
+                                           read_only=flow.read_only, declared=_declared(flow),
+                                           begin=apps.signs_in_at(_address(flow)))
         except device_code.DeviceUnavailable:
             return False
         flow.authority()
@@ -285,7 +295,8 @@ def _finish_oauth(flow: Flow, label: str, client: dict | None):
         if old:
             auth.delete_bound_credentials(old, auth.binding(flow.name, flow.held))
         _persist(flow, complete=True)
-    except Exception:
+    except Exception as error:
+        flow.problem = PROBLEMS.get(getattr(error, "code", ""), "")
         # Publication can succeed before a state/receipt failure. Never remove
         # potentially active credentials or overwrite the retained edit proof.
         try:

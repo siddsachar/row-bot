@@ -4983,6 +4983,15 @@ def create_router(
         )
         return await respond(request, dto.WikiOpenFolderResult, result)
 
+    @router.get("/settings/wiki/copies")
+    async def wiki_copies(request: Request) -> JSONResponse:
+        """Where older copies with the person's own notes are. Slow the first time, so no other page asks."""
+        current = await session(request)
+        from row_bot.application.settings_snapshot import read_wiki_copies
+
+        result = await call(read_wiki_copies, validate=dispatch_validation(request, current))
+        return await respond(request, dto.WikiCopies, result)
+
     @router.get("/settings/wiki/articles")
     async def wiki_articles(
         request: Request, folder_grant: str, cursor: str | None = None, limit: int = 50

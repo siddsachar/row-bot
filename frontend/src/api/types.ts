@@ -1692,6 +1692,7 @@ export interface ClientTransport {
     folderGrant?: string,
     signal?: AbortSignal,
   ): Promise<Wire.WikiStatus>;
+  wikiCopies?(signal?: AbortSignal): Promise<Wire.WikiCopies>;
   openWikiFolder?(signal?: AbortSignal): Promise<Wire.WikiOpenFolderResult>;
   wikiArticles?(
     folderGrant: string,

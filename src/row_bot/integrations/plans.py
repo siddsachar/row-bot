@@ -1350,7 +1350,7 @@ def _sign_in_client(ctx: Context, record: dict, step: dict) -> tuple[dict | None
     def found() -> dict:
         if record.get("_signs_in") is None:
             try:
-                record["_signs_in"] = auth.discover_sign_in(_address(cfg))
+                record["_signs_in"] = auth.discover_sign_in(_address(cfg), reviewed=_reviewed_sign_in(cfg))
             except auth.McpAuthError:
                 record["_signs_in"] = {"required": True}  # Unreachable now; the SDK's own discovery reports it when signing in.
         return record["_signs_in"]
@@ -1482,6 +1482,11 @@ def _address(cfg: dict) -> str:
     return inputs.resolve(cfg, {}, partial=True)["url"] if cfg.get("inputs") else cfg.get("url", "")
 
 
+def _reviewed_sign_in(cfg: dict) -> bool:
+    """Whether the directory says this connection's app signs in, and the person gave it no header of their own."""
+    return not cfg.get("headers") and apps.signs_in_at(_address(cfg))
+
+
 def _stepped_up(record: dict) -> bool:
     """Whether this plan signed in again to make changes."""
     return any(s["type"] == "allow_changes" and s["state"] == "done" for s in record["steps"])
@@ -1497,13 +1502,18 @@ def _mcp_test(ctx: Context, record: dict, step: dict) -> str:
         # One unauthenticated request shows whether the app asks for a sign-in; if it does, sign in first.
         from row_bot.mcp_client.auth import McpAuthError, discover_sign_in
         try:
-            record["_signs_in"] = discover_sign_in(_address(_saved(record["target"], record["server_id"])[1]))
+            cfg = _saved(record["target"], record["server_id"])[1]
+            record["_signs_in"] = discover_sign_in(_address(cfg), reviewed=_reviewed_sign_in(cfg))
         except McpAuthError:
             record["_signs_in"] = {"required": False}  # Unreachable: the connection check says why.
         if record["_signs_in"]["required"]:
             sign_in.update(state="pending", message="")
             step["state"] = "pending"
             return "again"
+        if record["_signs_in"].get("unpublished"):
+            from row_bot.application.client_mcp_auth import PROBLEMS
+            del record["_signs_in"]  # Trying again asks again.
+            raise PlanError("sign_in_failed", PROBLEMS["mcp_sign_in_not_published"])
     outcome = _connection(ctx, record, "test:probe", "test")
     if outcome.get("state") == "tested":
         record["_test"] = outcome["command_id"]

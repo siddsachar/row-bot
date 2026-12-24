@@ -918,7 +918,7 @@ def test_a_skill_or_package_link_keeps_only_its_address(owner):
 
 def test_connecting_a_catalog_entry_saves_it_at_consent_and_reports_the_installed_item(owner, monkeypatch):
     from row_bot.mcp_client import auth as auth_module
-    monkeypatch.setattr(auth_module, "discover_sign_in", lambda url: {"required": False, "metadata": True, "dcr": True})
+    monkeypatch.setattr(auth_module, "discover_sign_in", lambda url, **_: {"required": False, "metadata": True, "dcr": True})
     page = api.resolve_reference(owner_id="owner", reference="https://mcp.example.com/mcp")
     item_id = page["items"][0]["id"]
     _, plan = api.read_item(owner_id="owner", item_id=item_id, revision=page["revision"])
@@ -951,7 +951,7 @@ def voice(item, owner, monkeypatch):
     config.CONFIG_PATH.write_text(json.dumps(document), encoding="utf-8")
     config._config_cache = None
     facts.invalidate()
-    monkeypatch.setattr(auth, "discover_sign_in", lambda url: {"required": False, "metadata": True})
+    monkeypatch.setattr(auth, "discover_sign_in", lambda url, **_: {"required": False, "metadata": True})
     way = apps.Way(kind="hosted", scopes=(apps.Scope(**SPEECH),))
     monkeypatch.setattr(apps, "way_of", lambda cfg: (replace(apps.catalog()[0]["notion"], name="Voice Lab"), way))
     owner.tools.append({"name": "text_to_speech", "description": "Text to audio", "inputSchema": {}})

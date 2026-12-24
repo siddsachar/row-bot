@@ -273,7 +273,7 @@ test('an action is asked as itself, with why and its own verb, on a wide screen 
     {
       ask: 'Back up now self action fixture back up',
       title: 'Back up now',
-      why: 'beside your other backups',
+      why: 'Keys and passwords are never in it',
       verb: 'Back up',
       shot: 'back-up-now',
     },

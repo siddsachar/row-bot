@@ -99,7 +99,7 @@ Search is local and deterministic; the key lives in `integrations/sources.py` (`
 
 The first result is the **Best match** when it is a name match and official, reviewed or built in, or has a quality of 6 or more. Every weight is a named constant. A change that moves a result is a reviewed change: the golden queries in `tests/subsystem/integrations/test_search_ranking.py` (reddit, notion, github, slack, postgres, calendar, filesystem) say what each must show first.
 
-Stars, last push, archived flags, fork parents and licences come from `src/row_bot/mcp_client/registry_signals.json.xz`, written at release preparation (see [the release process](https://github.com/siddsachar/row-bot/blob/main/docs/RELEASING.md)). Search only reads that file; it never asks GitHub or the Registry.
+Stars, last push, archived flags, fork parents and licences come from `src/row_bot/mcp_client/registry_signals.json.xz`, written at release preparation (see [the release process](https://github.com/siddsachar/row-bot/blob/main/docs/RELEASING.md)). Start-up copies that file into the data folder and search only reads the copy; it never asks GitHub or the Registry.
 
 ## Icons (`icons.json`)
 
