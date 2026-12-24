@@ -313,18 +313,21 @@ _SENSITIVE = frozenset("accounts bank banking billing credentials credit crypto 
                        "payment payments payroll storage tax taxes transactions wallet".split())
 
 
-def suggestions(need: str) -> list[dict]:
+def suggestions(need: str, message: str = "") -> list[dict]:
     """Apps that could do what a chat needs, from what is set up here and the local catalogs only (no
     network). One the person added answers alone: unfinished or off, its card turns it on, where adding it
     again would be refused; ready, it comes back marked ``ready`` (it is only out of this turn). Then an app
     the need names answers alone, by its own ways: never lookalikes beside it, even when Row-Bot can't set it
     up by itself (``advanced``). Otherwise apps a vendor or Row-Bot stands behind, and only when there are
-    none, community servers (``_community``). Only ids come back; nothing is installed."""
+    none, community servers (``_community``). One nobody stands behind says what it does (``about``) and, when its
+    words don't cover what the need or the person's ``message`` asks for, what is missing (``unsaid``); it is left
+    out when another one covers it. Only ids come back; nothing is installed."""
     from row_bot.application.client_integrations import app_ways, read_items
     from row_bot.integrations import apps
     need = " ".join(str(need or "").split())[:200]
     if not need:
         return []
+    asked = (need, " ".join(str(message or "").split())[:2000])
 
     def search(query: str, where: str) -> list[dict]:
         return read_items(owner_id="chat-suggestions", query=query, kind="app", scope=where, limit=24)["items"]
@@ -364,22 +367,24 @@ def suggestions(need: str) -> list[dict]:
     if called:
         for app in called:
             if app.id not in satisfied:
-                found += own(app) or (_community(app.name, app) if not app.refs else [])
-        return _once(found)
+                found += own(app) or (_community(app.name, app, texts=asked) if not app.refs else [])
+        return _once(found, *asked)
     if found:  # The person already chose these: no lookalikes from the catalog beside them.
-        return _once(found)
+        return _once(found, *asked)
     listed = [row for row in search(need, "catalog") if row["compatibility"] != "unsupported"]
     backed = [row for row in listed if row["label"] != "community"]
     backed = [row for row in backed if row["match"] != "description"] or backed  # A mention alone never pads the card.
     guessed = apps.named(need, loosely=True)
     if backed:  # An app perhaps named ("tickets in plain") comes first, never instead of what the words ask for.
         found = [card for app in guessed if apps.on_topic(app, need) for card in own(app)]
-        return _once([*found, *filter(None, (app_card(row["id"]) for row in backed))])
+        return _fitting(_once([*found, *filter(None, (app_card(row["id"]) for row in backed))], *asked))
     for app in guessed:
         found += own(app)
     if not found and (task := apps.task_in(need)):  # "send a plain text email" asks to send an email.
-        return suggestions(task)
-    return _once(found) or _once(card for name in _brands(need) for card in _community(need, name=name)) or _community(need)
+        return suggestions(task, message)
+    return _once(found, *asked) or _once(
+        (card for name in _brands(need) for card in _community(need, name=name, texts=asked)), *asked) or _once(
+        _community(need, texts=asked), *asked)
 
 
 def _brands(need: str) -> list[str]:
@@ -388,16 +393,70 @@ def _brands(need: str) -> list[str]:
     return [word for at, word in written if at] or [word for _, word in written]
 
 
-def _once(cards: Iterable[dict]) -> list[dict]:
+# What a person asks an app to do that changes something, whether the app must be where it happens ("post on
+# Reddit": "send me the top posts" is Row-Bot's own work), and the words a listing uses for the same. Looking
+# things up isn't here, as nearly every app does and few say so; nor is writing or making, which Row-Bot does itself.
+_MANAGES = frozenset("automate automates automation control controls manage management manages".split())
+_DOES = tuple((frozenset(asked.split()), there, _MANAGES | frozenset(f"{asked} {also}".split())) for asked, there, also in (
+    ("listen pause play queue resume skip stream", False, "playback player"),
+    ("book buy order purchase reserve", False, "booking bookings checkout payment payments purchases reservations"),
+    ("archive cancel delete remove trash", False, "edit modify organise organize"),
+    ("post publish schedule share tweet upload", True, "comment compose create draft submit write"),
+    ("email forward message reply send", True, "chat compose post write"),
+    ("add change edit insert log move record rename save update", True,
+     "capture compose create draft modify organise organize post publish track upload write"),
+))
+_CLAUSES = re.compile(r"[^\w\s'’-]+|\s[-–—]\s|\b(?:and|then|but)\b")
+_POLITE = re.compile(r"^(?:(?:can|could|would|you|i|we|want|need|like|would|let|me|to|please|just|also|help|hey|ok|okay)\s+)*", re.IGNORECASE)
+
+
+def unsaid(says: str, *asked: str) -> str:
+    """The action asked for ("play") that an app's own words don't say it does, or "". The first text that asks
+    for one counts: what the model asked for, then the person's message, since a model often passes a name alone."""
+    listed = {word for word in re.findall(r"[^\W_]+", says.casefold())}
+    said = listed | {form for word in listed if word.endswith("ing") for form in (word[:-3], word[:-3] + "e", word[:-4])}
+    for text in asked:
+        found = []
+        for clause in _CLAUSES.split(text.casefold()):
+            words = re.findall(r"[^\W_]+", _POLITE.sub("", clause.strip()))
+            if not words or words[1:2] in (["me"], ["us"]) or words[:2] in (["log", "in"], ["log", "out"], ["log", "into"]):
+                continue
+            places = [words[at + 1:] for at, word in enumerate(words) if at and word in {"at", "in", "into", "on", "onto", "to"}]
+            # The last place named is where it happens, or the one right after the action ("post on Reddit that ...").
+            places = places[-1:] + (places[:1] if words[1:2] and words[1] in {"in", "on", "to"} else [])
+            there = any(set(place[:2]) & listed - {"a", "an", "my", "our", "the"} for place in places)
+            found += [(words[0], also) for actions, needs, also in _DOES if words[0] in actions and (there or not needs)]
+        if found:
+            return "" if any(also & said for _, also in found) else found[0][0]
+    return ""
+
+
+def _claims(card: dict, *asked: str) -> dict:
+    """What an app to add that nobody stands behind says it does (its maker's words), and what it doesn't."""
+    from row_bot.integrations import sources
+    listed = None if card.get("ready") or card.get("action") else sources.catalog_entry(card["item_id"])
+    if listed is None or listed[0]["verified"]:
+        return {}
+    says = listed[0]["description"]
+    return {"about": says, "unsaid": unsaid(f"{card['name']} {says}", *asked)}
+
+
+def _once(cards: Iterable[dict], *asked: str) -> list[dict]:
     kept: dict[str, dict] = {}
     for card in cards:
-        kept.setdefault(card["item_id"], card)
+        if card["item_id"] not in kept:
+            kept[card["item_id"]] = card if "about" in card else {**card, **_claims(card, *asked)}
     return list(kept.values())[:MAX_SUGGESTIONS]
 
 
-def _community(need: str, vendor: App | None = None, name: str = "") -> list[dict]:
-    """At most two community servers, when no vendor or reviewed way does the work: well kept (as a community
-    best match must be) and not archived, or published from the domain of the name asked for. For a ``vendor``
+def _fitting(cards: list[dict]) -> list[dict]:
+    """Without those whose words don't cover what is asked for, when another one's do."""
+    return [card for card in cards if not card.get("unsaid")] or cards
+
+
+def _community(need: str, vendor: App | None = None, name: str = "", *, texts: tuple[str, ...] = ()) -> list[dict]:
+    """At most two community servers, when no vendor or reviewed way does the work, whose words cover what the
+    ``texts`` ask for before others: well kept (as a community best match must be) and not archived, or published from the domain of the name asked for. For a ``vendor``
     with no app of its own, only ones named after it; for a ``name`` the catalog doesn't know, only what is
     published from that name's own domain. Never for money, email, files or accounts."""
     from row_bot.application.client_integrations import read_items
@@ -422,8 +481,8 @@ def _community(need: str, vendor: App | None = None, name: str = "") -> list[dic
         own_domain = not vendor and not namespace.startswith("io.github.") and index.owner_label(namespace) in asked
         well_kept = not name and sources.standing(listed[0], now) >= sources.BEST_STANDING
         if (own_domain or well_kept) and (card := app_card(row["id"])):
-            kept.append((not own_domain, {**card, "about": listed[0]["description"][:160]}))
-    return [card for _, card in sorted(kept, key=lambda item: item[0])][:MAX_COMMUNITY]
+            kept.append((not own_domain, {**card, **_claims(card, *texts)}))
+    return _fitting([card for _, card in sorted(kept, key=lambda item: item[0])])[:MAX_COMMUNITY]
 
 
 def without_own_app(need: str) -> list[str]:
