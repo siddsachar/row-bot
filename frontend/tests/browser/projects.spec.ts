@@ -366,6 +366,9 @@ test('a project’s starting settings are set in its card, and a chat starts in 
   await starts.getByRole('button', { name: 'Change', exact: true }).click();
   const form = starts.getByRole('form', { name: 'New chats start with' });
   await expect(form.getByRole('button', { name: 'Model' })).toBeFocused();
+  // Its lists load, so every setting can be picked.
+  for (const name of ['Model', 'Agent', 'Approval', 'Code folder'])
+    await expect(form.getByRole('button', { name, exact: true })).toBeEnabled();
   // All four are the app's picker; Hands-off is never a starting level.
   await form.getByRole('button', { name: 'Approval', exact: true }).click();
   const levels = page.getByRole('listbox', { name: 'Approval' });
@@ -417,14 +420,24 @@ test('a project’s starting settings are set in its card, and a chat starts in 
   const choose = page.getByRole('dialog', { name: 'New chat in a project' });
   await expect(choose.getByRole('button', { name: 'Garden' })).toBeFocused();
   await views(page, info, 'project-new-chat-choose');
-  await choose.getByRole('button', { name: 'Garden' }).click();
-  await expect(choose).toHaveCount(0);
-  await expect(crumb).toBeVisible();
+  // A new project from the chooser, and the chat starts in it (an unused chat in
+  // Garden would open again instead of a second one).
+  await choose.getByRole('button', { name: 'New project…' }).click();
+  const made = page.getByRole('dialog', { name: 'New project' });
+  await made.getByRole('textbox', { name: 'Name' }).fill('Shed');
+  await made
+    .getByRole('button', { name: 'Create project', exact: true })
+    .click();
+  await expect(made).toHaveCount(0);
+  await expect(
+    page.getByRole('link', { name: 'Project: Shed', exact: true }),
+  ).toBeVisible();
+  await expect(composer(page)).toBeVisible();
 
   await page.goto(projectUrl);
   await expect(
     page.getByRole('region', { name: 'Chats' }).getByRole('listitem'),
-  ).toHaveCount(2);
+  ).toHaveCount(1);
 });
 
 test('a phone shows projects as chips on Chats, a project page with Back, and Move in a chat’s ⋯ menu (P2)', async ({
