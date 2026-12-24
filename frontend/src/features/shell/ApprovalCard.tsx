@@ -899,7 +899,7 @@ export default function ApprovalCard({
   if (change || setup?.kind === 'tool') {
     const turnOn = setup?.kind === 'tool' ? setup.label : '';
     // An action (Restart Telegram, Run the Dream Cycle now) is asked as itself, with its own verb.
-    const doing = turnOn ? null : (change?.action ?? null);
+    const selfAction = turnOn ? null : (change?.action ?? null);
     const title = turnOn
       ? `Turn on ${turnOn}?`
       : change
@@ -908,7 +908,7 @@ export default function ApprovalCard({
     // A change's reason is the change itself, shown above in words; Turn on and an action say why.
     const reason = turnOn
       ? view?.reason || hint?.reason || `Row-Bot needs ${turnOn} for this.`
-      : doing
+      : selfAction
         ? view?.reason || hint?.reason || ''
         : '';
     const settled = !view || busy || Boolean(resolution);
@@ -924,7 +924,7 @@ export default function ApprovalCard({
         </span>
         <div className="approval-card-context">
           <strong>{title}</strong>
-          {change && !turnOn && !doing && (
+          {change && !turnOn && !selfAction && (
             <span className="approval-card-change">
               {change.before && (
                 <>
@@ -967,7 +967,7 @@ export default function ApprovalCard({
             disabled={settled}
             onClick={() => void resolve('approve')}
           >
-            {turnOn ? 'Turn on' : (doing?.verb ?? 'Change')}
+            {turnOn ? 'Turn on' : (selfAction?.verb ?? 'Change')}
             {keyboard && shortcut && (
               <span aria-hidden className="approval-card-kbd">
                 <Kbd keys="Mod+Enter" />
@@ -980,10 +980,10 @@ export default function ApprovalCard({
             {resolution !== 'Approval submitted.'
               ? turnOn
                 ? `${turnOn} stays off.`
-                : (doing?.declined ?? `${change?.label} stays as it was.`)
+                : (selfAction?.declined ?? `${change?.label} stays as it was.`)
               : turnOn
                 ? `Turning on ${turnOn}…`
-                : (doing?.doing ?? `Changing ${change?.label}…`)}
+                : (selfAction?.doing ?? `Changing ${change?.label}…`)}
           </p>
         )}
         {error && (
