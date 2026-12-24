@@ -620,10 +620,8 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
                 />
               )}
               {cleanUp}
-              <KnowledgeDocumentsReview
-                scope={project}
-                projectNames={projectNames}
-              />
+              {/* Review is never scoped: a project hides nothing that waits. */}
+              <KnowledgeDocumentsReview scope="" projectNames={projectNames} />
             </div>
           </div>
         )}

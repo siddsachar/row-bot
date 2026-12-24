@@ -16,7 +16,9 @@ vi.mock('./KnowledgeDocuments', () => ({
     </section>
   ),
   KnowledgeDocumentsReview: (props: KnowledgeDocumentsProps) => (
-    <section aria-label="Documents that need you">scope={props.scope}</section>
+    <section aria-label="Documents that need you">
+      scope={props.scope || 'everything'}
+    </section>
   ),
   useDocumentMatches: (query: string) =>
     query && 'quarterly report'.includes(query.toLowerCase())
@@ -73,7 +75,7 @@ describe('Knowledge with its Documents view', () => {
     expect(shown()).toHaveTextContent('scope=general focus=doc-9');
   });
 
-  it('Review lists the documents that need you, in scope', async () => {
+  it('Review lists every document that needs you, whatever the scope', async () => {
     const user = userEvent.setup();
     render(
       <KnowledgeHome
@@ -83,6 +85,6 @@ describe('Knowledge with its Documents view', () => {
     await openView(user, 'Review');
     expect(
       screen.getByRole('region', { name: 'Documents that need you' }),
-    ).toHaveTextContent('scope=general');
+    ).toHaveTextContent('scope=everything');
   });
 });
