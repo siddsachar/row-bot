@@ -826,6 +826,11 @@ test('Phase 4 sandbox import and Undo retain reviews and restore exact original 
   await imports
     .getByRole('button', { name: 'Import selected changes', exact: true })
     .click();
+  // The last import leaves none waiting; what it did stays on the page.
+  await expect(sandboxChanges).not.toContainText('waiting');
+  await expect(
+    imports.getByRole('button', { name: /^Imported · 2 files/ }),
+  ).toBeVisible();
   await expect(
     imports.getByText(
       'Container changes imported. Original files and change history are retained.',
