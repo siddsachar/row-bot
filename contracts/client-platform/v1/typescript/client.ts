@@ -4146,7 +4146,12 @@ export type MonitorDreamJournalEntry = {
   "enrichments": Array<MonitorDreamEnrichment>;
   "errors": Array<string>;
   "inferred_relations": Array<MonitorDreamRelation>;
+  "insights"?: number;
+  "links_removed"?: number;
+  "links_weakened"?: number;
   "merges": Array<MonitorDreamMerge>;
+  "prepared"?: number;
+  "replaced"?: number;
   "summary": string;
   "timestamp": string;
 };
@@ -18350,7 +18355,12 @@ const wireDefs: Record<string, any> = {
 "enrichments": {"items":{"$ref":"#/$defs/MonitorDreamEnrichment"},"maxItems":50,"title":"Enrichments","type":"array"},
 "errors": {"items":{"maxLength":512,"type":"string"},"maxItems":20,"title":"Errors","type":"array"},
 "inferred_relations": {"items":{"$ref":"#/$defs/MonitorDreamRelation"},"maxItems":50,"title":"Inferred Relations","type":"array"},
+"insights": {"default":0,"minimum":0,"title":"Insights","type":"integer"},
+"links_removed": {"default":0,"minimum":0,"title":"Links Removed","type":"integer"},
+"links_weakened": {"default":0,"minimum":0,"title":"Links Weakened","type":"integer"},
 "merges": {"items":{"$ref":"#/$defs/MonitorDreamMerge"},"maxItems":50,"title":"Merges","type":"array"},
+"prepared": {"default":0,"minimum":0,"title":"Prepared","type":"integer"},
+"replaced": {"default":0,"minimum":0,"title":"Replaced","type":"integer"},
 "summary": {"maxLength":512,"title":"Summary","type":"string"},
 "timestamp": {"maxLength":128,"title":"Timestamp","type":"string"},
 },

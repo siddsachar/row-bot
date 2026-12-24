@@ -102,6 +102,11 @@ for (const appearance of ['light', 'dark'] as const) {
     await removals
       .getByRole('checkbox', { name: 'Weather in Leeds' })
       .uncheck();
+    // The queue above doesn't say all is settled while these wait.
+    await expect(
+      page.getByText('No other memories need review.'),
+    ).toBeVisible();
+    await expect(page.getByText('Nothing needs review')).toHaveCount(0);
     await shoot(page, info, 'c-suggestions', appearance);
     await accessibility(page, info, `memory-review-list-${appearance}`);
 
@@ -116,8 +121,11 @@ for (const appearance of ['light', 'dark'] as const) {
 
     // So does a window that narrows to a phone's width and widens again.
     const wide = page.viewportSize()!;
-    await page.setViewportSize({ width: 390, height: 844 });
+    await page.setViewportSize({ width: 375, height: 812 });
     await expect(page.locator('.phone-memory')).toBeVisible();
+    await expect(
+      page.getByText('No other memories need review.'),
+    ).toBeVisible();
     await expect(
       removals.getByRole('checkbox', { name: 'Weather in Leeds' }),
     ).not.toBeChecked();

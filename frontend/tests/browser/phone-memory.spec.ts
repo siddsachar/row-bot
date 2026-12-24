@@ -6,6 +6,11 @@ import {
   screenshot,
   test,
 } from './evidence';
+import {
+  DREAM_RUNS,
+  dreams,
+  memoryChanges,
+} from './knowledge-activity-helpers';
 import { asPairedPhone, onPhone, PHONES, tapPath } from './phone-helpers';
 import { fixtureHeaders } from './surface-helpers';
 
@@ -51,104 +56,6 @@ async function openFromSettings(page: Page): Promise<number> {
     page.getByRole('link', { name: /^Memory/ }),
     page.getByRole('link', { name: /^Your memories \(\d+\)$/ }),
   ]);
-}
-
-const HOUR = 3_600_000;
-
-/** Dream Cycle's runs, newest first, as Monitor's journal keeps them. */
-const EARLIER_RUN = {
-  summary: '0 merge(s), 0 enrichment(s), 0 inference(s), in 9s',
-  merges: [],
-  enrichments: [],
-  inferred_relations: [],
-  errors: [],
-};
-const RUNS = {
-  finished: {
-    ...EARLIER_RUN,
-    summary: '1 merge(s), 0 enrichment(s), 1 inference(s), in 42s',
-    merges: [
-      {
-        duplicate_subject: 'The book club',
-        survivor_subject: 'Book Club',
-        score: 0.94,
-      },
-    ],
-    inferred_relations: [
-      {
-        source_subject: 'Sam Rivera',
-        target_subject: 'Book Club',
-        relation_type: 'runs',
-        confidence: 0.9,
-        evidence: 'Runs the Book Club.',
-      },
-    ],
-  },
-  failed: {
-    ...EARLIER_RUN,
-    summary: '0 merge(s), 0 enrichment(s), 0 inference(s), 1 error(s), in 4s',
-    errors: [
-      'Skipped: memory could not be backed up before the first whole-graph cycle',
-    ],
-  },
-};
-
-/**
- * Dream Cycle without a model: no run yet, then one started here that ends
- * this way, with last night's before it. The rest of Monitor is the server's.
- */
-async function dreams(page: Page, outcome: keyof typeof RUNS) {
-  let ran = false;
-  const run = RUNS[outcome];
-  const digest = 'd'.repeat(64);
-  await page.route('**/api/v1/monitor', async (route) => {
-    const response = await route.fetch();
-    const view = await response.json();
-    const ago = (hours: number) =>
-      new Date(Date.now() - hours * HOUR).toISOString();
-    const journal = ran
-      ? [
-          { ...run, timestamp: ago(0) },
-          { ...EARLIER_RUN, timestamp: ago(14) },
-        ]
-      : [];
-    view.dream = {
-      ...view.dream,
-      availability: 'available',
-      enabled: true,
-      last_run: journal[0]?.timestamp ?? null,
-      last_summary: journal[0]?.summary ?? null,
-      recent: [],
-    };
-    view.dream_journal = journal;
-    await route.fulfill({ response, json: view });
-  });
-  await page.route('**/api/v1/monitor/dream/review', (route) =>
-    route.fulfill({
-      json: {
-        schema_version: 1,
-        snapshot_revision: route.request().postDataJSON().snapshot_revision,
-        effects: ['knowledge_entities', 'knowledge_relations', 'dream_journal'],
-        action_digest: digest,
-        review_id: 'review-1',
-      },
-    }),
-  );
-  await page.route('**/api/v1/monitor/dream/commands', (route) => {
-    ran = true;
-    return route.fulfill({
-      json: {
-        command_id: route.request().postDataJSON().command_id,
-        status: run.errors.length ? 'partial' : 'completed',
-        code: run.errors.length ? 'dream_failed' : null,
-        summary: run.summary,
-        merges: run.merges.length,
-        enrichments: 0,
-        inferred_relations: run.inferred_relations.length,
-        errors: run.errors.length,
-      },
-    });
-  });
 }
 
 /** The same place in the light and the dark. */
@@ -391,11 +298,12 @@ for (const phone of PHONES)
       await expect(row(page, 'Book Club')).toBeVisible();
     });
 
-    for (const outcome of ['finished', 'failed'] as const)
+    for (const outcome of ['finished', 'unchanged', 'failed'] as const)
       test(`Activity runs Dream Cycle from the phone and shows a ${outcome} run`, async ({
         page,
       }, info) => {
         await dreams(page, outcome);
+        await memoryChanges(page);
         await page.goto('/app-v2/?tab=knowledge');
         await expect(row(page, 'Book Club')).toBeVisible();
         await tapPath(page, [
@@ -419,23 +327,35 @@ for (const phone of PHONES)
         ]);
         await expect(runs.getByRole('listitem')).toHaveCount(2);
         const failed = outcome === 'failed';
+        const { title, what } = {
+          finished: { title: 'Tidied up', what: '1 merge · 1 new link' },
+          unchanged: { title: 'Nothing to tidy', what: '' },
+          failed: {
+            title: "Couldn't finish",
+            what: "Your memories couldn't be backed up first.",
+          },
+        }[outcome];
         // Announced, and shown once: as the first run in the list.
         await expect(
-          page.getByRole(failed ? 'alert' : 'status').filter({
-            hasText: RUNS[outcome].summary,
-          }),
+          page
+            .getByRole(failed ? 'alert' : 'status')
+            .filter({ hasText: title }),
         ).toHaveClass('visually-hidden');
-        await expect(runs.getByRole('listitem').first()).toContainText(
-          RUNS[outcome].summary,
+        await expect(runs.getByRole('listitem').first()).toContainText(title);
+        await expect(runs.getByRole('listitem').first()).toContainText(what);
+        await expect(runs.getByRole('listitem').nth(1)).toContainText(
+          'Nothing to tidy',
         );
         await expect(
           cycle.getByRole('button', {
             name: failed ? 'Retry Dream' : 'Dream again',
           }),
         ).toBeEnabled();
-        await expect(runs).toContainText(
-          failed ? RUNS.failed.errors[0] : '1 merge · 1 new link',
-        );
+        // The stored words are for support, on request.
+        await expect(runs).not.toContainText(DREAM_RUNS[outcome].summary);
+        const changes = page.getByRole('region', { name: 'Memory changes' });
+        await expect(changes).toContainText('You undid a review');
+        await expect(changes).not.toContainText(/user.modified|authority/i);
         await bothLooks(page, info, `phone-activity-${outcome}-${width}`);
       });
 
