@@ -114,7 +114,9 @@ def test_an_app_that_only_looks_things_up_is_offered_to_allow_changes_never_as_a
     monkeypatch.setattr("row_bot.tools.conversation_setup_tool._conversation_id", lambda: "chat")
     answer = json.loads(suggest_apps("Notion zzqx pages", changes=True))
     assert answer["kind"] == "connect_apps" and answer["apps"] == [added["id"]], answer
-    assert "wasn't connected to do that" in answer["next"] and "Allow more" in answer["next"]
+    # It says the app is connected and names the button its card has: Continue comes only once it's allowed.
+    assert "is already connected" in answer["next"] and "press Allow more" in answer["next"]
+    assert "Continue" not in answer["next"]
     # Its card offers to allow changes; an app offered to connect or turn on continues once ready.
     card = specialize_tool_result({"name": "suggest_apps", "content": json.dumps(answer)})
     assert [app.get("allow_changes", False) for app in card.apps] == [True]
