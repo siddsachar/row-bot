@@ -676,6 +676,11 @@ class EntitySummary(WireModel):
     semantic_state: Literal["unknown"]
 
 
+class DocumentProject(WireModel):
+    id: OpaqueId
+    name: str = Field(max_length=256)
+
+
 class DocumentSummary(WireModel):
     id: OpaqueId
     name: str = Field(max_length=256)
@@ -690,6 +695,8 @@ class DocumentSummary(WireModel):
     truncated: bool
     searchability: Literal["unknown"]
     error_code: str | None = Field(default=None, max_length=64, pattern=r"^[a-z0-9_]+$")
+    # The open projects that use it (5.6 Projects P4), at most 20.
+    projects: list[DocumentProject] = Field(default_factory=list, max_length=20)
 
 
 class EntitySummaryPage(WireModel):

@@ -1,5 +1,28 @@
 {
   "$defs": {
+    "DocumentProject": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9:_-]+$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 256,
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "title": "DocumentProject",
+      "type": "object"
+    },
     "DocumentSummary": {
       "additionalProperties": false,
       "properties": {
@@ -80,6 +103,14 @@
           "maxLength": 256,
           "title": "Name",
           "type": "string"
+        },
+        "projects": {
+          "items": {
+            "$ref": "#/$defs/DocumentProject"
+          },
+          "maxItems": 20,
+          "title": "Projects",
+          "type": "array"
         },
         "record_state": {
           "enum": [

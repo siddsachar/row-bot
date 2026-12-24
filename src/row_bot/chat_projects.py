@@ -426,6 +426,28 @@ def document_links(project_id: str) -> list[dict[str, Any]]:
             "ORDER BY rowid", (str(project_id or ""),))]
 
 
+PROJECTS_SHOWN = 20
+
+
+def projects_using(document_ids: Iterable[str]) -> dict[str, list[dict[str, str]]]:
+    """The open projects each of *document_ids* is in, by name (at most ``PROJECTS_SHOWN`` each), for
+    Knowledge's documents list; documents in no open project are left out."""
+    ids = list(dict.fromkeys(str(value or "") for value in document_ids if value))[:DOCUMENTS_MAX]
+    if not ids:
+        return {}
+    found: dict[str, list[dict[str, str]]] = {}
+    with closing(_connect()) as conn:
+        rows = conn.execute(
+            "SELECT d.document_id, p.id, p.name FROM chat_project_documents d JOIN chat_projects p "
+            f"ON p.id = d.project_id WHERE d.document_id IN ({','.join('?' for _ in ids)}) "
+            "AND p.deleted_at = '' AND p.archived_at = '' ORDER BY p.name COLLATE NOCASE, p.id", ids).fetchall()
+    for row in rows:
+        listed = found.setdefault(row["document_id"], [])
+        if len(listed) < PROJECTS_SHOWN:
+            listed.append({"id": row["id"], "name": row["name"]})
+    return found
+
+
 def _document_ids(values: Iterable[str]) -> list[str]:
     ids = list(dict.fromkeys(str(value or "").strip() for value in values))
     if not ids or len(ids) > DOCUMENTS_MAX or any(not item or len(item) > DOCUMENT_ID_MAX for item in ids):

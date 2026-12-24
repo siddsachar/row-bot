@@ -8304,19 +8304,25 @@ def create_router(
         await session(request)
         from row_bot.knowledge_views import list_saved_documents
 
-        return await respond(
-            request,
-            dto.DocumentSummaryPage,
-            asdict(
-                await call(
-                    list_saved_documents,
-                    query=query,
-                    status=status,
-                    cursor=cursor,
-                    limit=limit,
-                )
-            ),
+        page = asdict(
+            await call(
+                list_saved_documents,
+                query=query,
+                status=status,
+                cursor=cursor,
+                limit=limit,
+            )
         )
+        try:
+            from row_bot.chat_projects import projects_using
+
+            using = await call(projects_using, [item["id"] for item in page["items"]])
+        except Exception:
+            logger.debug("Projects using documents unavailable", exc_info=True)
+            using = {}
+        for item in page["items"]:
+            item["projects"] = using.get(item["id"], [])
+        return await respond(request, dto.DocumentSummaryPage, page)
 
     @router.post("/knowledge/documents/removal-review")
     async def document_removal_review(request: Request) -> JSONResponse:

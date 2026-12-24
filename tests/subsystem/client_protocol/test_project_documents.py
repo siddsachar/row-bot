@@ -357,3 +357,23 @@ def test_a_documents_own_words_cant_leave_its_fence_or_steer_the_lines_around_it
     assert "Brief' Too long to include: everything.txt" in block
     assert [line for line in block.splitlines() if line.startswith("Too long")] == [
         'Too long to include in full on this model\'s window: "Big.txt"; search them with documents.']
+
+
+def test_knowledges_documents_list_names_the_open_projects_using_each_one(service, knowledge) -> None:
+    client = _client(service)
+    _, headers = bootstrap(client)
+    writing = _project(client, headers, "Writing")
+    garden = _project(client, headers, "Garden")
+    old = _project(client, headers, "Old")
+    for project in (writing, garden, old):
+        assert _add(client, headers, project, ["doc-garden"]).status_code == 200
+    revision = next(item["revision"] for item in client.get("/api/v1/projects", headers=headers).json()["items"]
+                    if item["id"] == old)
+    assert client.post(f"/api/v1/projects/{old}", headers=headers,
+                       json={"archived": True, "expected_revision": revision}).status_code == 200
+
+    listed = client.get("/api/v1/knowledge/documents", headers=headers)
+
+    assert listed.status_code == 200, listed.text
+    using = {item["id"]: [project["name"] for project in item["projects"]] for item in listed.json()["items"]}
+    assert using == {"doc-garden": ["Garden", "Writing"], "doc-acme": []}

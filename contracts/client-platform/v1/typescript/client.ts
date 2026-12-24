@@ -1976,6 +1976,10 @@ export type DocumentProcessingPayload = {
   "review_id": string;
   "revision": string;
 };
+export type DocumentProject = {
+  "id": string;
+  "name": string;
+};
 export type DocumentQueueItem = {
   "attempt": number | null;
   "batch_id": string | null;
@@ -2060,6 +2064,7 @@ export type DocumentSummary = {
   "index_current": number | null;
   "index_total": number | null;
   "name": string;
+  "projects"?: Array<DocumentProject>;
   "record_state": "saved" | "job_only" | "record_only" | "partial" | "removed";
   "searchability": "unknown";
   "stage": string;
@@ -14323,6 +14328,16 @@ const wireDefs: Record<string, any> = {
 "title": "DocumentProcessingPayload",
 "type": "object",
 },
+"DocumentProject": {
+"additionalProperties": false,
+"properties": {
+"id": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Id","type":"string"},
+"name": {"maxLength":256,"title":"Name","type":"string"},
+},
+"required": ["id","name"],
+"title": "DocumentProject",
+"type": "object",
+},
 "DocumentQueueItem": {
 "additionalProperties": false,
 "properties": {
@@ -14469,6 +14484,7 @@ const wireDefs: Record<string, any> = {
 "index_current": {"anyOf":[{"maximum":9007199254740991,"minimum":0,"type":"integer"},{"type":"null"}],"title":"Index Current"},
 "index_total": {"anyOf":[{"maximum":9007199254740991,"minimum":0,"type":"integer"},{"type":"null"}],"title":"Index Total"},
 "name": {"maxLength":256,"title":"Name","type":"string"},
+"projects": {"items":{"$ref":"#/$defs/DocumentProject"},"maxItems":20,"title":"Projects","type":"array"},
 "record_state": {"enum":["job_only","partial","record_only","removed","saved"],"title":"Record State","type":"string"},
 "searchability": {"const":"unknown","title":"Searchability","type":"string"},
 "stage": {"maxLength":64,"title":"Stage","type":"string"},
