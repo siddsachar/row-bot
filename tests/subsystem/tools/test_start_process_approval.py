@@ -328,3 +328,24 @@ def test_its_result_leaves_a_live_card_in_the_conversation(tools, monkeypatch):
     printed = f"$ echo\nBackground process {process_id}: running for 1s.\n"
     assert specialize_tool_result({"name": "run_command", "content": printed}) is None
     assert specialize_tool_result({"name": "check_process", "content": result}) is None
+
+
+def test_a_running_process_with_no_handle_to_wait_on_answers_at_once(tools, monkeypatch):
+    from row_bot import background_processes
+
+    process_id, _tracked = _started(tools, monkeypatch)
+    record = background_processes.get(process_id)
+    record.tracked = None
+    waited: list[float] = []
+
+    def wait(_record, timeout):
+        waited.append(timeout)
+        tools.clock.now += timeout  # so a loop without the guard still ends
+        return False
+
+    monkeypatch.setattr(background_processes, "wait", wait)
+
+    status = tools.shell.ShellTool().check_process(process_id, runtime_config=CONFIG)
+
+    assert waited == []
+    assert status.startswith(f"Background process {process_id}:")

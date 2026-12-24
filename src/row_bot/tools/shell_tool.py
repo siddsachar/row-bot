@@ -1917,7 +1917,9 @@ def _wait_for_news(record) -> None:
 
     with _SEEN_LOCK:
         seen = _SEEN_OUTPUT.get(record.process_id)
-    if seen is None:
+    # A process with no tracked handle (still starting, or already retired) has nothing to wait on: answer now
+    # rather than spin.
+    if seen is None or record.tracked is None:
         return
     scope = current_cancellation_scope()
     deadline = _monotonic() + CHECK_PROCESS_WAIT_SECONDS
