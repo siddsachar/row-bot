@@ -74,11 +74,11 @@ class Knowledge:
                          "content_sha256, size_bytes, searchable_at, completed_at) VALUES (?, ?, ?, '', ?, 1, "
                          "'2026-12-24T00:00:00', '2026-12-24T00:00:00')", (document_id, name, name, digest))
 
-    def _job(self, job_id: str, name: str, status: str, digest: str = "") -> None:
+    def _job(self, job_id: str, name: str, status: str, digest: str = "", batch: str = "") -> None:
         with closing(sqlite3.connect(self.db)) as conn, conn:
             columns = {row[1]: row for row in conn.execute("PRAGMA table_info(document_jobs)")}
             values = {"id": job_id, "original_name": name, "status": status, "content_sha256": digest,
-                      "batch_id": f"batch-{job_id}", "sequence": 0}
+                      "batch_id": batch or f"batch-{job_id}", "sequence": 0}
             for column, row in columns.items():
                 if column not in values and row[3] and row[4] is None:  # NOT NULL without a default
                     values[column] = 0 if "INT" in str(row[2]).upper() else ""
@@ -88,18 +88,19 @@ class Knowledge:
     def reading(self, job_id: str, name: str) -> None:
         self._job(job_id, name, "queued")
 
-    def waiting(self, job_id: str, name: str) -> None:
-        """A reviewed upload: its batch stays paused until the person starts reading it."""
+    def waiting(self, job_id: str, name: str, *, reviewed: bool = True) -> None:
+        """A paused batch: a reviewed upload's (``client_``) waits until the person starts reading it."""
+        batch = f"client_{job_id}" if reviewed else f"batch-{job_id}"
         with closing(sqlite3.connect(self.db)) as conn, conn:
             columns = {row[1]: row for row in conn.execute("PRAGMA table_info(document_batches)")}
-            values = {"id": f"batch-{job_id}", "status": "paused"}
+            values = {"id": batch, "status": "paused"}
             for column, row in columns.items():
                 if column not in values and row[3] and row[4] is None:
                     values[column] = 0 if "INT" in str(row[2]).upper() else ""
             marks = ",".join("?" for _ in values)
             conn.execute(f"INSERT INTO document_batches ({','.join(values)}) VALUES ({marks})",
                          tuple(values.values()))
-        self._job(job_id, name, "queued")
+        self._job(job_id, name, "queued", batch=batch)
 
     def duplicate(self, job_id: str, name: str, of: str) -> None:
         self._job(job_id, name, "skipped_duplicate", (of * 64)[:64])
@@ -398,3 +399,20 @@ def test_knowledges_documents_list_names_the_open_projects_using_each_one(servic
     assert listed.status_code == 200, listed.text
     using = {item["id"]: [project["name"] for project in item["projects"]] for item in listed.json()["items"]}
     assert using == {"doc-garden": ["Garden", "Writing"], "doc-acme": []}
+
+
+def test_a_reviewed_upload_waiting_to_be_read_says_so_in_knowledge_and_the_project(service, knowledge) -> None:
+    client = _client(service)
+    _, headers = bootstrap(client)
+    project = _project(client, headers, "Launch")
+    knowledge.waiting("upload_review", "Launch checklist.md")
+    knowledge.waiting("upload_paused", "Paused by hand.md", reviewed=False)
+    assert _add(client, headers, project, ["upload_review", "upload_paused"]).status_code == 200
+
+    listed = {item["id"]: item for item in client.get("/api/v1/knowledge/documents", headers=headers).json()["items"]}
+    states = {item["id"]: item["state"] for item in _documents(client, headers, project)}
+
+    # The same state in both places: a reviewed upload waits for the person; a batch they paused is only paused.
+    assert (listed["upload_review"]["waiting"], states["upload_review"]) == (True, "waiting")
+    assert (listed["upload_paused"]["waiting"], states["upload_paused"]) == (False, "reading")
+    assert listed["doc-garden"]["waiting"] is False

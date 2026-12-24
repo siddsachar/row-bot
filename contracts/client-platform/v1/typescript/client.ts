@@ -2071,6 +2071,7 @@ export type DocumentSummary = {
   "status": string;
   "truncated": boolean;
   "updated_at": string;
+  "waiting"?: boolean;
 };
 export type DocumentUploadCommand = {
   "client_session_id": string;
@@ -14492,6 +14493,7 @@ const wireDefs: Record<string, any> = {
 "status": {"maxLength":64,"title":"Status","type":"string"},
 "truncated": {"title":"Truncated","type":"boolean"},
 "updated_at": {"maxLength":64,"title":"Updated At","type":"string"},
+"waiting": {"default":false,"title":"Waiting","type":"boolean"},
 },
 "required": ["extraction_current","extraction_total","id","index_current","index_total","name","record_state","searchability","stage","status","truncated","updated_at"],
 "title": "DocumentSummary",

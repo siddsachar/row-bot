@@ -23,6 +23,7 @@ type KnowledgeDocument = DocumentSummaryPage['items'][number];
 
 const ALWAYS_HINT =
   'Always include: send it in full with every message. Best for short documents.';
+const STOP_HINT = 'Stop always including: search it like the others instead.';
 
 /**
  * Documents (5.6 P4): documents from Knowledge that this project's chats
@@ -183,23 +184,35 @@ export function ProjectDocuments({ project }: { project: ProjectView }) {
                       Start reading
                     </Link>
                   </span>
+                ) : item.state !== 'ready' ? (
+                  <span className="project-document-state">
+                    {item.state === 'reading'
+                      ? 'Being read…'
+                      : "Couldn't be read"}
+                  </span>
                 ) : (
-                  item.state !== 'ready' && (
-                    <span className="project-document-state">
-                      {item.state === 'reading'
-                        ? 'Being read…'
-                        : "Couldn't be read"}
+                  item.always_include && (
+                    <span className="project-document-state is-always">
+                      Always included
                     </span>
                   )
                 )}
               </span>
+              {/* Its name says what pressing it does now: include it, or stop. */}
               <IconButton
                 size="sm"
-                label={`Always include ${item.name}`}
-                hint={ALWAYS_HINT}
-                pressed={item.always_include}
+                label={
+                  item.always_include
+                    ? `Stop always including ${item.name}`
+                    : `Always include ${item.name}`
+                }
+                hint={item.always_include ? STOP_HINT : ALWAYS_HINT}
                 disabled={!open}
-                className="project-document-always"
+                className={
+                  item.always_include
+                    ? 'project-document-always is-on'
+                    : 'project-document-always'
+                }
                 onClick={() =>
                   void change(() =>
                     controller.updateProjectDocument(
@@ -369,24 +382,32 @@ function KnowledgePicker({
       ) : (
         <ul aria-label="Documents in Knowledge">
           {rows.map((item) => {
-            const here = held.has(item.id);
+            // Already in the project: no box to untick, which would read as "remove".
+            if (held.has(item.id))
+              return (
+                <li key={item.id}>
+                  <div className="project-move-option is-held">
+                    <span className="project-move-spacer" aria-hidden />
+                    <span className="project-document-name" title={item.name}>
+                      {item.name}
+                    </span>
+                    <span className="project-move-current">
+                      In this project
+                    </span>
+                  </div>
+                </li>
+              );
             return (
               <li key={item.id}>
                 <label className="project-move-option">
                   <input
                     type="checkbox"
-                    checked={here || chosen.has(item.id)}
-                    disabled={here}
+                    checked={chosen.has(item.id)}
                     onChange={() => toggle(item.id)}
                   />
                   <span className="project-document-name" title={item.name}>
                     {item.name}
                   </span>
-                  {here && (
-                    <span className="project-move-current">
-                      In this project
-                    </span>
-                  )}
                 </label>
               </li>
             );

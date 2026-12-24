@@ -146,6 +146,11 @@
           "maxLength": 64,
           "title": "Updated At",
           "type": "string"
+        },
+        "waiting": {
+          "default": false,
+          "title": "Waiting",
+          "type": "boolean"
         }
       },
       "required": [

@@ -58,6 +58,8 @@ class DocumentSummary:
     # Why the saved job stopped (failed, cancelled): a code, never its message,
     # which can hold local paths. The client turns it into words.
     error_code: str | None = None
+    # A reviewed upload waiting, paused, for the person to start reading it.
+    waiting: bool = False
 
 
 @dataclass(frozen=True)
@@ -330,6 +332,22 @@ def _entity(row):
     )
 
 
+def _waiting_projection(conn, ordinary_tables, sql):
+    """A queued document whose reviewed upload is paused waits for the person to start reading it (5.6 P4).
+    Stores without the batches table, or without a job's batch, read as before."""
+    if "document_batches" not in ordinary_tables:
+        return sql
+    jobs = {row[1] for row in conn.execute('PRAGMA table_xinfo("document_jobs")')}
+    batch_columns = list(conn.execute('PRAGMA table_xinfo("document_batches")'))
+    batches = {row[1] for row in batch_columns}
+    if (any(row[6] != 0 for row in batch_columns) or "batch_id" not in jobs
+            or not {"id", "status"}.issubset(batches)):
+        return sql
+    waiting = ("(j.status='queued' AND EXISTS(SELECT 1 FROM document_batches b WHERE b.id=j.batch_id "
+               "AND b.status='paused' AND substr(b.id,1,7)='client_')) waiting")
+    return sql.replace("0 waiting", waiting, 1)
+
+
 def _document(row):
     status = row["status"] if row["status"] in _STATUSES else "unknown"
     stage = row["stage"] if row["stage"] in _STAGES else "unknown"
@@ -368,6 +386,7 @@ def _document(row):
         _text(row["updated_at"]),
         bool(row["truncated"]),
         error_code=code,
+        waiting=bool(row["waiting"]),
     )
 
 
@@ -1270,7 +1289,7 @@ def list_saved_documents(
                 j.index_progress_current index_current, j.index_progress_total index_total,
                 j.extraction_progress_current extraction_current,
                 j.extraction_progress_total extraction_total, j.updated_at, j.error_code,
-                1 has_job, (r.document_id IS NOT NULL) has_record, 0 removed,
+                1 has_job, (r.document_id IS NOT NULL) has_record, 0 removed, 0 waiting,
                 (r.document_id IS NOT NULL AND j.completed_at!='' AND r.completed_at!=''
                  AND j.completed_at=r.completed_at AND j.staged_path=r.staged_path
                  AND j.content_sha256=r.content_sha256 AND j.size_bytes=r.size_bytes) consistent,
@@ -1278,14 +1297,14 @@ def list_saved_documents(
             FROM document_jobs j LEFT JOIN document_records r ON r.document_id=j.id
             UNION ALL
             SELECT r.document_id, r.original_name, 'unknown', 'unknown',
-                NULL,NULL,NULL,NULL,r.completed_at,NULL,0,1,0,0,0,r.document_id
+                NULL,NULL,NULL,NULL,r.completed_at,NULL,0,1,0,0,0,0,r.document_id
             FROM document_records r LEFT JOIN document_jobs j ON j.id=r.document_id
             WHERE j.id IS NULL
         ), catalog AS (
             SELECT * FROM saved
             UNION ALL
             SELECT legacy.id, legacy.name, 'unknown', 'unknown',
-                NULL,NULL,NULL,NULL,'',NULL,0,0,0,0,1,legacy.catalog_order
+                NULL,NULL,NULL,NULL,'',NULL,0,0,0,0,0,1,legacy.catalog_order
             FROM legacy
             WHERE NOT EXISTS (
                 SELECT 1 FROM document_records r WHERE r.original_name=legacy.name
@@ -1294,7 +1313,7 @@ def list_saved_documents(
         SELECT substr(id,1,129) id, substr(name,-256) name, substr(status,1,64) status,
             substr(stage,1,64) stage, index_current,index_total,extraction_current,extraction_total,
             substr(updated_at,1,64) updated_at,substr(error_code,1,129) error_code,
-            has_job,has_record,consistent,removed,
+            has_job,has_record,consistent,removed,waiting,
             length(name)>256 truncated,
             ((? IS NULL OR (CASE WHEN has_job AND NOT has_record AND removed THEN 'removed'
               WHEN status IN
@@ -1309,10 +1328,11 @@ def list_saved_documents(
     }
 
     def removal_projection(conn, ordinary_tables):
+        projected = _waiting_projection(conn, ordinary_tables, sql)
         # Legacy stores without the K07 table remain readable. When present,
         # consult its canonical snapshot within this same read transaction.
         if "document_removals" not in ordinary_tables:
-            return sql
+            return projected
         columns = list(conn.execute('PRAGMA table_xinfo("document_removals")'))
         if any(row[6] != 0 for row in columns) or not {
             "target",
@@ -1327,7 +1347,7 @@ def list_saved_documents(
             AND json_extract(d.snapshot,'$.record.size_bytes')=j.size_bytes
             AND json_extract(d.snapshot,'$.record.staged_path')=j.staged_path
             AND json_extract(d.snapshot,'$.record.original_name')=j.original_name) removed"""
-        return sql.replace("0 removed", removed, 1)
+        return projected.replace("0 removed", removed, 1)
 
     return _read(
         database,

@@ -423,22 +423,12 @@
 .project-documents .icon-action {
   color: var(--text-muted);
 }
-.project-documents .icon-action[aria-pressed='true'] {
+.project-documents .project-document-always.is-on {
   background: var(--accent-subtle);
   color: var(--accent-solid);
 }
-/* Always include is always there to find; Remove shows on the row's hover or focus. */
-.project-documents .project-document-remove {
-  opacity: 0;
-}
-.project-documents > li:hover > .project-document-remove,
-.project-documents > li:focus-within > .project-document-remove {
-  opacity: 1;
-}
-@media (hover: none) {
-  .project-documents .project-document-remove {
-    opacity: 1;
-  }
+.project-document-state.is-always {
+  color: var(--accent-solid);
 }
 .project-document-actions {
   display: flex;
@@ -460,8 +450,17 @@
   flex: none;
   margin: 0;
 }
-.project-document-picker .project-move-option:has(input:disabled) {
+.project-document-picker .project-move-option.is-held {
+  color: var(--text-muted);
   cursor: default;
+}
+.project-document-picker .project-move-option.is-held .project-document-name {
+  color: var(--text-muted);
+}
+/* Where the box would be, so the names line up. */
+.project-document-picker .project-move-spacer {
+  flex: none;
+  width: 13px;
 }
 
 /* New chats start with (5.6 P3): one row a default, its clear button on the right. */

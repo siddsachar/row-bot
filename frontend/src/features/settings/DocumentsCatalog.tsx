@@ -196,18 +196,27 @@ export default function DocumentsCatalog({
                     <span className="settings-document-name">{item.name}</span>
                     <span
                       className="status-indicator"
-                      data-tone={removed ? undefined : statusTones[item.status]}
+                      data-tone={
+                        removed || item.waiting
+                          ? undefined
+                          : statusTones[item.status]
+                      }
                     >
                       <span
                         className="status-indicator-dot"
                         data-pulse={
-                          working.has(item.status) ? 'true' : undefined
+                          working.has(item.status) && !item.waiting
+                            ? 'true'
+                            : undefined
                         }
                         aria-hidden
                       />
                       <span>
-                        {statuses[removed ? 'removed' : item.status] ??
-                          'Unknown'}
+                        {/* A reviewed upload waits until the person starts reading it (5.6 P4). */}
+                        {item.waiting
+                          ? 'Not read yet'
+                          : (statuses[removed ? 'removed' : item.status] ??
+                            'Unknown')}
                       </span>
                     </span>
                     {item.updated_at ? (

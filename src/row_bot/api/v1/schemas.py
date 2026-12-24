@@ -697,6 +697,8 @@ class DocumentSummary(WireModel):
     error_code: str | None = Field(default=None, max_length=64, pattern=r"^[a-z0-9_]+$")
     # The open projects that use it (5.6 Projects P4), at most 20.
     projects: list[DocumentProject] = Field(default_factory=list, max_length=20)
+    # A reviewed upload waiting, paused, for the person to start reading it (5.6 Projects P4).
+    waiting: bool = False
 
 
 class EntitySummaryPage(WireModel):

@@ -65,8 +65,9 @@ def _catalog(document_ids: list[str]) -> dict[str, dict[str, Any]]:
                 found[str(document_id)] = {"name": str(name), "state": "ready"}
             batches = {row[0] for row in conn.execute(
                 "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'document_batches'")}
-            batch_status = ("(SELECT b.status FROM document_batches b WHERE b.id = j.batch_id)" if batches
-                            else "''")
+            # Only a reviewed upload's batch (``client_``) waits for the person, as Knowledge says too.
+            batch_status = ("(SELECT b.status FROM document_batches b WHERE b.id = j.batch_id "
+                            "AND substr(b.id, 1, 7) = 'client_')" if batches else "''")
             for job_id, name, status, batch in conn.execute(
                     f"SELECT j.id, j.original_name, j.status, {batch_status} FROM document_jobs j "
                     f"WHERE j.id IN ({marks})", document_ids):

@@ -238,3 +238,25 @@ it('names the projects using a document, each a link to its page, and nothing fo
   expect(alone.queryByText(/In projects?:/)).toBeNull();
   expect(alone.queryByRole('link')).toBeNull();
 });
+
+it('says a reviewed upload waiting to be read is not read yet, not queued', async () => {
+  render(
+    <MemoryRouter>
+      <DocumentsCatalog
+        load={async () =>
+          page(
+            { name: 'checklist.md', status: 'queued', waiting: true },
+            { name: 'notes.md', status: 'queued' },
+          )
+        }
+      />
+    </MemoryRouter>,
+  );
+  const waiting = within(
+    (await screen.findByText('checklist.md')).closest('li') as HTMLElement,
+  );
+  expect(waiting.getByText('Not read yet')).toBeVisible();
+  expect(waiting.queryByText('Queued')).toBeNull();
+  const queued = within(screen.getByText('notes.md').closest('li')!);
+  expect(queued.getByText('Queued')).toBeVisible();
+});

@@ -169,24 +169,26 @@ it('adds two documents from Knowledge in one go and lists them', async () => {
   ).toEqual(['Field notes.md', 'Reading list.txt']);
   expect(screen.queryByRole('dialog')).toBeNull();
 
-  // Opened again, the documents already in the project are ticked and fixed.
+  // Opened again, the documents already in the project say so, with no box to
+  // untick (which would read as "remove"); the others can still be ticked.
   await user.click(
     within(card).getByRole('button', { name: 'Add from Knowledge' }),
   );
   const again = await screen.findByRole('dialog', {
     name: 'Add from Knowledge',
   });
-  const held = await within(again).findByRole('checkbox', {
-    name: /Field notes\.md/,
+  const unticked = await within(again).findByRole('checkbox', {
+    name: 'Budget 2027.pdf',
   });
-  expect(held).toBeChecked();
-  expect(held).toBeDisabled();
-  expect(
-    within(again).getByRole('checkbox', { name: 'Budget 2027.pdf' }),
-  ).not.toBeChecked();
+  expect(unticked).not.toBeChecked();
+  expect(within(again).getAllByRole('checkbox')).toEqual([unticked]);
+  const held = within(again)
+    .getByText('Field notes.md')
+    .closest('li') as HTMLElement;
+  expect(held).toHaveTextContent('Field notes.mdIn this project');
 });
 
-it('Always include turns on and off, shows its pressed state and explains itself', async () => {
+it('Always include turns on and off, names its state and explains itself', async () => {
   const user = userEvent.setup();
   const { transport, card } = await setup((fixture) => {
     fixture.projectDocumentLinks.set('p-writing', [
@@ -197,7 +199,7 @@ it('Always include turns on and off, shows its pressed state and explains itself
   const toggle = await within(card).findByRole('button', {
     name: 'Always include Budget 2027.pdf',
   });
-  expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  expect(within(card).queryByText('Always included')).toBeNull();
   const note =
     'Always-included documents go in full with every message, as far as the model’s window allows; the rest are searched.';
   expect(within(card).queryByText(note)).toBeNull();
@@ -210,7 +212,9 @@ it('Always include turns on and off, shows its pressed state and explains itself
     expect.anything(),
   );
   expect(await within(card).findByText(note)).toBeVisible();
-  expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  // The row says so in words, and the button now offers the way back.
+  expect(within(card).getByText('Always included')).toBeVisible();
+  expect(toggle).toHaveAccessibleName('Stop always including Budget 2027.pdf');
 
   await user.click(toggle);
   expect(update).toHaveBeenLastCalledWith(
@@ -220,8 +224,9 @@ it('Always include turns on and off, shows its pressed state and explains itself
     expect.anything(),
   );
   await vi.waitFor(() =>
-    expect(toggle).toHaveAttribute('aria-pressed', 'false'),
+    expect(toggle).toHaveAccessibleName('Always include Budget 2027.pdf'),
   );
+  expect(within(card).queryByText('Always included')).toBeNull();
   expect(within(card).queryByText(note)).toBeNull();
 });
 
@@ -257,9 +262,9 @@ it('Remove takes a document out of the project, and Undo puts it back as it was'
   fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
   expect(
     await within(card).findByRole('button', {
-      name: 'Always include Field notes.md',
+      name: 'Stop always including Field notes.md',
     }),
-  ).toHaveAttribute('aria-pressed', 'true');
+  ).toBeVisible();
 });
 
 it('an archived project shows its documents without Add or Upload, and Always include is held', async () => {

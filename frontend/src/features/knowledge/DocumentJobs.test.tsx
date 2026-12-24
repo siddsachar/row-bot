@@ -422,7 +422,7 @@ it('says a failed document paused the rest of its batch, and what Process does (
   await session.load();
   render(<DocumentJobs session={session} onProcess={vi.fn()} />);
   expect(
-    screen.getByText('Paused · 1 failed · Process goes on with the rest'),
+    screen.getByText('Paused · 1 failed · Start reading reads the rest'),
   ).toBeVisible();
 });
 
