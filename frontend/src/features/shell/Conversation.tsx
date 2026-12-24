@@ -5293,7 +5293,8 @@ export default function Conversation({
                           voiceExposure.dictate
                         }
                         unavailableReason={voiceExposure.dictateReason}
-                        disabled={busy || talkBusy || !voiceScope}
+                        disabled={busy || talkBusy}
+                        opening={!voiceScope}
                         start={(request, signal) =>
                           controller.startDictation(voiceShown, request, signal)
                         }
@@ -5337,7 +5338,8 @@ export default function Conversation({
                             : []
                         }
                         incognito={incognito}
-                        disabled={busy || !voiceScope}
+                        disabled={busy}
+                        opening={!voiceScope}
                         running={isRunning}
                         onBusy={setTalkBusy}
                         context={
