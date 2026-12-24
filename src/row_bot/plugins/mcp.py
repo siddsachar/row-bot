@@ -132,7 +132,7 @@ def _server_config_from_entry(manifest: Any, entry: dict[str, Any], server_id: s
     cfg["tools"].setdefault("exclude", [])
     from row_bot.plugins.state import get_mcp_child_overrides
     overrides = get_mcp_child_overrides(plugin_id, server_id)
-    for key in ("enabled", "tools", "auth", "label", "managed_launch", "input_values"):
+    for key in ("enabled", "tools", "auth", "label", "managed_launch", "input_values", "sign_in_scopes"):
         if key in overrides:
             cfg[key] = copy.deepcopy(overrides[key])
     for key in ("env", "headers"):

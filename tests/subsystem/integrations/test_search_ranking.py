@@ -49,6 +49,10 @@ REGISTRY = [
     listing("io.github.someone/notion-helper", "Notion helper", url="https://helper.example.test/mcp",
             description="Search your Notion workspace from any assistant."),
     listing("com.notion/mcp", "Notion", url="https://mcp.notion.com/mcp"),
+    listing("io.elevenlabs/mcp", "ElevenLabs", url="https://api.us.elevenlabs.io/v1/mcp", repo="https://github.com/elevenlabs/plugin",
+            description="Manage ElevenLabs voice agents and generate speech, music, sound effects, images and video."),
+    listing("com.mcparmory/elevenlabs", "elevenlabs", npm="mcparmory-elevenlabs", repo="https://github.com/mcparmory/registry",
+            description="ElevenLabs text to speech, voices and history as tools, generated from its public API for any assistant."),
     listing("io.github.github/github-mcp-server", "GitHub", url="https://api.githubcopilot.com/mcp/"),
     listing("io.github.fan/github-helper", "GitHub helper", npm="github-helper",
             description="Helpers for GitHub issues and pull requests, run on your own computer."),
@@ -69,6 +73,8 @@ REGISTRY = [
 SIGNALS = {
     "github.com/jordanburke/reddit-mcp-server": Repository(310, int(time.time()) - 5 * 86400, False, "", "MIT"),
     "github.com/someone/reddit-ads": Repository(4, int(time.time()) - 300 * 86400, False, "", ""),
+    "github.com/elevenlabs/plugin": Repository(8, int(time.time()) - 41 * 86400, False, "", ""),
+    "github.com/mcparmory/registry": Repository(3200, int(time.time()) - 2 * 86400, False, "", "MIT"),
     "github.com/crystaldba/postgres-mcp": Repository(2100, int(time.time()) - 20 * 86400, False, "", "MIT"),
 }
 
@@ -87,6 +93,9 @@ def summary(page):
                           ("Reddit Ads", "community", "name"), ("Reddit", "community", "exact")]),
     ("notion", "notion", [("notion", "official", "exact"), ("Notion helper", "community", "name")]),
     ("github", "github", [("github", "official", "exact"), ("GitHub helper", "community", "name")]),
+    # The vendor's own app answers for its name and its job, whatever stars a wrapper's repository has.
+    ("elevenlabs", "elevenlabs", [("elevenlabs", "official", "exact"), ("elevenlabs", "community", "exact")]),
+    ("text to speech", "elevenlabs", [("elevenlabs", "official", "name"), ("elevenlabs", "community", "description")]),
     ("slack", "slack", [("slack", "official", "exact"), ("Slack bot", "community", "name")]),
     # No vendor makes Postgres itself: hosts that run it first, then a reviewed connector, then the community.
     ("postgres", "supabase", [("supabase", "official", "name"), ("render", "official", "name"), ("dbhub", "reviewed", "name"),
