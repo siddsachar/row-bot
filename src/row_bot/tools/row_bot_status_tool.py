@@ -32,17 +32,23 @@ _DATA_DIR = get_row_bot_data_dir()
 # INPUT SCHEMAS
 # ═════════════════════════════════════════════════════════════════════════════
 
-def _setting_ids() -> tuple[str, ...]:
-    from row_bot.self_settings import IDS
+def _setting_search_words() -> tuple[str, ...]:
+    from row_bot.self_settings import search_words
 
-    return IDS
+    return search_words()
 
 
-class _SettingUpdateInput(BaseModel):
-    setting: Literal[_setting_ids()] = Field(  # type: ignore[valid-type]
-        description="As row_bot_status 'settings' lists it, with what it takes."
-    )
-    value: str = Field(description="In the form row_bot_status 'settings' gives.")
+def _setting_update_input() -> type[BaseModel]:
+    """row_bot_update_setting's input, built when the tools are bound: it names only the settings offered here."""
+    from row_bot.self_settings import offered_ids
+
+    class _SettingUpdateInput(BaseModel):
+        setting: Literal[offered_ids()] = Field(  # type: ignore[valid-type]
+            description="As row_bot_status 'settings' lists it, with what it takes."
+        )
+        value: str = Field(description="In the form row_bot_status 'settings' gives.")
+
+    return _SettingUpdateInput
 
 
 def _pinned_choice_status_lines(
@@ -1911,7 +1917,9 @@ class RowBotStatusTool(BaseTool):
                     "Change a setting row_bot_status 'settings' lists, or connect_provider: a card for the person to "
                     "connect a model provider; the chat's approval level decides who approves."
                 ),
-                args_schema=_SettingUpdateInput,
+                args_schema=_setting_update_input(),
+                # Found by its settings' names too (tool_search only): no schema bytes.
+                metadata={"search_tags": _setting_search_words()},
             ),
             StructuredTool.from_function(
                 func=_row_bot_fix,

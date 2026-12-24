@@ -2,14 +2,19 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { MemoryRouter } from 'react-router-dom';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
+import { ClientController } from '../../api/controller';
+import { FixtureTransport } from '../../api/fixtures';
 import type {
+  ProjectView,
   TaskEditorSnapshot,
   TaskRunPage,
   TaskRunReview,
   TaskSummary,
   TaskSummaryPage,
 } from '../../api/types';
+import { createFakePlatform } from '../../platform/fake';
+import { RuntimeContext } from '../../runtime';
 import { OverlayProvider } from '../../ui/overlays';
 import { WorkspaceActionsContext } from '../shell/workspace-actions';
 import PhoneWorkflows, { NEW_WORKFLOW_DRAFT } from './PhoneWorkflows';
@@ -85,10 +90,26 @@ function page(items: TaskSummary[]): TaskSummaryPage {
   };
 }
 
+const clients: ClientController[] = [];
+afterEach(() => {
+  clients.splice(0).forEach((controller) => controller.dispose());
+});
+
+/** The app's client, holding these projects: the Project picker reads them. */
+async function withProjects(projects: ProjectView[]) {
+  const transport = new FixtureTransport({ conversationCount: 1 });
+  transport.projectsData = projects;
+  const controller = new ClientController(transport, () => 1);
+  clients.push(controller);
+  await controller.start();
+  return controller;
+}
+
 function setup(
   items = WORKFLOWS,
   openAt: string | null = null,
   phrases?: WorkflowRunIo['phrases'],
+  controller?: ClientController,
 ) {
   // The saved workflows: a switch saves, and the next read says so.
   const saved = items.map((item) => ({ ...item }));
@@ -164,7 +185,17 @@ function setup(
       </MemoryRouter>
     );
   }
-  render(<Page />);
+  render(
+    controller ? (
+      <RuntimeContext.Provider
+        value={{ controller, platform: createFakePlatform() }}
+      >
+        <Page />
+      </RuntimeContext.Provider>
+    ) : (
+      <Page />
+    ),
+  );
   return { load, onToggleEnabled, newChat, io };
 }
 
@@ -343,4 +374,143 @@ it('gives a workflow a Say to run phrase from its sheet, saved with the tick', a
     ).not.toBeInTheDocument(),
   );
   expect(screen.getByLabelText('Say to run')).toHaveValue('morning brief');
+});
+
+function project(id: string, name: string): ProjectView {
+  return {
+    id,
+    name,
+    icon: 'pen',
+    colour: 'blue',
+    description: '',
+    instructions: '',
+    defaults: {},
+    revision: '1',
+    created_at: '2026-12-01T09:00:00',
+    updated_at: '2026-12-01T09:00:00',
+    archived: false,
+    chat_count: 0,
+    last_used_at: '2026-12-01T09:00:00',
+  };
+}
+
+function briefEditor(
+  fields: Partial<TaskEditorSnapshot['fields']> = {},
+): TaskEditorSnapshot {
+  return {
+    id: 'brief',
+    revision: 'f'.repeat(64),
+    fields: {
+      name: 'Morning Brief',
+      description: '',
+      icon: '',
+      prompts: ['Brief me.'],
+      enabled: true,
+      schedule: 'daily:08:00',
+      at: null,
+      notify_only: false,
+      notify_label: '',
+      channels: null,
+      say_to_run: [],
+      chat_project_id: '',
+      ...fields,
+    },
+    agent_profile_id: '',
+    approval_mode: 'approve',
+    conversation_id: 'chat-brief',
+    legacy_delivery: false,
+  };
+}
+
+it("moves a workflow into a project from its sheet, saved with the tick through the editor's save (P11)", async () => {
+  const user = userEvent.setup();
+  const controller = await withProjects([
+    project('p-writing', 'Writing'),
+    project('p-garden', 'Garden'),
+  ]);
+  const editor = briefEditor();
+  // The first save meets a change made elsewhere; then each save is a new revision.
+  let revision = 0;
+  const save = vi
+    .fn()
+    .mockRejectedValueOnce({ code: 'task_revision_conflict' })
+    .mockImplementation(async (_id, _revision, fields) => ({
+      task: {
+        ...editor,
+        revision: String(++revision).repeat(64),
+        fields,
+      },
+      created: false,
+      replayed: false,
+    }));
+  const { load } = setup(
+    WORKFLOWS,
+    'brief',
+    { load: vi.fn(async () => editor), save },
+    controller,
+  );
+  await user.click(
+    await screen.findByRole('button', { name: 'Project: No project' }),
+  );
+  expect(
+    screen.queryByRole('button', { name: 'Save Project' }),
+  ).not.toBeInTheDocument();
+  await user.click(screen.getByRole('menuitem', { name: 'Writing' }));
+  await user.click(screen.getByRole('button', { name: 'Save Project' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'This workflow changed.',
+  );
+  const reads = load.mock.calls.length;
+  await user.click(screen.getByRole('button', { name: 'Save Project' }));
+  expect(save).toHaveBeenLastCalledWith('brief', 'f'.repeat(64), {
+    ...editor.fields,
+    chat_project_id: 'p-writing',
+  });
+  await waitFor(() =>
+    expect(
+      screen.queryByRole('button', { name: 'Save Project' }),
+    ).not.toBeInTheDocument(),
+  );
+  expect(
+    screen.getByRole('button', { name: 'Project: Writing' }),
+  ).toBeVisible();
+  // The list reads again, so the sheet names the workflow's new project.
+  await waitFor(() => expect(load.mock.calls.length).toBeGreaterThan(reads));
+
+  // Its phrase saves on top of the saved project, at the revision that save made.
+  await user.type(screen.getByLabelText('Say to run'), 'morning brief');
+  await user.click(screen.getByRole('button', { name: 'Save Say to run' }));
+  expect(save).toHaveBeenLastCalledWith('brief', '1'.repeat(64), {
+    ...editor.fields,
+    chat_project_id: 'p-writing',
+    say_to_run: ['morning brief'],
+  });
+});
+
+it("offers a workflow's Project in its sheet, but none in a reminder's (P11)", async () => {
+  const user = userEvent.setup();
+  const controller = await withProjects([project('p-writing', 'Writing')]);
+  const editors: Record<string, TaskEditorSnapshot> = {
+    garden: {
+      ...briefEditor({ notify_only: true, notify_label: 'Water the garden' }),
+      id: 'garden',
+    },
+    brief: briefEditor({ chat_project_id: 'p-writing' }),
+  };
+  setup(
+    WORKFLOWS,
+    'garden',
+    { load: vi.fn(async (id: string) => editors[id]), save: vi.fn() },
+    controller,
+  );
+  expect(await screen.findByLabelText('Say to run')).toBeVisible();
+  expect(screen.queryByRole('button', { name: /^Project:/ })).toBeNull();
+
+  await user.keyboard('{Escape}');
+  await user.click(
+    await screen.findByRole('button', { name: /^Morning Brief/ }),
+  );
+  expect(
+    await screen.findByRole('button', { name: 'Project: Writing' }),
+  ).toBeVisible();
 });

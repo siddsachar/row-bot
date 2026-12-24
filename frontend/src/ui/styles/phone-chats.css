@@ -41,6 +41,23 @@
   justify-self: center;
   min-height: 44px;
 }
+/* The project filter beside the search (P11), as tall as the field. */
+.phone-library-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.phone-library-search > .library-search {
+  flex: 1;
+  min-width: 0;
+}
+.phone-library-search > .icon-action {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+}
 .phone-chats .library-search > .input {
   min-height: 44px;
   border-radius: 12px;

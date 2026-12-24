@@ -8,6 +8,7 @@ features, and its current configuration.
 from __future__ import annotations
 
 import logging
+import os
 from typing import Optional
 
 from row_bot.identity import get_identity_config, get_assistant_name, _DEFAULT_NAME  # get_assistant_name re-exported for convenience
@@ -187,6 +188,20 @@ def get_dynamic_state() -> str:
                 parts.append(f"- MCP attention: {', '.join(failed[:5])} need troubleshooting")
     except Exception:
         pass
+
+    # Payments (preview), when the person has them on: a qwen3.8:27b chat asked "Pause my payments." looked for
+    # outside subscriptions, not knowing Row-Bot has Payments. The preview is read first, so with it off a turn
+    # imports nothing of Payments.
+    if os.environ.get("ROW_BOT_PAYMENTS_PREVIEW", "").strip() == "1":
+        try:
+            import row_bot.payments as payments
+
+            current = payments.settings()
+            if current.enabled:
+                parts.append(f"- Payments (preview): {'paused' if current.paused else 'on'}. Row-Bot's own; "
+                             "pause_payments pauses them, resuming is the person's own in Settings › Payments")
+        except Exception:
+            pass
 
     # Pending Row-Bot update (auto-update)
     try:

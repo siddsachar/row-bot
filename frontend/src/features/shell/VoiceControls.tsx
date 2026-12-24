@@ -23,6 +23,8 @@ export type VoiceControlsProps = {
   scope: DictationScope;
   available: boolean;
   disabled?: boolean;
+  /** The chat is still opening: disabled, with no tooltip saying what it would do. */
+  opening?: boolean;
   compact?: boolean;
   unavailableReason?: string;
   start(requestId: string, signal: AbortSignal): Promise<DictationSnapshot>;
@@ -114,10 +116,16 @@ export default function VoiceControls(props: VoiceControlsProps) {
     if (
       props.available &&
       !props.disabled &&
+      !props.opening &&
       takeVoiceOnOpen(props.scope.conversationId, 'dictate')
     )
       beginNow();
-  }, [props.available, props.disabled, props.scope.conversationId]);
+  }, [
+    props.available,
+    props.disabled,
+    props.opening,
+    props.scope.conversationId,
+  ]);
 
   async function confirmStopped(attempt: Attempt) {
     if (!attempt.handle) return;
@@ -379,11 +387,15 @@ export default function VoiceControls(props: VoiceControlsProps) {
             variant="ghost"
             aria-label="Dictate"
             title={
-              props.available
-                ? 'Dictate'
-                : props.unavailableReason || 'Dictation is unavailable'
+              props.opening
+                ? undefined
+                : props.available
+                  ? // What it does, not its name again: a screen reader
+                    // reads the title after the name.
+                    'Dictate into the draft'
+                  : props.unavailableReason || 'Dictation is unavailable'
             }
-            disabled={!props.available || props.disabled}
+            disabled={!props.available || props.disabled || props.opening}
             onClick={() => void begin()}
           >
             {props.compact ? <Mic size={18} aria-hidden /> : 'Dictate'}
