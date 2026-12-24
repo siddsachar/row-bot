@@ -1225,6 +1225,45 @@ it('a phone’s Home has a Knowledge row that counts what is saved and opens it'
   expect(location()).toBe('/?tab=knowledge');
 });
 
+it('a phone’s Knowledge row says when search needs the person, and stays quiet while it doesn’t', async () => {
+  onPhone();
+  mock.controller.savedEntities.mockResolvedValue({
+    availability: 'available',
+    total: 12,
+  });
+  const paused = {
+    schema_version: 1,
+    state: 'memory_paused',
+    line: 'Memory is paused: nothing new is saved or recalled. Your 12 memories are kept.',
+    detail: '',
+    percent: null,
+    action: {
+      kind: 'turn_on',
+      label: 'Turn on',
+      href: '/settings/knowledge',
+    },
+  };
+  mock.controller.searchHealth.mockResolvedValue(paused);
+  const { unmount } = show();
+  expect(
+    await screen.findByRole('button', {
+      name: 'Open Knowledge: 12 memories · Memory is paused: nothing new is saved or recalled',
+    }),
+  ).toBeVisible();
+  unmount();
+
+  mock.controller.searchHealth.mockResolvedValue({
+    ...paused,
+    state: 'ready',
+    line: 'Search ready · on this computer',
+    action: null,
+  });
+  show();
+  expect(
+    await screen.findByRole('button', { name: 'Open Knowledge: 12 memories' }),
+  ).toBeVisible();
+});
+
 it('a phone’s Home asks once whether this host can dictate and Talk, for the docked Ask box', async () => {
   onPhone();
   mock.controller.dictationCapability.mockResolvedValue({

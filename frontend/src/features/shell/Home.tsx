@@ -58,7 +58,7 @@ import {
   KNOWLEDGE_DOCUMENTS_HREF,
   SEARCH_MODEL_HREF,
 } from '../knowledge/document-words';
-import SearchHealth from '../knowledge/SearchHealth';
+import SearchHealth, { useSearchHealth } from '../knowledge/SearchHealth';
 import { neverUsed, type HomeVoice } from './new-chat';
 import { useAttention } from './needs';
 import { LEARNING_VIEWS, type LearningView } from '../learning/learning-views';
@@ -288,7 +288,7 @@ export default function Home({
     if (!phone || !identity || !backgroundReady || tab !== 'overview') return;
     const abort = new AbortController();
     const count = (
-      key: keyof KnowledgeCounts,
+      key: 'memories' | 'documents',
       read: Promise<{ availability: string; total: number | null }>,
     ) =>
       read.then(
@@ -311,6 +311,12 @@ export default function Home({
     );
     return () => abort.abort();
   }, [backgroundReady, controller, identity, knowledgeReload, phone, tab]);
+  // And when search needs the person: Knowledge itself has the fix.
+  const searchHealth = useSearchHealth(
+    phone && identity && backgroundReady && tab === 'overview'
+      ? controller.searchHealth
+      : undefined,
+  );
   const { value: attention, refresh: refreshAttention } =
     useAttention(loadAttention);
   const reloadMonitor = () => {
@@ -797,7 +803,10 @@ export default function Home({
                     chooseTab('workflows', taskId ? { workflow: taskId } : {})
                   }
                   onOpenTab={(next) => chooseTab(next)}
-                  knowledge={known}
+                  knowledge={{
+                    ...known,
+                    search: searchHealth?.action ? searchHealth.line : '',
+                  }}
                   refreshConversation={refreshConversation}
                   onResumeAgentWork={async (row) => {
                     await controller.intent(

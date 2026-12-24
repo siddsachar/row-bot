@@ -119,22 +119,53 @@ describe('the graph on a phone', () => {
 });
 
 describe('on a phone', () => {
-  it('opens Documents beside Memories, and asks for them from its empty state', async () => {
+  it('opens Documents beside Memories, and from its empty state with the file picker', async () => {
     windowWidth(390);
     const user = userEvent.setup();
-    const onDocuments = vi.fn();
     const { rerender } = render(
-      <KnowledgeHome {...props({ snapshot: imported, onDocuments })} />,
+      <KnowledgeHome {...props({ snapshot: imported })} />,
     );
     await user.click(screen.getByRole('radio', { name: 'Documents' }));
     expect(screen.getByText('The document list')).toBeVisible();
     await user.click(screen.getByRole('radio', { name: 'Memories' }));
     expect(screen.queryByText('The document list')).toBeNull();
 
-    rerender(<KnowledgeHome {...props({ snapshot: empty, onDocuments })} />);
+    rerender(<KnowledgeHome {...props({ snapshot: empty })} />);
     expect(screen.getByText('No memories yet')).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Add documents' }));
-    expect(onDocuments).toHaveBeenCalledOnce();
+    expect(screen.getByText('The document list')).toBeVisible();
+    expect(screen.getByText('The file picker, asked 1')).toBeVisible();
+    // Coming back later only shows them.
+    await user.click(screen.getByRole('radio', { name: 'Memories' }));
+    await user.click(screen.getByRole('radio', { name: 'Documents' }));
+    expect(screen.queryByText(/The file picker/)).toBeNull();
+  });
+
+  it('shows Documents while memories load or can’t be read, with the way back', async () => {
+    windowWidth(390);
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <KnowledgeHome
+        {...props({ snapshot: null, loading: true, initialView: 'documents' })}
+      />,
+    );
+    expect(screen.getByText('The document list')).toBeVisible();
+    expect(screen.queryByText('Loading memories…')).toBeNull();
+
+    rerender(
+      <KnowledgeHome
+        {...props({
+          snapshot: { ...populated, availability: 'corrupt' },
+          initialView: 'documents',
+        })}
+      />,
+    );
+    expect(screen.getByText('The document list')).toBeVisible();
+    expect(screen.queryByText('Memories unavailable')).toBeNull();
+    await user.click(screen.getByRole('radio', { name: 'Memories' }));
+    expect(screen.getByText('Memories unavailable')).toBeVisible();
+    await user.click(screen.getByRole('radio', { name: 'Documents' }));
+    expect(screen.getByText('The document list')).toBeVisible();
   });
 
   it('lists memories to search, filter by type and delete; the graph, filters and Dream Cycle are not there', async () => {

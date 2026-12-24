@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react';
 import {
   Download,
-  FileText,
   Folder,
   FolderMinus,
   History,
@@ -25,7 +24,6 @@ import KnowledgeActivity from './KnowledgeActivity';
 import { dreamSays } from './activity-words';
 import KnowledgeDocuments, {
   KnowledgeDocumentsReview,
-  knowledgeDocumentsReady,
 } from './KnowledgeDocuments';
 import { PhoneMemoryList } from './KnowledgeList';
 import KnowledgeReview from './KnowledgeReview';
@@ -80,6 +78,8 @@ export default function PhoneKnowledge(
     onViewChange: (view: PhoneView) => void;
     /** Review has been opened: its clean-up stays, hidden, behind the rest. */
     reviewOpened: boolean;
+    /** Grows by one each time adding documents is asked for: the file picker opens. */
+    documentAdds: number;
   },
 ) {
   const {
@@ -116,6 +116,7 @@ export default function PhoneKnowledge(
     view: shellView,
     onViewChange: setView,
     reviewOpened,
+    documentAdds,
   } = props;
   const view = phoneView(shellView);
   const [dreamError, setDreamError] = useState('');
@@ -144,9 +145,7 @@ export default function PhoneKnowledge(
   const waiting = snapshot?.status_counts.needs_review ?? 0;
   const views: SegmentedOption<PhoneView>[] = [
     { value: 'memories', label: 'Memories' },
-    ...(knowledgeDocumentsReady
-      ? [{ value: 'documents' as const, label: 'Documents' }]
-      : []),
+    { value: 'documents', label: 'Documents' },
     ...(reviewable
       ? [
           {
@@ -157,6 +156,8 @@ export default function PhoneKnowledge(
       : []),
   ];
   const reviewShown = available && view === 'review';
+  // Documents need no memories: what these say of themselves stays off them.
+  const documentsShown = view === 'documents';
   const open = (id: string) =>
     setOpened(nodes.find((node) => node.id === id) ?? null);
   const more: MenuAction[] = [
@@ -175,16 +176,6 @@ export default function PhoneKnowledge(
             label: 'Export memories',
             icon: <Download size={16} aria-hidden />,
             onSelect: () => onExportMemories(),
-          },
-        ]
-      : []),
-    // Until Knowledge has its own documents view, they are in Settings.
-    ...(onDocuments && !knowledgeDocumentsReady
-      ? [
-          {
-            label: 'Documents',
-            icon: <FileText size={16} aria-hidden />,
-            onSelect: () => onDocuments(),
           },
         ]
       : []),
@@ -231,7 +222,7 @@ export default function PhoneKnowledge(
     >
       <header className="phone-knowledge-head">
         <h2 id="knowledge-home-title">Knowledge</h2>
-        {projects.offered && (view === 'memories' || view === 'documents') && (
+        {projects.offered && (view === 'memories' || documentsShown) && (
           <Menu
             // The whole name, however much of it the button has room for.
             label={`Scope: ${projects.current}`}
@@ -276,26 +267,26 @@ export default function PhoneKnowledge(
           </Menu>
         )}
       </header>
-      {error && (
+      {!documentsShown && error && (
         <div className="phone-memory-empty" role="alert">
           <strong>Memories could not be refreshed</strong>
           <p>{error}</p>
           <Button onClick={reload}>Try again</Button>
         </div>
       )}
-      {loading && !snapshot && !error && (
+      {!documentsShown && loading && !snapshot && !error && (
         <p className="phone-memory-empty" role="status">
           Loading memories…
         </p>
       )}
-      {snapshot && !available && (
+      {!documentsShown && snapshot && !available && (
         <div className="phone-memory-empty">
           <strong>Memories unavailable</strong>
           <p>{availabilityCopy(snapshot.availability)}</p>
           <Button onClick={reload}>Try again</Button>
         </div>
       )}
-      {available && (views.length > 1 || view === 'activity') && (
+      {(snapshot || documentsShown) && (
         <Segmented
           className="phone-knowledge-views"
           label="Knowledge view"
@@ -306,9 +297,7 @@ export default function PhoneKnowledge(
           options={views}
         />
       )}
-      {available &&
-        (view === 'memories' || view === 'documents') &&
-        searchStatus}
+      {((available && view === 'memories') || documentsShown) && searchStatus}
       {available && view === 'memories' && leftOut && shown.length > 0 && (
         <p className="phone-memory-note">{leftOut}</p>
       )}
@@ -343,11 +332,12 @@ export default function PhoneKnowledge(
           onShowAll={snapshot.truncated && !showingAll ? onShowAll : undefined}
         />
       )}
-      {available && view === 'documents' && (
+      {documentsShown && (
         <KnowledgeDocuments
           scope={project}
           projectNames={projectNames}
           focusId={initialDocument}
+          addRequest={documentAdds}
         />
       )}
       {(reviewShown || reviewOpened) && (
@@ -365,7 +355,11 @@ export default function PhoneKnowledge(
           )}
           {cleanUp}
           {reviewShown && (
-            <KnowledgeDocumentsReview scope="" projectNames={projectNames} />
+            <KnowledgeDocumentsReview
+              scope=""
+              projectNames={projectNames}
+              onOpen={() => setView('documents')}
+            />
           )}
         </div>
       )}
