@@ -1319,6 +1319,7 @@ export function SelectSetting({
   layout,
   intercept,
   anchor,
+  className,
 }: {
   mutation: SettingsMutationIO;
   field: string;
@@ -1326,6 +1327,8 @@ export function SelectSetting({
   value: string;
   options: { value: string; label: string }[];
   anchor?: string;
+  /** The select's own look, as a picker beside the other models (Models › Search model). */
+  className?: string;
   hint?: ReactNode;
   onDraftChange?: (value: string) => void;
   confirm?: (value: string) => string;
@@ -1354,6 +1357,7 @@ export function SelectSetting({
     >
       {({ value: draft, setValue, disabled }) => (
         <Select
+          className={className}
           aria-label={layout === 'bare' ? label : undefined}
           value={String(draft)}
           disabled={disabled}

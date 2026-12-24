@@ -374,6 +374,7 @@ export default function SearchModelSetting({
           mutation={mutation}
           field="embedding.local_model"
           anchor="search-model"
+          className="settings-search-model-select settings-picker-select"
           label="Search model"
           hint="Finds your memories and documents."
           value={embedding.local_model}
@@ -393,6 +394,7 @@ export default function SearchModelSetting({
           mutation={mutation}
           field="embedding.cloud_model"
           anchor="search-model"
+          className="settings-search-model-select settings-picker-select"
           label="Search model"
           hint="Finds your memories and documents."
           value={embedding.cloud_model}

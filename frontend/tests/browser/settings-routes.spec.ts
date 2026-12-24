@@ -987,6 +987,18 @@ test('the search model is a Models default, and an old Documents link lands on i
     snapshot.documents.indexed_documents = 4;
     await route.fulfill({ response, json: snapshot });
   });
+  // Documents keeps one row for search, which opens it in Models.
+  await page.goto('/app-v2/settings/documents');
+  const moved = page.getByRole('link', { name: 'Open in Models', exact: true });
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await moved.scrollIntoViewIfNeeded();
+    await screenshot(page, info, `documents-search-model-moved-${appearance}`);
+  }
+  await page.emulateMedia({ colorScheme: 'light' });
+  await moved.click();
+  await expect(page).toHaveURL(/\/app-v2\/settings\/models#search-model$/);
+  // An old link to the row lands on it too.
   await page.goto('/app-v2/settings/documents#embedding');
   await expect(page).toHaveURL(/\/app-v2\/settings\/models#search-model$/);
   const row = page.locator('[data-setting-anchor="search-model"]');
@@ -1024,7 +1036,7 @@ test('the search model is a Models default, and an old Documents link lands on i
   await expect(model).toHaveValue(saved);
 
   // Index health waits under Search index, with a Rebuild for each index.
-  await page.getByText('Search index', { exact: true }).click();
+  await page.locator('[data-setting-anchor="search-index"] summary').click();
   await expect(
     page.getByRole('button', { name: 'Rebuild memory index' }),
   ).toBeVisible();
