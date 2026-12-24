@@ -117,6 +117,25 @@ def test_tool_classification_weighs_annotations_then_names_then_descriptions(nam
     assert is_destructive_tool(name, description, tool) is high_impact
 
 
+@pytest.mark.parametrize(("listed", "declared", "asked"), [
+    # Only a scope the reviewed way says reads, or whose own name says so, is asked for when only looking things up.
+    ("voices text_to_speech", {"voices": True, "text_to_speech": False}, "voices"),
+    ("history_read", {"history_read": False}, ""),  # The way says it changes things: its name doesn't matter.
+    ("voices text_to_speech", {}, ""),  # Nothing says these read: they count as changes.
+])
+def test_a_read_only_sign_in_asks_for_what_the_reviewed_way_says_reads(listed, declared, asked) -> None:
+    from row_bot.mcp_client import auth
+
+    assert auth.read_scope(listed, declared) == asked
+
+
+def test_a_sign_ins_saved_scopes_are_names_and_never_a_token() -> None:
+    from row_bot.integrations import permissions
+
+    token = "synthetic-token-value"
+    assert permissions.names(f"read,write {token} Bearer:{token}", [token]) == ["read", "write"]
+
+
 def _stdio_launch(monkeypatch, cfg: dict, name: str = "fixture"):
     """What a stdio server would start with, captured instead of starting it."""
     import asyncio
