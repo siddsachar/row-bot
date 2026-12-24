@@ -349,3 +349,63 @@ def test_a_recording_a_step_starts_after_the_run_it_asked_for_ends_with_the_step
     record = _only(conversation)
     assert record.turn == ""
     assert (record.status, record.stopped_by) == ("saved", "turn_ended")
+
+
+@pytest.mark.parametrize("slow", ["its last frames", "its save"])
+def test_a_headless_run_ends_only_once_its_recordings_video_is_saved(chat, monkeypatch, tmp_path, slow):
+    """``row-bot run`` ended its process while the video of a recording its turn left running was being saved."""
+    from row_bot.application import attachments
+    from row_bot.headless import run as run_module
+    from row_bot.headless.cli import RunOptions
+
+    save, saving = attachments.register_attachment, threading.Event()
+
+    def slowly(*args, **fields):
+        saving.set()
+        threading.Event().wait(0.3)
+        return save(*args, **fields)
+
+    class Slow(_Capture):
+        def request_stop(self, reason: str) -> None:
+            def end() -> None:
+                if slow == "its last frames":
+                    threading.Event().wait(0.3)
+                finish(self, reason)
+
+            if not self.stopped:
+                threading.Thread(target=end, daemon=True).start()
+                assert slow == "its last frames" or saving.wait(5)
+
+    finish = _Capture.request_stop
+    if slow == "its save":
+        monkeypatch.setattr(attachments, "register_attachment", slowly)
+
+    @tool
+    def record_slowly() -> str:
+        """Record this chat's page; its video takes a moment to save."""
+        return recordings.summary(recordings.start(conversation.thread_id, "browser", max_minutes=None, begin=Slow))
+
+    conversation = chat(asks(call("record_slowly", "c1")), says("I left it recording."), tools=(record_slowly,))
+    monkeypatch.setattr(run_module, "_setup", lambda options, data_dir: conversation.model_ref)
+    monkeypatch.setattr(run_module, "_new_conversation", lambda model_ref, options: conversation.thread_id)
+    options = RunOptions(task="Record it", workspace=tmp_path, model="test-model", approval="auto")
+
+    result = run_module.run(options, data_dir=tmp_path / "data", throwaway=False)
+
+    record = _only(conversation)
+    assert (result.status, record.status, record.stopped_by) == ("done", "saved", "turn_ended")
+
+
+def test_a_quit_while_a_recording_stops_keeps_why_it_stopped(chat):
+    class Ending(_Capture):
+        def request_stop(self, reason: str) -> None:
+            self.stopped.append(reason)
+
+    conversation = chat(says("Hello."))
+    record = recordings.start(conversation.thread_id, "browser", max_minutes=None, begin=Ending, turn="turn-1")
+    assert recordings.end_turn(conversation.thread_id, "turn-1") == 1
+
+    recordings.stop_all(by="quit", timeout=0)
+
+    assert record.stopped_by == "turn_ended"
+    recordings.finished(record, "turn_ended", None)

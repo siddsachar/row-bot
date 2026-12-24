@@ -117,6 +117,7 @@ def run(options: RunOptions, *, data_dir: Path, throwaway: bool) -> RunResult:
                 logger.exception("row-bot run failed")
                 result.stop("error", f"{type(exc).__name__}: {exc}")
             driving.clear()
+            _save_recordings()
             if options.output_dir is not None:
                 try:
                     _write_outputs(options, result, thread_id, started, throwaway)
@@ -143,6 +144,18 @@ def run(options: RunOptions, *, data_dir: Path, throwaway: bool) -> RunResult:
         if throwaway:
             _forget(data_dir)
     return result
+
+
+def _save_recordings() -> None:
+    """A recording the run left stops, and its video is saved before the process and its browser go, as when
+    Row-Bot quits."""
+    recordings = sys.modules.get("row_bot.recordings")
+    if recordings is None:
+        return
+    try:
+        recordings.stop_all()
+    except Exception:  # noqa: BLE001 - the run's result stands
+        logger.warning("A recording the run started may not be saved", exc_info=True)
 
 
 class _Terminated(BaseException):

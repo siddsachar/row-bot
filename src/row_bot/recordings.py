@@ -488,7 +488,7 @@ def stop(recording_id: str, *, by: StoppedBy) -> Recording | None:
     with _LOCK:
         if record.status != "recording":
             return record
-        record.stopped_by = by
+        record.stopped_by = record.stopped_by or by  # Already stopping: what stopped it stays said.
         capture = record.capture
     if capture is not None:
         try:
@@ -546,10 +546,10 @@ def end_turn(conversation_id: str, turn: str, started: set[str] | frozenset[str]
 
 
 def stop_all(*, by: StoppedBy = "quit", timeout: float = 15.0) -> int:
-    """Stop every recording and wait (bounded) for their videos to be saved."""
+    """Stop every recording and wait (bounded) for their videos to be saved, one being saved already included."""
 
     with _LOCK:
-        records = [record for record in _RECORDS.values() if record.status == "recording"]
+        records = [record for record in _RECORDS.values() if record.status in {"recording", "saving"}]
     for record in records:
         stop(record.recording_id, by=by)
     deadline = time.monotonic() + timeout
