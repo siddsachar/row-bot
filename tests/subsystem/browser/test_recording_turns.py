@@ -157,12 +157,14 @@ def test_a_turn_that_fails_with_an_error_event_ends_its_recording(chat):
 
 
 def test_the_persons_stop_ends_the_turns_recording(chat):
+    """Stop closes the model's request, so the call fails; an answer that was ready could still be read back."""
     stop = threading.Event()
-    conversation = chat(asks(call("record_page", "c1")), says("never"), stop=stop)
+    conversation = chat(asks(call("record_page", "c1")), says("never"), stop=stop,
+                        failure=ConnectionError("The request was closed."))
 
     events = conversation.send("Record the sign-up.", stop_event=stop)
 
-    assert ("done", "never") not in events, "the answer came after the Stop, which came during the model call"
+    assert not {"done", "error"} & {kind for kind, _ in events}, "stopped before its answer, and not a failure"
     record = _only(conversation)
     assert stop.is_set() and (record.status, record.stopped_by) == ("saved", "turn_ended")
 
