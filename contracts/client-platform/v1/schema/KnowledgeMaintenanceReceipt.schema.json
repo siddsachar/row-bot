@@ -65,7 +65,8 @@
       "enum": [
         "knowledge.delete",
         "knowledge.delete.bulk",
-        "knowledge.delete_all"
+        "knowledge.delete_all",
+        "knowledge.forget_source"
       ],
       "title": "Action",
       "type": "string"
@@ -110,6 +111,12 @@
       "title": "Deleted Count",
       "type": "integer"
     },
+    "links_deleted_count": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Links Deleted Count",
+      "type": "integer"
+    },
     "missing": {
       "items": {
         "pattern": "^[A-Za-z0-9_-]{1,128}$",
@@ -148,6 +155,19 @@
       ],
       "title": "Status",
       "type": "string"
+    },
+    "undo_until": {
+      "anyOf": [
+        {
+          "maxLength": 64,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Undo Until"
     }
   },
   "required": [

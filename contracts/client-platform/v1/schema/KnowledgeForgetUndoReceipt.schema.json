@@ -1,0 +1,28 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "command_id": {
+      "format": "uuid",
+      "title": "Command Id",
+      "type": "string"
+    },
+    "restored_count": {
+      "maximum": 9007199254740991,
+      "minimum": 0,
+      "title": "Restored Count",
+      "type": "integer"
+    },
+    "status": {
+      "const": "restored",
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "command_id",
+    "status",
+    "restored_count"
+  ],
+  "title": "KnowledgeForgetUndoReceipt",
+  "type": "object"
+}

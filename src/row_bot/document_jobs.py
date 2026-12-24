@@ -1142,6 +1142,30 @@ class DocumentJobService:
             ).fetchone()
         return self.get_removal(str(row["id"])) if row else None
 
+    def removed_document_ids(self) -> set[str]:
+        """Every document the person asked to remove, however far the removal got."""
+        with contextlib.closing(self._connect()) as conn:
+            removals = conn.execute("SELECT target, snapshot FROM document_removals").fetchall()
+        return {str(target) for row in removals
+                for target in (json.loads(row["snapshot"]).get("documents") or []
+                               if row["target"] == "*" else [row["target"]])}
+
+    def removed_stored_names(self) -> set[str]:
+        """Row-Bot's own names (``collision_safe_stored_name``) for every document the person asked to remove,
+        however far the removal got. A document added again has a new name."""
+        with contextlib.closing(self._connect()) as conn:
+            removals = conn.execute("SELECT target, snapshot FROM document_removals").fetchall()
+            stored = {str(row["id"]): str(row["stored_name"])
+                      for row in conn.execute("SELECT id, stored_name FROM document_jobs")}
+        names: set[str] = set()
+        for row in removals:
+            snapshot = json.loads(row["snapshot"])
+            targets = snapshot.get("documents") or [] if row["target"] == "*" else [row["target"]]
+            names.update(stored[str(target)] for target in targets if str(target) in stored)
+            if snapshot.get("record"):
+                names.add(str(snapshot["record"]["stored_name"]))
+        return names - {""}
+
     def begin_removal(self, target: str, snapshot: dict, result: dict, *, removal_id: str) -> dict:
         """Persist recovery information before any removal effects."""
         if not re.fullmatch(r"[a-f0-9]{32}", removal_id):
@@ -1253,6 +1277,10 @@ class DocumentJobService:
             if expected_hash and self._source_hash(retired) != expected_hash:
                 raise DocumentJobError("Retained source differs from its saved hash; preserve for review")
             return retired
+        if not present and not pending:
+            # Nothing is left to keep. Stopping here would leave a document nobody could remove or add again.
+            logger.warning("A removed document's source was already gone")
+            return None
         if len(present) != 1:
             raise DocumentJobError("Retained source is missing or ambiguous; preserve for review")
         source = present[0]
@@ -1275,6 +1303,19 @@ class DocumentJobService:
     def _saved_source(self, staged_path: object) -> pathlib.Path:
         """A saved source's path by the data folder's name now: it may have been saved by a link's."""
         return under_present_name(str(staged_path), self.root).absolute()
+
+    def kept_source(self, record: dict[str, object]) -> pathlib.Path | None:
+        """The source Row-Bot keeps of a document in the library, only while its size and hash match the record."""
+        for home in (self.completed_root, self.staging_root):
+            path = home / str(record["document_id"]) / str(record["stored_name"])
+            try:
+                self._validate_source_path(path)
+                if (path.is_file() and path.stat().st_size == record["size_bytes"]
+                        and self._source_hash(path) == record["content_sha256"]):
+                    return path
+            except (OSError, DocumentJobError):
+                logger.warning("A document's kept source couldn't be read", exc_info=True)
+        return None
 
     def _validate_source_path(self, path: pathlib.Path) -> None:
         root = self.root.absolute()
@@ -2159,10 +2200,12 @@ class DocumentJobService:
                     ).fetchall()
                 )
                 conn.execute("DELETE FROM document_batches WHERE id=?", (batch_id,))
+            listed = {row[0] for row in conn.execute("SELECT document_id FROM document_records")}
             conn.commit()
         for row in job_rows:
             self._remove_owned_tree(self.work_root / row["id"], self.work_root)
-            self._remove_owned_tree(self.staging_root / row["id"], self.staging_root)
+            if row["id"] not in listed:  # A document in the library that never finished has its source there.
+                self._remove_owned_tree(self.staging_root / row["id"], self.staging_root)
         return len(batch_ids)
 
     def claim_next(self, owner: str, *, lease_seconds: int = LEASE_SECONDS) -> DocumentJob | None:
@@ -2392,6 +2435,8 @@ class DocumentJobService:
                 temp.unlink()
                 removed_temps += 1
         known_ids = {job.id for job in self.list_jobs()}
+        # In the library, but its queue row was cleared before it finished: its only source is in staging.
+        listed_ids = {str(record["document_id"]) for record in self.list_document_records()}
         recovered_orphans = 0
         orphan_root = self.root / "recovery_orphans"
         for owner, label in (
@@ -2402,6 +2447,7 @@ class DocumentJobService:
                 if (
                     not child.is_dir()
                     or child.name in known_ids
+                    or (label == "staging" and child.name in listed_ids)
                     or child.name.startswith("rebuild-")
                 ):
                     continue
@@ -2411,6 +2457,7 @@ class DocumentJobService:
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 os.replace(child, destination)
                 recovered_orphans += 1
+        self._put_back_listed_sources()
         return {
             **finalizations,
             "cancellations_acknowledged": acknowledged,
@@ -2420,6 +2467,39 @@ class DocumentJobService:
             "upload_temps_removed": removed_temps,
             "orphan_directories_retired": recovered_orphans,
         }
+
+    def _put_back_listed_sources(self) -> int:
+        """Put back the sources start-up set aside (until 5.6) although their documents are in the library.
+
+        Only a plain file in a folder Row-Bot named for that document, with the size and hash its record has, goes
+        back to where the record says. Anything else stays where it is; nothing is overwritten or deleted.
+        """
+        put_back = 0
+        for record in self.list_document_records():
+            document_id, stored_name = str(record["document_id"]), str(record["stored_name"])
+            homes = [root / document_id / stored_name for root in (self.staging_root, self.completed_root)]
+            home = self._saved_source(record["staged_path"])
+            if any(path.exists() for path in homes) or home not in {path.absolute() for path in homes}:
+                continue
+            for folder in (*self.root.glob(f"recovery_orphans/staging-{document_id}-*"),
+                           *self.root.glob(f"held/*/interrupted/staging-{document_id}-*")):
+                source = folder / stored_name
+                try:
+                    self._validate_source_path(source)
+                    if (not source.is_file() or source.stat().st_size != record["size_bytes"]
+                            or self._source_hash(source) != record["content_sha256"]):
+                        continue
+                    self._validate_source_path(home)
+                    home.parent.mkdir(parents=True, exist_ok=True)
+                    _rename_source_no_replace(source, home)
+                except (OSError, DocumentJobError):
+                    logger.warning("A document's source set aside earlier couldn't be put back yet", exc_info=True)
+                    continue
+                with contextlib.suppress(OSError):
+                    folder.rmdir()
+                put_back += 1
+                break
+        return put_back
 
     def active_summary(self) -> dict[str, object]:
         with contextlib.closing(self._connect()) as conn, conn:
