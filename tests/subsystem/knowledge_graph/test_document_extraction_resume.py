@@ -401,3 +401,38 @@ def test_each_map_call_asks_for_a_summary_as_long_as_its_section_needs(tmp_path,
     instructions = {prompt.split("LENGTH:")[0] for prompt in policy.prompts}
     assert len(instructions) == 1
     assert all(text[:20] not in part for part in instructions)
+
+
+def test_the_document_hub_keeps_which_model_read_it(tmp_path, monkeypatch, reload_for_data_dir):
+    """C2: the document's page says "Read with <model>"; a batch from before reviewed processing says nothing."""
+    import json
+
+    (kg,) = reload_for_data_dir(tmp_path / "data", "row_bot.knowledge_graph")
+    reload_for_data_dir(tmp_path / "data", "row_bot.memory")
+    reload_for_data_dir(tmp_path / "data", "row_bot.memory_evolution")
+    (extraction,) = reload_for_data_dir(tmp_path / "data", "row_bot.document_extraction")
+    kg._skip_reindex = True
+    monkeypatch.setattr(extraction, "_extract_from_summary", lambda *_args: [])
+    article = "A sufficiently detailed article about the field guide for its document hub."
+    reader = {"model_ref": "model:ollama:qwen3.8:27b", "provider_id": "ollama", "execution_location": "local"}
+
+    def hub_context(job_id):
+        conn = kg._get_conn()
+        try:
+            properties = conn.execute(
+                "SELECT properties FROM entities WHERE source=? AND entity_type='media'", ("document:" + job_id,)
+            ).fetchone()[0]
+        finally:
+            conn.close()
+        return json.loads(properties)["source_context"]
+
+    token = extraction._worker_policy.set(SimpleNamespace(read_with=reader, usable_input_tokens=None, validate=lambda: None))
+    try:
+        extraction._commit_knowledge(SimpleNamespace(id="read-local", original_name="guide.txt",
+                                                     stored_name="guide.txt"), article, window_count=1, summary_count=1)
+    finally:
+        extraction._worker_policy.reset(token)
+    extraction._commit_knowledge(SimpleNamespace(id="read-before", original_name="old.txt", stored_name="old.txt"),
+                                 article, window_count=1, summary_count=1)
+    assert hub_context("read-local")["read_with"] == reader
+    assert "read_with" not in hub_context("read-before")

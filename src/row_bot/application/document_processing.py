@@ -44,6 +44,20 @@ class DocumentWorkerPolicy:
     add_source_guard: Callable[[Callable[[], None]], None]
     # How much input the captured model takes: it sizes the map windows (WP C3).
     usable_input_tokens: int | None = None
+    # The model that reads, for the document's page: "Read with <model> on this computer" (C2).
+    read_with: dict | None = None
+
+
+def _read_with(chat: Any) -> dict | None:
+    """Which model reads, in words the document's page can show: never a key, a URL or a path."""
+    resolved = getattr(chat, "resolved", None)
+    location = getattr(resolved, "execution_location", None)
+    location = str(getattr(location, "value", location) or "")
+    model_ref, provider = getattr(resolved, "selection_ref", None), getattr(resolved, "provider_id", None)
+    if not (isinstance(model_ref, str) and isinstance(provider, str) and model_ref and provider):
+        return None
+    return {"model_ref": model_ref[:512], "provider_id": provider[:128],
+            "execution_location": location if location in {"local", "remote", "cloud"} else "unknown"}
 
 
 def _usable_input_tokens(chat: Any) -> int | None:
@@ -198,7 +212,7 @@ class DocumentProcessingPolicy:
                 validate()
                 return response.content
             yield DocumentWorkerPolicy(deepcopy(captured.embedding.config), embedding, invoke, validate, source_guards.append,
-                                       _usable_input_tokens(captured.chat))
+                                       _usable_input_tokens(captured.chat), _read_with(captured.chat))
 
 
 def read_document_processing_command(*, command_id: str, policy: DocumentProcessingPolicy) -> dict:

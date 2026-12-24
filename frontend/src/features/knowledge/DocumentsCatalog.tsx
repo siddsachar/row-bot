@@ -6,7 +6,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { FileText, Trash2 } from 'lucide-react';
+import { FileText, PanelRightOpen, Trash2 } from 'lucide-react';
 import type { DocumentSummaryPage } from '../../api/types';
 import { Button, IconButton, Select, type Tone } from '../../ui/primitives';
 import { AppLink } from '../../ui/app-link';
@@ -109,7 +109,7 @@ function progress(label: string, current: number | null, total: number | null) {
 }
 
 /** The open projects whose chats search a document (5.6 P4): one quiet line, each a link. */
-function DocumentProjects({
+export function DocumentProjects({
   projects,
 }: {
   projects: NonNullable<DocumentSummary['projects']>;
@@ -151,6 +151,7 @@ export default function DocumentsCatalog({
   changes,
   onRemove,
   onRetry,
+  onOpen,
   searchModel,
   onLoaded,
 }: {
@@ -164,6 +165,8 @@ export default function DocumentsCatalog({
   ) => void;
   /** Read a document that couldn't be read again (its job's reviewed retry). */
   onRetry?: (item: DocumentSummary) => void;
+  /** Open the document's own page (C2). */
+  onOpen?: (item: DocumentSummary) => void;
   /** Where to get the search model, for documents waiting for it. */
   searchModel?: ReactNode;
   /** Each first page read, unfiltered or not: the view's empty state follows it. */
@@ -351,6 +354,15 @@ export default function DocumentsCatalog({
                   >
                     Retry
                   </Button>
+                )}
+                {onOpen && !listOnlyDocument(item) && (
+                  <IconButton
+                    size="sm"
+                    label={`Open ${item.name}`}
+                    onClick={() => onOpen(item)}
+                  >
+                    <PanelRightOpen size={15} aria-hidden />
+                  </IconButton>
                 )}
                 {onRemove && !removed && (
                   <IconButton

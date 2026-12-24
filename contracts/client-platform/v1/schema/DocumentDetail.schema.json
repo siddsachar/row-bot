@@ -1,0 +1,546 @@
+{
+  "$defs": {
+    "DocumentProject": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9:_-]+$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 256,
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "title": "DocumentProject",
+      "type": "object"
+    },
+    "DocumentReader": {
+      "additionalProperties": false,
+      "properties": {
+        "execution_location": {
+          "enum": [
+            "local",
+            "remote",
+            "cloud",
+            "unknown"
+          ],
+          "title": "Execution Location",
+          "type": "string"
+        },
+        "model_ref": {
+          "maxLength": 512,
+          "minLength": 1,
+          "title": "Model Ref",
+          "type": "string"
+        },
+        "provider_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Provider Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "model_ref",
+        "provider_id",
+        "execution_location"
+      ],
+      "title": "DocumentReader",
+      "type": "object"
+    },
+    "DocumentSection": {
+      "additionalProperties": false,
+      "properties": {
+        "index": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "title": "Index",
+          "type": "integer"
+        },
+        "summary": {
+          "maxLength": 2000,
+          "title": "Summary",
+          "type": "string"
+        },
+        "truncated": {
+          "title": "Truncated",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "index",
+        "summary",
+        "truncated"
+      ],
+      "title": "DocumentSection",
+      "type": "object"
+    },
+    "DocumentSectionPage": {
+      "additionalProperties": false,
+      "properties": {
+        "availability": {
+          "enum": [
+            "available",
+            "missing",
+            "unavailable"
+          ],
+          "title": "Availability",
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/DocumentSection"
+          },
+          "maxItems": 100,
+          "title": "Items",
+          "type": "array"
+        },
+        "next_cursor": {
+          "anyOf": [
+            {
+              "maxLength": 1024,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Next Cursor"
+        },
+        "revision": {
+          "maxLength": 64,
+          "minLength": 64,
+          "title": "Revision",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "total": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Total"
+        }
+      },
+      "required": [
+        "schema_version",
+        "revision",
+        "items",
+        "total",
+        "next_cursor",
+        "availability"
+      ],
+      "title": "DocumentSectionPage",
+      "type": "object"
+    },
+    "DocumentSummary": {
+      "additionalProperties": false,
+      "properties": {
+        "batch_id": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9:_-]+$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Batch Id"
+        },
+        "error_code": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "pattern": "^[a-z0-9_]+$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Error Code"
+        },
+        "extraction_current": {
+          "anyOf": [
+            {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Extraction Current"
+        },
+        "extraction_total": {
+          "anyOf": [
+            {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Extraction Total"
+        },
+        "id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9:_-]+$",
+          "title": "Id",
+          "type": "string"
+        },
+        "index_current": {
+          "anyOf": [
+            {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Index Current"
+        },
+        "index_total": {
+          "anyOf": [
+            {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Index Total"
+        },
+        "name": {
+          "maxLength": 256,
+          "title": "Name",
+          "type": "string"
+        },
+        "projects": {
+          "items": {
+            "$ref": "#/$defs/DocumentProject"
+          },
+          "maxItems": 20,
+          "title": "Projects",
+          "type": "array"
+        },
+        "record_state": {
+          "enum": [
+            "saved",
+            "job_only",
+            "record_only",
+            "partial",
+            "removed"
+          ],
+          "title": "Record State",
+          "type": "string"
+        },
+        "searchability": {
+          "const": "unknown",
+          "title": "Searchability",
+          "type": "string"
+        },
+        "stage": {
+          "maxLength": 64,
+          "title": "Stage",
+          "type": "string"
+        },
+        "status": {
+          "maxLength": 64,
+          "title": "Status",
+          "type": "string"
+        },
+        "truncated": {
+          "title": "Truncated",
+          "type": "boolean"
+        },
+        "updated_at": {
+          "maxLength": 64,
+          "title": "Updated At",
+          "type": "string"
+        },
+        "waiting": {
+          "default": false,
+          "title": "Waiting",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "status",
+        "stage",
+        "record_state",
+        "index_current",
+        "index_total",
+        "extraction_current",
+        "extraction_total",
+        "updated_at",
+        "truncated",
+        "searchability"
+      ],
+      "title": "DocumentSummary",
+      "type": "object"
+    },
+    "EntitySummary": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "maxLength": 1000,
+          "title": "Description",
+          "type": "string"
+        },
+        "entity_type": {
+          "maxLength": 64,
+          "title": "Entity Type",
+          "type": "string"
+        },
+        "id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9:_-]+$",
+          "title": "Id",
+          "type": "string"
+        },
+        "saved_state": {
+          "const": "saved",
+          "title": "Saved State",
+          "type": "string"
+        },
+        "semantic_state": {
+          "const": "unknown",
+          "title": "Semantic State",
+          "type": "string"
+        },
+        "subject": {
+          "maxLength": 256,
+          "title": "Subject",
+          "type": "string"
+        },
+        "truncated": {
+          "title": "Truncated",
+          "type": "boolean"
+        },
+        "updated_at": {
+          "maxLength": 64,
+          "title": "Updated At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "entity_type",
+        "subject",
+        "description",
+        "updated_at",
+        "truncated",
+        "saved_state",
+        "semantic_state"
+      ],
+      "title": "EntitySummary",
+      "type": "object"
+    },
+    "EntitySummaryPage": {
+      "additionalProperties": false,
+      "properties": {
+        "availability": {
+          "enum": [
+            "available",
+            "missing",
+            "unavailable"
+          ],
+          "title": "Availability",
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/EntitySummary"
+          },
+          "maxItems": 100,
+          "title": "Items",
+          "type": "array"
+        },
+        "next_cursor": {
+          "anyOf": [
+            {
+              "maxLength": 1024,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Next Cursor"
+        },
+        "revision": {
+          "maxLength": 64,
+          "minLength": 64,
+          "title": "Revision",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "total": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Total"
+        }
+      },
+      "required": [
+        "schema_version",
+        "revision",
+        "items",
+        "total",
+        "next_cursor",
+        "availability"
+      ],
+      "title": "EntitySummaryPage",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "A document's page (5.6 C2): read only, its sections and facts paged.",
+  "properties": {
+    "availability": {
+      "enum": [
+        "available",
+        "missing",
+        "unavailable"
+      ],
+      "title": "Availability",
+      "type": "string"
+    },
+    "completed_at": {
+      "maxLength": 64,
+      "title": "Completed At",
+      "type": "string"
+    },
+    "created_at": {
+      "maxLength": 64,
+      "title": "Created At",
+      "type": "string"
+    },
+    "document": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/DocumentSummary"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "extension": {
+      "maxLength": 16,
+      "title": "Extension",
+      "type": "string"
+    },
+    "facts": {
+      "$ref": "#/$defs/EntitySummaryPage"
+    },
+    "read_with": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/DocumentReader"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "schema_version": {
+      "const": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "sections": {
+      "$ref": "#/$defs/DocumentSectionPage"
+    },
+    "size_bytes": {
+      "anyOf": [
+        {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Size Bytes"
+    },
+    "summary": {
+      "maxLength": 20000,
+      "title": "Summary",
+      "type": "string"
+    },
+    "summary_id": {
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9:_-]*$",
+      "title": "Summary Id",
+      "type": "string"
+    },
+    "summary_truncated": {
+      "title": "Summary Truncated",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "schema_version",
+    "availability",
+    "document",
+    "extension",
+    "size_bytes",
+    "created_at",
+    "completed_at",
+    "read_with",
+    "summary_id",
+    "summary",
+    "summary_truncated",
+    "sections",
+    "facts"
+  ],
+  "title": "DocumentDetail",
+  "type": "object"
+}

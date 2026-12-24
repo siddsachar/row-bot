@@ -2016,6 +2016,29 @@ test('A document is removed from its row, and one that stopped part way is finis
   await page.goto(KNOWLEDGE_DOCUMENTS);
   let row = await findDocumentRow(page, target);
   await expect(row).toContainText('Read in full');
+  // Its own page (C2) opens from the row, in the address, and goes back.
+  await row
+    .getByRole('button', { name: `Open ${target.name}`, exact: true })
+    .click();
+  await expect(page).toHaveURL(/[?&]doc=/);
+  const documentPage = page.getByRole('region', {
+    name: target.name,
+    exact: true,
+  });
+  await expect(
+    documentPage.getByRole('heading', { name: target.name, exact: true }),
+  ).toBeVisible();
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await assertNoOverflow(page);
+    await screenshot(page, info, `document-page-${appearance}`);
+    await accessibility(page, info, `document-page-${appearance}`);
+  }
+  await documentPage
+    .getByRole('button', { name: 'Documents', exact: true })
+    .click();
+  await expect(page).not.toHaveURL(/[?&]doc=/);
+  row = await findDocumentRow(page, target);
   // Removing every document says how many, and can still be called off.
   await page
     .getByRole('button', { name: 'Remove all documents…', exact: true })

@@ -1998,6 +1998,11 @@ export type DocumentQueueItem = {
   "stage": string | null;
   "status": string;
 };
+export type DocumentReader = {
+  "execution_location": "local" | "remote" | "cloud" | "unknown";
+  "model_ref": string;
+  "provider_id": string;
+};
 export type DocumentRemovalOutcome = {
   "derived_entities_removed": number;
   "document_id": string | null;
@@ -2045,6 +2050,19 @@ export type DocumentRemoveCommand = {
 export type DocumentRuntimeStatus = {
   "detail": string;
   "state": "current" | "stale" | "partial" | "inactive" | "idle" | "loading" | "ready" | "cached" | "missing" | "pending" | "failed" | "not_checked" | "unavailable";
+};
+export type DocumentSection = {
+  "index": number;
+  "summary": string;
+  "truncated": boolean;
+};
+export type DocumentSectionPage = {
+  "availability": "available" | "missing" | "unavailable";
+  "items": Array<DocumentSection>;
+  "next_cursor": string | null;
+  "revision": string;
+  "schema_version": 1;
+  "total": number | null;
 };
 export type DocumentSettingsSnapshot = {
   "active_embedding"?: string;
@@ -2135,6 +2153,14 @@ export type EntitySummary = {
   "subject": string;
   "truncated": boolean;
   "updated_at": string;
+};
+export type EntitySummaryPage = {
+  "availability": "available" | "missing" | "unavailable";
+  "items": Array<EntitySummary>;
+  "next_cursor": string | null;
+  "revision": string;
+  "schema_version": 1;
+  "total": number | null;
 };
 export type EventRecord = {
   "cursor": string;
@@ -8312,6 +8338,21 @@ export type DocumentControlReviewRequest = {
   "action": "document.batch.pause" | "document.batch.resume" | "document.batch.cancel" | "document.job.cancel" | "document.job.retry" | "document.jobs.clear_finished";
   "payload": DocumentControlInput | DocumentClearInput;
 };
+export type DocumentDetail = {
+  "availability": "available" | "missing" | "unavailable";
+  "completed_at": string;
+  "created_at": string;
+  "document": DocumentSummary | null;
+  "extension": string;
+  "facts": EntitySummaryPage;
+  "read_with": DocumentReader | null;
+  "schema_version": 1;
+  "sections": DocumentSectionPage;
+  "size_bytes": number | null;
+  "summary": string;
+  "summary_id": string;
+  "summary_truncated": boolean;
+};
 export type DocumentProcessingReceipt = {
   "batch_id"?: string | null;
   "code"?: "document_processing_uncertain" | null;
@@ -8447,14 +8488,6 @@ export type DreamRunReview = {
   "review_id": string;
   "schema_version": 1;
   "snapshot_revision": string;
-};
-export type EntitySummaryPage = {
-  "availability": "available" | "missing" | "unavailable";
-  "items": Array<EntitySummary>;
-  "next_cursor": string | null;
-  "revision": string;
-  "schema_version": 1;
-  "total": number | null;
 };
 export type Event =
   | AgentActivityEvent
@@ -14431,6 +14464,17 @@ const wireDefs: Record<string, any> = {
 "title": "DocumentQueueItem",
 "type": "object",
 },
+"DocumentReader": {
+"additionalProperties": false,
+"properties": {
+"execution_location": {"enum":["cloud","local","remote","unknown"],"title":"Execution Location","type":"string"},
+"model_ref": {"maxLength":512,"minLength":1,"title":"Model Ref","type":"string"},
+"provider_id": {"maxLength":128,"minLength":1,"title":"Provider Id","type":"string"},
+},
+"required": ["execution_location","model_ref","provider_id"],
+"title": "DocumentReader",
+"type": "object",
+},
 "DocumentRemovalOutcome": {
 "additionalProperties": false,
 "properties": {
@@ -14525,6 +14569,31 @@ const wireDefs: Record<string, any> = {
 },
 "required": ["detail","state"],
 "title": "DocumentRuntimeStatus",
+"type": "object",
+},
+"DocumentSection": {
+"additionalProperties": false,
+"properties": {
+"index": {"maximum":9007199254740991,"minimum":0,"title":"Index","type":"integer"},
+"summary": {"maxLength":2000,"title":"Summary","type":"string"},
+"truncated": {"title":"Truncated","type":"boolean"},
+},
+"required": ["index","summary","truncated"],
+"title": "DocumentSection",
+"type": "object",
+},
+"DocumentSectionPage": {
+"additionalProperties": false,
+"properties": {
+"availability": {"enum":["available","missing","unavailable"],"title":"Availability","type":"string"},
+"items": {"items":{"$ref":"#/$defs/DocumentSection"},"maxItems":100,"title":"Items","type":"array"},
+"next_cursor": {"anyOf":[{"maxLength":1024,"type":"string"},{"type":"null"}],"title":"Next Cursor"},
+"revision": {"maxLength":64,"minLength":64,"title":"Revision","type":"string"},
+"schema_version": {"const":1,"title":"Schema Version","type":"integer"},
+"total": {"anyOf":[{"minimum":0,"type":"integer"},{"type":"null"}],"title":"Total"},
+},
+"required": ["availability","items","next_cursor","revision","schema_version","total"],
+"title": "DocumentSectionPage",
 "type": "object",
 },
 "DocumentSettingsSnapshot": {
@@ -14693,6 +14762,20 @@ const wireDefs: Record<string, any> = {
 },
 "required": ["description","entity_type","id","saved_state","semantic_state","subject","truncated","updated_at"],
 "title": "EntitySummary",
+"type": "object",
+},
+"EntitySummaryPage": {
+"additionalProperties": false,
+"properties": {
+"availability": {"enum":["available","missing","unavailable"],"title":"Availability","type":"string"},
+"items": {"items":{"$ref":"#/$defs/EntitySummary"},"maxItems":100,"title":"Items","type":"array"},
+"next_cursor": {"anyOf":[{"maxLength":1024,"type":"string"},{"type":"null"}],"title":"Next Cursor"},
+"revision": {"maxLength":64,"minLength":64,"title":"Revision","type":"string"},
+"schema_version": {"const":1,"title":"Schema Version","type":"integer"},
+"total": {"anyOf":[{"minimum":0,"type":"integer"},{"type":"null"}],"title":"Total"},
+},
+"required": ["availability","items","next_cursor","revision","schema_version","total"],
+"title": "EntitySummaryPage",
 "type": "object",
 },
 "EventRecord": {
@@ -25852,6 +25935,28 @@ const wireSchemas: Record<string, any> = {
 "title": "DocumentControlReviewRequest",
 "type": "object",
 },
+"DocumentDetail": {
+"additionalProperties": false,
+"description": "A document's page (5.6 C2): read only, its sections and facts paged.",
+"properties": {
+"availability": {"enum":["available","missing","unavailable"],"title":"Availability","type":"string"},
+"completed_at": {"maxLength":64,"title":"Completed At","type":"string"},
+"created_at": {"maxLength":64,"title":"Created At","type":"string"},
+"document": {"anyOf":[{"$ref":"#/$defs/DocumentSummary"},{"type":"null"}]},
+"extension": {"maxLength":16,"title":"Extension","type":"string"},
+"facts": {"$ref":"#/$defs/EntitySummaryPage"},
+"read_with": {"anyOf":[{"$ref":"#/$defs/DocumentReader"},{"type":"null"}]},
+"schema_version": {"const":1,"title":"Schema Version","type":"integer"},
+"sections": {"$ref":"#/$defs/DocumentSectionPage"},
+"size_bytes": {"anyOf":[{"maximum":9007199254740991,"minimum":0,"type":"integer"},{"type":"null"}],"title":"Size Bytes"},
+"summary": {"maxLength":20000,"title":"Summary","type":"string"},
+"summary_id": {"maxLength":128,"pattern":"^[A-Za-z0-9:_-]*$","title":"Summary Id","type":"string"},
+"summary_truncated": {"title":"Summary Truncated","type":"boolean"},
+},
+"required": ["availability","completed_at","created_at","document","extension","facts","read_with","schema_version","sections","size_bytes","summary","summary_id","summary_truncated"],
+"title": "DocumentDetail",
+"type": "object",
+},
 "DocumentProcessingReceipt": {
 "additionalProperties": false,
 "properties": {
@@ -26114,18 +26219,7 @@ const wireSchemas: Record<string, any> = {
 "type": "object",
 },
 "EntitySummaryPage": {
-"additionalProperties": false,
-"properties": {
-"availability": {"enum":["available","missing","unavailable"],"title":"Availability","type":"string"},
-"items": {"items":{"$ref":"#/$defs/EntitySummary"},"maxItems":100,"title":"Items","type":"array"},
-"next_cursor": {"anyOf":[{"maxLength":1024,"type":"string"},{"type":"null"}],"title":"Next Cursor"},
-"revision": {"maxLength":64,"minLength":64,"title":"Revision","type":"string"},
-"schema_version": {"const":1,"title":"Schema Version","type":"integer"},
-"total": {"anyOf":[{"minimum":0,"type":"integer"},{"type":"null"}],"title":"Total"},
-},
-"required": ["availability","items","next_cursor","revision","schema_version","total"],
-"title": "EntitySummaryPage",
-"type": "object",
+"$ref": "#/$defs/EntitySummaryPage",
 },
 "Event": {
 "discriminator": {
@@ -31775,6 +31869,8 @@ export const getKnowledgeChangeLog = (base: string, proof: SessionProof, signal?
   jsonRequest(base, '/knowledge/change-log', 'KnowledgeMemoryChangePage', proof, 'GET', undefined, undefined, signal);
 export const getSavedDocuments = (base: string, proof: SessionProof, search = '', status?: string, cursor?: string, signal?: AbortSignal): Promise<DocumentSummaryPage> =>
   jsonRequest(base, '/knowledge/documents' + query({query:search, status, cursor}), 'DocumentSummaryPage', proof, 'GET', undefined, undefined, signal);
+export const getDocumentDetail = (base: string, proof: SessionProof, document: string, sectionsCursor?: string, factsCursor?: string, signal?: AbortSignal): Promise<DocumentDetail> =>
+  jsonRequest(base, `/knowledge/documents/${id(document)}` + query({sections_cursor:sectionsCursor, facts_cursor:factsCursor}), 'DocumentDetail', proof, 'GET', undefined, undefined, signal);
 export const getCachedTools = (base: string, proof: SessionProof, source?: 'core' | 'mcp' | 'plugin' | 'custom', search = '', cursor?: string, signal?: AbortSignal): Promise<ToolCatalogPage> =>
   jsonRequest(base, '/settings/tools' + query({source, query:search, cursor}), 'ToolCatalogPage', proof, 'GET', undefined, undefined, signal);
 export const getSettingsSnapshot = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<SettingsSnapshot> =>

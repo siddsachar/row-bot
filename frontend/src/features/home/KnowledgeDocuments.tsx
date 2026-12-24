@@ -12,6 +12,7 @@ import {
   useState,
 } from 'react';
 import { BookOpen, FileText, FolderOpen } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
 import { clientError } from '../../api/errors';
 import type { DocumentSummaryPage } from '../../api/types';
 import { useClientState, useRuntime } from '../../runtime';
@@ -29,7 +30,11 @@ import UnfinishedRemovals, {
   type DocumentRemoved,
 } from '../knowledge/DocumentRemovals';
 import { DocumentUploadPanel } from '../knowledge/DocumentUploadPanel';
-import DocumentsCatalog, { documentState } from '../knowledge/DocumentsCatalog';
+import DocumentsCatalog, {
+  documentState,
+  listOnlyDocument,
+} from '../knowledge/DocumentsCatalog';
+import DocumentPage from './DocumentPage';
 import {
   batchTitle,
   KNOWLEDGE_DOCUMENTS_HREF,
@@ -194,6 +199,16 @@ export default function KnowledgeDocuments({
     documentProcessingOwner,
   } = useRuntime();
   const state = useClientState('handshake', 'conversations');
+  // A document's own page (C2) opens in place of the list, in the address.
+  const [search, setSearch] = useSearchParams();
+  const openDocument = search.get('doc');
+  const showDocument = (id: string | null) =>
+    setSearch((current) => {
+      const next = new URLSearchParams(current);
+      if (id) next.set('doc', id);
+      else next.delete('doc');
+      return next;
+    });
   const notify = useNotify();
   const overlay = useOptionalOverlay();
   const settings = useDocumentSettings();
@@ -423,6 +438,35 @@ export default function KnowledgeDocuments({
       : scope
         ? projectNames[scope] || 'this project'
         : '';
+  // A removal that stopped, and the one just made, report here on the page too.
+  const removalsPanel = removals && (
+    <UnfinishedRemovals
+      owner={removals}
+      onRemoveAll={() => void removeAll()}
+      onRemoved={(removed) => {
+        notify(removedWords(removed));
+        loadQueue();
+        readAgain();
+      }}
+    />
+  );
+  if (openDocument)
+    return (
+      <div ref={root} className="knowledge-documents settings-page-content">
+        {removalsPanel}
+        <DocumentPage
+          id={openDocument}
+          changes={changes}
+          onBack={() => showDocument(null)}
+          onRemove={
+            removals
+              ? (item) => remove(item.id, item.name, listOnlyDocument(item))
+              : undefined
+          }
+          onRetry={queue ? retry : undefined}
+        />
+      </div>
+    );
   return (
     <div
       ref={root}
@@ -468,17 +512,7 @@ export default function KnowledgeDocuments({
             }
           />
         )}
-        {removals && (
-          <UnfinishedRemovals
-            owner={removals}
-            onRemoveAll={() => void removeAll()}
-            onRemoved={(removed) => {
-              notify(removedWords(removed));
-              loadQueue();
-              readAgain();
-            }}
-          />
-        )}
+        {removalsPanel}
         {scopeName && (
           <p className="knowledge-documents-scope">Documents in {scopeName}</p>
         )}
@@ -491,6 +525,7 @@ export default function KnowledgeDocuments({
             onLoaded={loaded}
             onRemove={(id, label, { listOnly }) => remove(id, label, listOnly)}
             onRetry={queue ? retry : undefined}
+            onOpen={(item) => showDocument(item.id)}
             searchModel={
               <AppLink className="settings-link" to={SEARCH_MODEL_HREF}>
                 Get the search model

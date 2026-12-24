@@ -1285,3 +1285,19 @@ def test_a_batch_whose_last_document_fails_finishes_with_errors_and_can_be_clear
     assert [job.status for job in service.list_jobs(batch)] == ["failed"]
     assert service.get_batch(batch).status == "completed_with_errors"
     assert service.clear_finished() == 1
+
+
+def test_the_worker_says_which_model_reads_for_the_documents_page(processing, monkeypatch):
+    """C2: "Read with <model>" comes from the reviewed capture; it never names a key, a URL or a path."""
+    api, service, policy, batch, context, cfg, state = processing
+    from row_bot import embedding_providers
+    context.update(model_override="model:openai:gpt-5", reasoning_snapshot=dict(_GPT5_SNAPSHOT))
+
+    @contextmanager
+    def embedding(capture, *, validate):
+        yield SimpleNamespace(embed_documents=lambda texts: [], embed_query=lambda text: [])
+
+    monkeypatch.setattr(embedding_providers, "captured_embedding_provider", embedding)
+    with policy.worker_scope(policy.capture().digest, validate_work=lambda: None) as worker:
+        assert worker.read_with == {"model_ref": "model:openai:gpt-5", "provider_id": "openai",
+                                    "execution_location": "remote"}
