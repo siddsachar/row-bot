@@ -472,6 +472,21 @@ def _turn_workers_end_with_their_test(request: pytest.FixtureRequest):
 
 
 @pytest.fixture(autouse=True)
+def _no_turn_left_active():
+    # A turn's budget left active on the worker was ended by a later test's computer-use stop, and other tests'
+    # tools then said no_progress (#1801 nightly, 24 Dec). The app's graph runs put back what was active
+    # (agent_budget.scoped_to_turn); tests that call a model hook or the model-input builder outside one, or run a
+    # graph they compiled themselves, leave theirs on this thread: every test starts with none and ends with none.
+    budget = sys.modules.get("row_bot.agent_budget")
+    if budget is not None:
+        budget.reset_agent_budget_test_state()
+    yield
+    budget = sys.modules.get("row_bot.agent_budget")
+    if budget is not None:
+        budget.reset_agent_budget_test_state()
+
+
+@pytest.fixture(autouse=True)
 def _reset_agent_runtime_context():
     # stream_agent sets the run's context (runtime surface, thread, tools) on
     # the calling thread: a worker thread per run in the app, the one shared

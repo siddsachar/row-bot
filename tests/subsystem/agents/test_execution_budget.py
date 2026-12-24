@@ -25,8 +25,10 @@ from row_bot.agent_budget import (
 
 
 @pytest.fixture(autouse=True)
-def _reset_budget_registry() -> None:
+def _reset_budget_registry():
     reset_agent_budget_test_state()
+    yield
+    reset_agent_budget_test_state()  # The hooks below activate a budget on this thread: none is left for the next test.
 
 
 def _state(maximum: int = 2) -> dict:
