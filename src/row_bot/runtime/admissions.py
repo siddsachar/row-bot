@@ -165,6 +165,14 @@ def _running(row: sqlite3.Row) -> bool:
     return holder.is_alive() if isinstance(holder, threading.Thread) else holder is not None and not holder.over
 
 
+def being_run(owner_id: str, command_id: str) -> bool:
+    """Whether something still works on an unfinished command: its own request or plan, in a live process."""
+    with reading() as conn:
+        row = conn.execute(f"SELECT owner_id,key,owner_pid,owner_birth FROM client_commands WHERE owner_id=? AND command_id=? "
+                           f"AND {_UNFINISHED}", (owner_id, command_id)).fetchone()
+    return row is not None and _running(row)
+
+
 def _recovers_itself(row: sqlite3.Row) -> bool:
     # The plugin catalogue is only read again: nothing recovers that.
     return str(row["type"]).startswith(_OWN_RECOVERY) and row["type"] != "plugin.lifecycle.refresh"

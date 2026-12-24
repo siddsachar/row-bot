@@ -513,11 +513,21 @@ def check_threads_db() -> CheckResult:
 
 def check_memory_index() -> CheckResult:
     """Whether the index memories are searched with is built and up to date, as Settings › Memory says it."""
-    from row_bot.application.settings_snapshot import memory_index_status
+    from row_bot.application.settings_snapshot import (
+        MODEL_GONE,
+        MODEL_NOT_YET,
+        MODEL_PARTLY_DOWNLOADED,
+        SEARCH_MODEL_PAGE,
+        memory_index_for,
+    )
 
-    index = memory_index_status(_DATA_DIR / "memory.db")
+    index = memory_index_for(_DATA_DIR)
     status = {"failed": "error", "unavailable": "error"}.get(index["state"], "ok")
-    return CheckResult("Memory Index", status, index["detail"], settings_tab="Memory")
+    # Memories wait (and are found by their words) until the search model is downloaded.
+    if index["detail"] in {MODEL_GONE, MODEL_NOT_YET, MODEL_PARTLY_DOWNLOADED}:
+        status = "warn"
+    # Its row, Rebuild and the Download are beside the search model; Memory has no index row.
+    return CheckResult("Memory Index", status, index["detail"], settings_tab=SEARCH_MODEL_PAGE[1])
 
 
 def check_dream_cycle() -> CheckResult:

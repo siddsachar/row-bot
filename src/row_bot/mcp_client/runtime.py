@@ -1410,6 +1410,7 @@ def launch_server_owned(name: str, cfg: dict[str, Any], *, before_start: Callabl
         # No coroutine was scheduled: this reservation cannot have connected.
         runtime._stop_requested.set()
         runtime.cleanup_complete = True
+        runtime._confirm_release()  # Its command ends here too: nothing can start it later.
         runtime._finished.set()
         runtime._ready.set()
         runtime._started.set()

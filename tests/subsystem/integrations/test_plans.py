@@ -7,6 +7,7 @@ import pytest
 
 from row_bot import secret_store
 from row_bot.api.v1 import schemas as dto
+from row_bot.application import capability_runtime_controls
 from row_bot.application import client_integrations as api
 from row_bot.integrations import facts, plans, presets
 from row_bot.mcp_client import config, marketplace
@@ -512,3 +513,109 @@ def test_blank_values_in_an_installed_configuration_are_not_missing_settings():
     plan = plans.compute(row, {"cfg": {"transport": "stdio", "command": "node", "args": ["s.js"], "env": {"DEBUG": ""},
                                        "tools": {"catalog": {}}}}, intent="turn_on")
     assert plan["supported"] and "inputs" not in [s["type"] for s in plan["steps"]]
+
+
+def connected(item):
+    """The app set up and connected, as its plan leaves it."""
+    plan_id = str(uuid4())
+    paused = api.start_plan(context(), plan_id=plan_id, item_id=item, digest=review(item)[1]["digest"])
+    digest = next(s for s in paused["steps"] if s["type"] == "access")["access"]["tools_digest"]
+    done = plans.resume(context(tools_digest=digest), plan_id)
+    assert done["state"] == "completed", done
+
+
+def needs_you():
+    """Home's "Needs you" about apps: (title, what to do)."""
+    from row_bot.application import client_monitor
+    return [(problem["title"], problem["detail"]) for problem in client_monitor._app_problems()]
+
+
+@pytest.mark.parametrize(("opened", "state"), [(True, "completed"), (False, "running")])
+def test_home_is_quiet_while_an_app_is_still_connecting(item, owner, monkeypatch, opened, state):
+    """Live (ElevenLabs, 72 tools): setup ended Connected once the session opened, while its own connect was only
+    settled once the tools were read. Home looked in between and said the app needs attention, "Your last change did
+    not finish", until its next look a minute later."""
+    import asyncio
+    import threading
+    connected(item)
+    runtime = owner.runtime
+    runtime.stop_server("Synthetic")
+    connect, answered = runtime.McpServerRuntime._connect, threading.Event()
+
+    async def slow(server):
+        async def wait():
+            while not answered.is_set():
+                await asyncio.sleep(0.01)
+        if not opened:
+            await wait()
+        await connect(server)
+        server._status(status="connected")  # The session is open, as Apps shows.
+        read = server.session.list_tools
+
+        async def list_tools():
+            await wait()
+            return await read()
+        server.session.list_tools = list_tools
+    monkeypatch.setattr(runtime.McpServerRuntime, "_connect", slow)
+    execute = capability_runtime_controls.execute_mcp_runtime_command
+    monkeypatch.setattr(capability_runtime_controls, "execute_mcp_runtime_command",
+                        lambda **fields: execute(**{**fields, "observe_seconds": 0.3}))
+    plan_id = str(uuid4())
+    api.start_plan(context(), plan_id=plan_id, item_id=item, digest=review(item)[1]["digest"])
+    try:
+        assert plans.read_plan(context(), plan_id)["state"] == state
+        assert "change_unconfirmed" not in {b["code"] for b in facts.read(item)["blockers"]}
+        assert needs_you() == []
+    finally:
+        answered.set()
+    assert runtime._servers["Synthetic"]._ready.wait(5)
+    assert facts.read(item)["readiness"] == "ready"
+
+
+def test_an_unconfirmed_change_names_its_app_until_setting_it_up_again_works(item, owner, monkeypatch):
+    """A step fails without saying how it ended; the person sets the app up again and it connects. The first
+    change stayed "unfinished" for good, beside the Connected app and every other one."""
+    connected(item)
+    publish = config.publish_saved_configuration
+
+    def lost(*_args, **_kwargs):
+        raise OSError("synthetic disk problem")
+    monkeypatch.setattr(config, "publish_saved_configuration", lost)
+    first = str(uuid4())
+    failed = api.start_plan(context(), plan_id=first, item_id=item, intent="access", preset="read_only",
+                            digest=review(item, intent="access")[1]["digest"])
+    if failed["pause"] == "access":
+        digest = next(s for s in failed["steps"] if s["type"] == "access")["access"]["tools_digest"]
+        failed = plans.resume(context(tools_digest=digest), first)
+    assert failed["state"] == "uncertain", failed
+    # Genuinely unconfirmed: it shows, although the app is connected, by name and with what to do.
+    assert needs_you() == [("Synthetic needs attention",
+                            "Row-Bot couldn't confirm your last change to Synthetic. Open it to check.")]
+    monkeypatch.setattr(config, "publish_saved_configuration", publish)
+    plans.cancel(context(), first)
+    assert needs_you()  # Stopping the setup confirms nothing.
+    again = str(uuid4())
+    done = api.start_plan(context(), plan_id=again, item_id=item, intent="access", preset="read_only",
+                          digest=review(item, intent="access")[1]["digest"])
+    if done["pause"] == "access":
+        digest = next(s for s in done["steps"] if s["type"] == "access")["access"]["tools_digest"]
+        done = plans.resume(context(tools_digest=digest), again)
+    assert done["state"] == "completed", done
+    assert needs_you() == [] and facts.read(item)["readiness"] == "ready"
+    assert not admissions.read_unfinished_commands(prefixes=("settings:mcp",))["items"]
+
+
+def test_a_finished_setup_tells_home_at_once(item, owner, monkeypatch):
+    """Home reads its list again when the ``monitor`` topic moves; otherwise only a minute later."""
+    from row_bot.application import live_updates
+    fresh = live_updates.LiveUpdates()
+    monkeypatch.setattr(live_updates, "live_updates", fresh)
+    saved, complete = [], admissions.complete_command
+
+    def noted(owner_id, key, result):
+        if "plan" in result:
+            saved.append(fresh.frame()["topics"]["monitor"])
+        return complete(owner_id, key, result)
+    monkeypatch.setattr(admissions, "complete_command", noted)
+    connected(item)
+    assert len(saved) == 1 and fresh.frame()["topics"]["monitor"] > saved[0]

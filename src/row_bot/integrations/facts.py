@@ -49,8 +49,8 @@ LABELS = {"connect": "Connect", "add": "Add", "install": "Add", "set_up": "Set u
           "fix": "Fix", "retry": "Retry", "try": "Try it", "delete_data": "Delete saved data", "turn_off": "Turn off",
           "remove": "Remove", "update": "Update", "none": ""}
 _MESSAGES = {
-    "configuration_recovery": "Finishing your last change. Retry if this does not clear.",
-    "change_unconfirmed": "Your last change did not finish. Retry to check it again.",
+    "configuration_recovery": "Row-Bot couldn't confirm your last change. Retry to check it again.",
+    "change_unconfirmed": "Row-Bot couldn't confirm your last change. Retry to check it again.",
     "change_in_progress": "Finishing your last change.",
     "auth_unsupported": "This authentication method is not supported. Review the publisher setup requirements.",
     "sign_in_required": "Connect the account for this connection before testing its tools.",
@@ -434,9 +434,11 @@ def reconcile_command(owner_id: str, command_id: str, kind: str, validate: Calla
     if str(metadata.get("type", "")).startswith("mcp.auth."):
         from row_bot.application.client_mcp_auth import _settle_recovered, auth_status, cancel_auth
         result = auth_status(owner_id=owner_id, command_id=command_id, validate=validate)
+        if result["state"] in {"starting", "waiting"}:
+            return {"command_id": command_id, "settled": False, "running": True, "message": result["message"]}
         if explicit and result["state"] == "expired":
-            # A sign-in a restart interrupted (or one left past its time) can never finish: Retry ends it,
-            # as its own message asks. Nothing was saved and nothing is sent again.
+            # A sign-in a restart interrupted (or one left past its time) can never finish: Retry ends it, as its
+            # own message asks (or its app connecting does). Nothing was saved and nothing is sent again.
             result = cancel_auth(owner_id=owner_id, command_id=command_id, validate=validate)
         else:
             _settle_recovered(owner_id, command_id, result)
@@ -480,21 +482,64 @@ def settle(row: dict, owner_id: str, mcp_owner_id: str, validate: Callable[[], N
     invalidate()
 
 
-def _unfinished() -> dict:
-    """Unfinished owner commands by admission target, read once per listing."""
+def supersede(target: dict | None, server_id: str, owner_id: str, mcp_owner_id: str, validate: Callable[[], None]) -> None:
+    """This connection was just set up again and works: its earlier changes that never confirmed how they ended
+    are over, so none is shown beside it. One still running, and any other app's, stays as it is."""
+    from row_bot.mcp_client import targets
+    from row_bot.runtime import admissions
+    pending = _unfinished()
+    shared = targets.admission_target(targets.normalize(target))
+    for place in (shared, "settings:mcp-runtime:" + server_id):
+        for command in pending.get(place, []):
+            kind, owner, command_id = command_kind(command["type"]), command["owner_id"], command["command_id"]
+            if kind != "mcp" or not (owner == mcp_owner_id or own(owner, owner_id, mcp_owner_id)):
+                continue
+            about = _servers_of(command)
+            if place == shared and about is not None and server_id not in about:
+                continue
+            try:
+                checked = reconcile_command(owner, command_id, kind, validate, explicit=True)
+            except Exception:  # Not one this can judge: it stays, and the next read says so.
+                continue
+            if (not checked["settled"] and not checked.get("running") and command["type"] in _SAVES
+                    and not admissions.being_run(owner, command_id)):
+                # A save that never confirmed itself; the settings saved since then are what the app runs on.
+                admissions.close_leftovers(place)  # One stopped half-way is put back first.
+                admissions.reject_command(owner, command["key"], "change_superseded")
+
+
+_SAVES = ("mcp.configuration.save", "mcp.configuration.control", "mcp.catalog.accept", "mcp.package.prepare")
+
+
+def _servers_of(command: dict) -> list[str] | None:
+    """The connections an unfinished change is about, from its own receipt; None when it doesn't say."""
+    from row_bot.runtime import admissions
+    receipt = admissions.read_command_receipt(command["owner_id"], command["command_id"]) or {}
+    signing, saving = receipt.get("_mcp_auth"), receipt.get("_mcp_configuration")
+    if isinstance(signing, dict) and signing.get("server_id"):
+        return [str(signing["server_id"])]
+    if isinstance(saving, dict) and isinstance(saving.get("server_ids"), list) and saving["server_ids"]:
+        return [str(value) for value in saving["server_ids"]]
+    return None
+
+
+def _unfinished(indexed: dict | None = None) -> dict:
+    """Unfinished owner commands by admission target, read once per listing (of the ``indexed`` items)."""
     from row_bot.runtime import admissions
     try:
         pending = admissions.read_unfinished_commands(prefixes=("settings:mcp", "settings:skill:", "settings:plugin:lifecycle:"))
     except admissions.AdmissionError:
         return {"overflow": True}
-    by_target: dict = {"overflow": pending["overflow"], "settled": {}}
+    known = {row["owner_ref"] for row in (indexed or {}).values() if row["kind"] == "mcp"}
+    by_target: dict = {"overflow": pending["overflow"], "settled": {}, "about": {}, "known": known}
     for command in pending["items"]:
         by_target.setdefault(command["target"], []).append(command)
     return by_target
 
 
-def _reconcile(row: dict, validate: Callable[[], None], pending: dict) -> list[dict]:
-    """Unfinished changes on this item: settled when proven, otherwise one blocker."""
+def _reconcile(row: dict, validate: Callable[[], None], pending: dict, *, connected: bool = False) -> list[dict]:
+    """Unfinished changes on this item: settled when proven, otherwise one blocker. ``connected``: its connection
+    works right now, which also ends a sign-in to it that can never finish."""
     if pending.get("overflow"):
         return [blocker("change_unconfirmed")]
     found = []
@@ -505,10 +550,19 @@ def _reconcile(row: dict, validate: Callable[[], None], pending: dict) -> list[d
                 # Settling package operations stays with the local owner's explicit recovery.
                 found.append(blocker("change_unconfirmed"))
                 continue
+            if target == "settings:mcp":
+                # Every connection's settings are one file: a change to another connection isn't this one's.
+                if command["command_id"] not in pending["about"]:
+                    pending["about"][command["command_id"]] = _servers_of(command)
+                about = pending["about"][command["command_id"]]
+                if about is not None and row["owner_ref"] not in about and pending["known"].intersection(about):
+                    continue
             settled = pending["settled"].get(command["command_id"])
             if command["command_id"] not in pending["settled"]:
                 try:
-                    settled = reconcile_command(command["owner_id"], command["command_id"], kind, validate)["settled"]
+                    checked = reconcile_command(command["owner_id"], command["command_id"], kind, validate,
+                                                explicit=connected and command["type"] == "mcp.auth.start")
+                    settled = None if checked.get("running") else checked["settled"]
                 except Exception as error:  # An owner still running reports itself busy.
                     settled = None if getattr(error, "code", str(error)) in {"operation_pending", "skill_install_pending"} else False
                 pending["settled"][command["command_id"]] = settled
@@ -534,7 +588,9 @@ def _live(row: dict, statuses: dict, validate: Callable[[], None], pending: dict
                    lifecycle="installed" if enabled else "off", server=private["name"])  # Where its chat tools come from.
     if row["parent_id"] is None:
         codes = {b["code"] for b in row["blockers"]}
-        row["blockers"] = [b for b in _reconcile(row, validate, pending) if b["code"] not in codes] + row["blockers"]
+        connected = private is not None and enabled and runtime.get("status") == "connected" and bool(runtime.get("tool_count"))
+        row["blockers"] = [b for b in _reconcile(row, validate, pending, connected=connected)
+                           if b["code"] not in codes] + row["blockers"]
     row["children"] = [_live(child, statuses, validate, pending) for child in row["children"]]
     for child in row["children"]:
         reasons = [b["message"] for b in child["blockers"] if b["message"]][:16]
@@ -565,7 +621,7 @@ def inventory(validate: Callable[[], None] = lambda: None) -> tuple[list[dict], 
     validate()
     indexed, errors = _index(validate)
     rows = list(indexed.values())
-    statuses, pending = _statuses(rows), _unfinished()
+    statuses, pending = _statuses(rows), _unfinished(indexed)
     result = [_live(row, statuses, validate, pending) for row in rows]
     validate()
     return result, copy.deepcopy(errors)
@@ -579,7 +635,7 @@ def read(item_id: str, validate: Callable[[], None] = lambda: None) -> dict | No
         if item_id.startswith(row["id"] + ":") and any(c["id"] == item_id for c in row["children"])), None)
     if parent is None:
         return None
-    row = _live(parent, _statuses([parent]), validate, _unfinished())
+    row = _live(parent, _statuses([parent]), validate, _unfinished(indexed))
     validate()
     return row if row["id"] == item_id else next(c for c in row["children"] if c["id"] == item_id)
 

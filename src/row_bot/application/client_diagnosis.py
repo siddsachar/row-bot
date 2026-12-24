@@ -27,6 +27,7 @@ from typing import Any, Callable
 import row_bot.status_checks as status_checks
 from row_bot import file_replace
 from row_bot.data_paths import get_row_bot_data_dir
+from row_bot.search_model_files import SEARCH_MODEL_PAGE
 
 logger = logging.getLogger(__name__)
 
@@ -69,7 +70,8 @@ _PLACES: dict[str, tuple[str, str]] = {
     "github": ("/settings/apps/github", "GitHub"),
     "workflows": ("/?tab=workflows", "Workflows"),
     "knowledge": ("/settings/knowledge#memory-graph", "Memory"),
-    "memory-index": ("/settings/knowledge#memory-graph", "Memory"),
+    # The Memory index row is in the search model's Search group, on the page one constant names.
+    "memory-index": (f"/settings/{SEARCH_MODEL_PAGE[0]}#embedding", SEARCH_MODEL_PAGE[1]),
     "dream-cycle": ("/settings/knowledge#dream-cycle", "Dream Cycle"),
     "tts": ("/settings/voice#read-aloud", "Read aloud"),
     "wiki-vault": ("/settings/knowledge#wiki-vault", "Wiki vault"),

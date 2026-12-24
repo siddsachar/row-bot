@@ -87,6 +87,26 @@ def _owned(server_id: str, expected_runtime_id: str | None = None):
     return None
 
 
+def _in_flight(server_id: str, runtime_id: object, operation: object) -> bool:
+    """Whether the runtime a command started (or is stopping) is still at it: it ends by itself, within its time."""
+    try:
+        owner = _owned(server_id, runtime_id) if type(runtime_id) is str else None
+    except CapabilityRuntimeError:
+        return False
+    if owner is None or owner._finished.is_set() or owner.state == "cleanup_incomplete":
+        return False
+    if operation == "disconnect":
+        return owner._stop_requested.is_set()
+    return owner._launch_future is not None and not owner._launch_future.done()
+
+
+def _connected_since(server_id: str) -> bool:
+    """Whether this server is connected now, its tools read and accepted. A server has one runtime at a time, so
+    beside a connected one, a command that names another (or never named one) has nothing left running."""
+    owner = _owned(server_id)
+    return owner is not None and owner._connected_admitted and not owner._stop_requested.is_set() and owner.state == "connected"
+
+
 def _cleanup_revision(server_id: str, runtime_id: str) -> str:
     return configuration._digest(["mcp-owned-cleanup", server_id, runtime_id])
 
@@ -316,6 +336,10 @@ def execute_mcp_runtime_command(*, owner_id: str, key: str, command: dict,
             # Row-Bot restarted: the runtime ended with the process that owned it, so nothing is left to stop.
             return outcome("failed" if operation == "test" else "stopped", identity, True, terminal=True,
                            code="mcp_connection_failed" if operation == "test" else None)
+        if runtime_owner is None and _connected_since(server_id):
+            # The server connected again after this: its own runtime was let go first, so it ended.
+            return outcome("failed" if operation == "test" else "stopped", identity, True, terminal=True,
+                           code="mcp_connection_failed" if operation == "test" else None)
         if runtime_owner is not None:
             if operation == "connect" and runtime_owner._connected_admitted and not runtime_owner._stop_requested.is_set():
                 return outcome("connected", identity, False, terminal=True)
@@ -395,7 +419,8 @@ def execute_mcp_runtime_command(*, owner_id: str, key: str, command: dict,
             # nothing was scheduled, so nothing can have connected. Final, so no later change waits on it.
             logger.warning("An MCP %s was refused before it started (%s)", operation, str(error)[:80])
             return outcome("failed", None, True, terminal=True, code="mcp_connection_failed")
-        return outcome("unknown", identity, None, terminal=False, code="mcp_runtime_unconfirmed")
+        # Refused after its checkpoint but before it was scheduled: its runtime recorded that it ended.
+        return reconcile(admissions.receipt(owner_id, command["command_id"]) or progress)
     launched._ready.wait(observe_seconds)
     if operation == "connect" and launched._connected_admitted and not launched._stop_requested.is_set():
         return outcome("connected", launched.runtime_id, False, terminal=True)
@@ -412,20 +437,29 @@ def execute_mcp_runtime_command(*, owner_id: str, key: str, command: dict,
 
 
 def reconcile_mcp_runtime_operation(*, owner_id: str, command_id: str, validate: Callable[[], None]) -> dict:
-    """Inspect the already admitted runtime; never authorize a new launch."""
+    """Inspect the already admitted runtime; never authorize a new launch. ``running``: it is still connecting,
+    checking or stopping, and settles by itself."""
     validate()
     metadata = admissions.read_command_metadata(owner_id, command_id)
     if metadata is None or metadata["type"] != "mcp.runtime.control":
         raise CapabilityRuntimeError("not_found")
     result = admissions.read_command_receipt(owner_id, command_id) or {}
+    server_id = metadata["target"].removeprefix("settings:mcp-runtime:")
+    launched = result.get("_mcp_runtime") or {}
     if metadata["status"] not in {"completed", "rejected"}:
-        command = result.get("_mcp_runtime", {}).get("command")
+        command = launched.get("command")
         if command:
             def no_new_effect(_review: dict) -> None:
                 raise CapabilityRuntimeError("mcp_runtime_unconfirmed")
             result = execute_mcp_runtime_command(owner_id=owner_id, key=metadata["key"], command=command,
                 validate=validate, validate_review=no_new_effect, target=command.get("mcp_target"))
+        elif not admissions.being_run(owner_id, command_id) and (
+                _ended(result.get("_mcp_admitted")) or _connected_since(server_id)):
+            # Cut short before any launch was recorded: nothing started, and nothing works on it any more.
+            admissions.reject_command(owner_id, metadata["key"], "mcp_connection_failed")
+            result = {"status": "rejected"}
     settled = result.get("status") in {"completed", "rejected"}
     return {"command_id": command_id, "settled": settled,
+        "running": not settled and _in_flight(server_id, launched.get("runtime_id"), launched.get("operation")),
         "message": "Original connection operation confirmed." if settled else
             "The original connection is still running or unconfirmed. No connection was repeated; check again or stop its owned runtime in Advanced settings."}
