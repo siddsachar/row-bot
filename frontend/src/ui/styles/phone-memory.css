@@ -197,11 +197,7 @@
   min-height: 40px;
 }
 
-/* One memory: the desktop's panel as a sheet. Its title and type clear the
-   drag handle. */
-.dialog.sheet.phone-memory-sheet > .dialog-header {
-  padding-top: 16px;
-}
+/* One memory: the desktop's panel as a sheet. */
 .phone-memory-sheet > .dialog-body {
   display: grid;
   align-content: start;
