@@ -25,6 +25,10 @@
   width: 100%;
   padding: 0;
 }
+/* A document's name has its own line, whatever its length. */
+.phone-memory .settings-document-results .settings-document-name {
+  flex-basis: 100%;
+}
 
 .phone-knowledge-review:not([hidden]) {
   display: grid;

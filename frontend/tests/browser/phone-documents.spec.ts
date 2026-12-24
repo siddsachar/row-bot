@@ -1,4 +1,4 @@
-import type { Page, TestInfo } from '@playwright/test';
+import type { Locator, Page, TestInfo } from '@playwright/test';
 import {
   accessibility,
   assertNoOverflow,
@@ -133,6 +133,19 @@ for (const phone of PHONES)
       await shown
         .getByRole('button', { name: 'Remove all documents…' })
         .scrollIntoViewIfNeeded();
+      // One that couldn't be read: Retry and its bin on one line, under its words.
+      const box = async (part: Locator) => (await part.boundingBox())!;
+      const words = await box(shown.getByText(/^Row-Bot couldn't read this/));
+      const retry = await box(
+        shown.getByRole('button', { name: 'Retry Old lease scan.pdf' }),
+      );
+      const bin = await box(
+        shown.getByRole('button', { name: 'Remove Old lease scan.pdf' }),
+      );
+      const middle = ({ y, height }: typeof bin) => y + height / 2;
+      expect(retry.y).toBeGreaterThanOrEqual(words.y + words.height);
+      expect(Math.abs(middle(retry) - middle(bin))).toBeLessThanOrEqual(2);
+      expect(retry.x + retry.width).toBeLessThanOrEqual(bin.x);
       await bothLooks(page, info, `phone-documents-end-${width}`);
 
       // A project's documents only.
