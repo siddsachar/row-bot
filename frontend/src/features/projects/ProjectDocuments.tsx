@@ -17,6 +17,7 @@ import {
   DocumentUploadPanel,
   type DocumentUploadOwner,
 } from '../knowledge/DocumentUploadPanel';
+import { KNOWLEDGE_DOCUMENTS_HREF } from '../knowledge/document-words';
 
 type KnowledgeDocument = DocumentSummaryPage['items'][number];
 
@@ -118,7 +119,7 @@ export function ProjectDocuments({ project }: { project: ProjectView }) {
           }}
           onView={() => {
             overlay.close();
-            navigate('/settings/documents#your-documents');
+            navigate(KNOWLEDGE_DOCUMENTS_HREF);
           }}
         />
       ),
@@ -181,9 +182,7 @@ export function ProjectDocuments({ project }: { project: ProjectView }) {
                 {item.state === 'waiting' ? (
                   <span className="project-document-state">
                     Not read yet ·{' '}
-                    <Link to="/settings/documents#your-documents">
-                      Start reading
-                    </Link>
+                    <Link to={KNOWLEDGE_DOCUMENTS_HREF}>Start reading</Link>
                   </span>
                 ) : item.state !== 'ready' ? (
                   <span className="project-document-state">

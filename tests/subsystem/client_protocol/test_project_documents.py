@@ -247,7 +247,7 @@ def test_a_project_search_never_widens_while_its_documents_are_read_or_unreadabl
         ("upload_seeds", "reading"), ("upload_paused", "waiting")]
     waiting = _search(_chat_in(seeds), "contract")
     assert waiting.startswith("Nothing was searched: this project's documents are waiting to be read.")
-    assert "Settings › Documents" in waiting
+    assert "Knowledge › Documents" in waiting
 
     acme = _project(client, headers, "Acme")
     assert _add(client, headers, acme, ["doc-acme"]).status_code == 200

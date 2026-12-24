@@ -28,7 +28,7 @@ from urllib.parse import urlencode
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from row_bot.integrations import facts  # noqa: E402
+from row_bot.integrations import facts, pack  # noqa: E402
 from row_bot.mcp_client import registry_signals, registry_snapshot  # noqa: E402
 
 GRAPHQL = "https://api.github.com/graphql"
@@ -122,8 +122,8 @@ def _registry_get(url: str) -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--snapshot", type=Path, default=registry_snapshot.SHIPPED)
-    parser.add_argument("--output", type=Path, default=registry_signals.SHIPPED)
+    parser.add_argument("--snapshot", type=Path, default=pack.shipped("registry_snapshot.jsonl.xz"))
+    parser.add_argument("--output", type=Path, default=pack.shipped("registry_signals.json.xz"))
     parser.add_argument("--pause", type=float, default=0.5, help="seconds between requests")
     args = parser.parse_args()
     token = os.environ.get("GITHUB_TOKEN", "")

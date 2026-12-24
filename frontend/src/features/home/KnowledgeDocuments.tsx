@@ -33,6 +33,7 @@ import DocumentsCatalog, { documentState } from '../knowledge/DocumentsCatalog';
 import {
   batchTitle,
   KNOWLEDGE_DOCUMENTS_HREF,
+  SEARCH_MODEL_HREF,
 } from '../knowledge/document-words';
 import { useDocumentSettings } from '../knowledge/document-settings';
 import { DocumentModelSetting } from '../settings/SettingsSnapshotPanels';
@@ -45,7 +46,7 @@ export type KnowledgeDocumentsProps = {
   projectNames: Readonly<Record<string, string>>;
   /** The document chosen in the header search, to show first. */
   focusId?: string | null;
-  /** Grows by one each time + Add › Documents is chosen: open the file picker. */
+  /** Grows by one each time + Add › Documents is chosen, from 0: open the file picker. */
   addRequest?: number;
 };
 
@@ -61,9 +62,6 @@ export type KnowledgeDocumentMatch = {
 export const knowledgeDocumentsReady: boolean = true;
 
 export { KNOWLEDGE_DOCUMENTS_HREF };
-
-/** Where the search model is chosen and downloaded. */
-const SEARCH_MODEL_HREF = '/settings/models#search-model';
 
 type Summary = DocumentSummaryPage['items'][number];
 
@@ -234,25 +232,32 @@ export default function KnowledgeDocuments({
     };
   }, []);
 
-  // + Add › Documents: open the file picker.
-  const seenRequest = useRef(addRequest);
+  // + Add › Documents: open the file picker, also when it opened this view.
+  const seenRequest = useRef(0);
   useEffect(() => {
     if (addRequest === seenRequest.current) return;
     seenRequest.current = addRequest;
+    if (!addRequest) return;
     root.current
       ?.querySelector<HTMLInputElement>('.document-dropzone-input')
       ?.click();
   }, [addRequest]);
 
-  // The document chosen in the header search: bring its row into view, open.
+  // The document chosen in the header search: bring its row into view, open,
+  // once the list has it. Only once: a list that reads itself again stays put.
+  const [reads, setReads] = useState(0);
+  const focused = useRef<string | null>(null);
   useEffect(() => {
-    if (!focusId) return;
+    if (!focusId) focused.current = null;
+    if (!focusId || focused.current === focusId) return;
     const row = root.current?.querySelector<HTMLElement>(
       `[data-document-id="${CSS.escape(focusId)}"]`,
     );
-    row?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
-    row?.querySelector('details')?.setAttribute('open', '');
-  }, [focusId, changes]);
+    if (!row) return;
+    focused.current = focusId;
+    row.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+    row.querySelector('details')?.setAttribute('open', '');
+  }, [focusId, reads]);
 
   const queueMoved = useEffectEvent(readAgain);
   useEffect(() => {
@@ -438,6 +443,7 @@ export default function KnowledgeDocuments({
       page: DocumentSummaryPage,
       filter: { query?: string; status?: string },
     ) => {
+      setReads((value) => value + 1);
       if (!filter.query && !filter.status && !scope)
         setEmpty(page.availability === 'available' && page.total === 0);
     },
@@ -557,7 +563,13 @@ export default function KnowledgeDocuments({
  * Review › documents that need the person: the ones Row-Bot couldn't read,
  * each with Retry. Renders nothing while none do.
  */
-export function KnowledgeDocumentsReview({ scope }: KnowledgeDocumentsProps) {
+export function KnowledgeDocumentsReview({
+  scope,
+  onOpen,
+}: KnowledgeDocumentsProps & {
+  /** Show Documents in place; without it, a link does. */
+  onOpen?: () => void;
+}) {
   const { controller, documentQueueOwner } = useRuntime();
   const queue = documentQueueOwner?.get();
   const [failed, setFailed] = useState<readonly Summary[]>([]);
@@ -608,7 +620,13 @@ export function KnowledgeDocumentsReview({ scope }: KnowledgeDocumentsProps) {
           </li>
         ))}
       </ul>
-      <AppLink to={KNOWLEDGE_DOCUMENTS_HREF}>Open Documents</AppLink>
+      {onOpen ? (
+        <Button variant="ghost" className="settings-link" onClick={onOpen}>
+          Open Documents
+        </Button>
+      ) : (
+        <AppLink to={KNOWLEDGE_DOCUMENTS_HREF}>Open Documents</AppLink>
+      )}
     </section>
   );
 }
