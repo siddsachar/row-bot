@@ -2897,28 +2897,176 @@ def delete_reviewed_entities(
         except Exception:
             cleanup["wiki"] = "failed"
     else:
-        for entity in captured:
-            try:
-                _delete_fts_entity(str(entity["id"]))
-            except Exception:
-                cleanup["lexical_index"] = "failed"
-            try:
-                if not _skip_reindex:
-                    _remove_from_index(str(entity["id"]))
-                else:
-                    cleanup["vector_index"] = "skipped"
-            except Exception:
-                cleanup["vector_index"] = "failed"
-            try:
-                _wiki_delete_entity(entity)
-            except Exception:
-                cleanup["wiki"] = "failed"
+        cleanup = _cleanup_deleted(captured)
     return {
         "deleted": [str(row["id"]) for row in captured],
         "stale": stale,
         "missing": missing,
         "cleanup": cleanup,
     }
+
+
+def _cleanup_deleted(captured: list[dict[str, Any]]) -> dict[str, str]:
+    """Take deleted memories out of the word index, search and the Markdown copy; say what didn't go."""
+    cleanup = {"lexical_index": "completed", "vector_index": "completed", "wiki": "completed"}
+    for entity in captured:
+        try:
+            _delete_fts_entity(str(entity["id"]))
+        except Exception:
+            cleanup["lexical_index"] = "failed"
+        try:
+            if not _skip_reindex:
+                _remove_from_index(str(entity["id"]))
+            else:
+                cleanup["vector_index"] = "skipped"
+        except Exception:
+            cleanup["vector_index"] = "failed"
+        try:
+            _wiki_delete_entity(entity)
+        except Exception:
+            cleanup["wiki"] = "failed"
+    return cleanup
+
+
+FORGET_FOLDER = "knowledge_forget"
+FORGET_KEEP_SECONDS = 30 * 24 * 3600  # Undo puts a forget back for 30 days, as Review memory's does.
+_FORGET_ID = re.compile(r"[0-9a-f]{32}")
+
+
+def _forget_folder() -> pathlib.Path:
+    return get_row_bot_data_dir() / FORGET_FOLDER
+
+
+def _write_held(path: pathlib.Path, value: dict) -> None:
+    import tempfile
+
+    from row_bot import file_replace
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle, temporary = tempfile.mkstemp(prefix="tmp-", suffix=".json", dir=path.parent)
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as sink:
+            json.dump(value, sink, ensure_ascii=False)
+        file_replace.replace(temporary, path)
+    except BaseException:
+        pathlib.Path(temporary).unlink(missing_ok=True)
+        raise
+
+
+def sweep_forget_copies(now: float | None = None) -> None:
+    """Remove kept copies whose Undo has run out (a kept copy holds what was forgotten: it isn't kept longer)."""
+    folder = _forget_folder()
+    if not folder.is_dir():
+        return
+    limit = (time.time() if now is None else now) - FORGET_KEEP_SECONDS
+    for entry in folder.iterdir():
+        try:
+            if entry.is_file() and not entry.is_symlink() and entry.stat().st_mtime < limit:
+                entry.unlink()
+        except OSError:
+            logger.debug("A kept forget copy couldn't be swept", exc_info=True)
+
+
+def forget_reviewed_source(kind: str, source_id: str, *, selection_revision: str, hold_id: str,
+                           validate: Callable[[], None]) -> dict[str, Any]:
+    """Forget what Row-Bot learned from one chat or one document, exactly as reviewed (5.6 F2).
+
+    The selection is read again inside the write transaction and must match the reviewed one, or nothing
+    changes (``knowledge_changed``). Before the delete commits, a kept copy of every forgotten row, its links and
+    recall stamps is written to the data folder, so :func:`bring_back_forgotten` can put them back exactly.
+    """
+    from row_bot import knowledge_views
+
+    if not _FORGET_ID.fullmatch(hold_id):
+        raise ValueError("invalid_knowledge_maintenance")
+    sweep_forget_copies()
+    path = _forget_folder() / f"{hold_id}.json"
+    conn = _get_conn()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        validate()
+        selection = knowledge_views.source_selection(conn, kind, source_id)
+        if selection.revision != selection_revision:
+            raise ValueError("knowledge_changed")
+        ids = [row["id"] for row in selection.entities]
+        marks = ",".join("?" * len(ids))
+        attached = [dict(row) for row in conn.execute(
+            f"SELECT * FROM relations WHERE source_id IN ({marks}) OR target_id IN ({marks})", (*ids, *ids))
+        ] if ids else []
+        recall = {str(row[0]): str(row[1]) for row in conn.execute(
+            f"SELECT entity_id, recalled_at FROM knowledge_recall_stamps WHERE entity_id IN ({marks})", ids)
+        } if ids and _has_table(conn, "knowledge_recall_stamps") else {}
+        now = time.time()
+        _write_held(path, {
+            "schema_version": 1, "hold_id": hold_id, "kind": kind, "source_id": source_id,
+            "forgotten_at": now, "undo_until": now + FORGET_KEEP_SECONDS, "status": "held",
+            "entities": list(selection.entities), "relations": [*attached, *selection.links], "recall": recall,
+        })
+        conn.executemany("DELETE FROM relations WHERE id=?", [(row["id"],) for row in selection.links])
+        conn.executemany("DELETE FROM entities WHERE id=?", [(identifier,) for identifier in ids])
+        validate()
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        path.unlink(missing_ok=True)
+        raise
+    finally:
+        conn.close()
+    global _graph_ready
+    with _graph_lock:
+        _graph_ready = False
+    captured = list(selection.entities)
+    _learning_memories_deleted(captured)
+    cleanup = _cleanup_deleted(captured)
+    try:
+        from row_bot import memory_evolution
+
+        memory_evolution.append_journal(
+            "forgotten_by_source", entity_ids=ids[:200], actor="manual", source=f"{kind}:{source_id}",
+            reason=f"Forgot what Row-Bot learned from this {kind}", details={"hold_id": hold_id})
+    except Exception:
+        logger.debug("The forget couldn't be journaled", exc_info=True)
+    return {"deleted": ids, "links_deleted": len(selection.links), "stale": [], "missing": [], "cleanup": cleanup,
+            "undo_until": datetime.fromtimestamp(now + FORGET_KEEP_SECONDS).isoformat(timespec="seconds")}
+
+
+def _has_table(conn: sqlite3.Connection, name: str) -> bool:
+    return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
+
+
+def bring_back_forgotten(hold_id: str, *, validate: Callable[[], None] | None = None) -> dict[str, Any]:
+    """Undo a forget-by-source: put back exactly the rows, links and recall stamps it kept. Twice is once."""
+    if not isinstance(hold_id, str) or not _FORGET_ID.fullmatch(hold_id):
+        raise ValueError("knowledge_operation_unavailable")
+    path = _forget_folder() / f"{hold_id}.json"
+    try:
+        if path.is_symlink():
+            raise ValueError("knowledge_operation_unavailable")
+        held = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise ValueError("knowledge_undo_expired") from None
+    except (OSError, json.JSONDecodeError):
+        raise ValueError("knowledge_operation_unavailable") from None
+    if not isinstance(held, dict) or held.get("hold_id") != hold_id:
+        raise ValueError("knowledge_operation_unavailable")
+    if held.get("status") == "restored":
+        return {"status": "restored", "restored_count": len(held.get("entities") or [])}
+    if time.time() > float(held.get("undo_until") or 0):
+        raise ValueError("knowledge_undo_expired")
+    restore_entities(held.get("entities") or [], held.get("relations") or [], recall=held.get("recall") or {},
+                     validate=validate)
+    held["status"] = "restored"
+    _write_held(path, held)
+    try:
+        from row_bot import memory_evolution
+
+        memory_evolution.append_journal(
+            "forget_undone", entity_ids=[row["id"] for row in held.get("entities") or []][:200], actor="manual",
+            source=f"{held.get('kind')}:{held.get('source_id')}", reason="The forget was undone",
+            details={"hold_id": hold_id})
+    except Exception:
+        logger.debug("The undo couldn't be journaled", exc_info=True)
+    return {"status": "restored", "restored_count": len(held.get("entities") or [])}
 
 
 def delete_entities_by_source(source: str, *, retry_entities: list[dict] | None = None,
