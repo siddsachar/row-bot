@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { OutputView } from '../../api/types';
+import { OverlayProvider } from '../../ui/overlays';
 import LibraryMedia from './LibraryMedia';
 
 const runtime = vi.hoisted(() => ({
@@ -11,6 +12,7 @@ const runtime = vi.hoisted(() => ({
 }));
 vi.mock('../../runtime', () => ({
   useRuntime: () => ({ controller: runtime }),
+  useOptionalRuntime: () => ({ controller: runtime }),
 }));
 
 function version(n: number, role: OutputView['role']) {
@@ -56,7 +58,9 @@ async function settle() {
 function renderMedia() {
   render(
     <MemoryRouter>
-      <LibraryMedia />
+      <OverlayProvider>
+        <LibraryMedia />
+      </OverlayProvider>
     </MemoryRouter>,
   );
 }
@@ -156,4 +160,33 @@ it('reads a long list a page at a time, the next page on Show more', async () =>
   });
   expect(within(list).getAllByRole('listitem')).toHaveLength(2);
   expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
+});
+
+it('offers Keep in Knowledge on an uploaded document, and only there (H2)', async () => {
+  const upload: OutputView = {
+    ...clip,
+    ref: 'chat-a:00000000-0000-0000-0000-000000000009',
+    id: 'upload',
+    name: 'Boiler manual',
+    file_name: 'Boiler manual.pdf',
+    kind: 'document',
+    versions: [],
+  };
+  renderMedia();
+  await settle();
+  await screen.findByRole('list', { name: 'Media items' });
+  expect(
+    screen.queryByRole('button', { name: /in Knowledge/ }),
+  ).not.toBeInTheDocument();
+  runtime.outputs.mockResolvedValue({ items: [upload, clip] });
+  fireEvent.click(screen.getByRole('radio', { name: 'Uploads' }));
+  await settle();
+  expect(
+    await screen.findByRole('button', {
+      name: 'Keep Boiler manual.pdf in Knowledge',
+    }),
+  ).toBeVisible();
+  expect(screen.getAllByRole('button', { name: /in Knowledge/ })).toHaveLength(
+    1,
+  );
 });

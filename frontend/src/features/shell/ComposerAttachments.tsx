@@ -15,6 +15,7 @@ import type { AttachmentCut, AttachmentView } from '../../api/types';
 import { useOptionalRuntime, useRuntime } from '../../runtime';
 import { useOverlay } from '../../ui/overlays';
 import { Hint, IconButton } from '../../ui/primitives';
+import { canKeep, KeepInKnowledgeButton } from '../knowledge/KeepInKnowledge';
 import { fileKind, formatBytes, MediaPreview } from './MediaPreview';
 
 /** A file on its way to the draft: shown as a tile until it is uploaded. */
@@ -244,6 +245,7 @@ function Tile({
   sent,
   error,
   cut,
+  keep = false,
   retryDisabled,
   onOpen,
   onRetry,
@@ -259,6 +261,8 @@ function Tile({
   error?: string;
   /** Set when the model would see only part of it. */
   cut?: AttachmentCut;
+  /** Offer Keep in Knowledge on it, when Knowledge can keep it (H2). */
+  keep?: boolean;
   retryDisabled?: boolean;
   onOpen?: () => void;
   onRetry?: () => void;
@@ -272,6 +276,7 @@ function Tile({
   const Icon = state === 'failed' ? TriangleAlert : typeIcon(mime);
   const percent = uploading ? Math.round((100 * sent) / Math.max(1, size)) : 0;
   const cutSaid = cut && state === 'ready' ? cutWords(cut) : undefined;
+  const keeps = keep && state === 'ready' && canKeep(name) ? reference : null;
   const describedBy = useId();
   const face = (
     <>
@@ -316,6 +321,7 @@ function Tile({
       data-kind={asPicture ? 'picture' : 'file'}
       data-state={state}
       data-cut={cutSaid ? '' : undefined}
+      data-keep={keeps ? '' : undefined}
     >
       {onOpen ? (
         <Hint
@@ -342,6 +348,14 @@ function Tile({
         <span id={describedBy} className="sr-only">
           {cutSaid.long}
         </span>
+      )}
+      {keeps && (
+        <KeepInKnowledgeButton
+          className="attachment-tile-keep"
+          reference={keeps}
+          name={name}
+          reason={cutSaid?.long}
+        />
       )}
       {error !== undefined && (
         <>
@@ -417,6 +431,7 @@ export function ComposerAttachments({
           mime={item.mime_type}
           reference={item.attachment_ref}
           cut={cuts.get(item.attachment_ref)}
+          keep={!!conversation}
           onOpen={() =>
             overlay.open({
               title: item.name,

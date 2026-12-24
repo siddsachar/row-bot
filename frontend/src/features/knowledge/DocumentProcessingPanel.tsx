@@ -4,7 +4,7 @@ import type { ClientController } from '../../api/controller';
 import { clientError } from '../../api/errors';
 import { usePlace, type PlaceWords } from '../../api/place';
 import type { ErrorAction } from '../../api/types';
-import { Button, ErrorState } from '../../ui/primitives';
+import { Button, ErrorState, Hint } from '../../ui/primitives';
 import ErrorFix from '../shell/ErrorFix';
 import type { DocumentQueuePage } from './DocumentJobs';
 import { finishedBatch } from './document-words';
@@ -25,6 +25,8 @@ export type DocumentProcessingReview = {
   policy_digest: string;
   provider_work: true;
   knowledge_projection_scope: 'saved_knowledge';
+  /** "search" only makes the documents searchable: no model reads them. */
+  depth?: 'read' | 'search';
   chat: { provider_id: string; model_ref: string; execution_location: string };
   embedding: { provider: string; execution_location: string };
   review_id: string;
@@ -36,6 +38,7 @@ export type DocumentProcessingCommand = {
     conversation_id: string;
     batch_id: string;
     revision: string;
+    depth: 'read' | 'search';
     review_id: string;
   };
 };
@@ -54,6 +57,7 @@ export type DocumentProcessingController = Pick<
     conversationId: string,
     batchId: string,
     revision: string,
+    depth?: 'read' | 'search',
   ): Promise<DocumentProcessingReview>;
   executeDocumentProcessing(
     conversationId: string,
@@ -245,7 +249,7 @@ export function createDocumentProcessingSession(
       notifiedCommand = null;
       emit(empty());
     },
-    review: () =>
+    review: (depth: 'read' | 'search' = 'read') =>
       run(
         async () => {
           const selected = state.selection;
@@ -256,6 +260,7 @@ export function createDocumentProcessingSession(
             selected.conversationId,
             selected.batchId,
             selected.batchRevision,
+            depth,
           );
           guard();
           if (
@@ -267,6 +272,7 @@ export function createDocumentProcessingSession(
             !value.review_id ||
             !value.policy_digest ||
             value.provider_work !== true ||
+            (value.depth ?? 'read') !== depth ||
             value.knowledge_projection_scope !== 'saved_knowledge'
           )
             throw new Error('document_processing_review_mismatch');
@@ -286,6 +292,7 @@ export function createDocumentProcessingSession(
             conversation_id: state.review.conversation_id,
             batch_id: state.review.batch_id,
             revision: state.review.revision,
+            depth: state.review.depth ?? 'read',
             review_id: state.review.review_id,
           },
         };
@@ -302,6 +309,21 @@ export function createDocumentProcessingSession(
     async start() {
       await this.review();
       await this.confirm();
+    },
+    /**
+     * Only make them searchable (H2): the press covers the models shown, so
+     * if the check with that choice names others, it shows them and waits.
+     */
+    async startSearchOnly() {
+      const shown = state.review;
+      if (!shown) throw new Error('document_processing_review_required');
+      await this.review('search');
+      if (
+        JSON.stringify([shown.chat, shown.embedding]) ===
+        JSON.stringify([state.review?.chat, state.review?.embedding])
+      )
+        await this.confirm();
+      else await this.review();
     },
     refresh: () =>
       run(async () => {
@@ -464,6 +486,16 @@ export function DocumentProcessingPanel({
         >
           {state.review ? 'Start reading' : 'Check again'}
         </Button>
+      )}
+      {!state.original && state.review && (
+        <Hint label="Any chat can then find passages in them. No model reads them, and there is no summary.">
+          <Button
+            disabled={state.busy}
+            onClick={() => invoke(() => owner.startSearchOnly())}
+          >
+            Only make searchable
+          </Button>
+        </Hint>
       )}
       {state.original && (
         <>

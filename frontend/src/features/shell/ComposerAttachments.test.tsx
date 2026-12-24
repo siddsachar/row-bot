@@ -1,4 +1,11 @@
-import { act, cleanup, render, screen, within } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactElement } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -311,4 +318,25 @@ it('words a cut by its unit', () => {
       partial: false,
     }).short,
   ).toBe('Sees 1–4 of 30 sections');
+});
+
+it('offers Keep in Knowledge on a document, with why when it is long (H2)', async () => {
+  const { rerender } = render(
+    <ComposerAttachments
+      attachments={[photo, report]}
+      conversation="conversation-a"
+    />,
+  );
+  const name = `Keep ${report.name} in Knowledge`;
+  expect(screen.getAllByRole('button', { name: /in Knowledge/ })).toHaveLength(
+    1,
+  );
+  fireEvent.click(screen.getByRole('button', { name }));
+  expect(mock.open.mock.lastCall?.[0].content.props).toMatchObject({
+    conversation: 'conversation-a',
+    reference: report.attachment_ref,
+  });
+  // A waiting message shows its files with nothing to do on them.
+  rerender(<ComposerAttachments attachments={[report]} />);
+  expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
 });

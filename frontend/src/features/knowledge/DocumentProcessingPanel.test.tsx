@@ -1,4 +1,10 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { ClientController } from '../../api/controller';
@@ -49,7 +55,7 @@ function fixture() {
     },
     reviewDocumentProcessing: vi.fn<
       DocumentProcessingController['reviewDocumentProcessing']
-    >(async (conversation_id, batch_id) => ({
+    >(async (conversation_id, batch_id, _revision, depth = 'read') => ({
       schema_version: 1,
       action: 'document.batch.process',
       conversation_id,
@@ -58,6 +64,7 @@ function fixture() {
       policy_digest: 'policy',
       provider_work: true,
       knowledge_projection_scope: 'saved_knowledge',
+      depth,
       review_id: 'review',
       chat: {
         provider_id: 'openai',
@@ -120,6 +127,7 @@ it('shows where the content goes before it starts, then starts in one click with
       conversation_id: 'chat',
       batch_id: 'client_batch',
       revision: 'full-reviewed-scope',
+      depth: 'read',
       review_id: 'review',
     },
   });
@@ -370,6 +378,7 @@ it('processes from Settings without any conversation and says a refusal in words
     SETTINGS_PROCESSING_SCOPE,
     'client_settings',
     'row-revision',
+    'read',
   );
   expect(screen.queryByText(/^Conversation:/)).not.toBeInTheDocument();
   expect(
@@ -530,3 +539,34 @@ it('leads to the model settings when there is no model to choose here', async ()
 function Where() {
   return <output aria-label="Location">{useLocation().pathname}</output>;
 }
+
+it('only makes documents searchable, with the models it showed', async () => {
+  const f = fixture();
+  render(<DocumentProcessingPanel owner={f.owner} />);
+  const press = await screen.findByRole('button', {
+    name: 'Only make searchable',
+  });
+  // Another model since: its new check shows, and nothing starts.
+  const changed = await f.controller.reviewDocumentProcessing(
+    'chat',
+    'client_batch',
+    'row-revision',
+    'search',
+  );
+  f.controller.reviewDocumentProcessing.mockResolvedValueOnce({
+    ...changed,
+    chat: { ...changed.chat, model_ref: 'model:openai:another' },
+  });
+  fireEvent.click(press);
+  await waitFor(() =>
+    expect(f.controller.reviewDocumentProcessing).toHaveBeenCalledTimes(4),
+  );
+  await waitFor(() => expect(press).toBeEnabled());
+  expect(f.controller.executeDocumentProcessing).not.toHaveBeenCalled();
+  fireEvent.click(press);
+  await screen.findByText(/Processing started/);
+  expect(
+    f.controller.executeDocumentProcessing.mock.calls[0][1].payload.depth,
+  ).toBe('search');
+  f.owner.dispose();
+});

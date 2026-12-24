@@ -691,6 +691,89 @@ test('Wiki uses an authorized vault and imports only the explicitly reviewed ext
   });
 });
 
+test('A chat file is kept in Knowledge from its tile, only searchable, and its page opens', async ({
+  page,
+}, info) => {
+  const headers = {
+    'X-Fixture-Token': process.env.ROW_BOT_BROWSER_CONTROL_TOKEN!,
+    Origin: new URL(process.env.ROW_BOT_BROWSER_BASE_URL!).origin,
+  };
+  const setup = await page.request.post('/__p4_fixture/document-processing', {
+    headers,
+  });
+  expect(setup.ok()).toBe(true);
+  const { conversation_id } = await setup.json();
+  await page.goto(`/app-v2/conversations/${conversation_id}`);
+  const name = `Boiler manual ${info.project.name} ${info.repeatEachIndex}.${info.retry}.txt`;
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Add files and more' }).click();
+  await page.getByRole('menuitem', { name: /^(Attach file|Files)$/ }).click();
+  await (
+    await chooser
+  ).setFiles({
+    name,
+    mimeType: 'text/plain',
+    buffer: Buffer.from(`The boiler resets with the red button. ${name}`),
+  });
+  const tile = page.locator('.attachment-tile').filter({
+    has: page.getByRole('button', { name: `Preview ${name}`, exact: true }),
+  });
+  await tile.hover();
+  const keep = tile.getByRole('button', {
+    name: `Keep ${name} in Knowledge`,
+    exact: true,
+  });
+  await keep.click();
+  const dialog = page.getByRole('dialog', {
+    name: `Keep ${name} in Knowledge?`,
+    exact: true,
+  });
+  await expect(dialog).toContainText('About 3 reads with gpt-4o in the cloud.');
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await assertNoOverflow(page);
+    await screenshot(page, info, `keep-in-knowledge-${appearance}`);
+    await accessibility(page, info, `keep-in-knowledge-${appearance}`);
+  }
+  // Looking, then Cancel, keeps nothing.
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await tile.hover();
+    await screenshot(page, info, `keep-in-knowledge-tile-${appearance}`);
+  }
+  await keep.click();
+  const kept = page.waitForResponse(
+    (response) =>
+      response.url().endsWith('/documents/keep/commands') &&
+      response.request().method() === 'POST',
+  );
+  await dialog
+    .getByRole('button', { name: 'Only make it searchable', exact: true })
+    .click();
+  const receipt = await (await kept).json();
+  expect(receipt).toMatchObject({
+    status: 'completed',
+    processing: 'admitted',
+  });
+  await expect(dialog.getByRole('status')).toContainText(
+    'Row-Bot is making it searchable.',
+  );
+  const run = await page.request.post(
+    `/__p4_fixture/document-processing/${receipt.batch_id}/run`,
+    { headers },
+  );
+  // Its text was indexed, and the chat model was never called.
+  expect(await run.json()).toMatchObject({ jobs: ['completed'], chats: 0 });
+  await dialog
+    .getByRole('link', { name: 'Open it in Knowledge', exact: true })
+    .click();
+  const documentPage = page.getByRole('region', { name, exact: true });
+  await expect(documentPage).toContainText('Searchable');
+  await expect(documentPage).not.toContainText('Read in full');
+});
+
 test('Document processing reviews the selected conversation and runs the admitted canonical worker', async ({
   page,
 }, info) => {
