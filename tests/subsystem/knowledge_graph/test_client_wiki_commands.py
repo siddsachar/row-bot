@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 from uuid import uuid4
@@ -305,3 +306,51 @@ def test_linked_or_incomplete_enumeration_never_claims_sync(stack, monkeypatch):
     assert status["availability"] == "unavailable" and status["edited"] is None
     with pytest.raises(PermissionError):
         controls.read_wiki_articles(scope=stack["scope"], validate=noop)
+
+
+def test_a_sync_names_each_article_it_left_and_why(stack):
+    kg = stack["kg"]
+    taken, path = article(stack, "Taken")
+    left, other = article(stack, "Left alone")
+    path.write_text(path.read_text(encoding="utf-8").replace("Original", "Edited"), encoding="utf-8")
+    edited = other.read_text(encoding="utf-8").replace("# Left alone", "# Another name")
+    other.write_text(edited, encoding="utf-8")
+    rows = controls.read_wiki_articles(scope=stack["scope"], validate=noop)["items"]
+    ids = [row["article_id"] for row in rows if row["entity_id"]]
+    command, review = prepare(stack, "wiki.sync", article_ids=ids)
+
+    result = execute(stack, command, review)
+
+    assert (result["status"], result["count"], result["conflicts"], result["code"]) == ("completed", 1, 1, "wiki_conflict")
+    assert result["left"] == [{"title": "Left alone", "reason": "title"}]
+    assert receipt(stack, command) == result
+    assert kg.get_entity(taken["id"])["description"].startswith("Edited")
+    assert kg.get_entity(left["id"])["description"].startswith("Original")
+    assert other.read_text(encoding="utf-8") == edited
+
+
+@pytest.mark.parametrize("cause", ["wiki_enumeration_incomplete", "OperationalError"])
+def test_a_sync_that_stops_early_says_why_in_the_log(stack, monkeypatch, caplog, cause):
+    entity, path = article(stack)
+    edited = path.read_text(encoding="utf-8").replace("Original", "Edited")
+    path.write_text(edited, encoding="utf-8")
+    command, review = prepare(stack, "wiki.sync", article_ids=[item(stack)["article_id"]])
+
+    look_up, looked = controls._article, []
+
+    def stopped(*args, **_kwargs):
+        looked.append(args)
+        if cause != "OperationalError" and len(looked) < 3:
+            return look_up(*args)  # The review reads the vault again first.
+        raise sqlite3.OperationalError("database is locked") if cause == "OperationalError" else controls.common._error(cause)
+
+    if cause == "OperationalError":
+        monkeypatch.setattr(stack["wiki_vault"], "sync_article", stopped)
+    else:
+        monkeypatch.setattr(controls, "_article", stopped)
+    result = execute(stack, command, review)
+
+    assert (result["status"], result["code"]) == ("partial", "wiki_outcome_uncertain")
+    assert any("wiki.sync stopped early" in line and cause in line for line in caplog.messages)
+    assert path.read_text(encoding="utf-8") == edited
+    assert stack["kg"].get_entity(entity["id"])["description"] == entity["description"]

@@ -4151,6 +4151,8 @@ export class ClientController {
   };
   wikiStatus = (folderGrant?: string, signal?: AbortSignal) =>
     this.query(() => this.transport.wikiStatus?.(folderGrant, signal));
+  wikiCopies = (signal?: AbortSignal) =>
+    this.query(() => this.transport.wikiCopies?.(signal));
   openWikiFolder = (signal?: AbortSignal) =>
     this.query(() => this.transport.openWikiFolder?.(signal));
   wikiArticles = (folderGrant: string, cursor?: string, signal?: AbortSignal) =>
