@@ -1355,6 +1355,9 @@ export class HttpTransport implements ClientTransport {
   openWikiFolder(signal?: AbortSignal) {
     return wire.openWikiFolder(this.base, this.session(), signal);
   }
+  deleteWikiKeptNote(note: string, signal?: AbortSignal) {
+    return wire.deleteWikiKeptNote(this.base, this.session(), note, signal);
+  }
   wikiArticles(folderGrant: string, cursor?: string, signal?: AbortSignal) {
     return wire.getWikiArticles(
       this.base,

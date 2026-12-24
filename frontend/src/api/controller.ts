@@ -4155,6 +4155,12 @@ export class ClientController {
     this.query(() => this.transport.wikiCopies?.(signal));
   openWikiFolder = (signal?: AbortSignal) =>
     this.query(() => this.transport.openWikiFolder?.(signal));
+  deleteWikiKeptNote = (note: string) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.deleteWikiKeptNote)
+        throw clientError({ code: 'unsupported_command' });
+      return this.transport.deleteWikiKeptNote(note, signal);
+    });
   wikiArticles = (folderGrant: string, cursor?: string, signal?: AbortSignal) =>
     this.query(() =>
       this.transport.wikiArticles?.(folderGrant, cursor, signal),
