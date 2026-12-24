@@ -37,7 +37,7 @@ export const newestFirst = (runs: readonly KnowledgeDreamRun[] = []) =>
 const DREAM_PROBLEMS: readonly [RegExp, string][] = [
   [
     /^Skipped: memory could not be backed up/i,
-    "Your memories couldn't be backed up first. It tries again the next night.",
+    "Your memories couldn't be backed up first. Dream Cycle tries again the next night.",
   ],
   [/^Compare error/i, "Some repeated memories couldn't be compared."],
   [/^Enrich error/i, "Some memories couldn't be filled in."],

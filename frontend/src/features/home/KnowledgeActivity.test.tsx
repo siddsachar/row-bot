@@ -111,7 +111,7 @@ describe('Dream Cycle runs in plain words', () => {
       },
       "Couldn't finish",
       [
-        "Your memories couldn't be backed up first. It tries again the next night.",
+        "Your memories couldn't be backed up first. Dream Cycle tries again the next night.",
       ],
     ],
     [
