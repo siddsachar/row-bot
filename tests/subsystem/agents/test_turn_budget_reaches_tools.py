@@ -61,6 +61,25 @@ def _clean_turn_state():
         agent.clear_agent_cache()
 
 
+class _Clock:
+    """The polling backstop's clock: each poll's result is read *step* seconds after the one before."""
+
+    def __init__(self, step: float) -> None:
+        self.now, self.step = 0.0, step
+
+    def __call__(self) -> float:
+        now, self.now = self.now, self.now + self.step
+        return now
+
+
+@pytest.fixture(autouse=True)
+def clock(monkeypatch) -> _Clock:
+    """Polls 15 s apart unless a test says otherwise, so 50 identical ones span the backstop's 10 minutes."""
+    fake = _Clock(15.0)
+    monkeypatch.setattr(agent_budget, "_monotonic", fake, raising=False)
+    return fake
+
+
 class _Model(FakeMessagesListChatModel):
     def bind_tools(self, tools, **kwargs):
         del tools, kwargs
@@ -495,6 +514,40 @@ def test_a_change_late_in_a_run_of_polls_starts_the_count_again(monkeypatch):
 
     assert turns.invoke() == "saved"
     assert len(ran) == 94
+
+
+def test_identical_polls_inside_ten_minutes_are_never_stopped(monkeypatch, clock):
+    """A model polling a silent process every few seconds (qwen did, 52 times in 45 s) waits for it, not a loop."""
+    clock.step = 5.0
+    ran: list = []
+    turns = Turns(monkeypatch, [_poll("edit_video", ran, ["40% done."] * 60)])
+    turns.use([*(_step(_call("edit_video", action="status")) for _ in range(60)), AIMessage(content="saved")])
+
+    assert turns.invoke() == "saved"
+    assert len(ran) == 60
+
+
+def test_fifty_identical_polls_over_ten_minutes_end_the_turn(monkeypatch, clock):
+    clock.step = 12.5  # The 50th comes 612.5 s after the first.
+    ran: list = []
+    turns = Turns(monkeypatch, [_poll("edit_video", ran, ["40% done."] * 50)])
+    turns.use([*(_step(_call("edit_video", action="status")) for _ in range(50)), AIMessage(content="must not run")])
+
+    assert _ended(turns.invoke(), NO_CHANGE)
+    assert len(ran) == 50
+
+
+def test_a_change_at_minute_nine_starts_the_count_and_the_clock_again(monkeypatch, clock):
+    """Polls 10 s apart: 55 the same up to minute 9, then a change. The run starts again from the change, so it
+    ends at the first identical poll 10 minutes after it (the 116th), not at the 50th after it (the 105th)."""
+    clock.step = 10.0
+    ran: list = []
+    results = ["40% done."] * 55 + ["41% done."] * 65
+    turns = Turns(monkeypatch, [_poll("edit_video", ran, results)])
+    turns.use([*(_step(_call("edit_video", action="status")) for _ in range(120)), AIMessage(content="must not run")])
+
+    assert _ended(turns.invoke(), NO_CHANGE)
+    assert len(ran) == 116
 
 
 def test_the_computers_input_actions_are_still_counted(monkeypatch):

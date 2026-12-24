@@ -13,6 +13,7 @@ import json
 import re
 import secrets
 import threading
+import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Annotated, Any, Mapping, NotRequired, TypedDict
@@ -61,7 +62,8 @@ class ExecutionBudgetExhausted(ExecutionBudgetError):
 
 class AgentNoProgress(ExecutionBudgetError):
     """The turn ended making no progress. *kind* says how: ``repeat`` (the same call five times in a row) or
-    ``polling`` (the same poll ``POLLING_REPEAT_LIMIT`` times in a row, its result never changing)."""
+    ``polling`` (the same poll ``POLLING_REPEAT_LIMIT`` times in a row over ``POLLING_MIN_SECONDS``, its result
+    never changing)."""
 
     def __init__(self, message: str, budget: ExecutionBudgetState | None = None, *, kind: str = "repeat") -> None:
         super().__init__(message, budget)
@@ -116,8 +118,11 @@ _ACTIVE_TOOL_CALL_ID: contextvars.ContextVar[str] = contextvars.ContextVar("row_
 # each runs again from its start, and that one replay is the same call, not a repeat of it.
 _PAUSED_CALLS: dict[str, set[str]] = {}
 _REPLAYING_CALLS: dict[str, set[str]] = {}
-# A turn's run of identical polls: (the call's digest, its last result's digest, how many in a row gave it).
-_POLL_RUNS: dict[str, tuple[bytes, bytes, int]] = {}
+# A turn's run of identical polls: (the call's digest, its last result's digest, how many in a row gave it, and
+# when the run began on ``_monotonic``, in process only).
+_POLL_RUNS: dict[str, tuple[bytes, bytes, int, float]] = {}
+# The clock a run of polls is timed by (tests give their own).
+_monotonic: Callable[[], float] = time.monotonic
 # How a turn ended without progress, when it wasn't the plain repeat (``AgentNoProgress.kind``).
 _NO_PROGRESS_KIND: dict[str, str] = {}
 # A turn that ends normally leaves its entry; the oldest go first past this many turns in one process.
@@ -127,8 +132,9 @@ _REPEAT_REGISTRY_TURNS = 512
 # agent, a process, an encode, a sandbox install or reply, a page, the screen. Each of these waits a while per
 # call or reads something that changes by itself, so a run of them is waiting, not a loop: they are never
 # blocked, and one between two identical calls of another tool starts that run again. Only a run of
-# ``POLLING_REPEAT_LIMIT`` identical ones ends the turn, so a poll that never changes can't run to the turn's
-# round ceiling (``agent_settings.MAX_ROUNDS``).
+# ``POLLING_REPEAT_LIMIT`` identical ones lasting ``POLLING_MIN_SECONDS`` ends the turn, so a poll that never
+# changes can't run to the turn's round ceiling (``agent_settings.MAX_ROUNDS``), and fast polls of something
+# that takes a minute or two are never cut off.
 POLLING_TOOL_NAMES = frozenset({
     "agent_wait",  # waits up to its timeout for a helper
     "check_process",  # a process started with run_command or start_process: its own output says to check it
@@ -140,6 +146,7 @@ POLLING_TOOL_NAMES = frozenset({
 # The same call this many times in a row ends the turn; the one before it is blocked.
 REPEAT_LIMIT = 5
 POLLING_REPEAT_LIMIT = 50
+POLLING_MIN_SECONDS = 600.0
 # What a poll's result says that changes with the clock alone, left out when results are compared: a poll whose
 # only change is its elapsed time made no progress. JSON results also leave out every key ending in "_at".
 POLLING_RESULT_CLOCK: Mapping[str, tuple[re.Pattern[str], ...]] = {
@@ -477,8 +484,8 @@ def note_result_picture(image: bytes | None) -> None:
 
 def note_poll_result(tool_call_id: str, result: Any) -> None:
     """After a poll returns: the same poll with the same result (``POLLING_RESULT_CLOCK`` left out) as the one
-    before it makes the run one longer; any change starts it again. The ``POLLING_REPEAT_LIMIT``th in a row ends
-    the turn at its next model call. Results are digested in memory only, like calls; a screenshot's picture
+    before it makes the run one longer; any change starts it again, and its clock. The ``POLLING_REPEAT_LIMIT``th
+    in a row ends the turn at its next model call, once ``POLLING_MIN_SECONDS`` have passed since the run began. Results are digested in memory only, like calls; a screenshot's picture
     (``note_result_picture``) changing counts as a changed result."""
 
     budget_id = current_execution_budget_id()
@@ -496,13 +503,14 @@ def note_poll_result(tool_call_id: str, result: Any) -> None:
         same_poll = bool(previous and hmac.compare_digest(previous[0], call)
                          and hmac.compare_digest(previous[1], outcome))
         same, references = _picture_run(thumbnail, _POLL_PICTURES.get(budget_id), same_poll)
-        count = previous[2] + 1 if same and previous else 1
-        _POLL_RUNS[budget_id] = (call, outcome, count)
+        now = _monotonic()
+        count, began = (previous[2] + 1, previous[3]) if same and previous else (1, now)
+        _POLL_RUNS[budget_id] = (call, outcome, count, began)
         if references is None:
             _POLL_PICTURES.pop(budget_id, None)
         else:
             _POLL_PICTURES[budget_id] = references
-        if count >= POLLING_REPEAT_LIMIT:
+        if count >= POLLING_REPEAT_LIMIT and now - began >= POLLING_MIN_SECONDS:
             entry = _REPEAT_REGISTRY.get(budget_id, (call, count, False))
             _remember(budget_id, (entry[0], entry[1], True))
             _NO_PROGRESS_KIND[budget_id] = "polling"
