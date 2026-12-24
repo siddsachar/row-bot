@@ -31,7 +31,7 @@ import time
 from packaging.version import InvalidVersion, Version
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
 from row_bot.integrations import pack  # noqa: E402
 
 MAX_AGE_DAYS = 14  # What is signed was refreshed for this release.
@@ -135,6 +135,8 @@ def guard_key_file(path: Path) -> Path:
     path = path.expanduser().resolve()
     if in_checkout(path):
         raise Refused("the catalog key must be kept outside every git checkout")
+    if not path.parent.is_dir():
+        raise Refused(f"there is no folder {path.parent}; make it first")
     return path
 
 
@@ -205,7 +207,9 @@ def check(*, now: float | None = None) -> list[str]:
         age = (now - float(captured)) / 86400
         if age > MAX_AGE_DAYS:
             problems.append(f"the {label} {age:.0f} days old; a release ships them at most {MAX_AGE_DAYS} days old")
-    return problems
+    from scripts import catalog_review
+    failures, _warnings = catalog_review.problems(catalog_review.directory(), datetime.fromtimestamp(now, timezone.utc).date())
+    return [*problems, *failures]
 
 
 def sign(key: Path, passphrase: str, *, now: float | None = None) -> dict:
