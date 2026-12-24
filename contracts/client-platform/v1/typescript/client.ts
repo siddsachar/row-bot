@@ -2629,6 +2629,13 @@ export type KnowledgeFields = {
   "subject": string;
   "tags": string;
 };
+export type KnowledgeForgetCopy = {
+  "command_id": string;
+  "forgotten_at": string | null;
+  "forgotten_count": number;
+  "keep_until": string | null;
+  "link_count": number;
+};
 export type KnowledgeForgetSource = {
   "id": string;
   "kind": "chat" | "document";
@@ -5179,7 +5186,7 @@ export type RecordingView = {
   "size_bytes": number | null;
   "started_at": string;
   "status": "recording" | "saving" | "saved" | "failed";
-  "stopped_by": "" | "you" | "agent" | "limit" | "size" | "disk" | "conversation" | "quit" | "closed" | "error";
+  "stopped_by": "" | "you" | "agent" | "limit" | "size" | "disk" | "conversation" | "quit" | "closed" | "error" | "turn_ended" | "idle";
 };
 export type RenamePayload = {
   "title": string;
@@ -8746,6 +8753,14 @@ export type KnowledgeEntityDetail = {
   "tier": "core" | "semantic" | "episodic" | "resource";
   "updated_at": string;
 };
+export type KnowledgeForgetCopies = {
+  "copies": Array<KnowledgeForgetCopy>;
+  "schema_version": 1;
+};
+export type KnowledgeForgetCopyDeleted = {
+  "command_id": string;
+  "status": "deleted";
+};
 export type KnowledgeForgetUndoReceipt = {
   "command_id": string;
   "restored_count": number;
@@ -9874,6 +9889,7 @@ export type ProjectMoveRequest = {
 };
 export type ProjectMoveResult = {
   "moved": number;
+  "was": { [key: string]: string };
 };
 export type ProjectRestoreResult = {
   "project_id": string;
@@ -15622,6 +15638,20 @@ const wireDefs: Record<string, any> = {
 "title": "KnowledgeFields",
 "type": "object",
 },
+"KnowledgeForgetCopy": {
+"additionalProperties": false,
+"description": "A forget's kept copy that can still be brought back: its counts and times (none while a wrong clock makes\nthem nonsense), never what it holds.",
+"properties": {
+"command_id": {"format":"uuid","title":"Command Id","type":"string"},
+"forgotten_at": {"anyOf":[{"maxLength":64,"type":"string"},{"type":"null"}],"title":"Forgotten At"},
+"forgotten_count": {"maximum":9007199254740991,"minimum":0,"title":"Forgotten Count","type":"integer"},
+"keep_until": {"anyOf":[{"maxLength":64,"type":"string"},{"type":"null"}],"title":"Keep Until"},
+"link_count": {"maximum":9007199254740991,"minimum":0,"title":"Link Count","type":"integer"},
+},
+"required": ["command_id","forgotten_at","forgotten_count","keep_until","link_count"],
+"title": "KnowledgeForgetCopy",
+"type": "object",
+},
 "KnowledgeForgetSource": {
 "additionalProperties": false,
 "description": "One chat or one document whose memories are forgotten (5.6 F2).",
@@ -20141,7 +20171,7 @@ const wireDefs: Record<string, any> = {
 "size_bytes": {"anyOf":[{"minimum":0,"type":"integer"},{"type":"null"}],"title":"Size Bytes"},
 "started_at": {"maxLength":80,"title":"Started At","type":"string"},
 "status": {"enum":["failed","recording","saved","saving"],"title":"Status","type":"string"},
-"stopped_by": {"enum":["","agent","closed","conversation","disk","error","limit","quit","size","you"],"title":"Stopped By","type":"string"},
+"stopped_by": {"enum":["","agent","closed","conversation","disk","error","idle","limit","quit","size","turn_ended","you"],"title":"Stopped By","type":"string"},
 },
 "required": ["conversation_id","ended_at","kind","later_parts","max_seconds","media_ref","mime_type","problem","recording_id","seconds","size_bytes","started_at","status","stopped_by"],
 "title": "RecordingView",
@@ -26775,6 +26805,26 @@ const wireSchemas: Record<string, any> = {
 "title": "KnowledgeEntityDetail",
 "type": "object",
 },
+"KnowledgeForgetCopies": {
+"additionalProperties": false,
+"properties": {
+"copies": {"items":{"$ref":"#/$defs/KnowledgeForgetCopy"},"maxItems":50,"title":"Copies","type":"array"},
+"schema_version": {"const":1,"title":"Schema Version","type":"integer"},
+},
+"required": ["copies","schema_version"],
+"title": "KnowledgeForgetCopies",
+"type": "object",
+},
+"KnowledgeForgetCopyDeleted": {
+"additionalProperties": false,
+"properties": {
+"command_id": {"format":"uuid","title":"Command Id","type":"string"},
+"status": {"const":"deleted","title":"Status","type":"string"},
+},
+"required": ["command_id","status"],
+"title": "KnowledgeForgetCopyDeleted",
+"type": "object",
+},
 "KnowledgeForgetUndoReceipt": {
 "additionalProperties": false,
 "properties": {
@@ -29086,10 +29136,12 @@ const wireSchemas: Record<string, any> = {
 },
 "ProjectMoveResult": {
 "additionalProperties": false,
+"description": "How many chats moved, and the project each was in before (empty for none), the ones there already\nincluded; a chat that is gone isn't in ``was``.",
 "properties": {
 "moved": {"minimum":0,"title":"Moved","type":"integer"},
+"was": {"additionalProperties":{"type":"string"},"maxProperties":1000,"title":"Was","type":"object"},
 },
-"required": ["moved"],
+"required": ["moved","was"],
 "title": "ProjectMoveResult",
 "type": "object",
 },
@@ -32544,6 +32596,10 @@ export const sendKnowledgeMaintenance = (base: string, proof: SessionProof, comm
   jsonRequest(base, '/knowledge/maintenance/commands', 'KnowledgeMaintenanceReceipt', proof, 'POST', validateWire('KnowledgeMaintenanceCommand', command), command.command_id, signal);
 export const undoKnowledgeForget = (base: string, proof: SessionProof, command: string, signal?: AbortSignal): Promise<KnowledgeForgetUndoReceipt> =>
   jsonRequest(base, `/knowledge/maintenance/commands/${id(command)}/undo`, 'KnowledgeForgetUndoReceipt', proof, 'POST', undefined, undefined, signal);
+export const getKnowledgeForgetCopies = (base: string, proof: SessionProof, source: KnowledgeForgetSource, signal?: AbortSignal): Promise<KnowledgeForgetCopies> =>
+  jsonRequest(base, '/knowledge/forget-copies' + query({kind: source.kind, source_id: source.id}), 'KnowledgeForgetCopies', proof, 'GET', undefined, undefined, signal);
+export const deleteKnowledgeForgetCopy = (base: string, proof: SessionProof, command: string, signal?: AbortSignal): Promise<KnowledgeForgetCopyDeleted> =>
+  jsonRequest(base, `/knowledge/maintenance/commands/${id(command)}/copy`, 'KnowledgeForgetCopyDeleted', proof, 'DELETE', undefined, undefined, signal);
 export const getKnowledgeRelations = (base: string, proof: SessionProof, entity: string, cursor?: string, signal?: AbortSignal): Promise<KnowledgeRelationPage> =>
   jsonRequest(base, '/knowledge/relations' + query({entity_id:entity, cursor}), 'KnowledgeRelationPage', proof, 'GET', undefined, undefined, signal);
 export const reviewKnowledgeRelation = (base: string, proof: SessionProof, body: KnowledgeRelationReviewRequest, signal?: AbortSignal): Promise<KnowledgeRelationReview> =>

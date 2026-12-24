@@ -1233,6 +1233,25 @@ export class HttpTransport implements ClientTransport {
   undoKnowledgeForget(command: string, signal?: AbortSignal) {
     return wire.undoKnowledgeForget(this.base, this.session(), command, signal);
   }
+  knowledgeForgetCopies(
+    source: wire.KnowledgeForgetSource,
+    signal?: AbortSignal,
+  ) {
+    return wire.getKnowledgeForgetCopies(
+      this.base,
+      this.session(),
+      source,
+      signal,
+    );
+  }
+  deleteKnowledgeForgetCopy(command: string, signal?: AbortSignal) {
+    return wire.deleteKnowledgeForgetCopy(
+      this.base,
+      this.session(),
+      command,
+      signal,
+    );
+  }
   knowledgeRelations(entity: string, cursor?: string, signal?: AbortSignal) {
     return wire.getKnowledgeRelations(
       this.base,

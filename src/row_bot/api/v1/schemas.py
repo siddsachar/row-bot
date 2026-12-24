@@ -3577,6 +3577,26 @@ class KnowledgeForgetUndoReceipt(WireModel):
     restored_count: int = Field(ge=0, le=9007199254740991)
 
 
+class KnowledgeForgetCopy(WireModel):
+    """A forget's kept copy that can still be brought back: its counts and times (none while a wrong clock makes
+    them nonsense), never what it holds."""
+    command_id: UUID
+    forgotten_count: int = Field(ge=0, le=9007199254740991)
+    link_count: int = Field(ge=0, le=9007199254740991)
+    forgotten_at: str | None = Field(max_length=64)
+    keep_until: str | None = Field(max_length=64)
+
+
+class KnowledgeForgetCopies(WireModel):
+    schema_version: Literal[1]
+    copies: list[KnowledgeForgetCopy] = Field(max_length=50)
+
+
+class KnowledgeForgetCopyDeleted(WireModel):
+    command_id: UUID
+    status: Literal["deleted"]
+
+
 class KnowledgeCleanupResult(WireModel):
     lexical_index: Literal["completed", "skipped", "failed"] | None = None
     vector_index: Literal["completed", "skipped", "failed"] | None = None
@@ -6903,9 +6923,11 @@ class RecordingView(WireModel):
     ended_at: str | None = Field(max_length=80)
     # How long it has recorded (so far, or in all).
     seconds: float = Field(ge=0)
-    # It stops by itself after this long (0: it records until it's stopped, a browser recording).
+    # It stops by itself after this long (0: it records until it's stopped).
     max_seconds: int = Field(ge=0)
-    stopped_by: Literal["", "you", "agent", "limit", "size", "disk", "conversation", "quit", "closed", "error"]
+    # turn_ended: Row-Bot started it and the turn ended first; idle: its page didn't change for a while.
+    stopped_by: Literal["", "you", "agent", "limit", "size", "disk", "conversation", "quit", "closed", "error",
+                        "turn_ended", "idle"]
     # The saved video, shown with a preview (None until it is saved).
     media_ref: str | None = Field(max_length=512)
     # A long browser recording's later parts, in order, after its first (``media_ref``).
@@ -11296,7 +11318,10 @@ class ProjectMoveRequest(WireModel):
 
 
 class ProjectMoveResult(WireModel):
+    """How many chats moved, and the project each was in before (empty for none), the ones there already
+    included; a chat that is gone isn't in ``was``."""
     moved: int = Field(ge=0)
+    was: dict[str, str] = Field(max_length=1000)
 
 
 class ProjectDeleteRequest(WireModel):

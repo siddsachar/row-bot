@@ -1628,6 +1628,14 @@ export interface ClientTransport {
     command: string,
     signal?: AbortSignal,
   ): Promise<Wire.KnowledgeForgetUndoReceipt>;
+  knowledgeForgetCopies?(
+    source: Wire.KnowledgeForgetSource,
+    signal?: AbortSignal,
+  ): Promise<Wire.KnowledgeForgetCopies>;
+  deleteKnowledgeForgetCopy?(
+    command: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.KnowledgeForgetCopyDeleted>;
   knowledgeRelations?(
     entity: string,
     cursor?: string,
