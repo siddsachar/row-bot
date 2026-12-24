@@ -37,6 +37,8 @@ def logs(tmp_path, monkeypatch):
             SimpleNamespace(provider_id="anthropic", enabled=False, model_count=5),  # switched off
             SimpleNamespace(provider_id="ollama", enabled=None, model_count=2),  # never switched: on
             SimpleNamespace(provider_id="groq", enabled=None, model_count=None))))  # no models
+    # No chat model chosen: the module keeps the last one saved in this process, which an earlier test may have set.
+    monkeypatch.setattr("row_bot.models.get_current_model", lambda: "")
     monkeypatch.setattr("row_bot.install_layout.detect",
                         lambda **_: SimpleNamespace(kind=diagnostics_copy_kind("WINDOWS")))
     return SimpleNamespace(data=data, log_dir=log_dir, home=home)
