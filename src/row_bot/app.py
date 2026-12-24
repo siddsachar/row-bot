@@ -1793,10 +1793,14 @@ if __name__ in {"__main__", "__mp_main__"}:
 
     import uvicorn
 
+    from row_bot.server_loop import uvicorn_loop
+
     uvicorn.run(
         app,
         host=_APP_HOST,
         port=_APP_PORT,
+        # On Windows, a loop that keeps accepting after a client drops a connection mid-accept.
+        loop=uvicorn_loop(),
         log_level="warning",
         proxy_headers=False,
         # HTTP and server-sent events, and the voice WebSockets (/api/v1/voice/stream
