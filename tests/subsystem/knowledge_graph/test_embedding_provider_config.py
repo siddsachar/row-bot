@@ -573,7 +573,12 @@ def test_a_model_downloaded_before_5_5_is_still_found_where_it_is(monkeypatch, t
 def test_download_reuses_cached_snapshot_without_network(monkeypatch, tmp_path):
     import huggingface_hub
     import row_bot.embedding_providers as embedding_providers
+    from tests.helpers.fake_hugging_face import write_snapshot
 
+    # Every file of it is here (a partly downloaded one is finished instead).
+    monkeypatch.setenv("ROW_BOT_DOWNLOADS_DIR", str(tmp_path / "models"))
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "shared-cache"))
+    write_snapshot(tmp_path / "models" / "cache" / "embeddings")
     calls = []
     monkeypatch.setattr(
         embedding_providers,
