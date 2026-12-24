@@ -979,6 +979,14 @@ export default function KnowledgeHome({
             onShowAll={
               snapshot.truncated && !showingAll ? onShowAll : undefined
             }
+            // Memories elsewhere but none here: say so, and keep the filter.
+            none={
+              project && snapshot.total_entities > 0
+                ? project === GENERAL
+                  ? 'No general memories yet.'
+                  : `Nothing learned in ${projectNames[project] ?? 'this project'} yet.`
+                : undefined
+            }
             filter={
               // Filters › Project on a phone (P11): the same choices, from a
               // button beside the search; the line above says what it shows.

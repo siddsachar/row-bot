@@ -77,6 +77,7 @@ export function PhoneMemoryList({
   onDocuments,
   onShowAll,
   filter: extraFilter,
+  none,
 }: {
   nodes: readonly KnowledgeGraphNode[];
   /** Every saved memory, also those not loaded. */
@@ -92,6 +93,11 @@ export function PhoneMemoryList({
   onShowAll?: () => void;
   /** A filter's button beside the search: which project's memories show. */
   filter?: ReactNode;
+  /**
+   * What to say when that filter matches none while other memories exist: the
+   * search and filter stay, so another choice is one tap away.
+   */
+  none?: string;
 }) {
   const [query, setQuery] = useState('');
   const [chosen, setChosen] = useState<PhoneFilter>('');
@@ -151,7 +157,7 @@ export function PhoneMemoryList({
         ),
     [filter, needle, nodes],
   );
-  if (!total)
+  if (!total && !none)
     return (
       <div className="phone-memory-empty">
         <strong>No memories yet</strong>
@@ -180,7 +186,11 @@ export function PhoneMemoryList({
           <Input
             type="search"
             aria-label="Search memories"
-            placeholder={`Search ${plural(total, 'memory', 'memories')}`}
+            placeholder={
+              total
+                ? `Search ${plural(total, 'memory', 'memories')}`
+                : 'Search memories'
+            }
             value={query}
             maxLength={200}
             onChange={(event) => setQuery(event.target.value)}
@@ -263,7 +273,9 @@ export function PhoneMemoryList({
         <p className="phone-memory-none">
           {needle
             ? `No memory matches “${query.trim()}”.`
-            : 'No memories of this kind.'}
+            : !total && none
+              ? none
+              : 'No memories of this kind.'}
         </p>
       )}
       {onShowAll && nodes.length < total && (

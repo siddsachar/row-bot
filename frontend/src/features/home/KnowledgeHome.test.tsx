@@ -2120,6 +2120,29 @@ describe('memories learned in a project (5.6 P5)', () => {
     expect(listedMemories()).toHaveLength(3);
   });
 
+  it('a phone opened on a project that taught nothing yet says so, and keeps its filter (P11)', async () => {
+    windowWidth(390);
+    const user = userEvent.setup();
+    render(
+      <KnowledgeHome
+        {...props({
+          snapshot: inWriting,
+          projectNames: { ...names, 'p-garden': 'Garden' },
+          initialProject: 'p-garden',
+        })}
+      />,
+    );
+    // Other memories exist: not "No memories yet", and another choice is a tap away.
+    expect(screen.getByText('Nothing learned in Garden yet.')).toBeVisible();
+    expect(screen.queryByText('No memories yet')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Project: Garden' }));
+    expect(
+      screen.getAllByRole('menuitem').map((item) => item.textContent),
+    ).toEqual(['All memories', 'General memory', 'Writing · 1', 'Garden']);
+    await user.click(screen.getByRole('menuitem', { name: 'Writing · 1' }));
+    expect(phoneRows()).toEqual(['Alpha project']);
+  });
+
   it('a phone filters by project from a button beside the search, and the line above clears it (P11)', async () => {
     windowWidth(390);
     const user = userEvent.setup();
