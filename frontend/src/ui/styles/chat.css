@@ -4569,6 +4569,17 @@ button.attachment-tile-face:hover {
 .composer-voice .button.icon-button:hover {
   color: var(--text-primary);
 }
+/* Dictate or Talk that can't start yet (no speech model, no voice): a dimmed glyph, never the disabled box.
+   .button:disabled's fill and edge made them look pressed beside the live ones, heaviest in light. Talk still takes
+   a tap, to say why. */
+.composer-voice .button.icon-button:disabled,
+.composer-voice .button.icon-button[aria-disabled='true'],
+.composer-voice .button.icon-button[aria-disabled='true']:hover {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  color: var(--text-disabled);
+}
 /* Composer actions keep the 34px fine-pointer minimum of text controls. */
 .composer-queue-button.button,
 .composer-setup-model.button {
