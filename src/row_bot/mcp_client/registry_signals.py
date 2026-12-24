@@ -17,7 +17,9 @@ import logging
 import lzma
 from pathlib import Path
 
-SHIPPED = Path(__file__).with_name("registry_signals.json.xz")
+from row_bot.integrations import pack
+
+SHIPPED = pack.part("registry_signals.json.xz")
 SCHEMA = 1
 MAX_BYTES = 32 * 1024 * 1024
 log = logging.getLogger(__name__)

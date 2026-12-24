@@ -213,6 +213,22 @@ def test_stopping_the_download_installs_nothing(index):
     assert ffmpeg_runtime.download_state()["status"] == "stopped"
 
 
+def test_storage_waits_for_the_download_only_until_it_is_stopped(index, tmp_path):
+    from row_bot import downloads_location
+
+    index.serve(_wheel())
+    during = []
+
+    def stop():
+        during.append(downloads_location.plan(tmp_path / "models").problem)
+        raise ffmpeg_runtime.FfmpegStopped("Stopped.")
+
+    with pytest.raises(ffmpeg_runtime.FfmpegStopped):
+        ffmpeg_runtime.install(check=stop)
+    assert during == ["downloading"]
+    assert downloads_location.plan(tmp_path / "models").problem == ""
+
+
 def test_a_changed_program_is_no_longer_used(index):
     pin = index.serve(_wheel())
     found = ffmpeg_runtime.install()
