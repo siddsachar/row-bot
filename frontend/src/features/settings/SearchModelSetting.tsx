@@ -490,8 +490,7 @@ export function SearchModelMoved({
     state: 'unavailable',
     detail: "Row-Bot couldn't read the document index.",
   };
-  const modelMissing =
-    local && ['missing', 'partial'].includes(runtime.state);
+  const modelMissing = local && ['missing', 'partial'].includes(runtime.state);
   return (
     <>
       <SettingsStatus
