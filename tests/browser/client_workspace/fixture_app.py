@@ -6952,6 +6952,41 @@ def p4_document_removal(x_fixture_token: str = Header(default="")) -> dict:
     return {'document_id':job.id, 'name':job.original_name}
 
 
+_old_documents: list[str] = []
+
+
+@app.post("/__p4_fixture/old-document")
+def p4_old_document(x_fixture_token: str = Header(default="")) -> dict:
+    """A document from before 4.6.0: only its name in the library, its copy in the wiki vault and a memory."""
+    predecessor._authorize(x_fixture_token)
+    import json
+    from row_bot import documents, knowledge_graph as kg, wiki_vault
+    raw = wiki_vault.get_vault_path() / "raw"
+    if not all(Path(path).resolve().is_relative_to(predecessor.DATA.resolve())
+               for path in (raw, documents.PROCESSED_FILES_PATH)):
+        raise HTTPException(status_code=403, detail="Synthetic data scope required")
+    name = f"Synthetic old lease {len(_old_documents) + 1}.pdf"
+    _old_documents.append(name)
+    names = documents._strict_names(documents.PROCESSED_FILES_PATH) | {name}
+    documents.PROCESSED_FILES_PATH.write_text(json.dumps(sorted(names)), encoding="utf-8")
+    raw.mkdir(parents=True, exist_ok=True)
+    (raw / name).write_bytes(b"Synthetic copy of an old document.")
+    kg._skip_reindex = True
+    kg.save_entity("fact", f"Knowledge from {name}", "Synthetic document fact.", source=f"document:{name}")
+    return {"document_id": "", "name": name}
+
+
+@app.get("/__p4_fixture/old-document/{name}")
+def p4_old_document_copies(name: str, x_fixture_token: str = Header(default="")) -> dict:
+    """Where the vault has copies of it."""
+    predecessor._authorize(x_fixture_token)
+    from row_bot import wiki_vault
+    if name not in _old_documents:
+        raise HTTPException(status_code=404, detail="Unknown synthetic document")
+    raw = wiki_vault.get_vault_path() / "raw"
+    return {"in_raw": (raw / name).exists(), "set_aside": len(list(raw.glob(f".row-bot-retired/*/{name}")))}
+
+
 @app.get("/__p4_fixture/document-removal/{document_id}")
 def p4_document_removal_result(document_id: str, x_fixture_token: str = Header(default="")) -> dict:
     predecessor._authorize(x_fixture_token)
