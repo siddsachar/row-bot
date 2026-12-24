@@ -30,6 +30,16 @@ This page is for developers adding or correcting an app, a featured skill or a l
 
 Unmatched catalog entries stay browsable as **Community**. Never attach an entry by its name alone.
 
+## Changing A Catalog File Between Releases
+
+A release ships its catalog files as one signed pack, and Row-Bot refuses files that no longer match the signature. If `src/row_bot/integrations/catalog_pack.json` holds a signed manifest, the first change after that release marks the catalog as a development one, or the tests fail:
+
+```powershell
+uv run python scripts/catalog_pack.py develop
+```
+
+You never sign anything in a pull request: the owner signs the catalog when a release is prepared (see [the release process](https://github.com/siddsachar/row-bot/blob/main/docs/RELEASING.md#sign-the-app-catalog)). If you add a catalog file or change one's `schema_version`, update `PARTS` in `src/row_bot/integrations/pack.py` with it.
+
 ## Labels: Official, Reviewed, Built In, Community
 
 Every result carries one label, decided on the server by rule.

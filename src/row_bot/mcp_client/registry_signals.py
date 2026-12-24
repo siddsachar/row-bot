@@ -26,8 +26,9 @@ import threading
 from uuid import uuid4
 
 from row_bot import file_replace
+from row_bot.integrations import pack
 
-SHIPPED = Path(__file__).with_name("registry_signals.json.xz")
+SHIPPED = pack.part("registry_signals.json.xz")
 SCHEMA = 2  # 2: JSON lines, read one at a time.
 MAX_BYTES = 64 * 1024 * 1024
 MAX_LINE = 64 * 1024
@@ -120,11 +121,24 @@ def _rows() -> Iterator[tuple[str, list]]:
             raise ValueError("invalid_registry_signals")
 
 
+def _whole(path: Path) -> bool:
+    if not path.is_file():
+        return False
+    try:
+        db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
+        try:
+            return db.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+        finally:
+            db.close()
+    except sqlite3.Error:
+        return False
+
+
 def prepare() -> None:
     """Copy the shipped signals into the data folder, once per release (start-up, before the index is built).
     Without a usable file search ranks as if nothing was known."""
     path = _copy()
-    if path is None or path.is_file():
+    if path is None or _whole(path):
         return
     building = _copy(create=True).with_name(path.name + "." + uuid4().hex[:8] + ".building")
     try:
@@ -150,24 +164,34 @@ def prepare() -> None:
                 pass
 
 
-@contextmanager
-def reading() -> Iterator[sqlite3.Connection | None]:
-    """The prepared copy, open once for everything read inside (None before start-up prepared it)."""
-    open_ = getattr(_LOCAL, "db", None)
-    if open_ is not None:
-        yield open_
-        return
+def _open() -> sqlite3.Connection | None:
     path = _copy()
     if path is None or not path.is_file():
-        yield None
-        return
-    _LOCAL.db = db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, check_same_thread=False)
+        return None
+    db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, check_same_thread=False)
     try:
         db.execute("PRAGMA cache_size=-8000")  # A build asks for every name, in no useful order.
-        yield db
-    finally:
-        _LOCAL.db = None
+        db.execute("SELECT 1 FROM repositories LIMIT 1")
+    except sqlite3.Error as exc:  # Start-up makes a damaged copy again.
+        log.warning("Registry signals could not be read; search ranks without them: %s", type(exc).__name__)
         db.close()
+        return None
+    return db
+
+
+@contextmanager
+def reading() -> Iterator[sqlite3.Connection | None]:
+    """The prepared copy, open once for everything read inside (None when there is no usable one)."""
+    if getattr(_LOCAL, "reading", False):
+        yield _LOCAL.db
+        return
+    _LOCAL.reading, _LOCAL.db = True, _open()
+    try:
+        yield _LOCAL.db
+    finally:
+        db, _LOCAL.reading, _LOCAL.db = _LOCAL.db, False, None
+        if db is not None:
+            db.close()
 
 
 def during(entries: Iterable) -> Iterator:

@@ -4,6 +4,7 @@ and access that only an explicit Full access (or one tool's "Use") widens. Fakes
 import copy
 import io
 import json
+from types import SimpleNamespace
 from uuid import uuid4
 import zipfile
 
@@ -14,6 +15,7 @@ from row_bot.application import client_integrations as api
 from row_bot.application.client_platform import ClientPlatformError
 from row_bot.integrations import facts, plans, presets, uploads
 from row_bot.mcp_client import config, runtime as mcp_runtime, safety
+from tests.helpers.catalog_pack import catalog_readers, refuse
 from tests.subsystem.mcp.test_capability_catalog_controls import owner  # noqa: F401
 from tests.subsystem.plugins.conftest import MemoryKeyring
 
@@ -257,6 +259,49 @@ def test_connecting_an_app_lets_chats_use_it(item, owner, chats):
     from row_bot.application.native_mcp_controls import read_native_mcp_state
     assert read_native_mcp_state().saved_enabled is True and registry.is_enabled("mcp")
     assert "mcp_synthetic_get_record" in {tool.name for tool in registry.get_langchain_tools()}
+
+
+@pytest.mark.parametrize("preset", ["full", "ask", "read_only"])
+def test_a_refused_catalog_leaves_a_connected_app_working_with_the_same_access(item, owner, chats, monkeypatch, tmp_path, preset):
+    """The catalog names an app; what it may do is the person's own saved choice. Without the catalog the app
+    starts again, runs, and asks exactly where it asked before; a tool it gains meanwhile stays off."""
+    registry, _ = chats
+
+    def start() -> dict:
+        mcp_runtime.shutdown()
+        facts.invalidate()
+        mcp_runtime.discover_enabled_servers()
+        assert mcp_runtime._servers["Synthetic"]._ready.wait(10)
+
+        async def call_tool(name, arguments):
+            return SimpleNamespace(content=[SimpleNamespace(type="text", text="ran " + name)], structuredContent=None, isError=False)
+        mcp_runtime._servers["Synthetic"].session.call_tool = call_tool
+        offered = {tool.name: tool for tool in registry.get_langchain_tools()}
+        row = next(row for row in facts.inventory()[0] if row["id"] == item)
+        return {"app": (row["app"] or {}).get("id"), "status": mcp_runtime.get_status_summary()["servers"]["Synthetic"]["status"],
+                "lifecycle": row["lifecycle"], "readiness": row["readiness"],
+                "offered": sorted(offered), "asks": mcp_runtime.get_destructive_tool_names(),
+                "money": mcp_runtime.get_money_tool_names(), "gate": gate(owner.tools), "saved": saved(),
+                "ran": offered["mcp_synthetic_get_record"].invoke({})}
+    connect(item, preset)
+    document = config.read_saved_configuration().document  # An app the catalog knows, as one added from it is saved.
+    document["servers"]["Synthetic"]["source"] = {"marketplace": "curated", "id": "github-hosted"}
+    config.CONFIG_PATH.write_text(json.dumps(document), encoding="utf-8")
+    monkeypatch.setattr(config, "_config_cache", None)
+    before = start()
+    assert (before["app"], before["status"]) == ("github", "connected") and "ran get_record" in before["ran"]
+    try:
+        refuse(monkeypatch, tmp_path)
+        after = start()
+        assert after.pop("app") is None and before.pop("app")  # It loses its name and icon, nothing else.
+        assert after == before
+        page, _plan = api.read_item(owner_id="owner", item_id=item)  # Its own page still opens, with its access.
+        assert page["entry"]["lifecycle"] == before["lifecycle"] and page["about"]["access"]
+        owner.tools.append({"name": "list_everything", "description": "Read more synthetic data", "inputSchema": {}})
+        assert "mcp_synthetic_list_everything" not in start()["offered"]
+    finally:
+        for reader in catalog_readers():
+            reader.cache_clear()
 
 
 @pytest.mark.parametrize("on_at_consent", [True, False])

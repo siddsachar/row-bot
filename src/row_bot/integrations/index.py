@@ -309,6 +309,7 @@ def ensure() -> dict:
             shipped_key = None
         if current and _READY.get("key") == (current["file"], shipped_key):
             return current
+        registry_signals.prepare()  # Search reads them too, so a lost or damaged copy is made again without a build.
         try:
             shipped = registry_snapshot.read_header()
         except (OSError, ValueError, EOFError, lzma.LZMAError):

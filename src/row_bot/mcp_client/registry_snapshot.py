@@ -20,11 +20,13 @@ import re
 import time
 from urllib.parse import quote, urlencode
 
+from row_bot.integrations import pack
+
 if TYPE_CHECKING:
     from row_bot.mcp_client.marketplace import MarketplaceEntry
 
 SOURCE = "https://registry.modelcontextprotocol.io/v0.1/servers"
-SHIPPED = Path(__file__).with_name("registry_snapshot.jsonl.xz")
+SHIPPED = pack.part("registry_snapshot.jsonl.xz")
 SCHEMA = 4  # 4: recipes carry their declared inputs.
 MAX_RECORDS = 250_000
 MAX_BYTES = 160 * 1024 * 1024

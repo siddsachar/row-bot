@@ -121,6 +121,21 @@ def test_the_app_reads_the_shipped_file_and_ranks_without_it_when_it_is_missing_
     assert not list((tmp_path / "data").rglob("*.building"))
 
 
+@pytest.mark.parametrize("harm", [lambda path: path.unlink(), lambda path: path.write_bytes(b"torn" * 400)])
+def test_start_up_makes_a_lost_or_damaged_copy_again_without_building_the_index(local, monkeypatch, harm):
+    use_registry(monkeypatch, local, [listing("io.github.digest/subreddit-digest", "Subreddit digest",
+                                              repo="https://github.com/digest/subreddit-digest")],
+                 repositories={"github.com/digest/subreddit-digest": Repository(120, NOW, False, "", "MIT")})
+    before = index.current()
+    copy, = (local / "catalogs").glob("signals-*")
+    harm(copy)
+    assert search_catalog(kind="app", query="digest")["items"][0]["name"] == "Subreddit digest"  # Search still answers.
+    index._READY.clear()  # As at the next start.
+    index.ensure()
+    assert index.current() == before
+    assert search_catalog(kind="app", query="digest")["items"][0]["signals"]["stars"] == 120
+
+
 def test_a_new_release_replaces_the_prepared_signals(tmp_path, monkeypatch):
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
     for stars in (1, 22):
