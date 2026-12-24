@@ -92,9 +92,7 @@ describe('document upload retained staging', () => {
     const { session } = fixture();
     render(<DocumentUploads session={session} compact />);
     expect(screen.getByLabelText('Choose documents')).toBeEnabled();
-    expect(
-      screen.getByText('PDF, Word, EPUB… up to 256 MB'),
-    ).toBeVisible();
+    expect(screen.getByText('PDF, Word, EPUB… up to 256 MB')).toBeVisible();
     expect(screen.queryByText('Choose files…')).toBeNull();
   });
 
