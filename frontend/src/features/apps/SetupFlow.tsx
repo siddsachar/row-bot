@@ -485,7 +485,6 @@ function ReviewPanel({
   );
 }
 
-/** The plan's progress and the one thing it is waiting for, if anything. */
 /** A change whose end Row-Bot can't tell. Once Retry didn't settle it, setting the app up again does. */
 export function UnconfirmedBanner({
   name,
@@ -522,6 +521,7 @@ export function UnconfirmedBanner({
   );
 }
 
+/** The plan's progress and the one thing it is waiting for, if anything. */
 export function PlanProgress({
   control,
   name,

@@ -8,6 +8,7 @@ the vendor is decided by rule (``verified``), never by its name.
 """
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, field, fields
 from datetime import date
@@ -355,7 +356,8 @@ _ADDED = re.compile(r"^(?:my|the|official)|(?:mcp|server|app|api|ai|hq|official)
 
 
 def _words(text: str) -> list[str]:
-    """A name's words with its compatibility forms, invisible characters and accents taken away."""
+    """A name's words with its compatibility forms, invisible characters, accents and trademark signs taken away."""
+    text = re.sub("[\u2122\u00ae\u00a9\u2120\u2117]", "", text)  # Before NFKC, which writes the first as "TM".
     text = unicodedata.normalize("NFKD", unicodedata.normalize("NFKC", text))
     return re.findall(r"[^\W_]+", "".join(c for c in text if unicodedata.category(c) not in {"Cf", "Mn", "Me"}))
 
@@ -378,7 +380,22 @@ def _mixed(word: str) -> bool:
 
 @cache
 def _app_names() -> frozenset[str]:
-    return frozenset(map(plain, ["Row-Bot", *(app.name for app in catalog()[0].values())]))
+    """What no server may call itself, alone or among other words: the directory's apps and their publishers, Row-Bot,
+    and the names people trust most here."""
+    known = catalog()[0].values()
+    return frozenset(map(plain, ["Row-Bot", "Anthropic", "Claude", "OpenAI", "Gmail", *(app.name for app in known),
+                                 *(app.publisher for app in known if app.publisher)]))
+
+
+@cache
+def _product_names() -> frozenset[str]:
+    """Products the directory knows under one app and writes as a name ("OneDrive", never "email"). Many are ordinary
+    words too ("Reader", "Drive"), so only a title that says nothing else is one."""
+    known = catalog()[0].values()
+    owners = Counter(synonym for app in known for synonym in set(app.synonyms))
+    return frozenset(plain(synonym) for app in known for synonym in app.synonyms if owners[synonym] == 1 and any(
+        found.group()[0].isupper() for text in (app.summary, *app.example_prompts)
+        for found in re.finditer(rf"(?<=[\w,] ){re.escape(synonym)}(?!\w)", text, re.IGNORECASE)))
 
 
 def documented_tools(cfg: Mapping[str, Any]) -> tuple[str, ...]:
@@ -395,7 +412,11 @@ def says_an_app(title: str) -> bool:
     if any(map(_mixed, words)):
         return True
     said = {plain("".join(words[start:end])) for start in range(len(words)) for end in range(start + 1, len(words) + 1)}
-    return not _app_names().isdisjoint(said | {_ADDED.sub("", name) for name in said})
+    said |= {_ADDED.sub("", name) for name in said}
+    # "N0tion": a digit written for the letter it looks like, where that makes a name.
+    said |= {name.replace("0", "o").replace("1", one) for name in said if re.search("[a-z]", name) for one in "li"}
+    whole = plain(title)
+    return not _app_names().isdisjoint(said) or not _product_names().isdisjoint({whole, _ADDED.sub("", whole)})
 
 
 def verified(app: App | None, refs: list[str]) -> bool:

@@ -254,6 +254,10 @@ def test_where_each_customer_has_a_host_only_the_reviewed_template_is_the_vendor
     ("N\u043etion", False), ("\uff2e\uff4f\uff54\uff49\uff4f\uff4e", False), ("Not\u200bion", False), ("N\u00f6tion", False),
     ("N o t i o n", False), ("No-tion", False), ("\u13b6itHub", False), ("Not\u0131on", False), ("\u0274\u1d0f\u1d1b\u026a\u1d0f\u0274", False),
     ("\u0412\u043e\u0445", False),  # "Box", every letter Cyrillic.
+    ("Notion\u2122", False), ("Notion\u00ae notes", False), ("\u00a9 Notion", False),
+    ("N0tion", False), ("L1near", False), ("G1tHub", False), ("Studio 10", True), ("Notes 101", True),
+    ("Microsoft Support", False), ("OpenAI", False), ("Claude", False), ("Anthropic tools", False), ("Gmail helper", False),
+    ("OneDrive", False), ("Jira MCP", False), ("Drive", False), ("Feed reader", True), ("Office supplies", True),  # Ordinary words.
     ("Acm\u0435", False),  # A word of two alphabets says nothing it means to say.
     ("work", False), ("W o r k", False),  # nor another connection of the person's.
     ("", False),
