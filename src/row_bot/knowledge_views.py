@@ -1547,7 +1547,7 @@ def read_source_selection(kind: str, source_id: str) -> tuple[str, SourceSelecti
 
 def _empty_provenance(availability: str, entity_id: str = "") -> MemoryProvenance:
     return MemoryProvenance(
-        1, availability, entity_id, "", "other", None, None, None, "", "", "", "", None, "",
+        1, availability, entity_id, "", "other", None, None, None, "", (), "", "", None, "",
         "missing", (),
     )
 
