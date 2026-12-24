@@ -237,6 +237,15 @@ test('Knowledge says whether search works beside + Add (A2)', async ({
       ]);
       expect(Math.abs(added!.y - first!.y)).toBeLessThan(24);
       expect(added!.x + added!.width).toBeGreaterThan(row!.x + row!.width - 90);
+      // Two lines at most, beside the widest Scope there is.
+      const pill = header.locator('.search-health');
+      const widen = (width: string) =>
+        scope.evaluate((node, to) => {
+          (node as HTMLElement).style.width = to;
+        }, width);
+      await widen('240px');
+      expect((await pill.boundingBox())!.height).toBeLessThan(52);
+      await widen('');
       await assertNoOverflow(page);
       for (const appearance of ['light', 'dark'] as const) {
         await page.emulateMedia({ colorScheme: appearance });
