@@ -90,6 +90,7 @@ def test_wiki_vault_config_export_search_read_delete_and_stats(wiki_stack: dict[
     assert wiki_vault.get_vault_path() == vault.resolve()
 
     entity = _entity()
+    wiki_stack["kg"].restore_entities([entity])  # Row-Bot reads only the articles of memories it has.
     md_path = wiki_vault.export_entity(entity)
     assert md_path is not None
     assert md_path.exists()

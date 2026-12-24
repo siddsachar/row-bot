@@ -172,6 +172,19 @@ it('Delete all reads the saved catalog itself and runs the reviewed deletion', a
     side_effects: ['entities' as const],
     action_digest: 'c'.repeat(64),
     review_id: 'd'.repeat(64),
+    vault: {
+      folder: 'Kept notes',
+      notes: ['Ada'],
+      notes_count: 1,
+      unsynced: ['Bob'],
+      unsynced_count: 1,
+      whole: [],
+      whole_count: 0,
+      away: [],
+      away_count: 0,
+      synced: [],
+      synced_count: 0,
+    },
   };
   const maintenance: KnowledgeMaintenanceIO = {
     review: vi.fn(async () => review),
@@ -214,6 +227,10 @@ it('Delete all reads the saved catalog itself and runs the reviewed deletion', a
     name: 'Reviewed memory deletion',
   });
   expect(confirm).toHaveTextContent('599 memories will be removed.');
+  expect(confirm).toHaveTextContent(/are kept in “Kept notes”.*: Ada\./);
+  expect(confirm).toHaveTextContent(
+    /they stay in your vault with the deleted text until you delete them: Bob\./,
+  );
   fireEvent.click(
     within(confirm).getByRole('button', { name: 'Confirm permanent deletion' }),
   );

@@ -22,6 +22,7 @@ import {
   SettingsStatus,
   useTabForAnchor,
 } from './anatomy';
+import { VaultLeaves } from '../knowledge/vault-leaves';
 import WikiSettings, {
   type WikiSettingsSession,
 } from '../knowledge/WikiSettings';
@@ -414,6 +415,7 @@ export default function MemorySettings({
                 Row-Bot-managed Wiki files will be cleaned up; external files
                 are preserved.
               </p>
+              <VaultLeaves leaves={review.vault} gone="deleted" />
               <div className="actions">
                 <Button
                   disabled={Boolean(deletePending)}
