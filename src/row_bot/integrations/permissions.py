@@ -11,7 +11,7 @@ from collections.abc import Iterable, Mapping
 import re
 from typing import Any
 
-from row_bot.integrations import apps
+from row_bot.integrations import apps, facts
 from row_bot.mcp_client.safety import sanitize_name_component
 
 RECORD = "sign_in_scopes"  # The saved connection's key; an older Row-Bot keeps it without reading it.
@@ -57,9 +57,15 @@ def saved(cfg: Mapping[str, Any]) -> tuple[list[str], list[str]] | None:
     return (asked, granted) if asked or granted else None
 
 
+def _way(cfg: Mapping[str, Any]) -> tuple[apps.App, apps.Way] | None:
+    """The app and the reviewed way of what a connection really uses: an address left beside a local program's
+    command is never used, so it can't lend that program an app's rules."""
+    return apps.way_of(facts._in_use(dict(cfg)))
+
+
 def declared(cfg: Mapping[str, Any]) -> dict[str, Any]:
     """The scopes the connection's own reviewed way describes (name, label, reads), by name."""
-    found = apps.way_of(cfg)  # The app and its way.
+    found = _way(cfg)  # The app and its way.
     return {scope.name: scope for scope in found[1].scopes} if found else {}
 
 
@@ -83,7 +89,7 @@ def _things(text: str) -> set[str]:
 
 
 def _known(cfg: Mapping[str, Any], tool_name: str) -> list:
-    if not cfg.get("url"):
+    if not facts._in_use(dict(cfg)).get("url"):
         return []  # A local way is known by its package's name alone, which is too little to ask less often.
     return [scope for scope in declared(cfg).values() if _covers(scope, tool_name)]
 
@@ -92,9 +98,9 @@ def _likely(cfg: Mapping[str, Any], tool_name: str) -> list:
     """The permissions a tool the way doesn't place most likely needs, by what its name and their labels are about
     ("create_speech", "Make speech"). A guess: it may only make a tool ask more often, or let one the person ticked
     ask every time; it never lets a tool ask less often."""
-    if not cfg.get("url") or _known(cfg, tool_name):
+    if not facts._in_use(dict(cfg)).get("url") or _known(cfg, tool_name):
         return []
-    about = _things(tool_name) - _things(getattr(apps.way_of(cfg)[0], "name", "") if declared(cfg) else "")
+    about = _things(tool_name) - _things(getattr(_way(cfg)[0], "name", "") if declared(cfg) else "")
     shared = [(len(about & _things(scope.label)), scope) for scope in declared(cfg).values() if not scope.reads]
     most = max((count for count, _ in shared), default=0)
     return [scope for count, scope in shared if count and count == most]
@@ -111,7 +117,7 @@ def spending(cfg: Mapping[str, Any], tool_name: str, effect: str = "unknown") ->
     changes = effect == "mutation"
     found = [scope for scope in _known(cfg, tool_name) if scope.spends and (changes or not scope.changes)]
     if found:
-        return f"Uses your {apps.way_of(cfg)[0].name} credits: {_inside(label(found[0].name, declared(cfg)))}."[:256]
+        return f"Uses your {_way(cfg)[0].name} credits: {_inside(label(found[0].name, declared(cfg)))}."[:256]
     return said(cfg, tool_name, effect) if changes and _likely(cfg, tool_name) else ""
 
 
@@ -120,7 +126,7 @@ def said(cfg: Mapping[str, Any], tool_name: str, effect: str) -> str:
     the server doesn't say what it does. Words alone: they never decide how often a tool asks."""
     if effect in {"read_only", "interaction"} or not _spending(cfg, tool_name):
         return ""
-    return f"This may use your {apps.way_of(cfg)[0].name} credits."[:256]
+    return f"This may use your {_way(cfg)[0].name} credits."[:256]
 
 
 def may_spend(cfg: Mapping[str, Any], tool_name: str) -> bool:
@@ -154,7 +160,7 @@ def offered(cfg: Mapping[str, Any]) -> list[dict]:
 def makes(cfg: Mapping[str, Any]) -> bool:
     """Whether the app's main job is making or changing things, so looking things up alone can't do it. Only its
     reviewed way says so, never the server: the sheet then opens on the choice that can."""
-    found = apps.way_of(cfg)
+    found = _way(cfg)
     return bool(found) and found[1].makes is True
 
 

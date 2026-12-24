@@ -1100,7 +1100,7 @@ def _mcp_consent(ctx: Context, record: dict, step: dict) -> str:
         if recipe:
             revision = _revision(ctx, record)
             intent = {"operation": "import", "import_json": record["_hermes"]["import_json"]}
-            review = configuration.review_mcp_configuration_command(revision, intent, validate=ctx.validate)
+            review = configuration.review_mcp_configuration_command(revision, intent, validate=ctx.validate, own_install=True)
             return _mcp_command("mcp.configuration.save", configuration_revision=revision, intent=intent), review
         listed = MarketplaceEntry(**(record.get("_bundle_entry") or record["reference"]["entry"]))
         entry = listed
@@ -1111,11 +1111,11 @@ def _mcp_consent(ctx: Context, record: dict, step: dict) -> str:
             raise PlanError("plan_changed")
         revision = _revision(ctx, record)
         intent = {"operation": "import", "import_json": sources.import_json(entry)}
-        review = configuration.review_mcp_configuration_command(revision, intent, validate=ctx.validate)
+        review = configuration.review_mcp_configuration_command(revision, intent, validate=ctx.validate, own_install=True)
         return _mcp_command("mcp.configuration.save", configuration_revision=revision, intent=intent), review
     command, review = _once(record, "consent:save", build)
     result = configuration.execute_mcp_configuration_command(owner_id=ctx.mcp_owner_id, key=command["command_id"],
-        command=command, validate=ctx.validate, validate_review=_bound(review))
+        command=command, validate=ctx.validate, validate_review=_bound(review), own_install=True)
     _completed(result)
     record["server_id"] = result["mcp_configuration"]["server_ids"][0]
     record["installed_id"] = "mcp:" + record["server_id"]  # Where the saved connection lives from now on.

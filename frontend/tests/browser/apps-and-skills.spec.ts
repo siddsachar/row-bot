@@ -134,9 +134,11 @@ test('connect a hosted app with sign-in, then turn it off and remove it', async 
   await expect(
     consent.getByText('You sign in to Linear in your browser.'),
   ).toBeVisible();
-  // Looking things up is the default: changes are a choice.
+  // Looking things up is the default, in the words of the permissions Linear documents: changes are a choice.
   await expect(
-    consent.getByRole('radio', { name: /^Look things up Reads/ }),
+    consent.getByRole('radio', {
+      name: /^Look things up Read your workspace\. It can’t create and change items\./,
+    }),
   ).toBeChecked();
   await checkLayout(page, info, 'apps-consent');
   await approveSignIn(context, page, () =>

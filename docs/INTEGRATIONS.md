@@ -186,7 +186,14 @@ The domain package composes the owners above; it never replaces them.
   channel). Anything else is a community entry. The vendor badge comes only from
   rules: a Registry namespace that is a vendor domain reversed or
   `io.github.<vendor org>`, or a vendor endpoint. Shared hosting domains can never
-  be vendor domains. To add an app, add one record.
+  be vendor domains. Where a vendor lets customers put servers of their own at its
+  host, by path or query, the app lists it in `shared_hosts`: there only an
+  address of the app's reviewed ways is the vendor's, compared exactly, query and
+  headers included, and anything else shows like any unlisted server. Where each
+  customer has a host of their own, the reviewed address with its blank is the
+  vendor's only in the directory's recipe or the vendor's own listing, which leave
+  the blank to the person. A connection that loses the name this way keeps its
+  tools, access and sign-in. To add an app, add one record.
 - `index.py`: the local Registry mirror, a SQLite FTS5 index in `catalogs/` under the
   data folder. Start-up builds it from the shipped snapshot; an update builds a new
   generation and swaps one pointer. Searching only reads it.
@@ -200,7 +207,10 @@ The domain package composes the owners above; it never replaces them.
   read the list from `GET /api/v1/integrations/sources`. `skills.json` is the featured
   skills library: references to pinned folders in official and maintainer
   repositories, with each licence checked; nothing third-party is bundled.
-- `facts.py`: typed owner facts and status v2. `lifecycle` and `readiness` come with
+- `facts.py`: typed owner facts and status v2. A connection's name, icon and badge
+  come from what it reaches or runs. The catalog record it was added from counts
+  only while it is still at that record's address, and only Row-Bot's own installs
+  save which record that was. `lifecycle` and `readiness` come with
   every `blocker` and exactly one `next_action`. Static facts are indexed by owner
   fingerprints. Live runtime state, requirements and unfinished changes are applied
   on each read, and unfinished owner commands are reconciled there: settled when

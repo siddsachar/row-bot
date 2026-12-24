@@ -14,7 +14,7 @@ from typing import Literal
 FilesState = Literal["complete", "partial", "missing"]
 # The Settings page with the search model and its Download: its route and the name Settings shows for it
 # (application/client_self.SETTINGS_PAGES, frontend/src/features/settings/model.ts). Where it moves, change it here.
-SEARCH_MODEL_PAGE = ("documents", "Documents")
+SEARCH_MODEL_PAGE = ("models", "Models")
 SEARCH_MODEL_PLACE = f"Settings › {SEARCH_MODEL_PAGE[1]}"
 _WEIGHTS = ("model.safetensors", "pytorch_model.bin", "model.safetensors.index.json", "pytorch_model.bin.index.json")
 _TOKENIZER = ("tokenizer.json", "vocab.txt", "tokenizer.model")
@@ -31,8 +31,8 @@ def cache_roots() -> list[Path]:
         roots.append(Path(os.environ["HF_HOME"]) / "hub")
     elif os.environ.get("XDG_CACHE_HOME"):
         roots.append(Path(os.environ["XDG_CACHE_HOME"]) / "huggingface" / "hub")
-    elif os.environ.get("USERPROFILE"):
-        roots.append(Path(os.environ["USERPROFILE"]) / ".cache" / "huggingface" / "hub")
+    else:
+        roots.append(Path(os.path.expanduser("~")) / ".cache" / "huggingface" / "hub")
     return roots
 
 
