@@ -12,6 +12,8 @@ import {
   props,
 } from './knowledge-test-data';
 
+vi.mock('./KnowledgeDocuments', () => import('./knowledge-documents-standin'));
+
 describe('memory inspector', () => {
   it('loads escaped rich detail, exposes edit, and recovers from detail errors', async () => {
     const user = userEvent.setup();

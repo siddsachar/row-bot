@@ -13,9 +13,16 @@ import type {
   MemoryReviewRun,
 } from '../../api/types';
 import { OverlayProvider } from '../../ui/overlays';
-import MemoryReviewDialog from './MemoryReviewDialog';
+import MemoryReviewDialog, { MemoryReview } from './MemoryReviewDialog';
 import type { MemoryReviewIO } from './memory-review-io';
+import KnowledgeHome from '../home/KnowledgeHome';
+import { populated, props } from '../home/knowledge-test-data';
 import { wordDiff } from './memory-review-io';
+
+vi.mock(
+  '../home/KnowledgeDocuments',
+  () => import('../home/knowledge-documents-standin'),
+);
 
 const RUN = 'c'.repeat(32);
 const REVISION = 'd'.repeat(64);
@@ -340,6 +347,182 @@ describe('MemoryReviewDialog', () => {
       await screen.findByText(/Your chat model didn't answer/),
     ).toBeVisible();
     expect(io.begin).toHaveBeenCalledWith('ab'.repeat(16));
+  });
+});
+
+// Knowledge › Review holds the same flow inline (5.6 plan 3.3).
+describe('MemoryReview in Knowledge › Review', () => {
+  it('runs the clean-up inline and starts afresh after Done', async () => {
+    const io = fakeIO();
+    const onChanged = vi.fn();
+    render(
+      <OverlayProvider>
+        <MemoryReview io={io} onChanged={onChanged} />
+      </OverlayProvider>,
+    );
+    const region = screen.getByRole('region', { name: 'Clean-up suggestions' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(
+      await within(region).findByText(/Nothing changes until you approve it/),
+    ).toBeVisible();
+    await startReview();
+    fireEvent.click(screen.getByRole('button', { name: 'Review 3 changes' }));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Make 3 changes' }),
+    );
+    expect(
+      await screen.findByRole('heading', { name: 'Memory tidied up' }),
+    ).toBeVisible();
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(
+      await screen.findByRole('button', { name: 'Start review' }),
+    ).toBeVisible();
+  });
+});
+
+describe('a review left for another Knowledge view', () => {
+  type Snapshot = Parameters<typeof KnowledgeHome>[0]['snapshot'];
+  function knowledge(io: MemoryReviewIO, snapshot: Snapshot = populated) {
+    return (
+      <OverlayProvider>
+        <KnowledgeHome
+          {...props({
+            snapshot,
+            cleanUp: <MemoryReview io={io} refreshKey={snapshot?.revision} />,
+          })}
+        />
+      </OverlayProvider>
+    );
+  }
+  const view = (name: string) =>
+    fireEvent.click(screen.getByRole('radio', { name }));
+  const weather = () =>
+    screen.getByRole('checkbox', { name: 'Weather in Leeds' });
+  async function editedReview() {
+    view('Review');
+    await startReview();
+    fireEvent.click(weather());
+    fireEvent.click(screen.getByRole('button', { name: /^Edit .*Dentist/ }));
+    fireEvent.change(screen.getByRole('textbox', { name: /Dentist/ }), {
+      target: { value: 'Dentist on 18 November 2026.' },
+    });
+  }
+  function expectKept(io: MemoryReviewIO) {
+    expect(weather()).not.toBeChecked();
+    expect(
+      screen.getByDisplayValue('Dentist on 18 November 2026.'),
+    ).toBeVisible();
+    expect(io.begin).toHaveBeenCalledTimes(1);
+    expect(io.discard).not.toHaveBeenCalled();
+  }
+
+  it('asks the server nothing until Review is opened', async () => {
+    const io = fakeIO();
+    render(knowledge(io));
+    view('Activity');
+    expect(io.overview).not.toHaveBeenCalled();
+    view('Review');
+    await screen.findByRole('button', { name: 'Start review' });
+    expect(io.overview).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the suggestions, ticks and edits, out of reach while hidden', async () => {
+    const io = fakeIO();
+    render(knowledge(io));
+    await editedReview();
+    expect(
+      screen.getByText(/Leaving Knowledge drops this review/),
+    ).toBeVisible();
+    view('Memories');
+    expect(
+      screen.queryByRole('region', { name: 'Clean-up suggestions' }),
+    ).toBeNull();
+    const kept = screen.getByRole('region', {
+      name: 'Clean-up suggestions',
+      hidden: true,
+    });
+    expect(kept).not.toBeVisible();
+    expect(kept.closest('[hidden]')).not.toBeNull();
+    view('Review');
+    expectKept(io);
+  });
+
+  it('finishes a review that runs while another view is open', async () => {
+    let finish = (_: MemoryReviewRun) => {};
+    const io = fakeIO({
+      run: vi.fn(
+        () => new Promise<MemoryReviewRun>((resolve) => (finish = resolve)),
+      ),
+    });
+    render(knowledge(io));
+    view('Review');
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Start review' }),
+    );
+    await waitFor(() => expect(io.run).toHaveBeenCalled());
+    view('Activity');
+    finish(run());
+    await waitFor(() => expect(io.proposals).toHaveBeenCalled());
+    view('Review');
+    expect(
+      await screen.findByRole('list', { name: 'Remove suggestions' }),
+    ).toBeVisible();
+    expect(io.discard).not.toHaveBeenCalled();
+  });
+
+  it('keeps it through a refresh and a read that fails', async () => {
+    const io = fakeIO();
+    const { rerender } = render(knowledge(io));
+    await editedReview();
+    rerender(knowledge(io, { ...populated, revision: 'f'.repeat(64) }));
+    expectKept(io);
+    rerender(knowledge(io, { ...populated, availability: 'unavailable' }));
+    expect(
+      screen.queryByRole('region', { name: 'Clean-up suggestions' }),
+    ).toBeNull();
+    rerender(knowledge(io, null));
+    rerender(knowledge(io));
+    expectKept(io);
+  });
+
+  it('is dropped by leaving Knowledge', async () => {
+    const io = fakeIO();
+    const { unmount } = render(knowledge(io));
+    await editedReview();
+    view('Memories');
+    unmount();
+    expect(io.discard).toHaveBeenCalledExactlyOnceWith(RUN);
+  });
+
+  it('counts the memories again when they change before a review starts', async () => {
+    const io = fakeIO();
+    const { rerender } = render(knowledge(io));
+    view('Review');
+    await screen.findByText(/each of your 6 memories/);
+    vi.mocked(io.overview).mockResolvedValue(overview({ memories: 7 }));
+    rerender(knowledge(io, { ...populated, revision: 'f'.repeat(64) }));
+    expect(await screen.findByText(/each of your 7 memories/)).toBeVisible();
+    expect(io.discard).not.toHaveBeenCalled();
+  });
+
+  it('offers a new review when another one closed this one', async () => {
+    const io = fakeIO({
+      apply: vi.fn(async () => {
+        throw Object.assign(new Error('closed'), { code: 'review_expired' });
+      }),
+    });
+    render(knowledge(io));
+    view('Review');
+    await startReview();
+    fireEvent.click(screen.getByRole('button', { name: 'Review 3 changes' }));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Make 3 changes' }),
+    );
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Review again' }),
+    );
+    await waitFor(() => expect(io.begin).toHaveBeenCalledTimes(2));
   });
 });
 

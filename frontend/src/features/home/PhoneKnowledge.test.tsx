@@ -12,6 +12,8 @@ import {
   windowWidth,
 } from './knowledge-test-data';
 
+vi.mock('./KnowledgeDocuments', () => import('./knowledge-documents-standin'));
+
 describe('on a phone', () => {
   it('opens Documents from the memory list and from its empty state', async () => {
     windowWidth(390);
@@ -43,7 +45,6 @@ describe('on a phone', () => {
           onAdd,
           onDelete,
           onImport: vi.fn(),
-          onReview: vi.fn(),
           onDeleteMany: vi.fn(),
           onLifecycle: vi.fn(),
           listMemories: vi.fn(),
