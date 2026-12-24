@@ -1682,6 +1682,36 @@ it('stays on the latest row when the layout, not the reader, moves the transcrip
   ).toBeInTheDocument();
 });
 
+it('an empty chat taller than its space fades where it hides more, and has no Latest to go to', async () => {
+  idleConversation();
+  vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(
+    function (this: HTMLElement) {
+      return this.classList.contains('transcript') ? 560 : 0;
+    },
+  );
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(
+    function (this: HTMLElement) {
+      return this.classList.contains('transcript') ? 480 : 0;
+    },
+  );
+  await act(async () => {
+    conversation();
+  });
+  expect(screen.getByRole('group', { name: 'Example prompts' })).toBeVisible();
+  const log = screen.getByRole('log');
+  expect(log).toHaveAttribute('data-clipped', 'end');
+  // Halfway down, both edges hide some, and there is no Latest pill to cover
+  // the last suggestion.
+  log.scrollTop = 40;
+  fireEvent.scroll(log);
+  expect(log).toHaveAttribute('data-clipped', 'both');
+  expect(screen.queryByRole('button', { name: 'Latest messages' })).toBeNull();
+  log.scrollTop = 80;
+  fireEvent.scroll(log);
+  expect(log).toHaveAttribute('data-clipped', 'start');
+  expect(screen.queryByRole('button', { name: 'Latest messages' })).toBeNull();
+});
+
 it('preserves an older history position and follows the newest window after leaving history or switching conversation', async () => {
   activeConversation();
   transcriptGeometry();

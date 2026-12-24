@@ -1805,6 +1805,42 @@ export default function Conversation({
       observer.disconnect();
     };
   }, [id, state.history, state.loadingConversation, hasLiveTranscript]);
+  // An empty chat taller than its space (a phone, with the Waiting strip under
+  // it) fades at the edge that hides more of it, so a suggestion cut at the
+  // edge reads as more to scroll to, never as covered. Its live transcript
+  // keeps to the latest instead.
+  const [emptyClipped, setEmptyClipped] = useState('');
+  useLayoutEffect(() => {
+    const transcript = transcriptRef.current;
+    if (!transcript || hasLiveTranscript) {
+      setEmptyClipped('');
+      return;
+    }
+    const measure = () => {
+      const above = transcript.scrollTop > 1;
+      const below =
+        transcript.scrollHeight -
+          transcript.clientHeight -
+          transcript.scrollTop >
+        1;
+      setEmptyClipped(
+        above && below ? 'both' : above ? 'start' : below ? 'end' : '',
+      );
+    };
+    measure();
+    transcript.addEventListener('scroll', measure, { passive: true });
+    const observer =
+      typeof ResizeObserver === 'function'
+        ? new ResizeObserver(measure)
+        : undefined;
+    observer?.observe(transcript);
+    if (transcriptContentRef.current)
+      observer?.observe(transcriptContentRef.current);
+    return () => {
+      transcript.removeEventListener('scroll', measure);
+      observer?.disconnect();
+    };
+  }, [id, hasLiveTranscript]);
   useEffect(() => {
     if (
       focusConversationId &&
@@ -4281,6 +4317,7 @@ export default function Conversation({
             // Busy while the messages above the newest are still to be drawn.
             aria-busy={olderWaiting || undefined}
             className="transcript"
+            data-clipped={emptyClipped || undefined}
             ref={transcriptRef}
             tabIndex={0}
             onScroll={(event) => {
@@ -4715,7 +4752,9 @@ export default function Conversation({
           </div>
           {learningChat.sheet}
           {skillOffers.sheet}
-          {(state.history || showLatest) && (
+          {/* A chat with no messages yet has no latest to go to: scrolled, its
+              pill sat over the last suggestion on a phone. */}
+          {(state.history || (showLatest && hasLiveTranscript)) && (
             <button
               type="button"
               className="latest-pill"

@@ -271,6 +271,22 @@ button.conversation-waiting-chip:hover {
   line-height: var(--type-line-reading);
   container: transcript / inline-size;
 }
+/* An empty chat taller than its space fades where it hides more (Conversation). */
+.transcript[data-clipped='end'] {
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent);
+}
+.transcript[data-clipped='start'] {
+  mask-image: linear-gradient(to bottom, transparent, #000 40px);
+}
+.transcript[data-clipped='both'] {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    #000 40px,
+    #000 calc(100% - 40px),
+    transparent
+  );
+}
 .transcript:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: -2px;

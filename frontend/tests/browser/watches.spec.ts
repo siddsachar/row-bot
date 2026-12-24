@@ -214,6 +214,95 @@ test('/watch with a page sets a watch at once, with no model call, and the palet
   expect((await fixtureState(page)).calls).toHaveLength(before);
 });
 
+/** Whether the middle of `target` is what a tap there reaches: nothing covers it. */
+function reachable(target: Locator) {
+  return target.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    const hit = document.elementFromPoint(
+      box.left + box.width / 2,
+      box.top + box.height / 2,
+    );
+    return Boolean(hit && (hit === element || element.contains(hit)));
+  });
+}
+
+test('on a phone the Waiting strip covers nothing: an empty chat scrolls on under a fade, a chat keeps its last reply above it', async ({
+  page,
+}, info) => {
+  await page.setViewportSize(PHONE);
+  const conversation = await newConversation(page);
+  // Two watches: a compact line each.
+  await seed(page, conversation, 'capped', 'command');
+  await seed(page, conversation, 'trouble');
+  const strip = page.getByRole('region', { name: 'Waiting', exact: true });
+  const rows = strip.locator('.waits-compact-row');
+  await expect(rows).toHaveCount(2);
+  await dismissNotices(page);
+  const transcript = page.getByRole('log', { name: 'Conversation' });
+  const more = page.getByRole('button', { name: 'More ideas' });
+  const hides = () =>
+    transcript.evaluate(
+      (element) => element.scrollHeight > element.clientHeight + 1,
+    );
+  // The fade shows only where something is hidden: with all of it in sight,
+  // none.
+  if (await hides())
+    await expect(transcript).toHaveAttribute('data-clipped', 'end');
+  else await expect(transcript).not.toHaveAttribute('data-clipped');
+  // On a short phone the suggestions run on under the strip: the cut edge
+  // fades, and nothing sits on them.
+  await page.setViewportSize({ width: 375, height: 667 });
+  await expect.poll(hides).toBe(true);
+  await expect(transcript).toHaveAttribute('data-clipped', 'end');
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await screenshot(page, info, `watch-strip-empty-chat-phone-${appearance}`);
+  }
+  await transcript.evaluate((element) =>
+    element.scrollTo(0, element.scrollHeight),
+  );
+  await expect(transcript).toHaveAttribute('data-clipped', 'start');
+  await expect(more).toBeInViewport({ ratio: 1 });
+  expect(await reachable(more)).toBe(true);
+  // A chat with no messages has no Latest to go to.
+  await expect(
+    page.getByRole('button', { name: 'Latest messages' }),
+  ).toHaveCount(0);
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await screenshot(
+      page,
+      info,
+      `watch-strip-empty-chat-end-phone-${appearance}`,
+    );
+  }
+  await page.emulateMedia({ colorScheme: 'light' });
+
+  // A chat of three exchanges, on a short phone, opens at its last reply,
+  // whole above the strip.
+  const seeded = await page.request.post('/__b1_fixture/seed', {
+    headers: fixtureHeaders(),
+  });
+  expect(seeded.ok(), await seeded.text()).toBe(true);
+  await seed(page, 'b1-workshop-chat', 'capped', 'command');
+  await seed(page, 'b1-workshop-chat', 'trouble');
+  await page.setViewportSize({ width: 375, height: 667 });
+  await page.goto('/app-v2/conversations/b1-workshop-chat');
+  await expect(rows).toHaveCount(2);
+  const last = page
+    .getByRole('article', { name: 'Row-Bot message' })
+    .last()
+    .getByText('Welcome, neighbours');
+  await expect(last).toBeInViewport({ ratio: 1 });
+  expect(await reachable(last)).toBe(true);
+  await expect(transcript).not.toHaveAttribute('data-clipped');
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await screenshot(page, info, `watch-strip-chat-end-phone-${appearance}`);
+  }
+  await page.emulateMedia({ colorScheme: 'light' });
+});
+
 test('an ended watch offers to become a workflow; saving the workflow puts the watch away', async ({
   page,
 }, info) => {
