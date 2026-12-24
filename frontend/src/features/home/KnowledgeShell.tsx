@@ -304,6 +304,8 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
             : 'idle';
   const hasGraph =
     snapshot?.availability === 'available' && snapshot.total_entities > 0;
+  // Documents need no memories: what the map says of itself stays off them.
+  const aboutMemories = view !== 'documents';
 
   // Settings' links to the documents land here on a phone too (C1), until
   // the phone's Knowledge screen offers them itself (E2).
@@ -332,6 +334,20 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
           label="Knowledge controls"
           className="knowledge-controls"
         >
+          {!hasGraph && !aboutMemories && (
+            <>
+              <Segmented
+                label="Knowledge view"
+                size="sm"
+                value={view}
+                onChange={setView}
+                options={views.filter((item) =>
+                  ['graph', 'documents'].includes(item.value),
+                )}
+              />
+              <ToolbarSeparator />
+            </>
+          )}
           {hasGraph && (
             <>
               <KnowledgeSearch
@@ -445,7 +461,7 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
         Knowledge
       </h2>
       <div className="knowledge-stage" ref={setStage}>
-        {error && (
+        {aboutMemories && error && (
           <div className="knowledge-stage-message" role="alert">
             <strong>Knowledge could not be refreshed</strong>
             <p>{error}</p>
@@ -454,12 +470,12 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
             </Button>
           </div>
         )}
-        {loading && !snapshot && !error && (
+        {aboutMemories && loading && !snapshot && !error && (
           <p className="knowledge-stage-message" role="status">
             Loading knowledge graph…
           </p>
         )}
-        {snapshot && snapshot.availability !== 'available' && (
+        {aboutMemories && snapshot && snapshot.availability !== 'available' && (
           <div className="knowledge-stage-message">
             <strong>Knowledge unavailable</strong>
             <p>{availabilityCopy(snapshot.availability)}</p>
@@ -468,7 +484,8 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
             </Button>
           </div>
         )}
-        {snapshot?.availability === 'available' &&
+        {aboutMemories &&
+          snapshot?.availability === 'available' &&
           snapshot.total_entities === 0 && (
             <div className="knowledge-stage-message">
               <Network size={22} aria-hidden />
