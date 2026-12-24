@@ -6,6 +6,7 @@ import type {
   IntegrationDetail,
   IntegrationEntry,
   InstallPlan,
+  TraceAppRef,
 } from '../../api/types';
 import type { ClientPlatform } from '../../platform';
 import { RuntimeContext } from '../../runtime';
@@ -112,6 +113,7 @@ function show(
   controller: Record<string, unknown>,
   onContinue = vi.fn(),
   allowChanges = false,
+  apps?: TraceAppRef[],
 ) {
   const fake = {
     integrationIcons: vi.fn(async () => ({ schema_version: 1, items: [] })),
@@ -123,14 +125,16 @@ function show(
     >
       <MemoryRouter>
         <ChatConnect
-          apps={[
-            {
-              item_id: 'mcp:curated:notion',
-              name: 'Notion',
-              icon: 'letter:N',
-              ...(allowChanges ? { allow_changes: true } : {}),
-            },
-          ]}
+          apps={
+            apps ?? [
+              {
+                item_id: 'mcp:curated:notion',
+                name: 'Notion',
+                icon: 'letter:N',
+                ...(allowChanges ? { allow_changes: true } : {}),
+              },
+            ]
+          }
           onContinue={onContinue}
         />
       </MemoryRouter>
@@ -394,5 +398,111 @@ it('names a channel as one, beside connecting the same app', async () => {
   expect(within(channel).getByRole('link', { name: 'Set up' })).toHaveAttribute(
     'href',
     '/settings/apps/item?id=builtin%3Achannel%3Aslack&edit=1',
+  );
+});
+
+const spotify = (id: string, publisher: string): TraceAppRef => ({
+  item_id: `mcp:official:${id}`,
+  name: 'Spotify MCP',
+  icon: 'letter:S',
+  publisher,
+  no_app_from: 'Spotify',
+});
+
+it('says a service has no app of its own, and who made each community server', async () => {
+  show(
+    {
+      integrationDetail: vi.fn(async ({ item_id }: { item_id: string }) =>
+        detail(
+          entry({
+            id: item_id,
+            name: 'Spotify MCP',
+            app: null,
+            verified: false,
+            label: 'community',
+            source: 'official',
+            description: 'Trends for Spotify songs.',
+            publisher: `${item_id.split(':')[2]} on GitHub`,
+            not_made_by: 'Spotify',
+          }),
+        ),
+      ),
+    },
+    vi.fn(),
+    false,
+    [spotify('fan', 'fan on GitHub'), spotify('other', 'other on GitHub')],
+  );
+  expect(
+    screen.getByText(
+      'Spotify has no app of its own. These are community servers, not made by Spotify.',
+    ),
+  ).toBeVisible();
+  // Two rows of one name are told apart by who publishes them.
+  for (const who of ['fan', 'other'])
+    expect(
+      await screen.findByText(
+        `Community · ${who} on GitHub · Not made by Spotify`,
+      ),
+    ).toBeVisible();
+});
+
+it('names the publisher even while, or when, the app’s details can’t be read', async () => {
+  show(
+    { integrationDetail: vi.fn(() => Promise.reject(new Error('offline'))) },
+    vi.fn(),
+    false,
+    [
+      {
+        item_id: 'mcp:official:el',
+        name: 'ElevenLabs',
+        icon: 'letter:E',
+        publisher: 'elevenlabs.io',
+      },
+    ],
+  );
+  expect(await screen.findByText('by elevenlabs.io')).toBeVisible();
+});
+
+it('opens Advanced for a vendor’s app Row-Bot can’t set up by itself', async () => {
+  show({
+    integrationDetail: vi.fn(async () =>
+      detail(
+        entry({
+          compatibility: 'unsupported',
+          next_action: { kind: 'none', label: '' },
+        }),
+      ),
+    ),
+  });
+  expect(
+    await screen.findByRole('link', { name: 'Set up in Advanced' }),
+  ).toHaveAttribute('href', '/settings/apps/custom?edit=1');
+  expect(screen.getByRole('link', { name: 'Details' })).toBeVisible();
+  expect(screen.getByText(/can’t set this up by itself/)).toBeVisible();
+});
+
+it('says what a lone community server does, and doesn’t push it as the answer', async () => {
+  show(
+    {
+      integrationDetail: vi.fn(async () =>
+        detail(
+          entry({
+            id: 'mcp:official:fan',
+            app: null,
+            verified: false,
+            label: 'community',
+            description: 'Trends for Spotify songs.',
+            not_made_by: 'Spotify',
+          }),
+        ),
+      ),
+    },
+    vi.fn(),
+    false,
+    [spotify('fan', 'fan on GitHub')],
+  );
+  expect(await screen.findByText('Trends for Spotify songs.')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Connect' })).not.toHaveClass(
+    /primary/,
   );
 });

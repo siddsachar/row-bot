@@ -1432,7 +1432,8 @@ def _setup_guidance(tool_names: list[str]) -> str:
             "APPS: if the work needs an app, account or channel you have no tool for (email, a calendar, "
             "Notion, a messaging channel), or needs an app to do what it can't yet (the turn context lists them), "
             "call suggest_apps (changes: true for that) so the person gets a card to "
-            "connect it or allow more, then stop; don't just say the app or its tool can't. Only the person "
+            "connect it or allow more, then stop; don't just say the app or its tool can't. When the "
+            "person names an app or service, the need is its name alone (\"ElevenLabs\"), not the task. Only the person "
             "connects apps; never suggest installing anything another way."
         )
     return (" " + " ".join(parts)) if parts else ""

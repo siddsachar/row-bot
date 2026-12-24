@@ -2509,6 +2509,7 @@ export type IntegrationEntry = {
   "method"?: "hosted_sign_in" | "api_key" | "hosted" | "local" | "built_in" | "";
   "name": string;
   "next_action": IntegrationNextAction;
+  "not_made_by"?: string;
   "parent_id": string | null;
   "publisher": string;
   "readiness": "ready" | "needs_setup" | "needs_sign_in" | "needs_key" | "needs_runtime" | "needs_app" | "working" | "attention" | null;
@@ -6423,6 +6424,8 @@ export type TraceAppRef = {
   "icon": string;
   "item_id": string;
   "name": string;
+  "no_app_from"?: string;
+  "publisher"?: string;
   "tool"?: string;
   "view"?: boolean;
 };
@@ -15443,6 +15446,7 @@ const wireDefs: Record<string, any> = {
 "method": {"default":"","enum":["","api_key","built_in","hosted","hosted_sign_in","local"],"title":"Method","type":"string"},
 "name": {"maxLength":256,"title":"Name","type":"string"},
 "next_action": {"$ref":"#/$defs/IntegrationNextAction"},
+"not_made_by": {"default":"","maxLength":128,"title":"Not Made By","type":"string"},
 "parent_id": {"anyOf":[{"maxLength":512,"type":"string"},{"type":"null"}],"title":"Parent Id"},
 "publisher": {"maxLength":160,"title":"Publisher","type":"string"},
 "readiness": {"anyOf":[{"enum":["attention","needs_app","needs_key","needs_runtime","needs_setup","needs_sign_in","ready","working"],"type":"string"},{"type":"null"}],"title":"Readiness"},
@@ -22414,6 +22418,8 @@ const wireDefs: Record<string, any> = {
 "icon": {"maxLength":128,"title":"Icon","type":"string"},
 "item_id": {"maxLength":512,"minLength":1,"title":"Item Id","type":"string"},
 "name": {"maxLength":128,"title":"Name","type":"string"},
+"no_app_from": {"default":"","maxLength":128,"title":"No App From","type":"string"},
+"publisher": {"default":"","maxLength":160,"title":"Publisher","type":"string"},
 "tool": {"default":"","maxLength":128,"title":"Tool","type":"string"},
 "view": {"default":false,"title":"View","type":"boolean"},
 },

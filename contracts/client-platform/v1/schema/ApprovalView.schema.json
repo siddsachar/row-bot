@@ -475,6 +475,18 @@
           "title": "Name",
           "type": "string"
         },
+        "no_app_from": {
+          "default": "",
+          "maxLength": 128,
+          "title": "No App From",
+          "type": "string"
+        },
+        "publisher": {
+          "default": "",
+          "maxLength": 160,
+          "title": "Publisher",
+          "type": "string"
+        },
         "tool": {
           "default": "",
           "maxLength": 128,

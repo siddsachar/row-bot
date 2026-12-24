@@ -22,6 +22,9 @@ export default function ChatConnect({
   apps: TraceAppRef[];
   onContinue(): void;
 }) {
+  // A service with no app of its own: said first, so a community server is never taken for its.
+  const without = apps[0]?.no_app_from;
+  const alone = without && apps.every((app) => app.no_app_from === without);
   return (
     <div
       className="transcript-card chat-connect"
@@ -30,15 +33,16 @@ export default function ChatConnect({
       aria-label="Apps to connect"
     >
       <span className="chat-connect-intro">
-        Row-Bot can do this with{' '}
-        {apps.length > 1 ? 'one of these apps' : 'an app'}.
+        {alone
+          ? `${without} has no app of its own. ${apps.length > 1 ? 'These are community servers' : 'This is a community server'}, not made by ${without}.`
+          : `Row-Bot can do this with ${apps.length > 1 ? 'one of these apps' : 'an app'}.`}
       </span>
       <ul className="chat-connect-apps">
         {apps.map((app) => (
           <SuggestedApp
             key={app.item_id}
             app={app}
-            choice={apps.length > 1}
+            choice={apps.length > 1 || Boolean(app.no_app_from)}
             onContinue={onContinue}
           />
         ))}
@@ -53,7 +57,7 @@ function SuggestedApp({
   onContinue,
 }: {
   app: TraceAppRef;
-  /** One of several: each says what it does, and none is pushed as the answer. */
+  /** One of several, or a community server: it says what it does, and isn't pushed as the answer. */
   choice: boolean;
   onContinue(): void;
 }) {
@@ -98,6 +102,9 @@ function SuggestedApp({
     (access.limited ||
       (access.preset === 'read_only' &&
         access.tools.some((tool) => tool.effect !== 'read_only')));
+  // Its own app, but one Row-Bot can't set up by itself: its page and the custom connection, never a lookalike.
+  const byHand =
+    entry?.compatibility === 'unsupported' && entry.lifecycle === 'available';
   const label = `${name}${status ? `, ${status[1]}` : ''}`;
   return (
     <li className="chat-connect-app" aria-label={label}>
@@ -115,8 +122,19 @@ function SuggestedApp({
           {choice && entry?.description && (
             <span className="chat-connect-about">{entry.description}</span>
           )}
+          {byHand && (
+            <span className="chat-connect-about">
+              Row-Bot can’t set this up by itself. You can add it in Advanced.
+            </span>
+          )}
           <span className="app-card-meta">
-            {entry && <Publisher entry={entry} />}
+            {entry ? (
+              <Publisher entry={entry} />
+            ) : (
+              app.publisher && (
+                <span className="app-publisher">by {app.publisher}</span>
+              )
+            )}
             {status && (
               <StatusDot tone={status[0]} label={status[1]} showLabel />
             )}
@@ -126,7 +144,14 @@ function SuggestedApp({
           <Link className="button ghost" to={idPath('app', itemId)}>
             Details
           </Link>
-          {readsOnly ? (
+          {byHand ? (
+            <Link
+              className={`button ${variant}`}
+              to="/settings/apps/custom?edit=1"
+            >
+              Set up in Advanced
+            </Link>
+          ) : readsOnly ? (
             <Button
               variant="primary"
               disabled={control.busy || Boolean(control.plan)}

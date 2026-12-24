@@ -306,6 +306,12 @@
         "next_action": {
           "$ref": "#/$defs/IntegrationNextAction"
         },
+        "not_made_by": {
+          "default": "",
+          "maxLength": 128,
+          "title": "Not Made By",
+          "type": "string"
+        },
         "parent_id": {
           "anyOf": [
             {
