@@ -8,11 +8,10 @@ user's catalog update) reads the Registry: read-only, paginated and polite.
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator, MutableMapping
 from dataclasses import asdict
 from typing import TYPE_CHECKING
 import hashlib
-import io
 import json
 import lzma
 import math
@@ -28,23 +27,38 @@ if TYPE_CHECKING:
 
 SOURCE = "https://registry.modelcontextprotocol.io/v0.1/servers"
 SHIPPED = pack.part("registry_snapshot.jsonl.xz")
-SCHEMA = 4  # 4: recipes carry their declared inputs.
+SCHEMA = 5  # 4: recipes carry their declared inputs. 5: what a record's name says isn't repeated, and some are left out.
 MAX_RECORDS = 250_000
 MAX_BYTES = 160 * 1024 * 1024
+MAX_LINE = 1024 * 1024
 MAX_AGE = 7 * 24 * 3600
 _FIXED = {"source": "official", "classification": "official-registry"}
 
 
 def compact(entry: MarketplaceEntry) -> dict:
-    """A record without its fixed and empty fields (every default is empty); a declared input keeps
-    only what differs from a declaration's defaults."""
+    """A record without its fixed and empty fields (every default is empty), or what its name, version and
+    recipe already say; a declared input keeps only what differs from a declaration's defaults."""
     row = {key: value for key, value in asdict(entry).items() if key not in _FIXED and value not in ("", None, [], {}, False)}
     if (row.get("install") or {}).get("inputs"):
         row["install"] = {**row["install"], "inputs": [
             {key: value for key, value in item.items() if key in {"key", "target", "name"} or not (
                 value in ("", [], False) or (key == "format" and value == "string") or (key == "label" and value == item["name"]))}
             for item in row["install"]["inputs"]]}
+    said = _said(row)
+    row = {key: value for key, value in row.items() if value != said.get(key)}
+    if (row.get("metadata") or {}).get("status") == "active" and said:
+        row["metadata"] = {key: value for key, value in row["metadata"].items() if key != "status"}
     return row
+
+
+def _said(row: dict) -> dict:
+    """What a Registry record's name, version and recipe already say."""
+    metadata = row.get("metadata") or {}
+    name = metadata.get("canonical_name")
+    if not name:
+        return {}
+    return {"id": f"{name}@{metadata.get('version', '')}", "publisher": name.split("/", 1)[0],
+            "transport": (row.get("install") or {}).get("transport", "")}
 
 
 def expand(row: dict) -> MarketplaceEntry:
@@ -54,18 +68,22 @@ def expand(row: dict) -> MarketplaceEntry:
         row = {**row, "install": {**row["install"], "inputs": [
             declaration(item["key"], **{key: value for key, value in item.items() if key != "key"})
             for item in row["install"]["inputs"]]}}
+    if said := _said(row):
+        row = {**said, **row, "metadata": {"status": "active", **row["metadata"]}}
     return MarketplaceEntry(**{"description": "", **row, **_FIXED})
 
 
 def build_snapshot(entries: Iterable[MarketplaceEntry], *, captured_at: float, watermark: str = "",
-                   complete: bool = True) -> bytes:
-    """Reproducible normalized metadata, with no package contents or execution."""
+                   complete: bool = True, left_out: dict[str, int] | None = None) -> bytes:
+    """Reproducible normalized metadata, with no package contents or execution. ``left_out`` counts what
+    ``registry_rules`` left out, by reason, once it was applied."""
     by_name = {(entry.metadata or {}).get("canonical_name") or entry.id: entry for entry in entries}
     lines = [json.dumps(compact(by_name[name]), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
              for name in sorted(by_name)]
     body = "\n".join(lines).encode("utf-8")
     header = {"schema_version": SCHEMA, "source": SOURCE, "api_version": "v0.1", "captured_at": captured_at,
-              "watermark": watermark, "complete": complete, "count": len(lines), "digest": hashlib.sha256(body).hexdigest()}
+              "watermark": watermark, "complete": complete, "count": len(lines), "digest": hashlib.sha256(body).hexdigest(),
+              **({"left_out": left_out} if left_out is not None else {})}
     text = json.dumps(header, sort_keys=True, separators=(",", ":")).encode("utf-8") + b"\n" + body + b"\n"
     return lzma.compress(text, format=lzma.FORMAT_XZ, check=lzma.CHECK_CRC64, preset=6 | lzma.PRESET_EXTREME)
 
@@ -95,22 +113,36 @@ def read_header(path: Path | None = None) -> dict:
         return _header(stream.readline(65536))
 
 
-def read_snapshot(path: Path | None = None) -> dict:
-    """Every record of an intact snapshot; a changed or oversized one is refused."""
+def records(path: Path | None = None) -> Iterator[MarketplaceEntry]:
+    """A snapshot's records in name order, one at a time: memory never grows with the Registry.
+
+    A changed or oversized snapshot raises, at the latest after its last record, so nothing made
+    from these records may be used before they are all read."""
     path = path or SHIPPED
     if path.is_symlink():
         raise ValueError("invalid_registry_snapshot")
+    digest, count, left = hashlib.sha256(), 0, MAX_BYTES
     with lzma.open(path, "rb") as stream:
-        data = stream.read(MAX_BYTES + 1)
-    if len(data) > MAX_BYTES:
-        raise ValueError("invalid_registry_snapshot")
-    first, _, body = data.partition(b"\n")
-    header, body = _header(first), body.removesuffix(b"\n")
-    if hashlib.sha256(body).hexdigest() != header["digest"]:
+        header = _header(stream.readline(65536))
+        while line := stream.readline(MAX_LINE + 1):
+            left -= len(line)
+            if len(line) > MAX_LINE or left < 0:
+                raise ValueError("invalid_registry_snapshot")
+            line = line.removesuffix(b"\n")
+            if not line and not count:
+                break  # A snapshot of no records ends in an empty line.
+            digest.update((b"\n" if count else b"") + line)
+            count += 1
+            yield expand(json.loads(line))
+    if digest.hexdigest() != header["digest"]:
         raise ValueError("registry_snapshot_digest_changed")
-    entries = [expand(json.loads(line)) for line in io.BytesIO(body)] if body else []
-    if len(entries) != header["count"]:
+    if count != header["count"]:
         raise ValueError("invalid_registry_snapshot")
+
+
+def read_snapshot(path: Path | None = None) -> dict:
+    """Every record of an intact snapshot at once, for release preparation; the app reads ``records``."""
+    header, entries = read_header(path), list(records(path))
     stale = time.time() - header["captured_at"] > MAX_AGE
     return {**header, "entries": entries, "status": "stale" if stale else "cached"}
 
@@ -138,17 +170,19 @@ def _retry_after(exc: Exception, attempt: int) -> float | None:
 
 def sync(*, since: str = "", etag: str = "", cancelled: Callable[[], bool] = lambda: False,
          get: Callable[[str, dict, dict], bytes] | None = None, sleep: Callable[[float], None] | None = None,
-         pause: float = 0.25, max_pages: int = 2500, deadline: float = 2700) -> dict:
+         pause: float = 0.25, max_pages: int = 2500, deadline: float = 2700,
+         into: MutableMapping[str, MarketplaceEntry] | None = None) -> dict:
     """Every latest Registry record, or those updated since a watermark (deleted ones included).
 
     Read-only and polite: one page at a time, a pause between pages, backoff on
-    throttling. Returns ``{entries, deleted, watermark, etag, not_modified}``.
+    throttling. Returns ``{entries, deleted, watermark, etag, not_modified}``. With ``into`` the
+    records are kept there by name (``index.Staged``, on disk) and ``entries`` is empty.
     """
     from row_bot.mcp_client.marketplace import registry_entries
     import httpx
     get, sleep = get or _get, sleep or time.sleep
     params = {"limit": "100", "version": "latest", **({"updated_since": since} if since else {})}
-    entries: dict[str, MarketplaceEntry] = {}
+    entries: MutableMapping[str, MarketplaceEntry] = {} if into is None else into
     deleted: set[str] = set()
     cursor, seen, newest, saved_etag = "", set(), instant(since), etag
     stop = time.monotonic() + deadline
@@ -195,7 +229,7 @@ def sync(*, since: str = "", etag: str = "", cancelled: Callable[[], bool] = lam
                 deleted.discard(name)
         cursor = (data.get("metadata") or {}).get("nextCursor") or ""
         if not cursor:
-            return {"entries": list(entries.values()), "deleted": sorted(deleted), "watermark": newest,
+            return {"entries": list(entries.values()) if into is None else [], "deleted": sorted(deleted), "watermark": newest,
                     "etag": saved_etag, "not_modified": False}
         if not isinstance(cursor, str) or len(cursor) > 2048 or cursor in seen:
             raise ValueError("invalid_registry_cursor")

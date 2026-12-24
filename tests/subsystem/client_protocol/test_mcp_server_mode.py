@@ -26,6 +26,7 @@ from tests.contracts.client_platform.test_headless_lifecycle import platform  # 
 from tests.helpers.access import person_window
 from tests.helpers.client_platform_fakes import (CheckpointCommit, FakeMonotonicClock, ScriptedAgentStream, StreamBarrier,
                                                  fixture_id)
+from tests.helpers.data_folder import read_every_file
 
 pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
 
@@ -319,7 +320,7 @@ def test_the_token_is_never_logged_or_written_outside_the_keychain(platform, set
     assert token not in settings.get("/api/editors/cursor/snippet").text
     assert token not in caplog.text
     secret = token.encode()
-    leaked = [path for path in tmp_path.rglob("*") if path.is_file() and secret in path.read_bytes()]
+    leaked = [path for path, data in read_every_file(tmp_path).items() if secret in data]
     assert leaked == []
     assert (home / ".cursor" / "mcp.json").is_file()
 

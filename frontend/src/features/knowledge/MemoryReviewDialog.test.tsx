@@ -5,6 +5,7 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
+import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import type {
   MemoryReviewOverview,
@@ -373,6 +374,69 @@ describe('MemoryReview in Knowledge › Review', () => {
     expect(
       await screen.findByRole('button', { name: 'Start review' }),
     ).toBeVisible();
+  });
+});
+
+describe('the review queue above clean-up suggestions', () => {
+  function Knowledge({ io }: { io: MemoryReviewIO }) {
+    const [waiting, setWaiting] = useState(false);
+    return (
+      <OverlayProvider>
+        <KnowledgeHome
+          {...props({
+            initialView: 'review',
+            onLifecycle: vi.fn(),
+            listMemories: vi.fn(async () => ({
+              schema_version: 1 as const,
+              revision: REVISION,
+              items: [],
+              total: 0,
+              next_cursor: null,
+              availability: 'available' as const,
+            })),
+            cleanUp: <MemoryReview io={io} onWaitingChange={setWaiting} />,
+            cleanUpWaiting: waiting,
+          })}
+        />
+      </OverlayProvider>
+    );
+  }
+
+  it.each([
+    ['a computer', 1440],
+    ['a phone', 375],
+  ])(
+    "doesn't say all is settled while suggestions wait, on %s",
+    async (_, width) => {
+      windowWidth(width);
+      render(<Knowledge io={fakeIO()} />);
+      expect(await screen.findByText('Nothing needs review')).toBeVisible();
+      await startReview();
+      expect(screen.queryByText('Nothing needs review')).toBeNull();
+      expect(screen.queryByText(/settled/)).toBeNull();
+      expect(screen.getByText('No other memories need review.')).toBeVisible();
+    },
+  );
+
+  it('still says so when the review found nothing to change', async () => {
+    render(
+      <Knowledge
+        io={fakeIO({
+          proposals: vi.fn(async () => ({
+            run_id: RUN,
+            revision: REVISION,
+            items: [proposal('fine', { subject: 'Fine as it is' })],
+          })),
+        })}
+      />,
+    );
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Start review' }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Start review' })).toBeNull(),
+    );
+    expect(await screen.findByText('Nothing needs review')).toBeVisible();
   });
 });
 

@@ -4793,9 +4793,11 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
                        "Pause every payment at once: nothing pays, and every payment not yet sent stops. Only you "
                        "resume them, in Settings › Payments.",
                        "Pause", "Pausing payments…", "Payments weren't paused.")),
-            ("back up", ("back_up_now", "Backups", "Settings › Data › Backups", "/settings/data",
-                         "Back up now", "Save a copy of your chats, memory and settings now, beside your other "
-                         "backups.", "Back up", "Backing up…", "Nothing was backed up.")),
+            ("back up", ("back_up_now", "Back up and restore", "Settings › Data › Back up and restore",  # As sent.
+                         "/settings/data#backup", "Back up now",
+                         "Back up Row-Bot's data now into a zip in Row-Bot › Backups on this computer, as Settings "
+                         "› Data does. Keys and passwords are never in it.",
+                         "Back up", "Backing up…", "No backup was made.")),
         ) if key in text)
         args = {"setting": setting, "value": "now"}
         try:
