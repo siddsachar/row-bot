@@ -68,7 +68,7 @@ export const knowledgeDocumentsReady: boolean = true;
 export { KNOWLEDGE_DOCUMENTS_HREF };
 
 /** Where the search model is chosen and downloaded. */
-const SEARCH_MODEL_HREF = '/settings/documents#embedding';
+const SEARCH_MODEL_HREF = '/settings/models#search-model';
 
 type Summary = DocumentSummaryPage['items'][number];
 
@@ -101,14 +101,26 @@ async function retryDocument(queue: QueueOwner, item: Summary) {
   }
 }
 
-/** What a finished removal did, in a line. */
+/** Where the vault's copy of a document from before 4.6.0 goes: Row-Bot can't tell if it was edited, so it never deletes it. */
+const OLD_COPIES = 'raw/.row-bot-retired';
+
+/** What a finished removal did, and where a copy went that only the person deletes. */
 function removedWords({ label, outcome }: DocumentRemoved) {
   if (!outcome.removed)
     return `${label} had nothing to remove: it never reached search.`;
   const memories = outcome.derived_entities_removed;
-  return memories
-    ? `Removed ${label} and ${plural(memories, 'memory', 'memories')} from ${outcome.document_id === null ? 'them' : 'it'}.`
-    : `Removed ${label}.`;
+  const all = outcome.document_id === null;
+  const aside = !outcome.retained_kinds.includes('unverified_raw_copy')
+    ? ''
+    : all
+      ? ` Wiki vault copies from before version 4.6.0 are in the vault's ${OLD_COPIES} folder until you delete them.`
+      : ` Its wiki vault copy is in the vault's ${OLD_COPIES} folder until you delete it.`;
+  const shared = !outcome.retained_kinds.includes('shared_raw_copy')
+    ? ''
+    : all
+      ? " Some wiki vault copies may be another document's, so they stay in the vault's raw folder."
+      : " Its wiki vault copy may be another document's, so it stays in the vault's raw folder.";
+  return `Removed ${label}${memories ? ` and ${plural(memories, 'memory', 'memories')} from ${all ? 'them' : 'it'}` : ''}.${aside}${shared}`;
 }
 
 const showList = () =>
@@ -288,8 +300,10 @@ export default function KnowledgeDocuments({
       title: `Remove ${label}?`,
       description: listOnly
         ? 'It never reached search, so it only leaves this list. If Row-Bot has a copy of the file, it stays until you clear it in Settings › Storage.'
-        : 'It leaves search, and the memories Row-Bot took from it are deleted. Row-Bot keeps a copy of the file until you clear it in Settings › Storage.' +
-          vaultKeeps,
+        : id.startsWith('legacy:') // The list's id for one from before 4.6.0.
+          ? `It leaves search, and the memories Row-Bot took from it are deleted. If your wiki vault has a copy of the file, Row-Bot moves it to the vault's ${OLD_COPIES} folder, where it stays until you delete it.`
+          : 'It leaves search, and the memories Row-Bot took from it are deleted. Row-Bot keeps a copy of the file until you clear it in Settings › Storage.' +
+            vaultKeeps,
       confirmLabel: 'Remove',
       onConfirm: () => void removals?.remove(id, label),
     });
@@ -310,9 +324,9 @@ export default function KnowledgeDocuments({
     if (removals.removingAll()) return showList();
     setCounting(true);
     setCountProblem('');
-    let count: number;
+    let count: number, old: number;
     try {
-      count = await removals.count();
+      ({ count, old } = await removals.count());
     } catch (error) {
       setCountProblem(clientError(error).message);
       return;
@@ -329,7 +343,21 @@ export default function KnowledgeDocuments({
     overlay?.open({
       kind: 'alert',
       title: `Remove ${label}?`,
-      description: `${changed ? 'Your documents changed, so nothing was removed yet. ' : ''}${count === 1 ? 'It leaves search, and the memories Row-Bot took from it are deleted. Row-Bot keeps a copy of the file until you clear it in Settings › Storage.' : 'They leave search, and the memories Row-Bot took from them are deleted. Row-Bot keeps copies of the files until you clear them in Settings › Storage.'}${vaultKeeps}`,
+      description: [
+        changed && 'Your documents changed, so nothing was removed yet.',
+        count === 1
+          ? 'It leaves search, and the memories Row-Bot took from it are deleted.'
+          : 'They leave search, and the memories Row-Bot took from them are deleted.',
+        old < count &&
+          (count === 1
+            ? 'Row-Bot keeps a copy of the file until you clear it in Settings › Storage.'
+            : 'Row-Bot keeps copies of the files until you clear them in Settings › Storage.') +
+            vaultKeeps,
+        old > 0 &&
+          `${old === count ? (count === 1 ? 'It is' : 'They are') : old === 1 ? 'One is' : `${old} are`} from before version 4.6.0: ${old === 1 ? 'a copy' : 'copies'} in your wiki vault ${old === 1 ? 'moves' : 'move'} to the vault's ${OLD_COPIES} folder and ${old === 1 ? 'stays' : 'stay'} there until you delete ${old === 1 ? 'it' : 'them'}.`,
+      ]
+        .filter(Boolean)
+        .join(' '),
       confirmLabel: 'Remove all',
       onConfirm: () =>
         void removals.remove(null, label, count).then((again) => {

@@ -133,6 +133,15 @@ def test_chats_move_in_and_out_and_the_list_shows_one_project_or_none(service):
                               json={"conversation_ids": [roses], "project_id": "no-such-project"})
         assert missing.status_code == 404
 
+        # A move says where each chat was, one there already included, so Undo puts it back in that project.
+        garden = _project(client, headers, "Garden")
+        answer = client.post("/api/v1/projects/moves", headers=headers, json={
+            "conversation_ids": [essay, notes, roses, "no-such-chat"], "project_id": garden["id"]})
+        assert answer.json() == {"moved": 3, "was": {essay: writing["id"], notes: "", roses: ""}}
+        again = client.post("/api/v1/projects/moves", headers=headers, json={
+            "conversation_ids": [essay], "project_id": garden["id"]})
+        assert again.json() == {"moved": 0, "was": {essay: garden["id"]}}
+
 
 def test_five_hundred_chats_move_in_one_request(service):
     from row_bot import threads

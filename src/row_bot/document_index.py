@@ -538,6 +538,41 @@ def publish_document(
         )
 
 
+def published_chunks(entry: dict[str, Any], *, index_root: pathlib.Path) -> Iterator[Document]:
+    """A published document's chunks in order, to index it again when no copy of its file is left.
+
+    Raises unless its manifest says it is complete and every segment it counts is there and whole.
+    """
+    directory = _document_directory(index_root, entry)
+    manifest = _read_json(directory / "manifest.json", None)
+    segments = manifest.get("segments") if isinstance(manifest, dict) else None
+    if (not isinstance(segments, list) or not segments or any(not isinstance(item, dict) for item in segments)
+            or manifest.get("complete") is not True or manifest.get("document_id") != entry.get("document_id")
+            or manifest.get("segment_count") != len(segments)
+            or any(type(item.get("chunk_count")) is not int for item in segments)
+            or manifest.get("chunk_count") != sum(item["chunk_count"] for item in segments)):
+        raise ValueError("The document's published index is incomplete")
+    for item in segments:
+        name = str(item.get("name") or "")
+        if not name or name in {".", ".."} or any(character in name for character in '/\\:'):
+            raise ValueError("Invalid document segment name")
+        yield from _load_safe_segment(directory / name, expected_count=item["chunk_count"]).chunks
+
+
+def legacy_chunks(names: Collection[str], *, legacy_root: pathlib.Path) -> dict[str, list[Document]]:
+    """The chunks the index from before 4.6.0 has of each document in *names*, in order.
+
+    Those versions saved all of a document's chunks in one write and only then listed its name, and removed them
+    together, so a listed name that has any chunks here has all of them.
+    """
+    found: dict[str, list[Document]] = {}
+    for chunk in _load_safe_segment(legacy_root).chunks:
+        source = (chunk.metadata or {}).get("source")
+        if type(source) is str and source in names:
+            found.setdefault(source, []).append(chunk)
+    return found
+
+
 def replace_corpus(
     built_root: pathlib.Path,
     *,

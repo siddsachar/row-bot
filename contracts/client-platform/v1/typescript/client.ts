@@ -2026,7 +2026,7 @@ export type DocumentRemovalOutcome = {
   "removal_id": string;
   "removed": boolean;
   "retained_copy_count": number;
-  "retained_kinds": Array<"raw_copy" | "document_source" | "document_index" | "legacy_index" | "externally_edited_raw" | "wiki_external_and_recovery_copies" | "interrupted_source_copies" | "legacy_index_created_after_request">;
+  "retained_kinds": Array<"raw_copy" | "unverified_raw_copy" | "shared_raw_copy" | "document_source" | "document_index" | "legacy_index" | "externally_edited_raw" | "wiki_external_and_recovery_copies" | "interrupted_source_copies" | "legacy_index_created_after_request">;
   "stage_counts": DocumentRemovalStageCounts;
   "stages": Array<DocumentRemovalStage>;
   "status": "complete" | "pending" | "partial";
@@ -2661,6 +2661,13 @@ export type KnowledgeFields = {
   "entity_type": "concept" | "event" | "fact" | "media" | "organisation" | "person" | "place" | "preference" | "project" | "self_knowledge" | "skill";
   "subject": string;
   "tags": string;
+};
+export type KnowledgeForgetCopy = {
+  "command_id": string;
+  "forgotten_at": string | null;
+  "forgotten_count": number;
+  "keep_until": string | null;
+  "link_count": number;
 };
 export type KnowledgeForgetSource = {
   "id": string;
@@ -5219,7 +5226,7 @@ export type RecordingView = {
   "size_bytes": number | null;
   "started_at": string;
   "status": "recording" | "saving" | "saved" | "failed";
-  "stopped_by": "" | "you" | "agent" | "limit" | "size" | "disk" | "conversation" | "quit" | "closed" | "error";
+  "stopped_by": "" | "you" | "agent" | "limit" | "size" | "disk" | "conversation" | "quit" | "closed" | "error" | "turn_ended" | "idle";
 };
 export type RenamePayload = {
   "title": string;
@@ -5600,7 +5607,7 @@ export type SettingsMobileAccessSnapshot = {
 export type SettingsMutationPayload = {
   "action_digest": string;
   "field": string;
-  "page": "voice" | "system" | "tracker" | "knowledge" | "documents" | "tools" | "accounts" | "utilities" | "preferences" | "learning";
+  "page": "voice" | "system" | "tracker" | "knowledge" | "documents" | "tools" | "accounts" | "utilities" | "preferences" | "learning" | "models";
   "review_id": string;
   "settings_revision": string;
   "value": string | boolean | number | number | Array<string> | null;
@@ -6583,6 +6590,8 @@ export type TranscriptRow = {
   "trace_parent_id"?: string | null;
   "traces"?: Array<TranscriptTraceGroup>;
   "used_lesson"?: boolean;
+  "used_memories"?: number;
+  "used_memories_all"?: boolean;
 };
 export type TranscriptSettled = {
   "adoption": "exact" | "no_adoption";
@@ -6698,6 +6707,13 @@ export type UpdateSnapshot = {
   "revision": string;
   "schema_version": 1;
   "skipped_versions": Array<string>;
+};
+export type UsedMemory = {
+  "entity_type": string;
+  "memory_id": string;
+  "saved": boolean;
+  "status": "" | "active" | "needs_review" | "superseded" | "archived";
+  "subject": string;
 };
 export type UtilitySettingsItem = {
   "available": boolean;
@@ -8426,6 +8442,7 @@ export type DocumentRemovalReceipt = {
   "status": "completed" | "partial" | "rejected";
 };
 export type DocumentRemovalReview = {
+  "by_name_count"?: number;
   "document_id": string | null;
   "removal_id"?: string | null;
   "retains_copies": true;
@@ -8778,6 +8795,14 @@ export type KnowledgeEntityDetail = {
   "tags": Array<string>;
   "tier": "core" | "semantic" | "episodic" | "resource";
   "updated_at": string;
+};
+export type KnowledgeForgetCopies = {
+  "copies": Array<KnowledgeForgetCopy>;
+  "schema_version": 1;
+};
+export type KnowledgeForgetCopyDeleted = {
+  "command_id": string;
+  "status": "deleted";
 };
 export type KnowledgeForgetUndoReceipt = {
   "command_id": string;
@@ -9920,6 +9945,7 @@ export type ProjectMoveRequest = {
 };
 export type ProjectMoveResult = {
   "moved": number;
+  "was": { [key: string]: string };
 };
 export type ProjectRestoreResult = {
   "project_id": string;
@@ -10129,12 +10155,16 @@ export type SaveOffer = {
 export type SaveOfferRequest = {
   "source": SavePageSource | SaveDeliverySource | SaveDesignExportSource | SaveWorkflowWebhookSource | SaveMemoryExportSource | SaveContentSource;
 };
+export type SavedMemoryForgetRequest = {
+  "message_id": string;
+  "revision": string;
+};
 export type SavedMemoryUndoRequest = {
   "message_id": string;
 };
 export type SavedMemoryUndoResult = {
   "message": string;
-  "status": "forgotten" | "restored" | "gone" | "unavailable";
+  "status": "forgotten" | "restored" | "gone" | "changed" | "unavailable";
   "subject": string;
 };
 export type ScheduledPostCancelled = {
@@ -10191,7 +10221,7 @@ export type SettingsMutationReceipt = {
 };
 export type SettingsMutationRequest = {
   "field": string;
-  "page": "voice" | "system" | "tracker" | "knowledge" | "documents" | "tools" | "accounts" | "utilities" | "preferences" | "learning";
+  "page": "voice" | "system" | "tracker" | "knowledge" | "documents" | "tools" | "accounts" | "utilities" | "preferences" | "learning" | "models";
   "settings_revision": string;
   "value": string | boolean | number | number | Array<string> | null;
 };
@@ -10199,7 +10229,7 @@ export type SettingsMutationReview = {
   "action_digest": string;
   "field": string;
   "operation": "settings.update";
-  "page": "voice" | "system" | "tracker" | "knowledge" | "documents" | "tools" | "accounts" | "utilities" | "preferences" | "learning";
+  "page": "voice" | "system" | "tracker" | "knowledge" | "documents" | "tools" | "accounts" | "utilities" | "preferences" | "learning" | "models";
   "review_id": string;
   "schema_version": 1;
   "secret": boolean;
@@ -10561,6 +10591,20 @@ export type UploadView = {
   "received_bytes": number;
   "size_bytes": number;
   "upload_id": string;
+};
+export type UsedMemoriesView = {
+  "items": Array<UsedMemory>;
+  "message_id": string;
+  "schema_version": 1;
+};
+export type UsedMemoryHoldRequest = {
+  "memory_id": string;
+  "message_id": string;
+};
+export type UsedMemoryHoldResult = {
+  "message": string;
+  "status": "held" | "already" | "restored" | "gone" | "unavailable";
+  "subject": string;
 };
 export type VideoBrand = {
   "camera"?: "follow" | "spotlight" | "still";
@@ -14570,12 +14614,12 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "derived_entities_removed": {"maximum":9007199254740991,"minimum":0,"title":"Derived Entities Removed","type":"integer"},
-"document_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9_-]+$","type":"string"},{"type":"null"}],"title":"Document Id"},
+"document_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^(?:[A-Za-z0-9_-]+|legacy:[0-9a-f]{64})$","type":"string"},{"type":"null"}],"title":"Document Id"},
 "failure_codes": {"items":{"maxLength":64,"type":"string"},"maxItems":12,"title":"Failure Codes","type":"array"},
 "removal_id": {"pattern":"^[0-9a-f]{32}$","title":"Removal Id","type":"string"},
 "removed": {"title":"Removed","type":"boolean"},
 "retained_copy_count": {"maximum":9007199254740991,"minimum":0,"title":"Retained Copy Count","type":"integer"},
-"retained_kinds": {"items":{"enum":["document_index","document_source","externally_edited_raw","interrupted_source_copies","legacy_index","legacy_index_created_after_request","raw_copy","wiki_external_and_recovery_copies"],"type":"string"},"maxItems":8,"title":"Retained Kinds","type":"array"},
+"retained_kinds": {"items":{"enum":["document_index","document_source","externally_edited_raw","interrupted_source_copies","legacy_index","legacy_index_created_after_request","raw_copy","shared_raw_copy","unverified_raw_copy","wiki_external_and_recovery_copies"],"type":"string"},"maxItems":10,"title":"Retained Kinds","type":"array"},
 "stage_counts": {"$ref":"#/$defs/DocumentRemovalStageCounts"},
 "stages": {"items":{"$ref":"#/$defs/DocumentRemovalStage"},"maxItems":10,"title":"Stages","type":"array"},
 "status": {"enum":["complete","partial","pending"],"title":"Status","type":"string"},
@@ -14587,7 +14631,7 @@ const wireDefs: Record<string, any> = {
 "DocumentRemovalPayload": {
 "additionalProperties": false,
 "properties": {
-"document_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9_-]+$","type":"string"},{"type":"null"}],"title":"Document Id"},
+"document_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^(?:[A-Za-z0-9_-]+|legacy:[0-9a-f]{64})$","type":"string"},{"type":"null"}],"title":"Document Id"},
 "review_id": {"maxLength":128,"minLength":1,"title":"Review Id","type":"string"},
 "source_revision": {"pattern":"^[0-9a-f]{64}$","title":"Source Revision","type":"string"},
 },
@@ -15703,6 +15747,20 @@ const wireDefs: Record<string, any> = {
 },
 "required": ["aliases","description","entity_type","subject","tags"],
 "title": "KnowledgeFields",
+"type": "object",
+},
+"KnowledgeForgetCopy": {
+"additionalProperties": false,
+"description": "A forget's kept copy that can still be brought back: its counts and times (none while a wrong clock makes\nthem nonsense), never what it holds.",
+"properties": {
+"command_id": {"format":"uuid","title":"Command Id","type":"string"},
+"forgotten_at": {"anyOf":[{"maxLength":64,"type":"string"},{"type":"null"}],"title":"Forgotten At"},
+"forgotten_count": {"maximum":9007199254740991,"minimum":0,"title":"Forgotten Count","type":"integer"},
+"keep_until": {"anyOf":[{"maxLength":64,"type":"string"},{"type":"null"}],"title":"Keep Until"},
+"link_count": {"maximum":9007199254740991,"minimum":0,"title":"Link Count","type":"integer"},
+},
+"required": ["command_id","forgotten_at","forgotten_count","keep_until","link_count"],
+"title": "KnowledgeForgetCopy",
 "type": "object",
 },
 "KnowledgeForgetSource": {
@@ -20238,7 +20296,7 @@ const wireDefs: Record<string, any> = {
 "size_bytes": {"anyOf":[{"minimum":0,"type":"integer"},{"type":"null"}],"title":"Size Bytes"},
 "started_at": {"maxLength":80,"title":"Started At","type":"string"},
 "status": {"enum":["failed","recording","saved","saving"],"title":"Status","type":"string"},
-"stopped_by": {"enum":["","agent","closed","conversation","disk","error","limit","quit","size","you"],"title":"Stopped By","type":"string"},
+"stopped_by": {"enum":["","agent","closed","conversation","disk","error","idle","limit","quit","size","turn_ended","you"],"title":"Stopped By","type":"string"},
 },
 "required": ["conversation_id","ended_at","kind","later_parts","max_seconds","media_ref","mime_type","problem","recording_id","seconds","size_bytes","started_at","status","stopped_by"],
 "title": "RecordingView",
@@ -20956,7 +21014,7 @@ const wireDefs: Record<string, any> = {
 "properties": {
 "action_digest": {"pattern":"^[a-f0-9]{64}$","title":"Action Digest","type":"string"},
 "field": {"maxLength":128,"minLength":1,"title":"Field","type":"string"},
-"page": {"enum":["accounts","documents","knowledge","learning","preferences","system","tools","tracker","utilities","voice"],"title":"Page","type":"string"},
+"page": {"enum":["accounts","documents","knowledge","learning","models","preferences","system","tools","tracker","utilities","voice"],"title":"Page","type":"string"},
 "review_id": {"maxLength":256,"minLength":32,"title":"Review Id","type":"string"},
 "settings_revision": {"pattern":"^[a-f0-9]{64}$","title":"Settings Revision","type":"string"},
 "value": {"anyOf":[{"items":{"type":"string"},"type":"array"},{"type":"boolean"},{"type":"integer"},{"type":"null"},{"type":"number"},{"type":"string"}],"title":"Value"},
@@ -21042,7 +21100,7 @@ const wireDefs: Record<string, any> = {
 "properties": {
 "accounts": {"$ref":"#/$defs/AccountSettingsSnapshot"},
 "buddy": {"$ref":"#/$defs/BuddySettingsSnapshot"},
-"defaults": {"additionalProperties":{"additionalProperties":{"anyOf":[{"items":{"type":"string"},"type":"array"},{"type":"boolean"},{"type":"integer"},{"type":"null"},{"type":"number"},{"type":"string"}]},"type":"object"},"propertyNames":{"enum":["accounts","documents","knowledge","learning","preferences","system","tools","tracker","utilities","voice"]},"title":"Defaults","type":"object"},
+"defaults": {"additionalProperties":{"additionalProperties":{"anyOf":[{"items":{"type":"string"},"type":"array"},{"type":"boolean"},{"type":"integer"},{"type":"null"},{"type":"number"},{"type":"string"}]},"type":"object"},"propertyNames":{"enum":["accounts","documents","knowledge","learning","models","preferences","system","tools","tracker","utilities","voice"]},"title":"Defaults","type":"object"},
 "documents": {"$ref":"#/$defs/DocumentSettingsSnapshot"},
 "knowledge": {"$ref":"#/$defs/KnowledgeSettingsSnapshot"},
 "learning": {"$ref":"#/$defs/LearningSettingsSnapshot"},
@@ -22638,6 +22696,8 @@ const wireDefs: Record<string, any> = {
 "trace_parent_id": {"anyOf":[{"maxLength":1024,"type":"string"},{"type":"null"}],"default":null,"title":"Trace Parent Id"},
 "traces": {"items":{"$ref":"#/$defs/TranscriptTraceGroup"},"maxItems":256,"title":"Traces","type":"array"},
 "used_lesson": {"default":false,"title":"Used Lesson","type":"boolean"},
+"used_memories": {"default":0,"maximum":64,"minimum":0,"title":"Used Memories","type":"integer"},
+"used_memories_all": {"default":false,"title":"Used Memories All","type":"boolean"},
 },
 "required": ["blocks","id","role"],
 "title": "TranscriptRow",
@@ -22831,6 +22891,19 @@ const wireDefs: Record<string, any> = {
 },
 "required": ["active_work","auto_check","auto_download","available","channel","current_version","dev_install","engine","feed_url","held_back","host","last_check","last_success","legacy_install","mode","previous_version","revision","schema_version","skipped_versions"],
 "title": "UpdateSnapshot",
+"type": "object",
+},
+"UsedMemory": {
+"additionalProperties": false,
+"properties": {
+"entity_type": {"maxLength":64,"title":"Entity Type","type":"string"},
+"memory_id": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9_-]{1,128}$","title":"Memory Id","type":"string"},
+"saved": {"title":"Saved","type":"boolean"},
+"status": {"enum":["","active","archived","needs_review","superseded"],"title":"Status","type":"string"},
+"subject": {"maxLength":256,"title":"Subject","type":"string"},
+},
+"required": ["entity_type","memory_id","saved","status","subject"],
+"title": "UsedMemory",
 "type": "object",
 },
 "UtilitySettingsItem": {
@@ -26163,7 +26236,8 @@ const wireSchemas: Record<string, any> = {
 "DocumentRemovalReview": {
 "additionalProperties": false,
 "properties": {
-"document_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9_-]+$","type":"string"},{"type":"null"}],"title":"Document Id"},
+"by_name_count": {"default":0,"maximum":9007199254740991,"minimum":0,"title":"By Name Count","type":"integer"},
+"document_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^(?:[A-Za-z0-9_-]+|legacy:[0-9a-f]{64})$","type":"string"},{"type":"null"}],"title":"Document Id"},
 "removal_id": {"anyOf":[{"pattern":"^[0-9a-f]{32}$","type":"string"},{"type":"null"}],"default":null,"title":"Removal Id"},
 "retains_copies": {"const":true,"title":"Retains Copies","type":"boolean"},
 "review_id": {"maxLength":128,"minLength":1,"title":"Review Id","type":"string"},
@@ -26180,7 +26254,7 @@ const wireSchemas: Record<string, any> = {
 "DocumentRemovalReviewRequest": {
 "additionalProperties": false,
 "properties": {
-"document_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9_-]+$","type":"string"},{"type":"null"}],"title":"Document Id"},
+"document_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^(?:[A-Za-z0-9_-]+|legacy:[0-9a-f]{64})$","type":"string"},{"type":"null"}],"title":"Document Id"},
 },
 "required": ["document_id"],
 "title": "DocumentRemovalReviewRequest",
@@ -26854,6 +26928,26 @@ const wireSchemas: Record<string, any> = {
 },
 "required": ["alias_count","aliases","availability","can_archive","can_resolve","can_restore","confidence","created_at","description","entity_type","evidence","evidence_count","id","last_evolved_at","last_recalled_at","last_user_modified_at","recall_count","relation_count","relations","review_reason","revision","schema_version","source","source_bucket","source_context","source_label","status","subject","superseded_by","supersedes","tag_count","tags","tier","updated_at"],
 "title": "KnowledgeEntityDetail",
+"type": "object",
+},
+"KnowledgeForgetCopies": {
+"additionalProperties": false,
+"properties": {
+"copies": {"items":{"$ref":"#/$defs/KnowledgeForgetCopy"},"maxItems":50,"title":"Copies","type":"array"},
+"schema_version": {"const":1,"title":"Schema Version","type":"integer"},
+},
+"required": ["copies","schema_version"],
+"title": "KnowledgeForgetCopies",
+"type": "object",
+},
+"KnowledgeForgetCopyDeleted": {
+"additionalProperties": false,
+"properties": {
+"command_id": {"format":"uuid","title":"Command Id","type":"string"},
+"status": {"const":"deleted","title":"Status","type":"string"},
+},
+"required": ["command_id","status"],
+"title": "KnowledgeForgetCopyDeleted",
 "type": "object",
 },
 "KnowledgeForgetUndoReceipt": {
@@ -29202,10 +29296,12 @@ const wireSchemas: Record<string, any> = {
 },
 "ProjectMoveResult": {
 "additionalProperties": false,
+"description": "How many chats moved, and the project each was in before (empty for none), the ones there already\nincluded; a chat that is gone isn't in ``was``.",
 "properties": {
 "moved": {"minimum":0,"title":"Moved","type":"integer"},
+"was": {"additionalProperties":{"type":"string"},"maxProperties":1000,"title":"Was","type":"object"},
 },
-"required": ["moved"],
+"required": ["moved","was"],
 "title": "ProjectMoveResult",
 "type": "object",
 },
@@ -29689,9 +29785,20 @@ const wireSchemas: Record<string, any> = {
 "title": "SaveOfferRequest",
 "type": "object",
 },
+"SavedMemoryForgetRequest": {
+"additionalProperties": false,
+"description": "Undo on the Remembered chip: the save step's result message, and the memory as the chip showed it.",
+"properties": {
+"message_id": {"maxLength":256,"minLength":1,"title":"Message Id","type":"string"},
+"revision": {"pattern":"^[a-f0-9]{64}$","title":"Revision","type":"string"},
+},
+"required": ["message_id","revision"],
+"title": "SavedMemoryForgetRequest",
+"type": "object",
+},
 "SavedMemoryUndoRequest": {
 "additionalProperties": false,
-"description": "Undo or Redo on the Remembered chip: the save step's result message, read again by the server.",
+"description": "Redo on the Remembered chip: the save step's result message, read again by the server.",
 "properties": {
 "message_id": {"maxLength":256,"minLength":1,"title":"Message Id","type":"string"},
 },
@@ -29703,7 +29810,7 @@ const wireSchemas: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "message": {"maxLength":512,"title":"Message","type":"string"},
-"status": {"enum":["forgotten","gone","restored","unavailable"],"title":"Status","type":"string"},
+"status": {"enum":["changed","forgotten","gone","restored","unavailable"],"title":"Status","type":"string"},
 "subject": {"maxLength":256,"title":"Subject","type":"string"},
 },
 "required": ["message","status","subject"],
@@ -29842,7 +29949,7 @@ const wireSchemas: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "field": {"maxLength":128,"minLength":1,"title":"Field","type":"string"},
-"page": {"enum":["accounts","documents","knowledge","learning","preferences","system","tools","tracker","utilities","voice"],"title":"Page","type":"string"},
+"page": {"enum":["accounts","documents","knowledge","learning","models","preferences","system","tools","tracker","utilities","voice"],"title":"Page","type":"string"},
 "settings_revision": {"pattern":"^[a-f0-9]{64}$","title":"Settings Revision","type":"string"},
 "value": {"anyOf":[{"items":{"type":"string"},"type":"array"},{"type":"boolean"},{"type":"integer"},{"type":"null"},{"type":"number"},{"type":"string"}],"title":"Value"},
 },
@@ -29856,7 +29963,7 @@ const wireSchemas: Record<string, any> = {
 "action_digest": {"pattern":"^[a-f0-9]{64}$","title":"Action Digest","type":"string"},
 "field": {"maxLength":128,"minLength":1,"title":"Field","type":"string"},
 "operation": {"const":"settings.update","title":"Operation","type":"string"},
-"page": {"enum":["accounts","documents","knowledge","learning","preferences","system","tools","tracker","utilities","voice"],"title":"Page","type":"string"},
+"page": {"enum":["accounts","documents","knowledge","learning","models","preferences","system","tools","tracker","utilities","voice"],"title":"Page","type":"string"},
 "review_id": {"maxLength":256,"minLength":32,"title":"Review Id","type":"string"},
 "schema_version": {"const":1,"title":"Schema Version","type":"integer"},
 "secret": {"title":"Secret","type":"boolean"},
@@ -30669,6 +30776,43 @@ const wireSchemas: Record<string, any> = {
 },
 "required": ["expires_in_seconds","received_bytes","size_bytes","upload_id"],
 "title": "UploadView",
+"type": "object",
+},
+"UsedMemoriesView": {
+"additionalProperties": false,
+"description": "The memories Row-Bot recalled for one reply (\"Recalled N memories this turn\", G2), from the chat's own record.",
+"properties": {
+"items": {"items":{"$ref":"#/$defs/UsedMemory"},"maxItems":64,"title":"Items","type":"array"},
+"message_id": {"maxLength":256,"minLength":1,"title":"Message Id","type":"string"},
+"schema_version": {"const":1,"title":"Schema Version","type":"integer"},
+},
+"required": ["items","message_id","schema_version"],
+"title": "UsedMemoriesView",
+"type": "object",
+},
+"UsedMemory": {
+"$ref": "#/$defs/UsedMemory",
+},
+"UsedMemoryHoldRequest": {
+"additionalProperties": false,
+"description": "Hold for review (or its Undo) on one memory a reply used: the reply, read again by the server.",
+"properties": {
+"memory_id": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9_-]{1,128}$","title":"Memory Id","type":"string"},
+"message_id": {"maxLength":256,"minLength":1,"title":"Message Id","type":"string"},
+},
+"required": ["memory_id","message_id"],
+"title": "UsedMemoryHoldRequest",
+"type": "object",
+},
+"UsedMemoryHoldResult": {
+"additionalProperties": false,
+"properties": {
+"message": {"maxLength":512,"title":"Message","type":"string"},
+"status": {"enum":["already","gone","held","restored","unavailable"],"title":"Status","type":"string"},
+"subject": {"maxLength":256,"title":"Subject","type":"string"},
+},
+"required": ["message","status","subject"],
+"title": "UsedMemoryHoldResult",
 "type": "object",
 },
 "VideoBrand": {
@@ -31578,8 +31722,14 @@ export const readComposerCommand = (base: string, proof: SessionProof, conversat
   jsonRequest(base, `/conversations/${id(conversation)}/composer/command`, 'SlashCommandResult', proof, 'POST', body, undefined, signal);
 export const undoSettingChange = (base: string, proof: SessionProof, conversation: string, body: SettingChangeUndoRequest, signal?: AbortSignal): Promise<SettingChangeUndoResult> =>
   jsonRequest(base, `/conversations/${id(conversation)}/setting-changes/undo`, 'SettingChangeUndoResult', proof, 'POST', validateWire<SettingChangeUndoRequest>('SettingChangeUndoRequest', body), undefined, signal);
-export const forgetSavedMemory = (base: string, proof: SessionProof, conversation: string, body: SavedMemoryUndoRequest, signal?: AbortSignal): Promise<SavedMemoryUndoResult> =>
-  jsonRequest(base, `/conversations/${id(conversation)}/saved-memories/undo`, 'SavedMemoryUndoResult', proof, 'POST', validateWire<SavedMemoryUndoRequest>('SavedMemoryUndoRequest', body), undefined, signal);
+export const getUsedMemories = (base: string, proof: SessionProof, conversation: string, message_id: string, signal?: AbortSignal): Promise<UsedMemoriesView> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/used-memories` + query({message_id}), 'UsedMemoriesView', proof, 'GET', undefined, undefined, signal);
+export const holdUsedMemoryForReview = (base: string, proof: SessionProof, conversation: string, body: UsedMemoryHoldRequest, signal?: AbortSignal): Promise<UsedMemoryHoldResult> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/used-memories/hold`, 'UsedMemoryHoldResult', proof, 'POST', validateWire<UsedMemoryHoldRequest>('UsedMemoryHoldRequest', body), undefined, signal);
+export const undoHoldUsedMemory = (base: string, proof: SessionProof, conversation: string, body: UsedMemoryHoldRequest, signal?: AbortSignal): Promise<UsedMemoryHoldResult> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/used-memories/hold/undo`, 'UsedMemoryHoldResult', proof, 'POST', validateWire<UsedMemoryHoldRequest>('UsedMemoryHoldRequest', body), undefined, signal);
+export const forgetSavedMemory = (base: string, proof: SessionProof, conversation: string, body: SavedMemoryForgetRequest, signal?: AbortSignal): Promise<SavedMemoryUndoResult> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/saved-memories/undo`, 'SavedMemoryUndoResult', proof, 'POST', validateWire<SavedMemoryForgetRequest>('SavedMemoryForgetRequest', body), undefined, signal);
 export const restoreSavedMemory = (base: string, proof: SessionProof, conversation: string, body: SavedMemoryUndoRequest, signal?: AbortSignal): Promise<SavedMemoryUndoResult> =>
   jsonRequest(base, `/conversations/${id(conversation)}/saved-memories/redo`, 'SavedMemoryUndoResult', proof, 'POST', validateWire<SavedMemoryUndoRequest>('SavedMemoryUndoRequest', body), undefined, signal);
 export const getGuidePage = (base: string, proof: SessionProof, route: string, signal?: AbortSignal): Promise<GuidePageView> =>
@@ -32600,6 +32750,10 @@ export const sendKnowledgeMaintenance = (base: string, proof: SessionProof, comm
   jsonRequest(base, '/knowledge/maintenance/commands', 'KnowledgeMaintenanceReceipt', proof, 'POST', validateWire('KnowledgeMaintenanceCommand', command), command.command_id, signal);
 export const undoKnowledgeForget = (base: string, proof: SessionProof, command: string, signal?: AbortSignal): Promise<KnowledgeForgetUndoReceipt> =>
   jsonRequest(base, `/knowledge/maintenance/commands/${id(command)}/undo`, 'KnowledgeForgetUndoReceipt', proof, 'POST', undefined, undefined, signal);
+export const getKnowledgeForgetCopies = (base: string, proof: SessionProof, source: KnowledgeForgetSource, signal?: AbortSignal): Promise<KnowledgeForgetCopies> =>
+  jsonRequest(base, '/knowledge/forget-copies' + query({kind: source.kind, source_id: source.id}), 'KnowledgeForgetCopies', proof, 'GET', undefined, undefined, signal);
+export const deleteKnowledgeForgetCopy = (base: string, proof: SessionProof, command: string, signal?: AbortSignal): Promise<KnowledgeForgetCopyDeleted> =>
+  jsonRequest(base, `/knowledge/maintenance/commands/${id(command)}/copy`, 'KnowledgeForgetCopyDeleted', proof, 'DELETE', undefined, undefined, signal);
 export const getKnowledgeRelations = (base: string, proof: SessionProof, entity: string, cursor?: string, signal?: AbortSignal): Promise<KnowledgeRelationPage> =>
   jsonRequest(base, '/knowledge/relations' + query({entity_id:entity, cursor}), 'KnowledgeRelationPage', proof, 'GET', undefined, undefined, signal);
 export const reviewKnowledgeRelation = (base: string, proof: SessionProof, body: KnowledgeRelationReviewRequest, signal?: AbortSignal): Promise<KnowledgeRelationReview> =>

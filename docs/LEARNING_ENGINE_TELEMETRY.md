@@ -88,13 +88,22 @@ then runs on their computer, as above. What leaves the computer, and when:
   else) and Row-Bot's own engine files; a private model repository for the results; one job whose only
   secret is the person's token. Both repositories are deleted once the trained model is downloaded and
   checked, or when the run is cancelled or fails; Learning says so.
-- **Hugging Face's own library** (`huggingface_hub`, part of Row-Bot's full install) makes these calls with
-  `HF_HUB_DISABLE_TELEMETRY=1`, `HF_HUB_DISABLE_IMPLICIT_TOKEN=1` (it never uses a token found on the
-  computer) and `DO_NOT_TRACK=1`. Inside the job the same switches as the engine's are set for every
+- **Hugging Face's own library** (`huggingface_hub`, part of Row-Bot's full install) makes these calls with its
+  usage reporting off (`HF_HUB_DISABLE_TELEMETRY=1`), set when Row-Bot starts, before the library loads. `hf_xet`,
+  which moves the large files, obeys the same switch: from 1.8 it would otherwise report each transfer's size, speed
+  and outcome, the system and its processor count. Each call carries the person's Hugging Face sign-in, never a token
+  found on the computer, and a User-Agent of `row-bot`, the library's version and Python's version. Inside the job the same switches as the engine's are set for every
   process, the training process runs under the engine's network guard (no network at all while it trains),
   and the job reports to Row-Bot only through its own log lines (stages, step counts, losses and times).
 
 Row-Bot sends Hugging Face nothing else, and adds no telemetry of its own.
+
+**5.3.1 to 5.5.2 did not keep this for the calls Row-Bot itself makes to Hugging Face.** They set the switch only when
+Learning first called Hugging Face. The library reads it once, when it loads, and searching memories with a local
+model loads it at start-up. Those calls then also carried PyTorch's version and the name of an AI coding agent if
+Row-Bot was started by one, and the library fetched its list of such agents from `huggingface.co` (at most once a
+day). The training engine, which runs in its own process, and the job on Hugging Face's machine set their switches
+first and were not affected.
 
 ## How it is tested
 
@@ -113,6 +122,8 @@ Row-Bot sends Hugging Face nothing else, and adds no telemetry of its own.
   asked for their models only on this computer.
 - `tests/e2e/learning/test_learning_personal_model_e2e.py` (opt-in, L2c): real training, export and
   serving with the process tree's connections sampled: none that weren't this computer.
+- `tests/subsystem/runtime/test_model_download_telemetry.py` (a loopback Hub, in real Row-Bot processes): Learning's
+  own calls ask only for what they need and carry no PyTorch version or agent, even when the library was loaded first.
 - `tests/subsystem/learning/test_learning_hugging_face.py`, `test_learning_hugging_face_api.py` and
   `test_learning_hugging_face_auth.py` (C1, a fake Hub): only the rows and the engine's files are uploaded,
   to a private dataset; the token is a job secret only and never in a file, log or snapshot; every OAuth

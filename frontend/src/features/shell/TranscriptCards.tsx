@@ -833,6 +833,48 @@ function workingKey(
   return first ? `${conversation ?? ''}|${first}` : '';
 }
 
+const UNLISTED_AFTER_SECONDS = 5;
+
+/**
+ * A chat's recordings still running that no card in the transcript shows
+ * (the reply that started one isn't loaded, or left no step to show it
+ * under), each with Stop: a recording is never running out of sight in its
+ * chat. `shown` holds the cards the transcript has (`recording:rec-…`).
+ */
+export function UnlistedRecordings({
+  conversation,
+  shown,
+}: {
+  conversation?: string | null;
+  shown: ReadonlySet<string>;
+}) {
+  const io = useContext(RecordingIoContext);
+  // Only a chat's own: never every chat's.
+  const recordings = useRecordings(
+    conversation ? io : null,
+    conversation ?? undefined,
+  );
+  const live = recordings.items.filter(
+    (view) =>
+      recordingLive(view) &&
+      !shown.has(`recording:${view.recording_id}`) &&
+      // One just started is on its way into the transcript with its step.
+      view.seconds >= UNLISTED_AFTER_SECONDS,
+  );
+  if (!conversation || !live.length) return null;
+  return (
+    <div className="transcript-cards" data-kind="unlisted-recordings">
+      {live.map((view) => (
+        <RecordingCard
+          key={view.recording_id}
+          recordingId={view.recording_id}
+          conversationId={conversation}
+        />
+      ))}
+    </div>
+  );
+}
+
 /**
  * What a reply made on the way (finals first): recordings, edits, frames,
  * contact sheets and screenshots, as one quiet row under its steps,

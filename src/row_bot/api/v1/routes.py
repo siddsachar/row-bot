@@ -771,6 +771,7 @@ _STATUS.update(
 _STATUS["knowledge_unavailable"] = 503
 _STATUS["knowledge_undo_expired"] = 410  # Undo of a forget-by-source ran out (30 days).
 _STATUS["knowledge_forget_too_many"] = 413
+_STATUS["knowledge_copy_not_deleted"] = 409  # A forget's kept copy is still there (its file is in use, say).
 _STATUS.update(
     dict.fromkeys(
         (
@@ -3678,15 +3679,49 @@ def create_router(
         result = await call(undo, conversation_id, body.message_id)
         return await respond(request, dto.SettingChangeUndoResult, result)
 
+    @router.get("/conversations/{conversation_id}/used-memories")
+    async def used_memories(conversation_id: str, request: Request, message_id: str) -> JSONResponse:
+        """The memories one reply used, read when the person opens its details (G2)."""
+        await session(request, lane="view")
+        if not 0 < len(message_id) <= 256:
+            raise ProtocolError("invalid_command", 422)
+        await readable_conversation(conversation_id)
+        from row_bot.application.used_memories import read_used_memories
+
+        result = await call(read_used_memories, conversation_id, message_id)
+        return await respond(request, dto.UsedMemoriesView, result)
+
+    @router.post("/conversations/{conversation_id}/used-memories/hold")
+    async def hold_used_memory_for_review(conversation_id: str, request: Request) -> JSONResponse:
+        """Hold for review on a memory a reply used: it waits in Knowledge's Review, with Undo (G2)."""
+        await session(request, lane="mutation")
+        body = await _body(request, dto.UsedMemoryHoldRequest, 1024)
+        await readable_conversation(conversation_id)
+        from row_bot.application.used_memories import hold_for_review
+
+        result = await call(hold_for_review, conversation_id, body.message_id, body.memory_id)
+        return await respond(request, dto.UsedMemoryHoldResult, result)
+
+    @router.post("/conversations/{conversation_id}/used-memories/hold/undo")
+    async def undo_hold_used_memory(conversation_id: str, request: Request) -> JSONResponse:
+        """Undo Hold for review: the memory comes back exactly as it was, unless it was changed since (G2)."""
+        await session(request, lane="mutation")
+        body = await _body(request, dto.UsedMemoryHoldRequest, 1024)
+        await readable_conversation(conversation_id)
+        from row_bot.application.used_memories import undo_hold_for_review
+
+        result = await call(undo_hold_for_review, conversation_id, body.message_id, body.memory_id)
+        return await respond(request, dto.UsedMemoryHoldResult, result)
+
     @router.post("/conversations/{conversation_id}/saved-memories/undo")
     async def forget_saved_memory(conversation_id: str, request: Request) -> JSONResponse:
         """Undo on the Remembered chip: the person's own action, so nothing is asked (G1)."""
         await session(request, lane="mutation")
-        body = await _body(request, dto.SavedMemoryUndoRequest, 1024)
+        body = await _body(request, dto.SavedMemoryForgetRequest, 1024)
         await readable_conversation(conversation_id)
         from row_bot.application.saved_memory_undo import forget_saved_memory as forget
 
-        result = await call(forget, conversation_id, body.message_id)
+        result = await call(forget, conversation_id, body.message_id, body.revision)
         return await respond(request, dto.SavedMemoryUndoResult, result)
 
     @router.post("/conversations/{conversation_id}/saved-memories/redo")
@@ -7300,8 +7335,9 @@ def create_router(
         body = await _body(request, dto.ProjectMoveRequest, 160 * 1024)
         from row_bot.chat_projects import move_conversations
 
-        moved = await call(move_conversations, body.conversation_ids, body.project_id)
-        return await respond(request, dto.ProjectMoveResult, {"moved": moved})
+        was = await call(move_conversations, body.conversation_ids, body.project_id)
+        moved = sum(before != body.project_id for before in was.values())
+        return await respond(request, dto.ProjectMoveResult, {"moved": moved, "was": was})
 
     @router.post("/projects/{project_id}")
     async def project_update(project_id: str, request: Request) -> JSONResponse:
@@ -8194,6 +8230,33 @@ def create_router(
             validate=dispatch_validation(request, current),
         )
         return await respond(request, dto.KnowledgeForgetUndoReceipt, result)
+
+    @router.get("/knowledge/forget-copies")
+    async def knowledge_forget_copies(request: Request, kind: str, source_id: str) -> JSONResponse:
+        """What can still be brought back from one chat's or document's forgets (5.6 F2)."""
+        current = await session(request, lane="view")
+        from row_bot.application.knowledge_commands import read_forget_copies
+
+        result = await call(
+            read_forget_copies,
+            kind=kind,
+            source_id=source_id,
+            validate=dispatch_validation(request, current),
+        )
+        return await respond(request, dto.KnowledgeForgetCopies, result)
+
+    @router.delete("/knowledge/maintenance/commands/{command_id}/copy")
+    async def knowledge_forget_copy_delete(command_id: UUID, request: Request) -> JSONResponse:
+        """Delete a forget's kept copy now, before its 30 days (5.6 F2)."""
+        current = await session(request, lane="mutation")
+        from row_bot.application.knowledge_commands import delete_forget_copy
+
+        result = await call(
+            delete_forget_copy,
+            command_id=str(command_id),
+            validate=dispatch_validation(request, current),
+        )
+        return await respond(request, dto.KnowledgeForgetCopyDeleted, result)
 
     @router.get("/knowledge/relations")
     async def knowledge_relations(

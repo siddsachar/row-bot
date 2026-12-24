@@ -9,7 +9,6 @@ import type {
   ProjectView,
 } from '../../api/types';
 import { clientError } from '../../api/errors';
-import { useLiveUpdate } from '../../live';
 import { useRuntime } from '../../runtime';
 import { useDialogFooter } from '../../ui/dialog-footer';
 import { useOverlay } from '../../ui/overlays';
@@ -53,8 +52,10 @@ export function ProjectDocuments({ project }: { project: ProjectView }) {
         },
       );
   }, [controller, project.id]);
-  useEffect(() => read(), [read]);
-  useLiveUpdate(['projects'], read);
+  // Read again whenever the window's projects are: `project` is new each time
+  // (projects-store). Not on the live update itself, which also comes when this
+  // project is deleted, before its page is gone.
+  useEffect(() => read(), [read, project]);
   /** A change: the list it returns is shown; a refusal is said in the card. */
   const change = async (operation: () => Promise<ProjectDocumentList>) => {
     const mine = ++ticket.current;
