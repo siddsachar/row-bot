@@ -132,6 +132,9 @@ class App:
     note: str = ""  # What to know before setting it up (an admin it needs, say), on its page.
     see_also: str = ""  # Another app's id the note points to.
     ways: tuple[Way, ...] = ()  # The vendor's own ways, reviewed; the one a card opens is ``lead``.
+    # Hosts where customers can put a server of their own, by path or query ("api.salesforce.com"). There, only an
+    # address of ``ways`` is this app's, exactly as written.
+    shared_hosts: tuple[str, ...] = ()
 
     def ref(self, *, verified: bool = False) -> dict:
         """The small public identity carried by every entry of this app."""
@@ -218,7 +221,7 @@ def _valid_ways(app: App) -> bool:
 
 def _app(row: dict) -> App:
     vendor, facts = row.pop("vendor", {}) or {}, row.pop("facts", {}) or {}
-    tuples = {key: tuple(row.get(key, ())) for key in ("refs", "variants", "synonyms", "jobs", "example_prompts")}
+    tuples = {key: tuple(row.get(key, ())) for key in ("refs", "variants", "synonyms", "jobs", "example_prompts", "shared_hosts")}
     ways = tuple(_way(way) for way in row.get("ways", ()))
     # A way's own recipe, hosts (each region's too) and package attach to its app without being listed twice.
     tuples["refs"] = tuple(dict.fromkeys([*tuples["refs"], *(ref for way in ways for ref in way.refs())]))
@@ -246,6 +249,8 @@ def catalog() -> tuple[dict[str, App], dict[str, str]]:
                 or not all(link.startswith("https://") and len(link) <= 512 for link in links)
                 or (app.icon and not re.fullmatch(r"si:[a-z0-9]{1,64}", app.icon))
                 or (app.featured_rank is not None and (app.featured_rank < 1 or app.featured_rank in ranks))
+                # A shared host without a reviewed address would leave nothing there the app's.
+                or not set(app.shared_hosts) <= {urlsplit(url).hostname for way in app.ways for url in way.addresses()}
                 or not _local_check(dict(app.local_check)) or len(app.note) > 256 or not _valid_ways(app)
                 or (app.see_also and not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", app.see_also))):
             raise ValueError("invalid_app_catalog: " + app.id)
@@ -274,24 +279,66 @@ def match(refs: list[str]) -> App | None:
     return next((apps[index[ref]] for ref in refs if ref in index), None)
 
 
+@cache
+def _shared_hosts() -> dict[str, dict[tuple, frozenset[str]]]:
+    """Each host where customers can have servers of their own: the reviewed addresses there, and the headers they send."""
+    found: dict[str, dict[tuple, frozenset[str]]] = {}
+    for app in catalog()[0].values():
+        for host in app.shared_hosts:
+            found.setdefault(host, {}).update({_exact(url): frozenset(name.lower() for name, _ in way.fields)
+                                               for way in app.ways for url in way.addresses() if urlsplit(url).hostname == host})
+    return found
+
+
+def customers_own(cfg: Mapping[str, Any]) -> bool:
+    """Whether a connection may reach a customer's own server at a vendor's address: the vendor lets customers put
+    theirs at this host, and this isn't exactly an address the directory reviewed there. Its query and its headers
+    count too, for either can choose whose tools it serves ("huggingface.co/mcp?gradio=someone/their-space"); only
+    ``Authorization`` is taken for the person's own key."""
+    shared, url = _shared_hosts(), str(cfg.get("url") or "")
+    if not url or not shared:
+        return False
+    sent = {name.lower() for name in cfg.get("headers") or {}} - {"authorization"}
+    # A reviewed address with a blank to fill ("/tenants/{tenant_id}/") is judged as it is written.
+    written = shared.get((urlsplit(url).hostname or "").lower(), {})
+    for address in [url] if _exact(url) in written else _saved_addresses(cfg):
+        host = (urlsplit(address).hostname or "").lower()
+        if "{" in host and not shared.keys().isdisjoint(_chosen_hosts(host, cfg.get("inputs") or [])):
+            return True  # Its other blanks aren't filled in yet, so where at that host is not known.
+        if host in shared and (_exact(address) not in shared[host] or not sent <= shared[host][_exact(address)]):
+            return True
+    return False
+
+
 def _place(url: str) -> tuple[str, str, str]:
     parts = urlsplit(url)
     return parts.scheme, parts.netloc.lower(), parts.path.rstrip("/")
 
 
-def _saved_places(cfg: Mapping[str, Any]) -> set[tuple[str, str, str]]:
+def _exact(url: str) -> tuple[str, ...]:
+    return *_place(url), urlsplit(url).query
+
+
+def _chosen_hosts(host: str, declared: list[dict]) -> list[str]:
+    """The hosts an address's choice of region (or of a whole host) offers; none when it offers no choice."""
+    return [name.lower() for name in inputs.named_hosts(host, declared) or next(
+        ([host.replace("{" + item["key"] + "}", choice) for choice in item["choices"]] for item in declared
+         if item.get("choices") and host.count("{") == 1 and "{" + item["key"] + "}" in host), [])]
+
+
+def _saved_addresses(cfg: Mapping[str, Any]) -> list[str]:
     """Every address a connection can reach: the one it saved, or each one its region choice offers."""
     url, given = str(cfg.get("url") or ""), cfg.get("input_values") or {}
     if "{" not in url:
-        return {_place(url)}
+        return [url]
     regions = [item for item in cfg.get("inputs") or [] if isinstance(item, Mapping)
                and item.get("target") == "url_variable" and item.get("choices")]
     chosen = [given] if not regions or given.get(regions[0]["key"]) else [
         {**given, regions[0]["key"]: choice} for choice in regions[0]["choices"]]
     try:
-        return {_place(str(inputs.resolve({**cfg, "input_values": values}, {}, partial=True)["url"])) for values in chosen}
+        return [str(inputs.resolve({**cfg, "input_values": values}, {}, partial=True)["url"]) for values in chosen]
     except inputs.InputError:
-        return {_place(url)}  # Still a template: known only by that exact template.
+        return [url]  # Still a template: known only by that exact template.
 
 
 def way_of(cfg: Mapping[str, Any] | None) -> tuple[App, Way] | None:
@@ -299,9 +346,11 @@ def way_of(cfg: Mapping[str, Any] | None) -> tuple[App, Way] | None:
     An address only on the same host is the app's (``match``), but not one of its reviewed ways, and a recipe's id
     alone never counts for a connection whose address was changed."""
     cfg = cfg or {}
+    if customers_own(cfg):
+        return None
     source = cfg.get("source")
     recipe = str(source.get("id") or "").lower() if isinstance(source, Mapping) and source.get("marketplace") == "curated" else ""
-    places, packages = _saved_places(cfg) if cfg.get("url") else set(), [] if cfg.get("url") else recipe_refs(dict(cfg))
+    places, packages = set(map(_place, _saved_addresses(cfg))) if cfg.get("url") else set(), [] if cfg.get("url") else recipe_refs(dict(cfg))
     runs = bool(cfg.get("url") or cfg.get("command"))
     found = [(app, way) for app in catalog()[0].values() for way in app.ways
              if (places and (places <= set(map(_place, way.addresses())) or {_place(str(cfg["url"]))} <= set(map(_place, way.addresses())))
@@ -318,7 +367,10 @@ def way_at(entry: str, identity: str) -> Way | None:
         return found[1] if found else None
     kind, _, rest = identity.removeprefix("mcp:").partition(":")
     if kind == "endpoint":
-        found = way_of({"url": "https://" + rest.partition(":")[2].partition("#")[0]})
+        address, _, fixed = rest.partition(":")[2].partition("#")  # What follows stands for fixed headers and query.
+        if fixed.removesuffix("own-client") and address.partition("/")[0] in _shared_hosts():
+            return None
+        found = way_of({"url": "https://" + address})
         return found[1] if found else None
     package = kind + ":" + re.sub(r"(?<=.)@[^/@]*$", "", rest)
     return next((way for app in catalog()[0].values() for way in app.ways if way.package and way.package == package), None)
@@ -383,7 +435,7 @@ def _app_names() -> frozenset[str]:
     """What no server may call itself, alone or among other words: the directory's apps and their publishers, Row-Bot,
     and the names people trust most here."""
     known = catalog()[0].values()
-    return frozenset(map(plain, ["Row-Bot", "Anthropic", "Claude", "OpenAI", "Gmail", *(app.name for app in known),
+    return frozenset(map(plain, ["Row-Bot", "Anthropic", "Claude", "OpenAI", "ChatGPT", "Gmail", *(app.name for app in known),
                                  *(app.publisher for app in known if app.publisher)]))
 
 
@@ -449,12 +501,11 @@ def recipe_refs(install: dict | None) -> list[str]:
     """Source-neutral references for an MCP launch recipe or saved configuration."""
     install = install or {}
     host = urlsplit(str(install.get("url") or "")).hostname
+    if customers_own(install):
+        return []  # Like any address the directory doesn't list.
     if host:
         # A choice between hosts (or a region's part of one) is its app's only when every one of them is.
-        declared = install.get("inputs") or []
-        chosen = ["endpoint:" + name.lower() for name in inputs.named_hosts(host, declared) or next(
-            ([host.replace("{" + item["key"] + "}", choice) for choice in item["choices"]] for item in declared
-             if item.get("choices") and host.count("{") == 1 and "{" + item["key"] + "}" in host), [])]
+        chosen = ["endpoint:" + name for name in _chosen_hosts(host, install.get("inputs") or [])]
         return chosen if chosen and len({getattr(match([ref]), "id", None) for ref in chosen}) == 1 else ["endpoint:" + host.lower()]
     command = Path(str(install.get("command") or "")).name.lower().removesuffix(".exe").removesuffix(".cmd")
     kind = {"npx": "npm", "uvx": "pypi", "docker": "oci"}.get(command)

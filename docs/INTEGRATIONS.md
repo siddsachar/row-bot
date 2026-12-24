@@ -186,7 +186,12 @@ The domain package composes the owners above; it never replaces them.
   channel). Anything else is a community entry. The vendor badge comes only from
   rules: a Registry namespace that is a vendor domain reversed or
   `io.github.<vendor org>`, or a vendor endpoint. Shared hosting domains can never
-  be vendor domains. To add an app, add one record.
+  be vendor domains. Where a vendor lets customers put servers of their own at its
+  host, by path or query, the app lists it in `shared_hosts`: there only an
+  address of the app's reviewed ways is the vendor's, compared exactly, query and
+  headers included, and anything else shows like any unlisted server. A connection
+  that loses the name this way keeps its tools, access and sign-in. To add an app,
+  add one record.
 - `index.py`: the local Registry mirror, a SQLite FTS5 index in `catalogs/` under the
   data folder. Start-up builds it from the shipped snapshot; an update builds a new
   generation and swaps one pointer. Searching only reads it.

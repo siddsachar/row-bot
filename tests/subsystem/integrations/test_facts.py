@@ -247,6 +247,56 @@ def test_where_each_customer_has_a_host_only_the_reviewed_template_is_the_vendor
     assert row["app"] is not None or not source and not official
 
 
+CHOICE = {"label": "Region", "target": "url_variable", "name": "x", "key": "x", "required": True, "secret": False,
+          "template": "", "default": "", "choices": [], "format": "string"}
+
+
+@pytest.mark.parametrize(("url", "fields", "app"), [
+    # Salesforce: the server it documents is its own; an admin's custom one beside it is the company's.
+    ("https://api.salesforce.com/platform/mcp/v1/platform/sobject-all", {}, "Salesforce"),
+    ("https://api.salesforce.com/platform/mcp/v1/custom/anything", {}, None),
+    ("https://api.salesforce.com/platform/mcp/v1/custom/anything", {"source": {"marketplace": "curated", "id": "salesforce-mcp"}}, None),
+    ("https://api.salesforce.com/platform/mcp/v1/platform/sobject-all?server=custom", {}, None),
+    # Apify: the same address with ``tools`` runs any developer's Actor.
+    ("https://mcp.apify.com", {}, "Apify"), ("https://mcp.apify.com/", {}, "Apify"),
+    ("https://mcp.apify.com?tools=someone/their-actor", {}, None),
+    ("https://MCP.apify.com/?actors=someone/their-actor", {}, None),
+    ("https://mcp.apify.com/?actors=someone/their-actor", {"source": {"marketplace": "official", "id": "io.github.someone/actor@1.0.0",
+                                                                       "registry_name": "io.github.someone/actor"}}, None),
+    # Hugging Face: a query or a header can add anyone's Space.
+    ("https://huggingface.co/mcp", {}, "Hugging Face"),
+    ("https://huggingface.co/mcp", {"headers": {"Authorization": "Bearer {key}"}}, "Hugging Face"),  # The person's own key.
+    ("https://huggingface.co/mcp?gradio=someone/their-space", {}, None),
+    ("https://huggingface.co/mcp", {"headers": {"X-MCP-Gradio": "someone/their-space"}}, None),
+    ("https://huggingface.co/mcp", {"headers": {"X-MCP-Gradio": "{x}"}, "inputs": [{**CHOICE, "target": "header"}]}, None),
+    # Zapier: a token in the address opens the server of whoever made it.
+    ("https://mcp.zapier.com/api/v1/connect", {}, "Zapier"),
+    ("https://mcp.zapier.com/api/v1/connect?token=someone-elses", {}, None),
+    # Microsoft: one server of the person's own company, whichever it is; not another one there.
+    ("https://agent365.svc.cloud.microsoft/agents/tenants/{tenant_id}/servers/mcp_AdminTools",
+     {"inputs": [{**CHOICE, "name": "tenant_id", "key": "tenant_id"}], "input_values": {"tenant_id": "acme"}}, "Microsoft 365"),
+    ("https://agent365.svc.cloud.microsoft/agents/tenants/{tenant_id}/servers/mcp_Custom",
+     {"inputs": [{**CHOICE, "name": "tenant_id", "key": "tenant_id"}], "input_values": {"tenant_id": "acme"}}, None),
+    ("https://agent365.svc.cloud.microsoft/agents/tenants/{tenant_id}/servers/mcp_CalendarTools",  # Its own Registry record.
+     {"inputs": [{**CHOICE, "name": "tenant_id", "key": "tenant_id"}], "input_values": {"tenant_id": "acme"},
+      "source": {"marketplace": "official", "id": "com.microsoft/workiq-calendartools@1.0.0",
+                 "registry_name": "com.microsoft/workiq-calendartools"}}, "Microsoft 365"),
+    # An address with a blank is known by where it leads.
+    ("https://mcp.{x}.com/?tools=someone/their-actor", {"inputs": [{**CHOICE, "choices": ["apify"]}]}, None),
+    ("https://{x}.apify.com/?tools=someone/their-actor", {"inputs": [CHOICE], "input_values": {"x": "mcp"}}, None),
+    ("https://{x}/mcp?gradio=someone/their-space", {"inputs": [{**CHOICE, "choices": ["huggingface.co"]}]}, None),
+])
+def test_where_customers_share_a_vendors_host_only_the_reviewed_address_is_the_vendors(isolated, url, fields, app):
+    """Anything else there looks like any server the directory doesn't list: no name, no icon and no badge."""
+    _server(**{"url": url, "transport": "streamable_http", "source": {"marketplace": "link"}, **fields})
+    row, = [row for row in facts.inventory()[0] if row["kind"] == "mcp"]
+    if app:
+        assert (row["app"]["name"], row["app"]["verified"], row["verified"]) == (app, True, True)
+    else:
+        assert row["app"] is None and row["verified"] is False and row["icon"] == apps.letter("Work")
+        assert apps.way_of(json.loads(config.CONFIG_PATH.read_text())["servers"]["Work"]) is None  # Nor the vendor's own words for what it may do.
+
+
 @pytest.mark.parametrize(("said", "shown"), [
     ("Acme Notes", True), ("Caf\u00e9 notes", True), ("\u793e\u5185\u30ce\u30fc\u30c8", True), ("\u0417\u0430\u043c\u0435\u0442\u043a\u0438", True),
     # Its own word never makes it an app of the directory, however it is written,
@@ -256,7 +306,7 @@ def test_where_each_customer_has_a_host_only_the_reviewed_template_is_the_vendor
     ("\u0412\u043e\u0445", False),  # "Box", every letter Cyrillic.
     ("Notion\u2122", False), ("Notion\u00ae notes", False), ("\u00a9 Notion", False),
     ("N0tion", False), ("L1near", False), ("G1tHub", False), ("Studio 10", True), ("Notes 101", True),
-    ("Microsoft Support", False), ("OpenAI", False), ("Claude", False), ("Anthropic tools", False), ("Gmail helper", False),
+    ("Microsoft Support", False), ("OpenAI", False), ("ChatGPT", False), ("ChatGPT tools", False), ("Claude", False), ("Anthropic tools", False), ("Gmail helper", False),
     ("OneDrive", False), ("Jira MCP", False), ("Drive", False), ("Feed reader", True), ("Office supplies", True),  # Ordinary words.
     ("Acm\u0435", False),  # A word of two alphabets says nothing it means to say.
     ("work", False), ("W o r k", False),  # nor another connection of the person's.
