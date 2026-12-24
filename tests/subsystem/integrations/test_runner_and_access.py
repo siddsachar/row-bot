@@ -972,7 +972,7 @@ def speak(monkeypatch, level, *, chat="chat-1", behind=(), answer=True, review=N
     if review:
         monkeypatch.setattr("row_bot.approval_review.review", review)
     [gated] = agent._gate_changes([tool], {name}, level, app_asks={name},
-                                  spends={name: mcp_runtime.Cost("Make speech uses your Voice Lab credits.", once, not once)})
+                                  spends={name: mcp_runtime.Cost("Uses your Voice Lab credits: make speech.", once, not once)})
     return gated.func(text="hello"), cards
 
 
@@ -988,7 +988,7 @@ def grants():
 def test_using_credits_asks_the_first_time_in_each_chat(grants, monkeypatch):
     result, [card] = speak(monkeypatch, "approve")
     assert result.endswith("spoken")
-    assert card["description"].startswith("Make speech uses your Voice Lab credits.")
+    assert card["description"].startswith("Uses your Voice Lab credits: make speech.")
     assert "won't ask again for this in this chat" in card["description"] and "always_allow" not in card
     result, cards = speak(monkeypatch, "approve")
     assert result == "Approval: allowed by you for this chat\nspoken" and not cards
@@ -1000,7 +1000,7 @@ def test_a_change_that_uses_credits_says_so_and_asks_every_time(grants, monkeypa
     assert len(speak(monkeypatch, "approve")[1]) == 1
     for _ in range(2):
         _, [card] = speak(monkeypatch, "approve", once=False)
-        assert card["description"].startswith("Make speech uses your Voice Lab credits.")
+        assert card["description"].startswith("Uses your Voice Lab credits: make speech.")
         assert "won't ask again" not in card["description"]
 
 

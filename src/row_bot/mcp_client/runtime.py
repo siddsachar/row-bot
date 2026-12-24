@@ -94,6 +94,7 @@ class McpToolInfo:
     locked: bool = False  # Asks every time in every approval mode: destructive, unknown effect, or recorded so.
     annotations: dict[str, bool] = field(default_factory=dict)  # Its readOnlyHint/destructiveHint, kept with its catalog.
     spends: str = ""  # What using it costs, in words, when its app's reviewed way says it uses credits.
+    says: str = ""  # What its card says about credits: ``spends``, or that it may use them (no rule follows from that).
     once: bool = False  # It asks only about those credits, so a yes covers it for the rest of the chat.
 
 
@@ -689,6 +690,7 @@ def _normalize_tools(server_name: str, server_cfg: dict[str, Any], tools: list[A
             annotations=hints(tool),
             spends="" if destructive else permissions.spending(server_cfg, tool_name, effect),
         )
+        info.says = info.spends or ("" if destructive else permissions.said(server_cfg, tool_name, effect))
         _gate(server_cfg, info, effect)
     for info in normalized.values():
         info.enabled = info.enabled and _accepted_tool_matches(server_cfg, info)
@@ -2008,13 +2010,13 @@ def get_money_tool_names() -> set[str]:
 
 
 def get_spending_tools() -> dict[str, Cost]:
-    """App tools that ask and use the account's credits, by name: what their card says about that, and whether a yes
-    covers the rest of the chat or that call alone."""
+    """App tools that ask and use the account's credits, or may, by name: what their card says about that, and whether
+    a yes covers the rest of the chat or that call alone."""
     _sync_catalog_from_config()
     with _runtime_lock:
-        return {info.prefixed_name: Cost(info.spends, info.once, info.effect == "mutation")
+        return {info.prefixed_name: Cost(info.says, info.once, info.effect == "mutation" or not info.spends)
                 for tools in _catalog.values() for info in tools.values()
-                if info.enabled and info.spends and info.requires_approval}
+                if info.enabled and info.says and info.requires_approval}
 
 
 def get_plugin_destructive_tool_names(

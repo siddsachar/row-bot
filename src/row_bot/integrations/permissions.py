@@ -105,16 +105,22 @@ def _spending(cfg: Mapping[str, Any], tool_name: str) -> list:
 
 
 def spending(cfg: Mapping[str, Any], tool_name: str, effect: str = "unknown") -> str:
-    """What a tool that uses the account's credits says about it ("Make speech uses your ElevenLabs credits."), or
+    """What a tool that uses the account's credits says about it ("Uses your ElevenLabs credits: make speech."), or
     "": only the connection's own reviewed way says so, never the server. A tool that changes something says so also
     when the way doesn't place it and it only looks like one that does: it asks more often, never less."""
     changes = effect == "mutation"
     found = [scope for scope in _known(cfg, tool_name) if scope.spends and (changes or not scope.changes)]
     if found:
-        return f"{label(found[0].name, declared(cfg))} uses your {apps.way_of(cfg)[0].name} credits."[:256]
-    if changes and any(scope.spends for scope in _likely(cfg, tool_name)):
-        return f"This may use your {apps.way_of(cfg)[0].name} credits."[:256]
-    return ""
+        return f"Uses your {apps.way_of(cfg)[0].name} credits: {_inside(label(found[0].name, declared(cfg)))}."[:256]
+    return said(cfg, tool_name, effect) if changes and _likely(cfg, tool_name) else ""
+
+
+def said(cfg: Mapping[str, Any], tool_name: str, effect: str) -> str:
+    """What a tool's card says about credits when Row-Bot can only guess that it uses them, from its name or because
+    the server doesn't say what it does. Words alone: they never decide how often a tool asks."""
+    if effect in {"read_only", "interaction"} or not _spending(cfg, tool_name):
+        return ""
+    return f"This may use your {apps.way_of(cfg)[0].name} credits."[:256]
 
 
 def may_spend(cfg: Mapping[str, Any], tool_name: str) -> bool:

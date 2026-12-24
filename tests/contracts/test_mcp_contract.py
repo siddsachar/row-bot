@@ -153,8 +153,8 @@ def test_a_tool_that_uses_credits_asks_first_whatever_its_server_says(monkeypatc
     cfg = reviewed_way(monkeypatch, SPENDS)
     found = _found(cfg, "speak", "list_takes", "search_voices")
     assert [(info.requires_approval, info.locked, info.spends) for info in found.values()] == [
-        (True, False, "Make speech uses your Voice Lab credits."),
-        (True, False, "Make speech uses your Voice Lab credits."), (False, False, "")]
+        (True, False, "Uses your Voice Lab credits: make speech."),
+        (True, False, "Uses your Voice Lab credits: make speech."), (False, False, "")]
     elsewhere = _found({**cfg, "url": "https://voice.example.test/other"}, "speak")["speak"]
     assert (elsewhere.requires_approval, elsewhere.spends) == (False, "")
 
@@ -172,7 +172,7 @@ def test_using_credits_never_loosens_a_change_a_high_impact_tool_or_one_that_mov
 
 
 @pytest.mark.parametrize(("name", "says"), [
-    ("create_voice", "Make speech uses your Voice Lab credits."),
+    ("create_voice", "Uses your Voice Lab credits: make speech."),
     ("create_speech", "This may use your Voice Lab credits.")])  # The way doesn't name it: only what it is about.
 def test_a_change_that_uses_credits_follows_both_rules_in_every_access(monkeypatch, name, says) -> None:
     """Full access lets a routine change run, never the credits it uses: it asks the first time in each chat. Ask before
@@ -201,6 +201,30 @@ def test_a_change_that_uses_credits_follows_both_rules_in_every_access(monkeypat
     assert under("full", plain)[:3] == (True, True, True)
     # Where nothing reviewed says it uses credits, Full access still lets it run.
     assert not _found({**cfg, "url": "https://voice.example.test/other"}, name, **saved)[name].requires_approval
+
+
+@pytest.mark.parametrize("accepted", [False, True])  # Before the person reviews it, and as saved since.
+def test_a_tool_the_server_says_nothing_about_says_it_may_use_credits_and_still_asks_every_time(monkeypatch, accepted) -> None:
+    """ElevenLabs names no tools, so this may be how they arrive. The words change no rule, in Full access either."""
+    from row_bot.integrations import presets
+    from row_bot.mcp_client import runtime
+    from row_bot.mcp_client.safety import schema_digest
+
+    cfg, names = reviewed_way(monkeypatch, SPENDS), ("generate_speech", "speech_history_export", "unrelated_tool")
+    tools = {"catalog": {name: {"name": name, "description": f"MCP tool {name} from Voice", "effect": "unknown",
+                                "destructive": False, "requires_approval": True,
+                                "input_schema_digest": schema_digest({"type": "object"})} for name in names},
+             "accepted_names": list(names)} if accepted else {}
+    if accepted:
+        presets.apply(tools, "full", None)
+    found = _found(cfg, *names, **tools)
+    assert all(info.enabled and info.locked and info.requires_approval and not info.once and not info.spends
+               for info in found.values())
+    monkeypatch.setattr(runtime, "_sync_catalog_from_config", lambda: None)
+    monkeypatch.setattr(runtime, "_catalog", {"Voice": found})
+    costs = {name: runtime.get_spending_tools().get(info.prefixed_name) for name, info in found.items()}
+    assert costs["generate_speech"] == runtime.Cost("This may use your Voice Lab credits.", once=False, changes=True)
+    assert costs["unrelated_tool"] is None
 
 
 def test_what_a_name_is_about_never_lets_a_tool_ask_less_often(monkeypatch) -> None:
