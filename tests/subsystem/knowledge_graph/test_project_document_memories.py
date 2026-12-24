@@ -31,11 +31,11 @@ def world(tmp_path, monkeypatch, reload_for_data_dir):
         data, "row_bot.memory_policy", "row_bot.memory_extraction", "row_bot.tools.memory_tool")
     kg._skip_reindex = True
 
-    def semantic_search(query, top_k=5, threshold=0.5, *, for_auto_recall=False, stats=None):
+    def semantic_search(query, top_k=5, threshold=0.5, *, for_auto_recall=False, stats=None, accept=None, calibrated_min=0.0):
         """Every memory is a close match: only its projects decide who recalls it."""
         if stats is not None:
             stats["mean"] = 0.4
-        return [{**entity, "score": 0.82} for entity in kg.list_entities(limit=top_k)]
+        return [{**entity, "score": 0.82} for entity in kg.list_entities(limit=top_k, accept=accept)]
 
     monkeypatch.setattr(kg, "semantic_search", semantic_search)
     ids = {name: chat_projects.create_project(name)["id"] for name in ("Orchard", "Fleet", "Writing")}

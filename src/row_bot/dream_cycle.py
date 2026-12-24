@@ -542,12 +542,17 @@ def _find_pair_candidates(entities: list[dict], *, limit: int = _PAIRS_PER_NIGHT
     pool = {entity["id"]: entity for entity in entities if _active(entity) and not _is_user(entity)
             and len(entity.get("description") or "") <= _PAIR_DESCRIPTION_CHARS}
     closest: dict[str, tuple[float, str, str]] = {}
+    # Two projects' memories, or one project's and general memory, are never merged (P5), nor a project document's
+    # with anything else: its memories move with it. So only a memory that stays in the same place is a neighbour.
     scopes = project_memory.Scopes()
+    places = {entity["id"]: scopes.place(entity) for entity in entities}
     for entity in pool.values():
         stats: dict = {}
+        place = places[entity["id"]]
         try:
             hits = kg.semantic_search(kg._entity_text(entity), top_k=_PAIR_NEIGHBOURS + 1, threshold=0.0,
-                                      stats=stats)
+                                      stats=stats, calibrated_min=_PAIR_MIN_SIMILARITY,
+                                      accept=lambda hit, place=place: places.get(hit["id"]) == place)
         except Exception as exc:
             # The index or the embedding model is unavailable: every other search would fail the same way.
             logger.info("Dream: memory search unavailable, comparing no more pairs tonight (%s)", exc)
@@ -557,10 +562,6 @@ def _find_pair_candidates(entities: list[dict], *, limit: int = _PAIRS_PER_NIGHT
         for hit in hits:
             other = pool.get(str(hit.get("id") or ""))
             if other is None or other["id"] == entity["id"] or _type_family(other) != _type_family(entity):
-                continue
-            if not scopes.may_merge(entity, other):
-                # Two projects' memories, or one project's and general memory, are never merged (P5), nor a
-                # project document's with anything else: its memories move with it.
                 continue
             if (_is_lesson(entity) or _is_lesson(other)) and not _near_identical(entity, other):
                 continue

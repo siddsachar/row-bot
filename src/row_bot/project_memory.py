@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Callable
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -103,31 +104,28 @@ class Scopes:
         projects = self.of(entity)
         return projects is None or (bool(projects) and project_id not in projects)
 
-    def drop_links_left_out(self, memories: list[dict], candidates: list[dict], project_id: str | None) -> None:
-        """Take from recalled *memories* the links that name a memory a chat in *project_id* leaves out.
-        *candidates* are all the memories found; a link to one that isn't among them goes too."""
-        if project_id == "":
-            return
-        seen = {entity["id"] for entity in candidates if not self.left_out(entity, project_id)}
-        for memory in memories:
-            if memory.get("relations"):
-                memory["relations"] = [link for link in memory["relations"] if link.get("peer_id") in seen]
+    def accept(self, project_id: str | None) -> Callable[[dict[str, Any]], bool] | None:
+        """What a search or list for a chat in *project_id* is given, so that a memory left out never takes the
+        place of one the chat may recall; None for a chat outside projects, which searches as if there were none."""
+        return None if project_id == "" else lambda entity: not self.left_out(entity, project_id)
 
     def own(self, entity: dict[str, Any], project_id: str | None) -> bool:
         """Whether this memory belongs to *project_id*."""
         return bool(project_id) and project_id in (self.of(entity) or ())
 
+    def place(self, entity: dict[str, Any]) -> tuple:
+        """Where a memory stays: two memories may become one only when this is the same for both. That is, both from
+        chats (or the person) in the same project, or in none; or both from one document, or from documents in no
+        project. Never a document's with a chat's."""
+        source = str(entity.get("source") or "")
+        document = source if source.startswith(_DOCUMENT_SOURCE) else ""
+        projects = self.of(entity)
+        return (projects, bool(document), bool(_props(entity).get(GENERAL_KEY)),
+                "" if projects == frozenset() else document)
+
     def may_merge(self, first: dict[str, Any], second: dict[str, Any]) -> bool:
-        """Whether two memories may become one: both from chats (or the person) in the same project, or in none; or
-        both from one document, or from documents in no project. Never a document's with a chat's."""
-        documents = [str(entity.get("source") or "") for entity in (first, second)]
-        documents = [source if source.startswith(_DOCUMENT_SOURCE) else "" for source in documents]
-        projects = self.of(first)
-        if projects != self.of(second) or bool(documents[0]) != bool(documents[1]):
-            return False
-        if bool(_props(first).get(GENERAL_KEY)) != bool(_props(second).get(GENERAL_KEY)):
-            return False
-        return documents[0] == documents[1] or projects == frozenset()
+        """Whether two memories may become one (see ``place``)."""
+        return self.place(first) == self.place(second)
 
     def may_fill(self, entity: dict[str, Any], chat_project_id: str) -> bool:
         """Whether what a chat in *chat_project_id* says may be written into this memory: a project's chats only

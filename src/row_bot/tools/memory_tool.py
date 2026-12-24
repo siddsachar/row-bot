@@ -377,12 +377,11 @@ def _save_memory(category: str, subject: str, content: str, tags: str = "") -> s
 def _search_memory(query: str, category: str = "") -> str:
     """Search memories using hybrid retrieval (vectors + graph expansion + SQL LIKE)."""
     how: dict[str, object] = {}
-    results = kg.retrieve_memory_candidates(query, top_k=10, threshold=0.3, diagnostics=how)
     # In a project's chat, another project's memories stay out of the search (P5).
     project_id = _chat_project()
     scopes = project_memory.Scopes()
-    found, results = results, [m for m in results if not scopes.left_out(m, project_id)]
-    scopes.drop_links_left_out(results, found, project_id)
+    results = kg.retrieve_memory_candidates(query, top_k=10, threshold=0.3, diagnostics=how,
+                                            accept=scopes.accept(project_id))
     if category:
         cat = category.lower().strip()
         results = [m for m in results
@@ -438,10 +437,9 @@ def _list_memories(category: str = "") -> str:
     """List stored memories."""
     cat = category if category else None
     project_id = _chat_project()
-    results = memory_db.list_memories(category=cat, limit=50 if project_id == "" else 500)
     # As in a search: another project's memories stay out of a project's chat (P5).
     scopes = project_memory.Scopes()
-    results = [m for m in results if not scopes.left_out(m, project_id)][:50]
+    results = memory_db.list_memories(category=cat, accept=scopes.accept(project_id))
     if not results:
         return ("No memories stored yet." if not cat else f"No memories in category '{cat}'.") + _left_out_note(
             scopes, project_id)

@@ -74,8 +74,7 @@ def _memory(args: dict[str, Any], conversation_id: str = "") -> list[dict[str, A
     kind = str(args.get("type") or "").strip()[:40] or None
     # As in the chat's own searches: another project's memories stay out of a project's chat (P5).
     project_id, scopes = project_memory.chat_project(conversation_id), project_memory.Scopes()
-    found = [entity for entity in knowledge_graph.search_entities(query, kind, 200)
-             if not scopes.left_out(entity, project_id)]
+    found = knowledge_graph.search_entities(query, kind, 200, accept=scopes.accept(project_id))
     if not found and (project_id is None or (project_id and scopes.unreadable)):
         raise SourceProblem("Row-Bot couldn't read which projects your memories belong to just now.")
     return [

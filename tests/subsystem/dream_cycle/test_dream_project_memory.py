@@ -38,9 +38,9 @@ def test_only_memories_in_the_same_scope_are_paired(tmp_path, monkeypatch, reloa
         memory("vans2", "Raj buys every van.", "", "2026-01-10", "document:also_in_no_project"),
     ]
 
-    def fake_semantic_search(text, top_k, threshold, stats=None):
+    def fake_semantic_search(text, top_k, threshold, stats=None, accept=None, calibrated_min=0.0):
         stats["mean"] = 0.5
-        return [{**other, "score": 0.98} for other in entities if other["description"] != text]
+        return [{**other, "score": 0.98} for other in filter(accept, entities) if other["description"] != text]
 
     monkeypatch.setattr(kg, "_entity_text", lambda entity: entity["description"])
     monkeypatch.setattr(kg, "semantic_search", fake_semantic_search)

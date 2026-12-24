@@ -45,10 +45,10 @@ def linked(world):
     leeds = _learned(world, "", "Leeds", "A city in the north.", "place")
     kg.add_relation(mara["id"], leeds["id"], "lives_in")
 
-    def only_mara(query, top_k=5, threshold=0.5, *, for_auto_recall=False, stats=None):
+    def only_mara(query, top_k=5, threshold=0.5, *, for_auto_recall=False, stats=None, accept=None, calibrated_min=0.0):
         if stats is not None:
             stats["mean"] = 0.4
-        return [{**kg.get_entity(mara["id"]), "score": 0.95}]
+        return list(filter(accept, [{**kg.get_entity(mara["id"]), "score": 0.95}]))
 
     world["monkeypatch"].setattr(kg, "semantic_search", only_mara)
     return world
@@ -60,15 +60,9 @@ def test_a_recalled_memorys_links_name_no_other_projects_memory(linked, chat, na
 
     found = linked["tool"]._search_memory("Who prunes the pear trees?")
 
-    assert "Leeds" in found
-    assert ("Mara Ellis → lives_in → Leeds" in found, "Mara Ellis" in found) == (named, named)
-
-
-def test_a_memory_recalled_only_through_a_left_out_one_doesnt_say_so(linked):
-    decision = _recall(linked, "Fleet", "Help me decide what to do about the pear trees this winter")
-
-    block = linked["policy"].format_recall_block(decision.selected)
-    assert "Leeds" in block and "Mara Ellis" not in block
+    # Leeds matches nothing in the question, so without Mara nothing leads there.
+    assert ("Mara Ellis → lives_in → Leeds" in found, "Mara Ellis" in found, "Leeds" in found) == (named,) * 3
+    assert "A city in the north." in linked["tool"]._search_memory("Leeds")
 
 
 def test_a_name_two_projects_share_means_this_projects_memory(world):

@@ -762,12 +762,11 @@ def _dedup_and_save(
     projects = scopes.of({"source": source, "properties": {
         project_memory.KEY: (source_context or {}).get(project_memory.KEY)}})
 
-    def apart(entity: dict) -> bool:
-        """Another document's memory, when either document is in a project (or that can't be told): neither may
-        hold the other's facts, because a document's memories move with it."""
+    def joinable(entity: dict) -> bool:
+        """Whether a document's fact may be written into a memory: this document's, or another's when neither is in
+        a project (a document's memories move with it). Never what the person or a chat said."""
         held = str(entity.get("source") or "")
-        return (held.startswith("document:") and held != source
-                and not (scopes.of(entity) == projects == frozenset()))
+        return held == source or (held.startswith("document:") and scopes.of(entity) == projects == frozenset())
 
     def reachable(entity: dict) -> bool:
         """Whether a fact from here may link to a memory: not to one that belongs only to other projects."""
@@ -816,30 +815,13 @@ def _dedup_and_save(
 
             # Check for existing memory with same subject (any category), among documents only: a
             # document never rewrites, relabels or flags something the person said.
-            existing = find_by_subject(None, subject, lambda entity: not apart(entity))
-            if existing and not str(existing.get("source") or "").startswith("document:"):
-                existing = None
+            existing = find_by_subject(None, subject, joinable)
 
             # Semantic fallback — catches synonyms (e.g. "Father" vs "Dad")
-            # Use higher threshold when source classes differ to avoid merging
-            # impersonal document content with personal conversation entities.
             if not existing:
                 try:
-                    _hits = [hit for hit in kg.semantic_search(
-                        f"{subject}: {content}", top_k=5, threshold=0.80,
-                    ) if not apart(hit)]
-                    if _hits:
-                        hit = _hits[0]
-                        hit_source = (hit.get("source") or "").strip()
-                        # Cross-source check: document vs non-document
-                        src_is_doc = source.startswith("document:")
-                        hit_is_doc = hit_source.startswith("document:")
-                        if src_is_doc != hit_is_doc:
-                            logger.info("Cross-source merge skipped: '%s' vs '%s' (src=%s, hit=%s)",
-                                        subject, hit.get("subject", "?"), source, hit_source)
-                            hit = None
-                        if hit:
-                            existing = hit
+                    _hits = kg.semantic_search(f"{subject}: {content}", top_k=1, threshold=0.80, accept=joinable)
+                    existing = _hits[0] if _hits else None
                 except Exception:
                     if validate is not None:
                         raise
@@ -1034,10 +1016,8 @@ def _dedup_and_save(
             # (e.g. "Father" when entity stored as "Dad").
             if not src_id:
                 try:
-                    _hits = [hit for hit in kg.semantic_search(
-                        rel.get("source_subject", "").strip(),
-                        top_k=5, threshold=0.80,
-                    ) if reachable(hit)]
+                    _hits = kg.semantic_search(
+                        rel.get("source_subject", "").strip(), top_k=1, threshold=0.80, accept=reachable)
                     if _hits:
                         src_id = _hits[0]["id"]
                 except Exception:
@@ -1046,10 +1026,8 @@ def _dedup_and_save(
                     pass
             if not tgt_id:
                 try:
-                    _hits = [hit for hit in kg.semantic_search(
-                        rel.get("target_subject", "").strip(),
-                        top_k=5, threshold=0.80,
-                    ) if reachable(hit)]
+                    _hits = kg.semantic_search(
+                        rel.get("target_subject", "").strip(), top_k=1, threshold=0.80, accept=reachable)
                     if _hits:
                         tgt_id = _hits[0]["id"]
                 except Exception:

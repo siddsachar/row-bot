@@ -135,8 +135,9 @@ def get_memory(memory_id: str) -> dict | None:
     return _entity_to_memory(entity) if entity else None
 
 
-def list_memories(category: str | None = None, limit: int = 50) -> list[dict]:
-    return _entities_to_memories(_kg.list_entities(entity_type=category, limit=limit))
+def list_memories(category: str | None = None, limit: int = 50,
+                  accept: Callable[[dict], bool] | None = None) -> list[dict]:
+    return _entities_to_memories(_kg.list_entities(entity_type=category, limit=limit, accept=accept))
 
 
 def search_memories(query: str, category: str | None = None, limit: int = 20) -> list[dict]:
