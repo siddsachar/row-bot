@@ -133,10 +133,10 @@ def test_an_app_opens_with_the_way_its_entry_leads_with_and_admins_tools_come_la
 
 @pytest.mark.slow
 def test_a_server_its_vendor_ended_is_listed_after_the_one_that_replaced_it(shipped):
-    """The real Registry still lists PagerDuty's and Browserbase's archived servers."""
-    for app_id, lead in (("pagerduty", "pagerduty-mcp"), ("browserbase", "browserbase-mcp")):
-        shown = ways_shown(app_id)
-        assert shown[0] == lead and len(shown) > 1 and shown[-1].startswith("mcp:official:io.github."), shown
+    """The real Registry still lists Browserbase's archived server."""
+    shown = ways_shown("browserbase")
+    assert shown[0] == "browserbase-mcp" and len(shown) > 1 and shown[-1].startswith("mcp:official:io.github."), shown
+    assert ways_shown("pagerduty") == ["pagerduty-mcp"]  # Its Registry record is the hosted server now, so it is that way.
     assert ways_shown("redis") == ["redis-mcp", "redis-cloud-mcp"]  # The Registry's copy of a reviewed way is that way.
 
 

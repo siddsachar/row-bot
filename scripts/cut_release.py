@@ -166,9 +166,10 @@ def catalog_is_signed(root: Path, version: str) -> bool:
 
 
 def refresh_catalog(root: Path, token: str) -> None:
-    """The catalog this release ships: today's Registry, the signals for exactly those records, then the checks."""
+    """The catalog this release ships: today's Registry, the signals for exactly those records, both without what
+    Row-Bot leaves out, then the checks."""
     steps = (["build_mcp_registry_snapshot.py", "--sync", "--no-capture"], ["build_catalog_signals.py"],
-             ["catalog_pack.py", "develop"], ["catalog_pack.py", "check"])
+             ["trim_catalog.py"], ["catalog_pack.py", "develop"], ["catalog_pack.py", "check"])
     for name, *arguments in steps:
         env = {**os.environ, "GITHUB_TOKEN": token} if name == "build_catalog_signals.py" else None
         subprocess.run([sys.executable, str(root / "scripts" / name), *arguments],  # noqa: S603
