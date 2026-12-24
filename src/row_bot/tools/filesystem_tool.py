@@ -281,8 +281,8 @@ def outside_workspace_refusal(operation: str, paths: list[Path], *, tool: str = 
     return approval_check(
         payload,
         risks=("reaches files outside the workspace", *((REPLACE_RISK,) if replaced else ())),
-        blocked_message=f"{BLOCKED_PREFIX}{', '.join(names)} is outside the workspace, and this chat is on Block.",
-        cancelled_message="Cancelled: nothing outside the workspace was read or changed.",
+        blocked_message=f"{BLOCKED_PREFIX}{', '.join(names)} is outside the workspace, and this chat is on Block. {_NO_WAY_ROUND}",
+        cancelled_message=f"Cancelled: nothing outside the workspace was read or changed. {_NO_WAY_ROUND_UNLESS_ASKED}",
     )
 
 
@@ -345,6 +345,10 @@ def _change_card(change: _Change) -> dict:
             "risk_class": "medium", "args": {"path": path}, "grant_kind": _CHANGE_KIND}
 
 
+# A refusal says not to route round it: the model offered to delete a file Block kept and write it again.
+_NO_WAY_ROUND = ("Don't look for another way to do this: the person can allow it by choosing another approval level "
+                 "for this chat.")
+_NO_WAY_ROUND_UNLESS_ASKED = "Don't look for another way to do this unless they ask."
 _CHANGE_WORDS = {"new": ("Saving", "saving", "nothing was saved"),
                  "replace": ("Replacing", "replacing", "it was left as it is"),
                  "edit": ("Editing", "editing", "it was left as it is"),
@@ -362,8 +366,10 @@ def change_refusal(change: _Change) -> str | None:
     refusal, _line = approval_gate.approval_check(
         _change_card(change),
         risks=() if change.kind == "new" else (REPLACE_RISK if change.kind == "replace" else CHANGE_RISK,),
-        blocked_message=f"{BLOCKED_PREFIX}{doing} {change.path} needs approval, and this chat is on Block; {left}.",
-        cancelled_message=f"The person didn't allow {asked} {change.path}; {left}.",
+        blocked_message=(f"{BLOCKED_PREFIX}{doing} {change.path} needs approval, and this chat is on Block; {left}. "
+                         f"{_NO_WAY_ROUND}"),
+        cancelled_message=(f"The person didn't allow {asked} {change.path}; {left}. "
+                           f"{_NO_WAY_ROUND_UNLESS_ASKED}"),
     )
     return refusal
 

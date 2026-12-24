@@ -153,7 +153,7 @@ def test_every_file_change_goes_through_the_level(world, monkeypatch, reviewer, 
     else:
         assert after == case.before, result  # Left exactly as it was, or never made.
     if level == "block" and name != "pdf into the data folder":
-        assert result.startswith("BLOCKED:") and "this chat is on Block" in result, result
+        assert result.startswith("BLOCKED:") and "this chat is on Block" in result and "another way" in result, result
     if name == "pdf into the data folder":
         assert "private data folder" in result
 
@@ -182,13 +182,13 @@ def test_the_card_says_what_happens_to_the_file(world, monkeypatch, reviewer, na
     assert card["question"] == question
     if case.new:
         assert card["description"].endswith("Nothing there now is changed.")
-        assert result.endswith("nothing was saved.")
+        assert "nothing was saved." in result and "another way" in result, result
     elif name in {"edit", "add to"}:
         assert "the rest stays as it is" in card["description"] or card["description"].endswith("What is there now stays.")
-        assert result.endswith("it was left as it is.")
+        assert "it was left as it is." in result and "another way" in result, result
     else:
         assert card["description"].endswith("What is there now is replaced.")
-        assert result.endswith("it was left as it is.")
+        assert "it was left as it is." in result and "another way" in result, result
 
 
 def test_auto_runs_a_replace_the_reviewer_approves_and_tells_it_the_risk(world, monkeypatch, reviewer):
