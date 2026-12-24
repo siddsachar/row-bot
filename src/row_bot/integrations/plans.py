@@ -35,6 +35,7 @@ from typing import Any
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+from row_bot.application.live_updates import publish as _publish_live
 from row_bot.hosting import on_server, where_row_bot_runs
 from row_bot.integrations import apps, facts, inputs, presets, safe, sources
 from row_bot.integrations.safe import public_url as public_link
@@ -58,7 +59,7 @@ _MESSAGES = {
     "sign_in_expired": "The sign-in wasn't finished in time. Anything already done is kept.",
     "revision_conflict": "The settings changed while setting up. Start again.",
     "mcp_connection_failed": "The connection test failed. Check the details and try again.",
-    "change_unconfirmed": "Your last change didn't finish. Retry to check it again.",
+    "change_unconfirmed": "Row-Bot couldn't confirm your last change. Retry to check it again.",
     "mcp_configuration_recovery_required": "Another app is still being set up or signed in to. Finish or stop that, "
                                            "then try again.",
     "service_timeout": "A service this step checks didn't answer in time. Try again in a moment.",
@@ -776,6 +777,7 @@ def _run(ctx: Context, record: dict) -> dict:
         record.update(state="completed", current_step=None,
                       message=record.get("_done_message") or _DONE.get(record["intent"], "Ready to use."))
         _save(record, terminal=True)
+        _supersede(ctx, record)
     except Exception as error:
         # A read that timed out (the MCP Registry, a vendor's metadata) says so instead of "could not finish".
         timed_out = isinstance(error, TimeoutError) or type(error).__name__.endswith("Timeout")
@@ -804,7 +806,18 @@ def _run(ctx: Context, record: dict) -> dict:
             _RUNNING.discard(plan_id)
             _CANCELLED.discard(plan_id)
         facts.invalidate()
+        _publish_live("monitor")  # What this app needs from the person may have changed: Home reads it again now.
     return view(record)
+
+
+def _supersede(ctx: Context, record: dict) -> None:
+    """The connection was set up and works: its earlier changes that never confirmed how they ended are over."""
+    if record["kind"] != "mcp" or record["intent"] in _DONE or not record.get("server_id"):
+        return
+    try:
+        facts.supersede(record["target"], record["server_id"], ctx.owner_id, ctx.mcp_owner_id, ctx.validate)
+    except Exception:  # The setup itself is done and saved; the next read checks what is left again.
+        logger.warning("An earlier unfinished change could not be settled", exc_info=True)
 
 
 # --- Observation (reads) -----------------------------------------------------
@@ -841,10 +854,10 @@ def _observe_commands(ctx: Context, record: dict, step: dict) -> str:
         if metadata["status"] in {"completed", "rejected"}:
             return "resume"
         try:
-            settled = facts.reconcile_command(owner, command_id, facts.command_kind(metadata["type"]), ctx.validate)["settled"]
+            checked = facts.reconcile_command(owner, command_id, facts.command_kind(metadata["type"]), ctx.validate)
         except Exception:
-            settled = False
-        return "resume" if settled else "uncertain"
+            return "uncertain"
+        return "resume" if checked["settled"] else "" if checked.get("running") else "uncertain"
     return "resume"  # Recorded but never admitted: nothing happened yet.
 
 
