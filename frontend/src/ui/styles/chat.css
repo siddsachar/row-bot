@@ -2241,6 +2241,21 @@ button.conversation-waiting-chip:hover {
     grid-column: 2 / -1;
     justify-content: flex-start;
   }
+  /* The Remembered chip has one or two icons: they stay on its line. */
+  .transcript-card.memory-saved {
+    grid-template-columns: 20px minmax(0, 1fr) auto;
+  }
+  .transcript-card.memory-saved .transcript-card-actions {
+    grid-column: auto;
+    justify-content: flex-end;
+  }
+}
+/* A memory Undo forgot (G1): quiet, as a removed card is. */
+.transcript-card.memory-saved[data-state='forgotten'] {
+  background: none;
+}
+.transcript-card.memory-saved[data-state='forgotten'] .transcript-card-icon {
+  color: var(--text-muted);
 }
 
 /* A background process a step left running (F1, F6): what runs, its state

@@ -1,0 +1,207 @@
+import { useEffect, useState, useSyncExternalStore } from 'react';
+import { Brain, Pencil, Redo2, Undo2 } from 'lucide-react';
+import { clientError } from '../../api/errors';
+import { useOptionalRuntime } from '../../runtime';
+import { useOverlay } from '../../ui/overlays';
+import { IconButton } from '../../ui/primitives';
+import KnowledgeEditorDialog from '../knowledge/KnowledgeEditorDialog';
+import type { KnowledgeSessions } from '../knowledge/knowledge-sessions';
+
+/** What the save did, as its step's result says (G1). */
+export type MemorySaveAction = 'added' | 'updated' | 'replaced' | 'unchanged';
+
+/**
+ * Remembered: <subject> (G1). The memory a save_memory step saved, re-read by
+ * id: Edit opens it here, and Undo forgets a memory the save added, at once
+ * and without asking (it is the person's own action), with Redo on its toast
+ * and on the chip. A save that merged into or replaced a memory the person
+ * already had offers Edit only: Undo would delete more than it saved.
+ */
+export function MemorySavedCard({
+  memoryId,
+  subject,
+  action,
+  messageId,
+  conversation,
+}: {
+  memoryId: string;
+  subject: string;
+  action: MemorySaveAction;
+  messageId: string;
+  conversation?: string | null;
+}) {
+  const runtime = useOptionalRuntime();
+  const { notify } = useOverlay();
+  const controller = runtime?.controller;
+  const owner = runtime?.knowledgeOwner?.get() ?? null;
+  // The memory as it is now: deleted since (here or elsewhere), or renamed.
+  const [current, setCurrent] = useState<{
+    exists: boolean;
+    subject: string;
+  } | null>(null);
+  const [state, setState] = useState<'idle' | 'busy' | 'forgotten'>('idle');
+  const [note, setNote] = useState('');
+  const [editing, setEditing] = useState(false);
+  const [reload, setReload] = useState(0);
+  useEffect(() => {
+    if (!controller) return;
+    const abort = new AbortController();
+    controller.knowledgeEntityDetail(memoryId, abort.signal).then(
+      (detail) => {
+        if (abort.signal.aborted || !detail) return;
+        if (detail.availability === 'missing')
+          setCurrent({ exists: false, subject: '' });
+        else if (detail.availability === 'available')
+          setCurrent({ exists: true, subject: detail.subject });
+      },
+      () => undefined,
+    );
+    return () => abort.abort();
+  }, [controller, memoryId, reload]);
+  const name = (current?.exists && current.subject) || subject || 'a memory';
+  const gone = state === 'forgotten' || current?.exists === false;
+  const canUndo =
+    action === 'added' &&
+    Boolean(controller && conversation && messageId) &&
+    !gone;
+
+  async function redo() {
+    if (!controller || !conversation) return;
+    setState('busy');
+    try {
+      const result = await controller.restoreSavedMemory(
+        conversation,
+        messageId,
+      );
+      if (result?.status === 'restored') {
+        setState('idle');
+        setNote('');
+        setReload((value) => value + 1);
+        notify(result.message);
+        return;
+      }
+      setState('forgotten');
+      setNote(result?.message ?? '');
+    } catch (cause) {
+      setState('forgotten');
+      notify(clientError(cause).message, 'danger');
+    }
+  }
+  async function undo() {
+    if (!controller || !conversation || state === 'busy') return;
+    setState('busy');
+    setNote('');
+    try {
+      const result = await controller.forgetSavedMemory(
+        conversation,
+        messageId,
+      );
+      if (result?.status === 'forgotten') {
+        setState('forgotten');
+        notify(result.message, undefined, {
+          label: 'Redo',
+          title: `Bring back '${result.subject || name}'`,
+          onAction: () => void redo(),
+        });
+        return;
+      }
+      setState('idle');
+      if (result?.status === 'gone') setCurrent({ exists: false, subject: '' });
+      setNote(result?.message ?? "This memory can't be undone.");
+    } catch (cause) {
+      setState('idle');
+      setNote(clientError(cause).message);
+    }
+  }
+  const verb = gone
+    ? 'Forgotten'
+    : action === 'updated'
+      ? 'Updated memory'
+      : action === 'unchanged'
+        ? 'Already remembered'
+        : 'Remembered';
+  return (
+    <div
+      className="transcript-card memory-saved"
+      data-kind="memory"
+      data-state={gone ? 'forgotten' : 'saved'}
+      role="group"
+      aria-label={`${verb}: ${name}`}
+    >
+      <Brain className="transcript-card-icon" aria-hidden />
+      <div className="transcript-card-text">
+        <span>
+          {verb}: <strong>{name}</strong>
+        </span>
+      </div>
+      <div className="transcript-card-actions">
+        {!gone && owner && (
+          <IconButton
+            size="sm"
+            label={`Edit '${name}'`}
+            onClick={() => {
+              try {
+                owner.open(memoryId);
+                setEditing(true);
+              } catch (cause) {
+                notify(clientError(cause).message, 'danger');
+              }
+            }}
+          >
+            <Pencil size={15} aria-hidden />
+          </IconButton>
+        )}
+        {canUndo && (
+          <IconButton
+            size="sm"
+            label={`Undo: forget '${name}'`}
+            disabled={state === 'busy'}
+            aria-busy={state === 'busy' || undefined}
+            onClick={() => void undo()}
+          >
+            <Undo2 size={15} aria-hidden />
+          </IconButton>
+        )}
+        {state === 'forgotten' && !note && (
+          <IconButton
+            size="sm"
+            label={`Redo: bring back '${name}'`}
+            onClick={() => void redo()}
+          >
+            <Redo2 size={15} aria-hidden />
+          </IconButton>
+        )}
+      </div>
+      {note && (
+        <p role="status" className="transcript-card-error">
+          {note}
+        </p>
+      )}
+      {editing && owner && (
+        <ChipEditor
+          owner={owner}
+          onClosed={() => setEditing(false)}
+          onMutation={() => setReload((value) => value + 1)}
+        />
+      )}
+    </div>
+  );
+}
+
+/** The editor this chip opened: one dialog, gone again once it closes. */
+function ChipEditor({
+  owner,
+  onClosed,
+  onMutation,
+}: {
+  owner: KnowledgeSessions;
+  onClosed(): void;
+  onMutation(): void;
+}) {
+  useSyncExternalStore(owner.subscribe, owner.getSnapshot);
+  const open = Boolean(owner.selected());
+  useEffect(() => {
+    if (!open) onClosed();
+  }, [open, onClosed]);
+  return <KnowledgeEditorDialog owner={owner} onMutation={onMutation} />;
+}

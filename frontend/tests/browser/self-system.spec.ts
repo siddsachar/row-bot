@@ -266,7 +266,7 @@ test('an action is asked as itself, with why and its own verb, on a wide screen 
     {
       ask: 'Pause payments self action fixture pause',
       title: 'Pause payments',
-      why: 'Nothing already paid changes',
+      why: 'Only you resume them',
       verb: 'Pause',
       shot: 'pause-payments',
     },

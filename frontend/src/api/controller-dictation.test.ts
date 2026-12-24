@@ -202,3 +202,30 @@ it('asks once what voice can do while several parts of the screen open', async (
     value,
   );
 });
+
+it('draws voice for a chat while it opens, and lets it start only once it has', async () => {
+  const transport = new FixtureTransport();
+  const client = new ClientController(transport);
+  clients.push(client);
+  client.setVisible(false);
+  await client.start();
+  const start = vi.fn();
+  Object.assign(transport, { startDictation: start });
+  const opening = client.selectConversation('conversation-a');
+  expect(client.getSnapshot().loadingConversation).toBe(true);
+  // Drawn from the chat's first frame, so nothing appears beside the
+  // composer's actions once it has opened.
+  const drawn = client.voiceControlsScope();
+  expect(drawn?.conversationId).toBe('conversation-a');
+  expect(client.dictationScope()).toBeNull();
+  await expect(
+    client.startDictation(
+      drawn!,
+      '22222222-2222-4222-8222-222222222222',
+      new AbortController().signal,
+    ),
+  ).rejects.toEqual({ code: 'voice_session_expired' });
+  expect(start).not.toHaveBeenCalled();
+  await opening;
+  expect(client.dictationScope()).toEqual(drawn);
+});

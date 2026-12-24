@@ -132,6 +132,7 @@ vi.mock('../../runtime', () => {
       getSnapshot: () => mock.state,
       getSelectionVersion: () => mock.version,
       dictationScope: () => null,
+      voiceControlsScope: () => null,
       dictationCapability: async () => ({
         schema_version: 1,
         browser_dictation_available: false,

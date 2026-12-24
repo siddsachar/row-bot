@@ -3675,6 +3675,28 @@ def create_router(
         result = await call(undo, conversation_id, body.message_id)
         return await respond(request, dto.SettingChangeUndoResult, result)
 
+    @router.post("/conversations/{conversation_id}/saved-memories/undo")
+    async def forget_saved_memory(conversation_id: str, request: Request) -> JSONResponse:
+        """Undo on the Remembered chip: the person's own action, so nothing is asked (G1)."""
+        await session(request, lane="mutation")
+        body = await _body(request, dto.SavedMemoryUndoRequest, 1024)
+        await readable_conversation(conversation_id)
+        from row_bot.application.saved_memory_undo import forget_saved_memory as forget
+
+        result = await call(forget, conversation_id, body.message_id)
+        return await respond(request, dto.SavedMemoryUndoResult, result)
+
+    @router.post("/conversations/{conversation_id}/saved-memories/redo")
+    async def restore_saved_memory(conversation_id: str, request: Request) -> JSONResponse:
+        """Redo after that Undo: the memory comes back exactly as it was, while its copy is held (G1)."""
+        await session(request, lane="mutation")
+        body = await _body(request, dto.SavedMemoryUndoRequest, 1024)
+        await readable_conversation(conversation_id)
+        from row_bot.application.saved_memory_undo import restore_saved_memory as restore
+
+        result = await call(restore, conversation_id, body.message_id)
+        return await respond(request, dto.SavedMemoryUndoResult, result)
+
     @router.get("/guides/page")
     async def guide_page(request: Request, route: str) -> JSONResponse:
         """One of Row-Bot's guides, from the copy this install ships."""
@@ -8255,6 +8277,17 @@ def create_router(
             request,
             dto.KnowledgeEntityDetail,
             asdict(await call(read_saved_entity_detail, entity_id)),
+        )
+
+    @router.get("/knowledge/entities/{entity_id}/provenance")
+    async def saved_entity_provenance(entity_id: str, request: Request) -> JSONResponse:
+        await session(request, lane="view")
+        from row_bot.knowledge_views import read_memory_provenance
+
+        return await respond(
+            request,
+            dto.KnowledgeMemoryProvenance,
+            asdict(await call(read_memory_provenance, entity_id)),
         )
 
     @router.get("/knowledge/recalls")
@@ -13565,6 +13598,14 @@ def create_router(
             except TaskSettingsError as exc:
                 raise ProtocolError(exc.code, _STATUS.get(exc.code, 422)) from exc
             name = "workflow-webhook.json"
+        elif source.kind == "memory_export":
+            from row_bot.application.memory_export import MemoryExportError, build_memory_export
+
+            try:
+                exported = await call(build_memory_export, scope=source.scope, validate=validate)
+            except MemoryExportError as exc:
+                raise ProtocolError(exc.code, _STATUS.get(exc.code, 503)) from exc
+            name, data = exported.file_name, exported.data
         else:
             try:
                 data = base64.b64decode(source.content_base64, validate=True)
