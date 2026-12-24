@@ -290,11 +290,8 @@ test('a sign-in allowed only in part says so, and signing in again allows more',
   await dialog.getByRole('button', { name: 'Allow', exact: true }).click();
   await expect(page.getByText('Not allowed: Pages write')).toBeVisible();
   await checkLayout(page, info, 'apps-sign-in-part');
-  await page
-    .getByRole('button', { name: 'Sign in again to allow more' })
-    .click();
   await approveSignIn(context, page, () =>
-    dialog.getByRole('button', { name: 'Sign in', exact: true }).click(),
+    page.getByRole('button', { name: 'Sign in again to allow more' }).click(),
   );
   await expect(page.getByText('Not allowed: Pages write')).toHaveCount(0);
   const allowed = page.locator('summary', {
