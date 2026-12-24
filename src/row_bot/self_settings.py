@@ -675,7 +675,8 @@ def _prepare_restart_channel(setting: Setting, value: str) -> Change:
                 logger.debug("Couldn't refresh the apps after restarting %s", name, exc_info=True)
         if not started:
             return f"{label} didn't start again. Check it in {here}."
-        return f"Restarted {label}. Send it a message to check."
+        # Who checks is said: a model read "Send it a message" as its own next step (qwen3.8:27b, #1852).
+        return f"Restarted {label}. Nothing was sent; to check it, the person messages it from {label}."
 
     return _change(setting, None, Value(name, f"Restart {label}"), apply, title=f"Restart {label}",
                    description=f"Stop {label} and start it again as it's set up. Its settings, pairing and who may "

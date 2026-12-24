@@ -88,7 +88,7 @@ def test_a_restart_sends_nothing_and_keeps_pairing_allow_list_and_settings(profi
 
     answer = self_settings.change("restart_channel", "Telegram")
 
-    assert answer == "Restarted Telegram. Send it a message to check."
+    assert answer == "Restarted Telegram. Nothing was sent; to check it, the person messages it from Telegram."
     [card] = person["cards"]
     assert card["label"] == "Restart Telegram"
     assert (telegram.stops, telegram.starts, telegram.is_running()) == (1, 1, True)
@@ -103,7 +103,7 @@ def test_a_chat_app_stopped_by_a_fault_starts_again_and_still_starts_with_row_bo
                                                                                  telegram, server_loop):
     asyncio.run_coroutine_threadsafe(telegram.stop(), server_loop).result(timeout=5)  # Its polling ended.
 
-    assert self_settings.change("restart_channel", "telegram") == "Restarted Telegram. Send it a message to check."
+    assert self_settings.change("restart_channel", "telegram") == "Restarted Telegram. Nothing was sent; to check it, the person messages it from Telegram."
     assert telegram.is_running() and telegram.sent() == []
     assert _settings(profile)["telegram"]["auto_start"] is True
 
