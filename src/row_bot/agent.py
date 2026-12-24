@@ -11,7 +11,7 @@ import time
 import re
 import uuid
 from collections import OrderedDict
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from collections.abc import Iterable, Mapping
 from typing import Any, Iterator
 
@@ -8221,15 +8221,11 @@ def _release_unfinished_parent_pass(config: dict) -> None:
 _PAUSED_EVENTS = frozenset({"interrupt", "orchestration_waiting"})
 
 
-def _turn_resources() -> set[str]:
-    """A turn's run begins: what it starts that must end with it is kept from here (the recordings, 5.6)."""
-    try:
-        from row_bot import recordings
+def _following(started: set[str]) -> AbstractContextManager[None]:
+    """While a turn's run works, what it starts that must end with it is kept in ``started`` (the recordings, 5.6)."""
+    from row_bot import recordings
 
-        return recordings.run_started()
-    except Exception:
-        logger.warning("Could not follow the recordings of a turn", exc_info=True)
-        return set()
+    return recordings.run(started)
 
 
 def _end_turn_resources(config: dict, started: set[str], *, paused: bool) -> None:
@@ -8254,9 +8250,14 @@ def _end_turn_resources(config: dict, started: set[str], *, paused: bool) -> Non
 
 def _releasing_unfinished_parent_pass(events: Iterator[tuple], config: dict) -> Iterator[tuple]:
     paused = waiting = False
-    started = _turn_resources()
+    started: set[str] = set()
     try:
-        for event in events:
+        while True:
+            # Followed only while it works: between its events another run may use this thread.
+            with _following(started):
+                event = next(events, None)
+            if event is None:
+                break
             paused = paused or event[0] == "interrupt"
             waiting = waiting or event[0] in _PAUSED_EVENTS
             yield event
@@ -8306,15 +8307,16 @@ def invoke_agent(user_input: str, enabled_tool_names: list[str], config: dict,
         }
     learning_status = "failed"
     waiting = False
-    started = _turn_resources()
+    started: set[str] = set()
     try:
         try:
-            result = _invoke_agent_graph(
-                user_input,
-                enabled_tool_names,
-                config,
-                stop_event=stop_event,
-            )
+            with _following(started):
+                result = _invoke_agent_graph(
+                    user_input,
+                    enabled_tool_names,
+                    config,
+                    stop_event=stop_event,
+                )
             learning_status = _learning_invoke_status(result)
         except TaskStoppedError:
             learning_status = "stopped"
@@ -9992,17 +9994,18 @@ def resume_invoke_agent(enabled_tool_names: list[str], config: dict, approved: b
 
     learning_status = "failed"
     waiting = False
-    started = _turn_resources()
+    started: set[str] = set()
     try:
         try:
-            result = _resume_invoke_agent_graph(
-                enabled_tool_names,
-                config,
-                approved,
-                interrupt_ids=interrupt_ids,
-                resume_values=resume_values,
-                stop_event=stop_event,
-            )
+            with _following(started):
+                result = _resume_invoke_agent_graph(
+                    enabled_tool_names,
+                    config,
+                    approved,
+                    interrupt_ids=interrupt_ids,
+                    resume_values=resume_values,
+                    stop_event=stop_event,
+                )
             learning_status = _learning_invoke_status(result)
         except TaskStoppedError:
             learning_status = "stopped"

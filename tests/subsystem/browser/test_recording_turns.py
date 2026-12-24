@@ -308,3 +308,44 @@ def test_a_run_with_no_turn_id_leaves_a_turns_recording_alone(chat):
     assert record.status == "recording"
     assert recordings.end_turn(conversation.thread_id, "") == 0, "an empty turn id matches nothing"
     assert record.status == "recording"
+
+
+@tool
+def look_up() -> str:
+    """Look something up."""
+    return "Found it."
+
+
+def test_a_recording_started_after_another_run_in_between_still_ends_with_its_own_run(chat):
+    """A run with no turn id is half way when another runs from start to end beside it, on the same thread."""
+    conversation = chat(asks(call("look_up", "c1")), says("Hello."), asks(call("record_page", "c2")),
+                        says("I opened the sign-up page."), tools=(look_up, record_page))
+    first = conversation.agent.stream_agent("Look it up, then record the sign-up.", [], _no_id(conversation))
+    for kind, _payload in first:
+        if kind == "tool_done":
+            break
+
+    list(conversation.agent.stream_agent("Hi.", [], _no_id(conversation)))
+    list(first)
+
+    record = _only(conversation)
+    assert record.turn == ""
+    assert (record.status, record.stopped_by) == ("saved", "turn_ended")
+
+
+def test_a_recording_a_step_starts_after_the_run_it_asked_for_ends_with_the_steps_own_run(chat):
+    """A step runs the agent again inside its own run, both with no turn id, and then starts a recording."""
+
+    @tool
+    def ask_then_record() -> str:
+        """Ask a helper, then record this chat's page."""
+        conversation.agent.invoke_agent("Is the page ready?", [], _no_id(conversation))
+        return record_page.invoke({})
+
+    conversation = chat(asks(call("ask_then_record", "c1")), says("It's ready."), says("I opened the sign-up page."),
+                        tools=(ask_then_record,))
+    conversation.agent.invoke_agent("Record the sign-up.", [], _no_id(conversation))
+
+    record = _only(conversation)
+    assert record.turn == ""
+    assert (record.status, record.stopped_by) == ("saved", "turn_ended")

@@ -32,10 +32,11 @@ import shutil
 import threading
 import time
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Literal, Protocol
+from typing import Any, Callable, Iterator, Literal, Protocol
 
 from row_bot import file_replace
 
@@ -173,7 +174,7 @@ class Recording:
 
 _LOCK = threading.RLock()
 _RECORDS: dict[str, Recording] = {}
-# The recordings the turn's run going on here started (``run_started``): a run with no turn id ends exactly these.
+# The recordings the turn's run going on here started (``run``): a run with no turn id ends exactly these.
 _RUN: contextvars.ContextVar[set[str] | None] = contextvars.ContextVar("row_bot_recordings_run", default=None)
 _LOADED_ROOT: Path | None = None
 
@@ -514,18 +515,22 @@ def stop_conversation(conversation_id: str, *, by: StoppedBy = "conversation", t
     return len(records)
 
 
-def run_started() -> set[str]:
-    """A turn's run begins here: the recordings its steps start are kept in the set this returns, for its
-    ``end_turn``."""
-    started: set[str] = set()
+@contextmanager
+def run(started: set[str]) -> Iterator[None]:
+    """While a turn's run works, the recordings its steps start are kept in ``started``, for its ``end_turn``.
+    Then the run around it, or beside it on this thread, is followed again."""
+    before = _RUN.get()
     _RUN.set(started)
-    return started
+    try:
+        yield
+    finally:
+        _RUN.set(before)
 
 
 def end_turn(conversation_id: str, turn: str, started: set[str] | frozenset[str] = frozenset()) -> int:
     """A turn's run has ended: the recordings Row-Bot started in its turn and didn't stop, stop now
     (``turn_ended``) and their videos are saved shortly after. A turn is known by its id; a run with none ends
-    only the recordings it started itself (``started``, from ``run_started``), never another in the chat. One the
+    only the recordings it started itself (``started``, from ``run``), never another in the chat. One the
     person started carries on. How many stopped."""
 
     conversation, turn = str(conversation_id or ""), str(turn or "")
