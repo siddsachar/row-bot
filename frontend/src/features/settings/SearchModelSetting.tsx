@@ -384,17 +384,16 @@ export default function SearchModelSetting({
     health && HEALTH_ON_ROW.includes(health.state)
       ? {
           status: (
-            <StatusLine
-              tone={SEARCH_HEALTH_TONES[health.state]}
-              action={
-                health.action && (
+            <StatusLine tone={SEARCH_HEALTH_TONES[health.state]}>
+              {health.line}
+              {health.action && (
+                <>
+                  {' '}
                   <Link className="settings-link" to={health.action.href}>
                     {health.action.label}
                   </Link>
-                )
-              }
-            >
-              {health.line}
+                </>
+              )}
             </StatusLine>
           ),
         }

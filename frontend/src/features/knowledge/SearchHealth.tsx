@@ -85,21 +85,25 @@ export default function SearchHealth() {
   const tone = SEARCH_HEALTH_TONES[health.state];
   return (
     <div
-      className="search-health"
+      className="search-health status-indicator"
       data-state={health.state}
+      data-tone={tone}
       title={health.detail || undefined}
     >
-      <span className="status-indicator" data-tone={tone} role="status">
-        <span
-          className="status-indicator-dot"
-          data-pulse={FOLLOW_MS[health.state] ? 'true' : undefined}
-          aria-hidden
-        />
-        <span>{health.line}</span>
+      <span
+        className="status-indicator-dot"
+        data-pulse={FOLLOW_MS[health.state] ? 'true' : undefined}
+        aria-hidden
+      />
+      <span>
+        <span role="status">{health.line}</span>
+        {health.action && (
+          <>
+            {' '}
+            <Link to={health.action.href}>{health.action.label}</Link>
+          </>
+        )}
       </span>
-      {health.action && (
-        <Link to={health.action.href}>{health.action.label}</Link>
-      )}
     </div>
   );
 }
