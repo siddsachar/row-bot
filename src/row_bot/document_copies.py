@@ -96,6 +96,20 @@ def _plain_tree(path: Path) -> bool:
     return True
 
 
+def _held_place(path: Path) -> bool:
+    """A held folder where Row-Bot put it, and nowhere else: ``held/<YYYYmmdd>/<kind>/<plain name>``, directly, with
+    no link or junction on the way (the ingestion folder, the hold, the day, the kind) or anywhere inside it."""
+    kind, day = path.parent, path.parent.parent
+    return (day.parent == held_root() and bool(_DAY_NAME.fullmatch(day.name)) and kind.name in KINDS
+            and bool(HOLD_ID.fullmatch(f"{day.name}-{kind.name}-{path.name}"))
+            and not any(_linked(step) for step in (root(), held_root(), day, kind)) and _plain_tree(path))
+
+
+def _home_place(kind: str) -> bool:
+    """Where a kind is put back to: a real folder in the ingestion folder, not a link or junction."""
+    return not _linked(root()) and not _linked(_home(kind))
+
+
 def _size(path: Path) -> int:
     total = 0
     for folder, _names, files in os.walk(path):
@@ -191,7 +205,12 @@ def set_aside(*, include: frozenset[str] = frozenset(), now: float | None = None
         try:
             if destination.exists():
                 continue
-            destination.parent.mkdir(parents=True, exist_ok=True)
+            # Each step checked before it's made: never a folder made, or a copy moved, through a link.
+            for step in (root(), held_root(), destination.parent.parent, destination.parent):
+                if _linked(step):
+                    logger.warning("The hold for processing copies is a link, so nothing is set aside")
+                    return moved
+                step.mkdir(exist_ok=True)
             os.replace(copy.path, destination)
         except OSError:
             logger.debug("A processing copy couldn't be set aside (in use?)", exc_info=True)
@@ -203,13 +222,17 @@ def set_aside(*, include: frozenset[str] = frozenset(), now: float | None = None
 def held(*, now: float | None = None) -> list[Held]:
     """What is in the hold, newest first."""
     items = []
+    if _linked(root()) or _linked(held_root()):
+        return []
     for day in reversed(_children(held_root())):
         if not _DAY_NAME.fullmatch(day.name) or _linked(day):
             continue
         for kind in KINDS:
+            if _linked(day / kind):
+                continue
             for path in _children(day / kind):
                 hold_id = f"{day.name}-{kind}-{path.name}"
-                if HOLD_ID.fullmatch(hold_id) and _plain_tree(path):
+                if _held_place(path):
                     items.append(Held(hold_id, kind, path, _size(path), _deleted_on(day.name)))
     return items
 
@@ -222,10 +245,10 @@ def put_back(hold_id: str) -> str:
         return "gone"
     day, kind, name = match.groups()
     source = held_root() / day / kind / name
-    if not _plain_tree(source):
+    if not _held_place(source):
         return "gone"
     destination = _home(kind) / name
-    if destination.exists() or _linked(destination):
+    if destination.exists() or _linked(destination) or not _home_place(kind):
         return "taken"
     try:
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -237,7 +260,7 @@ def put_back(hold_id: str) -> str:
 
 
 def _remove(path: Path) -> bool:
-    if not _plain_tree(path):
+    if not _held_place(path):
         return False
     try:
         shutil.rmtree(path)
@@ -258,9 +281,13 @@ def delete_held(*, older_than_days: int | None = None, now: float | None = None)
             continue
         if _remove(item.path):
             gone.append(item)
+    if _linked(root()) or _linked(held_root()):
+        return gone
     for day in _children(held_root()):
         if _DAY_NAME.fullmatch(day.name) and not _linked(day):
             for kind in _children(day):
+                if _linked(kind):
+                    continue
                 with contextlib.suppress(OSError):
                     kind.rmdir()
             with contextlib.suppress(OSError):

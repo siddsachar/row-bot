@@ -196,3 +196,59 @@ def test_a_folder_holding_a_link_is_never_moved_or_deleted(ingestion, tmp_path):
     assert document_copies.found() == []
     assert document_copies.set_aside(now=NOW) == []
     assert folder.is_dir() and (outside / "precious.txt").read_text(encoding="utf-8") == "keep"
+
+
+def _plant(link: Path, target: Path) -> None:
+    link.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.symlink(target, link, target_is_directory=True)
+    except OSError:
+        if os.name != "nt":
+            raise
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+
+
+@pytest.mark.parametrize("where", ["inside", "itself", "kind", "day"])
+def test_the_30_day_delete_and_delete_now_never_follow_a_link(ingestion, tmp_path, where):
+    """A junction (Windows) or symlink planted anywhere in the hold, pointing at a folder outside: neither the daily
+    pass's 30-day delete nor Delete now nor Put back touches it."""
+    from row_bot import document_copies, storage_cleanup
+
+    service, _notes = ingestion
+    name = uuid.uuid4().hex
+    outside = tmp_path / "outside"
+    (outside / name).mkdir(parents=True)
+    (outside / name / "theirs.txt").write_text("keep", encoding="utf-8")
+    (outside / "theirs.txt").write_text("keep", encoding="utf-8")
+    day = service.root / "held" / "20261124"
+    if where == "inside":
+        real = day / "finished" / name
+        real.mkdir(parents=True)
+        _plant(real / "index", outside)
+    elif where == "itself":
+        _plant(day / "finished" / name, outside / name)
+    elif where == "kind":
+        _plant(day / "finished", outside)
+    else:
+        _plant(day, outside)
+
+    assert document_copies.held(now=NOW) == []
+    storage_cleanup.clean_up(now=NOW + 60 * DAY)
+    assert document_copies.delete_held() == []
+    assert document_copies.put_back(f"20261124-finished-{name}") == "gone"
+    assert (outside / name / "theirs.txt").read_text(encoding="utf-8") == "keep"
+    assert (outside / "theirs.txt").read_text(encoding="utf-8") == "keep"
+
+
+def test_a_copy_is_never_set_aside_into_a_hold_that_is_a_link(ingestion, tmp_path):
+    from row_bot import document_copies
+
+    service, _notes = ingestion
+    finished = _folder(service.root / "work" / _job(service, "completed", record=True), 10)
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    _plant(service.root / "held", outside)
+    assert document_copies.set_aside(now=NOW) == []
+    assert finished.is_dir() and not any(outside.rglob("*"))
