@@ -219,7 +219,8 @@ class _McpCatalog(Source):
         if canonical:  # A Registry record: its server part when it has no title, its owner as publisher.
             name = canonical.rpartition("/")[2] if name == canonical else name
             publisher = apps.publisher_of(canonical.partition("/")[0])
-        claimed = apps.not_made_by(refs, name, canonical.rpartition("/")[2]) if canonical and app is None else None
+        claimed = (apps.not_made_by(refs, name, canonical.rpartition("/")[2], about=entry.description)
+                   if canonical and app is None else None)
         supported = launchable(entry.install)
         known = metadata.get("auth_mode") in {"oauth", "api_key", "none"} or not (entry.install or {}).get("url") or bool(
             app and app.auth in {"oauth", "api_key", "none"})

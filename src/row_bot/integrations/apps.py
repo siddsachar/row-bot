@@ -442,7 +442,9 @@ def names(app: App | None) -> list[str]:
 _ASKING = frozenset("a account add an app apps connect connection connector for in integration link mcp my of official on "
                     "open plugin please server set the to tool tools up use using with".split())
 _PLACING = frozenset("at from in into my on our using via with".split())
-_FILLER = frozenset("about back find from into keep make more only some than that their them then this what when with your".split())
+_FILLER = frozenset("""about and any are back but can did does find from get has have her him his how into its keep last latest make
+    more new not now one only our out show some than that their them then there these they this today tomorrow was week
+    were what when where which who why will with you your""".split())
 _DETERMINERS = frozenset("a an another it me my some sure that the them this us your".split())
 
 
@@ -541,10 +543,18 @@ def named(text: str, *, loosely: bool = False) -> list[App]:
     return list(found.values())
 
 
-def not_made_by(refs: list[str], *texts: str) -> App | None:
+def not_made_by(refs: list[str], *texts: str, about: str = "") -> App | None:
     """The vendor a Registry record is named after but doesn't belong to: its namespace, which the Registry
-    checks, is no vendor's here. ``texts``: the record's title and server name."""
-    claimed = next((app for text_ in texts for app in named(text_.replace("-", " ")) if app.domains or app.github_orgs), None)
+    checks, is no vendor's here. ``texts``: the record's title and server name; ``about``: its description. A
+    title writes every word large, so a name that is an everyday word counts only when the title is that name
+    or the record is about what the app does: "Hacker News Front Page" isn't named after Front."""
+    def after(app: App, title: str) -> bool:
+        rest = set(re.findall(r"[^\W_]+", title.casefold())) - set(re.findall(r"[^\W_]+", app.name.casefold()))
+        return not app.ordinary_name or rest <= _ASKING or on_topic(app, f"{title} {about}")
+
+    titles = [text.replace("-", " ") for text in texts]
+    claimed = next((app for title in titles for app in named(title)
+                    if (app.domains or app.github_orgs) and after(app, title)), None)
     if claimed is None or any(verified(app, refs) for app in catalog()[0].values()):
         return None
     return claimed

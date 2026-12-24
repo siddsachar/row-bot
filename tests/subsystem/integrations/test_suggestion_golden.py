@@ -158,6 +158,19 @@ def test_a_community_listing_named_after_a_vendor_says_it_isnt_theirs(local):
     assert rows["ElevenLabs"] == "" and rows["Canva"] == "" and rows["Canvas LMS"] == ""
 
 
+@pytest.mark.parametrize(("title", "about", "vendor"), [
+    ("Hacker News Front Page", "Top stories, points and links.", None),  # Found in the shots: "Not made by Front".
+    ("AI Agents Make Money Here", "Earn on the internet.", None),
+    ("Video Render MCP", "Short videos from a topic, with motion graphics.", None),
+    ("Front MCP", "", "front"), ("mcp-exa", "", "exa"),
+    ("Team tickets in Linear", "Search and create Linear issues and projects.", "linear"),
+    ("Spotify player", "Anything at all.", "spotify"),  # Not an everyday word: its name is enough.
+])
+def test_a_title_with_an_everyday_word_in_it_isnt_named_after_that_app(title, about, vendor):
+    found = apps.not_made_by(["registry:io.github.fan/some-server"], title, "some-server", about=about)
+    assert (found.id if found else None) == vendor
+
+
 @pytest.mark.parametrize(("text", "found"), [
     ("Google Analytics report", ["google-analytics"]), ("canvas", []), ("Canva's templates", ["canva"]),
     ("make a slide deck", []), ("Make a slide deck", []), ("a scenario in Make", ["make"]), ("connect my box account", ["box"]),
@@ -173,6 +186,7 @@ def test_an_ordinary_word_is_an_app_only_when_it_is_written_as_one(text, found):
     "fathom why it broke", "a convex lens", "an expo stand", "a pylon next to the road", "ask the clerk", "a lovable character",
     "do a sanity check on this", "sort these in plain text", "zoom in on this photo", "Craft a cover letter",
     "Modelling clay ideas", "Rendering my kitchen plans",
+    "linear and quadratic functions", "craft and glue for the kids", "plain and simple",
 ])
 def test_an_everyday_word_offers_no_app_of_that_name(need):
     assert scope.suggestions(need) == []
