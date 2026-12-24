@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import {
   File as FileIcon,
   FileAudio,
@@ -11,8 +11,8 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { clientError } from '../../api/errors';
-import type { AttachmentView } from '../../api/types';
-import { useRuntime } from '../../runtime';
+import type { AttachmentCut, AttachmentView } from '../../api/types';
+import { useOptionalRuntime, useRuntime } from '../../runtime';
 import { useOverlay } from '../../ui/overlays';
 import { Hint, IconButton } from '../../ui/primitives';
 import { fileKind, formatBytes, MediaPreview } from './MediaPreview';
@@ -86,6 +86,94 @@ export function useAttachmentUploads() {
   return { uploads, add, retry, dismiss };
 }
 
+const PLURAL: Record<AttachmentCut['unit'], string> = {
+  page: 'pages',
+  line: 'lines',
+  paragraph: 'paragraphs',
+  section: 'sections',
+};
+
+/**
+ * What a tile says of a file the model would see only part of (H1): short
+ * on the tile ("Sees 1–15 of 310 pages"), and in full on hover.
+ */
+export function cutWords(cut: AttachmentCut) {
+  const total = cut.total.toLocaleString('en-US');
+  const shown = cut.shown.toLocaleString('en-US');
+  const seen = cut.partial
+    ? `only the start of ${cut.unit} ${shown} of ${total}`
+    : cut.shown <= 1
+      ? `${cut.unit} 1 of ${total}`
+      : `${PLURAL[cut.unit]} 1–${shown} of ${total}`;
+  // The numbers come first: a phone's narrow tile cuts the end of the line.
+  const short = cut.partial
+    ? 'Sees the start only'
+    : cut.shown <= 1
+      ? `Sees 1 of ${total} ${PLURAL[cut.unit]}`
+      : `Sees 1–${shown} of ${total} ${PLURAL[cut.unit]}`;
+  return {
+    short,
+    long: `Long file: Row-Bot sees ${seen} at first, and reads the rest when it needs to.`,
+  };
+}
+
+const IMAGE_NAME = /\.(jpe?g|png|webp|gif|bmp)$/i;
+
+/**
+ * Which draft files the chat's model would see only part of, if sent now
+ * with the others (H1). Asked again when the files or the model change; a
+ * failed read just shows no line.
+ */
+export function useAttachmentCuts(
+  conversation: string | undefined,
+  attachments: readonly AttachmentView[],
+  modelRef: string | undefined,
+): ReadonlyMap<string, AttachmentCut> {
+  // A waiting message shows its files outside the app's runtime: no line there.
+  const controller = useOptionalRuntime()?.controller;
+  const [cuts, setCuts] = useState<ReadonlyMap<string, AttachmentCut>>(
+    () => new Map(),
+  );
+  const refs = attachments
+    .filter(
+      (item) =>
+        !item.mime_type.startsWith('image/') && !IMAGE_NAME.test(item.name),
+    )
+    .map((item) => item.attachment_ref)
+    .join('\n');
+  useEffect(() => {
+    if (!controller || !conversation || !modelRef || !refs) {
+      setCuts((now) => (now.size ? new Map() : now));
+      return;
+    }
+    const abort = new AbortController();
+    const timer = setTimeout(() => {
+      controller
+        .attachmentFit(
+          conversation,
+          { attachment_refs: refs.split('\n'), model_ref: modelRef },
+          abort.signal,
+        )
+        .then(
+          (fit) => {
+            if (!abort.signal.aborted)
+              setCuts(
+                new Map(fit.cuts.map((cut) => [cut.attachment_ref, cut])),
+              );
+          },
+          () => {
+            if (!abort.signal.aborted) setCuts(new Map());
+          },
+        );
+    }, 200);
+    return () => {
+      clearTimeout(timer);
+      abort.abort();
+    };
+  }, [controller, conversation, modelRef, refs]);
+  return cuts;
+}
+
 /** Only these become pictures: the server keeps other images as files. */
 const PICTURES = new Set(['image/png', 'image/jpeg']);
 const pictured = (mime: string) =>
@@ -155,6 +243,7 @@ function Tile({
   reference,
   sent,
   error,
+  cut,
   retryDisabled,
   onOpen,
   onRetry,
@@ -168,6 +257,8 @@ function Tile({
   reference?: string;
   sent?: number;
   error?: string;
+  /** Set when the model would see only part of it. */
+  cut?: AttachmentCut;
   retryDisabled?: boolean;
   onOpen?: () => void;
   onRetry?: () => void;
@@ -180,6 +271,8 @@ function Tile({
   const asPicture = picture.shown && state !== 'failed';
   const Icon = state === 'failed' ? TriangleAlert : typeIcon(mime);
   const percent = uploading ? Math.round((100 * sent) / Math.max(1, size)) : 0;
+  const cutSaid = cut && state === 'ready' ? cutWords(cut) : undefined;
+  const describedBy = useId();
   const face = (
     <>
       {asPicture ? (
@@ -195,8 +288,10 @@ function Tile({
           </span>
           <span className="attachment-tile-text">
             <span className="attachment-tile-name">{shortName(name)}</span>
-            <small title={error}>
-              {error ?? `${formatBytes(size)} · ${fileKind(mime, name)}`}
+            <small title={error} data-cut={cutSaid ? '' : undefined}>
+              {error ??
+                cutSaid?.short ??
+                `${formatBytes(size)} · ${fileKind(mime, name)}`}
             </small>
           </span>
         </>
@@ -220,13 +315,21 @@ function Tile({
       className="attachment-tile"
       data-kind={asPicture ? 'picture' : 'file'}
       data-state={state}
+      data-cut={cutSaid ? '' : undefined}
     >
       {onOpen ? (
-        <Hint label={`${name} · ${formatBytes(size)}`}>
+        <Hint
+          label={
+            cutSaid
+              ? `${name} · ${formatBytes(size)}. ${cutSaid.long}`
+              : `${name} · ${formatBytes(size)}`
+          }
+        >
           <button
             type="button"
             className="attachment-tile-face"
             aria-label={`Preview ${name}`}
+            aria-describedby={cutSaid ? describedBy : undefined}
             onClick={onOpen}
           >
             {face}
@@ -234,6 +337,11 @@ function Tile({
         </Hint>
       ) : (
         <span className="attachment-tile-face">{face}</span>
+      )}
+      {cutSaid && (
+        <span id={describedBy} className="sr-only">
+          {cutSaid.long}
+        </span>
       )}
       {error !== undefined && (
         <>
@@ -278,12 +386,17 @@ export function ComposerAttachments({
   label = 'Attachments',
   uploads = [],
   retryDisabled = false,
+  conversation,
+  modelRef,
   onRemove,
   onRetry,
   onDismiss,
 }: {
   attachments: readonly AttachmentView[];
   label?: string;
+  /** With the chat's model: each tile says if that model would see only part of its file (H1). */
+  conversation?: string;
+  modelRef?: string;
   uploads?: readonly AttachmentUpload[];
   /** While other files upload, a failed one waits to be retried. */
   retryDisabled?: boolean;
@@ -292,6 +405,7 @@ export function ComposerAttachments({
   onDismiss?: (key: string) => void;
 }) {
   const overlay = useOverlay();
+  const cuts = useAttachmentCuts(conversation, attachments, modelRef);
   if (!attachments.length && !uploads.length) return null;
   return (
     <ul className="composer-attachments" aria-label={label}>
@@ -302,6 +416,7 @@ export function ComposerAttachments({
           size={item.size_bytes}
           mime={item.mime_type}
           reference={item.attachment_ref}
+          cut={cuts.get(item.attachment_ref)}
           onOpen={() =>
             overlay.open({
               title: item.name,

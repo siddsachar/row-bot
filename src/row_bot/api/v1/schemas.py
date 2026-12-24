@@ -1681,6 +1681,8 @@ SettingsMutationPage = Literal[
     "utilities",
     "preferences",
     "learning",
+    # Models › Search model sends the search model's fields (saved with Documents').
+    "models",
 ]
 SettingsMutationValue = str | bool | int | float | list[str] | None
 
@@ -3552,6 +3554,26 @@ class KnowledgeForgetUndoReceipt(WireModel):
     command_id: UUID
     status: Literal["restored"]
     restored_count: int = Field(ge=0, le=9007199254740991)
+
+
+class KnowledgeForgetCopy(WireModel):
+    """A forget's kept copy that can still be brought back: its counts and times (none while a wrong clock makes
+    them nonsense), never what it holds."""
+    command_id: UUID
+    forgotten_count: int = Field(ge=0, le=9007199254740991)
+    link_count: int = Field(ge=0, le=9007199254740991)
+    forgotten_at: str | None = Field(max_length=64)
+    keep_until: str | None = Field(max_length=64)
+
+
+class KnowledgeForgetCopies(WireModel):
+    schema_version: Literal[1]
+    copies: list[KnowledgeForgetCopy] = Field(max_length=50)
+
+
+class KnowledgeForgetCopyDeleted(WireModel):
+    command_id: UUID
+    status: Literal["deleted"]
 
 
 class KnowledgeCleanupResult(WireModel):
@@ -6880,9 +6902,11 @@ class RecordingView(WireModel):
     ended_at: str | None = Field(max_length=80)
     # How long it has recorded (so far, or in all).
     seconds: float = Field(ge=0)
-    # It stops by itself after this long (0: it records until it's stopped, a browser recording).
+    # It stops by itself after this long (0: it records until it's stopped).
     max_seconds: int = Field(ge=0)
-    stopped_by: Literal["", "you", "agent", "limit", "size", "disk", "conversation", "quit", "closed", "error"]
+    # turn_ended: Row-Bot started it and the turn ended first; idle: its page didn't change for a while.
+    stopped_by: Literal["", "you", "agent", "limit", "size", "disk", "conversation", "quit", "closed", "error",
+                        "turn_ended", "idle"]
     # The saved video, shown with a preview (None until it is saved).
     media_ref: str | None = Field(max_length=512)
     # A long browser recording's later parts, in order, after its first (``media_ref``).
@@ -10914,6 +10938,31 @@ class AttachmentView(WireModel):
     revision: Revision
 
 
+class AttachmentFitRequest(WireModel):
+    """The draft's files, and the model the chat would send them to (H1)."""
+
+    attachment_refs: list[Reference] = Field(max_length=32)
+    model_ref: str = Field(default="", max_length=256)
+
+
+class AttachmentCut(WireModel):
+    """A draft file the model would see only part of: the last page, line, paragraph or section it sees."""
+
+    attachment_ref: Reference
+    unit: Literal["page", "line", "paragraph", "section"]
+    shown: int = Field(ge=0, le=100_000_000)
+    total: int = Field(ge=1, le=100_000_000)
+    # Only the start of the first one fits.
+    partial: bool
+
+
+class AttachmentFitView(WireModel):
+    conversation_id: OpaqueId
+    model_ref: str = Field(max_length=256)
+    # Only the files that are cut; one that isn't here is seen whole.
+    cuts: list[AttachmentCut] = Field(max_length=32)
+
+
 class SessionProof(WireModel):
     client_session_id: UUID
     csrf_token: Annotated[str, StringConstraints(min_length=32, max_length=256)]
@@ -11629,6 +11678,12 @@ class TranscriptRow(WireModel):
     answered_by: Literal["personal_model"] | None = None
     # Learning (preview): its turn recalled a lesson in use ("Used a lesson").
     used_lesson: bool = False
+    # How many saved memories this reply's turn recalled (G2), 0 for none. The list is read on request, by the
+    # reply's message id.
+    used_memories: int = Field(default=0, ge=0, le=64)
+    # Whether those are all it had in view ("Used N memories"); false when an earlier turn recalled some, or when
+    # that isn't known ("Recalled N memories this turn").
+    used_memories_all: bool = False
 
 
 class Snapshot(WireModel):
@@ -12232,15 +12287,55 @@ class SettingChangeUndoResult(WireModel):
     message: str = Field(max_length=512)
 
 
+class UsedMemory(WireModel):
+    memory_id: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_-]{1,128}$")
+    # As saved now; empty with saved=False when the memory was deleted since.
+    subject: str = Field(max_length=256)
+    entity_type: str = Field(max_length=64)
+    status: Literal["", "active", "needs_review", "superseded", "archived"]
+    saved: bool
+
+
+class UsedMemoriesView(WireModel):
+    """The memories Row-Bot recalled for one reply ("Recalled N memories this turn", G2), from the chat's own record."""
+
+    schema_version: Literal[1]
+    message_id: str = Field(min_length=1, max_length=256)
+    items: list[UsedMemory] = Field(max_length=64)
+
+
+class UsedMemoryHoldRequest(WireModel):
+    """Hold for review (or its Undo) on one memory a reply used: the reply, read again by the server."""
+
+    message_id: str = Field(min_length=1, max_length=256)
+    memory_id: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_-]{1,128}$")
+
+
+class UsedMemoryHoldResult(WireModel):
+    # held (waits in Review) · already (it was waiting there) · restored (Undo put it back as it was)
+    # · gone (deleted since) · unavailable (changed since, or the Undo window ended)
+    status: Literal["held", "already", "restored", "gone", "unavailable"]
+    subject: str = Field(max_length=256)
+    message: str = Field(max_length=512)
+
+
+class SavedMemoryForgetRequest(WireModel):
+    """Undo on the Remembered chip: the save step's result message, and the memory as the chip showed it."""
+
+    message_id: str = Field(min_length=1, max_length=256)
+    revision: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
 class SavedMemoryUndoRequest(WireModel):
-    """Undo or Redo on the Remembered chip: the save step's result message, read again by the server."""
+    """Redo on the Remembered chip: the save step's result message, read again by the server."""
 
     message_id: str = Field(min_length=1, max_length=256)
 
 
 class SavedMemoryUndoResult(WireModel):
-    # forgotten (Undo deleted it) · restored (Redo put it back) · gone (deleted already) · unavailable
-    status: Literal["forgotten", "restored", "gone", "unavailable"]
+    # forgotten (Undo deleted it) · restored (Redo put it back) · gone (deleted already) · changed (edited since
+    # the chip showed it) · unavailable
+    status: Literal["forgotten", "restored", "gone", "changed", "unavailable"]
     subject: str = Field(max_length=256)
     message: str = Field(max_length=512)
 
@@ -12829,7 +12924,7 @@ IntegrationKind = Literal["skill", "mcp", "plugin", "builtin"]
 AccessPresetId = Literal["read_only", "ask", "full"]
 NextActionKind = Literal["connect", "add", "install", "set_up", "continue_setup", "sign_in", "add_key", "install_runtime", "open_app",
                          "turn_on", "fix", "retry", "try", "delete_data", "turn_off", "remove", "update", "none"]
-PlanIntent = Literal["connect", "add", "turn_on", "fix", "access", "settings", "turn_off", "remove", "update"]
+PlanIntent = Literal["connect", "add", "turn_on", "fix", "access", "settings", "sign_in", "turn_off", "remove", "update"]
 ToolState = Literal["use", "ask", "off"]
 ToolOverrides = dict[Annotated[str, StringConstraints(min_length=1, max_length=512)], ToolState]
 
@@ -13062,6 +13157,8 @@ class PlanInput(WireModel):
     template: str = Field(max_length=256)
     default: str = Field(max_length=1024)
     choices: list[str] = Field(max_length=64)
+    # What each choice is called ("EU"), in the same order; empty when the choices read well themselves.
+    choice_labels: list[str] = Field(default_factory=list, max_length=64)
     help_url: str = Field(max_length=2048)
     description: str = Field(default="", max_length=512)
     format: Literal["string", "number", "boolean", "filepath"] = "string"
@@ -13213,6 +13310,19 @@ class IntegrationWay(WireModel):
     recommended: bool = False
 
 
+class AppPermission(WireModel):
+    name: str = Field(max_length=256)
+    label: str = Field(max_length=128)
+
+
+class AppPermissions(WireModel):
+    """What its sign-in was given, and what it asked for and wasn't: scope names and their words, never a token."""
+    allowed: list[AppPermission] = Field(max_length=200)
+    not_allowed: list[AppPermission] = Field(max_length=200)
+    # The access chosen for it needs something that's missing; an app that only looks things up needs no changes.
+    needed: bool = True
+
+
 class AppViewsAbout(WireModel):
     on: bool
     everywhere: bool
@@ -13231,6 +13341,8 @@ class IntegrationAbout(WireModel):
     signed_in: bool
     requirements: list[IntegrationRequirement] = Field(max_length=16)
     access: PlanAccess | None
+    # None: not signed in, the service named no permissions, or an earlier Row-Bot signed in.
+    permissions: AppPermissions | None = None
     package: str = Field(max_length=256)
     files: list[IntegrationFile] = Field(max_length=100)
     profiles: list[Annotated[str, StringConstraints(max_length=80)]] = Field(max_length=32)

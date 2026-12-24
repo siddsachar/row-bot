@@ -44,6 +44,7 @@ const VERBS: Record<string, string> = {
   remove: 'Remove',
   access: 'Save',
   settings: 'Save',
+  sign_in: 'Sign in',
 };
 
 type Target = { itemId: string; revision: string; name: string };
@@ -356,13 +357,13 @@ export function InputsForm({
                     {input.required ? 'Choose…' : 'Not set'}
                   </option>
                 )}
-                {choices.map((choice) => (
+                {choices.map((choice, at) => (
                   <option key={choice} value={choice}>
                     {input.format === 'boolean'
                       ? choice === 'true'
                         ? 'Yes'
                         : 'No'
-                      : choice}
+                      : (input.choice_labels?.[at] ?? choice)}
                   </option>
                 ))}
               </Select>
@@ -658,7 +659,11 @@ function safe(place: PlaceWords) {
   ];
 }
 
+/** Where an app's requests go, in words. Until a region or a company's own address is chosen it is the
+ *  vendor's domain: "elevenlabs.io", or "datadoghq.com or datadoghq.eu" when it has more than one. */
 export function hostOf(place: string) {
+  const open = /^https?:\/\/(\*\..+)$/.exec(place);
+  if (open) return open[1].replaceAll('*.', '');
   try {
     return new URL(place).host || place;
   } catch {
@@ -691,6 +696,11 @@ function facts(plan: InstallPlan, name: string, place: PlaceWords) {
   if (plan.intent === 'update')
     lines.push(
       `Downloads the newest version from ${consent.downloads[0] ?? 'its source'} and checks it first.`,
+    );
+  if (plan.intent === 'sign_in')
+    lines.push(
+      `You sign in to ${name} in your browser, and choose what to allow.`,
+      'What you chose for its tools stays as it is.',
     );
   if (['connect', 'add', 'fix', 'turn_on'].includes(plan.intent)) {
     for (const destination of consent.destinations)
@@ -740,7 +750,7 @@ export function ConsentSheet({
   const remove = consent?.intent === 'remove';
   const title = consent
     ? VERBS[consent.intent]
-      ? `${verb} ${name}`
+      ? `${verb} ${consent.intent === 'sign_in' ? 'to ' : ''}${name}`
       : verb
     : '';
   return (

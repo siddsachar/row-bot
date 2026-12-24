@@ -27,6 +27,9 @@ for (const phone of PHONES)
 
       expect(taps).toBe(3);
       await expect(page).toHaveURL(/\/app-v2\/settings\/documents$/);
+      // The search model serves memories too: it's set in Models (A1).
+      await page.getByRole('link', { name: 'Open in Models' }).click();
+      await expect(page).toHaveURL(/\/app-v2\/settings\/models#search-model$/);
       const searchRuns = page.getByRole('radiogroup', { name: 'Search runs' });
       await expect(
         searchRuns.getByRole('radio', { name: 'Your Row-Bot server' }),

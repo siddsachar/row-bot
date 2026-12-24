@@ -1755,6 +1755,29 @@ def _s3_stream(text: str, config: dict):
             yield "tool_call", {"tool_call_id": tool_id, "name": "browser_navigate", "args": args}
             yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"), **approval_request(_S3_ORIGIN)}]
             return
+        if "recording approval" in text:
+            # The ask before Row-Bot records its browser or the screen, in the tools' own words (5.6).
+            from row_bot.tools.browser_tool import _record_approval
+            from row_bot.tools.computer_use_tool import _screen_recording_approval
+
+            name, args, request = (("computer_record", {"action": "start", "minutes": 15},
+                                    _screen_recording_approval(15)) if "screen" in text
+                                   else ("browser_record", {"action": "start"}, _record_approval(False)))
+            tool_id = fixture_id(identity + ":tool")
+            append_checkpoint_messages(thread, [AIMessage(id=fixture_id(identity + ":tool-call"), content="",
+                tool_calls=[{"id": tool_id, "name": name, "args": args}])])
+            yield "tool_call", {"tool_call_id": tool_id, "name": name, "args": args}
+            yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"), **request}]
+            return
+        if "unlisted recording" in text:
+            # A recording of this chat that's running, with no card in the transcript (its turn is out of
+            # the loaded window): the foot of the chat shows it, with Stop (5.6).
+            record = recordings.start(thread, "browser", max_minutes=None, turn="",
+                                      begin=lambda record, path: _S3Capture(record, path))
+            record.started_at -= 12
+            yield from _natural_final(call, thread, "Row-Bot's browser is still being recorded.", "s3-unlisted")
+            return
+        ended = ""
         if "viewport" in text:
             steps = [
                 ("browser_viewport", {"preset": "phone"}, lambda: (
@@ -1779,15 +1802,32 @@ def _s3_stream(text: str, config: dict):
                      "Browser and computer use**, turn on Computer use and finish its setup, then ask me again. "
                      "I can record Row-Bot's own browser without it.")
         else:  # Recording Row-Bot's browser.
+            # "... ends with the reply": the turn ends without stopping it, and the agent's turn seam stops it;
+            # "... no change": stopped as the recorder stops one after 10 minutes of the same page (5.6).
+            ended = "turn" if "ends with the reply" in text else "idle" if "no change" in text else ""
+
             def start():
-                record = recordings.start(thread, "browser", max_minutes=None,
+                record = recordings.start(thread, "browser", max_minutes=None, turn=call["generation_id"],
                                           begin=lambda record, path: _S3Capture(record, path))
+                if ended:
+                    record.started_at -= 3  # As long as the synthetic video, which it ends straight away.
+                made.append(record)
                 return ("Approval: asked; approved by you\n" + recordings.summary(record)
                         + " Do the steps to record, then call browser_record with action stop.", [])
 
+            made: list = []
             steps = [("browser_record", {"action": "start"}, start)]
-            final = "Recording Row-Bot's browser now. I'll stop it once the sign-up flow is done."
+            final = {"turn": "I've gone through the sign-up flow.",
+                     "idle": "The sign-up page stayed the same, so the recording stopped by itself."}.get(
+                ended, "Recording Row-Bot's browser now. I'll stop it once the sign-up flow is done.")
         yield from _s3_steps(thread, identity, steps)
+        if ended:
+            # Before the reply's last words, so the card has its end when the turn does.
+            if ended == "idle":
+                recordings.stop(made[0].recording_id, by="idle")
+            else:
+                recordings.end_turn(thread, call["generation_id"])
+            recordings.wait(made[0], 10)
         yield from _natural_final(call, thread, final, "s3")
     finally:
         call["quiesced"] = True
@@ -8312,7 +8352,9 @@ def p5_apps(x_fixture_token: str = Header(default=""), x_fixture_origin: str = H
     import secrets
     from types import SimpleNamespace
     from row_bot.application import client_mcp_auth
+    from row_bot.integrations import permissions
     from row_bot.mcp_client import auth, runtime
+    _sign_in_grants.clear()
     tools = [{'name': 'search_pages', 'description': 'Find pages by title or text.', 'inputSchema': {'type': 'object'}},
              {'name': 'update_page', 'description': 'Change the text of a page.', 'inputSchema': {'type': 'object'}},
              {'name': 'delete_page', 'description': 'Delete a page for good.', 'inputSchema': {'type': 'object'}}]
@@ -8337,10 +8379,23 @@ def p5_apps(x_fixture_token: str = Header(default=""), x_fixture_origin: str = H
         if not flow.code:
             raise auth.McpAuthError("mcp_auth_denied")
         auth.write_credentials(flow.ref, {"tokens": {"access_token": "synthetic-access", "token_type": "Bearer"}})
+        asked, granted = _sign_in_grants.pop(0) if _sign_in_grants else ("", "")
         client_mcp_auth._publish(flow, {"mode": "oauth", "credential_ref": flow.ref, "binding": auth.binding(flow.name, flow.cfg),
-            "callback_uri": flow.callback_uri, "label": label, "operation_id": flow.command_id})
+            "callback_uri": flow.callback_uri, "label": label, "operation_id": flow.command_id},
+            permissions.record(flow.ref, permissions.names(asked), permissions.names(granted)))
     client_mcp_auth._run_oauth = run_oauth
     return {'ready': True}
+
+
+_sign_in_grants: list[tuple[str, str]] = []  # What the next sign-ins ask for and are granted; none names no scopes.
+
+
+@app.post("/__p5_fixture/apps/grant")
+def p5_apps_grant(asked: str, granted: str, x_fixture_token: str = Header(default="")) -> dict:
+    """One more sign-in on the synthetic service names its scopes: what it asks for, and what it is granted."""
+    predecessor._authorize(x_fixture_token)
+    _sign_in_grants.append((asked, granted))
+    return {"queued": len(_sign_in_grants)}
 
 
 _connect_anything = {"program_open": False}

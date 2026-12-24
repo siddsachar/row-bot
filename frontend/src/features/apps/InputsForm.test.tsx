@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import type { PlanInput } from '../../api/types';
 import { InputsForm } from './SetupFlow';
@@ -46,4 +46,34 @@ it('says nothing for an https address, or when nothing typed is a key', () => {
 
   show([REGION], true);
   expect(screen.queryByText(WARNING)).not.toBeInTheDocument();
+});
+
+it('names each choice in words and sends the value behind it', () => {
+  const submit = vi.fn();
+  render(
+    <InputsForm
+      step={{
+        inputs: [
+          {
+            ...REGION,
+            label: 'Where your workspace is',
+            default: 'api',
+            choices: ['api', 'api.eu.residency'],
+            choice_labels: ['US / global', 'EU'],
+          },
+        ],
+      }}
+      busy={false}
+      onSubmit={submit}
+    />,
+  );
+  const select = screen.getByLabelText('Where your workspace is');
+  expect(
+    within(select)
+      .getAllByRole('option')
+      .map((option) => option.textContent),
+  ).toEqual(['US / global', 'EU']);
+  fireEvent.change(select, { target: { value: 'api.eu.residency' } });
+  fireEvent.submit(select.closest('form')!);
+  expect(submit).toHaveBeenCalledWith({ region: 'api.eu.residency' });
 });

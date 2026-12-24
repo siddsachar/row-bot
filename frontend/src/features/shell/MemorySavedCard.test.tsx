@@ -24,7 +24,12 @@ const remembered: TranscriptCard = {
 };
 
 function detail(availability: 'available' | 'missing', subject = 'Vegetarian') {
-  return { availability, subject, id: '3f2a9c1b7d4e' };
+  return {
+    availability,
+    subject,
+    id: '3f2a9c1b7d4e',
+    revision: availability === 'available' ? 'a'.repeat(64) : '',
+  };
 }
 
 function setup(controller: Record<string, unknown>, card = remembered) {
@@ -97,13 +102,20 @@ it('shows Remembered with Undo, which forgets it at once, with Redo on its toast
   });
   await act(async () => {
     fireEvent.click(
-      within(chip).getByRole('button', { name: "Undo: forget 'Vegetarian'" }),
+      await within(chip).findByRole('button', {
+        name: "Undo: forget 'Vegetarian'",
+      }),
     );
   });
 
   // The person's own action: nothing is asked first.
   expect(screen.queryByRole('alertdialog')).toBeNull();
-  expect(forgetSavedMemory).toHaveBeenCalledWith('conversation-a', 'message-a');
+  // Undo names the memory as the chip shows it, so an edit since is refused.
+  expect(forgetSavedMemory).toHaveBeenCalledWith(
+    'conversation-a',
+    'message-a',
+    'a'.repeat(64),
+  );
   expect(
     screen.getByRole('group', { name: 'Forgotten: Vegetarian' }),
   ).toBeInTheDocument();
@@ -219,4 +231,34 @@ it('reads the chip from a settled save step and from the live step, keyed once',
   } as unknown as EventRecord;
   expect(liveCards([live], new Set())).toEqual([remembered]);
   expect(liveCards([live], new Set(['memory:call-a']))).toEqual([]);
+});
+
+it('keeps a memory that changed since, and shows it as it is now', async () => {
+  const knowledgeEntityDetail = vi
+    .fn()
+    .mockResolvedValueOnce(detail('available'))
+    .mockResolvedValue(detail('available', 'Pescatarian'));
+  const forgetSavedMemory = vi.fn(async () => ({
+    status: 'changed',
+    subject: 'Pescatarian',
+    message: "'Pescatarian' changed since. Check it, then Undo again.",
+  }));
+  setup({ knowledgeEntityDetail, forgetSavedMemory });
+  const undo = await screen.findByRole('button', {
+    name: "Undo: forget 'Vegetarian'",
+  });
+
+  await act(async () => {
+    fireEvent.click(undo);
+  });
+
+  expect(
+    await screen.findByRole('group', { name: 'Remembered: Pescatarian' }),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText("'Pescatarian' changed since. Check it, then Undo again."),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole('button', { name: "Undo: forget 'Pescatarian'" }),
+  ).toBeInTheDocument();
 });
