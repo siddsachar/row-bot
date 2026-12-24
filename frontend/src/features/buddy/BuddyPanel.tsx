@@ -703,12 +703,16 @@ export default function BuddyPanel(props: BuddyPanelProps) {
         }
         // The sidebar and rail have room for a few words only: the card says
         // it in place of Buddy's status, and the poll tries again (G3).
+        // Reconnecting shows at once, with the app's banner, not only when
+        // Buddy's own slower poll fails: until then it said Ready (R12).
         statusNotice={
-          state.statusError && !props.settingsOpen
-            ? props.reconnecting
+          props.settingsOpen
+            ? undefined
+            : props.reconnecting
               ? 'Reconnecting…'
-              : "Couldn't refresh"
-            : undefined
+              : state.statusError
+                ? "Couldn't refresh"
+                : undefined
         }
       />
       {state.statusError && props.settingsOpen && (

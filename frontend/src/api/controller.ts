@@ -359,6 +359,7 @@ export class ClientController {
   ) {
     this.transport = reportNetworkFailures(transport);
     this.live = new LiveUpdates(this.transport, undefined, random);
+    this.live.onDrop = (error) => this.liveDropped(error);
     // A run started in the background, a conversation named, pinned or
     // deleted elsewhere: the sidebar shows it within a second.
     this.live.subscribe('conversations', () => this.conversationsChanged());
@@ -816,6 +817,18 @@ export class ClientController {
       loadingConversations: false,
     });
     this.scheduleRecovery();
+  }
+  /**
+   * The window's own stream failed, as on Home with no conversation open
+   * (R12): Row-Bot not answering shows the calm Reconnecting notice there
+   * too, not "Connected". Only a failure to reach Row-Bot counts, never a
+   * stream that merely ended, and only while all was well.
+   */
+  private liveDropped(error: unknown): void {
+    if (this.disposed || !this.online || this.state.status !== 'ready') return;
+    if (aborted(error)) return;
+    if (failureStatus(clientError(error)) !== 'disconnected') return;
+    this.failed(error);
   }
   /**
    * A read of the open conversation failed. One deleted meanwhile (here or
