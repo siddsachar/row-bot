@@ -85,6 +85,8 @@ def _defaults(raw: object) -> dict[str, str]:
 
             if text not in APPROVAL_MODES:
                 raise ChatProjectError("invalid_command")
+            # Hands-off is never a starting setting: the person turns it on in each chat.
+            text = "auto" if text == "full" else text
         if text:
             out[key] = text
     return out

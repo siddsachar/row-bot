@@ -515,6 +515,30 @@ export function useProjectActions() {
     });
   };
 
+  /** Start a chat in a project chosen here (5.6 P10): New chat's ▾ and a phone's Chats ⋯. */
+  const newChatIn = (
+    start: (projectId: string) => void,
+    opener?: HTMLElement | null,
+  ) =>
+    overlay.open({
+      title: 'New chat in a project',
+      description:
+        "It follows the project's instructions and starts with its settings.",
+      kind: 'dialog',
+      footer: false,
+      returnFocusTo: opener,
+      content: (
+        <MoveToProject
+          chats={[]}
+          onChoose={(project) => {
+            overlay.close();
+            if (project) start(project.id);
+          }}
+          onNew={() => newProject(opener, (project) => start(project.id))}
+        />
+      ),
+    });
+
   const setArchived = async (project: ProjectView, archived: boolean) => {
     let saved: ProjectView;
     try {
@@ -627,6 +651,7 @@ export function useProjectActions() {
     editProject,
     moveChats,
     moveTo,
+    newChatIn,
     adoptChatSettings,
     archiveProject: (project: ProjectView) => setArchived(project, true),
     unarchiveProject: (project: ProjectView) => setArchived(project, false),

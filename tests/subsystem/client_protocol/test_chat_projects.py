@@ -351,6 +351,58 @@ def test_a_chats_own_settings_become_the_projects_defaults(service, tmp_path, mo
         assert missing.status_code == 404
 
 
+def test_settings_chosen_in_the_projects_card_are_checked_as_a_chats_own_choice_is(service, tmp_path, monkeypatch):
+    """5.6 P10: the card sets model, agent, approval level and code folder. An agent that is off, a folder that
+    isn't there or a model that isn't one is refused and nothing changes; Hands-off becomes Auto; the provider
+    comes from the model; a default that has since gone doesn't stop another changing."""
+    from row_bot import agent_profiles, threads
+    from row_bot.developer import storage
+
+    monkeypatch.setattr(storage, "DEVELOPER_DIR", tmp_path / "developer")
+    monkeypatch.setattr(storage, "WORKSPACES_PATH", tmp_path / "developer" / "workspaces.json")
+    (tmp_path / "essays").mkdir()
+    folder = storage.add_or_update_local_workspace(str(tmp_path / "essays"))
+    profile = next(item for item in agent_profiles.list_agent_profiles() if item.get("enabled", True))
+
+    def chose(client, headers, project: dict, defaults: dict):
+        return client.post(f"/api/v1/projects/{project['id']}", headers=headers,
+                           json={"expected_revision": project["revision"], "defaults": defaults})
+
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        writing = _project(client, headers, "Writing")
+        saved = chose(client, headers, writing, {
+            "provider_id": "someone-else", "model_ref": "model:ollama:qwen3.8:27b",
+            "agent_profile_id": profile["id"], "approval_mode": "full", "workspace_id": folder.id})
+        assert saved.status_code == 200, saved.text
+        writing = saved.json()
+        assert writing["defaults"] == {"provider_id": "ollama", "model_ref": "model:ollama:qwen3.8:27b",
+                                       "agent_profile_id": profile["id"], "approval_mode": "auto",
+                                       "workspace_id": folder.id}
+
+        for refused, status, code in (
+            ({"agent_profile_id": "no-such-agent"}, 409, "profile_unavailable"),
+            ({"workspace_id": "no-such-folder"}, 404, "resource_unavailable"),
+            ({"model_ref": "qwen3.8:27b"}, 422, "invalid_command"),
+        ):
+            answer = chose(client, headers, writing, {**writing["defaults"], **refused})
+            assert (answer.status_code, answer.json()["code"]) == (status, code), answer.text
+        [listed] = client.get("/api/v1/projects", headers=headers).json()["items"]
+        assert (listed["defaults"], listed["revision"]) == (writing["defaults"], writing["revision"])
+
+        # The folder goes away: changing the model alone still saves, and the folder is kept as it was.
+        monkeypatch.setattr(storage, "get_workspace", lambda _id: None)
+        moved = chose(client, headers, writing, {**writing["defaults"], "model_ref": "model:anthropic:claude-opus-5-5"})
+        assert moved.status_code == 200, moved.text
+        assert moved.json()["defaults"]["provider_id"] == "anthropic"
+        assert moved.json()["defaults"]["workspace_id"] == folder.id
+
+        created = _command(client, headers, "conversation.create", {"title": "Next", "project_id": writing["id"]})
+        chat = created.json()["conversation_id"]
+        assert threads._get_thread_model_override(chat) == "model:anthropic:claude-opus-5-5"
+        assert threads._get_thread_approval_mode_raw(chat) == "auto"
+
+
 # What 5.5.x reads, copied from the v5.5.1 tag (src/row_bot/conversation_resources.py and
 # application/client_platform.py). A 5.5.x build refuses a binding outside these, and then lists no chat at all.
 _KINDS_5_5 = {"workspace", "artifact"}

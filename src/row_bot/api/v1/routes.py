@@ -7278,6 +7278,10 @@ def create_router(
             from row_bot.application.chat_project_commands import defaults_of_conversation
 
             fields["defaults"] = await call(defaults_of_conversation, source)
+        elif "defaults" in fields:
+            from row_bot.application.chat_project_commands import chosen_defaults
+
+            fields["defaults"] = await call(chosen_defaults, project_id[:128], fields["defaults"])
         return await respond(request, dto.ProjectView,
                              await call(update_project, project_id[:128], **fields))
 
