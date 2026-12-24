@@ -234,6 +234,8 @@ it('names the projects using a document, each a link to its page, and nothing fo
     'href',
     '/projects/p-writing',
   );
+  // In view while the row is closed, and never a link inside the row's own control.
+  expect(line.closest('details')).toBeNull();
   const alone = within(screen.getByText('alone.md').closest('li')!);
   expect(alone.queryByText(/In projects?:/)).toBeNull();
   expect(alone.queryByRole('link')).toBeNull();
