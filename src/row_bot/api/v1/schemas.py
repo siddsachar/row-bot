@@ -3556,6 +3556,26 @@ class KnowledgeForgetUndoReceipt(WireModel):
     restored_count: int = Field(ge=0, le=9007199254740991)
 
 
+class KnowledgeForgetCopy(WireModel):
+    """A forget's kept copy that can still be brought back: its counts and times (none while a wrong clock makes
+    them nonsense), never what it holds."""
+    command_id: UUID
+    forgotten_count: int = Field(ge=0, le=9007199254740991)
+    link_count: int = Field(ge=0, le=9007199254740991)
+    forgotten_at: str | None = Field(max_length=64)
+    keep_until: str | None = Field(max_length=64)
+
+
+class KnowledgeForgetCopies(WireModel):
+    schema_version: Literal[1]
+    copies: list[KnowledgeForgetCopy] = Field(max_length=50)
+
+
+class KnowledgeForgetCopyDeleted(WireModel):
+    command_id: UUID
+    status: Literal["deleted"]
+
+
 class KnowledgeCleanupResult(WireModel):
     lexical_index: Literal["completed", "skipped", "failed"] | None = None
     vector_index: Literal["completed", "skipped", "failed"] | None = None

@@ -1,18 +1,79 @@
-import { useCallback } from 'react';
-import { Eraser } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { Eraser, Undo2 } from 'lucide-react';
 import { clientError } from '../../api/errors';
 import type {
+  KnowledgeForgetCopy,
   KnowledgeForgetSource,
   KnowledgeMaintenanceReview,
 } from '../../api/types';
-import type { MenuAction } from '../../ui/primitives';
+import { Button, type MenuAction } from '../../ui/primitives';
 import { useOverlay } from '../../ui/overlays';
 import { useRuntime } from '../../runtime';
+import { useBackgroundReady } from '../../shell-settled';
 import './forget-by-source.css';
 
 const memories = (count: number) =>
   count === 1 ? '1 memory' : `${count} memories`;
 const links = (count: number) => (count === 1 ? '1 link' : `${count} links`);
+const day = (iso: string) =>
+  new Date(iso).toLocaleDateString(undefined, {
+    day: 'numeric',
+    month: 'long',
+  });
+const COPIES_KEY = 'forget-copies';
+
+// A forget, a bring back or a deleted copy: what each chat's menu shows is read again.
+const copiesChanged = new Set<() => void>();
+const announceCopies = () => copiesChanged.forEach((read) => read());
+
+type Kept = {
+  status: 'loading' | 'ready' | 'failed';
+  copies: KnowledgeForgetCopy[];
+};
+const LOADING: Kept = { status: 'loading', copies: [] };
+
+/**
+ * The kept copies of a source's forgets that can still be brought back. A read
+ * that failed says so: it never passes for "nothing is kept".
+ */
+function useForgetCopies(source: KnowledgeForgetSource | null): Kept {
+  const { controller } = useRuntime();
+  const kind = source?.kind;
+  const id = source?.id;
+  const key = kind && id ? `${kind}:${id}` : '';
+  const [found, setFound] = useState<{ key: string; kept: Kept }>({
+    key: '',
+    kept: LOADING,
+  });
+  useEffect(() => {
+    if (!kind || !id) return;
+    let live = true;
+    const read = () =>
+      void controller.knowledgeForgetCopies({ kind, id }).then(
+        (page) => {
+          if (live)
+            setFound({
+              key: `${kind}:${id}`,
+              kept: { status: 'ready', copies: page.copies },
+            });
+        },
+        () => {
+          if (live)
+            setFound({
+              key: `${kind}:${id}`,
+              kept: { status: 'failed', copies: [] },
+            });
+        },
+      );
+    read();
+    copiesChanged.add(read);
+    return () => {
+      live = false;
+      copiesChanged.delete(read);
+    };
+  }, [controller, kind, id]);
+  return found.key === key ? found.kept : LOADING;
+}
 
 /** What the review found, in the dialog under its question (5.6 F2). */
 export function ForgetReviewDetails({
@@ -113,7 +174,6 @@ export function useForgetBySource(): (
         confirmLabel: `Forget ${what}`,
         returnFocusTo: opener ?? null,
         onConfirm: () => {
-          overlay.close();
           const commandId = crypto.randomUUID();
           void controller
             .executeKnowledgeMaintenance({
@@ -147,13 +207,16 @@ export function useForgetBySource(): (
                     label: 'Undo',
                     onAction: () =>
                       void controller.undoKnowledgeForget(commandId).then(
-                        () =>
-                          overlay.notify(`Brought back what was forgotten.`),
+                        () => {
+                          announceCopies();
+                          overlay.notify(`Brought back what was forgotten.`);
+                        },
                         (cause: unknown) =>
                           overlay.notify(clientError(cause).message, 'danger'),
                       ),
                   },
                 );
+                announceCopies();
               },
               (cause: unknown) =>
                 overlay.notify(clientError(cause).message, 'danger'),
@@ -165,25 +228,188 @@ export function useForgetBySource(): (
   );
 }
 
+/** One kept copy: what it holds in numbers, until when, and its two choices. */
+function KeptCopy({
+  copy,
+  learned,
+  onProblem,
+}: {
+  copy: KnowledgeForgetCopy;
+  learned: string;
+  onProblem: (message: string) => void;
+}) {
+  const { controller } = useRuntime();
+  const overlay = useOverlay();
+  const [busy, setBusy] = useState(false);
+  const what =
+    copy.forgotten_count > 0
+      ? memories(copy.forgotten_count)
+      : links(copy.link_count);
+  const done = (message: string) => {
+    announceCopies();
+    overlay.dismiss(COPIES_KEY);
+    overlay.notify(message);
+  };
+  const failed = (cause: unknown) => {
+    setBusy(false);
+    const error = clientError(cause);
+    // Gone since it was listed: the dialog and the menu stop offering it.
+    if (error.code === 'knowledge_undo_expired') announceCopies();
+    // Said in the dialog: a notice waits until it closes.
+    onProblem(error.message);
+  };
+  return (
+    <li className="forget-copy">
+      <p>
+        <strong>{what}</strong> forgotten{' '}
+        {copy.forgotten_at && copy.keep_until
+          ? `on ${day(copy.forgotten_at)}. The copy is kept until ${day(copy.keep_until)}.`
+          : `${learned}.`}
+      </p>
+      <div className="forget-copy-actions">
+        <Button
+          variant="primary"
+          disabled={busy}
+          onClick={() => {
+            setBusy(true);
+            onProblem('');
+            void controller
+              .undoKnowledgeForget(copy.command_id)
+              .then(() => done(`Brought back ${what} ${learned}.`), failed);
+          }}
+        >
+          Bring back {what}
+        </Button>
+        <Button
+          variant="ghost"
+          disabled={busy}
+          onClick={(event) =>
+            overlay.open({
+              kind: 'alert',
+              title: 'Delete the copy now?',
+              description: `The ${what} forgotten ${learned}${copy.forgotten_at ? ` on ${day(copy.forgotten_at)}` : ''} can’t be brought back after this.`,
+              confirmLabel: 'Delete the copy',
+              returnFocusTo: event.currentTarget,
+              onConfirm: () => {
+                setBusy(true);
+                onProblem('');
+                void controller
+                  .deleteKnowledgeForgetCopy(copy.command_id)
+                  .then(
+                    () =>
+                      done(`Deleted the copy of ${what} forgotten ${learned}.`),
+                    failed,
+                  );
+              },
+            })
+          }
+        >
+          Delete the copy now
+        </Button>
+      </div>
+    </li>
+  );
+}
+
+function KeptCopies({ source }: { source: KnowledgeForgetSource }) {
+  const { status, copies } = useForgetCopies(source);
+  const [problem, setProblem] = useState('');
+  const learned =
+    source.kind === 'chat' ? 'from this chat' : 'from this document';
+  if (status === 'loading') return <p>Looking for what is kept…</p>;
+  if (status === 'failed')
+    return (
+      <p role="alert">
+        Could not check what is kept. Close this and try again.
+      </p>
+    );
+  if (copies.length === 0 && !problem)
+    return <p>Nothing forgotten {learned} is kept to bring back.</p>;
+  return (
+    <>
+      {copies.length > 0 && (
+        <ul className="forget-copies" aria-label="Kept copies">
+          {copies.map((copy) => (
+            <KeptCopy
+              key={copy.command_id}
+              copy={copy}
+              learned={learned}
+              onProblem={setProblem}
+            />
+          ))}
+        </ul>
+      )}
+      {problem && (
+        <p className="forget-problem" role="alert">
+          {problem}
+        </p>
+      )}
+    </>
+  );
+}
+
 /**
- * "Forget what Row-Bot learned from this chat", an item for a chat's menu;
- * null in an incognito chat, which Row-Bot never learns from.
+ * Bring back what was forgotten from one chat or document, for the 30 days its
+ * copy is kept, or delete that copy now so it is gone today.
  */
-export function useForgetChatMenu(): (conversation: {
-  id: string;
-  incognito?: boolean;
-}) => MenuAction | null {
-  const forget = useForgetBySource();
+export function useBringBackForgotten(): (
+  source: KnowledgeForgetSource,
+  opener?: HTMLElement | null,
+) => void {
+  const overlay = useOverlay();
   return useCallback(
-    (conversation) =>
-      !conversation.id || conversation.incognito
-        ? null
-        : {
-            label: 'Forget what Row-Bot learned from this chat…',
-            icon: <Eraser size={16} />,
-            onSelect: (opener) =>
-              void forget({ kind: 'chat', id: conversation.id }, opener),
-          },
-    [forget],
+    (source, opener) =>
+      overlay.open({
+        key: COPIES_KEY,
+        title: `Bring back what Row-Bot forgot ${source.kind === 'chat' ? 'from this chat' : 'from this document'}?`,
+        description:
+          'Row-Bot keeps a copy of what was forgotten for 30 days, then deletes it. You can delete it sooner.',
+        content: <KeptCopies source={source} />,
+        footer: false,
+        returnFocusTo: opener ?? null,
+      }),
+    [overlay],
+  );
+}
+
+/**
+ * A chat menu's items: "Forget what Row-Bot learned from this chat", and,
+ * while a copy of an earlier forget is kept, "Bring back what Row-Bot forgot".
+ * None in an incognito chat, which Row-Bot never learns from.
+ */
+export function useForgetChatMenu(
+  conversationId: string | null,
+): (conversation: { id: string; incognito?: boolean }) => MenuAction[] {
+  const forget = useForgetBySource();
+  const bringBack = useBringBackForgotten();
+  // The menu is closed on the first screen, so its read never competes with it.
+  const ready = useBackgroundReady();
+  const { copies } = useForgetCopies(
+    ready && conversationId ? { kind: 'chat', id: conversationId } : null,
+  );
+  const kept = copies.length > 0;
+  return useCallback(
+    (conversation) => {
+      if (!conversation.id || conversation.incognito) return [];
+      const source: KnowledgeForgetSource = {
+        kind: 'chat',
+        id: conversation.id,
+      };
+      const items: MenuAction[] = [
+        {
+          label: 'Forget what Row-Bot learned from this chat…',
+          icon: <Eraser size={16} />,
+          onSelect: (opener) => void forget(source, opener),
+        },
+      ];
+      if (kept && conversation.id === conversationId)
+        items.push({
+          label: 'Bring back what Row-Bot forgot from this chat…',
+          icon: <Undo2 size={16} />,
+          onSelect: (opener) => bringBack(source, opener),
+        });
+      return items;
+    },
+    [forget, bringBack, kept, conversationId],
   );
 }

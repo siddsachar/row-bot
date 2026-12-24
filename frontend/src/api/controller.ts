@@ -4006,6 +4006,18 @@ export class ClientController {
         throw clientError({ code: 'unsupported_command' });
       return this.transport.undoKnowledgeForget(command, signal);
     });
+  knowledgeForgetCopies = (source: import('./types').KnowledgeForgetSource) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.knowledgeForgetCopies)
+        throw clientError({ code: 'unsupported_command' });
+      return this.transport.knowledgeForgetCopies(source, signal);
+    });
+  deleteKnowledgeForgetCopy = (command: string) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.deleteKnowledgeForgetCopy)
+        throw clientError({ code: 'unsupported_command' });
+      return this.transport.deleteKnowledgeForgetCopy(command, signal);
+    });
   knowledgeRelations = (
     entity: string,
     cursor?: string,
