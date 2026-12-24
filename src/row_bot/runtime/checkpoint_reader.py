@@ -5,6 +5,7 @@ values by encoded length and never instantiates persisted Python objects.
 """
 from __future__ import annotations
 
+from array import array
 import codecs
 import hashlib
 import json
@@ -14,7 +15,7 @@ import threading
 from collections import OrderedDict
 from contextlib import contextmanager
 from dataclasses import dataclass
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from typing import Any
 
 
@@ -33,7 +34,7 @@ class _Starts:
     """Where each message of a read save starts, from its messages' first byte, and the end of the last one;
     with a digest of those bytes. A later save whose messages begin with the same bytes holds the same
     messages in the same places, so its last ones are found without walking the ones before them."""
-    starts: tuple[int, ...]
+    starts: Sequence[int]  # an array of 8-byte offsets: a 10,000-message chat keeps 80 KB
     digest: bytes
 
 
@@ -386,7 +387,7 @@ class BlobReader:
         if self.chat:
             self._keep_starts(messages, starts, known, digest)
 
-    def _known_starts(self, messages: Node) -> tuple[tuple[int, ...], Any]:
+    def _known_starts(self, messages: Node) -> tuple[Sequence[int], Any]:
         """The message starts this chat's last read save holds, when this save's messages begin with exactly
         its bytes (with the digest of them, to go on from); else only the first message's."""
         with _STARTS_LOCK:
@@ -405,7 +406,7 @@ class BlobReader:
             return (0,), None
         return kept.starts, digest
 
-    def _keep_starts(self, messages: Node, starts: list[int], known: tuple[int, ...], digest: Any) -> None:
+    def _keep_starts(self, messages: Node, starts: list[int], known: Sequence[int], digest: Any) -> None:
         """Remember where every message of this save starts (read to its end), for the chat's next read."""
         if len(starts) != messages.size + 1:
             return
@@ -420,7 +421,7 @@ class BlobReader:
             digest.update(chunk)
             remaining -= len(chunk)
         with _STARTS_LOCK:
-            _STARTS[self.chat] = _Starts(tuple(starts), digest.digest())
+            _STARTS[self.chat] = _Starts(array("q", starts), digest.digest())
             _STARTS.move_to_end(self.chat)
             while len(_STARTS) > _STARTS_CHATS:
                 _STARTS.popitem(last=False)
