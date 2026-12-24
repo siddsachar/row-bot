@@ -130,7 +130,8 @@ class Scene:
     # The voice file said over it (a file in the chat's files) and the words that file says.
     voice: str = ""
     voiced: str = ""
-    # Who said it: the voice and speed Row-Bot voiced it in ("af_heart@1"), or "given" for a file made for it.
+    # Who said it: the voice and speed Row-Bot voiced it in ("af_heart@1", or a cloud voice's, ``sound.CloudVoice``),
+    # or "given" for a file made for it.
     voiced_as: str = ""
     # True: its whole picture inset on the brand colour; False: it fills the frame, cropped around the action; None:
     # the brand kit's framing (full by default).
@@ -1029,7 +1030,10 @@ def narrator(version: Version) -> tuple[str, float]:
 
 
 def _said_as(voice: str, speed: float) -> str:
-    return f"{voice or 'settings'}@{speed:g}"
+    from row_bot import sound
+
+    cloud = None if voice else sound.cloud_voice()
+    return cloud.said_as(speed) if cloud is not None else f"{voice or 'settings'}@{speed:g}"
 
 
 def voice_of(version: Version, scene: Scene, narrated: tuple[str, float] | None = None) -> tuple[str, float]:
@@ -1126,8 +1130,10 @@ def _start_export(project: Project, version: Version, made: Any, shape: str, dow
         threading.Thread(target=run, daemon=True, name=f"row-bot-{project.project_id}-{shape}").start()
 
 
-def make(project: Project, number: int | None = None, *, download: bool = False) -> Version:
-    """Make a version's video in the background: voice the lines that need it, then one edit with the checks."""
+def make(project: Project, number: int | None = None, *, download: bool = False,
+         cloud_agreed: bool = False) -> Version:
+    """Make a version's video in the background: voice the lines that need it, then one edit with the checks.
+    *cloud_agreed*: the person agreed to its lines going to the cloud voice they chose (``sound.speak``)."""
     version = project.version(number)
     if version is None:
         raise ProjectError("That version isn't kept any more.")
@@ -1138,7 +1144,8 @@ def make(project: Project, number: int | None = None, *, download: bool = False)
             problem="")
     _free_old_videos(project, version.number)
     thread = threading.Thread(target=_make, args=(project.project_id, project.conversation_id, version.number,
-                                                  download), daemon=True, name=f"row-bot-{project.project_id}")
+                                                  download), kwargs={"cloud_agreed": cloud_agreed}, daemon=True,
+                              name=f"row-bot-{project.project_id}")
     thread.start()
     return project.version(version.number) or version
 
@@ -1362,7 +1369,8 @@ def scene_footage(source: str, ref: str) -> Any:
                    look=media_library.look_of(ref) if ref else "")
 
 
-def _make(project_id: str, conversation_id: str, number: int, download: bool, shape: str = "") -> None:
+def _make(project_id: str, conversation_id: str, number: int, download: bool, shape: str = "",
+          cloud_agreed: bool = False) -> None:
     """Voice what needs it, then make the version's video (or, with ``shape``, the same in that shape)."""
     from row_bot import sound, video_brand, video_edits
     from row_bot.media_sources import SourceError
@@ -1383,7 +1391,7 @@ def _make(project_id: str, conversation_id: str, number: int, download: bool, sh
         narrated = narrator(version)
         for scene in needs_voice(version):  # Each line in its speaker's voice, with the person's pronunciations.
             voice, speed = voice_of(version, scene, narrated)
-            speech = sound.speak(scene.line, voice=voice, speed=speed)
+            speech = sound.speak(scene.line, voice=voice, speed=speed, cloud_agreed=cloud_agreed)
             scene.voice = save_sound(_file_name(project.title, ".wav", scene.scene_id), speech.wav,
                                      conversation_id)
             scene.voiced, scene.voiced_as = scene.line, _said_as(voice, speed)

@@ -45,7 +45,7 @@ def studio(platform, monkeypatch):  # noqa: F811
 
     def speak(text, **options):
         said.append(text)
-        voices.append(options)
+        voices.append({key: options[key] for key in ("voice", "speed") if key in options})
         return sound.Speech(wav=_wav(1.5), seconds=1.5, voice="test-voice")
 
     def start(request):

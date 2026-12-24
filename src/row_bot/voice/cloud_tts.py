@@ -49,10 +49,12 @@ def http_client() -> httpx.Client:
 Request = tuple[str, dict[str, str], dict[str, Any]]
 
 
-def elevenlabs_request(text: str, voice: str, key: str, language: str | None = None) -> Request:
+def elevenlabs_request(text: str, voice: str, key: str, language: str | None = None, speed: float = 0.0) -> Request:
     body: dict[str, Any] = {"text": text, "model_id": ELEVENLABS_MODEL}
     if language:
         body["language_code"] = language
+    if speed and speed != 1:  # Left out at normal speed: the voice's own settings then stand.
+        body["voice_settings"] = {"speed": speed}
     return (f"{ELEVENLABS_API}/text-to-speech/{voice}/stream?output_format=pcm_{OUTPUT_RATE}",
             {"xi-api-key": key}, body)
 
@@ -129,9 +131,9 @@ class CloudSpeechOutput:
                                    "" if ready else f"Needs your {self.option.company} key.",
                                    local=False, unavailable_code=KEY_MISSING)
 
-    def _request(self, text: str, key: str, language: str | None) -> Request:
+    def _request(self, text: str, key: str, language: str | None, speed: float) -> Request:
         if self.option.id == "elevenlabs":
-            return elevenlabs_request(text, self.voice, key, language)
+            return elevenlabs_request(text, self.voice, key, language, speed)
         if self.option.id == "cartesia":
             return cartesia_request(text, self.voice, key, language)
         return gemini_request(text, self.voice, key, self.style)  # Gemini tells the language itself.
@@ -144,10 +146,12 @@ class CloudSpeechOutput:
         found = text_language(text) or hint
         return found, found is None or found in self.option.languages
 
-    def pcm(self, text: str, *, language: str | None = None) -> Iterator[bytes]:
+    def pcm(self, text: str, *, language: str | None = None, speed: float = 0.0,
+            respell: bool = True) -> Iterator[bytes]:
         """*text* said aloud, as 24 kHz PCM pieces while they arrive (whole samples only).
 
-        Closing the iterator closes the request, so a barge-in stops paying for the rest."""
+        Closing the iterator closes the request, so a barge-in stops paying for the rest. *speed* is ElevenLabs'
+        alone (0: normal); *respell* False says the words exactly as given (a voice file's are respelled already)."""
         from row_bot.sound import respelled
 
         clean = str(text or "").strip()
@@ -157,7 +161,7 @@ class CloudSpeechOutput:
         if not key:
             raise VoiceProviderError(KEY_MISSING)
         # Only the voice hears the person's pronunciations; captions and the chat keep the written words.
-        url, headers, body = self._request(respelled(clean), key, language)
+        url, headers, body = self._request(respelled(clean) if respell else clean, key, language, speed)
         if self._client is None:
             self._client = (self._client_factory or http_client)()
         carry = b""

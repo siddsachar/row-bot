@@ -1,5 +1,9 @@
-"""Voice files and transcripts for video work (5.3.1 B): Row-Bot's local voice reads a script whole, and local
-Whisper transcribes a recording or a clip with each word's time. Nothing leaves this computer.
+"""Voice files and transcripts for video work (5.3.1 B): a script read whole, and local Whisper transcribing a
+recording or a clip with each word's time.
+
+The voice is Row-Bot's own on this computer (Kokoro) unless the person chose ElevenLabs in Settings › Voice (5.6):
+then the words said go to ElevenLabs with the person's key, only after they agreed to it. Transcribing never leaves
+this computer.
 """
 from __future__ import annotations
 
@@ -175,8 +179,79 @@ def written_words(words: list[tuple[float, float, str]],
     return found
 
 
-def speak(text: str, *, voice: str = "", speed: float = 0.0, pronunciations: dict[str, str] | None = None) -> Speech:
-    """The whole *text* in a local voice: never cut to a spoken reply's few sentences."""
+@dataclass(frozen=True)
+class CloudVoice:
+    """The cloud voice the person chose for speaking, as voice files and videos use it."""
+
+    provider_id: str
+    company: str
+    voice_id: str
+    voice_name: str
+    model: str
+    speeds: tuple[float, float]
+
+    def speed(self, asked: float) -> float:
+        """*asked* kept within what this voice can do (0, the saved speed, is normal: the saved one is Kokoro's)."""
+        return round(min(self.speeds[1], max(self.speeds[0], asked)), 2) if asked else 1.0
+
+    def said_as(self, asked: float) -> str:
+        """What makes a line this voice's own: said again only when one of these changes."""
+        return f"{self.provider_id}:{self.voice_id}:{self.model}@{self.speed(asked):g}"
+
+
+def cloud_voice() -> CloudVoice | None:
+    """The cloud voice chosen in Settings › Voice that also makes voice files, or None for Row-Bot's own voice. Its
+    key may be missing: speaking then says so, and never changes to another voice by itself."""
+    from row_bot.voice import cloud_speech
+    from row_bot.voice.cloud_tts import ELEVENLABS_MODEL
+    from row_bot.voice.runtime import load_voice_runtime_settings
+
+    settings = load_voice_runtime_settings()
+    found = cloud_speech.option(settings.speech_output_provider, "speak")
+    if found is None or found.file_speeds is None:
+        return None
+    voice = cloud_speech.chosen_voice(found, settings)
+    return CloudVoice(found.id, found.company, voice, dict(found.voices).get(voice, "your described voice"),
+                      ELEVENLABS_MODEL, found.file_speeds)
+
+
+def words_sent(text: str, pronunciations: dict[str, str] | None = None) -> str:
+    """Exactly what a cloud voice is sent for *text*: respelled, without code or formatting, as Kokoro reads it."""
+    from row_bot.voice.speech_policy import clean_for_speech
+
+    return clean_for_speech(respelled(str(text or "").strip(), pronunciations))
+
+
+def _speak_in_the_cloud(chosen: CloudVoice, text: str, speed: float) -> Speech:
+    from row_bot.voice import cloud_speech, cloud_tts
+    from row_bot.voice.languages import LANGUAGES
+    from row_bot.voice.provider_base import VoiceProviderError
+
+    option = cloud_speech.option(chosen.provider_id, "speak")
+    assert option is not None
+    output = cloud_tts.CloudSpeechOutput(option, voice=chosen.voice_id)
+    language, speaks = output.language_of(text, None)
+    if not speaks:
+        raise SoundError(f"{chosen.company} doesn't speak {LANGUAGES.get(language or '', 'that language')}. Nothing was "
+                         "sent. Use one of Row-Bot's own voices.")
+    try:
+        data = b"".join(output.pcm(text, language=language, speed=chosen.speed(speed), respell=False))
+    except VoiceProviderError as error:
+        if error.code == cloud_tts.KEY_MISSING:
+            raise SoundError(f"{chosen.company} is chosen in Settings › Voice, but its key isn't saved there. Nothing "
+                             "was sent.") from None
+        raise SoundError(f"{chosen.company} couldn't make the voice file.") from None
+    if not data:
+        raise SoundError(f"{chosen.company} sent no sound back.")
+    wav = cloud_tts.wav_bytes(data)
+    return Speech(wav, wav_seconds(wav), f"{chosen.company} {chosen.voice_name}")
+
+
+def speak(text: str, *, voice: str = "", speed: float = 0.0, pronunciations: dict[str, str] | None = None,
+          cloud_agreed: bool = False) -> Speech:
+    """The whole *text* in a voice: never cut to a spoken reply's few sentences. *voice*: one of Row-Bot's own, on this
+    computer; "" is the one chosen in Settings › Voice, which may be a cloud voice (``cloud_voice``). Its words leave
+    this computer and use the person's credits, so it speaks only once they agreed (*cloud_agreed*)."""
     from row_bot.tts import VOICE_CATALOG, TTSService
 
     text = str(text or "").strip()
@@ -190,6 +265,14 @@ def speak(text: str, *, voice: str = "", speed: float = 0.0, pronunciations: dic
     if speed and not SPEAK_SPEEDS[0] <= speed <= SPEAK_SPEEDS[1]:
         raise SoundError(f"Speed is between {SPEAK_SPEEDS[0]:g} and {SPEAK_SPEEDS[1]:g} (1 is normal). To fill more "
                          "time, write more words or cut the video shorter: a slowed voice sounds harsh.")
+    cloud = None if voice else cloud_voice()
+    if cloud is not None:
+        said = words_sent(text, pronunciations)
+        if not said:
+            raise SoundError("There was nothing to say once code and formatting were left out.")
+        if not cloud_agreed:
+            raise SoundError(f"The words weren't sent to {cloud.company}: the person hasn't agreed to it.")
+        return _speak_in_the_cloud(cloud, said, speed)
     tts = TTSService()
     if not tts.is_installed():
         raise SoundError("Speaking needs Row-Bot's voice (Kokoro). Install it in Settings › Voice, then try again.")
