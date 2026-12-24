@@ -343,3 +343,76 @@ it('says the settings could not be read after a restart, not loading bars for ev
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   await waitFor(() => expect(settingsSnapshot).toHaveBeenCalledTimes(3));
 });
+
+function WhereWithRow() {
+  const location = useLocation();
+  return (
+    <output aria-label="Row">
+      {location.pathname}
+      {location.hash}
+    </output>
+  );
+}
+
+it.each([
+  ['/settings/documents#embedding', '/settings/models#search-model'],
+  [
+    '/settings/documents#search-model-files',
+    '/settings/models#search-model-files',
+  ],
+  [
+    '/settings/documents#embedding.auto_unload',
+    '/settings/models#search-model',
+  ],
+])(
+  'an old link to the search model on Documents opens it in Models (A1): %s',
+  async (path, row) => {
+    const controller = appsController();
+    render(
+      <RuntimeContext.Provider
+        value={{ controller, platform: {} as ClientPlatform } as never}
+      >
+        <MemoryRouter initialEntries={[path]}>
+          <Routes>
+            <Route
+              path="settings/:setting/*"
+              element={
+                <>
+                  <SettingRoute />
+                  <WhereWithRow />
+                </>
+              }
+            />
+          </Routes>
+        </MemoryRouter>
+      </RuntimeContext.Provider>,
+    );
+    expect(await screen.findByLabelText('Row')).toHaveTextContent(row);
+  },
+);
+
+it("Documents' own rows still open on Documents", async () => {
+  const controller = appsController();
+  render(
+    <RuntimeContext.Provider
+      value={{ controller, platform: {} as ClientPlatform } as never}
+    >
+      <MemoryRouter initialEntries={['/settings/documents#document-upload']}>
+        <Routes>
+          <Route
+            path="settings/:setting/*"
+            element={
+              <>
+                <SettingRoute />
+                <WhereWithRow />
+              </>
+            }
+          />
+        </Routes>
+      </MemoryRouter>
+    </RuntimeContext.Provider>,
+  );
+  expect(await screen.findByLabelText('Row')).toHaveTextContent(
+    '/settings/documents#document-upload',
+  );
+});

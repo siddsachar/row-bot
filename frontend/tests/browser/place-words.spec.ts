@@ -24,7 +24,7 @@ test('says where Row-Bot runs from the browser’s side: this computer, a hosted
   page,
 }, testInfo) => {
   const searchRuns = page.getByRole('radiogroup', { name: 'Search runs' });
-  await page.goto('/app-v2/settings/documents');
+  await page.goto('/app-v2/settings/models');
   await expect(
     searchRuns.getByRole('radio', { name: 'This computer' }),
   ).toBeVisible();
@@ -65,14 +65,14 @@ test('says where Row-Bot runs from the browser’s side: this computer, a hosted
   ).toBeVisible();
 
   await fixture(page, '/__a7_fixture/place/server');
-  await page.goto('/app-v2/settings/documents');
+  await page.goto('/app-v2/settings/models');
   await expect(
     page.getByText(
       'On the computer Row-Bot runs on, your documents never leave it.',
     ),
   ).toBeVisible();
   await expect(page.getByText(/this computer/)).toHaveCount(0);
-  await screenshot(page, testInfo, 'place-server-documents');
+  await screenshot(page, testInfo, 'place-server-search-model');
   await page.goto('/app-v2/settings/data');
   await expect(
     page.getByText(

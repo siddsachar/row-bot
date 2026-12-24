@@ -23,8 +23,8 @@ import { DocumentUploadPanel } from '../knowledge/DocumentUploadPanel';
 import { batchTitle } from '../knowledge/document-words';
 import DocumentsCatalog from './DocumentsCatalog';
 import { DangerAction, SettingsDangerZone, SettingsGroup } from './anatomy';
+import { SearchModelMoved } from './SearchModelSetting';
 import {
-  DocumentEmbeddingSnapshot,
   DocumentModelSetting,
   type SettingsMutationIO,
 } from './SettingsSnapshotPanels';
@@ -285,7 +285,8 @@ export default function DocumentsPage({
         />
       </SettingsGroup>
       {snapshot && mutation ? (
-        <DocumentEmbeddingSnapshot snapshot={snapshot} mutation={mutation} />
+        // The search model serves memories too: it's set in Models (A1).
+        <SearchModelMoved snapshot={snapshot} />
       ) : (
         snapshotState
       )}
