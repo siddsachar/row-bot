@@ -466,3 +466,23 @@ it('Dictate without a speech model offers the set-up, and what stopped it goes a
   fireEvent.pointerDown(document.body);
   expect(screen.queryByRole('alert')).toBeNull();
 });
+
+it('is drawn disabled while its chat opens, promising nothing, and starts from Home’s mic once it has', async () => {
+  startVoiceOnOpen('conversation-A', 'dictate');
+  const p = props();
+  const view = render(<VoiceControls {...p} opening />);
+  const dictate = screen.getByRole('button', { name: 'Dictate' });
+  expect(dictate).toBeDisabled();
+  expect(dictate).not.toHaveAttribute('title');
+  expect(p.start).not.toHaveBeenCalled();
+  view.rerender(<VoiceControls {...p} />);
+  await screen.findByRole('button', { name: 'Finish dictation' });
+  expect(p.start).toHaveBeenCalledTimes(1);
+});
+
+it('is described by what it does, not by its name again', () => {
+  render(<VoiceControls {...props()} />);
+  expect(
+    screen.getByRole('button', { name: 'Dictate' }),
+  ).toHaveAccessibleDescription('Dictate into the draft');
+});

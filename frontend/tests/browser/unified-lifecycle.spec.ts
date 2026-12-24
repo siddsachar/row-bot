@@ -565,3 +565,71 @@ test('tool media appears through the real opaque attachment owner and preserves 
       await releaseProducer(page, call);
   }
 });
+
+for (const width of [1280, 1440])
+  test(`a new chat's composer takes its place before it is first drawn, beside the transcript's scrollbar (${width} wide)`, async ({
+    page,
+  }) => {
+    // The chat is put together while hidden behind Home: its transcript
+    // measured no scrollbar then, and the composer moved by half of one in
+    // the frame the chat was shown.
+    await page.addInitScript(() => {
+      const moves: string[] = [];
+      (window as unknown as { __composerMoves: string[] }).__composerMoves =
+        moves;
+      type Shift = PerformanceEntry & {
+        sources?: {
+          node?: Node;
+          previousRect: DOMRectReadOnly;
+          currentRect: DOMRectReadOnly;
+        }[];
+      };
+      // Only Chromium reports layout shifts; elsewhere the record stays empty.
+      if (!PerformanceObserver.supportedEntryTypes.includes('layout-shift'))
+        return;
+      new PerformanceObserver((list) => {
+        for (const entry of list.getEntries() as Shift[])
+          for (const source of entry.sources ?? []) {
+            const node = source.node;
+            if (node instanceof Element && node.closest('.composer'))
+              moves.push(
+                `${node.className} x${source.previousRect.x}->${source.currentRect.x}`,
+              );
+          }
+      }).observe({ type: 'layout-shift', buffered: true });
+    });
+    await page.setViewportSize({ width, height: 900 });
+    await newConversation(page);
+    await expect(composer(page)).toBeVisible();
+    // The column the composer follows leaves out the transcript's gutter.
+    const gutter = () =>
+      page.evaluate(() => {
+        const transcript = document.querySelector('.transcript')!;
+        const workspace = document.querySelector('.chat-workspace')!;
+        return {
+          transcript: `${(transcript as HTMLElement).offsetWidth - transcript.clientWidth}px`,
+          column: getComputedStyle(workspace)
+            .getPropertyValue('--transcript-scrollbar')
+            .trim(),
+        };
+      });
+    await expect
+      .poll(async () => {
+        const { transcript, column } = await gutter();
+        return column === transcript;
+      })
+      .toBe(true);
+    // Two frames on, every frame the chat has drawn is in the record.
+    await page.evaluate(
+      () =>
+        new Promise((done) =>
+          requestAnimationFrame(() => requestAnimationFrame(done)),
+        ),
+    );
+    expect(
+      await page.evaluate(
+        () =>
+          (window as unknown as { __composerMoves: string[] }).__composerMoves,
+      ),
+    ).toEqual([]);
+  });
