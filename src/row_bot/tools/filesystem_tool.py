@@ -1019,9 +1019,8 @@ def _make_pdf_aware_read_tool(root_dir: str):
         func=read_file,
         name="workspace_read_file",
         description=(
-            "Read a file in pages of lines: text, PDF, Word, EPUB, CSV, Excel or JSON (an image gives its size "
-            "only). A long "
-            "file ends with the offset to read on from."
+            "Read a file in pages: text, PDF, Word, EPUB, CSV, Excel or JSON (an image: its size only). "
+            "A long file ends with the offset to read on from."
         ),
         args_schema=_ReadFileInput,
     )
