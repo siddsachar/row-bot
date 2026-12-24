@@ -134,7 +134,7 @@ def test_only_a_name_match_backed_by_rowbot_the_vendor_or_quality_is_the_best_ma
     use_registry(monkeypatch, local, REGISTRY)
     community = search_catalog(kind="app", query="digest")
     assert community["items"][0]["name"] == "Subreddit digest" and community["best_match_id"] is None
-    described = search_catalog(kind="app", query="advertising")  # Only in Reddit Ads' description.
+    described = search_catalog(kind="app", query="busy readers")  # Only in Subreddit digest's description.
     assert described["items"][0]["match"] == "description" and described["best_match_id"] is None
 
 
