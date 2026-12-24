@@ -1755,6 +1755,29 @@ def _s3_stream(text: str, config: dict):
             yield "tool_call", {"tool_call_id": tool_id, "name": "browser_navigate", "args": args}
             yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"), **approval_request(_S3_ORIGIN)}]
             return
+        if "recording approval" in text:
+            # The ask before Row-Bot records its browser or the screen, in the tools' own words (5.6).
+            from row_bot.tools.browser_tool import _record_approval
+            from row_bot.tools.computer_use_tool import _screen_recording_approval
+
+            name, args, request = (("computer_record", {"action": "start", "minutes": 15},
+                                    _screen_recording_approval(15)) if "screen" in text
+                                   else ("browser_record", {"action": "start"}, _record_approval(False)))
+            tool_id = fixture_id(identity + ":tool")
+            append_checkpoint_messages(thread, [AIMessage(id=fixture_id(identity + ":tool-call"), content="",
+                tool_calls=[{"id": tool_id, "name": name, "args": args}])])
+            yield "tool_call", {"tool_call_id": tool_id, "name": name, "args": args}
+            yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"), **request}]
+            return
+        if "unlisted recording" in text:
+            # A recording of this chat that's running, with no card in the transcript (its turn is out of
+            # the loaded window): the foot of the chat shows it, with Stop (5.6).
+            record = recordings.start(thread, "browser", max_minutes=None, turn="",
+                                      begin=lambda record, path: _S3Capture(record, path))
+            record.started_at -= 12
+            yield from _natural_final(call, thread, "Row-Bot's browser is still being recorded.", "s3-unlisted")
+            return
+        ended = ""
         if "viewport" in text:
             steps = [
                 ("browser_viewport", {"preset": "phone"}, lambda: (
@@ -1779,15 +1802,32 @@ def _s3_stream(text: str, config: dict):
                      "Browser and computer use**, turn on Computer use and finish its setup, then ask me again. "
                      "I can record Row-Bot's own browser without it.")
         else:  # Recording Row-Bot's browser.
+            # "... ends with the reply": the turn ends without stopping it, and the agent's turn seam stops it;
+            # "... no change": stopped as the recorder stops one after 10 minutes of the same page (5.6).
+            ended = "turn" if "ends with the reply" in text else "idle" if "no change" in text else ""
+
             def start():
-                record = recordings.start(thread, "browser", max_minutes=None,
+                record = recordings.start(thread, "browser", max_minutes=None, turn=call["generation_id"],
                                           begin=lambda record, path: _S3Capture(record, path))
+                if ended:
+                    record.started_at -= 3  # As long as the synthetic video, which it ends straight away.
+                made.append(record)
                 return ("Approval: asked; approved by you\n" + recordings.summary(record)
                         + " Do the steps to record, then call browser_record with action stop.", [])
 
+            made: list = []
             steps = [("browser_record", {"action": "start"}, start)]
-            final = "Recording Row-Bot's browser now. I'll stop it once the sign-up flow is done."
+            final = {"turn": "I've gone through the sign-up flow.",
+                     "idle": "The sign-up page stayed the same, so the recording stopped by itself."}.get(
+                ended, "Recording Row-Bot's browser now. I'll stop it once the sign-up flow is done.")
         yield from _s3_steps(thread, identity, steps)
+        if ended:
+            # Before the reply's last words, so the card has its end when the turn does.
+            if ended == "idle":
+                recordings.stop(made[0].recording_id, by="idle")
+            else:
+                recordings.end_turn(thread, call["generation_id"])
+            recordings.wait(made[0], 10)
         yield from _natural_final(call, thread, final, "s3")
     finally:
         call["quiesced"] = True
@@ -8304,8 +8344,11 @@ def p4_integration_skills(x_fixture_token: str = Header(default="")) -> dict:
 
 
 @app.post("/__p5_fixture/apps")
-def p5_apps(x_fixture_token: str = Header(default=""), x_fixture_origin: str = Header(default="")) -> dict:
-    """Apps end to end on this machine only: synthetic servers, keychain and sign-in page."""
+def p5_apps(more_tools: int = 0, x_fixture_token: str = Header(default=""),
+            x_fixture_origin: str = Header(default="")) -> dict:
+    """Apps end to end on this machine only: synthetic servers, keychain and sign-in page.
+
+    *more_tools* are offered after the first three, all in pages of 100, as ElevenLabs pages its tools."""
     p4_provider_credentials(x_fixture_token)
     _elsewhere["mode"] = "this_computer"  # Signed in from this computer unless a spec says otherwise (F27).
     import asyncio
@@ -8318,9 +8361,12 @@ def p5_apps(x_fixture_token: str = Header(default=""), x_fixture_origin: str = H
     tools = [{'name': 'search_pages', 'description': 'Find pages by title or text.', 'inputSchema': {'type': 'object'}},
              {'name': 'update_page', 'description': 'Change the text of a page.', 'inputSchema': {'type': 'object'}},
              {'name': 'delete_page', 'description': 'Delete a page for good.', 'inputSchema': {'type': 'object'}}]
+    tools += [{'name': f'get_report_{n}', 'description': 'Read one report.', 'inputSchema': {'type': 'object'}}
+              for n in range(more_tools)]
 
-    async def list_tools():
-        return SimpleNamespace(tools=tools)
+    async def list_tools(params=None):
+        start = int(params.cursor) if params is not None else 0
+        return SimpleNamespace(tools=tools[start:start + 100], nextCursor=str(start + 100) if start + 100 < len(tools) else None)
 
     async def connect(server):
         server.session = SimpleNamespace(list_tools=list_tools)
@@ -8430,7 +8476,7 @@ def p5_connect_anything(x_fixture_token: str = Header(default=""), x_fixture_ori
     """Phase 4 on this machine only: a server that asks to sign in once tested, a package whose exact
     versions are reviewed before installing (registry bytes are synthetic), a program that must be
     open, and a bundle picked from disk. Nothing leaves this computer."""
-    p5_apps(x_fixture_token, x_fixture_origin)
+    p5_apps(x_fixture_token=x_fixture_token, x_fixture_origin=x_fixture_origin)
     from urllib.parse import unquote, urlsplit
     from row_bot.integrations import apps, facts, plans
     from row_bot.mcp_client import auth, config, packages, requirements
@@ -8529,7 +8575,7 @@ def s7_sign_in_elsewhere(mode: str = "paste", x_fixture_token: str = Header(defa
     load, to paste back; "public": Row-Bot's public address; "device": the service offers a code."""
     if mode not in {"paste", "public", "device"}:
         raise HTTPException(status_code=422, detail="mode")
-    p5_apps(x_fixture_token, x_fixture_origin)
+    p5_apps(x_fixture_token=x_fixture_token, x_fixture_origin=x_fixture_origin)
     import asyncio
     from row_bot.application import client_mcp_auth
     from row_bot.integrations import plans
