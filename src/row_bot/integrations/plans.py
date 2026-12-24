@@ -547,7 +547,9 @@ def start(ctx: Context, row: dict, reference: dict, *, digest: str, intent: str 
     plan_id = plan_id or str(uuid4())
     if plan["intent"] in _KEEPS_STATE and not preset:
         current = next(s["access"]["preset"] for s in plan["steps"] if s["type"] == "access")
-        preset = current if current in presets.PRESETS else presets.DEFAULT
+        # Set tool by tool: those stay, and this is for new ones, within what its sign-in was made for.
+        limited = installed and row["kind"] == "mcp" and _limited({"target": target, "server_id": row["owner_ref"]})
+        preset = current if current in presets.PRESETS else "read_only" if limited else presets.DEFAULT
     record = {**plan, "plan_id": plan_id, "owner": ctx.owner_id, "state": "running", "preset": preset or presets.DEFAULT,
               "_keep_off": plan["intent"] in _KEEPS_STATE and row["lifecycle"] != "installed",
               "overrides": _overrides(overrides), "reference": {k: v for k, v in reference.items() if k != "cfg"},

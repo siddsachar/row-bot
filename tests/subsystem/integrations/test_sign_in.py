@@ -500,6 +500,18 @@ def test_a_sign_in_the_person_allowed_in_part_says_what_is_missing_and_signing_i
     assert saved["tools"] == first["tools"] and saved["enabled"] is True  # What was accepted stays, and it stays on.
 
 
+def test_signing_in_again_works_when_a_read_only_app_has_a_tool_switched_off(hosted):
+    """A sign-in made to look things up, with access set tool by tool: signing in again keeps both, and finishes."""
+    hosted(dcr=True, scopes=["read:jira", "write:jira"])
+    _, plan = api.read_item(owner_id="owner", item_id=item_id())
+    sign_in_and_allow(str(uuid4()), digest=plan["digest"], preset="read_only", overrides={"get_record": "off"})
+    before = config.read_saved_configuration().document["servers"]["Notes"]["tools"]
+    _, again = api.read_item(owner_id="owner", item_id=item_id(), intent="sign_in")
+    query, _ = sign_in_and_allow(str(uuid4()), digest=again["digest"], intent="sign_in")
+    assert query["scope"] == ["read:jira"]
+    assert config.read_saved_configuration().document["servers"]["Notes"]["tools"] == before
+
+
 def test_a_token_a_service_puts_among_its_scopes_is_never_saved(hosted):
     server = hosted(dcr=True, scopes=["agents"])
     server.grants = f"agents {server.issued}"
