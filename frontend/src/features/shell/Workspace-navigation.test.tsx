@@ -778,6 +778,44 @@ it('a chat that keeps loading because Row-Bot stopped answering says so after te
   }
 });
 
+it('a chat that is opening shows one skeleton, in its transcript, so nothing above the chat moves', async () => {
+  vi.stubGlobal('innerWidth', 1440);
+  vi.stubGlobal('innerHeight', 900);
+  const waiting: (() => void)[] = [];
+  class FrozenTransport extends FixtureTransport {
+    frozen = false;
+    override async getConversation(id: string, signal?: AbortSignal) {
+      if (this.frozen)
+        await new Promise<void>((resolve) => waiting.push(resolve));
+      return super.getConversation(id, signal);
+    }
+  }
+  const transport = new FrozenTransport({ conversationCount: 2 });
+  const controller = new ClientController(transport, () => 1);
+  clients.push(controller);
+  await controller.start();
+  transport.frozen = true;
+  void controller.selectConversation('conversation-a');
+  renderChat(controller);
+  // Drawn once the open takes longer than a moment.
+  const skeleton = await screen.findByRole('status', {
+    name: 'Opening conversation',
+  });
+  expect(
+    screen.getAllByRole('status', { name: 'Opening conversation' }),
+  ).toHaveLength(1);
+  expect(
+    screen.getByRole('log', { name: 'Conversation' }).contains(skeleton),
+  ).toBe(true);
+  transport.frozen = false;
+  await act(async () => waiting.forEach((resolve) => resolve()));
+  await waitFor(() =>
+    expect(
+      screen.queryByRole('status', { name: 'Opening conversation' }),
+    ).toBeNull(),
+  );
+});
+
 it('the Reconnecting notice clears by itself within seconds of Row-Bot answering again, with no press or reload (R12)', async () => {
   vi.stubGlobal('innerWidth', 1440);
   vi.stubGlobal('innerHeight', 900);
