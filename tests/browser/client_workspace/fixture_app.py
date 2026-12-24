@@ -8413,7 +8413,7 @@ def p5_apps(more_tools: int = 0, x_fixture_token: str = Header(default=""),
     runtime.sdk_available = lambda: True
     runtime.McpServerRuntime._connect = connect
     # Synthetic hosted apps never ask for a sign-in they don't declare; declared ones register a client.
-    auth.discover_sign_in = lambda url: {"required": False, "metadata": True, "dcr": True}
+    auth.discover_sign_in = lambda url, **_: {"required": False, "metadata": True, "dcr": True}
 
     async def run_oauth(flow, label, client):
         state = secrets.token_urlsafe(24)
@@ -8520,7 +8520,7 @@ def p5_connect_anything(x_fixture_token: str = Header(default=""), x_fixture_ori
     from urllib.parse import unquote, urlsplit
     from row_bot.integrations import apps, facts, plans
     from row_bot.mcp_client import auth, config, packages, requirements
-    auth.discover_sign_in = lambda url: ({"required": True, "metadata": True, "dcr": False, "cimd": True}
+    auth.discover_sign_in = lambda url, **_: ({"required": True, "metadata": True, "dcr": False, "cimd": True}
         if urlsplit(url).hostname == "signs-in.example.test" else {"required": False, "metadata": True, "dcr": True})
     requirements.check_requirement = lambda requirement, env=None: requirements.RuntimeCheck(requirement=requirement, available=True)
     registry = _synthetic_registry()
@@ -8628,7 +8628,7 @@ def s7_sign_in_elsewhere(mode: str = "paste", x_fixture_token: str = Header(defa
             ctx = replace(ctx, remote=True, redirect_uri=_ELSEWHERE_PUBLIC if _elsewhere["mode"] == "public" else "")
         return original(ctx, record, step)
     plans._HANDLERS[("mcp", "sign_in")] = plans._HANDLERS[("mcp", "allow_changes")] = elsewhere
-    auth.discover_sign_in = lambda url: {"required": False, "metadata": True, "dcr": True, "device": mode == "device"}
+    auth.discover_sign_in = lambda url, **_: {"required": False, "metadata": True, "dcr": True, "device": mode == "device"}
 
     async def run_device(flow, label, client):
         with client_mcp_auth._LOCK:

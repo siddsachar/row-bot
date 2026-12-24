@@ -307,6 +307,17 @@ def way_of(cfg: Mapping[str, Any] | None) -> tuple[App, Way] | None:
     return next((pair for pair in found if recipe and pair[1].recipe == recipe), found[0] if found else None)
 
 
+@lru_cache(1024)
+def signs_in_at(url: str) -> bool:
+    """Whether the directory says the app at exactly this address signs in, so that a sign-in the person starts may
+    begin there even when the server answers without asking for one. Stricter than ``way_of``: the reviewed address
+    itself, character for character (its query too), never another address of the same app, one the person filled in,
+    or anything a catalog or a server says about itself."""
+    return any(way.kind == "hosted" and way.auth == "oauth"
+               and url in (way.endpoint, way.read_endpoint, *(region.endpoint for region in way.regions))
+               for app in catalog()[0].values() for way in app.ways) if url and "{" not in url else False
+
+
 @lru_cache(4096)
 def way_at(entry: str, identity: str) -> Way | None:
     """The reviewed way a catalog row opens: by its recipe (``mcp:curated:linear-mcp``), or by its source-neutral

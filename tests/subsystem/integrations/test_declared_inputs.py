@@ -320,7 +320,7 @@ def work_iq(owner, monkeypatch, tmp_path):
     monkeypatch.setattr(marketplace, "_fetch_json", lambda url, timeout=0: listed)
     discovered = []
     monkeypatch.setattr(auth_module, "discover_sign_in",
-                        lambda url: discovered.append(url) or {"required": False, "metadata": True, "dcr": True})
+                        lambda url, **_: discovered.append(url) or {"required": False, "metadata": True, "dcr": True})
     use_registry(monkeypatch, tmp_path, marketplace.registry_entries({"servers": [WORK_IQ]}))
     secret_store._set_backend_for_tests(MemoryKeyring())
     facts.invalidate()
@@ -340,7 +340,7 @@ def test_a_server_added_from_a_record_a_release_leaves_out_opens_from_the_one_it
                 "_meta": {"io.modelcontextprotocol.registry/official": {"status": "active"}}}
     servers = {name: listed(name, host) for name, host in (("first", "jobs"), ("again", "jobs"), ("other", "video"))}
     monkeypatch.setattr(marketplace, "_fetch_json", lambda url, timeout=0: servers["again"])
-    monkeypatch.setattr(auth, "discover_sign_in", lambda url: {"required": False, "metadata": False, "dcr": False})
+    monkeypatch.setattr(auth, "discover_sign_in", lambda url, **_: {"required": False, "metadata": False, "dcr": False})
     use_registry(monkeypatch, tmp_path, marketplace.registry_entries({"servers": list(servers.values())}),
                  records={"org.hub/first": (10, 1), "org.hub/again": (20, 1), "org.hub/other": (30, 1)})
     secret_store._set_backend_for_tests(MemoryKeyring())
@@ -427,7 +427,7 @@ def test_a_region_is_chosen_by_name_and_only_that_address_is_signed_in_to(owner,
     from row_bot.mcp_client import auth as auth_module
     asked = []
     monkeypatch.setattr(auth_module, "discover_sign_in",
-                        lambda url: asked.append(url) or {"required": True, "metadata": True, "cimd": True, "dcr": False})
+                        lambda url, **_: asked.append(url) or {"required": True, "metadata": True, "cimd": True, "dcr": False})
 
     def start_sign_in(**fields):
         admissions.claim_command(fields["owner_id"], fields["command_id"], {"command_id": fields["command_id"], "type": "mcp.auth.start"}, "fixture")
