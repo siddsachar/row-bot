@@ -1109,6 +1109,8 @@ async def _run_startup_sequence():
     except Exception as exc:
         logger.warning("Account sign-in migration skipped; old files stay in use: %s", exc)
     auto_start_channels = []
+    # A restart asked for in a chat (row_bot_update_setting's restart_channel) runs on this loop, as a start does.
+    _ch_registry.remember_loop(asyncio.get_running_loop())
     with _startup_phase("channel_auto_start_plan"):
         for _ch in _ch_registry.all_channels():
             auto_start = bool(_ch_config.get(_ch.name, "auto_start", False))
