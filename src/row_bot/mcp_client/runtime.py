@@ -21,7 +21,7 @@ import uuid
 from pathlib import Path
 from contextlib import AsyncExitStack
 from dataclasses import asdict, dataclass, field
-from typing import Any, Callable, Iterable
+from typing import Any, Awaitable, Callable, Iterable
 from urllib.parse import urlsplit
 
 from langchain_core.tools import StructuredTool
@@ -109,6 +109,8 @@ class McpServerStatus:
     source: dict[str, Any] = field(default_factory=dict)
     # How the tools differ from the accepted ones ({"added", "removed", "changed"} counts); empty when they don't.
     tools_changed: dict[str, int] = field(default_factory=dict)
+    # When the server offers more tools than Row-Bot reads (_list_pages' bounds): how many it read.
+    tools_more: int = 0
 
 
 _loop: asyncio.AbstractEventLoop | None = None
@@ -480,6 +482,47 @@ def _future_result_with_generation_cancellation(
 def _problem(status: McpServerStatus) -> tuple:
     """What an app's Monitor and Apps problems are read from: on, its state, why it failed, changed tools."""
     return status.enabled, status.status, status.last_error, dict(status.tools_changed)
+
+
+# A list (tools, resources, prompts) a server pages with nextCursor is read to its end, within these bounds: the
+# SDK reads one page a call. Past them Row-Bot keeps what it read, and an app's page says so.
+_LIST_PAGES = 50
+_LIST_ITEMS = 1000  # As many tools as accepting an app's tools takes.
+_LIST_TEXT = 384 * 1024  # Their names and descriptions, so that what was read always fits what is accepted.
+_CURSOR_CHARS = 2048
+
+
+class McpListError(RuntimeError):
+    """A server's list Row-Bot can't read to its end."""
+
+
+async def _list_pages(list_page: Callable[..., Awaitable[Any]], kind: str) -> tuple[list[Any], int, bool]:
+    """Every page of a server's list of *kind*: (items, pages read, whether it offers more than was read).
+
+    The caller's timeout covers all the pages. A repeated or oversized cursor is an error: half a list is
+    never passed off as all of it."""
+    items: list[Any] = []
+    pages, text, seen = 0, 0, set()
+    params: dict[str, Any] = {}
+    while True:
+        result = await list_page(**params)
+        pages += 1
+        for item in result if isinstance(result, list) else getattr(result, kind, None) or []:
+            text += len(json.dumps([str(_tool_attr(item, key, default="") or "") for key in ("name", "description")]))
+            if len(items) >= _LIST_ITEMS or text > _LIST_TEXT:
+                return items, pages, True
+            items.append(item)
+        cursor = None if isinstance(result, list) else getattr(result, "nextCursor", None)
+        if not cursor:
+            return items, pages, False
+        if not isinstance(cursor, str) or len(cursor) > _CURSOR_CHARS or cursor in seen:
+            raise McpListError(f"Its list of {kind} doesn't end properly (after page {pages}), so Row-Bot stopped "
+                               "reading it. The app's publisher needs to fix this.")
+        if pages >= _LIST_PAGES:
+            return items, pages, True
+        seen.add(cursor)
+        from mcp import types
+        params = {"params": types.PaginatedRequestParams(cursor=cursor)}
 
 
 def _update_status(name: str, **updates: Any) -> None:
@@ -941,10 +984,10 @@ class McpServerRuntime:
         if not self.session:
             return
         session = self.session
-        result = await asyncio.wait_for(session.list_tools(), timeout=float(self.cfg.get("connect_timeout", 30)))
+        tools, pages, more = await asyncio.wait_for(_list_pages(session.list_tools, "tools"),
+                                                    timeout=float(self.cfg.get("connect_timeout", 30)))
         if self._launch_validate is not None:
             self._validate_launch()
-        tools = list(getattr(result, "tools", result if isinstance(result, list) else []))
         normalized = _normalize_tools(self.name, self.cfg, tools)
         with _runtime_lock:
             if (self.session is not session or (self.stop_event is not None and self.stop_event.is_set())
@@ -966,10 +1009,11 @@ class McpServerRuntime:
             tool_count=len(normalized),
             enabled_tool_count=sum(1 for info in normalized.values() if info.enabled),
             destructive_tool_count=sum(1 for info in normalized.values() if info.destructive),
+            tools_more=len(tools) if more else 0,
             last_discovered_at=_now(),
             last_error="Tool catalog changed. Test and accept the current tools before using changed capabilities." if changed else "",
         )
-        log_event("mcp.tools.discovered", server=self.name, tools=len(normalized))
+        log_event("mcp.tools.discovered", server=self.name, tools=len(normalized), pages=pages, more=more)
         mcp_config.clear_agent_cache_if_loaded()
 
     async def call_tool(self, tool_name: str, arguments: dict[str, Any], *,
@@ -1035,8 +1079,8 @@ class McpServerRuntime:
             raise RuntimeError(f"MCP server '{self.name}' is not connected")
         if not hasattr(self.session, "list_resources"):
             return "This MCP server/session does not expose resource listing."
-        result = await asyncio.wait_for(self.session.list_resources(), timeout=float(self.cfg.get("tool_timeout", 120)))
-        resources = list(getattr(result, "resources", []) or [])
+        resources, _pages, more = await asyncio.wait_for(_list_pages(self.session.list_resources, "resources"),
+                                                         timeout=float(self.cfg.get("tool_timeout", 120)))
         if not resources:
             return "No MCP resources found."
         lines = ["MCP resources:"]
@@ -1045,6 +1089,8 @@ class McpServerRuntime:
             name = getattr(resource, "name", "") or uri
             description = getattr(resource, "description", "") or ""
             lines.append(f"- {name}: {uri}" + (f" — {description}" if description else ""))
+        if more:
+            lines.append(f"(The server has more resources; these are the first {len(resources)}.)")
         return "\n".join(lines)
 
     async def read_resource(self, uri: str) -> str:
@@ -1070,8 +1116,8 @@ class McpServerRuntime:
             raise RuntimeError(f"MCP server '{self.name}' is not connected")
         if not hasattr(self.session, "list_prompts"):
             return "This MCP server/session does not expose prompt listing."
-        result = await asyncio.wait_for(self.session.list_prompts(), timeout=float(self.cfg.get("tool_timeout", 120)))
-        prompts = list(getattr(result, "prompts", []) or [])
+        prompts, _pages, more = await asyncio.wait_for(_list_pages(self.session.list_prompts, "prompts"),
+                                                       timeout=float(self.cfg.get("tool_timeout", 120)))
         if not prompts:
             return "No MCP prompts found."
         lines = ["MCP prompts:"]
@@ -1079,6 +1125,8 @@ class McpServerRuntime:
             name = getattr(prompt, "name", "")
             description = getattr(prompt, "description", "") or ""
             lines.append(f"- {name}" + (f": {description}" if description else ""))
+        if more:
+            lines.append(f"(The server has more prompts; these are the first {len(prompts)}.)")
         return "\n".join(lines)
 
     async def get_prompt(self, name: str, arguments: dict[str, Any] | None = None) -> str:
@@ -1441,10 +1489,11 @@ async def probe_server_async(name: str, server_cfg: dict[str, Any], *,
             runtime._validate_launch()
             await runtime._connect()
             runtime._validate_launch()
-            result = await runtime.session.list_tools()
+            tools, pages, more = await _list_pages(runtime.session.list_tools, "tools")
             runtime._validate_launch()
-        tools = list(getattr(result, "tools", result if isinstance(result, list) else []))
         normalized = _normalize_tools(name, server_cfg, tools)
+        runtime._status(tools_more=len(tools) if more else 0)  # Its Access says so, while the person reviews it.
+        log_event("mcp.tools.discovered", server=name, tools=len(normalized), pages=pages, more=more, probe=True)
         outcome = {
             "ok": True,
             "tools": [info.__dict__ for info in normalized.values()],
@@ -2056,6 +2105,7 @@ def get_passive_server_statuses(names: tuple[str, ...]) -> dict[str, dict[str, A
                 "tools_changed": {key: min(value, 10000) for key, value in changed.items()
                                   if key in {"added", "removed", "changed"} and type(value) is int and value > 0}
                                  if type(changed) is dict else {},
+                "tools_more": more if type(more := getattr(status, "tools_more", 0)) is int and 0 < more <= 10000 else 0,
             }
         return result
 
