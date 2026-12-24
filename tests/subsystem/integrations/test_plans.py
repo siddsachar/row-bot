@@ -473,14 +473,19 @@ def test_an_unfinished_plan_is_returned_with_the_item_and_reconciles_through_fac
     assert facts.reconcile_command("owner", plan_id, "mcp", lambda: None) == {"command_id": plan_id, "settled": True, "message": ""}
 
 
-def test_access_says_when_an_app_offers_more_tools_than_row_bot_uses_or_lists(item, owner):
-    owner.tools[:] = [{"name": f"get_{n}", "description": "Read records", "inputSchema": {}} for n in range(1100)]
+@pytest.mark.parametrize(("offered", "said"), [
+    (1100, "offers more tools than Row-Bot can use: it has the first 1000, and this list shows 256."),
+    (300, "This list shows 256 of 300 tools; the rest follow this access.")])
+def test_access_says_when_an_app_offers_more_tools_than_row_bot_uses_or_lists(item, owner, offered, said):
+    owner.tools[:] = [{"name": f"get_{n}", "description": "Read records", "inputSchema": {}} for n in range(offered)]
+    owner.tools[280] = {"name": "delete_record", "description": "Delete a record", "inputSchema": {}}
     _, plan = review(item)
     paused = api.start_plan(context(), plan_id=str(uuid4()), item_id=item, digest=plan["digest"])
     access = next(s for s in paused["steps"] if s["type"] == "access")["access"]
     assert len(access["tools"]) == 256
-    assert "offers more tools than Row-Bot can use: these are its first 1000." in access["note"]
-    assert "This list shows 256 of 1000 tools" in access["note"] and len(access["note"]) <= 256
+    # A tool that changes things is never the one left out of what the person agrees to.
+    assert next(tool for tool in access["tools"] if tool["name"] == "delete_record")["always_asks"]
+    assert said in access["note"] and len(access["note"]) <= 256
 
 
 def test_an_app_overlapping_row_bot_gets_its_preset_and_a_note_while_risky_tools_still_ask(item, owner):

@@ -1504,29 +1504,37 @@ def _recipe(record: dict) -> str:
 _LISTED = 256  # As many tools as Access lists (PlanStep's access).
 
 
+def _listed(tools: list[dict]) -> list[dict]:
+    """The tools Access lists. Past the limit, those that only look things up are left out first: what the person
+    agrees to always shows the tools that change things."""
+    if len(tools) <= _LISTED:
+        return tools
+    looks_up = [tool["effect"] == "read_only" and not presets.locked(tool) for tool in tools]
+    kept = sorted(range(len(tools)), key=lambda n: (looks_up[n], n))[:_LISTED]
+    return [tools[n] for n in sorted(kept)]
+
+
 def _note(target: dict | None, server_id: str, name: str, tools: list[dict]) -> str:
     from row_bot.mcp_client.conflicts import overlap_note
     saved = _saved(target, server_id)
     reads = ((saved[1].get("auth") or {}).get("read_only") is True
              and f"{name} was asked for read access only. Allowing changes asks {name} for your OK once more.")
     said = ""
-    for note in (reads, _more_note(saved[0], name), _listed_note(tools), overlap_note(*saved)):
+    for note in (_more_note(saved[0], name, tools), reads, overlap_note(*saved)):
         if note and len(said) + len(note) < 256:  # Whole sentences only: a note is never cut short.
             said = f"{said} {note}".strip()
     return said
 
 
-def _more_note(server: str, name: str) -> str:
-    """Said, never silent: the app offers more tools than Row-Bot reads (runtime._list_pages' bounds)."""
+def _more_note(server: str, name: str, tools: list[dict]) -> str:
+    """Said, never silent: the app offers more tools than Row-Bot reads (runtime._list_pages' bounds) or lists here."""
     import sys
     runtime = sys.modules.get("row_bot.mcp_client.runtime")  # Not loaded: nothing connected to say so.
     read = runtime.get_passive_server_statuses((server,)).get(server, {}).get("tools_more") if runtime and server else 0
-    return f"{name} offers more tools than Row-Bot can use: these are its first {read}." if read else ""
-
-
-def _listed_note(tools: list[dict]) -> str:
-    return (f"This list shows {_LISTED} of {len(tools)} tools; the rest follow the access you choose."
-            if len(tools) > _LISTED else "")
+    if read:
+        listed = f", and this list shows {_LISTED}" if len(tools) > _LISTED else ""
+        return f"{name[:40]} offers more tools than Row-Bot can use: it has the first {read}{listed}."
+    return f"This list shows {_LISTED} of {len(tools)} tools; the rest follow this access." if len(tools) > _LISTED else ""
 
 
 def _tools(ctx: Context | None, record: dict) -> list[dict]:
@@ -1563,7 +1571,7 @@ def current_access(row: dict) -> dict | None:
     saved = (_saved(record["target"], record["server_id"])[1].get("tools") or {})
     tools = _tools(None, record)
     return {"preset": presets.current(saved) if saved.get("catalog") else presets.DEFAULT, "tools_digest": _digest(tools),
-            "tools": [_tool_view(t, presets.actual(saved, t["name"])) for t in tools[:_LISTED]],
+            "tools": [_tool_view(t, presets.actual(saved, t["name"])) for t in _listed(tools)],
             "note": _note(record["target"], record["server_id"], (row.get("app") or {}).get("name") or row["name"], tools),
             "limited": _limited(record)}
 
@@ -1587,7 +1595,7 @@ def _mcp_access(ctx: Context, record: dict, step: dict) -> str:
             return presets.actual(saved, tool["name"])
         return presets.tool_state(record["preset"], tool)
     limited = _limited(record)
-    step["access"] = {"preset": record["preset"], "tools_digest": digest, "tools": [_tool_view(t, state(t)) for t in tools[:_LISTED]],
+    step["access"] = {"preset": record["preset"], "tools_digest": digest, "tools": [_tool_view(t, state(t)) for t in _listed(tools)],
                       "note": _note(record["target"], record["server_id"], record["name"], tools), "limited": limited}
     # Checked again (new settings, or a sign-in that allows changes): tools exactly as accepted need no new review.
     if ctx.tools_digest == digest or (
