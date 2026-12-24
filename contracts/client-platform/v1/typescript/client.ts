@@ -2614,9 +2614,9 @@ export type KnowledgeFields = {
 };
 export type KnowledgeForgetCopy = {
   "command_id": string;
-  "forgotten_at": string;
+  "forgotten_at": string | null;
   "forgotten_count": number;
-  "keep_until": string;
+  "keep_until": string | null;
   "link_count": number;
 };
 export type KnowledgeForgetSource = {
@@ -15535,12 +15535,12 @@ const wireDefs: Record<string, any> = {
 },
 "KnowledgeForgetCopy": {
 "additionalProperties": false,
-"description": "A forget's kept copy that can still be brought back: its counts and times, never what it holds.",
+"description": "A forget's kept copy that can still be brought back: its counts and times (none while a wrong clock makes\nthem nonsense), never what it holds.",
 "properties": {
 "command_id": {"format":"uuid","title":"Command Id","type":"string"},
-"forgotten_at": {"maxLength":64,"title":"Forgotten At","type":"string"},
+"forgotten_at": {"anyOf":[{"maxLength":64,"type":"string"},{"type":"null"}],"title":"Forgotten At"},
 "forgotten_count": {"maximum":9007199254740991,"minimum":0,"title":"Forgotten Count","type":"integer"},
-"keep_until": {"maxLength":64,"title":"Keep Until","type":"string"},
+"keep_until": {"anyOf":[{"maxLength":64,"type":"string"},{"type":"null"}],"title":"Keep Until"},
 "link_count": {"maximum":9007199254740991,"minimum":0,"title":"Link Count","type":"integer"},
 },
 "required": ["command_id","forgotten_at","forgotten_count","keep_until","link_count"],

@@ -566,7 +566,7 @@ def _when(moment: float) -> str:
 
 def read_forget_copies(*, kind: str, source_id: str, validate: Callable[[], None]) -> dict:
     """What can still be brought back from one chat's or document's forgets: each kept copy's counts and how
-    long it is kept. Never what a copy holds."""
+    long it is kept (no dates while a wrong clock makes them nonsense). Never what a copy holds."""
     validate()
     from row_bot import knowledge_graph as kg
     from row_bot.knowledge_views import _FORGET_SOURCE_ID
@@ -575,8 +575,8 @@ def read_forget_copies(*, kind: str, source_id: str, validate: Callable[[], None
             source_id):
         raise _error('invalid_knowledge_query')
     copies = [{'command_id': str(UUID(item['hold_id'])), 'forgotten_count': item['entity_count'],
-               'link_count': item['link_count'], 'forgotten_at': _when(item['forgotten_at']),
-               'keep_until': _when(item['undo_until'])} for item in kg.forgotten_copies(kind, source_id)[:50]]
+               'link_count': item['link_count'], 'forgotten_at': _when(item['forgotten_at']) if item['dated'] else None,
+               'keep_until': _when(item['undo_until']) if item['dated'] else None} for item in kg.forgotten_copies(kind, source_id)[:50]]
     validate()
     return {'schema_version': 1, 'copies': copies}
 

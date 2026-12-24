@@ -3,7 +3,8 @@
 One folder of the data folder per kind of removal (``FOLDERS``); each copy is one JSON object whose ``undo_until``
 (seconds since the epoch) says when it goes. The person is told "a copy is kept for 30 days, then it's deleted",
 so :func:`schedule` sweeps at start-up and while Row-Bot runs, whatever else they do. Only the recorded date
-counts, never the file's own, which a sync or a restore changes. Logs name a copy, never what it holds.
+counts, never the file's own, which a sync or a restore changes; one too far ahead to be right waits first, since
+the clock may be what is wrong. Logs name a copy, never what it holds.
 """
 from __future__ import annotations
 
@@ -29,6 +30,7 @@ FOLDERS = (FORGOTTEN,)
 SWEEP_HOURS = 6
 _WRITING = "tmp-"
 _WRITING_SECONDS = 3600  # A copy still being written after this long was cut short.
+_WAITING = ".wait"  # Beside a copy dated too far ahead: how long it has waited (see _waited).
 
 
 def now() -> float:
@@ -62,22 +64,29 @@ def read(path: Path) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
-def _untrusted(held: dict[str, Any] | None, moment: float) -> str:
-    """Why a copy's date can't be trusted, or ``""``: a date further ahead than two keeps is no clock that was a
-    little out, and it might never come."""
-    if held is None:
-        return "its content isn't readable"
-    until = held.get("undo_until")
-    if isinstance(until, bool) or not isinstance(until, (int, float)) or not math.isfinite(until):
-        return "it has no usable date"
-    return "its date is too far ahead" if until > moment + 2 * KEEP_SECONDS else ""
+def _date(held: dict[str, Any] | None) -> float | None:
+    """When a copy goes, or ``None`` when it doesn't say in a way anything could use."""
+    until = held.get("undo_until") if held else None
+    if isinstance(until, bool) or not isinstance(until, (int, float)):
+        return None
+    try:
+        until = float(until)
+    except OverflowError:
+        return None
+    return until if math.isfinite(until) else None
 
 
 def is_over(held: dict[str, Any] | None, moment: float | None = None) -> bool:
-    """Whether a copy's time is over. One whose date can't be trusted is over too: for what the person asked to
-    be rid of, deleting is the safe side."""
-    moment = now() if moment is None else moment
-    return bool(_untrusted(held, moment)) or moment >= held["undo_until"]
+    """Whether a copy's time is over. One without a usable date is over too: nothing could say when it goes."""
+    until = _date(held)
+    return until is None or (now() if moment is None else moment) >= until
+
+
+def is_far_ahead(held: dict[str, Any] | None, moment: float | None = None) -> bool:
+    """Whether a copy's date is further ahead than two keeps, so this clock or the one that dated it is wrong.
+    Which one can't be told: the copy still works, but its dates aren't worth showing."""
+    until = _date(held)
+    return until is not None and until > (now() if moment is None else moment) + 2 * KEEP_SECONDS
 
 
 def remove(path: Path) -> bool:
@@ -85,19 +94,64 @@ def remove(path: Path) -> bool:
     (a file held open, say); the next sweep tries again once its time is over."""
     try:
         path.unlink(missing_ok=True)
-        return True
     except OSError as error:
         logger.warning("The kept copy %s couldn't be deleted (%s)", path.name, type(error).__name__)
         return False
+    _drop_wait(path)
+    return True
+
+
+def _wait_note(path: Path) -> Path:
+    return path.with_name(path.name + _WAITING)
+
+
+def _drop_wait(path: Path) -> None:
+    try:
+        _wait_note(path).unlink(missing_ok=True)
+    except OSError:
+        logger.debug("The note beside %s stays until the next sweep", path.name)
+
+
+def _waited(path: Path, moment: float) -> float:
+    """How long a copy dated too far ahead has waited, over the sweeps that saw it so (0 at the first).
+
+    A flat battery starts a computer years behind until its clock is set, and every good copy looks dated far
+    ahead then, so such a copy waits a whole keep before it goes. The time is added up from sweep to sweep: a
+    clock that moved back adds one sweep's time, so one that starts over every day can't keep a copy forever.
+    """
+    note = _wait_note(path)
+    try:
+        before = read(note) or {}
+    except FileNotFoundError:
+        before = {}
+    waited, seen = before.get("waited"), before.get("seen")
+    if isinstance(waited, float) and isinstance(seen, float) and math.isfinite(seen) and 0 <= waited < math.inf:
+        waited += moment - seen if moment > seen else SWEEP_HOURS * 3600.0
+    else:
+        waited = 0.0
+        logger.warning("The kept copy %s is dated too far ahead: it goes in 30 days unless the clock is put right",
+                       path.name)
+    write(note, {"waited": waited, "seen": float(moment)})
+    return waited
 
 
 def _due(path: Path, moment: float) -> bool:
     if path.name.startswith(_WRITING):
         return abs(moment - path.stat().st_mtime) > _WRITING_SECONDS
+    if path.name.endswith(_WAITING):  # Left behind by a copy that is gone.
+        return path.exists() and not path.with_name(path.name.removesuffix(_WAITING)).exists()
     held = read(path)
-    if reason := _untrusted(held, moment):
-        logger.warning("The kept copy %s is deleted before its time: %s", path.name, reason)
-    return is_over(held, moment)
+    if _date(held) is None:
+        logger.warning("The kept copy %s is deleted before its time: %s", path.name,
+                       "its content isn't readable" if held is None else "it has no usable date")
+        return True
+    if not is_far_ahead(held, moment):
+        _drop_wait(path)  # The clock was put right: the recorded date counts again.
+        return is_over(held, moment)
+    if _waited(path, moment) < KEEP_SECONDS:
+        return False
+    logger.warning("The kept copy %s is deleted: its date is still too far ahead after 30 days", path.name)
+    return True
 
 
 def sweep() -> int:
@@ -119,7 +173,7 @@ def sweep() -> int:
             except FileNotFoundError:
                 continue
             except OSError as error:
-                logger.warning("The kept copy %s couldn't be read (%s)", entry.name, type(error).__name__)
+                logger.warning("The kept copy %s couldn't be checked (%s)", entry.name, type(error).__name__)
                 continue
             if due and remove(entry):
                 removed += 1

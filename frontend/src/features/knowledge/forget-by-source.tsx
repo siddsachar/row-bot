@@ -261,8 +261,10 @@ function KeptCopy({
   return (
     <li className="forget-copy">
       <p>
-        <strong>{what}</strong> forgotten on {day(copy.forgotten_at)}. The copy
-        is kept until {day(copy.keep_until)}.
+        <strong>{what}</strong> forgotten{' '}
+        {copy.forgotten_at && copy.keep_until
+          ? `on ${day(copy.forgotten_at)}. The copy is kept until ${day(copy.keep_until)}.`
+          : `${learned}.`}
       </p>
       <div className="forget-copy-actions">
         <Button
@@ -285,7 +287,7 @@ function KeptCopy({
             overlay.open({
               kind: 'alert',
               title: 'Delete the copy now?',
-              description: `The ${what} forgotten ${learned} on ${day(copy.forgotten_at)} can’t be brought back after this.`,
+              description: `The ${what} forgotten ${learned}${copy.forgotten_at ? ` on ${day(copy.forgotten_at)}` : ''} can’t be brought back after this.`,
               confirmLabel: 'Delete the copy',
               returnFocusTo: event.currentTarget,
               onConfirm: () => {

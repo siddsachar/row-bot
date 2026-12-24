@@ -2,7 +2,7 @@
   "$defs": {
     "KnowledgeForgetCopy": {
       "additionalProperties": false,
-      "description": "A forget's kept copy that can still be brought back: its counts and times, never what it holds.",
+      "description": "A forget's kept copy that can still be brought back: its counts and times (none while a wrong clock makes\nthem nonsense), never what it holds.",
       "properties": {
         "command_id": {
           "format": "uuid",
@@ -10,9 +10,16 @@
           "type": "string"
         },
         "forgotten_at": {
-          "maxLength": 64,
-          "title": "Forgotten At",
-          "type": "string"
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Forgotten At"
         },
         "forgotten_count": {
           "maximum": 9007199254740991,
@@ -21,9 +28,16 @@
           "type": "integer"
         },
         "keep_until": {
-          "maxLength": 64,
-          "title": "Keep Until",
-          "type": "string"
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Keep Until"
         },
         "link_count": {
           "maximum": 9007199254740991,

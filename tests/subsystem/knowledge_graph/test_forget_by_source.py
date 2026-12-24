@@ -474,7 +474,7 @@ def test_brought_back_while_the_copy_is_locked_is_still_brought_back(client, mon
     (b'{"subject": "clinic"}', "no usable date"), (b'{"undo_until": null}', "no usable date"),
     (b'{"undo_until": "clinic"}', "no usable date"), (b'{"undo_until": true}', "no usable date"),
     (b'{"undo_until": NaN}', "no usable date"), (b'{"undo_until": Infinity}', "no usable date"),
-    (b'{"undo_until": 9e15, "subject": "clinic"}', "too far ahead"),
+    (b'{"undo_until": 1' + b"0" * 400 + b"}", "no usable date"),
 ])
 def test_a_copy_no_undo_could_use_is_never_kept_forever(client, clock, caplog, content, reason):
     _, kg, _ = client
@@ -490,7 +490,7 @@ def test_a_copy_no_undo_could_use_is_never_kept_forever(client, clock, caplog, c
     assert "clinic" not in caplog.text and good.name not in caplog.text
 
 
-@pytest.mark.parametrize("content", [b"{cut short", b"{}", b'{"undo_until": 9e15}'])
+@pytest.mark.parametrize("content", [b"{cut short", b"{}"])
 def test_undo_of_a_copy_that_cannot_be_used_says_it_is_gone(client, clock, content):
     api, kg, _ = client
     learned(kg, "Old fact", "chat-a")
@@ -521,19 +521,123 @@ def test_forgotten_while_the_clock_was_years_behind(client, clock):
     assert copies_on_disk() == [] and full_rows(kg) == memories
 
 
-def test_forgotten_while_the_clock_was_years_ahead(client, clock, caplog):
+def test_a_clock_reset_at_start_up_deletes_nothing(client, clock, caplog):
+    """A flat battery: Row-Bot starts in 2019 and sweeps at once, and the time is only set a minute later."""
+    api, kg, _ = client
+    learned(kg, "Private clinic appointment", "chat-a")
+    memories = full_rows(kg)
+    command_id, _ = run(client, review(client, "chat", "chat-a"))
+    copy, = copies_on_disk()
+    right = clock[0]
+    clock[0] = 1_546_300_800.0
+    with caplog.at_level("DEBUG"):
+        RunningApp(clock).start()
+    assert copy.exists() and copy.name in caplog.text and "clinic" not in caplog.text
+    # Offered all the while, without a date that this clock makes nonsense.
+    shown, = api.read_forget_copies(kind="chat", source_id="chat-a", validate=lambda: None)["copies"]
+    assert shown["forgotten_at"] is None and shown["keep_until"] is None and shown["forgotten_count"] == 1
+
+    clock[0] = right + 60
+    app = RunningApp(clock)
+    app.start()
+    assert copies_on_disk() == [copy]  # the note went too: the recorded date counts again
+    shown, = api.read_forget_copies(kind="chat", source_id="chat-a", validate=lambda: None)["copies"]
+    assert shown["keep_until"]
+    app.pass_days(28)
+    assert api.undo_forget_source(command_id=command_id, validate=lambda: None)["restored_count"] == 1
+    assert full_rows(kg) == memories
+    app.pass_days(3)
+    assert copies_on_disk() == []
+
+
+def test_a_copy_dated_years_ahead_goes_thirty_days_after_it_is_first_seen(client, clock, caplog):
     api, kg, _ = client
     right = clock[0]
     clock[0] = right + 6 * 365 * DAY
     learned(kg, "Private clinic appointment", "chat-a")
-    command_id, _ = run(client, review(client, "chat", "chat-a"))
+    learned(kg, "Second fact", "chat-b")
+    first, _ = run(client, review(client, "chat", "chat-a"))
+    second, _ = run(client, review(client, "chat", "chat-b"))
     clock[0] = right
-
-    assert undo_code(api, command_id) == "knowledge_undo_expired"
+    app = RunningApp(clock)
     with caplog.at_level("DEBUG"):
-        RunningApp(clock).start()
-    assert copies_on_disk() == []
+        app.start()
+        app.pass_days(29)
+        assert api.undo_forget_source(command_id=second, validate=lambda: None)["restored_count"] == 1
+        assert api.read_forget_copies(kind="chat", source_id="chat-a", validate=lambda: None)["copies"]
+        app.pass_days(2)
+    assert copies_on_disk() == [] and undo_code(api, first) == "knowledge_undo_expired"
     assert "too far ahead" in caplog.text and "clinic" not in caplog.text
+
+
+def test_a_copy_dated_years_ahead_goes_at_the_next_start_when_the_app_was_closed(client, clock):
+    _, kg, _ = client
+    clock[0] += 6 * 365 * DAY
+    learned(kg, "Old fact", "chat-a")
+    run(client, review(client, "chat", "chat-a"))
+    clock[0] -= 6 * 365 * DAY
+    RunningApp(clock).start()
+    clock[0] += 29 * DAY
+    RunningApp(clock).start()
+    assert copies_on_disk() != []
+    clock[0] += 2 * DAY
+    RunningApp(clock).start()
+    assert copies_on_disk() == []
+
+
+@pytest.mark.parametrize("battery", ["moved back once", "starts over every day"])
+def test_a_clock_that_moves_back_never_keeps_a_copy_forever(client, clock, battery):
+    _, kg, _ = client
+    learned(kg, "Old fact", "chat-a")
+    run(client, review(client, "chat", "chat-a"))
+    clock[0] = reset = clock[0] - 6 * 365 * DAY
+    app = RunningApp(clock)
+    app.start()
+    if battery == "moved back once":
+        app.pass_days(20)
+        clock[0] -= 365 * DAY
+        app.start()
+        app.pass_days(9)
+        assert copies_on_disk() != []  # and not sooner for it
+        app.pass_days(2)
+    else:
+        for _start in range(29 * 4):
+            clock[0] = reset
+            RunningApp(clock).start()
+        assert copies_on_disk() != []
+        for _start in range(2 * 4):
+            clock[0] = reset
+            RunningApp(clock).start()
+    assert copies_on_disk() == []
+
+
+@pytest.mark.parametrize("note", [b"", b"[]", b'{"waited": 9e99, "seen": "x"}', b'{"waited": Infinity, "seen": 1.0}'])
+def test_a_damaged_wait_starts_over_and_one_without_its_copy_goes(client, clock, note):
+    _, kg, _ = client
+    learned(kg, "Old fact", "chat-a")
+    run(client, review(client, "chat", "chat-a"))
+    copy, = copies_on_disk()
+    clock[0] -= 6 * 365 * DAY
+    beside = copy.with_name(copy.name + ".wait")
+    beside.write_bytes(note)
+    app = RunningApp(clock)
+    app.start()
+    app.pass_days(29)
+    assert copies_on_disk() == [copy, beside]
+    copy.unlink()
+    kept_copies.sweep()
+    assert copies_on_disk() == []
+
+
+def test_deleting_a_waiting_copy_now_leaves_nothing_beside_it(client, clock):
+    api, kg, _ = client
+    learned(kg, "Old fact", "chat-a")
+    command_id, _ = run(client, review(client, "chat", "chat-a"))
+    clock[0] -= 6 * 365 * DAY
+    kept_copies.sweep()
+    assert len(copies_on_disk()) == 2
+    api.delete_forget_copy(command_id=command_id, validate=lambda: None)
+    assert copies_on_disk() == []
 
 
 def test_a_copy_being_written_is_left_alone_and_one_cut_short_goes(client, clock):

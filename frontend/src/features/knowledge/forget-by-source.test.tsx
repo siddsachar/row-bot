@@ -379,3 +379,22 @@ it('says in the dialog that a copy could not be deleted, and still offers it', a
   ).toBeEnabled();
   expect(screen.queryByText(/^Deleted the copy/)).toBeNull();
 });
+
+it('leaves the dates out while a wrong clock makes them nonsense', async () => {
+  const io = controllerFor(review(), [
+    { ...KEPT, forgotten_at: null, keep_until: null },
+  ]);
+  show(io.controller);
+  const user = userEvent.setup();
+  const dialog = await openBringBack(user);
+  expect(within(dialog).getByRole('listitem')).toHaveTextContent(
+    '7 memories forgotten from this chat.',
+  );
+  expect(dialog).not.toHaveTextContent(/kept until|Invalid|1970|null/);
+  await user.click(
+    within(dialog).getByRole('button', { name: 'Delete the copy now' }),
+  );
+  expect(await screen.findByRole('alertdialog')).toHaveTextContent(
+    'The 7 memories forgotten from this chat can’t be brought back after this.',
+  );
+});

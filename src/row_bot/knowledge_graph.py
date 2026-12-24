@@ -3158,7 +3158,8 @@ def forgotten_copies(kind: str, source_id: str) -> list[dict[str, Any]]:
                           "entity_count": int(held.get("entity_count", len(held.get("entities") or []))),
                           "link_count": int(held.get("link_count") or 0),
                           "forgotten_at": float(held.get("forgotten_at") or 0),
-                          "undo_until": float(held["undo_until"])})
+                          "undo_until": float(held["undo_until"]),
+                          "dated": not kept_copies.is_far_ahead(held)})
     finally:
         conn.close()
     return sorted(found, key=lambda item: item["forgotten_at"], reverse=True)
