@@ -12,7 +12,7 @@ import time
 from urllib.parse import urlsplit, urlunsplit
 
 from row_bot.application.client_platform import ClientPlatformError
-from row_bot.integrations import facts, plans
+from row_bot.integrations import facts, permissions, plans
 from row_bot.integrations import sources as catalog
 from row_bot.integrations.plans import _digest
 from row_bot.integrations.safe import TtlCache
@@ -483,7 +483,11 @@ def _about(row: dict, validate: Callable[[], None], plan: dict | None, cfg: dict
              "requirements": [{"label": r["label"][:96], "available": bool(r["available"])} for r in setup.get("requirements", [])][:16],
              "access": plans.current_access(row), "package": "", "files": [], "profiles": [], "ways": _ways(row),
              "actions": [intent for intent in ("turn_off", "update", "remove") if plans.changeable(row, intent)],
-             "settings": plans.settings(row, cfg or {}), "views": None}
+             "settings": plans.settings(row, cfg or {}), "views": None,
+             "permissions": None}
+    if cfg and row["lifecycle"] != "available":
+        about["permissions"] = permissions.view(cfg, changes=any(
+            tool["state"] != "off" and tool["effect"] != "read_only" for tool in (about["access"] or {}).get("tools", ())))
     about["plain_http"] = plans.plain_http(cfg or {}, about["settings"])
     if row["kind"] == "mcp" and row["lifecycle"] != "available":
         from row_bot.integrations import views
