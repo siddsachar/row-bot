@@ -443,7 +443,7 @@ def test_a_save_that_hangs_never_hangs_a_headless_run_nor_changes_its_result(cha
 
     def pressed(record, timeout):
         waits.append(timeout)
-        if timeout:
+        if timeout and len([one for one in waits if one]) == 1:  # Once: a second would stop the test session.
             signal.raise_signal(signal.SIGINT)
         return wait(record, timeout)
 
