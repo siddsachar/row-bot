@@ -15,6 +15,7 @@ from typing import Any, Callable
 from langgraph.errors import GraphBubbleUp
 import pytest
 
+from row_bot import agent_budget
 from row_bot.computer_use.client import CuaClient
 from row_bot.computer_use.readiness import CuaReadiness, ReadinessCode
 from row_bot.computer_use.service import ComputerUseService
@@ -191,6 +192,17 @@ class Turn:
         """The person's answer to a question card: one of its options."""
 
         return {"row_bot_answer": "answered", "answers": [{"choices": [option], "other": ""}]}
+
+
+@pytest.fixture(autouse=True)
+def no_turn_left_over():
+    """Each test starts and ends with no turn active: a computer-use stop ends the turn active when it runs
+    (``agent_budget.end_turn_without_progress``), and one an earlier test left active in this worker would end
+    with it, failing other tests that run under it (#1801 nightly, 24 Dec: app-scope refusals said no_progress)."""
+
+    agent_budget.reset_agent_budget_test_state()
+    yield
+    agent_budget.reset_agent_budget_test_state()
 
 
 @pytest.fixture

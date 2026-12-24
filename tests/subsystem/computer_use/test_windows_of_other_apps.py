@@ -483,3 +483,22 @@ def test_once_that_window_goes_the_count_starts_again_and_work_goes_on(turn, des
 
     assert not any("stopped using the computer" in answer for answer in answers), answers
     assert all(answer.startswith("Clicked") for answer in answers), answers
+
+
+def test_the_stop_ends_only_the_turn_it_ran_in_and_the_next_turns_tools_answer_as_usual(turn, desktop, in_explorer):
+    """Run after the stop in one process, the next turn's own refusals (a tool left out of its scope says BLOCKED)
+    come first: nothing of the stopped turn is left to end it (#1801 nightly, 24 Dec)."""
+    from row_bot import agent_budget
+
+    stopped = agent_budget.activate_execution_budget(agent_budget.ExecutionBudget(50, "turn-1").to_state())
+    x, y = controls(in_explorer(None))["notes.txt"]
+    pick_an_app_as_windows_shows_it(desktop, 7204)
+    for _ in range(5):  # The fourth try stops computer use; the fifth call ends the turn.
+        turn.call("click", x=x, y=y)
+    with pytest.raises(agent_budget.AgentNoProgress):
+        agent_budget.pre_model_budget_hook({"execution_budget": dict(stopped)})
+
+    following = agent_budget.activate_execution_budget(agent_budget.ExecutionBudget(50, "turn-2").to_state())
+
+    assert agent_budget.register_exact_tool_request("mcp_linear_list_issues", {}) == "allow"
+    assert agent_budget.pre_model_budget_hook({"execution_budget": dict(following)})["terminal_reason"] != "no_progress"
