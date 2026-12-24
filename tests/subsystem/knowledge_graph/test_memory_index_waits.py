@@ -181,13 +181,21 @@ def test_the_retry_stops_when_the_data_folder_changes_under_it():
     from row_bot import memory_index_retry
 
     folder = {"now": "first/memory.db"}
+    begun = threading.Event()
     steps = []
+
+    def now_in():
+        try:
+            return folder["now"]
+        finally:
+            begun.set()
+
     retrier = memory_index_retry.Retrier(pending=lambda: True, model_here=lambda: True,
                                          repair=lambda: steps.append(1))
     memory_index_retry._stop.clear()
-    loop = threading.Thread(target=memory_index_retry._loop, args=(retrier, time.monotonic, lambda: folder["now"]),
-                            daemon=True)
+    loop = threading.Thread(target=memory_index_retry._loop, args=(retrier, time.monotonic, now_in), daemon=True)
     loop.start()
+    assert begun.wait(5)  # It knows the folder it began in; a busy machine starts the thread late.
     folder["now"] = "second/memory.db"
     memory_index_retry.wake(now=True)
     loop.join(5)
