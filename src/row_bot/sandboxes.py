@@ -55,7 +55,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from row_bot import file_replace
+from row_bot import file_replace, sandbox_lending
 from row_bot.secret_store import SANDBOX_ENTRIES
 
 logger = logging.getLogger(__name__)
@@ -83,7 +83,7 @@ _PROCESSES: dict[str, subprocess.Popen] = {}
 _SECRETS: dict[str, str] = {}
 # Sign-ins lent rather than copied (SB4): each running sandbox's lending token, in memory only, so stopping or
 # deleting it, or quitting, ends the lending.
-LENT = ("codex", "xai_oauth")
+LENT = sandbox_lending.LENT
 # The Claude plan: the person's own Claude app with its own sign-in, never copied or lent.
 CLAUDE_PLAN = "claude_subscription"
 LEND_PATH = "/api/launcher/sandbox-sign-in"
@@ -380,7 +380,7 @@ def offered_sign_ins() -> list[dict[str, Any]]:
         except (SecretStoreError, OSError, ValueError):
             continue
     for provider_id in LENT:
-        if host_sign_in(provider_id, renew=False) is not None:
+        if sandbox_lending.can_lend(provider_id):
             found.append({"provider_id": provider_id, "name": provider_display_label(provider_id), "how": "lent"})
     try:
         if claude_plan_status().ready:
@@ -388,31 +388,6 @@ def offered_sign_ins() -> list[dict[str, Any]]:
     except Exception:
         logger.debug("Claude Code's status couldn't be checked for a sandbox", exc_info=True)
     return found
-
-
-def host_sign_in(provider_id: str, *, renew: bool) -> dict[str, Any] | None:
-    """This Row-Bot's own ChatGPT or Grok sign-in as a sandbox may have it: the access token and who it's for, and
-    when it ends, never the refresh or ID token. *renew* renews it first when it's about to end; only this Row-Bot
-    does. None when it isn't signed in."""
-    try:
-        if provider_id == "codex":
-            from row_bot.providers import codex
-
-            found = codex.codex_runtime_credentials(refresh_if_needed=renew)
-            values = {"access_token": found.access_token, "account": found.account_id}
-            metadata: dict[str, Any] = {"expires_at": found.expires_at, "plan_type": found.plan_type}
-        elif provider_id == "xai_oauth":
-            from row_bot.providers import xai_oauth
-
-            found = xai_oauth.xai_oauth_runtime_credentials(refresh_if_needed=renew)
-            values = {"access_token": found.access_token, "user_id": found.user_id, "account": found.account_id}
-            metadata = {"expires_at": found.expires_at, "scopes": list(found.scopes)}
-        else:
-            return None
-    except Exception:
-        logger.warning("A sign-in couldn't be read to lend it to a sandbox", exc_info=True)
-        return None
-    return {"values": values, "metadata": metadata} if found.access_token else None
 
 
 def lend(token: str, provider_id: str) -> dict[str, Any] | None:
@@ -425,7 +400,7 @@ def lend(token: str, provider_id: str) -> dict[str, Any] | None:
         sandbox = get(sandbox_id) if sandbox_id else None
     if sandbox is None or provider_id not in LENT or provider_id not in sandbox.sign_ins:
         raise SandboxError("That sandbox may not use this sign-in.")
-    return host_sign_in(provider_id, renew=True)
+    return sandbox_lending.current(provider_id)
 
 
 def _key_service(sandbox_id: str) -> str:
@@ -1021,7 +996,10 @@ def view(sandbox: Sandbox) -> dict[str, Any]:
             "row_bot_use": sandbox_use.in_use(sandbox.sandbox_id),
             "sign_ins": ["Claude (your plan)" if item == CLAUDE_PLAN
                          else provider_display_label(item) + (" (lent)" if item in LENT else "")
-                         for item in sandbox.sign_ins]}
+                         for item in sandbox.sign_ins],
+            "sign_in_problems": [{"provider_id": item, "name": provider_display_label(item), "why": why}
+                                 for item in sandbox.sign_ins
+                                 if item in LENT and (why := sandbox_lending.why_not(item))]}
 
 
 def called(name: str) -> str:
