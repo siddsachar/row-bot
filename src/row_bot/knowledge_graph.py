@@ -362,10 +362,9 @@ def _wiki_export_entity(entity: dict) -> None:
 
 
 def _wiki_delete_entity(entity: dict) -> None:
-    """Synchronous ownership-aware retirement; callers can retry failures."""
+    """Synchronous ownership-aware retirement, with the vault off too: what Row-Bot wrote there is still its to take
+    back. Callers can retry failures."""
     from row_bot import wiki_vault
-    if not wiki_vault.is_enabled():
-        return
     conn = _get_conn()
     try:
         item = conn.execute("SELECT revision FROM knowledge_projection_work WHERE entity_id=?",
@@ -375,6 +374,26 @@ def _wiki_delete_entity(entity: dict) -> None:
     wiki_vault.delete_entity_md(entity, only_if_entity_absent=True)
     if item is not None:
         _ack_wiki_work(entity["id"], item[0])
+
+
+def _wiki_drop_from_indexes() -> None:
+    from row_bot import wiki_vault
+
+    wiki_vault.drop_from_indexes()
+
+
+def retire_deleted_articles() -> None:
+    """Take back the articles of memories deleted while the vault was off or its files couldn't be moved."""
+    conn = _get_conn()
+    try:
+        work = [dict(row) for row in conn.execute("""SELECT * FROM knowledge_projection_work WHERE wiki_pending=1
+            AND deleted_type IS NOT NULL AND entity_id NOT IN (SELECT id FROM entities)""")]
+    finally:
+        conn.close()
+    gone = [{"id": item["entity_id"], "entity_type": item["deleted_type"]} for item in work]
+    for entity in gone:
+        _wiki_delete_entity(entity)
+    _wiki_drop_from_indexes()
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -1915,6 +1934,8 @@ def _repair_wiki_work(*, max_entities: int, cancelled=None, validate=None) -> tu
                                      "source": item["deleted_source"] or ""}, only_if_entity_absent=True, **strict)
         _ack_wiki_work(item["entity_id"], item["revision"], **strict)
         completed += 1
+    if deleted:
+        wiki_vault.drop_from_indexes(**strict)
     return completed, all(outcome.complete for outcome in outcomes)
 
 
@@ -2793,6 +2814,7 @@ def delete_entity(entity_id: str) -> bool:
             _learning_memories_deleted([entity_data])
             try:
                 _wiki_delete_entity(entity_data)
+                _wiki_drop_from_indexes()
             except Exception as exc:
                 logger.warning("The wiki article of a deleted memory was not retired yet (%s)", type(exc).__name__)
     return deleted
@@ -2982,6 +3004,10 @@ def _cleanup_deleted(captured: list[dict[str, Any]]) -> dict[str, str]:
             _wiki_delete_entity(entity)
         except Exception:
             cleanup["wiki"] = "failed"
+    try:
+        _wiki_drop_from_indexes()
+    except Exception:
+        cleanup["wiki"] = "failed"
     return cleanup
 
 
@@ -3259,6 +3285,8 @@ def delete_entities_by_source(source: str, *, retry_entities: list[dict] | None 
         else:
             wiki_vault.delete_entity_md(entity, only_if_entity_absent=True,
                                        **({"validate": validate} if validate is not None else {}))
+    if cleanup_entities:
+        wiki_vault.drop_from_indexes(**({"validate": validate} if validate is not None else {}))
 
     return len(current_ids)
 

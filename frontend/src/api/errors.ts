@@ -3402,6 +3402,11 @@ const CATALOG: Record<string, Entry> = {
   wiki_article_unavailable: ['That wiki page is gone.', 'none'],
   wiki_cancelled: ['The wiki sync was cancelled.', 'retry', RETRY],
   wiki_changed: ['The wiki changed. Try again.', 'retry', RETRY],
+  wiki_note_not_deleted: [
+    'The file couldn’t be deleted, so it is still in your vault. If it is open in another app, close it there and try again.',
+    'retry',
+    RETRY,
+  ],
   wiki_conflict: [
     'This wiki page changed in two places. Check it before saving.',
     'review',

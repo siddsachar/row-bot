@@ -7,6 +7,8 @@ import type { ClientPlatform } from '../../platform';
 import { pickSettingsFolder } from '../settings/settings-folder';
 import type {
   WikiCopies,
+  WikiKeptNote,
+  WikiKeptNotes,
   WikiOlderCopies,
   WikiSettingsSnapshot,
   WikiTidySummary,
@@ -20,6 +22,7 @@ import {
   Menu,
   Toggle,
 } from '../../ui/primitives';
+import { useOptionalOverlay } from '../../ui/overlays';
 import { AppLink } from '../../ui/app-link';
 import { SettingsGroup, SettingsItem, StatusLine } from '../settings/anatomy';
 
@@ -132,6 +135,7 @@ export function createWikiSettingsSession(
       return undefined;
     },
     openFolder: (signal) => controller.openWikiFolder(signal),
+    deleteNotes: (id) => controller.deleteWikiKeptNote(id),
   });
 }
 type LeftReason =
@@ -141,6 +145,7 @@ type LeftReason =
   | 'connection'
   | 'both_changed'
   | 'changed_meanwhile'
+  | 'forgotten'
   | 'failed';
 export interface WikiResult {
   command_id: string;
@@ -179,6 +184,7 @@ export interface WikiSettingsIO {
   openFolder?(
     signal: AbortSignal,
   ): Promise<{ status: 'opened' | 'unavailable' | 'not_found' | 'denied' }>;
+  deleteNotes?(id: string): Promise<unknown>;
 }
 interface State {
   status: WikiStatus | null;
@@ -251,6 +257,24 @@ export class WikiSettingsSession {
     } catch {
       // Told the next time the page is opened.
     }
+  };
+  /** Delete one file of kept notes; what went wrong, or an empty text. */
+  deleteNotes = async (id: string) => {
+    if (!this.io.deleteNotes || this.disposed) return '';
+    try {
+      await this.io.deleteNotes(id);
+    } catch (cause) {
+      return clientError(cause).message;
+    }
+    const { copies } = this.state;
+    if (copies?.notes) {
+      const items = copies.notes.items.filter((note) => note.id !== id);
+      const count = copies.notes.count - 1;
+      this.set({
+        copies: { ...copies, notes: count ? { count, items } : null },
+      });
+    }
+    return '';
   };
   hasRetained = () =>
     !this.disposed &&
@@ -518,6 +542,8 @@ const leftReasons: Record<LeftReason, string> = {
   both_changed:
     'the memory changed in Row-Bot too. Use Resolve versions to choose one.',
   changed_meanwhile: 'it changed while Row-Bot was reading it. Sync it again.',
+  forgotten:
+    'its memory was deleted, and a sync never brings one back. Delete the file if you don’t need it.',
   failed: 'something went wrong. Try again; the log has the details.',
 };
 
@@ -578,6 +604,12 @@ export default function WikiSettings({
     return () => reader.abort();
   }, [session, snapshot?.vault_path, state.result]);
   const locked = state.busy || Boolean(state.pending);
+  const keptNotes = state.copies?.notes && (
+    <WikiKeptNotesNotice
+      notes={state.copies.notes}
+      onDelete={session.deleteNotes}
+    />
+  );
   const syncWords = state.busy
     ? 'Working…'
     : state.pending
@@ -845,6 +877,7 @@ export default function WikiSettings({
         {state.copies?.older && (
           <WikiOlderCopiesNotice copies={state.copies.older} />
         )}
+        {keptNotes}
         <div className="settings-group-surface">
           {snapshot && state.status && (
             <SettingsItem
@@ -942,6 +975,7 @@ export default function WikiSettings({
       {state.copies?.older && (
         <WikiOlderCopiesNotice copies={state.copies.older} />
       )}
+      {keptNotes}
       {snapshot && <WikiSnapshotSummary snapshot={snapshot} />}
       <div className="actions settings-wiki-actions">
         <Button disabled={locked} onClick={() => void session.check()}>
@@ -1077,7 +1111,7 @@ function WikiOlderCopiesNotice({ copies }: { copies: WikiOlderCopies }) {
           Before 5.6, a sync could drop text you wrote around a memory. These
           copies still have it, in <code>{copies.folder}</code> in the vault.
           Open one in a text editor and copy your notes back into the article.
-          Row-Bot won’t delete these copies.
+          Row-Bot keeps these copies until your notes are back in it.
         </p>
         <ul>
           {copies.items.map((copy) => (
@@ -1089,6 +1123,85 @@ function WikiOlderCopiesNotice({ copies }: { copies: WikiOlderCopies }) {
         {copies.count > copies.items.length && (
           <p>The newest {copies.items.length} are listed.</p>
         )}
+      </Disclosure>
+    </div>
+  );
+}
+
+/** Notes kept from articles whose memory was deleted: where each file is, and a way to delete it. */
+function WikiKeptNotesNotice({
+  notes,
+  onDelete,
+}: {
+  notes: WikiKeptNotes;
+  onDelete: (id: string) => Promise<string>;
+}) {
+  const overlay = useOptionalOverlay();
+  const [busy, setBusy] = useState('');
+  const [problem, setProblem] = useState('');
+  const { count, items } = notes;
+  const confirm = (note: WikiKeptNote, opener: HTMLElement) =>
+    overlay?.open({
+      kind: 'alert',
+      title: note.whole
+        ? `Delete this copy of “${note.name}”?`
+        : `Delete your notes from “${note.name}”?`,
+      description: note.whole
+        ? 'This deletes the file from your vault for good, with your notes in it. It can’t be undone.'
+        : 'This deletes the file from your vault for good. It can’t be undone.',
+      confirmLabel: note.whole ? 'Delete copy' : 'Delete notes',
+      returnFocusTo: opener,
+      onConfirm: () => {
+        setBusy(note.id);
+        setProblem('');
+        void onDelete(note.id).then((message) => {
+          setBusy('');
+          setProblem(message);
+        });
+      },
+    });
+  return (
+    <div className="settings-wiki-tidy">
+      <Disclosure
+        summary={
+          <>
+            {count === 1
+              ? 'Notes of yours are kept from 1 deleted memory'
+              : `${count.toLocaleString()} files keep notes of yours from deleted memories`}{' '}
+            · <span className="settings-wiki-tidy-toggle">Show them</span>
+          </>
+        }
+      >
+        <p>
+          You wrote these in the articles of memories that were deleted later.
+          They stay in your vault until you delete them.
+        </p>
+        <ul aria-label="Kept notes" className="settings-wiki-notes">
+          {items.map((note) => (
+            <li key={note.id}>
+              <span>
+                <strong>{note.name}</strong>:{' '}
+                <code>
+                  {note.folder}/{note.file}
+                </code>
+                {note.whole &&
+                  '. Row-Bot couldn’t tell your notes from the memory’s text, so this copy has both.'}
+              </span>
+              <Button
+                variant="ghost"
+                disabled={Boolean(busy)}
+                aria-label={`Delete the notes from ${note.name}`}
+                onClick={(event) => confirm(note, event.currentTarget)}
+              >
+                Delete
+              </Button>
+            </li>
+          ))}
+        </ul>
+        {count > items.length && (
+          <p>{items.length.toLocaleString()} are listed.</p>
+        )}
+        {problem && <p role="alert">{problem}</p>}
       </Disclosure>
     </div>
   );

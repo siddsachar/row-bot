@@ -382,13 +382,17 @@ def test_a_headless_run_ends_only_once_its_recordings_video_is_saved(chat, monke
         return save(*args, **fields)
 
     class Slow(_Capture):
+        asked: str = ""
+
         def request_stop(self, reason: str) -> None:
             def end() -> None:
                 if slow == "its last frames":
                     threading.Event().wait(0.3)
                 finish(self, reason)
 
-            if not self.stopped:
+            # The turn's end asks, then the run's: as in the real recorders, one thread writes the video, once.
+            if not self.asked:
+                self.asked = reason
                 threading.Thread(target=end, daemon=True).start()
                 assert slow == "its last frames" or saving.wait(5)
 
