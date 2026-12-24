@@ -1955,7 +1955,11 @@ def _s4_patch(*, missing: bool, seconds: float = 1.0) -> None:
         ffmpeg_runtime._set(status="downloading", received=0, total=wheel.size, error="")
         received = 0
         while not _S4_RELEASE.wait(0.1):
-            check()
+            try:
+                check()
+            except ffmpeg_runtime.FfmpegStopped:
+                ffmpeg_runtime._set(status="stopped")  # as the real download does, or Storage still sees one running
+                raise
             received = min(int(wheel.size * 0.42), received + wheel.size // 40)
             ffmpeg_runtime._set(received=received)
         ffmpeg_runtime._set(status="installed", received=wheel.size)
@@ -8344,8 +8348,11 @@ def p4_integration_skills(x_fixture_token: str = Header(default="")) -> dict:
 
 
 @app.post("/__p5_fixture/apps")
-def p5_apps(x_fixture_token: str = Header(default=""), x_fixture_origin: str = Header(default="")) -> dict:
-    """Apps end to end on this machine only: synthetic servers, keychain and sign-in page."""
+def p5_apps(more_tools: int = 0, x_fixture_token: str = Header(default=""),
+            x_fixture_origin: str = Header(default="")) -> dict:
+    """Apps end to end on this machine only: synthetic servers, keychain and sign-in page.
+
+    *more_tools* are offered after the first three, all in pages of 100, as ElevenLabs pages its tools."""
     p4_provider_credentials(x_fixture_token)
     _elsewhere["mode"] = "this_computer"  # Signed in from this computer unless a spec says otherwise (F27).
     import asyncio
@@ -8358,9 +8365,12 @@ def p5_apps(x_fixture_token: str = Header(default=""), x_fixture_origin: str = H
     tools = [{'name': 'search_pages', 'description': 'Find pages by title or text.', 'inputSchema': {'type': 'object'}},
              {'name': 'update_page', 'description': 'Change the text of a page.', 'inputSchema': {'type': 'object'}},
              {'name': 'delete_page', 'description': 'Delete a page for good.', 'inputSchema': {'type': 'object'}}]
+    tools += [{'name': f'get_report_{n}', 'description': 'Read one report.', 'inputSchema': {'type': 'object'}}
+              for n in range(more_tools)]
 
-    async def list_tools():
-        return SimpleNamespace(tools=tools)
+    async def list_tools(params=None):
+        start = int(params.cursor) if params is not None else 0
+        return SimpleNamespace(tools=tools[start:start + 100], nextCursor=str(start + 100) if start + 100 < len(tools) else None)
 
     async def connect(server):
         server.session = SimpleNamespace(list_tools=list_tools)
@@ -8470,7 +8480,7 @@ def p5_connect_anything(x_fixture_token: str = Header(default=""), x_fixture_ori
     """Phase 4 on this machine only: a server that asks to sign in once tested, a package whose exact
     versions are reviewed before installing (registry bytes are synthetic), a program that must be
     open, and a bundle picked from disk. Nothing leaves this computer."""
-    p5_apps(x_fixture_token, x_fixture_origin)
+    p5_apps(x_fixture_token=x_fixture_token, x_fixture_origin=x_fixture_origin)
     from urllib.parse import unquote, urlsplit
     from row_bot.integrations import apps, facts, plans
     from row_bot.mcp_client import auth, config, packages, requirements
@@ -8569,7 +8579,7 @@ def s7_sign_in_elsewhere(mode: str = "paste", x_fixture_token: str = Header(defa
     load, to paste back; "public": Row-Bot's public address; "device": the service offers a code."""
     if mode not in {"paste", "public", "device"}:
         raise HTTPException(status_code=422, detail="mode")
-    p5_apps(x_fixture_token, x_fixture_origin)
+    p5_apps(x_fixture_token=x_fixture_token, x_fixture_origin=x_fixture_origin)
     import asyncio
     from row_bot.application import client_mcp_auth
     from row_bot.integrations import plans
