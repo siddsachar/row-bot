@@ -1,12 +1,14 @@
 """The local Registry mirror: rule-based vendor badges, ranking, read-only search and rebuilds (fakes only)."""
+import lzma
 import time
+import tracemalloc
 
 import pytest
 
 from row_bot.application import client_integrations as api
 from row_bot.integrations import apps, index, sources
 from row_bot.integrations.safe import TtlCache
-from row_bot.mcp_client import marketplace, registry_snapshot
+from row_bot.mcp_client import marketplace, registry_signals, registry_snapshot
 from tests.helpers.registry import search_catalog, use_registry
 
 
@@ -91,6 +93,85 @@ def test_the_mirror_digest_matches_the_snapshot_it_was_built_from(local, monkeyp
     assert index.lookup("org.b/two@1.0.0").name == "Two" and index.lookup("org.b/two@9.9.9") is None
 
 
+def many(count: int, *, words: int = 200):
+    """Registry records in name order, made one at a time; no two share a listing."""
+    for i in range(count):
+        yield listing(f"io.github.user{i:07}/tool-{i}", f"Tool {i}", url=f"https://s{i}.example.test/mcp",
+                      description=" ".join(f"word{(i * 31 + n * 7) % 5000}" for n in range(words)))
+
+
+def test_a_build_takes_no_more_memory_for_a_registry_twice_the_size(local, monkeypatch):
+    """The first start builds from the shipped snapshot, an update from the mirror and what changed."""
+    peaks = {"first start": [], "update": []}
+    index.build(many(20), captured_at=1, watermark="")  # What is imported and cached once is not counted.
+    for count in (50, 250):
+        repositories = {f"github.com/u/{i}": registry_signals.Repository(i, 1, False, "", "MIT") for i in range(count)}
+        path = local / f"{count}.xz"
+        path.write_bytes(registry_snapshot.build_snapshot(many(count), captured_at=2, watermark=f"2026-10-01T00:00:{count // 10}Z"))
+        signals = local / f"signals-{count}.xz"
+        signals.write_bytes(registry_signals.encode(captured_at=2, snapshot_digest="d", repositories=repositories, records={}))
+        monkeypatch.setattr(registry_snapshot, "SHIPPED", path)
+        monkeypatch.setattr(registry_signals, "SHIPPED", signals)
+        del repositories
+        tracemalloc.start()
+        try:
+            index.ensure()
+            peaks["first start"].append(tracemalloc.get_traced_memory()[1])
+            assert index.current()["count"] == count
+            tracemalloc.reset_peak()
+            changed = index.Staged()
+            for entry in many(count):
+                changed[index.canonical(entry)] = entry
+            index.build(index.merged(index.rows(), changed, set()), captured_at=3, watermark="2026-10-02T00:00:00Z")
+            changed.close()
+            peaks["update"].append(tracemalloc.get_traced_memory()[1])
+        finally:
+            tracemalloc.stop()
+        (local / "catalogs" / "registry.json").unlink()
+    for step, (small, large) in peaks.items():
+        assert large - small < 150_000, (step, small, large)  # Holding the other 200 records takes over 450 KB.
+
+
+def test_an_update_merges_changes_in_name_order_and_drops_what_was_deleted(local, monkeypatch):
+    kept = [listing(f"org.{name}/x", name) for name in "bdfh"]
+    changed = index.Staged()
+    for name, title in (("a", "a"), ("d", "d again"), ("e", "e"), ("z", "z"), ("f", "gone")):
+        changed[f"org.{name}/x"] = listing(f"org.{name}/x", title)
+    del changed["org.f/x"]
+    with pytest.raises(KeyError):
+        del changed["org.never/x"]
+    assert changed.pop("org.never/x", None) is None and len(changed) == 4
+    found = index.merged(kept, changed, {"org.f/x", "org.never/x"})
+    assert [entry.name for entry in found] == ["a", "b", "d again", "e", "h", "z"]
+    assert [entry.name for entry in index.merged([], changed, set())] == ["a", "d again", "e", "z"]
+    changed.close()
+
+
+@pytest.mark.parametrize("names", [["org.b/x", "org.a/x"], ["org.a/x", "org.a/x"]])
+def test_records_out_of_order_never_become_an_index(local, names):
+    before = index.build([listing("org.a/one", "One")], captured_at=1, watermark="")
+    with pytest.raises(ValueError, match="catalog_records_unsorted"):
+        index.build([listing(name, name) for name in names], captured_at=2, watermark="")
+    assert index.current() == before and not list((local / "catalogs").glob("*.building"))
+
+
+@pytest.mark.parametrize(("change", "code"), [
+    (lambda text: text.replace(b"Two", b"Tw0"), "registry_snapshot_digest_changed"),
+    (lambda text: text[:text.rstrip(b"\n").rindex(b"\n") + 1], "registry_snapshot_digest_changed"),
+    (lambda text: text.replace(b'"count":2', b'"count":3'), "invalid_registry_snapshot")])
+def test_a_changed_snapshot_is_found_while_it_is_read_and_never_becomes_an_index(local, monkeypatch, change, code):
+    use_registry(monkeypatch, local, [listing("org.a/one", "One")], watermark="2026-10-01T00:00:00Z")
+    before = index.current()
+    data = registry_snapshot.build_snapshot([listing("org.a/one", "One"), listing("org.b/two", "Two")], captured_at=2,
+                                            watermark="2026-10-02T00:00:00Z")
+    path = local / "changed.xz"
+    path.write_bytes(lzma.compress(change(lzma.decompress(data))))
+    monkeypatch.setattr(registry_snapshot, "SHIPPED", path)
+    with pytest.raises(ValueError, match=code):
+        index.ensure()
+    assert index.current() == before and not list((local / "catalogs").glob("*.building"))
+
+
 def test_registry_and_curated_listings_of_one_deployment_merge_with_the_vendor_badge(local, monkeypatch):
     use_registry(monkeypatch, local, [listing("com.notion/mcp", "Notion", url="https://mcp.notion.com/mcp")])
     page = search_catalog(sources=["recommended", "official"], query="notion", limit=10)
@@ -138,6 +219,7 @@ def test_search_stays_fast_over_60000_records(local, monkeypatch):
                     url=f"https://s{i}.example.test/mcp" if i % 3 else "", npm="" if i % 3 else f"pkg-{i}",
                     description=f"Server {i} for {words[(i * 7) % 10]} and {words[(i * 3) % 10]} work",
                     updated=f"2026-0{1 + i % 9}-1{i % 9}") for i in range(60_000)]
+    rows.sort(key=index.canonical)
     index.build(rows, captured_at=1, watermark="2026-10-01T00:00:00Z")  # What start-up does with a 60,000-record snapshot.
     # Each query's best of five, in CPU time on this thread: what the search costs, not what a busy machine adds
     # (the nightly suite runs on every core with coverage, where even CPU time per search rose past the budget).

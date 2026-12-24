@@ -1739,7 +1739,7 @@ async def _sandbox_sign_in_handler(request: Request) -> JSONResponse:
     """
     import json
 
-    from row_bot import sandboxes
+    from row_bot import sandbox_lending, sandboxes
     from row_bot.access.policy import context_from_scope
 
     context = context_from_scope(request.scope)
@@ -1757,7 +1757,8 @@ async def _sandbox_sign_in_handler(request: Request) -> JSONResponse:
     except sandboxes.SandboxError:
         return JSONResponse({"ok": False, "error": "forbidden"}, status_code=403)
     if lent is None:
-        return JSONResponse({"ok": False, "error": "sign_in_unavailable"}, status_code=409)
+        ended = not await asyncio.to_thread(sandbox_lending.can_lend, provider_id)
+        return JSONResponse({"ok": False, "error": "sign_in_ended" if ended else "sign_in_unavailable"}, status_code=409)
     return JSONResponse({"ok": True, **lent}, headers={"Cache-Control": "no-store"})
 
 
