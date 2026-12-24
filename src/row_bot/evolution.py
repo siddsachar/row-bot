@@ -377,10 +377,17 @@ def learning_draft(proposal: dict[str, Any]) -> bool:
 
 
 def learning_untested(proposal: dict[str, Any]) -> bool:
-    """A change Learning drafted that hasn't passed its tests yet: never applied (L3b tests and uses it)."""
+    """A change Learning drafted that hasn't passed its tests yet: never applied (L3b tests and uses it), nor one
+    whose test was too small to tell a gain from chance (X10)."""
 
     learning = _safe_payload(proposal.get("payload")).get("learning")
-    return isinstance(learning, dict) and learning.get("state") != "tested"
+    if not isinstance(learning, dict):
+        return False
+    if learning.get("state") != "tested":
+        return True
+    from row_bot.learning.changes import too_small_to_tell
+
+    return too_small_to_tell(learning.get("test"))
 
 
 def update_learning(proposal_id: str, learning: dict[str, Any], *, status: str | None = None,

@@ -217,6 +217,80 @@
       ],
       "title": "ModelPickerSurface",
       "type": "object"
+    },
+    "VideoWatchRouteOption": {
+      "additionalProperties": false,
+      "description": "One \"Watch videos with\" choice: what it sends and its approximate price, or the key it still needs; *summary*\nis the Settings row's one short line, the hint the whole of it.",
+      "properties": {
+        "available": {
+          "title": "Available",
+          "type": "boolean"
+        },
+        "hint": {
+          "default": "",
+          "maxLength": 256,
+          "title": "Hint",
+          "type": "string"
+        },
+        "label": {
+          "maxLength": 80,
+          "title": "Label",
+          "type": "string"
+        },
+        "provider": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Provider"
+        },
+        "summary": {
+          "default": "",
+          "maxLength": 120,
+          "title": "Summary",
+          "type": "string"
+        },
+        "value": {
+          "maxLength": 32,
+          "title": "Value",
+          "type": "string"
+        }
+      },
+      "required": [
+        "value",
+        "label",
+        "available"
+      ],
+      "title": "VideoWatchRouteOption",
+      "type": "object"
+    },
+    "VideoWatchState": {
+      "additionalProperties": false,
+      "description": "How watch_video watches (5.6 W4): ``frames`` or a native route; no options while none is offered.",
+      "properties": {
+        "options": {
+          "items": {
+            "$ref": "#/$defs/VideoWatchRouteOption"
+          },
+          "maxItems": 8,
+          "title": "Options",
+          "type": "array"
+        },
+        "route": {
+          "default": "frames",
+          "maxLength": 32,
+          "title": "Route",
+          "type": "string"
+        }
+      },
+      "title": "VideoWatchState",
+      "type": "object"
     }
   },
   "additionalProperties": false,
@@ -272,6 +346,9 @@
     },
     "video": {
       "$ref": "#/$defs/ModelPickerSurface"
+    },
+    "video_watch": {
+      "$ref": "#/$defs/VideoWatchState"
     },
     "vision": {
       "$ref": "#/$defs/ModelPickerSurface"

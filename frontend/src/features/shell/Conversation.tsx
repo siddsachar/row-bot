@@ -135,6 +135,7 @@ import {
   profileChoices,
 } from './agent-profiles';
 import type { ProfileSummary } from '../settings/GoalProfileSettings';
+import { ChatGptPlanLine } from '../settings/ChatGptRoutes';
 import {
   ComposerAttachments,
   useAttachmentUploads,
@@ -190,6 +191,7 @@ import {
   keepUnchanged,
   liveMedia,
   liveTurn,
+  messageKeys,
   settleFinishedSteps,
   withoutSavedAbove,
   turnBegins,
@@ -3670,6 +3672,16 @@ export default function Conversation({
   // Which part a message stands in goes by its place, not its own ID: one
   // whose ID changes (a live one once saved) keeps its place in the chat.
   const earlierEnd = lastOf(shown.items, earlierIds);
+  // Each message keeps its key from one draw to the next (a key that changed
+  // would draw it, and its visual, anew).
+  const keyMemory = useRef<ReadonlyMap<string, string>>(new Map());
+  const keys = useMemo(() => {
+    const next = messageKeys(shown.items, keyMemory.current);
+    keyMemory.current = new Map(
+      shown.items.map((item, index) => [item.row.id, next[index]]),
+    );
+    return next;
+  }, [shown.items]);
   const olderEnd = Math.max(earlierEnd, lastOf(shown.items, olderIds));
   const earlierMessages = useMemo(
     () =>
@@ -3677,7 +3689,7 @@ export default function Conversation({
       shown.items.map((item, index) =>
         index <= earlierEnd ? (
           <TranscriptMessage
-            key={`${id}:${item.row.id}`}
+            key={`${id}:${keys[index]}`}
             row={item.row}
             conversationId={id}
             traces={item.traces}
@@ -3703,6 +3715,7 @@ export default function Conversation({
       editAndResend,
       forkFromHere,
       id,
+      keys,
       phone,
       recoverTurn,
       shown,
@@ -3717,7 +3730,7 @@ export default function Conversation({
       shown.items.map((item, index) =>
         index <= earlierEnd || index <= olderEnd !== older ? null : (
           <TranscriptMessage
-            key={`${id}:${item.row.id}`}
+            key={`${id}:${keys[index]}`}
             row={item.row}
             conversationId={id}
             traces={item.traces}
@@ -3767,6 +3780,7 @@ export default function Conversation({
     forkFromHere,
     heldTurn,
     id,
+    keys,
     lastAssistant,
     lastOwn,
     olderEnd,
@@ -4262,6 +4276,8 @@ export default function Conversation({
             aria-label="Conversation"
             aria-live="polite"
             aria-relevant="additions"
+            // Busy while the messages above the newest are still to be drawn.
+            aria-busy={olderWaiting || undefined}
             className="transcript"
             ref={transcriptRef}
             tabIndex={0}
@@ -4795,6 +4811,9 @@ export default function Conversation({
               ready={contextReady && shellSettled}
               onStopTurn={() => void action('conversation.stop')}
               onLive={setKeepGoingLive}
+              resting={waits.waits.some(
+                (wait) => wait.conversation_id === id && wait.kind !== 'watch',
+              )}
               io={{
                 load: (conversation, signal) =>
                   controller.goals(conversation, '', undefined, signal),
@@ -5297,6 +5316,10 @@ export default function Conversation({
                 </div>
               </div>
             </div>
+            {/* OpenAI's official sign-in says, while a chat uses it, whose plan pays (C1). */}
+            {chatProvider === 'chatgpt_siwc' && (
+              <ChatGptPlanLine io={controller} />
+            )}
             <p id="message-composer-keys" className="visually-hidden">
               {touchFirst
                 ? 'Return adds a line; use Send to send.'

@@ -1149,6 +1149,11 @@
         "identity": {
           "$ref": "#/$defs/IdentitySettingsSnapshot"
         },
+        "keep_awake": {
+          "default": true,
+          "title": "Keep Awake",
+          "type": "boolean"
+        },
         "migration": {
           "$ref": "#/$defs/MigrationSettingsSnapshot"
         },
@@ -1173,6 +1178,66 @@
         "migration"
       ],
       "title": "PreferenceSettingsSnapshot",
+      "type": "object"
+    },
+    "SayToRunPhrase": {
+      "additionalProperties": false,
+      "description": "A Say to run phrase the person set on a workflow or skill, and why it does nothing now (\"\" when it runs).",
+      "properties": {
+        "icon": {
+          "maxLength": 32,
+          "title": "Icon",
+          "type": "string"
+        },
+        "item_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9:_-]+$",
+          "title": "Item Id",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "workflow",
+            "skill"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 256,
+          "title": "Name",
+          "type": "string"
+        },
+        "phrase": {
+          "maxLength": 256,
+          "title": "Phrase",
+          "type": "string"
+        },
+        "reason": {
+          "default": "",
+          "enum": [
+            "",
+            "say_to_run_taken",
+            "say_to_run_end_voice",
+            "say_to_run_answer",
+            "say_to_run_run_control",
+            "say_to_run_filler",
+            "say_to_run_skill_off",
+            "say_to_run_skill_missing"
+          ],
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "phrase",
+        "kind",
+        "item_id",
+        "name",
+        "icon"
+      ],
+      "title": "SayToRunPhrase",
       "type": "object"
     },
     "SettingsActionResult": {
@@ -2890,6 +2955,14 @@
         },
         "runtime": {
           "$ref": "#/$defs/VoiceRuntimeSettingsSnapshot"
+        },
+        "say_to_run": {
+          "items": {
+            "$ref": "#/$defs/SayToRunPhrase"
+          },
+          "maxItems": 600,
+          "title": "Say To Run",
+          "type": "array"
         },
         "speech_output_providers": {
           "items": {

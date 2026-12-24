@@ -274,6 +274,23 @@ def _engine_smoke(engine: str, specs: tuple[str, ...]) -> CommandSpec:
                     *_specs(*(spec for spec in specs if spec != "buddy-overlay")), engine=engine)
 
 
+def smoke_extras() -> tuple[str, ...]:
+    """The specs outside the smoke set that look for words this change removed from the client.
+
+    Only when ROW_BOT_SMOKE_DIFF_BASE names the commit to compare with (CI sets it for a pull request);
+    each one added, and why, is printed (scripts/browser_affected_specs.py).
+    """
+    base = os.environ.get("ROW_BOT_SMOKE_DIFF_BASE", "").strip()
+    if not base:
+        return ()
+    from scripts.browser_affected_specs import select
+
+    extras, lines = select(base, REPO_ROOT, BROWSER_SMOKE_SPECS)
+    for line in lines:
+        print(line, flush=True)
+    return extras
+
+
 def smoke_shard(shard: str) -> tuple[str, ...]:
     """The browser smoke specs one CI job runs for ROW_BOT_TEST_SHARD=k/N.
 
@@ -507,11 +524,15 @@ def commands_for_tier(tier: str, changed_files: list[str] | None = None) -> list
     if tier not in TIER_COMMANDS:
         raise KeyError(f"unknown tier: {tier}")
     # CI splits the browser smoke set across jobs, as it splits the python tier, on every engine.
-    if shard := os.environ.get("ROW_BOT_TEST_SHARD", "").strip():
-        if tier == "browser-smoke":
-            return [_browser_smoke(smoke_shard(shard))]
-        if tier in {"browser-firefox", "browser-webkit"}:
-            return [_engine_smoke(tier.removeprefix("browser-"), smoke_shard(shard))]
+    shard = os.environ.get("ROW_BOT_TEST_SHARD", "").strip()
+    if tier == "browser-smoke" and shard:
+        specs = smoke_shard(shard)
+        # The first shard also runs the nightly specs this change may break.
+        return [_browser_smoke(specs + smoke_extras() if shard.startswith("1/") else specs)]
+    if tier == "browser-smoke" and (extras := smoke_extras()):
+        return [_browser_smoke(BROWSER_SMOKE_SPECS + extras)]
+    if shard and tier in {"browser-firefox", "browser-webkit"}:
+        return [_engine_smoke(tier.removeprefix("browser-"), smoke_shard(shard))]
     return _dedupe_commands(TIER_COMMANDS[tier])
 
 

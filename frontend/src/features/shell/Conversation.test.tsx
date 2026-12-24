@@ -91,6 +91,7 @@ const mock = vi.hoisted(() => ({
   platformDiscover: vi.fn(),
   drafts: new Map<string, { text: string; attachments: AttachmentView[] }>(),
   setDraft: vi.fn(),
+  draftEdits: new Map<string, number>(),
   upload: vi.fn(),
   attachmentThumbnail: vi.fn(() => new Promise<Blob>(() => undefined)),
   composer: vi.fn(),
@@ -140,6 +141,7 @@ vi.mock('../../runtime', () => {
       getDraft: (id: string) =>
         mock.drafts.get(id) ?? { text: '', attachments: [] },
       setDraft: mock.setDraft,
+      draftEdits: (id: string) => mock.draftEdits.get(id) ?? 0,
       upload: mock.upload,
       attachmentThumbnail: mock.attachmentThumbnail,
       composer: mock.composer,
@@ -249,7 +251,11 @@ beforeEach(() => {
   mock.state.conversations = [];
   mock.state.loadingConversation = false;
   mock.drafts.clear();
-  mock.setDraft.mockImplementation((id, draft) => mock.drafts.set(id, draft));
+  mock.draftEdits.clear();
+  mock.setDraft.mockImplementation((id, draft) => {
+    mock.drafts.set(id, draft);
+    mock.draftEdits.set(id, (mock.draftEdits.get(id) ?? 0) + 1);
+  });
   mock.state.search = null;
   mock.state.activity = [];
   mock.state.handshake.instance_id = crypto.randomUUID();
@@ -1174,6 +1180,106 @@ it('opens the Browser pane by itself once when a turn starts using the browser',
   render(<Conversation onPanel={onPanel} contextPlacement="compact" />);
   await act(async () => {});
   expect(opened()).toHaveLength(0);
+});
+
+it.each([
+  ['keeps', 'assistant:live:pass:one'],
+  ['draws anew', undefined],
+])(
+  '%s a streamed answer’s message as its saved row replaces it, as the server says (live_row_id)',
+  async (keeps, liveRowId) => {
+    activeConversation();
+    const asked = {
+      id: 'user:submission:asked',
+      message_id: 'asked',
+      role: 'user',
+      blocks: [{ type: 'text', text: 'Show me the clip.' }],
+    };
+    const answer = [{ type: 'text', text: 'Here is the clip.' }];
+    mock.state.projection = {
+      rows: [
+        asked,
+        { id: 'assistant:live:pass:one', role: 'assistant', blocks: answer },
+      ],
+      generation: mock.state.projection?.generation ?? null,
+    } as unknown as Snapshot;
+    let rendered!: ReturnType<typeof conversation>;
+    await act(async () => {
+      rendered = conversation();
+    });
+    const streamed = screen.getByText('Here is the clip.').closest('article');
+
+    mock.state.projection = {
+      rows: [
+        asked,
+        {
+          id: 'assistant:checkpoint:a',
+          message_id: 'a',
+          role: 'assistant',
+          blocks: answer,
+          live_row_id: liveRowId,
+        },
+      ],
+      generation: null,
+    } as unknown as Snapshot;
+    await act(async () => {
+      rendered.rerender(<Conversation onPanel={vi.fn()} />);
+    });
+
+    const saved = screen.getByText('Here is the clip.').closest('article');
+    expect(saved).not.toBeNull();
+    // The same element: what it shows (a video playing in it) carries on.
+    expect(saved === streamed).toBe(keeps === 'keeps');
+  },
+);
+
+it('keeps a saved answer’s message, shown beside its live row for a moment, once the live row goes', async () => {
+  // Drawn anew, a visual in it would load a second time (main's browser smoke, after #1825).
+  activeConversation();
+  const asked = {
+    id: 'user:submission:asked',
+    message_id: 'asked',
+    role: 'user',
+    blocks: [{ type: 'text', text: 'Draw the water cycle.' }],
+  };
+  const live = {
+    id: 'assistant:live:pass:one',
+    role: 'assistant',
+    blocks: [{ type: 'text', text: 'Drawing it…' }],
+  };
+  const saved = {
+    id: 'assistant:checkpoint:a',
+    message_id: 'a',
+    role: 'assistant',
+    blocks: [{ type: 'text', text: 'Here is the water cycle.' }],
+    live_row_id: live.id,
+  };
+  const show = (rows: object[]) => {
+    mock.state.projection = {
+      rows,
+      generation: null,
+    } as unknown as Snapshot;
+  };
+  show([asked, live]);
+  let rendered!: ReturnType<typeof conversation>;
+  await act(async () => {
+    rendered = conversation();
+  });
+  show([asked, saved, live]);
+  await act(async () => {
+    rendered.rerender(<Conversation onPanel={vi.fn()} />);
+  });
+  const beside = screen
+    .getByText('Here is the water cycle.')
+    .closest('article');
+  expect(beside).not.toBeNull();
+  show([asked, saved]);
+  await act(async () => {
+    rendered.rerender(<Conversation onPanel={vi.fn()} />);
+  });
+  expect(screen.getByText('Here is the water cycle.').closest('article')).toBe(
+    beside,
+  );
 });
 
 it("draws a long turn's first steps once, though they are saved above the rows here", async () => {
@@ -3055,6 +3161,45 @@ it('keeps what was typed while New chat is on its way out of the open chat and m
   expect(mock.navigate).toHaveBeenLastCalledWith('/conversations/made-1');
   expect(mock.drafts.get('made-1')?.text).toBe('Book the dentist');
   expect(mock.drafts.get('conversation-a')?.text).toBe('Old draft');
+});
+
+it('leaves a draft the open chat read back from the server in that chat when New chat opens another', async () => {
+  idleConversation();
+  let finish!: () => void;
+  mock.intent.mockImplementation(
+    (_target, type, _payload, _revision, commandId) =>
+      type === 'conversation.create'
+        ? new Promise((resolve) => {
+            finish = () =>
+              resolve({
+                command_id: commandId,
+                conversation_id: 'made-1',
+                status: 'completed',
+              });
+          })
+        : Promise.resolve({ command_id: commandId, status: 'accepted' }),
+  );
+  await act(async () => conversation());
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: 'New chat' })),
+  );
+  // After a page load the open chat's saved draft arrives from the server
+  // while the new chat is on its way: nobody typed it here.
+  mock.drafts.set('conversation-a', {
+    text: 'Folder registration draft',
+    attachments: [],
+  });
+  await act(async () => finish());
+
+  expect(mock.navigate).toHaveBeenLastCalledWith('/conversations/made-1');
+  expect(mock.drafts.get('made-1')?.text ?? '').toBe('');
+  expect(mock.drafts.get('conversation-a')?.text).toBe(
+    'Folder registration draft',
+  );
+  expect(mock.setDraft).not.toHaveBeenCalledWith(
+    'conversation-a',
+    expect.anything(),
+  );
 });
 
 it('opens the chat New chat made and nobody used instead of making another', async () => {
@@ -6060,9 +6205,12 @@ describe('a long chat', () => {
     await act(async () => conversation());
     expect(drawn()).toBe(16);
     expect(screen.getByText('Message 99')).toBeInTheDocument();
+    // The log says it is still being drawn, so nothing reads it half done.
+    expect(screen.getByRole('log')).toHaveAttribute('aria-busy', 'true');
 
     await held.frame();
     expect(drawn()).toBe(100);
+    expect(screen.getByRole('log')).not.toHaveAttribute('aria-busy');
     // In order, and apart from what a screen reader reads out as new.
     expect(
       screen.getAllByText(/^Message \d+$/).map((each) => each.textContent),
@@ -6170,6 +6318,7 @@ describe('a long chat', () => {
     height(0);
     await act(async () => conversation());
     expect(drawn()).toBe(100);
+    expect(screen.getByRole('log')).not.toHaveAttribute('aria-busy');
   });
 });
 
@@ -6274,4 +6423,33 @@ describe('composer keys', () => {
       vi.unstubAllGlobals();
     }
   });
+});
+
+it('says whose plan pays only while the chat uses the official ChatGPT sign-in (C1)', async () => {
+  idleConversation();
+  mock.state.workspace!.controls!.model_selection = {
+    provider_id: 'chatgpt_siwc',
+    model_ref: 'model:chatgpt_siwc:gpt-5.5',
+  };
+  let rendered!: ReturnType<typeof conversation>;
+  await act(async () => {
+    rendered = conversation();
+  });
+  expect(screen.getByText('Using ChatGPT plan')).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Manage usage' })).toHaveAttribute(
+    'href',
+    'https://chatgpt.com/settings/usage',
+  );
+  rendered.unmount();
+  // The Codex sign-in uses the plan too, but OpenAI's line is the official programme's.
+  idleConversation();
+  mock.state.workspace!.controls!.model_selection = {
+    provider_id: 'codex',
+    model_ref: 'model:codex:gpt-5.5',
+  };
+  await act(async () => {
+    conversation();
+  });
+  expect(screen.queryByText('Using ChatGPT plan')).toBeNull();
+  expect(screen.queryByRole('link', { name: 'Manage usage' })).toBeNull();
 });

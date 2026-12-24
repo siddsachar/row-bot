@@ -174,7 +174,8 @@ def test_three_failed_checks_in_a_row_pause_the_goal_with_the_reason(owners):
         decision = checks.run_check(goal["id"], execute=Runner((1, "still failing")))
     paused = goals.get_goal(goal["id"])
     assert paused["status"] == "paused"
-    assert paused["last_reason"] == "`npm test` failed 3 times in a row. Resume to try again."
+    assert paused["last_reason"] == (
+        "Stuck: `npm test` failed 3 times in a row. Tell me what to try, or press Keep going.")
     assert decision.should_continue is False
 
 
@@ -188,10 +189,12 @@ def test_the_verifiers_done_goes_through_the_same_gate(owners):
     assert goals.get_goal(goal["id"])["status"] == "completed"
 
 
-def test_a_goal_without_a_check_completes_as_before(owners):
+def test_a_goal_without_a_check_is_done_when_the_verifier_agrees_once_the_turn_ends(owners):
     goals, _threads, commands, _checks = owners
     _execute(commands, _request(commands, goals))
     _claim_done(goals)
+    assert goals.get_current_goal(CONVERSATION)["status"] == "active"
+    goals.after_turn(thread_id=CONVERSATION, turn_id="turn-1", verifier=lambda *_: {"progress": "done"})
     assert goals.get_current_goal(CONVERSATION, include_terminal=True)["status"] == "completed"
 
 
@@ -230,11 +233,9 @@ def test_a_check_running_when_row_bot_quit_runs_again_when_the_goal_goes_on(owne
     goal = _start(owners)
     _claim_done(goals)
     assert goals.mark_check_running(goal["id"])["check_state"] == "running"
-    from row_bot.application import startup_state
-    monkeypatch.setattr(startup_state, "last_exit_was_app_initiated", lambda: False)
     goals.settle_interrupted_goals()
     settled = goals.get_goal(goal["id"])
-    assert (settled["status"], settled["check_state"]) == ("paused", "pending")
+    assert (settled["status"], settled["check_state"]) == ("active", "pending")
 
 
 def test_pause_stops_a_pending_check(owners):
@@ -261,24 +262,21 @@ def test_the_goal_prompts_carry_done_means_and_the_check(owners):
     assert "Done means: Every link works" in again and "Last check: `npm test` exited 2." in again
 
 
-def test_the_verifier_reads_done_means_and_the_last_check(owners, monkeypatch):
+def test_the_verifier_reads_what_done_means(owners, monkeypatch):
     import json
 
     from row_bot.providers import background
 
-    goals, _threads, _commands, checks = owners
-    goal = _start(owners, done_means="Every link works")
+    goals, _threads, _commands, _checks = owners
+    _start(owners, check="", done_means="Every link works")
     _claim_done(goals)
-    _turn(goals, 1)
-    checks.run_check(goal["id"], execute=Runner((1, "broken link")))
     sent = []
     monkeypatch.setattr(background, "thread_model_for", lambda _thread: "fixture/model")
     monkeypatch.setattr(background, "invoke_background",
                         lambda _role, messages, **_kw: sent.append(messages) or '{"progress": "progress"}')
-    goals.after_turn(thread_id=CONVERSATION, turn_id="turn-2")
+    goals.after_turn(thread_id=CONVERSATION, turn_id="turn-1")
     payload = json.loads(sent[0][1]["content"])
     assert payload["done_means"] == "Every link works"
-    assert payload["last_check"] == {"state": "failed", "exit_code": 1}
 
 
 # ── Security: only the person sets it, and the level decides what may run ────

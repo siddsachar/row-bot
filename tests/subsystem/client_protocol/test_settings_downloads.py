@@ -95,9 +95,12 @@ def test_the_voices_count_on_from_the_model(tmp_path, monkeypatch):
     assert seen[-1] == tts.VOICE_DOWNLOAD_BYTES and seen == sorted(seen)
 
 
-def test_whisper_says_how_far_it_is_and_is_installed_only_once_the_model_is_there(tmp_path, monkeypatch):
-    import huggingface_hub
+def _hugging_face(monkeypatch, snapshot_download) -> None:
+    """Hugging Face's library as these downloads call it: one function, so a bare install runs them too."""
+    monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(snapshot_download=snapshot_download))
 
+
+def test_whisper_says_how_far_it_is_and_is_installed_only_once_the_model_is_there(tmp_path, monkeypatch):
     import row_bot.voice as voice
 
     monkeypatch.setitem(sys.modules, "faster_whisper", None)  # A download must not load the recogniser and torch.
@@ -128,7 +131,7 @@ def test_whisper_says_how_far_it_is_and_is_installed_only_once_the_model_is_ther
         model.parent.mkdir(parents=True)
         model.write_bytes(b"model")
 
-    monkeypatch.setattr(huggingface_hub, "snapshot_download", snapshot_download)
+    _hugging_face(monkeypatch, snapshot_download)
     with settings_downloads.running("whisper.install"):
         settings_commands._run_voice_action("whisper.install")
         assert _row("whisper.install")["total_bytes"] == 147_882_941
@@ -138,8 +141,6 @@ def test_whisper_says_how_far_it_is_and_is_installed_only_once_the_model_is_ther
 
 @pytest.mark.parametrize("field", ["local_model.download", "local_model.repair"])
 def test_the_search_model_says_its_size_and_how_far_it_is(tmp_path, monkeypatch, field):
-    import huggingface_hub
-
     from row_bot import embedding_config, embedding_providers
 
     config = {"provider": "local", "local_model": "mxbai-large-v1"}
@@ -159,7 +160,7 @@ def test_the_search_model_says_its_size_and_how_far_it_is(tmp_path, monkeypatch,
         received.update(371_401_370)
         return str(tmp_path)
 
-    monkeypatch.setattr(huggingface_hub, "snapshot_download", snapshot_download)
+    _hugging_face(monkeypatch, snapshot_download)
     with settings_downloads.running(field):
         settings_commands._run_documents_action(field, tmp_path)
     assert seen == [300_000_000, 671_401_370]

@@ -37,6 +37,7 @@ from row_bot.data_paths import get_row_bot_data_dir
 from row_bot.hosting import on_server, where_row_bot_runs
 from row_bot.integrations.safe import TtlCache, fetch
 from row_bot.package_files import check_package_tree, contained_path, relative_package_path
+from row_bot.windows_start_paths import StartPathTooLong, advice, check_start
 
 if TYPE_CHECKING:
     from row_bot.mcp_client.bundles import Bundle
@@ -145,10 +146,25 @@ def _folder(name: str) -> Path:
     return contained_path(get_row_bot_data_dir(create=False), "mcp_packages/" + name)
 
 
+# A package's folder: 12 hex digits, short so that Windows can start its program from a deep data folder.
+# Packages prepared by 5.5 and earlier keep their 32-digit folders and still launch from them.
+_PACKAGE_ID = re.compile(r"[a-f0-9]{12}|[a-f0-9]{32}")
+
+
+def _staging_folder() -> Path:
+    """A throwaway folder for one resolution, as short as the package folders."""
+    return _folder(".r" + uuid4().hex[:10])
+
+
+# What a tool's own error says when Windows refused a program or folder path as too long.
+_TOO_LONG = re.compile(r"\(os error (?:206|267)\)|WinError (?:206|267)|filename or extension is too long")
+
+
 def _run(argv: list[str], *, env: dict, cwd: Path | None = None, stdin: str = "", timeout: float = 300,
          check: Callable[[], None] = lambda: None) -> str:
     """One tool run (npm, uv or docker) with a private environment, no shell and no window; stopping
     the plan stops it. Returns its output, or raises with the tool's last line of error."""
+    check_start(f"{Path(argv[0]).stem}, which it needs for this package", program=argv[0], folder=cwd)
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     process = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE, creationflags=flags)
@@ -172,6 +188,12 @@ def _run(argv: list[str], *, env: dict, cwd: Path | None = None, stdin: str = ""
             raise
     if process.returncode:
         text = err.decode("utf-8", "replace")
+        if _TOO_LONG.search(text):
+            # A program the tool started itself (uv starts a Python): Windows refused its path.
+            from row_bot.mcp_client.requirements import runtimes_dir
+
+            raise StartPathTooLong(f"Row-Bot can't prepare this package: {Path(argv[0]).stem} started a program whose "
+                                   "path is longer than Windows allows. " + advice(runtimes_dir()))
         last = next((line.strip() for line in reversed(text.splitlines()) if line.strip()), "")
         raise ValueError("mcp_package_tool_failed: " + re.sub(r"[A-Za-z]:\\\S+|/\S+/", "…", last)[:200])
     return out.decode("utf-8", "replace")
@@ -281,7 +303,7 @@ def _npm_resolve(name: str, version: str, check: Callable[[], None]) -> list[dic
     """A lock-only npm resolution in a throwaway folder: no package is downloaded or run, scripts are off,
     and npm's cache and settings are Row-Bot's own, never the user's."""
     node, npm = _node()
-    staging = _folder(".resolve-" + uuid4().hex)
+    staging = _staging_folder()
     staging.mkdir(parents=True)
     try:
         (staging / "package.json").write_text(json.dumps({"name": "row-bot-resolve", "version": "0.0.0", "private": True,
@@ -327,7 +349,8 @@ def _venv_python(venv: Path) -> Path:
 def _pypi_lock(cfg: dict, check: Callable[[], None]) -> dict:
     spec, entry, _args = _pypi(cfg)
     uv = _uv()
-    staging = _folder(".resolve-" + uuid4().hex)
+    staging = _staging_folder()
+    check_start("the Python that checks this package", program=_venv_python(staging / "venv"))
     staging.mkdir(parents=True)
     try:
         _run([uv, "venv", str(staging / "venv"), "--python", PYTHON], env=_uv_env(), timeout=600, check=check)
@@ -513,8 +536,11 @@ def inspect(owner_id: str, cfg: dict, lock: dict | None = None, *, check: Callab
     lock = lock or resolve(cfg, check=check)
     if lock.get("kind") != kind(cfg):
         raise ValueError("mcp_package_integrity_changed")
-    preview_id = uuid4().hex
+    preview_id = uuid4().hex[:12]
     root = _folder(preview_id)
+    if lock["kind"] == "pypi":  # Its program, and the Python uv starts while it installs.
+        for program in (_venv_python(root / "site"), root / _pypi_entry(lock["entry"])):
+            check_start("this package", program=program)
     root.mkdir(parents=True)
     try:
         if lock["kind"] == "npm":
@@ -591,10 +617,14 @@ def _install_pypi(lock: dict, root: Path, check: Callable[[], None]) -> str:
     _run([uv, "venv", str(venv), "--python", PYTHON], env=_uv_env(), timeout=600, check=check)
     _run([uv, "pip", "install", "--python", str(_venv_python(venv)), "--require-hashes", "--no-deps", "--only-binary", ":all:",
           "--index-url", PYPI_INDEX, "-r", str(root / "requirements.txt")], env=_uv_env(), timeout=900, check=check)
-    entry = ("Scripts/" + lock["entry"] + ".exe") if sys.platform == "win32" else "bin/" + lock["entry"]
-    if not (venv / entry).is_file():
+    entry = _pypi_entry(lock["entry"])
+    if not (root / entry).is_file():
         raise ValueError("mcp_package_entry_missing")
-    return "site/" + entry
+    return entry
+
+
+def _pypi_entry(name: str) -> str:
+    return "site/" + (("Scripts/" + name + ".exe") if sys.platform == "win32" else "bin/" + name)
 
 
 def reviewed_launch(owner_id: str, preview_id: str, cfg: dict, digest: str) -> dict:
@@ -615,7 +645,7 @@ def reviewed_launch(owner_id: str, preview_id: str, cfg: dict, digest: str) -> d
 def bundle_root(cfg: dict) -> str:
     """The unpacked folder a bundle's own variables name as ``{bundle}`` (``PYTHONPATH={bundle}/lib``)."""
     launch = cfg.get("managed_launch") or {}
-    return str(_folder(launch["id"])) if kind(cfg) == "mcpb" and re.fullmatch(r"[a-f0-9]{32}", str(launch.get("id", ""))) else ""
+    return str(_folder(launch["id"])) if kind(cfg) == "mcpb" and _PACKAGE_ID.fullmatch(str(launch.get("id", ""))) else ""
 
 
 def resolve_launch(cfg: dict, *, args: list[str] | None = None) -> tuple[str, list[str]] | None:
@@ -629,7 +659,7 @@ def resolve_launch(cfg: dict, *, args: list[str] | None = None) -> tuple[str, li
     if found == "npm":
         requirement(cfg)
     launch = cfg.get("managed_launch", {})
-    if (not re.fullmatch(r"[a-f0-9]{32}", str(launch.get("id", ""))) or launch.get("binding") != binding("", cfg)
+    if (not _PACKAGE_ID.fullmatch(str(launch.get("id", ""))) or launch.get("binding") != binding("", cfg)
             or launch.get("kind", "npm") != found):
         raise ValueError("mcp_package_preparation_required")
     extra = launch["args"] if args is None else args

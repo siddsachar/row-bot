@@ -589,6 +589,7 @@ export default function SettingRoute() {
                       })
                     }
                     onSubscriptionOption={setSelectedSubscriptionOption}
+                    chatgptAccounts={controller}
                     hideCustom={Boolean(providerConfigurationOwner?.get())}
                     hideLocal={Boolean(settingsSnapshot?.system.hosted_by)}
                     localAbove
@@ -682,7 +683,9 @@ export default function SettingRoute() {
                 title={
                   selectedSubscription.provider === 'codex'
                     ? 'ChatGPT / Codex'
-                    : 'xAI Grok'
+                    : selectedSubscription.provider === 'chatgpt_siwc'
+                      ? 'ChatGPT (official)'
+                      : 'xAI Grok'
                 }
                 description=""
                 onOpenChange={(open) => {
@@ -694,7 +697,8 @@ export default function SettingRoute() {
                     compact
                     titled
                     initialProvider={
-                      selectedSubscription.provider as 'codex' | 'xai_oauth'
+                      selectedSubscription.provider as
+                        'codex' | 'chatgpt_siwc' | 'xai_oauth'
                     }
                     initialAction={selectedSubscription.action}
                     signInExpired={selectedSubscription.expired}

@@ -2762,10 +2762,21 @@ def _s6_stream(text: str, config: dict):
 
 
 def _goal_verifier(goal, _context):
-    """A goal's second step completes it; the first asks for one more."""
-    if int(goal.get("turns_used") or 0) >= 2:
-        return {"verdict": "complete", "reason": "Fixture goal: both steps are done."}
-    return {"verdict": "continue", "reason": "Fixture goal: one more step."}
+    """Asked only when a step says the goal is done (5.6 K2): it agrees."""
+    return {"verdict": "complete", "reason": "Fixture goal: both steps are done."}
+
+
+def _goal_step_reports(thread_id: str) -> None:
+    """What a goal step says with goal_update: the first a step forward, the second that it's done."""
+    from row_bot import goals as goal_owner
+
+    current = goal_owner.get_current_goal(thread_id)
+    if not current or current.get("status") != "active":
+        return
+    if int(current.get("turns_used") or 0) >= 1:
+        goal_owner.update_goal_progress(thread_id=thread_id, status="completed", progress="Both steps are done.")
+    else:
+        goal_owner.update_goal_progress(thread_id=thread_id, progress="Fixture goal: the first step is done.")
 
 
 # ── N7: Several X accounts, named on every post ────────────────────────────
@@ -4467,9 +4478,10 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         yield from _s2_stream(text, config)
         return
     if (text.startswith("[Goal mode started]") or text.startswith("[Goal continuation]")) and "approval" not in text:
-        # One goal step finishes at once; the real goal owner counts it and
-        # the scripted verifier (_goal_verifier) decides what happens next.
+        # One goal step finishes at once, saying what it did; the real goal owner counts it, and the
+        # scripted verifier (_goal_verifier) judges the step that says it's done.
         call = predecessor._record("submit", config, "goal-step")
+        _goal_step_reports(call["conversation_id"])
         try:
             yield from _natural_final(call, call["conversation_id"], "Goal step done.", "goal")
         finally:
@@ -6462,6 +6474,40 @@ def sb4_chatgpt_sign_in(on: int = 1, x_fixture_token: str = Header(default="")) 
     return {"ready": True}
 
 
+
+@app.post("/__c1_fixture/chatgpt-both")
+def c1_chatgpt_both(official: int = 1, x_fixture_token: str = Header(default="")) -> dict:
+    """ChatGPT's two ways in, both signed in (C1): synthetic Codex and official sign-ins in the in-memory keychain,
+    the official one with one listed model and its plan notice still unread; ``official=0``: Codex only."""
+    sb4_chatgpt_sign_in(1, x_fixture_token)
+    from row_bot.providers import chatgpt_siwc
+    from row_bot.providers.config import update_provider_config
+    from row_bot.providers.models import ModelInfo, TransportMode
+    from row_bot import models as model_lists
+    from row_bot.providers import codex
+    from row_bot.providers.catalog import model_info_to_cache_entry
+    # Codex's list as its refresh saves it, without the network: its chat models (codex.list_codex_model_infos)
+    # and, beside them, the image model its list leaves out (models._fetch_codex_models).
+    infos = codex.list_codex_model_infos_for_status()
+    codex._save_codex_catalog_cache(infos)
+    infos = [*infos, *model_lists._documented_media_model_infos("codex", {info.model_id for info in infos})]
+    model_lists._replace_provider_cloud_cache_entries(
+        "codex", {info.selection_ref: model_info_to_cache_entry(info) for info in infos})
+    if not official:
+        update_provider_config(lambda cfg: cfg.setdefault("providers", {}).pop("chatgpt_siwc", None))
+        return {"ready": True}
+
+    chatgpt_siwc.save_chatgpt_siwc_oauth_tokens(chatgpt_siwc.SIWCTokenSet(
+        access_token="synthetic-browser-official-access", refresh_token="synthetic-browser-official-refresh",
+        id_token="synthetic-browser-official-id", expires_at="2030-01-01T00:00:00+00:00",
+        client_id="oaiapp_synthetic_browser", subject="synthetic-browser-subject", scopes=chatgpt_siwc.SIWC_SCOPES))
+    chatgpt_siwc._save_catalog_cache([ModelInfo(
+        provider_id="chatgpt_siwc", model_id="gpt-5.5", display_name="GPT-5.5", context_window=272000,
+        transport=TransportMode.OPENAI_RESPONSES, tool_calling=True, streaming=True,
+        risk_label="subscription")])
+    update_provider_config(lambda cfg: cfg["providers"]["chatgpt_siwc"].pop("notice_seen", None))
+    return {"ready": True}
+
 @app.post("/__sb4_fixture/sandboxes/clear")
 def sb4_sandboxes_clear(x_fixture_token: str = Header(default="")) -> dict:
     """No sandbox left: each sandboxes spec makes its own, and one a failed test left would show twice in the next."""
@@ -6510,6 +6556,9 @@ def p4_subscriptions(x_fixture_token: str = Header(default="")) -> dict:
         return SimpleNamespace()
     flows = SubscriptionFlows(client_factory=lambda _guard: Client(), listener=listener)
     def module(provider):
+        if provider == 'chatgpt_siwc':  # Its account actions (Got it, Sign out) run as they are; no sign-in here.
+            from row_bot.providers import chatgpt_siwc
+            return chatgpt_siwc
         real = {'codex': codex, 'xai_oauth': xai_oauth}[provider]
         synthetic = SimpleNamespace(**{name: getattr(real, name) for name in dir(real) if not name.startswith('__')})
         flow = SimpleNamespace(verification_uri='https://example.invalid/device' if provider == 'codex' else None,
@@ -7156,10 +7205,11 @@ def _e1_save_endpoint() -> None:
 
 
 @app.post("/__e1_fixture/local-runtime/{state}")
-def e1_local_runtime(state: str, done: float = 0.0, failure: str = "", found: str = "",
+def e1_local_runtime(state: str, done: float = 0.0, failure: str = "", found: str = "", fits: int | None = None,
                      x_fixture_token: str = Header(default="")) -> dict:
     """fresh: nothing downloaded; downloading (done GB); installed: Qwen3.8 27B 2-bit ready; found: only
-    ``found``; restore: unavailable and nothing found. ``found=lmstudio`` lists LM Studio as running."""
+    ``found``; restore: unavailable and nothing found. ``found=lmstudio`` lists LM Studio as running.
+    failed: ``failure`` is the reason, ``fits`` its fits_characters (a folder path too long for Windows)."""
     predecessor._authorize(x_fixture_token)
     from row_bot.providers import custom
 
@@ -7173,7 +7223,8 @@ def e1_local_runtime(state: str, done: float = 0.0, failure: str = "", found: st
         _e1_state.update(state="installed", installed=[_E1_PICK], failure=None)
         _e1_save_endpoint()
     elif state == "failed":
-        _e1_state.update(state="failed", failure={"reason": failure or "network"})
+        _e1_state.update(state="failed", failure={"reason": failure or "network",
+                                                  **({"fits_characters": fits} if fits is not None else {})})
     elif state == "restore":
         _e1_state.update(state="unavailable", done=0, installed=[], failure=None, found=[])
         if custom.get_custom_endpoint("llamacpp") is not None:
@@ -8845,7 +8896,8 @@ _L3B_CHAT = "l3b-policies"
 
 
 def _l3b_change(kind: str, title: str, work: str, text: str, *, state: str, test: dict | None = None,
-                status: str = "draft", slot: str = "", why: dict | None = None, never: bool = False) -> str:
+                status: str = "draft", slot: str = "", why: dict | None = None, never: bool = False,
+                new_chats: int | None = None) -> str:
     from row_bot import evolution
 
     learning = {"issue": f"{work}:l3b-{title[:12]}", "attempt_id": None, "kind_of_work": work, "state": state,
@@ -8854,6 +8906,8 @@ def _l3b_change(kind: str, title: str, work: str, text: str, *, state: str, test
                                "imported": 0}}
     if test is not None:
         learning["test"] = test
+    if new_chats is not None:
+        learning["new_chats"] = new_chats
     payload = {"text": text, "kind_of_work": work, "learning": learning, **({"slot": slot} if slot else {})}
     return str(evolution.create_proposal(insight_ids=[], proposal_type=kind, title=title, rationale="Fixture.",
                                          status=status, payload=payload, dedupe=False)["id"])
@@ -8954,6 +9008,38 @@ def _l3b_too_small() -> None:
                 state="not_better", status="rejected", slot="guidance", test=test,
                 why={"chats": 8, "corrections": 8, "held_back": 4, "stops": 0, "retries": 0, "denials": 0,
                      "failures": 0, "imported": 0})
+
+
+def _l3b_too_small_gain() -> None:
+    """X10: a way of working that did better on 3 tasks from 3 chats, too few to tell a gain from chance, so it
+    waits under Testing (never Ready) until new chats like it come (Test now waits for them too); one that has 2 new
+    chats like it since, so Test now runs it on them; and a lesson Row-Bot saved for itself, queued to test, never
+    used by itself because Row-Bot saved it."""
+
+    from row_bot import knowledge_graph
+    from row_bot.learning import changes
+
+    def too_small(label: str) -> dict:
+        test = _l3b_test(label, 3, 0, 3, verdict="too_few", difference=1.0)
+        test["rows"] = test["rows"][:1]
+        test["too_small"] = True
+        test["own"]["clusters"] = 3
+        test["own_chats"] = 0
+        test["note"] = "Testing used 90K tokens · Small test, so expect some variation."
+        return test
+
+    why = {"chats": 3, "corrections": 3, "held_back": 3, "stops": 0, "retries": 0, "denials": 0, "failures": 0,
+           "imported": 0}
+    _l3b_change("behaviour", "Confirm the meeting room first", "tool_workflows",
+                "Before booking a meeting, check the room is free and say which room you booked.",
+                state="waiting_to_test", slot="tool_guidance", test=too_small("Tool workflows it hadn’t seen"),
+                why=why, new_chats=0)
+    _l3b_change("lesson", "Name the rota version", "document_lookups",
+                "When answering from the rota, say which version of it you used.", state="waiting_to_test",
+                test=too_small("Document lookups it hadn’t seen"), why=why, new_chats=2)
+    memory = knowledge_graph.save_entity("self_knowledge", "Browser: wait for the login form",
+                                         "Wait for the login form to finish loading before typing.")
+    changes.draft_saved_lesson(str(memory["id"]))
 
 
 # L-c: two of the person's skills, each with a skill edit Learning drafted against what it says.
@@ -9065,6 +9151,8 @@ def l3b_learning(action: str, x_fixture_token: str = Header(default="")) -> dict
         _l3b_saved_lesson()
     elif action == "too_small":
         _l3b_too_small()
+    elif action == "too_small_gain":
+        _l3b_too_small_gain()
     elif action == "restore":
         _l3b_restore()
     else:

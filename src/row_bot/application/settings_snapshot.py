@@ -627,7 +627,17 @@ def _voice(root: Path) -> dict[str, Any]:
         "whisper_options": _choice_rows(_WHISPER_OPTIONS),
         "realtime_voice_options": _choice_rows(_REALTIME_VOICE_OPTIONS),
         "tts_voice_options": _choice_rows(_TTS_VOICE_OPTIONS),
+        "say_to_run": _say_to_run(),
     }
+
+
+def _say_to_run() -> list[dict[str, str]]:
+    """Every Say to run phrase, each with the item it runs and why it does nothing now."""
+    from row_bot.voice.phrases import in_use
+
+    return [{"phrase": phrase.text[:256], "kind": phrase.kind, "item_id": phrase.item_id,
+             "name": phrase.name[:256], "icon": phrase.icon[:32], "reason": phrase.reason}
+            for phrase in in_use()[:600]]
 
 
 def _system(
@@ -1808,6 +1818,7 @@ def _preferences(root: Path) -> dict[str, Any]:
         },
         "window_mode": window_mode,
         "desktop_notifications": user.get("desktop_notifications") is not False,
+        "keep_awake": user.get("keep_awake") is not False,
         "dream_cycle": {
             "enabled": dream.get("enabled") is not False,
             "window_start": start,
@@ -1938,6 +1949,7 @@ SETTING_DEFAULTS: dict[str, dict[str, Any]] = {
         "identity.self_improvement_enabled": True,
         "window_mode": "native",
         "desktop_notifications": True,
+        "keep_awake": True,
         "dream_cycle.enabled": True,
         "dream_cycle.window_start": 1,
         "dream_cycle.window_end": 5,

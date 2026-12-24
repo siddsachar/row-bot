@@ -1136,6 +1136,8 @@ def _friendly_api_error(exc_str: str, model_name: str | None = None) -> str:
         return f"⚠️ {exc_str}"
     if "grok's usage limit is reached" in s:
         return f"⚠️ {exc_str}"  # So does Grok's, with where to see when it resets.
+    if "your chatgpt plan" in s or "official chatgpt sign-in" in s or "use its plan in other apps" in s:
+        return f"⚠️ {exc_str}"  # And ChatGPT's official route (C1), with where to manage usage or what to use.
     from row_bot.providers.transports.local_silence import is_local_silence
 
     if is_local_silence(exc_str):
@@ -6749,6 +6751,11 @@ HELPER_TOOLS = frozenset({"agent_stop", "agent_status", "agent_wait"})
 PAGE_TOOLS = frozenset({"page_update", "page_read"})
 PROCESS_TOOLS = frozenset({"check_process", "stop_process"})
 WAIT_TOOLS = frozenset({"waits", "wait_stop"})
+# Keep going's steps record what they did with goal_update (5.6 K2): bound while the chat has a run going, not
+# reached through tool_search at every first step.
+GOAL_TOOLS = frozenset({"goal_update", "goal_status"})
+# A project's coordinator starts and lists its chats without searching for the tools (5.6 K2).
+COORDINATOR_TOOLS = frozenset({"conversation_start", "conversation_links"})
 
 
 def _helper_running_here() -> bool:
@@ -6764,11 +6771,11 @@ def _helper_running_here() -> bool:
 
 def _state_tools_here() -> frozenset[str]:
     """The follow-ups this chat binds because their state exists: a helper running (J6), a page, a process, a
-    wait."""
+    wait, a Keep going run."""
     thread_id = _current_thread_id_var.get("")
     if not thread_id:
         return frozenset()
-    from row_bot import background_processes, pages, waits
+    from row_bot import background_processes, goals, pages, waits
 
     bound = set(HELPER_TOOLS) if _helper_running_here() else set()
     if pages.list_pages(thread_id):
@@ -6777,6 +6784,8 @@ def _state_tools_here() -> frozenset[str]:
         bound |= PROCESS_TOOLS
     if waits.waiting(thread_id):
         bound |= WAIT_TOOLS
+    if goals.get_current_goal(thread_id):
+        bound |= GOAL_TOOLS
     return frozenset(bound)
 
 
@@ -7283,7 +7292,10 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
     # A chat whose project instructions the prompt cut reads the rest with project_info (5.6 Projects P3).
     from row_bot.chat_project_prompt import block_for as _project_block_for
 
-    project_info_bound = _project_block_for(get_current_thread_id(), context_window=effective_context).cut
+    project_block = _project_block_for(get_current_thread_id(), context_window=effective_context)
+    project_info_bound = project_block.cut
+    if defer_rarely_used and project_block.coordinator:
+        kept_bound = StickyMedia(groups=kept_bound.groups, tools=kept_bound.tools | COORDINATOR_TOOLS)
     if not has_code_folder and "developer" in enabled_tool_names:
         # Developer tools work only on a code folder (F34); one bound mid-turn is used by the turn after,
         # a configuration change like any other (one new tool list).

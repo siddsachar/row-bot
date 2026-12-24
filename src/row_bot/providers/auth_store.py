@@ -39,7 +39,7 @@ PROVIDER_API_KEY_ENV: dict[str, str] = {
 # One OpenCode key serves the Console and Go (O6): Go uses the Console's while it has none of its own.
 SHARED_API_KEYS = {"opencode_go": "opencode_zen"}
 PROVIDER_SECRET_CHUNK_SIZE = 512
-OAUTH_PROVIDER_IDS = frozenset({"codex", "xai_oauth"})
+OAUTH_PROVIDER_IDS = frozenset({"codex", "chatgpt_siwc", "xai_oauth"})
 OAUTH_SECRET_NAMES = ("access_token", "refresh_token", "id_token", "user_id", "account")
 CHUNK_MARKER_SUFFIX = "__chunks"
 CHUNK_VALUE_PREFIX = "v1:"

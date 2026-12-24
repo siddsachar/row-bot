@@ -307,6 +307,8 @@ export class ClientController {
   private draftRevisions = new Map<string, string>();
   private draftWrites = new Set<string>();
   private dirtyDrafts = new Set<string>();
+  /** Edits made here, per chat: a draft read back from the server is none. */
+  private draftEditCounts = new Map<string, number>();
   private draftStates = new Map<string, ClientState['draftStatus']>();
   private seen = new Set<string>();
   private sequences = new Map<string, bigint>();
@@ -2219,6 +2221,14 @@ export class ClientController {
   getDraft(id: string) {
     return this.drafts.get(id) ?? { text: '', attachments: [] };
   }
+  /**
+   * How many times this window changed the chat's draft. A draft read back
+   * from the server or adopted from another window never counts, so a change
+   * in it says the person (or this app for them) wrote something here.
+   */
+  draftEdits(id: string): number {
+    return this.draftEditCounts.get(id) ?? 0;
+  }
   private trimCleanDrafts(): void {
     // The retained server draft remains authoritative. Keep the selected draft
     // and at most 31 other clean drafts; never evict unsaved or active work.
@@ -2246,6 +2256,7 @@ export class ClientController {
   ): void {
     if (draft.text.length > 200000 || draft.attachments.length > 32) return;
     this.drafts.set(id, draft);
+    this.draftEditCounts.set(id, this.draftEdits(id) + 1);
     this.dirtyDrafts.add(id);
     this.setDraftStatus(id, 'saving');
     void this.saveDraft(id);
@@ -3651,6 +3662,18 @@ export class ClientController {
     this.query(() => this.transport.applyMigration?.(command, signal));
   migrationReceipt = (commandId: string, signal?: AbortSignal) =>
     this.query(() => this.transport.migrationReceipt?.(commandId, signal));
+  restoreMigrationKey = (
+    commandId: string,
+    itemId: string,
+    signal?: AbortSignal,
+  ) =>
+    this.query(() =>
+      this.transport.restoreMigrationKey?.(
+        commandId,
+        { item_id: itemId },
+        signal,
+      ),
+    );
   githubAccess = (signal?: AbortSignal) =>
     this.query(() => this.transport.githubAccess?.(signal));
   githubAccessCommand = (command: GitHubAccessCommand, signal?: AbortSignal) =>

@@ -55,6 +55,7 @@ PLATFORM_SENSITIVE = frozenset({
     "row_bot.updates.switcher",
     "row_bot.updates.legacy",
     "row_bot.window_foreground",
+    "row_bot.windows_start_paths",
 })
 # Not app lanes: docs tooling runs in docs.yml, e2e is opt-in, browser holds harnesses.
 OUTSIDE_APP_LANES = ("docs", "marketing", "e2e", "browser")

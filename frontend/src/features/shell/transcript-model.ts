@@ -940,3 +940,41 @@ export function answerStreaming(
     BigInt(last.render_revision) > BigInt(latest.event.projection_revision)
   );
 }
+
+/**
+ * Each message's key. A saved answer takes the key of the live row it
+ * replaced, as the server says (`live_row_id`), so it is not drawn anew as it
+ * settles: what it shows (a playing video, a selection) stays. Its own ID
+ * when that key is taken.
+ *
+ * A message keeps the key it had (`previous`, by row ID) while no other
+ * message holds it: a key that changed would draw it anew. A saved answer
+ * shown beside its live row for a moment keeps its own ID once the live row
+ * goes, or its visual would load a second time.
+ */
+export function messageKeys(
+  items: readonly TranscriptItem[],
+  previous: ReadonlyMap<string, string> = new Map(),
+): string[] {
+  const ids = new Set(items.map((item) => item.row.id));
+  const used = new Set<string>();
+  const kept = items.map(({ row }) => {
+    const key = previous.get(row.id);
+    if (!key || used.has(key) || (key !== row.id && ids.has(key)))
+      return undefined;
+    used.add(key);
+    return key;
+  });
+  return items.map(({ row }, index) => {
+    const had = kept[index];
+    if (had) return had;
+    const key =
+      row.live_row_id && !ids.has(row.live_row_id) && !used.has(row.live_row_id)
+        ? row.live_row_id
+        : !used.has(row.id)
+          ? row.id
+          : `${row.id}:${index}`;
+    used.add(key);
+    return key;
+  });
+}

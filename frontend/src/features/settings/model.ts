@@ -300,6 +300,12 @@ export const settingsRows: SettingsRow[] = [
     keywords: 'notify alerts sound toast workflow finished timer approval',
   },
   {
+    leaf: 'preferences',
+    anchor: 'keep_awake',
+    label: 'Keep the computer awake',
+    keywords: 'keep going sleep awake power plugged in goal',
+  },
+  {
     leaf: 'knowledge',
     anchor: 'dream-cycle',
     label: 'Dream Cycle',
@@ -440,6 +446,12 @@ export const settingsRows: SettingsRow[] = [
     anchor: 'vision-model',
     label: 'Vision model',
     keywords: 'camera images screenshots see look',
+  },
+  {
+    leaf: 'models',
+    anchor: 'video-watch',
+    label: 'Watch videos with',
+    keywords: 'video watch astra native sound',
   },
   {
     leaf: 'models',

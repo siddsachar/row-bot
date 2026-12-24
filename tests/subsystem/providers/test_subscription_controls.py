@@ -10,7 +10,7 @@ from uuid import uuid4
 import pytest
 
 from row_bot.application import subscription_controls as controls
-from row_bot.providers import codex, xai_oauth, config, auth_store
+from row_bot.providers import chatgpt_siwc, codex, xai_oauth, config, auth_store
 from row_bot.runtime import admissions
 from tests.subsystem.providers.test_provider_settings_controls import store as store
 
@@ -24,10 +24,16 @@ class Client:
         self.closed.set()
 
 
+START = {"codex": "start_codex_device_flow", "chatgpt_siwc": "start_chatgpt_siwc_flow",
+         "xai_oauth": "start_xai_oauth_flow"}
+EXCHANGE = {"codex": "exchange_codex_device_authorization", "chatgpt_siwc": "exchange_chatgpt_siwc_authorization",
+            "xai_oauth": "exchange_xai_oauth_authorization"}
+
+
 @pytest.fixture(params=controls.PROVIDERS)
 def account(request, store, monkeypatch):
     provider = request.param
-    real = {"codex": codex, "xai_oauth": xai_oauth}[provider]
+    real = {"codex": codex, "chatgpt_siwc": chatgpt_siwc, "xai_oauth": xai_oauth}[provider]
     calls = []
     flow = SimpleNamespace(verification_uri="https://example.invalid/device" if provider == "codex" else None,
         authorization_url="https://example.invalid/authorize?state=synthetic", user_code="SYNTHETIC" if provider == "codex" else None,
@@ -39,12 +45,19 @@ def account(request, store, monkeypatch):
         return flow
     def exchange(*_a, **_kw):
         calls.append("exchange")
+        if provider == "chatgpt_siwc":
+            return chatgpt_siwc.SIWCTokenSet("synthetic-access", "synthetic-refresh", "synthetic-id",
+                                             "2030-01-01T00:00:00+00:00", "oaiapp_synthetic", "synthetic-subject",
+                                             chatgpt_siwc.SIWC_SCOPES)
         token_class = codex.CodexTokenSet if provider == "codex" else xai_oauth.XAIOAuthTokenSet
         return token_class(access_token="synthetic-access", refresh_token="synthetic-refresh", account_id="synthetic-account")
-    setattr(module, {"codex": "start_codex_device_flow", "xai_oauth": "start_xai_oauth_flow"}[provider], start)
-    setattr(module, {"codex": "exchange_codex_device_authorization", "xai_oauth": "exchange_xai_oauth_authorization"}[provider], exchange)
+    setattr(module, START[provider], start)
+    setattr(module, EXCHANGE[provider], exchange)
     module.poll_codex_device_authorization = lambda *_a, **_kw: SimpleNamespace()
     module.authorization_from_xai_oauth_callback = lambda *_a: SimpleNamespace()
+    module.authorization_from_chatgpt_siwc_callback = lambda *_a: SimpleNamespace()
+    # Signing out of the official route asks OpenAI to revoke first; nothing here reaches it.
+    monkeypatch.setattr(chatgpt_siwc, "revoke_chatgpt_siwc_token", lambda *_a, **_kw: True)
     clients = []
     def factory(_guard):
         value = Client()
@@ -103,7 +116,7 @@ def test_passive_account_views_have_no_secrets_runtime_or_effects(account, store
     before = config.CONFIG_PATH.read_bytes()
     monkeypatch.setattr(auth_store, "get_provider_secret", lambda *_a, **_kw: pytest.fail("No secret reads"))
     snapshot = controls.read_accounts()
-    assert len(snapshot.accounts) == 2 and all(item.runtime_state == "unknown" for item in snapshot.accounts)
+    assert len(snapshot.accounts) == 3 and all(item.runtime_state == "unknown" for item in snapshot.accounts)
     assert calls == [] and config.CONFIG_PATH.read_bytes() == before
     assert "private" not in json.dumps(asdict(snapshot))
 
@@ -140,7 +153,7 @@ def test_a_locked_keychain_stops_a_sign_in_before_it_starts(account, monkeypatch
             execute(owner, command(provider))
     assert calls == [] and not owner._flows
     start = execute(owner, command(provider))
-    if provider == "xai_oauth":
+    if provider in controls.LOOPBACK:
         _wait_listener(account)
     assert start["flow"]["state"] in {"waiting", "starting"}
 
@@ -149,7 +162,7 @@ def test_a_sign_in_the_keychain_refuses_ends_without_blocking_the_next(account, 
     from row_bot import secret_store
     provider, owner, module, calls, *_ = account
     start = execute(owner, command(provider))
-    if provider == "xai_oauth":
+    if provider in controls.LOOPBACK:
         _wait_listener(account)
     name = "save_xai_oauth_tokens" if provider == "xai_oauth" else f"save_{provider}_oauth_tokens"
 
@@ -162,7 +175,7 @@ def test_a_sign_in_the_keychain_refuses_ends_without_blocking_the_next(account, 
             finish(account, start["flow"])
     assert controls.read_accounts().accounts[controls.PROVIDERS.index(provider)].saved_state == "disconnected"
     again = execute(owner, command(provider))  # Not "subscription_busy": the refused sign-in ended.
-    if provider == "xai_oauth":
+    if provider in controls.LOOPBACK:
         _wait_listener(account)
     assert again["flow"]["flow_id"] != start["flow"]["flow_id"]
 
@@ -171,7 +184,7 @@ def test_explicit_signin_publishes_once_and_durable_receipt_is_redacted(account)
     provider, owner, _, calls, _, listener_done = account
     cmd = command(provider)
     start = execute(owner, cmd)
-    if provider == "xai_oauth":
+    if provider in controls.LOOPBACK:
         _wait_listener(account)
     assert start["flow"]["authorization_url"].startswith("https://") and calls == ["start"]
     result = finish(account, start["flow"])
@@ -259,10 +272,10 @@ def test_wrong_owner_and_epoch_cannot_read_or_submit_flow(account):
 def test_cancel_during_exchange_retains_admission_until_real_return(account, monkeypatch):
     provider, owner, module, calls, clients, listener_done = account
     flow = execute(owner, command(provider))["flow"]
-    if provider == "xai_oauth":
+    if provider in controls.LOOPBACK:
         _wait_listener(account)
     arrived, release = Event(), Event()
-    name = {"codex": "exchange_codex_device_authorization", "xai_oauth": "exchange_xai_oauth_authorization"}[provider]
+    name = EXCHANGE[provider]
     original = getattr(module, name)
     def wait(*args, **kwargs):
         arrived.set()
@@ -298,9 +311,9 @@ def test_flow_review_binds_exact_identity(account):
 def test_uncertain_exchange_is_not_replayed(account, monkeypatch):
     provider, owner, module, calls, _, listener_done = account
     flow = execute(owner, command(provider))["flow"]
-    if provider == "xai_oauth":
+    if provider in controls.LOOPBACK:
         _wait_listener(account)
-    name = {"codex": "exchange_codex_device_authorization", "xai_oauth": "exchange_xai_oauth_authorization"}[provider]
+    name = EXCHANGE[provider]
     def fail(*_a, **_kw):
         calls.append("uncertain-exchange")
         raise OSError("synthetic lost reply")
@@ -317,7 +330,7 @@ def test_uncertain_exchange_is_not_replayed(account, monkeypatch):
 def test_publication_failure_reuses_held_tokens_without_second_exchange(account, monkeypatch):
     provider, owner, _, calls, _, listener_done = account
     flow = execute(owner, command(provider))["flow"]
-    if provider == "xai_oauth":
+    if provider in controls.LOOPBACK:
         _wait_listener(account)
     operation = "check"
     cmd = command(provider, operation, flow, "synthetic-code" if operation == "submit" else None)
@@ -333,7 +346,7 @@ def test_publication_failure_reuses_held_tokens_without_second_exchange(account,
 def test_passive_published_receipt_and_exact_recovery_do_not_reexchange(account, monkeypatch):
     provider, owner, _, calls, _, listener_done = account
     flow = execute(owner, command(provider))["flow"]
-    if provider == "xai_oauth":
+    if provider in controls.LOOPBACK:
         _wait_listener(account)
     operation = "check"
     cmd = command(provider, operation, flow, "synthetic-code" if operation == "submit" else None)
@@ -353,11 +366,17 @@ def test_passive_published_receipt_and_exact_recovery_do_not_reexchange(account,
 def test_explicit_disconnect_and_restore_preserve_original_bytes(account):
     provider, owner, _, calls, _, listener_done = account
     flow = execute(owner, command(provider))["flow"]
-    if provider == "xai_oauth":
+    if provider in controls.LOOPBACK:
         _wait_listener(account)
     finish(account, flow)
     execute(owner, command(provider, "disconnect"))
     assert not auth_store.get_provider_secret(provider, "access_token")
+    if provider == "chatgpt_siwc":
+        # The official route revoked it at OpenAI: nothing is kept to bring back.
+        with pytest.raises(controls.SubscriptionError, match="subscription_recovery_unavailable"):
+            execute(owner, command(provider, "restore"))
+        assert not auth_store.get_provider_secret(provider, "refresh_token")
+        return
     restored = execute(owner, command(provider, "restore"))
     assert restored["status"] == "completed" and auth_store.get_provider_secret(provider, "access_token") == "synthetic-access"
     assert calls.count("exchange") == 1
@@ -372,7 +391,7 @@ def test_cold_subscription_snapshot_creates_nothing(tmp_path):
 from pathlib import Path
 import os,sys
 from row_bot.application.subscription_controls import read_accounts
-assert len(read_accounts().accounts) == 2
+assert len(read_accounts().accounts) == 3
 assert 'row_bot.api_keys' not in sys.modules
 assert not Path(os.environ['ROW_BOT_DATA_DIR']).exists()
 """
@@ -440,7 +459,7 @@ def test_original_start_cancel_during_admission_wait_retains_real_drain(account,
 def test_original_start_cancel_during_provider_wait_and_wrong_owner_denial(account, monkeypatch):
     provider, owner, module, calls, *_ = account
     arrived, release = Event(), Event()
-    name = {"codex": "start_codex_device_flow", "xai_oauth": "start_xai_oauth_flow"}[provider]
+    name = START[provider]
     original = getattr(module, name)
     def waiting(**kwargs):
         arrived.set()
@@ -467,7 +486,7 @@ def test_original_start_cancel_during_provider_wait_and_wrong_owner_denial(accou
 def test_cancel_after_publication_reports_connected_not_cancelled(account, monkeypatch):
     provider, owner, _, _, _, listener_done = account
     flow = execute(owner, command(provider))["flow"]
-    if provider == "xai_oauth":
+    if provider in controls.LOOPBACK:
         _wait_listener(account)
     arrived, release = Event(), Event()
     def after_publication():
@@ -610,3 +629,22 @@ def test_a_second_connect_from_the_same_window_picks_up_its_waiting_sign_in(acco
     now[0] += 600 - controls.REUSE_SECONDS + 1
     newer = execute(owner, command(provider))["flow"]
     assert newer["flow_id"] != first["flow_id"] and calls.count("start") == 2
+
+
+def test_the_official_routes_plan_notice_shows_until_it_is_read_once(account):
+    """C1: OpenAI's programme asks for a one-time "You're using your ChatGPT plan"; Got it is an explicit action."""
+    provider, owner, *_ = account
+    if provider != "chatgpt_siwc":
+        with pytest.raises(controls.SubscriptionError, match="invalid_command"):
+            execute(owner, command(provider, "acknowledge"))
+        return
+    flow = execute(owner, command(provider))["flow"]
+    _wait_listener(account)
+    finish(account, flow)
+    official = lambda: controls.read_accounts().accounts[controls.PROVIDERS.index(provider)]  # noqa: E731
+    assert official().notice == "plan_notice"
+
+    result = execute(owner, command(provider, "acknowledge"))
+
+    assert result["status"] == "completed"
+    assert official().notice is None and official().saved_state == "saved"

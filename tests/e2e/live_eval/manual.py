@@ -101,11 +101,11 @@ MANUAL_CHECKS: tuple[ManualCheck, ...] = (
         "(replayed reasoning is accepted).",
     ),
     ManualCheck(
-        "goals-paused-on-launch", "C3",
-        "Quit Row-Bot while a goal runs and start it again; separately, point a goal's verifier at an unavailable "
+        "keep-going-after-restart", "C3",
+        "Quit Row-Bot while Keep going runs and start it again; separately, point its verifier at an unavailable "
         "model.",
-        "The goal comes back paused with one 'Goals paused' notice and Resume continues it; the broken verifier "
-        "pauses the goal after 2 turns with a notification.",
+        "The run carries on from its last step with 'Carried on after Row-Bot restarted' in the chat; the broken "
+        "verifier hands the run back after 2 done claims with a notification.",
     ),
     ManualCheck(
         "plugin-image-result", "D2",

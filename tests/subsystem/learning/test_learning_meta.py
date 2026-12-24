@@ -312,7 +312,8 @@ def test_the_winner_switches_by_itself_with_undo_and_a_morning_line(world, store
 @pytest.mark.parametrize("world", ["five_chats"], indirect=True)
 def test_a_gain_judged_on_too_few_chats_to_tell_never_switches_the_method(world, store, clock, monkeypatch):
     # The same challenger that wins on 30 chats (above) judged on 30 problems from 5 chats: too few to tell a gain from
-    # chance, so it isn't better, and the trial ends as a tie does.
+    # chance, so it isn't better, and the trial ends as a tie does. Its change is tested but not accepted: the test
+    # itself already says too few to tell (X10), before the trial's own judging.
     assert evaluation.MIN_CLUSTERS_TO_TELL > 5
     challenger_says(monkeypatch)
     quiet_first(store)
@@ -321,12 +322,51 @@ def test_a_gain_judged_on_too_few_chats_to_tell_never_switches_the_method(world,
 
     [summary] = archive.trials(store)
     by_role = {arm["role"]: arm for arm in summary["arms"]}
-    assert summary["problems"] == 30 and by_role["challenger"]["accepted"] == 1
+    assert summary["problems"] == 30
+    assert by_role["challenger"]["tested"] == 1 and by_role["challenger"]["accepted"] == 0
     assert by_role["challenger"]["better"] == 0 and by_role["challenger"]["yield"] == 0.0
     assert not summary["switched"] and report.switched is None and archive.current(store).version == 1
     challenger = archive.get(store, by_role["challenger"]["release"])
     assert challenger.release.status == "not_used"
     assert store.find("attempt", subkind="strategy")[0].outcome == "not_better"
+
+
+@pytest.mark.parametrize(("clusters", "difference", "expected"), [
+    (evaluation.MIN_CLUSTERS_TO_TELL - 1, 20.0, "too_few"),  # a gain on too few chats isn't better
+    (evaluation.MIN_CLUSTERS_TO_TELL, 20.0, "better"),  # the same gain on enough chats is
+    (evaluation.MIN_CLUSTERS_TO_TELL - 1, -20.0, "worse"),  # a loss stays a loss, however few the chats
+])
+def test_the_trials_own_judging_never_calls_a_gain_on_too_few_chats_better(learning_on, monkeypatch, clusters,
+                                                                         difference, expected):
+    # The trial's own judging is the last guard: even a change its test accepted is judged again, and a gain there
+    # on fewer chats than can tell it from chance is too few, so no switch rests on it.
+    seen: dict[str, object] = {}
+
+    def judge_trial(trial_id, baseline, arms, **kwargs):
+        seen["arms"] = [arm.name for _key, arm in arms]
+        part = {"problems": 30, "difference": difference, "clusters": clusters}
+        return {"problems": 30, "changes": {"change_1": {"by_kind": {"other": part}}}, "tokens": 120,
+                "local_tokens": 0, "stopped": ""}
+
+    class Tester:
+        plan = type("Plan", (), {"task_tokens": 1000})()
+
+        def _main(self):
+            return ""
+
+        def arms(self, proposal, main_ref):
+            return evaluation.Arm("without"), evaluation.Arm("with", guidance=(proposal,))
+
+    monkeypatch.setattr(changes, "context_in_use", lambda **_: ((), ()))
+    monkeypatch.setattr(evaluation, "judge_trial", judge_trial)
+    run = meta.ArmRun(role="challenger", release="rel_1", version=2,
+                      accepted=[{"key": "change_1", "proposal": "Name the rota's version.", "kind_of_work": ""}])
+
+    judged = meta.judge(None, "trial_1", [run], tester=Tester(), meter=None, client=ScriptedClient(model))
+
+    assert seen["arms"] == ["challenger-1"]
+    assert judged["verdicts"] == {"change_1": expected}
+    assert judged["problems"] == 30 and judged["tokens"] == 120 and judged["stopped"] == ""
 
 
 def test_a_tie_keeps_the_method_in_use(world, store, clock, monkeypatch):

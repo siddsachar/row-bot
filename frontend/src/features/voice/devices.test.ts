@@ -446,3 +446,109 @@ it("starts when the browser closes the voice's audio before it resumes, with no 
   }
   expect(stray).toEqual([]);
 });
+
+/** Collect unhandled rejections while *run* goes, and a turn after it. */
+async function strays(run: () => Promise<void>) {
+  const stray: unknown[] = [];
+  const note = (reason: unknown) => stray.push(reason);
+  process.on('unhandledRejection', note);
+  try {
+    await run();
+    await new Promise((settle) => setTimeout(settle, 0));
+  } finally {
+    process.off('unhandledRejection', note);
+  }
+  return stray;
+}
+
+it("ignores WebKit's echo loop candidates that come after the loop closed, with no stray error", async () => {
+  fakeContexts(false);
+  const Base = AudioContext as unknown as new () => object;
+  vi.stubGlobal(
+    'AudioContext',
+    class extends Base {
+      createMediaStreamDestination = () => ({
+        stream: { getTracks: () => [{}] },
+      });
+    },
+  );
+  const peers: {
+    onicecandidate: ((event: { candidate: object | null }) => void) | null;
+    added: number;
+  }[] = [];
+  vi.stubGlobal(
+    'RTCPeerConnection',
+    class {
+      closed = false;
+      added = 0;
+      onicecandidate = null;
+      ontrack: ((event: unknown) => void) | null = null;
+      // Not a vi.fn: a spy handles the promises it returns, hiding a stray one.
+      addIceCandidate = async () => {
+        this.added++;
+        if (this.closed)
+          throw new DOMException('The peer is closed', 'InvalidStateError');
+      };
+      constructor() {
+        peers.push(this);
+      }
+      addTrack() {}
+      createOffer = async () => ({});
+      createAnswer = async () => ({});
+      setLocalDescription = async () => undefined;
+      setRemoteDescription = async () => {
+        this.ontrack?.({ streams: [{}], track: {} });
+      };
+      close() {
+        this.closed = true;
+      }
+    },
+  );
+  // The loop gives up (as when it times out) and closes both peers.
+  vi.stubGlobal(
+    'Audio',
+    class {
+      play = () => Promise.reject(new Error('loopback_timeout'));
+    },
+  );
+  vi.stubGlobal('navigator', {
+    ...navigator,
+    userAgent: 'AppleWebKit Safari',
+    mediaDevices: devices,
+  });
+
+  const stray = await strays(async () => {
+    const audio = new BrowserVoiceAudio();
+    await audio.startCapture({ frame: vi.fn(), level: vi.fn() });
+    // Each side's last candidate arrives late, for a peer already closed.
+    peers.forEach((peer) => peer.onicecandidate?.({ candidate: {} }));
+    peers.forEach((peer) => peer.onicecandidate?.({ candidate: null }));
+    audio.close();
+  });
+
+  expect(peers).toHaveLength(2);
+  expect(peers.map((peer) => peer.added)).toEqual([1, 1]);
+  expect(stray).toEqual([]);
+});
+
+it('gives up on a microphone whose audio could not be set up, with no stray error from closing it', async () => {
+  fakeContexts(false);
+  const Base = AudioContext as unknown as new () => object;
+  vi.stubGlobal(
+    'AudioContext',
+    class extends Base {
+      audioWorklet = {
+        addModule: () => Promise.reject(new Error('no_worklet')),
+      };
+      close = () =>
+        Promise.reject(new DOMException('Already closed', 'InvalidStateError'));
+    },
+  );
+
+  const stray = await strays(async () => {
+    await expect(started()).rejects.toThrow('no_worklet');
+  });
+
+  expect(devices.tracks[0].stop).toHaveBeenCalled();
+  expect(stray).toEqual([]);
+});
