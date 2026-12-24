@@ -1915,7 +1915,11 @@ def _s4_patch(*, missing: bool, seconds: float = 1.0) -> None:
         ffmpeg_runtime._set(status="downloading", received=0, total=wheel.size, error="")
         received = 0
         while not _S4_RELEASE.wait(0.1):
-            check()
+            try:
+                check()
+            except ffmpeg_runtime.FfmpegStopped:
+                ffmpeg_runtime._set(status="stopped")  # as the real download does, or Storage still sees one running
+                raise
             received = min(int(wheel.size * 0.42), received + wheel.size // 40)
             ffmpeg_runtime._set(received=received)
         ffmpeg_runtime._set(status="installed", received=wheel.size)
