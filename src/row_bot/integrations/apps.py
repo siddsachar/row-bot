@@ -430,3 +430,76 @@ def text(app: App | None) -> str:
 def names(app: App | None) -> list[str]:
     """What an app is called: its name, synonyms and jobs. A search word found here is a name match."""
     return [app.name, *app.synonyms, *app.jobs] if app else []
+
+
+# App names that are ordinary words too: "make a slide deck" doesn't name Make, "tasks in Linear" names Linear.
+ORDINARY_NAMES = frozenset({
+    "blender", "box", "coda", "exa", "front", "granola", "honeycomb", "intercom", "linear", "lucid", "make", "mercury",
+    "neon", "railway", "ramp", "render", "replicate", "resend", "square", "stitch", "stripe", "x"})
+# Words around a name that ask for nothing but the app itself ("connect my Box account").
+_ASKING = frozenset("a account add an app apps connect connection connector for in integration link mcp my of official on "
+                    "open plugin please server set the to tool tools up use using with".split())
+_PLACING = frozenset("at from in into my on our using via with".split())
+_DETERMINERS = frozenset("a an another it me my some sure that the them this us your".split())
+
+
+@cache
+def _name_index() -> tuple[re.Pattern, dict[str, App], re.Pattern | None, dict[str, App]]:
+    """App names, and the synonyms only one app has, as whole-word patterns with the longest first
+    ("Google Analytics" is never also "Google")."""
+    def pattern(words: dict[str, App]) -> re.Pattern | None:
+        listed = "|".join(re.escape(word) for word in sorted(words, key=len, reverse=True))
+        return re.compile(rf"(?<!\w)(?:{listed})(?!\w)", re.IGNORECASE) if listed else None
+    known = catalog()[0].values()
+    by_name = {app.name.casefold(): app for app in known}
+    owners: dict[str, set[str]] = {}
+    for app in known:
+        for synonym in app.synonyms:
+            owners.setdefault(synonym.casefold(), set()).add(app.id)
+    only = {synonym: catalog()[0][next(iter(ids))] for synonym, ids in owners.items()
+            if len(ids) == 1 and len(synonym) > 2 and synonym not in by_name and synonym not in ORDINARY_NAMES}
+    return pattern(by_name) or re.compile(r"(?!)"), by_name, pattern(only), only
+
+
+def _called(app: App, text: str, hit: re.Match, loosely: bool) -> bool:
+    """Whether an ordinary word in a text is the app of that name: nothing else is asked for, or it is written
+    as the name after other words ("tasks in Linear")."""
+    before = re.findall(r"\w+", text[:hit.start()].casefold())
+    after = re.findall(r"\w+", text[hit.end():].casefold())
+    if {*before, *after} <= _ASKING:
+        return True
+    if after[:1] and after[0] in _DETERMINERS:
+        return False
+    if hit.group() == app.name:
+        return bool(before) or loosely
+    return loosely and len(app.name) > 1 and before[-1:] != [] and before[-1] in _PLACING
+
+
+def named(text: str, *, loosely: bool = False) -> list[App]:
+    """The apps a text calls by name, as whole words: "Canva" is never found in "Canvas". A name that is an
+    ordinary word counts when it is all that is asked for, or when it is written as the name after other words.
+    ``loosely``, for when nothing better was found: also an ordinary name that comes first ("Linear zzqx") or
+    in small letters ("tasks in linear"), and a product that is part of another app ("Jira tickets")."""
+    text = str(text or "").replace("_", " ")
+    names_, by_name, synonyms, by_synonym = _name_index()
+    found: dict[str, App] = {}
+    for hit in names_.finditer(text):
+        app = by_name[hit.group().casefold()]
+        if app.name.casefold() in ORDINARY_NAMES and not _called(app, text, hit, loosely):
+            continue
+        found.setdefault(app.id, app)
+    if loosely and synonyms is not None:
+        for hit in synonyms.finditer(text):
+            if hit.group()[0].isupper():
+                app = by_synonym[hit.group().casefold()]
+                found.setdefault(app.id, app)
+    return list(found.values())
+
+
+def not_made_by(refs: list[str], *texts: str) -> App | None:
+    """The vendor a Registry record is named after but doesn't belong to: its namespace, which the Registry
+    checks, is no vendor's here. ``texts``: the record's title and server name."""
+    claimed = next((app for text_ in texts for app in named(text_.replace("-", " ")) if app.domains or app.github_orgs), None)
+    if claimed is None or any(verified(app, refs) for app in catalog()[0].values()):
+        return None
+    return claimed

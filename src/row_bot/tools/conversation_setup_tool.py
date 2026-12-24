@@ -318,7 +318,7 @@ def _own_tool_off(need: str) -> tuple[str, str] | None:
 
 def suggest_apps(need: str, changes: bool = False) -> str:
     """Suggest apps from Row-Bot's local catalogs that could do the work; a card offers to connect them."""
-    from row_bot.integrations.scope import out_of_turn, suggestions
+    from row_bot.integrations.scope import not_connectable, out_of_turn, suggestions, without_own_app
     own = _own_tool_off(need)
     if own:
         name, label = own
@@ -330,9 +330,12 @@ def suggest_apps(need: str, changes: bool = False) -> str:
         found = suggestions(need)
         conversation_id = _conversation_id() if any(app.get("ready") for app in found) else ""
         reasons = {app["item_id"]: out_of_turn(app["item_id"], conversation_id) for app in found if app.get("ready")}
+        alone = "".join(f"{name} has no app of its own. " for name in without_own_app(need))
+        if not found:  # Its vendor has one, but there is no way to connect it from here: say why, as its page does.
+            alone += "".join(f"Row-Bot has no way to connect {name}. {note.rstrip('.')}. " for name, note in not_connectable(need))
     except Exception:
         logger.warning("App suggestions are unavailable", exc_info=True)
-        found, reasons = [], {}
+        found, reasons, alone = [], {}, ""
     # One already added and ready is never offered as a lookalike to connect: say why it isn't doing this. Only
     # one that just looks things up gets a card, which allows changes, and only when the work changes something.
     allow = [app for app in found if changes and reasons.get(app["item_id"]) == "changes_off"]
@@ -348,12 +351,20 @@ def suggest_apps(need: str, changes: bool = False) -> str:
                       "suggest other apps, websites or commands."})
     if not found and not allow:
         return _json({"ok": True, "kind": "no_apps", "display_summary": "No app found",
-                      "next": "No app in Row-Bot's catalog does this. Say so briefly. Don't suggest websites, "
+                      "next": (alone or "No app in Row-Bot's catalog does this. ") + "Say so briefly. Don't suggest websites, "
                               "downloads or commands to install anything."})
     names = [app["name"] for app in [*allow, *found]]
     offer = [f"{app['name']} only looks things up: its card offers to allow changes, which still ask first." for app in allow]
     offer += [f"{app['name']} is already added: its card offers {app['action']}." for app in found if app.get("action")]
-    new = [app["name"] for app in found if not app.get("action")]
+    offer += [f"Row-Bot can't set up {app['name']} by itself: its card offers Set up in Advanced, where the person "
+              f"adds it by hand. The card has no Continue: they ask again here once it's added."
+              for app in found if app.get("advanced")]
+    community = [app for app in found if app.get("no_app_from")]
+    if community:
+        these = "These are community servers" if len(community) > 1 else "This is a community server"
+        offer.append(f"{alone}{these}, not made by {community[0]['no_app_from']}; say so: "
+                     + ", ".join(f"{app['name']} (by {app['publisher']})" for app in community) + ".")
+    new = [app["name"] for app in found if not app.get("action") and not app.get("advanced")]
     if new:
         offer.append("The person sees a card to connect " + ", ".join(new) + ". Nothing is "
                      "installed or connected unless they choose to, and they see what each app can do first.")
@@ -366,8 +377,9 @@ def suggest_apps(need: str, changes: bool = False) -> str:
         "allow": [app["item_id"] for app in allow],  # Only these cards offer to allow changes; the rest Continue.
         "names": names,
         "display_summary": "Suggested " + ", ".join(names),
-        "next": " ".join(offer) + " Say in one sentence what you will do once it's ready, then stop; they press "
-                "Continue when it's ready." + (" " + why if why else ""),
+        "next": " ".join(offer) + " Say in one sentence what you will do once it's ready, then stop"
+                + ("; they press Continue when it's ready." if any(not app.get("advanced") for app in [*allow, *found])
+                   else ".") + (" " + why if why else ""),
     })
 
 
@@ -573,7 +585,8 @@ class _DesignInput(BaseModel):
 
 
 class _AppsInput(BaseModel):
-    need: str = Field(max_length=200, description="The work or the service named, e.g. 'read my calendar', 'Notion'.")
+    need: str = Field(max_length=200, description="The app's name alone when the person names one ('Notion', "
+                      "'ElevenLabs'); otherwise the work, e.g. 'read my calendar'.")
     changes: bool = Field(default=False, description="True when it creates, edits, sends or deletes in the app.")
 
 

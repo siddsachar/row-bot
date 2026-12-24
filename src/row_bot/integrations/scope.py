@@ -8,8 +8,14 @@ ignored. Nothing here changes approvals, which still apply when a tool runs.
 from __future__ import annotations
 
 import re
+import time
+from typing import TYPE_CHECKING
 
 from row_bot.integrations import facts
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+    from row_bot.integrations.apps import App
 
 MAX_FOCUS = 8
 
@@ -226,44 +232,129 @@ def app_named_by_tool(tool_name: str) -> dict | None:
 
 
 MAX_SUGGESTIONS = 3
+MAX_COMMUNITY = 2
+# Work where a wrong server could do real harm: never handed to a community server from a chat.
+_SENSITIVE = frozenset("accounts bank banking billing credentials credit crypto email emails expenses file files finance "
+                       "folder folders gmail identity inbox invoice invoices invoicing mail money password passwords "
+                       "payment payments payroll storage tax taxes transactions wallet".split())
 
 
 def suggestions(need: str) -> list[dict]:
     """Apps that could do what a chat needs, from what is set up here and the local catalogs only (no
     network). One the person added answers alone: unfinished or off, its card turns it on, where adding it
-    again would be refused; ready, it comes back marked ``ready`` (it is only out of this turn). Otherwise
-    vendors and featured apps, then the community. A need that names an app ("Sentry organizations") finds
-    it though its listing never says the other words. Only ids come back; nothing is installed."""
-    from row_bot.application.client_integrations import read_items
+    again would be refused; ready, it comes back marked ``ready`` (it is only out of this turn). Then an app
+    the need names answers alone, by its own ways: never lookalikes beside it, even when Row-Bot can't set it
+    up by itself (``advanced``). Otherwise apps a vendor or Row-Bot stands behind, and only when there are
+    none, community servers (``_community``). Only ids come back; nothing is installed."""
+    from row_bot.application.client_integrations import app_ways, read_items
     from row_bot.integrations import apps
     need = " ".join(str(need or "").split())[:200]
     if not need:
         return []
-    catalog = apps.catalog()[0]
-    named = [app.name for app in catalog.values()
-             if re.search(rf"(?<!\w){re.escape(app.name)}(?!\w)", need, re.IGNORECASE)]
-    found, seen = [], set()
-    for where in ("installed", "catalog"):
-        for query in dict.fromkeys([need, *named]):
-            for row in read_items(owner_id="chat-suggestions", query=query, kind="app", scope=where, limit=24)["items"]:
-                app = (row.get("app") or {}).get("id") or row["id"]
-                ready = where == "installed" and row["lifecycle"] == "installed" and row["readiness"] == "ready"
-                card = None if app in seen or row["compatibility"] == "unsupported" else app_card(row["id"])
-                seen.add(app)  # An app already in use is never offered again from the catalog.
-                if card is not None:
-                    # Added but off or unfinished: its card offers what it needs ("Turn on"), never to connect again.
-                    found.append({**card, "ready": True} if ready else {**card, "action": row["next_action"]["label"]}
-                                 if where == "installed" else card)
-                    # Talking to Row-Bot from the app is its own card beside it ("connect Slack" can mean either).
-                    for ref in getattr(catalog.get(app), "refs", ()):
-                        way = "builtin:" + ref
-                        if ref.startswith("channel:") and way != row["id"] and len(found) < MAX_SUGGESTIONS:
-                            found.extend(filter(None, [app_card(way)]))
-                if len(found) >= MAX_SUGGESTIONS:
-                    return found[:MAX_SUGGESTIONS]
-        if found:  # The person already chose these: no lookalikes from the catalog beside them.
-            return found
-    return found
+
+    def search(query: str, where: str) -> list[dict]:
+        return read_items(owner_id="chat-suggestions", query=query, kind="app", scope=where, limit=24)["items"]
+
+    def own(app: apps.App) -> list[dict]:
+        """The app's own way (its card opens it; the others are on its page) and its channel: talking to
+        Row-Bot from the app is its own card beside it ("connect Slack" can mean either)."""
+        ways = app_ways(app)
+        ids = [way["id"] for way in ways]
+        chosen = ids[:1] + [id_ for id_ in ids[1:] if id_.startswith("builtin:channel:")][:1]
+        supported = {way["id"]: way["supported"] for way in ways}
+        return [card if supported[id_] else {**card, "advanced": True} for id_ in chosen if (card := app_card(id_))]
+
+    called = apps.named(need)
+    found, satisfied, seen = [], set(), set()
+    for query in dict.fromkeys([need, *(app.name for app in called)]):
+        for row in search(query, "installed"):
+            app = (row.get("app") or {}).get("id") or ""
+            meant = {app} & {a.id for a in called} or {a.id for a in apps.named(row["name"])} & {a.id for a in called}
+            if called and not meant or row["id"] in seen:
+                continue  # "Canva" never means an added "Canvas".
+            if not row["id"].startswith("builtin:channel:"):  # Talking to Row-Bot from Slack isn't Slack's own app.
+                satisfied |= meant
+            if app and app in seen:
+                continue
+            seen |= {row["id"], app}
+            if row["compatibility"] != "unsupported" and (card := app_card(row["id"])):
+                ready = row["lifecycle"] == "installed" and row["readiness"] == "ready"
+                # Added but off or unfinished: its card offers what it needs ("Turn on"), never to connect again.
+                found.append({**card, "ready": True} if ready else {**card, "action": row["next_action"]["label"]})
+                channel = next((ref for ref in getattr(apps.catalog()[0].get(app), "refs", ())
+                                if ref.startswith("channel:") and "builtin:" + ref != row["id"]), "")
+                found += filter(None, [app_card("builtin:" + channel)] if channel else [])
+    if called:
+        for app in called:
+            if app.id not in satisfied:
+                found += own(app) or (_community(app.name, app) if not app.refs else [])
+        return _once(found)
+    if found:  # The person already chose these: no lookalikes from the catalog beside them.
+        return _once(found)
+    listed = [row for row in search(need, "catalog") if row["compatibility"] != "unsupported"]
+    backed = [row for row in listed if row["label"] != "community"]
+    backed = [row for row in backed if row["match"] != "description"] or backed  # A mention alone never pads the card.
+    if backed:
+        return _once(filter(None, (app_card(row["id"]) for row in backed)))
+    for app in apps.named(need, loosely=True):
+        found += own(app)
+    return _once(found) or _once(card for name in _brands(need) for card in _community(need, name=name)) or _community(need)
+
+
+def _brands(need: str) -> list[str]:
+    """Words of a need written as a name ("Trakt" in "log a film on Trakt"); its first word only when no other is."""
+    written = [(at, word) for at, word in enumerate(re.findall(r"[^\W_]+", need)) if word != word.lower() and len(word) > 2]
+    return [word for at, word in written if at] or [word for _, word in written]
+
+
+def _once(cards: Iterable[dict]) -> list[dict]:
+    kept: dict[str, dict] = {}
+    for card in cards:
+        kept.setdefault(card["item_id"], card)
+    return list(kept.values())[:MAX_SUGGESTIONS]
+
+
+def _community(need: str, vendor: App | None = None, name: str = "") -> list[dict]:
+    """At most two community servers, when no vendor or reviewed way does the work: well kept (as a community
+    best match must be) and not archived, or published from the domain of the name asked for. For a ``vendor``
+    with no app of its own, only ones named after it; for a ``name`` the catalog doesn't know, only what is
+    published from that name's own domain. Never for money, email, files or accounts."""
+    from row_bot.application.client_integrations import read_items
+    from row_bot.integrations import apps, index, sources
+    about = [need, *((vendor.name, *vendor.synonyms) if vendor else ())]
+    if vendor and vendor.category == "finance" or facts.words(" ".join(about)) & _SENSITIVE:
+        return []
+    query = vendor.name if vendor else name or need
+    asked, kept, now = {word for word in facts.words(query) if len(word) > 2}, [], time.time()
+    known = apps.catalog()[0]
+    for row in read_items(owner_id="chat-suggestions", query=query, kind="app", scope="catalog", labels=["community"],
+                          limit=24)["items"]:
+        listed = sources.catalog_entry(row["id"]) if row["compatibility"] != "unsupported" else None
+        if listed is None or listed[0]["archived"] or facts.words(row["name"]) & _SENSITIVE:
+            continue
+        claimed = known.get(listed[0]["not_made_by"])
+        if claimed is not vendor if vendor else claimed is not None and claimed.refs:
+            continue  # Named after another service, or after one that has its own app.
+        namespace = row["id"].removeprefix("mcp:official:").partition("/")[0]
+        if not facts.words(row["name"]) & asked:
+            continue  # Its description only mentions it: a server for something else.
+        own_domain = not vendor and not namespace.startswith("io.github.") and index.owner_label(namespace) in asked
+        well_kept = not name and sources.standing(listed[0], now) >= sources.BEST_STANDING
+        if (own_domain or well_kept) and (card := app_card(row["id"])):
+            kept.append((not own_domain, card))
+    return [card for _, card in sorted(kept, key=lambda item: item[0])][:MAX_COMMUNITY]
+
+
+def without_own_app(need: str) -> list[str]:
+    """The services a need names that publish no app of their own (Spotify), by name."""
+    from row_bot.integrations import apps
+    return [app.name for app in apps.named(need) if not app.refs]
+
+
+def not_connectable(need: str) -> list[tuple[str, str]]:
+    """The apps a need names that publish one Row-Bot has no way to connect, with the directory's note on why."""
+    from row_bot.integrations import apps
+    return [(app.name, app.note) for app in apps.named(need) if app.refs and app.note]
 
 
 def out_of_turn(item_id: str, conversation_id: str) -> str:
@@ -289,7 +380,7 @@ def app_card(item_id: str) -> dict | None:
     """One suggested app as a chat card shows it, re-read by id from installed items or the local
     catalogs; an id nothing local knows (or a skill) is dropped. Its name and logo come from here,
     never from the text that asked for it."""
-    from row_bot.integrations import builtin, sources
+    from row_bot.integrations import apps, builtin, sources
     if not isinstance(item_id, str) or not 0 < len(item_id) <= 512:
         return None
     row = facts.read(item_id) or builtin.read(item_id)  # Built in: Google for email, Telegram, web search.
@@ -300,4 +391,9 @@ def app_card(item_id: str) -> dict | None:
         return None
     # A channel is named as one ("Slack channel"): it is for talking to Row-Bot from the app, not connecting it.
     name = row["name"] if row["id"].startswith("builtin:channel:") else _name(row)
-    return {"item_id": row["id"], "name": name[:128], "icon": row["icon"]}
+    vendor = apps.catalog()[0].get(row.get("not_made_by") or "")
+    publisher = row["app"]["publisher"] if row["app"] and row["verified"] else row["publisher"]
+    # Who publishes it, so two apps of one name are told apart; and the service it is named after, when that
+    # service has no app of its own.
+    return {"item_id": row["id"], "name": name[:128], "icon": row["icon"], "publisher": publisher[:160],
+            "no_app_from": vendor.name if vendor and not vendor.refs else ""}

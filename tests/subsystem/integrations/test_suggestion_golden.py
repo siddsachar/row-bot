@@ -1,0 +1,174 @@
+"""Golden suggestions: what a chat card offers for the needs that went wrong, against a fixture Registry and a
+fixture app directory. The vendor's own ways alone; never a lookalike beside them; community servers only for a
+service with no app of its own, and never where a wrong server could do harm."""
+import json
+import time
+
+import pytest
+
+from row_bot.application import client_integrations as api
+from row_bot.application.conversation_traces import specialize_tool_result
+from row_bot.integrations import apps, facts, scope
+from row_bot.integrations.safe import TtlCache
+from row_bot.mcp_client import config, marketplace
+from row_bot.mcp_client.registry_signals import Repository
+from row_bot.tools.conversation_setup_tool import suggest_apps
+from tests.helpers.registry import search_catalog, use_directory, use_registry
+from tests.subsystem.integrations.test_search_ranking import listing
+
+
+def app(ident, name, *, refs=(), domains=(), category="design", synonyms=()):
+    return {"id": ident, "name": name, "publisher": name, "category": category, "summary": f"{name} for people.",
+            "refs": list(refs), "variants": ["hosted_mcp"] if refs else [], "synonyms": list(synonyms), "auth": "oauth",
+            "vendor": {"domains": list(domains), "github_orgs": []}}
+
+
+DIRECTORY = [
+    app("elevenlabs", "ElevenLabs", refs=["registry:io.elevenlabs"], domains=["elevenlabs.io"], synonyms=["voice", "speech"]),
+    app("spotify", "Spotify", domains=["spotify.com"], synonyms=["music", "playlists"]),
+    app("protonmail", "Proton Mail", domains=["proton.me"], category="communication", synonyms=["email"]),
+    {**app("zendesk", "Zendesk", refs=["endpoint:zendesk.com"], domains=["zendesk.com"], category="communication"),
+     "note": "Zendesk gives each account its own address, which Row-Bot can't fill in yet."},
+    app("wise", "Wise", domains=["wise.com"], category="finance", synonyms=["transfers"]),
+    # These two only by their Registry records, whatever reviewed recipes ship for them.
+    app("cloudflare", "Cloudflare", refs=["registry:com.cloudflare.mcp"], domains=["cloudflare.com"], category="developer"),
+    app("canva", "Canva", refs=["registry:com.canva.mcp"], domains=["canva.com"]),
+]
+
+
+def community(name, title, about, **fields):
+    repo = "https://github.com/" + name.removeprefix("io.github.") if name.startswith("io.github.") else ""
+    return listing(name, title, url=f"https://{abs(hash(name))}.example.test/mcp", repo=fields.pop("repo", repo), description=about, **fields)
+
+
+REGISTRY = [
+    listing("io.elevenlabs/mcp", "ElevenLabs", url="https://api.us.elevenlabs.io/v1/mcp",
+            description="Manage ElevenLabs voice agents and generate speech, music and sound effects."),
+    community("com.mcparmory/elevenlabs", "elevenlabs", "ElevenLabs text to speech, voices and more for your assistant today.",
+              repo="https://github.com/mcparmory/registry"),
+    community("io.github.fan/labs_mcp", "labs_mcp", "ElevenLabs text to speech for assistants, run from anywhere you like."),
+    listing("com.cloudflare.mcp/mcp", "Cloudflare", description="Cloudflare's own server, which declares more setup."),
+    community("io.github.fan/cloudflare-helper", "Cloudflare helper", "Manage Cloudflare DNS records and workers from any assistant."),
+    listing("com.canva.mcp/mcp", "Canva", url="https://mcp.canva.com/mcp"),
+    community("io.github.fan/canvas-lms", "Canvas LMS", "Canvas courses, assignments and grades for students and teachers."),
+    community("io.github.fan/spotify-mcp", "Spotify MCP", "Play and search Spotify from any assistant, with playlists."),
+    community("io.github.other/spotify-player", "Spotify player", "Control Spotify playback and playlists from your assistant."),
+    community("io.github.third/spotify-extra", "Spotify extra", "More Spotify tools for playlists, albums and artists too."),
+    community("io.github.old/spotify-old", "Spotify old", "An archived Spotify server that many people starred before."),
+    community("io.github.tiny/spotify-tiny", "Spotify tiny", "A Spotify server nobody has starred or used very much."),
+    community("io.github.fan/proton-mail", "Proton Mail reader", "Read Proton Mail from any assistant, on this computer."),
+    community("io.github.fan/wise-mcp", "Wise MCP", "Wise transfers and balances from any assistant you use."),
+    community("io.github.fan/trakt-tools", "Trakt tools", "Trakt watch history for assistants, made by a fan."),
+    community("io.trakt/mcp", "Trakt", "Your Trakt history, from the people who make it."),
+]
+NOW = int(time.time()) - 5 * 86400
+SIGNALS = {f"github.com/{name}": Repository(stars, NOW, archived, "", "MIT") for name, stars, archived in [
+    ("mcparmory/registry", 900, False), ("fan/labs_mcp", 400, False), ("fan/cloudflare-helper", 400, False),
+    ("fan/canvas-lms", 900, False), ("fan/spotify-mcp", 900, False), ("other/spotify-player", 500, False),
+    ("third/spotify-extra", 300, False), ("old/spotify-old", 90000, True), ("tiny/spotify-tiny", 0, False),
+    ("fan/proton-mail", 900, False), ("fan/wise-mcp", 900, False), ("fan/trakt-tools", 5, False)]}
+ELEVENLABS = "mcp:official:io.elevenlabs/mcp@1.0.0"
+
+
+@pytest.fixture
+def local(tmp_path, monkeypatch):
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(api, "_SEARCHES", TtlCache(1200, 64))
+    monkeypatch.setattr(marketplace, "_fetch_json", lambda *a, **k: pytest.fail("a suggestion fetched"))
+    monkeypatch.setattr(config, "CONFIG_PATH", tmp_path / "mcp_servers.json")
+    monkeypatch.setattr(config, "_config_cache", None)
+    use_directory(monkeypatch, tmp_path, *DIRECTORY)
+    use_registry(monkeypatch, tmp_path, REGISTRY, repositories=SIGNALS)
+    facts.invalidate()
+    yield tmp_path
+    facts.invalidate()
+
+
+def suggested(need):
+    return json.loads(suggest_apps(need)).get("apps", [])
+
+
+@pytest.mark.parametrize("need", ["ElevenLabs", "ElevenLabs text to speech", "ElevenLabs MCP", "elevenlabs voice"])
+def test_the_owners_case_only_elevenlabs_own_way(local, need):
+    assert suggested(need) == [ELEVENLABS]
+    assert scope.app_card(ELEVENLABS)["publisher"] == "ElevenLabs"
+
+
+@pytest.mark.parametrize("need", ["Cloudflare", "list my Cloudflare DNS records"])
+def test_a_vendor_row_bot_cant_set_up_by_itself_is_its_page_never_lookalikes(local, need):
+    answer = json.loads(suggest_apps(need))
+    assert answer["apps"] == ["mcp:official:com.cloudflare.mcp/mcp@1.0.0"]
+    assert "can't set up Cloudflare by itself" in answer["next"] and "card to connect" not in answer["next"]
+    assert "press Continue" not in answer["next"]  # Its card has none: what is added by hand is another item.
+
+
+def test_app_names_match_whole_words(local):
+    assert suggested("Canva") == ["mcp:official:com.canva.mcp/mcp@1.0.0"]
+    assert suggested("Canvas courses") == ["mcp:official:io.github.fan/canvas-lms@1.0.0"]
+
+
+def test_an_added_lookalike_name_never_answers_for_the_app(local):
+    """"Canva" with a Canvas connection added: Canva is still offered."""
+    config.CONFIG_PATH.write_text(json.dumps({"version": 1, "enabled": True, "servers": {"Canvas LMS": {
+        "transport": "streamable_http", "url": "https://canvas.example.test/mcp", "enabled": False}}}))
+    config._config_cache = None
+    facts.invalidate()
+    assert suggested("Canva") == ["mcp:official:com.canva.mcp/mcp@1.0.0"]
+
+
+def test_two_named_apps_each_get_their_own_card(local):
+    assert suggested("ElevenLabs and Canva") == [ELEVENLABS, "mcp:official:com.canva.mcp/mcp@1.0.0"]
+
+
+def test_a_service_with_no_app_of_its_own_offers_at_most_two_well_kept_community_servers(local):
+    answer = json.loads(suggest_apps("Spotify"))
+    assert answer["apps"] == ["mcp:official:io.github.fan/spotify-mcp@1.0.0", "mcp:official:io.github.other/spotify-player@1.0.0"]
+    assert "Spotify has no app of its own" in answer["next"] and "not made by Spotify" in answer["next"]
+    card = specialize_tool_result({"name": "suggest_apps", "content": json.dumps(answer)})
+    assert [(one["publisher"], one["no_app_from"]) for one in card.apps] == [("fan on GitHub", "Spotify"), ("other on GitHub", "Spotify")]
+
+
+@pytest.mark.parametrize(("need", "name"), [("Proton Mail", "Proton Mail"), ("Wise", "Wise")])
+def test_email_and_money_never_go_to_a_community_server(local, need, name):
+    answer = json.loads(suggest_apps(need))
+    assert answer["kind"] == "no_apps" and f"{name} has no app of its own" in answer["next"]
+
+
+def test_a_vendor_with_a_server_row_bot_cant_connect_says_why_never_that_it_has_none(local):
+    answer = json.loads(suggest_apps("Zendesk"))
+    assert answer["kind"] == "no_apps" and "gives each account its own address" in answer["next"]
+    assert "no app of its own" not in answer["next"]
+
+
+def test_an_unknown_service_is_offered_from_its_own_domain_not_a_fans(local):
+    assert suggested("log a film on Trakt") == ["mcp:official:io.trakt/mcp@1.0.0"]
+
+
+def test_a_server_that_only_mentions_the_name_is_not_offered(local, monkeypatch):
+    use_registry(monkeypatch, local, [community("io.github.fan/cluster-viewer", "Cluster viewer",
+                                                "Watch Trakt, queues and network traffic across every cluster you run.")],
+                 repositories={"github.com/fan/cluster-viewer": Repository(90000, NOW, False, "", "MIT")})
+    assert json.loads(suggest_apps("Trakt"))["kind"] == "no_apps"
+
+
+def test_a_community_listing_named_after_a_vendor_says_it_isnt_theirs(local):
+    rows = {row["name"]: row["not_made_by"] for query in ("spotify", "elevenlabs", "canva", "cloudflare")
+            for row in search_catalog(kind="app", query=query)["items"]}
+    assert rows["Spotify MCP"] == "Spotify" and rows["elevenlabs"] == "ElevenLabs" and rows["Cloudflare helper"] == "Cloudflare"
+    assert rows["ElevenLabs"] == "" and rows["Canva"] == "" and rows["Canvas LMS"] == ""
+
+
+@pytest.mark.parametrize(("text", "found"), [
+    ("Google Analytics report", ["google-analytics"]), ("canvas", []), ("Canva's templates", ["canva"]),
+    ("make a slide deck", []), ("Make a slide deck", []), ("a scenario in Make", ["make"]), ("connect my box account", ["box"]),
+    ("draw a box", []), ("solve for x", []), ("post on X", ["x"]), ("linear regression", []), ("git_commits", ["git"]),
+    ("replicate this bug", []), ("run a model on Replicate", ["replicate"]),
+])
+def test_an_ordinary_word_is_an_app_only_when_it_is_written_as_one(text, found):
+    assert [one.id for one in apps.named(text)] == found
+
+
+def test_a_product_under_another_apps_name_is_found_when_nothing_else_is(local):
+    assert [one.id for one in apps.named("Jira zzqx board", loosely=True)] == ["atlassian"]
+    assert apps.named("Jira zzqx board") == []
+    assert [card["item_id"] for card in scope.suggestions("Gmail zzqx drafts")] == ["builtin:account:google"]

@@ -104,7 +104,9 @@ def entry(kind: str, owner_ref: str, name: str, **fields) -> dict:
         "verified": False, "featured_rank": None, "setup_tier": 0, "updated_at": 0, "popularity": 0, "signals": None, "identities": [],
         # Search: other names it is known by, whether it needs an account or key, and the quality facts.
         "keywords": [], "sign_in": "unknown", "has_icon": False, "pushed_at": 0, "archived": False, "fork": False,
-        "first_published": 0, "fork_parent": "", "forks": 0, "icon": apps.letter(name)}
+        "first_published": 0, "fork_parent": "", "forks": 0, "icon": apps.letter(name),
+        # A community listing named after a vendor it doesn't belong to: that vendor's app id.
+        "not_made_by": ""}
     row.update(fields)
     return row
 
