@@ -97,7 +97,8 @@ Two kinds of record are left out of Row-Bot's copy (`integrations/registry_rules
   same transport and address or package, the same headers and variables, and the
   same questions (their name, where the answer goes, whether it is required or
   secret, its default and choices). Only versions and the wording of a question
-  may differ. The first one published stays, and is also found by the others'
+  may differ, and the wording counts too when the answer is part of the address
+  or the command. The first one published stays, and is also found by the others'
   titles. Their descriptions are not searched. Someone who connected one that is
   left out finds that connection when they open the one that stayed.
 

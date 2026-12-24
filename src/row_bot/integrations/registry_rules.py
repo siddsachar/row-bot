@@ -44,7 +44,8 @@ def address(install: Mapping) -> str:
 def setup(install: Mapping | None) -> str:
     """Everything connecting would do, of a record or a saved connection: where, how, what is sent, and what the
     person is asked for. One address can serve another server for each header value, and a record without the key
-    another one asks for can't be signed in to. Only versions and the words of a question don't count."""
+    another one asks for can't be signed in to. Versions don't count, and neither do the words of a question, unless
+    the answer is part of the address or the command: then only they say which server it is."""
     install = install or {}
     where = address(install)
     if not where or (install.get("bundle") or {}).get("url"):  # The bundle itself says how it runs and what it asks.
@@ -52,7 +53,8 @@ def setup(install: Mapping | None) -> str:
     sent = [sorted([name.lower() if field == "headers" else name, value] for name, value in (install.get(field) or {}).items())
             for field in ("headers", "env")]
     asked = sorted([item.get("name", "").lower() if item.get("target") == "header" else item.get("name", ""), item.get("target", ""), bool(item.get("required")), bool(item.get("secret")),
-                    item.get("default") or "", list(item.get("choices") or []), item.get("flag") or ""]
+                    item.get("default") or "", list(item.get("choices") or []), item.get("flag") or "",
+                    item.get("description") or "" if item.get("target") in {"url_variable", "argument"} else ""]
                    for item in install.get("inputs") or [])
     return json.dumps([install.get("transport", ""), where, *sent, asked])
 

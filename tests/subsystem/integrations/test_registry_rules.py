@@ -8,10 +8,11 @@ from tests.helpers.registry import search_catalog, use_registry
 
 
 def envelope(name, title="", *, url="", npm="", version="1.0.0", status="active", updated="2026-12-20T00:00:00Z",
-             headers=(), env=(), kind="streamable-http"):
+             headers=(), env=(), kind="streamable-http", variables=None):
     server = {"name": name, "version": version, "title": title or name, "description": "Fixture server"}
     if url:
-        server["remotes"] = [{"type": kind, "url": url, **({"headers": list(headers)} if headers else {})}]
+        server["remotes"] = [{"type": kind, "url": url, **({"headers": list(headers)} if headers else {}),
+                              **({"variables": variables} if variables else {})}]
     if npm:
         server["packages"] = [{"registryType": "npm", "identifier": npm, "version": version, "transport": {"type": "stdio"},
                                 **({"environmentVariables": list(env)} if env else {})}]
@@ -91,6 +92,11 @@ KEY = {"name": "X-Api-Key", "description": "Your key", "isRequired": True, "isSe
     ({"npm": "tool-mcp", "env": [{"name": "MODE", "default": "jobs"}]},
      {"npm": "tool-mcp", "env": [{"name": "MODE", "default": "video"}]}, False),
     ({"url": HUB, "headers": [KEY]}, {"url": HUB, "headers": [{**KEY, "name": "x-api-key", "description": "The key we sent you"}]}, True),
+    # The person fills in part of the address: only the question says which server that is.
+    ({"url": "https://{slug}.hub.example.test/mcp", "variables": {"slug": {"description": "Your Analytics server's slug"}}},
+     {"url": "https://{slug}.hub.example.test/mcp", "variables": {"slug": {"description": "Your Tag Manager server's slug"}}}, False),
+    ({"url": "https://{slug}.hub.example.test/mcp", "variables": {"slug": {"description": "Your server's slug"}}},
+     {"url": "https://{slug}.hub.example.test/mcp", "variables": {"slug": {"description": "Your server's slug"}}}, True),
     ({"npm": "tool-mcp", "version": "1.0.0", "env": [KEY]}, {"npm": "tool-mcp", "version": "2.0.0", "env": [KEY]}, True),
 ])
 def test_only_records_that_connect_exactly_alike_are_repeats(local, monkeypatch, one, other, same):
