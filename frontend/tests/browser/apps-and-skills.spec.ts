@@ -349,6 +349,44 @@ test('a sign-in allowed only in part says so, and signing in again allows more',
   await expect(page.getByText('Pages write', { exact: true })).toBeVisible();
 });
 
+test('using credits is left out of looking things up unless it is ticked, and then asks first', async ({
+  page,
+  context,
+}, info) => {
+  await seed(page, '/__p5_fixture/apps?credits=true');
+  const asked = 'pages:read comments:read text_to_speech';
+  await seed(
+    page,
+    `/__p5_fixture/apps/grant?${new URLSearchParams({ asked, granted: asked })}`,
+  );
+  await openApps(page, context, '/app-v2/settings/apps/sentry');
+  const dialog = page.getByRole('dialog');
+  await page.getByRole('button', { name: 'Connect', exact: true }).click();
+  const speech = dialog.getByRole('checkbox', { name: 'Make speech' });
+  await expect(speech).not.toBeChecked();
+  await speech.check();
+  await dialog
+    .locator('summary', { hasText: 'What Row-Bot asks Sentry for' })
+    .click();
+  await expect(
+    dialog.getByText('Uses your credits', { exact: true }),
+  ).toBeVisible();
+  await expect(
+    dialog.getByText('Change your pages', { exact: true }),
+  ).toHaveCount(0);
+  await checkLayout(page, info, 'apps-credits-consent');
+  await approveSignIn(context, page, () =>
+    dialog.getByRole('button', { name: 'Connect', exact: true }).click(),
+  );
+  await expect(
+    dialog.getByText(/You allowed it to use your credits/),
+  ).toBeVisible();
+  await dialog.getByRole('button', { name: 'Allow', exact: true }).click();
+  await expect(
+    page.locator('summary', { hasText: 'Uses credits' }),
+  ).toBeVisible();
+});
+
 test('add a skill turns it on and Try it only drafts', async ({
   page,
   context,

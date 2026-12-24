@@ -49,7 +49,7 @@ Each way is one server the vendor itself publishes. Its recipe, every host it an
 | `effect` | `reads` when its tools can only look things up, `money` when they can pay, charge or refund. |
 | `client_url` | Where the person makes their own OAuth app, when `client` is `own_app`. |
 | `auth`, `client` | How it signs in, and how the vendor knows Row-Bot: `cimd` (Row-Bot's published client details), `dcr` (it registers itself), `row_bot_app`, `own_app` (the person registers one) or `admin` (an admin allows it first). Leave `client` empty when nobody has checked. |
-| `scopes` | What its sign-in can allow: `name`, a plain `label`, and `reads` (it only looks things up) or `spends` (it uses the account's credits). A scope with neither changes something. `tools` names the tools it lets work, or how their names start, when the scope's name isn't in theirs. Only from the vendor's documentation. |
+| `scopes` | What its sign-in can allow: `name`, a plain `label`, and `reads` (it only looks things up) or `spends` (it uses the account's credits; add `changes` when it changes something there too). A scope with none of these changes something. `tools` names the tools it lets work, or how their names start, when the scope's name isn't in theirs. Only from the vendor's documentation. |
 | `tools` | What its tools are about, in a few words each. |
 | `lead` | The way the app's card opens. At most one, and it must be `active` or `beta` and for a `person`. |
 | `makes` | `true` when the app's main job is making things (speech, pictures), so its sign-in starts on what that needs instead of looking things up. Only where the vendor's documentation makes it clear. |

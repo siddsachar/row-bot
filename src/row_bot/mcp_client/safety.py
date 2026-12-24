@@ -250,10 +250,21 @@ def _sensitive_change(name: str, description: str = "") -> bool:
     return _changes(name) and bool(_SENSITIVE_RE.search(name) or _REPOSITORY_RE.search(sanitize_name_component(description)))
 
 
-def asks_first(name: str, destructive: bool, effect: str, approvals, allowed) -> bool:
+def can_spend(destructive: bool | None, effect: str) -> bool:
+    """Whether a tool its app's reviewed way says uses credits may be treated as that alone. One whose name (or a hint)
+    says it changes something keeps that rule as well (``asks_first``'s ``costs``); a high-impact one asks every time."""
+    return destructive is False and effect != "mutation"
+
+
+def asks_first(name: str, destructive: bool, effect: str, approvals, allowed, spends: bool = False,
+               costs: bool = False, credits_allowed=()) -> bool:
     """The invocation gate. High-impact and unknown tools always ask; a routine change asks
-    unless the user allowed it to run without asking (Full access, or that one tool)."""
-    return bool(destructive or effect == "unknown" or name in approvals or (effect == "mutation" and name not in allowed))
+    unless the user allowed it to run without asking (Full access, or that one tool). ``spends``: it uses the
+    account's credits, so it asks (the first time in each chat) unless the user allowed that one tool. ``costs``: a
+    change that uses them too, so Full access alone doesn't let it run without asking (``credits_allowed`` does)."""
+    return bool(destructive or (effect == "unknown" and not spends) or name in approvals
+                or (costs and name not in credits_allowed)
+                or ((effect == "mutation" or spends) and name not in allowed))
 
 
 def classify_tool_effect(tool_name: str, description: str = "", tool_obj: Any = None) -> str:

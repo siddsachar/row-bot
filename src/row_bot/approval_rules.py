@@ -61,6 +61,7 @@ _SHELL_SYNTAX = re.compile(r"[;&|<>`\r\n\x00]|\$\(|\$\{")
 COMMAND_RISK = "runs a command that can change things on this computer"
 CHANGE_RISK = "changes or deletes something"
 APP_ASKS_RISK = "its app's access says to ask first (a high-impact change, or one without Full access)"
+SPENDS_RISK = "uses the credits of the person's account with this app"
 DEVELOPER_COMMAND_RISK = "a Developer action in the conversation's code folder: Run Developer shell command"
 _ROUTINE_RISKS = {
     "run_command": frozenset({COMMAND_RISK}),

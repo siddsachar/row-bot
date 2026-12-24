@@ -119,6 +119,19 @@
           "title": "Downloads",
           "type": "array"
         },
+        "makes": {
+          "default": false,
+          "title": "Makes",
+          "type": "boolean"
+        },
+        "permissions": {
+          "items": {
+            "$ref": "#/$defs/PlanPermission"
+          },
+          "maxItems": 64,
+          "title": "Permissions",
+          "type": "array"
+        },
         "runs_locally": {
           "title": "Runs Locally",
           "type": "boolean"
@@ -297,6 +310,38 @@
         "help_url"
       ],
       "title": "PlanLocalApp",
+      "type": "object"
+    },
+    "PlanPermission": {
+      "additionalProperties": false,
+      "description": "One thing an app's sign-in can allow, in the words of its reviewed way.",
+      "properties": {
+        "kind": {
+          "enum": [
+            "reads",
+            "changes",
+            "spends"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "label": {
+          "maxLength": 128,
+          "title": "Label",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 256,
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "label",
+        "kind"
+      ],
+      "title": "PlanPermission",
       "type": "object"
     },
     "PlanReview": {
@@ -622,6 +667,11 @@
           "title": "Always Asks",
           "type": "boolean"
         },
+        "beyond_sign_in": {
+          "default": false,
+          "title": "Beyond Sign In",
+          "type": "boolean"
+        },
         "description": {
           "default": "",
           "maxLength": 512,
@@ -633,7 +683,8 @@
             "read_only",
             "mutation",
             "interaction",
-            "unknown"
+            "unknown",
+            "spends"
           ],
           "title": "Effect",
           "type": "string"
@@ -647,6 +698,7 @@
           "enum": [
             "use",
             "ask",
+            "first",
             "off"
           ],
           "title": "State",
@@ -656,6 +708,11 @@
           "maxLength": 128,
           "title": "Title",
           "type": "string"
+        },
+        "uses_credits": {
+          "default": false,
+          "title": "Uses Credits",
+          "type": "boolean"
         },
         "view": {
           "default": false,

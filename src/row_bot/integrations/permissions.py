@@ -12,10 +12,14 @@ import re
 from typing import Any
 
 from row_bot.integrations import apps
+from row_bot.mcp_client.safety import sanitize_name_component
 
 RECORD = "sign_in_scopes"  # The saved connection's key; an older Row-Bot keeps it without reading it.
 LIMIT = 200
 _NAME = re.compile(r"[\x21\x23-\x5B\x5D-\x7E]{1,256}")  # RFC 6749, 3.3.
+# Words of a label or a tool's name that don't say what it is about.
+_SAYS_NOTHING = frozenset("make change design delete create generate add update set use see get list new your and with the for "
+                          "from who what thing account credit to of in on it is an my or by as at".split())
 _ACCOUNT = {"openid": "Know who you are", "profile": "See your name", "email": "See your email address",
             "offline_access": "Stay signed in"}
 
@@ -55,14 +59,135 @@ def saved(cfg: Mapping[str, Any]) -> tuple[list[str], list[str]] | None:
 
 def declared(cfg: Mapping[str, Any]) -> dict[str, Any]:
     """The scopes the connection's own reviewed way describes (name, label, reads), by name."""
-    way_of = getattr(apps, "way_of", None)  # The directory's ways; none until a way describes its scopes.
-    found = way_of(cfg) if way_of else None  # The app and its way.
+    found = apps.way_of(cfg)  # The app and its way.
     return {scope.name: scope for scope in found[1].scopes} if found else {}
 
 
 def reads(cfg: Mapping[str, Any]) -> dict[str, bool]:
     """Whether each scope the reviewed way describes only reads."""
     return {name: bool(scope.reads) for name, scope in declared(cfg).items()}
+
+
+def _covers(scope: Any, tool_name: str) -> bool:
+    """Whether a scope is what lets this tool work: the way names the tool (or how its name starts), or the tool's
+    name holds the scope's ("text_to_speech")."""
+    words = "_" + sanitize_name_component(tool_name) + "_"
+    return ("_" + sanitize_name_component(scope.name) + "_" in words
+            or any(words.startswith("_" + sanitize_name_component(tool) + "_") for tool in scope.tools))
+
+
+def _things(text: str) -> set[str]:
+    """What a label or a tool's name is about, one word each: "Make images and video" -> {"image", "video"}."""
+    words = {word.removesuffix("s") for word in sanitize_name_component(text).split("_")}
+    return {word for word in words if len(word) > 1 and word not in _SAYS_NOTHING}
+
+
+def _known(cfg: Mapping[str, Any], tool_name: str) -> list:
+    if not cfg.get("url"):
+        return []  # A local way is known by its package's name alone, which is too little to ask less often.
+    return [scope for scope in declared(cfg).values() if _covers(scope, tool_name)]
+
+
+def _likely(cfg: Mapping[str, Any], tool_name: str) -> list:
+    """The permissions a tool the way doesn't place most likely needs, by what its name and their labels are about
+    ("create_speech", "Make speech"). A guess: it may only make a tool ask more often, or let one the person ticked
+    ask every time; it never lets a tool ask less often."""
+    if not cfg.get("url") or _known(cfg, tool_name):
+        return []
+    about = _things(tool_name) - _things(getattr(apps.way_of(cfg)[0], "name", "") if declared(cfg) else "")
+    shared = [(len(about & _things(scope.label)), scope) for scope in declared(cfg).values() if not scope.reads]
+    most = max((count for count, _ in shared), default=0)
+    return [scope for count, scope in shared if count and count == most]
+
+
+def _spending(cfg: Mapping[str, Any], tool_name: str) -> list:
+    return [scope for scope in _known(cfg, tool_name) or _likely(cfg, tool_name) if scope.spends]
+
+
+def spending(cfg: Mapping[str, Any], tool_name: str, effect: str = "unknown") -> str:
+    """What a tool that uses the account's credits says about it ("Make speech uses your ElevenLabs credits."), or
+    "": only the connection's own reviewed way says so, never the server. A tool that changes something says so also
+    when the way doesn't place it and it only looks like one that does: it asks more often, never less."""
+    changes = effect == "mutation"
+    found = [scope for scope in _known(cfg, tool_name) if scope.spends and (changes or not scope.changes)]
+    if found:
+        return f"{label(found[0].name, declared(cfg))} uses your {apps.way_of(cfg)[0].name} credits."[:256]
+    if changes and any(scope.spends for scope in _likely(cfg, tool_name)):
+        return f"This may use your {apps.way_of(cfg)[0].name} credits."[:256]
+    return ""
+
+
+def may_spend(cfg: Mapping[str, Any], tool_name: str) -> bool:
+    """Whether the connection's sign-in was given the permission this tool uses credits with."""
+    kept, scopes = saved(cfg), _spending(cfg, tool_name)
+    have = {name.casefold() for name in kept[1]} if kept else set()
+    return any(_covered(scope.name, have) for scope in scopes)
+
+
+def uses(cfg: Mapping[str, Any], tool_name: str, chosen: Iterable[str]) -> bool:
+    """Whether a tool uses credits with one of these permissions."""
+    return any(scope.name in chosen for scope in _spending(cfg, tool_name))
+
+
+def ticked(cfg: Mapping[str, Any]) -> list[str]:
+    """The credit-using permissions this connection's last sign-in asked for: signing in again keeps them."""
+    kept, known = saved(cfg), declared(cfg)
+    return [name for name in (kept[0] if kept else []) if name in known and known[name].spends]
+
+
+def offered(cfg: Mapping[str, Any]) -> list[dict]:
+    """What the reviewed way's sign-in can allow, for the sheet a person agrees to before signing in; [] when the
+    way describes none, or its recipe always asks for the same."""
+    if (cfg.get("source") or {}).get("oauth_scope"):
+        return []
+    known = declared(cfg)
+    return [{"name": scope.name, "label": label(scope.name, known),
+             "kind": "spends" if scope.spends else "reads" if scope.reads else "changes"} for scope in known.values()][:64]
+
+
+def makes(cfg: Mapping[str, Any]) -> bool:
+    """Whether the app's main job is making or changing things, so looking things up alone can't do it. Only its
+    reviewed way says so, never the server: the sheet then opens on the choice that can."""
+    found = apps.way_of(cfg)
+    return bool(found) and found[1].makes is True
+
+
+def paid(cfg: Mapping[str, Any]) -> str:
+    """What this connection's sign-in lets it use credits for, in the reviewed way's words ("make speech and design
+    new voices"); "" when nothing."""
+    kept, known = saved(cfg), declared(cfg)
+    have = {name.casefold() for name in kept[1]} if kept else set()
+    return _some([scope for scope in known.values() if scope.spends and _covered(scope.name, have)], known, "and")
+
+
+def beyond(cfg: Mapping[str, Any]) -> str:
+    """What this connection's sign-in doesn't let it do, in the reviewed way's words ("make speech, design new
+    voices or make images and video"), what uses credits first; "" when nothing says."""
+    kept, known = saved(cfg), declared(cfg)
+    have = {name.casefold() for name in kept[1]} if kept else set()
+    missing = sorted((scope for scope in known.values() if not scope.reads and not _covered(scope.name, have)),
+                     key=lambda scope: not scope.spends)
+    return _some(missing, known, "or")
+
+
+def _some(scopes: list, known: Mapping[str, Any], word: str) -> str:
+    words = [_inside(label(scope.name, known)) for scope in scopes[:3]]
+    return f" {word} ".join(part for part in (", ".join(words[:-1]), words[-1]) if part) if words else ""
+
+
+def _inside(text: str) -> str:
+    """A label inside a sentence: "Make speech" -> "make speech", with a name kept as it is ("API keys")."""
+    return text if text[1:2].isupper() else text[:1].lower() + text[1:]
+
+
+def mark_spending(cfg: dict) -> None:
+    """Mark the accepted tools that only read, by what the server says, or that change something, and that the
+    reviewed way says use credits: a connection accepted before its way said so follows it from then on. Only ever
+    stricter: a tool Row-Bot couldn't place keeps asking every time until the person accepts it again."""
+    for name, row in ((cfg.get("tools") or {}).get("catalog") or {}).items():
+        if (isinstance(row, dict) and row.get("effect") in {"read_only", "interaction", "mutation"}
+                and not row.get("destructive") and spending(cfg, name, row["effect"])):
+            row["spends"] = True
 
 
 def label(name: str, known: Mapping[str, Any]) -> str:

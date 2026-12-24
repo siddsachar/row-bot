@@ -1,5 +1,18 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
+
+def reviewed_way(monkeypatch, *scopes: dict, url: str = "https://voice.example.test/mcp", name: str = "Voice Lab") -> dict:
+    """A connection at ``url`` whose app's reviewed way describes ``scopes`` ({name, label, reads, spends, tools}).
+    Only that exact address has the way, as in ``apps.way_of``."""
+    from row_bot.integrations import apps
+
+    way = apps.Way(kind="hosted", scopes=tuple(apps.Scope(**{"label": "", **scope}) for scope in scopes))
+    monkeypatch.setattr(apps, "way_of", lambda cfg: (SimpleNamespace(name=name), way) if (cfg or {}).get("url") == url
+                        else None, raising=False)
+    return {"enabled": True, "transport": "streamable_http", "url": url}
+
 from dataclasses import dataclass
 from typing import Any
 

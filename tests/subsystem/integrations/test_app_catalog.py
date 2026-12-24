@@ -155,7 +155,8 @@ def test_elevenlabs_is_known_by_any_of_its_addresses_and_says_what_its_permissio
     assert apps.way_of({"transport": "streamable_http", "url": "https://api.us.elevenlabs.io/v1/mcp"}) == (app, hosted)
     assert hosted.makes and not any(way.makes for other in apps.catalog()[0].values() for way in other.ways if other is not app)
     assert {scope.name for scope in hosted.scopes if scope.spends} == {
-        "text_to_speech", "voice_generation", "image_video_generation"}
+        "text_to_speech", "voice_generation", "image_video_generation", "flows"}
+    assert [scope.name for scope in hosted.scopes if scope.changes] == ["flows"]
     assert {scope.name for scope in hosted.scopes if scope.reads} == {
         "convai_read", "speech_history_read", "pronunciation_dictionaries_read", "ads_read", "user_read", "workspace_members_read"}
     # The server ElevenLabs archived is known, leads to the hosted one, and is never the way a card opens.
@@ -184,6 +185,7 @@ LOCAL = {"kind": "local", "auth": "api_key", "package": "npm:@example/mcp", "rev
     [{**HOSTED, "endpoint": "http://mcp.example.test/mcp"}],
     [{**HOSTED, "regions": [{"label": "EU", "endpoint": "https://eu.example.test/mcp"}]}],  # The default comes first.
     [{**HOSTED, "scopes": [{"name": "make", "label": "Make", "reads": True, "spends": True}]}],
+    [{**HOSTED, "scopes": [{"name": "make", "label": "Make", "changes": True}]}],
     [{**HOSTED, "scopes": [{"name": "make", "label": ""}]}],
     [{**HOSTED, "read_endpoint": "https://mcp.example.test/mcp?readonly=true"}],  # The full address would pass for it.
     [{**HOSTED, "client": "anyone"}],

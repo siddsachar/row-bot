@@ -955,7 +955,14 @@ function Detail({
                 {!about.signed_in
                   ? 'Not added yet'
                   : about.access?.limited
-                    ? 'Saved in your system keychain. Read access only.'
+                    ? `Saved in your system keychain. ${
+                        about.access.tools.some(
+                          (tool) =>
+                            tool.effect !== 'read_only' && tool.state !== 'off',
+                        )
+                          ? 'Read access and your credits only.'
+                          : 'Read access only.'
+                      }`
                     : 'Saved in your system keychain'}
               </Fact>
             )}

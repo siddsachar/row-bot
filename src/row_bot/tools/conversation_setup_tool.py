@@ -341,17 +341,21 @@ def suggest_apps(need: str, changes: bool = False) -> str:
     why = " ".join(app["name"] + {
         "off": " is already added but switched off in this chat; the person can switch it on in + › Apps.",
         "left_out": " is already added and on, but this message @mentions other apps, so it isn't in this turn.",
+        "changes_off": " is already added and on, but can't do everything yet: use its tools for what they do. For "
+                       "anything else, such as a change, call suggest_apps again with changes: true.",
     }.get(reasons[app["item_id"]], " is already added and on in this turn: use its tools.") for app in added)
     if not found and not allow and added:
         return _json({"ok": True, "kind": "apps_added", "display_summary": "Already added: "
-                      + ", ".join(app["name"] for app in added), "next": why + " Say so in one sentence. Don't "
-                      "suggest other apps, websites or commands."})
+                      + ", ".join(app["name"] for app in added), "next": why
+                      + ("" if "changes_off" in reasons.values() else " Say so in one sentence.")
+                      + " Don't suggest other apps, websites or commands."})
     if not found and not allow:
         return _json({"ok": True, "kind": "no_apps", "display_summary": "No app found",
                       "next": "No app in Row-Bot's catalog does this. Say so briefly. Don't suggest websites, "
                               "downloads or commands to install anything."})
     names = [app["name"] for app in [*allow, *found]]
-    offer = [f"{app['name']} only looks things up: its card offers to allow changes, which still ask first." for app in allow]
+    offer = [f"{app['name']} wasn't connected to do that: its card offers Allow more, which may ask the person to "
+             "sign in again. Changes still ask first." for app in allow]
     offer += [f"{app['name']} is already added: its card offers {app['action']}." for app in found if app.get("action")]
     new = [app["name"] for app in found if not app.get("action")]
     if new:

@@ -287,20 +287,20 @@ function readOnlyReady() {
 }
 
 it('continues a read once a looking-only app it was asked to turn on is ready', async () => {
-  // Found live (GitHub): turned on from the card for a read, it offered "Allow changes", not Continue.
+  // Found live (GitHub): turned on from the card for a read, it offered to allow changes, not Continue.
   const { onContinue } = show({
     integrationDetail: vi.fn(async () => readOnlyReady()),
   });
   const card = await screen.findByRole('listitem', { name: 'Notion, Ready' });
-  expect(
-    within(card).queryByRole('button', { name: 'Allow changes' }),
-  ).toBeNull();
+  expect(within(card).queryByRole('button', { name: 'Allow more' })).toBeNull();
   fireEvent.click(within(card).getByRole('button', { name: 'Continue' }));
   expect(onContinue).toHaveBeenCalledOnce();
 });
 
-it('offers to allow changes for a ready app that only looks things up', async () => {
+it('offers to allow more for a ready app that only looks things up', async () => {
   const value = readOnlyReady();
+  value.about.access!.note =
+    "Notion was asked for read access only. It can't make speech yet. Allowing more asks Notion for your OK once more.";
   const { controller, onContinue } = show(
     {
       integrationDetail: vi.fn(async () => value),
@@ -312,10 +312,9 @@ it('offers to allow changes for a ready app that only looks things up', async ()
   );
   const card = await screen.findByRole('listitem', { name: 'Notion, Ready' });
   expect(within(card).queryByRole('button', { name: 'Continue' })).toBeNull();
+  expect(within(card).getByText(/It can't make speech yet/)).toBeVisible();
   await act(async () =>
-    fireEvent.click(
-      within(card).getByRole('button', { name: 'Allow changes' }),
-    ),
+    fireEvent.click(within(card).getByRole('button', { name: 'Allow more' })),
   );
   expect(controller.reviewInstallPlan).toHaveBeenCalledWith(
     expect.objectContaining({
