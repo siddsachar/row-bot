@@ -233,6 +233,23 @@
   .alog-show::-webkit-scrollbar {
     display: none;
   }
+  /* A cut-off chip fades at the edge it is cut at, so it reads as more to
+     scroll to rather than as clipped. */
+  .alog-show.alog-clip-end {
+    mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
+  }
+  .alog-show.alog-clip-start {
+    mask-image: linear-gradient(to right, transparent, #000 32px);
+  }
+  .alog-show.alog-clip-start.alog-clip-end {
+    mask-image: linear-gradient(
+      to right,
+      transparent,
+      #000 32px,
+      #000 calc(100% - 32px),
+      transparent
+    );
+  }
   /* Each chip keeps its words on one line; the row scrolls instead. */
   .alog-show .segmented-option {
     flex: none;

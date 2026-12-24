@@ -1682,6 +1682,36 @@ it('stays on the latest row when the layout, not the reader, moves the transcrip
   ).toBeInTheDocument();
 });
 
+it('an empty chat taller than its space fades where it hides more, and has no Latest to go to', async () => {
+  idleConversation();
+  vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(
+    function (this: HTMLElement) {
+      return this.classList.contains('transcript') ? 560 : 0;
+    },
+  );
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(
+    function (this: HTMLElement) {
+      return this.classList.contains('transcript') ? 480 : 0;
+    },
+  );
+  await act(async () => {
+    conversation();
+  });
+  expect(screen.getByRole('group', { name: 'Example prompts' })).toBeVisible();
+  const log = screen.getByRole('log');
+  expect(log).toHaveAttribute('data-clipped', 'end');
+  // Halfway down, both edges hide some, and there is no Latest pill to cover
+  // the last suggestion.
+  log.scrollTop = 40;
+  fireEvent.scroll(log);
+  expect(log).toHaveAttribute('data-clipped', 'both');
+  expect(screen.queryByRole('button', { name: 'Latest messages' })).toBeNull();
+  log.scrollTop = 80;
+  fireEvent.scroll(log);
+  expect(log).toHaveAttribute('data-clipped', 'start');
+  expect(screen.queryByRole('button', { name: 'Latest messages' })).toBeNull();
+});
+
 it('preserves an older history position and follows the newest window after leaving history or switching conversation', async () => {
   activeConversation();
   transcriptGeometry();
@@ -5408,7 +5438,25 @@ it('keeps details the person closed closed when something arrives later (5.6 K1)
   expect(toggle).toHaveAttribute('aria-pressed', 'false');
 });
 
-it('says the details are shown or not only once the chat’s agents have loaded (5.6 K1)', async () => {
+const HELPER_RUNNING = {
+  conversation_id: 'conversation-a',
+  parent_conversation_id: null,
+  items: [
+    {
+      run_id: 'run-1',
+      parent_conversation_id: 'conversation-a',
+      child_conversation_id: 'child-1',
+      name: 'Dates check',
+      status: 'running',
+      summary: '',
+      profile_id: '',
+    },
+  ],
+  next_cursor: null,
+  has_more: false,
+} as unknown as DelegatedActivityView;
+
+it('decides whether the details show as the chat paints, and never opens them after (5.6 K1)', async () => {
   idleConversation();
   localStorage.removeItem('row-bot.context-hidden.v1');
   let loaded: (page: DelegatedActivityView) => void = () => undefined;
@@ -5418,33 +5466,79 @@ it('says the details are shown or not only once the chat’s agents have loaded 
   await act(async () => {
     render(<HostedConversation />);
   });
+  const workspace = document.querySelector('.chat-workspace')!;
   const toggle = screen.getByRole('button', { name: 'Conversation details' });
-  // Still loading: a click now could close details about to show by themselves.
-  expect(toggle).not.toHaveAttribute('aria-pressed');
+  // Known at once: closed, and pressing would open them.
+  expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  expect(toggle).not.toHaveAccessibleDescription();
+  // A helper starts after the chat painted: the column stays where it is, and
+  // the toggle says there is something new.
+  await act(async () => loaded(HELPER_RUNNING));
+  expect(workspace).not.toHaveClass('details-open');
+  expect(
+    screen.getByRole('complementary', {
+      name: 'Conversation details',
+      hidden: true,
+    }),
+  ).not.toBeVisible();
+  expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  expect(toggle).toHaveAccessibleDescription('Something new');
+  // Opened, the dot has done its work.
+  fireEvent.click(toggle);
+  expect(workspace).toHaveClass('details-open');
+  expect(toggle).not.toHaveAccessibleDescription();
+});
+
+it('opens the chat with its details when they showed last time, in its first paint (5.6 K1)', async () => {
+  idleConversation();
+  localStorage.removeItem('row-bot.context-hidden.v1');
+  mock.delegatedPage.mockResolvedValue(HELPER_RUNNING);
+  const first = await act(async () => render(<HostedConversation />));
+  const toggle = () =>
+    screen.getByRole('button', { name: 'Conversation details' });
+  // First time this session: closed, with the dot.
+  expect(toggle()).toHaveAccessibleDescription('Something new');
+  first.unmount();
+  // Opened again, before its helpers are read: open from the start.
+  mock.delegatedPage.mockImplementation(
+    () => new Promise<DelegatedActivityView>(() => undefined),
+  );
   await act(async () => {
-    loaded({
-      conversation_id: 'conversation-a',
-      parent_conversation_id: null,
-      items: [
-        {
-          run_id: 'run-1',
-          parent_conversation_id: 'conversation-a',
-          child_conversation_id: 'child-1',
-          name: 'Dates check',
-          status: 'running',
-          summary: '',
-          profile_id: '',
-        },
-      ],
-      next_cursor: null,
-      has_more: false,
-    } as unknown as DelegatedActivityView);
+    render(<HostedConversation />);
   });
-  // A helper is working: the details show by themselves, and say so.
-  expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  expect(document.querySelector('.chat-workspace')).toHaveClass('details-open');
   expect(
     screen.getByRole('complementary', { name: 'Conversation details' }),
   ).toBeVisible();
+  expect(toggle()).toHaveAttribute('aria-pressed', 'true');
+});
+
+it('closes remembered details that hold nothing any more once they load (5.6 K1)', async () => {
+  idleConversation();
+  localStorage.removeItem('row-bot.context-hidden.v1');
+  sessionStorage.setItem(
+    'row-bot.details-shown.v1',
+    JSON.stringify([['conversation-a', true]]),
+  );
+  let loaded: (page: DelegatedActivityView) => void = () => undefined;
+  mock.delegatedPage.mockImplementation(
+    () => new Promise<DelegatedActivityView>((resolve) => (loaded = resolve)),
+  );
+  await act(async () => {
+    render(<HostedConversation />);
+  });
+  const workspace = document.querySelector('.chat-workspace')!;
+  expect(workspace).toHaveClass('details-open');
+  await act(async () =>
+    loaded({
+      ...HELPER_RUNNING,
+      items: [],
+    } as unknown as DelegatedActivityView),
+  );
+  expect(workspace).not.toHaveClass('details-open');
+  expect(
+    screen.getByRole('button', { name: 'Conversation details' }),
+  ).not.toHaveAccessibleDescription();
 });
 
 const row = (

@@ -1459,9 +1459,14 @@ export default function TaskLibrary() {
           load={controller.taskEditor}
           create={selected.edits.create}
           save={selected.edits.save}
-          onSaved={() => {
-            // A watch made into this workflow stops once it's saved (B4).
-            if (!selected.session.taskId) selected.session.afterCreate?.();
+          onSaved={async () => {
+            // A watch made into this workflow stops once it's saved (B4),
+            // before the editor closes: a page closed or reloaded straight
+            // after Save cancelled the stop, and the watch stayed.
+            if (!selected.session.taskId)
+              await Promise.resolve(selected.session.afterCreate?.()).catch(
+                () => undefined,
+              );
             saved();
           }}
           onCancel={close}

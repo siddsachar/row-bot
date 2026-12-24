@@ -1,0 +1,128 @@
+---
+title: "Projects"
+description: "Group related chats in a project, give them shared instructions and starting settings, keep what they teach Row-Bot together, and run the project from one chat."
+---
+
+import Screenshot from '@site/src/components/Screenshot';
+
+# Projects
+
+A project is a place for related chats: a piece of writing, a trip, a client, a course. Every chat in it follows the project's instructions, new chats in it start with its settings, and what its chats teach Row-Bot stays with the project. One chat can run the whole project for you.
+
+Projects live on this computer, with your chats. Their name, description and instructions are sent to the chat's model on every turn, like the rest of the conversation.
+
+<Screenshot id="projects-overview" alt="Row-Bot with the fictional Community Workshop project open, the Projects section in the sidebar above the conversations, and the project's page with its chats and cards." caption="Projects sit in the sidebar above your conversations; a project's page shows its chats and settings." />
+
+## Find your projects
+
+- **On a computer**, **Projects** in the sidebar, above your conversations, lists the five you used most recently. Drag a chat onto one to move it there. **All projects** opens the full list, with archived projects folded under **Archived**.
+- **On a phone**, a row of chips at the top of **Chats** shows your projects, ending in **All projects**.
+
+<Screenshot id="mobile-projects-chips" alt="The Chats tab on a phone with a scrolling row of project chips above the conversation list." caption="On a phone, your projects are chips at the top of Chats." />
+
+## Create a project
+
+1. On a computer, choose **+** (**New project**) beside **Projects** in the sidebar, or the **New project** row before you have any. On a phone, open **Chats**, choose **⋯** and then **New project**.
+2. Give it a **Name** and, if you like, a **Description**, an **Icon** and a **Colour**.
+3. Choose **Create project**. Its page opens.
+
+You can also make one while moving a chat: **New project…** is at the end of the list of projects.
+
+To change the name, description, icon or colour later, choose **Edit project** (the pencil) on the project's page.
+
+## The project's page
+
+The page shows the project's chats on one side and three cards on the other: **Instructions**, **New chats start with** and **Memory**. On a phone they are one column, with **Back** at the top.
+
+<Screenshot id="projects-page" alt="The fictional Community Workshop project's page with its chats, the coordinator chat first, and the Instructions, New chats start with and Memory cards." caption="A project's page: its chats on the left, and its instructions, starting settings and memory on the right." />
+
+<Screenshot id="mobile-project-page" alt="The fictional Community Workshop project on a phone in one column, with Back, the New chat in Community Workshop box and its chats." caption="A project's page on a phone." />
+
+To start a chat in the project, type in **New chat in** *‹project›* at the top of the page and press the arrow. Leave it empty to start an empty chat. Chats you start from New chat in the sidebar begin outside any project; move them in afterwards.
+
+A chat in a project shows the project's name before its title (above it on a phone), and a dot in the project's colour beside it in the sidebar. Its context bar counts **Project instructions** separately.
+
+Chats made from a chat in the project join it too: a fork, an edited and resent message, a helper's chat and a chat another chat starts.
+
+## Move chats in and out
+
+1. Open the chat's **⋯** menu and choose **Move to project…**. It's on each chat in the sidebar and on each chat on a project's page; on a phone, it's in the chat's own **⋯** menu and in a chat's long-press menu in **Chats**. To move several at once, select them in the Library and choose **Move to project…** in the selection bar.
+2. Pick a project. The one the chat is in says **Here now**. Choose **Remove from project** to take it out, or **New project…** to make one.
+
+<Screenshot id="projects-move" alt="The Move to a project dialog for the Workshop agenda chat, with Community Workshop marked Here now, the other projects, Remove from project and New project." caption="Move to project lists your projects; the chat's own says Here now." />
+
+A notice confirms the move, with **Undo**. Chats keep everything when they move: their messages, files, model and settings. Memories saved before the move stay where they were saved.
+
+Incognito chats can't be moved into a project.
+
+## Instructions for every chat
+
+On the project's page, choose **Add instructions** (or **Edit instructions**) in the **Instructions** card. Write what every chat in the project should know or follow, such as "Answer in British English. Keep answers short.", up to 8,000 characters, and choose **Save**. They apply from the next message in each chat.
+
+Your own messages in a chat come first, then the project's instructions, then an agent's. Instructions never change approvals or safety rules.
+
+With a model whose context window is 64K tokens or smaller, Row-Bot sends about the first 2,000 characters of the instructions, cut at a line, and the model reads the rest when it needs them (in Chat only, the rest is left out).
+
+## Settings new chats start with
+
+New chats in a project can start with its model, agent, approval level and code folder. To set them, open the **⋯** menu of a chat in the project that has the settings you want (in the sidebar, or the chat's own menu on a phone) and choose **Use this chat's settings for new chats**. A notice confirms it, with **Undo**.
+
+The **New chats start with** card lists the ones set: **Model**, **Agent**, **Approval** and **Code folder**. Clear one with its icon, and a setting that no longer exists says **No longer available**. With none set, new chats start with **Your usual settings**.
+
+Only new chats start this way; chats already in the project keep their own settings. Hands-off is never a starting setting: a project set from a Hands-off chat starts new chats at **Auto**.
+
+## What a project remembers
+
+What Row-Bot learns in a project's chats stays with that project. A chat in a project recalls that project's memories and your general memory, never another project's, and puts its own project's memories first. Chats outside projects can recall everything. What Row-Bot knows about you, such as your name, is always general memory.
+
+This keeps each project focused; it isn't a lock. The Library, Knowledge and conversation search still find everything.
+
+- **See what it learned:** choose **See what it learned here** in the **Memory** card. Knowledge opens filtered to the project. In Knowledge on a computer, **Filters** › **Project** offers **All memories**, **General memory** and each project that has memories.
+- **Share a memory with every chat:** open the memory in Knowledge and choose **Move to general memory** beside **Learned in**.
+- **Keep a chat out of memory:** make that chat incognito. There is no separate switch for a project.
+
+Dream Cycle combines memories only within the same project, or within general memory.
+
+## Run a project from one chat
+
+On the project's page, choose **Run from one chat** (in the page header, or **Run them from one chat ›** under the chats once there are two or more). Row-Bot makes a chat called *‹project›* **coordinator** and lists it first among the project's chats. Tell it what you want done: it plans the work and starts or continues the project's other chats, which join the project.
+
+The chats list on the project's page is the board. The coordinator comes first, with **Runs the other chats** or how many results are waiting and **Continue now**. Each chat that is busy shows **Working** or **Waiting for you**, with a **Stop** button. A chat that keeps going shows its run instead, such as **Keeping going** or **Resting**, with how long it has run and the tokens it has used; its **Stop** ends the run. The board updates on its own while work is going on.
+
+A chat the coordinator starts runs at the stricter of the coordinator's approval level and the project's starting level, and never at Hands-off. Its approval cards come to you as usual. A project has one coordinator. Once it has one, **Run from one chat** goes away; open the coordinator from the top of the project's chats.
+
+## Workflows in a project
+
+A workflow can belong to a project. In the workflow's editor on a computer, choose the project in **Project**, or **No project** to take it out. The menu shows once you have a project, and not for reminders. Each run is a chat in the project and follows the project's instructions, and the workflow list names the project its runs land in.
+
+- A run starts with the project's model only when the workflow has no model of its own. The workflow's own agent and approvals always apply.
+- Moving the workflow's chat to another project in the app moves the workflow too, and a copy of the workflow stays in the same project.
+- Only open projects can be chosen. A workflow whose project is archived later stays in it; if the project is deleted, the workflow runs outside projects.
+- A workflow Row-Bot makes for you in a chat in a project joins that project.
+
+## Find chats in a project
+
+- On the project's page, search its chats and messages with the search icon above the chats, or **Find a chat** once it has more than eight chats, then **Search messages for “…”**.
+- In the Library on a computer, filter **Conversations** by project. Each row names its project. On a phone, opening the Library from a project keeps it to that project until you choose **Show every chat**.
+
+## Archive or delete a project
+
+- **Archive:** on the project's page, choose **⋯** (**Project actions**) and then **Archive**. The project leaves the sidebar and keeps everything; it takes no new chats or moves. Its chats stay in your chat list. Choose **Restore** on its page, or in **All projects** › **Archived**, to bring it back.
+- **Delete:** choose **⋯** and then **Delete…**, on the project's page or its row in **All projects**. If it holds chats, choose **Move the chats out and keep them** (the default) or **Delete the chats too**, then **Delete project**. A notice offers **Undo** for a few seconds. Chats that are still working are kept either way.
+
+<Screenshot id="projects-delete" alt="The Delete Community Workshop dialog offering to move the chats out and keep them, the default, or to delete the chats too." caption="Deleting a project keeps its chats unless you choose otherwise." />
+
+Deleting a project never deletes its memories: once Undo has passed, they become general memory. Agents, code folders and designs it pointed to are never part of a project and stay as they are.
+
+## Limits
+
+- A name is up to 80 characters, a description up to 200 and instructions up to 8,000.
+- The sidebar shows five recent projects.
+- A project has one coordinator. Projects don't contain other projects.
+- Project files aren't available yet: attach files in each chat.
+
+## Troubleshooting
+
+- **I can't find a project in the sidebar.** The sidebar shows your five most recently used projects, and never an archived one. **All projects** (on a phone, the last chip) lists them all, with archived ones under **Archived**. You can also open a chat in the project and choose the project's name beside the chat's title.
+- **A new chat didn't get the project's settings.** Start it from **New chat in** *‹project›* on the project's page; New chat in the sidebar starts outside projects. A default agent that was switched off or deleted, or a code folder that's gone, is skipped.
+- **A chat doesn't recall something from another project.** That's by design. Move the memory to general memory in Knowledge if every chat should know it.

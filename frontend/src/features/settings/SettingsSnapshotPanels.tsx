@@ -3147,6 +3147,7 @@ export function SystemSnapshotPanel({
   connect,
   network,
   privacy,
+  diagnostics,
 }: {
   snapshot: SettingsSnapshot['system'];
   mutation: SettingsMutationIO;
@@ -3163,6 +3164,8 @@ export function SystemSnapshotPanel({
   network?: ReactNode;
   /** System › Privacy: install stats and what else Row-Bot contacts (N6). */
   privacy?: ReactNode;
+  /** System › Logs: Copy diagnostics for a bug report (P2-10). */
+  diagnostics?: ReactNode;
 }) {
   const appAvailability = useSyncExternalStore(
     appPwaClient.subscribe,
@@ -3450,6 +3453,7 @@ export function SystemSnapshotPanel({
             ),
           }}
         />
+        {diagnostics}
       </SettingsGroup>
       {privacy}
       <SettingsAdvanced meta="Blocked commands, offline support">

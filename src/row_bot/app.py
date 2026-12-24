@@ -709,6 +709,12 @@ async def _run_startup_sequence():
     with _startup_phase("file_logging"):
         setup_file_logging()
 
+    # The chat and memory databases are set up on first use, not at import: here, before recovery and the
+    # first request read them (a failure is logged, as it was at import).
+    with _startup_phase("data_stores"):
+        from row_bot.application.data_stores import open_data_stores
+        await asyncio.to_thread(open_data_stores)
+
     from row_bot.application.lifecycle import application_lifecycle
     with _startup_phase("client_platform_recovery"):
         await application_lifecycle.startup()

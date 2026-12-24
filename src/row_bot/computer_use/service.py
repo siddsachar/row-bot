@@ -3350,14 +3350,22 @@ class ComputerUseService:
         """Windows: a window that takes no input (a dialog of its own waits, and Row-Bot couldn't find that dialog
         among the open windows) gets nothing: a click on it does nothing, and was said to be done 30 times (T21).
         Input still goes where it lands in another window of the app's own (the dialog, over the point), and to a
-        control of a dialog read inside the window, by its id."""
+        control of a dialog read inside the window, by its id.
 
-        if platform.system() == "Darwin" or self._real_input.takes_input(window.window_id):
+        macOS: the same while another window of the app is modal (Accessibility's AXModal: keys and clicks go to
+        it, or nowhere). A sheet is part of its window: its controls read inside the window take clicks by id, and
+        keys go to it as the window's own; only input at a point is refused, which lands behind the sheet."""
+
+        in_dialog = aim is not None and bool(aim.token) and getattr(aim.element, "in_dialog", False)
+        if platform.system() == "Darwin":
+            waits = self._real_input.mac_waits_for(window.pid, window.window_id)
+            if not waits or (waits == "sheet" and (point is None or in_dialog)):
+                return
+        elif self._real_input.takes_input(window.window_id):
             return
-        if aim is not None and aim.token and (point is None or action == "type") and getattr(
-                aim.element, "in_dialog", False):
+        elif in_dialog and (point is None or action == "type"):
             return
-        if point is not None and shot.scaling is not None:
+        elif point is not None and shot.scaling is not None:
             at = self._real_input.window_at(*shot.to_screen(*point))
             if at is not None and at[0] != window.window_id and at[1] == window.pid:
                 return

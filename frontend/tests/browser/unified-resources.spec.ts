@@ -154,6 +154,14 @@ test('React Context and detail remain usable across desktop, narrow, mobile, lig
   await expect(page.getByRole('region', { name: 'Side panels' })).toHaveCount(
     0,
   );
+  // The draft was bound after the chat painted: its details wait for the
+  // toggle, which says something is new (5.6 K1).
+  const toggle = page.getByRole('button', {
+    name: 'Conversation details',
+    exact: true,
+  });
+  await expect(toggle).toHaveAccessibleDescription('Something new');
+  await toggle.click();
   const context = page.getByRole('complementary', {
     name: 'Conversation details',
   });
