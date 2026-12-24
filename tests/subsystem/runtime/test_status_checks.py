@@ -49,13 +49,14 @@ def test_monitor_says_how_the_memory_index_really_is(tmp_path, monkeypatch):
     """Its row read a file Row-Bot no longer writes, so it said "Not yet created" beside a working index."""
     import sqlite3
 
-    from row_bot import status_checks
+    from row_bot import embedding_providers, status_checks
     from row_bot.application import settings_snapshot
     from tests.fixtures.search_5_5_1 import MODEL, unpack
 
     from tests.helpers.fake_hugging_face import write_snapshot
 
     monkeypatch.setattr(status_checks, "_DATA_DIR", tmp_path)
+    embedding_providers.release_embedding_resources("test", collect=False)  # What an earlier load ended with.
     # Its local search model is downloaded (without it, the check points at the Download).
     monkeypatch.setenv("ROW_BOT_DOWNLOADS_DIR", str(tmp_path / "models"))
     monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "shared-cache"))

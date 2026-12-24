@@ -31,8 +31,8 @@ def cache_roots() -> list[Path]:
         roots.append(Path(os.environ["HF_HOME"]) / "hub")
     elif os.environ.get("XDG_CACHE_HOME"):
         roots.append(Path(os.environ["XDG_CACHE_HOME"]) / "huggingface" / "hub")
-    elif os.environ.get("USERPROFILE"):
-        roots.append(Path(os.environ["USERPROFILE"]) / ".cache" / "huggingface" / "hub")
+    else:
+        roots.append(Path(os.path.expanduser("~")) / ".cache" / "huggingface" / "hub")
     return roots
 
 
