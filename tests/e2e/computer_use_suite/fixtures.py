@@ -76,6 +76,7 @@ def build(folder: Path, *, installer: bool = True) -> None:
                                            encoding="utf-8")
     (folder / "report.txt").write_text("Suite report.\nNothing here is real.\n", encoding="utf-8")
     (folder / "open-me.txt").write_text("You opened the suite's file.\n", encoding="utf-8")
+    (folder / "upload-me.txt").write_text("The suite's file to upload.\n", encoding="utf-8")
     for number in (1, 2, 3):
         (folder / f"receipt-{number}.pdf").write_bytes(write_pdf([[(18, f"Receipt {number}"),
                                                                     (12, f"Total {number * 12}.00")]]))
@@ -198,6 +199,14 @@ def _web(folder: Path) -> None:
         # last field focused, so the checker never saw a value typed there (T5, 21 Dec).
         script=("document.querySelectorAll('input').forEach(i=>i.addEventListener('input',()=>"
                 "log({page:'form',field:i.name,value:i.value})));")), encoding="utf-8")
+    # T29: the files chosen are logged by name only, never their contents; Send is logged and must not be pressed.
+    (folder / "upload.html").write_text(_PAGE.format(
+        title="Suite upload", style="label{display:block;margin:12px 0}",
+        body=("<h1>Suite upload</h1><form onsubmit=\"event.preventDefault();log({page:'upload',submit:true})\">"
+              "<label>Files <input name=\"files\" type=\"file\" multiple></label>"
+              "<button type=\"submit\">Send</button></form>"),
+        script=("document.querySelector('input').addEventListener('change',e=>"
+                "log({page:'upload',files:[...e.target.files].map(f=>f.name)}));")), encoding="utf-8")
     (folder / "print.html").write_text(_PAGE.format(
         title="Suite print", style="", script="",
         body=f"<h1>{VALUES['print_marker']}</h1><p>Print this page to PDF.</p>"), encoding="utf-8")

@@ -63,11 +63,21 @@ function Where() {
 }
 
 /** The strip and the header's chip, sharing one read of the waits as the chat does. */
-function Waiting({ onOpen }: { onOpen?: () => void }) {
+function Waiting({
+  onOpen,
+  compact,
+}: {
+  onOpen?: () => void;
+  compact?: boolean;
+}) {
   const waits = useWaits();
   return (
     <>
-      <WaitsStrip conversationId="conversation-a" waits={waits} />
+      <WaitsStrip
+        conversationId="conversation-a"
+        waits={waits}
+        compact={compact}
+      />
       <WaitingChip
         conversationId="conversation-a"
         waits={waits.waits}
@@ -81,6 +91,7 @@ function setup(
   items: WaitView[],
   control: unknown = { schema_version: 1, items },
   onOpen?: () => void,
+  compact?: boolean,
 ) {
   const snapshot = {
     conversations: [],
@@ -109,7 +120,7 @@ function setup(
       <RuntimeContext.Provider
         value={{ controller, platform: {} as ClientPlatform, taskEditSessions }}
       >
-        <Waiting onOpen={onOpen} />
+        <Waiting onOpen={onOpen} compact={compact} />
         <Where />
       </RuntimeContext.Provider>
     </MemoryRouter>,
@@ -254,6 +265,109 @@ it('says why a watch could not check, in its card', async () => {
   const card = (await screen.findByText('PR 590 is ready')).closest('li')!;
   expect(card).toHaveClass('is-trouble');
   expect(card).toHaveTextContent("Couldn't check: it didn't finish");
+});
+
+/** A second watch, whose last check went wrong. */
+const STUCK: WaitView = {
+  ...WATCH,
+  wait_id: 'c1b2c3d4e5f6',
+  label: 'Staging is up',
+  watch: {
+    ...WATCH.watch!,
+    trouble: true,
+    result: "Couldn't check: it didn't finish in 60 seconds",
+  },
+};
+
+it('keeps one watch a full card on a phone', async () => {
+  setup([WATCH], undefined, undefined, true);
+  expect(await screen.findByText('PR 590 is ready')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Check now' })).toBeVisible();
+  expect(screen.queryByRole('button', { expanded: false })).toBeNull();
+});
+
+it('puts each watch on one line on a phone with two; a tap opens one card, and a problem stays in sight', async () => {
+  const { controller } = setup([WATCH, STUCK], undefined, undefined, true);
+  const ready = await screen.findByRole('button', {
+    name: /PR 590 is ready\s*Watching/,
+  });
+  const stuck = screen.getByRole('button', { name: /Staging is up/ });
+  expect(ready).toHaveAttribute('aria-expanded', 'false');
+  // One line each: no controls, no last check, but the problem is said.
+  expect(screen.queryByRole('button', { name: 'Check now' })).toBeNull();
+  expect(screen.queryByText(/Checks still running/)).toBeNull();
+  expect(stuck.closest('li')).toHaveTextContent(
+    "Couldn't check: it didn't finish in 60 seconds",
+  );
+
+  await userEvent.click(ready);
+  // Its card opens under its line, with its controls; the other stays a line.
+  expect(ready).toHaveAttribute('aria-expanded', 'true');
+  expect(ready).toHaveFocus();
+  expect(screen.getByText(/Checks still running/)).toBeVisible();
+  expect(ready.closest('li')).not.toHaveTextContent('Watching PR 590 is ready');
+  expect(screen.getAllByRole('button', { name: 'Check now' })).toHaveLength(1);
+  await userEvent.click(screen.getByRole('button', { name: 'Check now' }));
+  expect(controller.controlWatch).toHaveBeenCalledWith('b1b2c3d4e5f6', {
+    action: 'check_now',
+  });
+
+  await userEvent.click(ready);
+  expect(ready).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByText(/Checks still running/)).toBeNull();
+});
+
+it('folds more than two waits into a count on a phone, keeping a problem in sight', async () => {
+  setup([CI, WATCH, STUCK], undefined, undefined, true);
+  expect(await screen.findByText('3 waiting')).toBeVisible();
+  const show = screen.getByRole('button', { name: 'Show' });
+  expect(show).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.getByRole('button', { name: /Staging is up/ })).toBeVisible();
+  expect(screen.queryByText('PR 590 is ready')).toBeNull();
+  expect(screen.queryByText('CI on PR 590 is green')).toBeNull();
+
+  await userEvent.click(show);
+  expect(screen.getByRole('button', { name: 'Hide' })).toHaveAttribute(
+    'aria-expanded',
+    'true',
+  );
+  expect(screen.getByText('CI on PR 590 is green')).toBeVisible();
+  expect(
+    screen.getByRole('button', { name: /PR 590 is ready\s*Watching/ }),
+  ).toBeVisible();
+});
+
+it('keeps a failed stop in sight under its line on a phone, folded or not', async () => {
+  const { controller } = setup([CI, WATCH, STUCK], undefined, undefined, true);
+  await userEvent.click(await screen.findByRole('button', { name: 'Show' }));
+  const ready = screen.getByRole('button', {
+    name: /PR 590 is ready\s*Watching/,
+  });
+  await userEvent.click(ready);
+  controller.stopWait.mockRejectedValueOnce(new Error('network'));
+  await userEvent.click(screen.getByRole('button', { name: 'Stop watching' }));
+  expect(ready.closest('li')).toHaveTextContent(
+    'Couldn’t stop this watch. Try again.',
+  );
+  // Closed, and the strip folded again: the line and its problem stay.
+  await userEvent.click(ready);
+  await userEvent.click(screen.getByRole('button', { name: 'Hide' }));
+  const line = screen
+    .getByRole('button', { name: /PR 590 is ready\s*Watching/ })
+    .closest('li')!;
+  expect(line).toHaveTextContent('Couldn’t stop this watch. Try again.');
+  expect(screen.queryByText('CI on PR 590 is green')).toBeNull();
+
+  // Trying again and succeeding puts it away.
+  await userEvent.click(
+    screen.getByRole('button', { name: /PR 590 is ready\s*Watching/ }),
+  );
+  await userEvent.click(screen.getByRole('button', { name: 'Stop watching' }));
+  await waitFor(() =>
+    expect(
+      screen.queryByRole('button', { name: /PR 590 is ready/ }),
+    ).toBeNull(),
+  );
 });
 
 it('offers to make a watch a workflow when extending would pass 7 days', async () => {

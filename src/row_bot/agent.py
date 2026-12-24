@@ -40,7 +40,7 @@ from row_bot.providers.usage_ledger import with_usage_purpose
 from row_bot import external_content as _external_content
 from row_bot import history_hygiene
 from row_bot import turn_context
-from row_bot.turn_context import is_person_message, is_turn_context_message
+from row_bot.turn_context import is_hidden_message, is_person_message, is_turn_context_message
 from row_bot.prompt_context import (
     cache_eligible_message_ids,
     section_messages,
@@ -5033,13 +5033,97 @@ def _continues_after_empty_reply(state: Mapping[str, Any]) -> AIMessage | None:
     return last.model_copy(update={"additional_kwargs": {**(last.additional_kwargs or {}), EMPTY_REPLY_KEY: True}})
 
 
+# A computer-use turn on the person's list (numbered items, a checklist) that ends with items its replies never
+# named, and with no question to the person, goes on once (5.6 S20; the 21 Dec Studio review's I7: a reply after
+# two of four items ended the turn). Once per turn: a second final reply ends it. A refused action or a stop since
+# the last reply ends it as before. The note is request-only like PROGRESS_NOTE.
+OPEN_ITEMS_KEY = "row_bot_open_items"
+_LIST_ITEM = re.compile(r"^\s*(?:\d{1,2}[.)]|[-*\u2022]|\[ \])\s+(\S.*)$")
+_COMMON = frozenset({"that", "this", "with", "from", "into", "then", "them", "they", "there", "their", "your",
+                     "have", "will", "make", "sure", "each", "also", "just", "what", "when", "please", "about"})
+_STEP_STEMS = frozenset({"open", "clic", "type"})  # Every computer step names them: they say nothing of an item.
+
+
+def _refused_or_stopped(message: Any) -> bool:
+    """A tool result that says the action didn't run because it was refused, or that the person stopped the work:
+    every approval line ending "did not run" (declined, changed since, nobody to ask in a headless run, the
+    script changed after the review; the reviewer under Auto asks the person rather than refusing), a workflow's
+    own refusal, Block mode, and Esc or Stop. A nudge there would only make the model try again."""
+    first = _text_of(message).split("\n", 1)[0].strip()
+    return (first.startswith(("Cancelled: ", "BLOCKED:", PERSON_RULE_REFUSAL))
+            or (first.startswith("Approval: ") and "did not run" in first))
+
+
+def _list_items(text: str) -> list[str]:
+    """The items of a list in the person's message: two or more numbered, bulleted or checkbox lines."""
+    items = [match.group(1).strip() for line in str(text or "").splitlines() if (match := _LIST_ITEM.match(line))]
+    return items if len(items) >= 2 else []
+
+
+def _words(text: str) -> set[str]:
+    return {word[:4] for word in re.findall(r"[a-z0-9]{4,}", text.casefold())
+            if word not in _COMMON and word[:4] not in _STEP_STEMS}
+
+
+def _open_items(state: Mapping[str, Any]) -> list[str]:
+    """The person's list items still open when the model's final reply ends a computer-use turn, else []."""
+    messages = list(state.get("messages") or [])
+    last = messages[-1] if messages else None
+    if not isinstance(last, AIMessage) or getattr(last, "tool_calls", None):
+        return []
+    start = next((index for index in range(len(messages) - 1, -1, -1) if is_person_message(messages[index])
+                  and not is_hidden_message(messages[index])), None)  # The person's words, not Row-Bot's.
+    if start is None:
+        return []
+    items = _list_items(_text_of(messages[start]))
+    turn = messages[start + 1:]
+    results = [message for message in turn if isinstance(message, ToolMessage)]
+    if not items or not any(getattr(message, "name", "") == "computer" for message in results):
+        return []
+    if any(OPEN_ITEMS_KEY in (getattr(message, "additional_kwargs", None) or {}) for message in turn):
+        return []  # Once per turn.
+    from row_bot.application.conversation_followups import hands_over
+
+    reply = _text_of(last)
+    latest: list = []  # Every result since the model's last reply: in a parallel batch a refusal may not be last.
+    for message in reversed(messages[:-1]):
+        if not isinstance(message, ToolMessage):
+            break
+        latest.append(message)
+    if not reply or hands_over(reply) or any(_refused_or_stopped(message) for message in latest):
+        return []
+    said = _words(" ".join([*(_text_of(message) for message in turn if isinstance(message, AIMessage)),
+                            *(str(call.get("args") or "") for message in turn if isinstance(message, AIMessage)
+                              for call in getattr(message, "tool_calls", None) or [])]))
+    # An item is named when the turn's words name any word of its own: not the app or file every item names.
+    words = [_words(item) for item in items]
+    shared = {word for own in words for word in own if sum(word in other for other in words) > 1}
+    return [item for item, own in zip(items, words) if own and not ((own - shared) or own) & said]
+
+
+def _continues_with_open_items(state: Mapping[str, Any]) -> AIMessage | None:
+    """The model's final reply, marked with the list's open items, when the turn should go on once, else None."""
+    items = _open_items(state)
+    if not items:
+        return None
+    last = state["messages"][-1]
+    return last.model_copy(update={"additional_kwargs": {**(last.additional_kwargs or {}), OPEN_ITEMS_KEY: items}})
+
+
+def _open_items_note(items: list[str]) -> str:
+    listed = "; ".join(item[:120] for item in items[:8])
+    return (f"Row-Bot note, not from the person: these items of the person's list are still open: {listed}. "
+            "Carry on with them now, or say in a line what stops you.")
+
+
 # LangGraph passes the hooks their config only when it is typed RunnableConfig; typed otherwise, config was None and
 # the request was built with no thread, so the browser or computer picture never went with it.
 def _post_model_hook(state: dict, config: RunnableConfig | None = None) -> Any:
     """After each model call: charge the turn's budget, then go on after a progress line that ended the reply,
-    or after an empty reply to a tool result."""
+    after an empty reply to a tool result, or once after a computer-use reply that left the person's list open."""
     update = post_model_budget_hook(state, config)
-    line = _continues_after_progress_line(state) or _continues_after_empty_reply(state)
+    line = (_continues_after_progress_line(state) or _continues_after_empty_reply(state)
+            or _continues_with_open_items(state))
     if line is None:
         return update
     from langgraph.types import Command
@@ -5054,6 +5138,9 @@ def _with_progress_note(messages: list, conversation: list) -> list:
     if PROGRESS_LINE_KEY in marks:
         return [*messages, HumanMessage(content=PROGRESS_CONTINUE_NOTE,
                                         additional_kwargs={"ephemeral": True, "row_bot_note": "progress_continue"})]
+    if marks.get(OPEN_ITEMS_KEY):
+        return [*messages, HumanMessage(content=_open_items_note(list(marks[OPEN_ITEMS_KEY])),
+                                        additional_kwargs={"ephemeral": True, "row_bot_note": "open_items"})]
     if EMPTY_REPLY_KEY in marks:
         cut = stopped_at_output_limit(provider_stop_reason(getattr(conversation[-1], "response_metadata", None)))
         return [*messages, HumanMessage(content=EMPTY_REPLY_CUT_NOTE if cut else EMPTY_REPLY_NOTE,

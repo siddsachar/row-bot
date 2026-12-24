@@ -331,3 +331,59 @@ def test_windows_powershells_version_is_read_without_starting_it(monkeypatch) ->
 
     assert terminal_pty.detect_platform()["shell_version"] == asked
     assert asked.startswith("5.") and started == []
+
+
+def test_a_command_terminal_ends_when_its_program_exits_without_an_end_of_file(monkeypatch, tmp_path) -> None:
+    """ConPTY keeps a terminal's output open after its program ends: when the last output was read before the
+    exit, no end of file ever reaches the reader. Claude's sign-in stayed "running" after Claude Code exited."""
+    import threading
+    import time
+    from types import SimpleNamespace
+
+    from row_bot import terminal_pty
+
+    class Program:
+        def __init__(self) -> None:
+            self.alive, self.written, self.closed, self.closes = True, threading.Event(), threading.Event(), 0
+
+        def read(self, _size: int) -> str:
+            if not self.written.is_set():
+                self.written.set()
+                return "Login successful.\r\n"
+            self.closed.wait()  # No end of file until the terminal is closed.
+            raise EOFError
+
+        def isalive(self) -> bool:
+            return self.alive
+
+        def close(self, force: bool = False) -> None:
+            self.closes += 1
+            self.closed.set()
+
+    program = Program()
+    clock = [100.0]
+    monkeypatch.setitem(sys.modules, "winpty", SimpleNamespace(PtyProcess=SimpleNamespace(
+        spawn=lambda *args, **kwargs: program)))
+    monkeypatch.setattr(terminal_pty, "_IS_WINDOWS", True)
+    monkeypatch.setattr(terminal_pty, "_now", lambda: clock[0])
+    pty = terminal_pty.CommandPty(["claude", "auth", "login"], env={}, cwd=str(tmp_path))
+    try:
+        text, deadline = "", time.monotonic() + 10
+        while "Login successful." not in text and time.monotonic() < deadline:
+            text += pty.read()
+            program.written.wait(0.01)
+        assert text == "Login successful.\r\n"
+        assert pty.is_alive()
+
+        program.alive = False
+        assert pty.is_alive()  # Its last output may still be on its way.
+        clock[0] += 0.9
+        assert pty.is_alive()
+        clock[0] += 0.2
+        assert not pty.is_alive()
+        # Its terminal is let go, so the reader's read returns and its thread ends (no leaked thread or handle).
+        assert program.closes == 1
+        pty.close()
+        assert program.closes == 1  # Not closed twice.
+    finally:
+        pty.close()

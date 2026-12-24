@@ -118,6 +118,11 @@ _HANDS_OVER = re.compile(
 _TAIL_CHARS = 400  # Of the reply's end: where a "next I'll" that ends the turn is.
 
 
+def hands_over(reply: str) -> bool:
+    """The reply's end asks the person something or leaves the next move to them."""
+    return bool(_HANDS_OVER.search(str(reply or "").strip()[-_TAIL_CHARS:]))
+
+
 def stopped_on_next_step(reply: str) -> bool:
     """The reply ends saying what it will do next, not handing over to the person."""
     tail = str(reply or "").strip()[-_TAIL_CHARS:]
@@ -791,7 +796,7 @@ def continue_after_computer_use_setup(service: Any) -> str:
 
     Computer use is checked first, as the setup card's Check does: that is what the restart was for. The
     chat: once, and only when the person pressed Restart in setup moments ago, it is just as it was then
-    and computer use is ready now. The turn is an ordinary one: Cua's notice, Ask's approvals and every
+    and computer use is ready now. The turn is an ordinary one: Ask's approvals and every
     other ask still come first. Returns the chat ("" for none).
     """
     from row_bot import threads

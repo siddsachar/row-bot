@@ -444,6 +444,12 @@ class ConversationProjection:
                                  {"checkpoint_revision": state.checkpoint_revision}, _notify_observers=False)
         self._notify(conversation_id, event["projection_revision"])
 
+    def holds_tool_call(self, conversation_id: str, call_id: str) -> bool:
+        """Whether a saved row here made the tool call *call_id* (its step's place in the chat)."""
+        with self._lock:
+            state = self._states.get(conversation_id)
+            return bool(state) and any(call_id in (row.get("tool_call_ids") or ()) for row in state.rows)
+
     def live_messages(self, conversation_id: str) -> set[str]:
         """The rows of the person's messages that are live (``add_message``)."""
         with self._lock:

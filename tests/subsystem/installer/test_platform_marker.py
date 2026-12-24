@@ -21,6 +21,7 @@ PLATFORM_SENSITIVE = frozenset({
     "row_bot.background_processes",
     "row_bot.computer_use.control_bar",
     "row_bot.computer_use.display",
+    "row_bot.computer_use.screen_lock",
     "row_bot.data_folder_lock",
     "row_bot.developer.client_processes",
     "row_bot.developer.process_worker",
@@ -46,6 +47,7 @@ PLATFORM_SENSITIVE = frozenset({
     "row_bot.process_cancellation",
     "row_bot.providers.claude_install",
     "row_bot.secret_store",
+    "row_bot.server_loop",
     "row_bot.terminal_pty",
     "row_bot.tools.shell_tool",
     "row_bot.updater",
@@ -53,6 +55,7 @@ PLATFORM_SENSITIVE = frozenset({
     "row_bot.updates.stager",
     "row_bot.updates.switcher",
     "row_bot.updates.legacy",
+    "row_bot.window_foreground",
     "row_bot.windows_start_paths",
 })
 # Not app lanes: docs tooling runs in docs.yml, e2e is opt-in, browser holds harnesses.

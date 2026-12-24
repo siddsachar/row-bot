@@ -267,8 +267,11 @@ test('a watch that could not be put away when its workflow was saved keeps its c
     }),
   });
   const conversation = await newConversation(page);
+  // A second watch: on a phone the strip shows a line each.
+  await seed(page, conversation, 'watching');
   await seed(page, conversation, 'capped', 'command');
-  const watch = card(page);
+  await page.reload();
+  const watch = card(page).filter({ hasText: 'CI on PR 590' });
   await watch.getByRole('button', { name: 'Make this a workflow' }).click();
   await expect(page).toHaveURL(/tab=workflows/);
   // The stop never reaches the server.
@@ -289,16 +292,114 @@ test('a watch that could not be put away when its workflow was saved keeps its c
   await watch.scrollIntoViewIfNeeded();
   await assertNoOverflow(page);
   await screenshot(page, info, 'watch-unstopped-light');
+  // On a phone, a line each: the problem stays under its line while it's
+  // closed, as the strip's other problems do.
   await page.setViewportSize(PHONE);
+  const strip = page.getByRole('region', { name: 'Waiting', exact: true });
+  const line = strip
+    .locator('.waits-compact')
+    .filter({ hasText: 'CI on PR 590' });
+  await expect(strip.locator('.waits-compact-row')).toHaveCount(2);
+  await expect(card(page)).toHaveCount(0);
+  await expect(line.locator('.waits-compact-problem')).toHaveText(
+    'Couldn’t put this watch away. Try again.',
+  );
+  await expect(
+    strip
+      .locator('.waits-compact')
+      .filter({ hasText: 'PR 590 is ready to merge' })
+      .locator('.waits-compact-problem'),
+  ).toHaveCount(0);
   await page.emulateMedia({ colorScheme: 'dark' });
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  await watch.scrollIntoViewIfNeeded();
+  await line.scrollIntoViewIfNeeded();
   await assertNoOverflow(page);
   await screenshot(page, info, 'watch-unstopped-phone-dark');
   await page.emulateMedia({ colorScheme: 'light' });
+  // Open, its card says so in place of the line.
+  await line.locator('.waits-compact-row').click();
+  await expect(watch).toContainText('Couldn’t put this watch away. Try again.');
+  await expect(line.locator('.waits-compact-problem')).toHaveCount(0);
 
   // Trying again puts it away.
   await page.unroute('**/api/v1/waits/*/stop');
   await watch.getByRole('button', { name: 'Dismiss' }).click();
-  await expect(watch).toHaveCount(0);
+  await expect(line).toHaveCount(0);
+  await expect(strip.locator('.waits-compact-row')).toHaveCount(0);
+});
+
+test('on a phone the Waiting strip stays within a quarter of the screen: a line per watch past one, a count past two, a problem in sight', async ({
+  page,
+}, info) => {
+  const strip = page.getByRole('region', { name: 'Waiting', exact: true });
+  const share = () =>
+    strip.evaluate(
+      (element) => element.getBoundingClientRect().height / window.innerHeight,
+    );
+  const shots = async (name: string) => {
+    await dismissNotices(page);
+    for (const appearance of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: appearance });
+      await assertNoOverflow(page);
+      await screenshot(page, info, `${name}-${appearance}`);
+    }
+    await page.emulateMedia({ colorScheme: 'light' });
+  };
+  await page.setViewportSize(PHONE);
+  const conversation = await newConversation(page);
+  const reload = async (count: number) => {
+    await page.reload();
+    await expect(composer(page)).toBeVisible();
+    await expect(
+      page.getByRole('heading', { name: 'What would you like to work on?' }),
+    ).toBeVisible();
+    await expect(strip).toBeVisible();
+    if (count < 3) await expect(card(page)).toHaveCount(count === 1 ? 1 : 0);
+  };
+
+  // One watch: its card, whole. The header says nothing the strip says.
+  await seed(page, conversation, 'watching');
+  await reload(1);
+  await expect(strip.getByRole('button', { name: 'Check now' })).toBeVisible();
+  await expect(page.locator('.conversation-waiting-chip')).toHaveCount(0);
+  await shots('watch-strip-1-phone');
+
+  // Two: a line each, the problem under its line.
+  await seed(page, conversation, 'trouble');
+  await reload(2);
+  const rows = strip.locator('.waits-compact-row');
+  await expect(rows).toHaveCount(2);
+  await expect(strip.locator('.waits-compact-problem')).toHaveText(
+    /Couldn’t check|Couldn't check/,
+  );
+  await expect(strip.getByRole('button', { name: 'Check now' })).toHaveCount(0);
+  expect(await share()).toBeLessThanOrEqual(0.25);
+  await shots('watch-strip-2-phone');
+  // A tap opens that one watch's card under its line, and closes it again.
+  await rows.first().click();
+  await expect(rows.first()).toHaveAttribute('aria-expanded', 'true');
+  await expect(card(page)).toHaveCount(1);
+  await shots('watch-strip-2-open-phone');
+  await rows.first().click();
+  await expect(card(page)).toHaveCount(0);
+
+  // Three: a count, with the problem still in sight.
+  await seed(page, conversation, 'capped', 'command');
+  await reload(3);
+  await expect(strip.getByText('3 waiting')).toBeVisible();
+  await expect(rows).toHaveCount(1);
+  await expect(strip.locator('.waits-compact-problem')).toBeVisible();
+  expect(await share()).toBeLessThanOrEqual(0.25);
+  await shots('watch-strip-3-phone');
+  await strip.getByRole('button', { name: 'Show', exact: true }).click();
+  await expect(rows).toHaveCount(3);
+  await shots('watch-strip-3-shown-phone');
+
+  // A computer is as it was: a card each, and the header's chip.
+  await page.setViewportSize(DESKTOP);
+  await page.reload();
+  await expect(card(page)).toHaveCount(3);
+  await expect(strip.locator('.waits-compact-row')).toHaveCount(0);
+  await expect(page.locator('.conversation-waiting-chip')).toBeVisible();
+  await shots('watch-strip-3-desktop');
 });
