@@ -496,7 +496,14 @@ export default function KnowledgeList({
                   {humanizeToken(node.entity_type)}
                 </span>
               </td>
-              <td>{sourceWords(node.source, node.source_label)}</td>
+              <td>
+                <span
+                  className="knowledge-list-source"
+                  title={sourceWords(node.source, node.source_label)}
+                >
+                  {sourceWords(node.source, node.source_label)}
+                </span>
+              </td>
               <td data-numeric="true">{node.relation_count}</td>
               <td>
                 <When value={node.updated_at} fallback="" />

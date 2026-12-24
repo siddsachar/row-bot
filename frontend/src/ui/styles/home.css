@@ -2664,6 +2664,7 @@
   font-size: var(--text-12);
 }
 .knowledge-list {
+  container: knowledge-list / inline-size;
   height: 100%;
   overflow: auto;
   border-radius: 12px;
@@ -2690,6 +2691,24 @@
 }
 .knowledge-list thead th[data-numeric='true'] {
   width: 70px;
+}
+/* Source: its longest words fit two short lines, inside a row's fixed height. */
+.knowledge-list thead th:nth-child(3) {
+  width: 136px;
+}
+/* A narrow list keeps the time and the source whole; a long name is cut first. */
+@container knowledge-list (max-width: 680px) {
+  .knowledge-list thead th:first-child {
+    width: 28%;
+  }
+}
+.knowledge-list-source {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-height: 16px;
+  white-space: normal;
 }
 .knowledge-list thead th button {
   display: inline-flex;
