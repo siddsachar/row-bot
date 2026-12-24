@@ -91,6 +91,7 @@ export default function PhoneKnowledge(
     onExportMemories,
     onMemorySettings,
     onSearchSettings,
+    searchStatus,
     initialDocument,
     dream,
     dreamLastRun,
@@ -282,6 +283,9 @@ export default function PhoneKnowledge(
           options={views}
         />
       )}
+      {available &&
+        (view === 'memories' || view === 'documents') &&
+        searchStatus}
       {available && view === 'memories' && (
         <PhoneMemoryList
           nodes={shown}

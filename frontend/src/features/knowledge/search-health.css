@@ -52,3 +52,26 @@
     margin-block: -8px;
   }
 }
+/* On a phone: a line of its own above the search, with its fix at the end. */
+.phone-memory > .search-health.status-indicator {
+  flex: none;
+  align-items: center;
+  padding: 0 4px 0 12px;
+}
+.phone-memory > .search-health > span:last-child {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+}
+.phone-memory > .search-health [role='status'] {
+  flex: 1;
+  padding-block: 8px;
+}
+.phone-memory > .search-health a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin: 0;
+  padding-inline: 8px;
+}
