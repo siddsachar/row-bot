@@ -432,7 +432,7 @@ function SearchModel({
 }: {
   snapshot: SettingsSnapshot['documents'];
   mutation: SettingsMutationIO;
-  memories?: number;
+  memories?: number | null;
   readHealth?: SearchHealthRead;
 }) {
   return (
@@ -2879,7 +2879,9 @@ it('Documents say where search runs: this computer, or the Row-Bot server (U7)',
     render(<SearchModel snapshot={snapshot.documents} mutation={mutation} />);
   const desktop = show();
   expect(
-    screen.getByText(/^On this computer, your documents never leave it\./),
+    screen.getByText(
+      /^Indexing and searching happen on this computer, and nothing is sent to do them\./,
+    ),
   ).toBeVisible();
   desktop.unmount();
   setPlace({ kind: 'hosted', host_name: 'PikaPods' });
@@ -2890,7 +2892,7 @@ it('Documents say where search runs: this computer, or the Row-Bot server (U7)',
   ).toHaveAttribute('aria-checked', 'true');
   expect(
     screen.getByText(
-      /^On your Row-Bot server at PikaPods, your documents never leave it\. Cloud sends/,
+      /^Indexing and searching happen on your Row-Bot server at PikaPods, and nothing is sent to do them\. Cloud sends/,
     ),
   ).toBeVisible();
   hosted.unmount();
@@ -2898,7 +2900,7 @@ it('Documents say where search runs: this computer, or the Row-Bot server (U7)',
   show();
   expect(
     screen.getByText(
-      /^On the computer Row-Bot runs on, your documents never leave it\./,
+      /^Indexing and searching happen on the computer Row-Bot runs on, and nothing is sent to do them\./,
     ),
   ).toBeVisible();
   expect(document.body).not.toHaveTextContent(/this computer/);
@@ -2943,6 +2945,22 @@ it.each([
     1,
     0,
     /^Your documents and memories will be sent to OpenAI to be indexed\. Search for your 1 memory has to be rebuilt with the new model, by OpenAI\./,
+  ],
+  [
+    'how many memories unknown',
+    'embedding.local_model',
+    'nomic-v1.5',
+    null,
+    0,
+    /^Search for your saved memories and documents has to be rebuilt with the new model, on this computer\. Until then they're found by their words\./,
+  ],
+  [
+    'how many documents unknown',
+    'embedding.local_model',
+    'nomic-v1.5',
+    18,
+    null,
+    /^Search for your saved memories and documents has to be rebuilt with the new model, on this computer\. Until then they're found by their words\./,
   ],
   ['nothing saved yet', 'embedding.local_model', 'nomic-v1.5', 0, 0, null],
 ] as const)(

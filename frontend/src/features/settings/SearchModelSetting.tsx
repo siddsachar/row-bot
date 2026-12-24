@@ -101,7 +101,7 @@ function cloudCompany(model: string) {
 
 /**
  * What a new search model costs, asked before it's chosen: what's saved stays, but search by meaning has to be
- * rebuilt for it. Nothing saved, nothing to ask.
+ * rebuilt for it. Nothing saved, nothing to ask; a count that isn't known (null) asks without numbers.
  */
 export function searchModelChangeQuestion({
   memories,
@@ -109,18 +109,21 @@ export function searchModelChangeQuestion({
   place,
   cloud,
 }: {
-  memories: number;
-  documents: number;
+  memories: number | null;
+  documents: number | null;
   place: PlaceWords;
   /** The cloud model chosen, or none for a model on this computer. */
   cloud?: string;
 }) {
-  const saved = [
-    memories ? plural(memories, 'memory', 'memories') : '',
-    documents ? plural(documents, 'document') : '',
-  ]
-    .filter(Boolean)
-    .join(' and ');
+  const saved =
+    memories === null || documents === null
+      ? 'saved memories and documents'
+      : [
+          memories ? plural(memories, 'memory', 'memories') : '',
+          documents ? plural(documents, 'document') : '',
+        ]
+          .filter(Boolean)
+          .join(' and ');
   const sent = cloud
     ? `Your documents and memories will be sent to ${cloudCompany(cloud)} to be indexed. `
     : '';
@@ -218,8 +221,8 @@ export default function SearchModelSetting({
     setNeedsModel(true);
   const ask = (cloud?: string) =>
     searchModelChangeQuestion({
-      memories: memories ?? 0,
-      documents: snapshot.indexed_documents ?? 0,
+      memories,
+      documents: snapshot.indexed_documents ?? null,
       place,
       cloud,
     });
@@ -457,7 +460,7 @@ export default function SearchModelSetting({
         label="Search runs"
         hint={
           local
-            ? `On ${place.noun}, your documents never leave it. Cloud sends the text of your documents and memories to the search model’s provider to index them.`
+            ? `Indexing and searching happen ${place.on}, and nothing is sent to do them. Cloud sends the text of your documents and memories to the search model’s provider to index them.`
             : 'In the cloud, the text of your documents and memories goes to the search model’s provider to be indexed.'
         }
         value={embedding.provider}
