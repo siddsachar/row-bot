@@ -413,7 +413,8 @@ describe('where a memory came from and where it was used (5.6 F1)', () => {
       project_id: '',
       learned_at: '2026-09-01T10:00:00Z',
       changed_at: '2026-09-19T10:00:00Z',
-      recall_count: 7,
+      // The server counts no recalls; it keeps when the last one was.
+      recall_count: null,
       last_recalled_at: '2026-09-20T10:00:00Z',
       uses_availability: 'available',
       uses: [
@@ -471,7 +472,7 @@ describe('where a memory came from and where it was used (5.6 F1)', () => {
     const used = within(inspector).getByRole('region', {
       name: 'Where it was used',
     });
-    expect(used).toHaveTextContent('Recalled 7 times, last');
+    expect(used).toHaveTextContent('Last recalled');
     const uses = within(used).getAllByRole('listitem');
     expect(uses.map((item) => item.querySelector('span')?.textContent)).toEqual(
       ['“Budget planning”', 'A voice chat', 'An incognito chat'],
@@ -563,7 +564,7 @@ describe('where a memory came from and where it was used (5.6 F1)', () => {
     let fail = false;
     const loadProvenance = vi.fn(async () => {
       if (fail) throw new Error('offline');
-      return provenance({ recall_count: 0, last_recalled_at: '', uses: [] });
+      return provenance({ last_recalled_at: '', uses: [] });
     });
     render(<KnowledgeHome {...props({ loadProvenance })} />);
     const inspector = await openMemory(user, 'Alpha project');
