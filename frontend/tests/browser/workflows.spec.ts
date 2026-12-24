@@ -63,6 +63,60 @@ test.beforeEach(async ({ context, page }) => {
   });
 });
 
+// 1280 and 1024 wide, and 1280 at 125% zoom (1024 wide in CSS pixels) and 1024 at 125% (819).
+for (const width of [1280, 1024, 819]) {
+  test(`New workflow stays where it is while the list and its count arrive, ${width} wide`, async ({
+    page,
+  }, info) => {
+    await seed(page, 'tasks', 'populated');
+    await page.setViewportSize({ width, height: 900 });
+    // Hold the list back, as a slow start does, then answer with a long count and a list that goes on.
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let first: Record<string, unknown> | null = null;
+    await page.route(/\/api\/v1\/tasks(\?|$)/, async (route) => {
+      await held;
+      if (first && new URL(route.request().url()).searchParams.has('cursor')) {
+        await route.fulfill({
+          json: { ...first, items: [], next_cursor: 'more' },
+        });
+        return;
+      }
+      const response = await route.fetch();
+      first = { ...(await response.json()), total: 1248, next_cursor: 'more' };
+      await route.fulfill({ response, json: first });
+    });
+    await page.goto('/app-v2/?tab=workflows');
+    const create = page.getByRole('button', {
+      name: 'New workflow',
+      exact: true,
+    });
+    await expect(create).toBeVisible();
+    // The app's own font, as a person sees it once it has loaded.
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    const before = await create.boundingBox();
+    const count = page.locator('.workflow-header').getByRole('status');
+
+    release();
+    await expect(count).toHaveText('1,248 workflows');
+    expect(await create.boundingBox()).toEqual(before);
+    // The longest count: a filter Row-Bot checks page by page.
+    await page
+      .getByRole('radiogroup', { name: 'Show workflows' })
+      .getByRole('radio', { name: 'Failed' })
+      .click();
+    await expect(count).toHaveText(/^\d+ matching in the first \d+$/);
+    expect(await create.boundingBox()).toEqual(before);
+    await screenshot(page, info, `workflow-header-${width}`);
+    await create.click();
+    await expect(
+      page.getByRole('form', { name: 'Create task', exact: true }),
+    ).toBeVisible();
+  });
+}
+
 test('Phase 4 workflow create and edit retain saved fields without starting a run', async ({
   page,
 }, info) => {
