@@ -296,12 +296,14 @@ def search_items(*, owner_id: str, cancelled: Callable[[], bool] = lambda: False
 
 def _added(owner_id: str, kind: str, name: str, reference: dict, *, description: str, source_url: str = "",
            unsupported: str = "", install: dict | None = None) -> dict:
-    """An entry for something the person brought themselves; it opens like a catalog entry."""
+    """An entry for something the person brought themselves; it opens like a catalog entry. An address the
+    directory lists says which app it is."""
     from row_bot.integrations import apps
+    app = facts.identity(install) if install else None
     ref = "link:" + _digest([kind, reference])[:32]
     row = facts.finish(facts.entry(kind, ref, name, installed=False, lifecycle="available", source="link",
         description=description, source_url=source_url, compatibility="unsupported" if unsupported else "not_inspected",
-        icon=apps.letter(name), canonical_identity=catalog.mcp_identity(install) if install else "",
+        app=app, icon=apps.letter(name), canonical_identity=catalog.mcp_identity(install) if install else "",
         blockers=[facts.blocker("unsupported", unsupported)] if unsupported else []))
     return _page(_remember(owner_id, _digest(["added", row["id"]]), [row], [], {row["id"]: reference}), 0, 1)
 

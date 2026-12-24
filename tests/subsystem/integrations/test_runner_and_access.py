@@ -870,6 +870,17 @@ def test_a_pasted_link_is_recognised_locally_and_only_https_is_accepted(owner, l
             api.resolve_reference(owner_id="owner", reference=bad)
 
 
+@pytest.mark.parametrize(("link", "app"), [
+    ("https://mcp.notion.com/mcp", "Notion"),
+    ("https://api.us.elevenlabs.io/v1/mcp", "ElevenLabs"),  # A region.
+    ("https://evil.api.aws/mcp", None),
+    ("https://notion.example.com/mcp", None),
+])
+def test_a_pasted_link_names_the_directory_app_at_its_address(owner, link, app):
+    row = api.resolve_reference(owner_id="owner", reference=link)["items"][0]
+    assert (row["app"] or {}).get("name") == app and row["name"] == link.split("/")[2]
+
+
 def test_a_skill_or_package_link_keeps_only_its_address(owner):
     page = api.resolve_reference(owner_id="owner", reference="https://github.com/example/tools?tab=readme#install")
     detail, _plan = api.read_item(owner_id="owner", item_id=page["items"][0]["id"], revision=page["revision"])
@@ -899,7 +910,7 @@ SPEECH = {"name": "text_to_speech", "label": "Make speech", "spends": True}
 @pytest.fixture
 def voice(item, owner, monkeypatch):
     """The connection has an app whose reviewed way says making speech uses credits, whatever its server says."""
-    from types import SimpleNamespace
+    from dataclasses import replace
 
     from row_bot.integrations import apps
     from row_bot.mcp_client import auth
@@ -913,7 +924,7 @@ def voice(item, owner, monkeypatch):
     facts.invalidate()
     monkeypatch.setattr(auth, "discover_sign_in", lambda url: {"required": False, "metadata": True})
     way = apps.Way(kind="hosted", scopes=(apps.Scope(**SPEECH),))
-    monkeypatch.setattr(apps, "way_of", lambda cfg: (SimpleNamespace(name="Voice Lab"), way))
+    monkeypatch.setattr(apps, "way_of", lambda cfg: (replace(apps.catalog()[0]["notion"], name="Voice Lab"), way))
     owner.tools.append({"name": "text_to_speech", "description": "Text to audio", "inputSchema": {}})
     owner.tools.append({"name": "get_text_to_speech", "description": "Speak and return it", "inputSchema": {}})
     assert not hints(owner.tools[-1])

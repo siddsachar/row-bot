@@ -72,7 +72,7 @@ describe('document upload retained staging', () => {
     ).not.toHaveTextContent('second.txt');
     expect(screen.getByRole('button', { name: 'Add only' })).toBeVisible();
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Add and process' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Add and read' }));
     });
     expect(onAddAndProcess).toHaveBeenCalledWith(
       `client_${commandId.replaceAll('-', '')}`,
@@ -104,7 +104,7 @@ describe('document upload retained staging', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Add documents' }));
     });
     expect(screen.getByRole('status')).toHaveTextContent(
-      '1 document added. It waits, paused, until you process it.',
+      '1 document added. It waits until you start reading it.',
     );
   });
 

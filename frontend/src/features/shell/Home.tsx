@@ -32,6 +32,7 @@ import { useOverlay } from '../../ui/overlays';
 import type {
   KnowledgeDreamState,
   KnowledgeMemoryQuery,
+  KnowledgeView,
 } from '../home/KnowledgeHome';
 import type { KnowledgeLifecycleAction } from '../home/KnowledgeReview';
 import type { BackgroundProcessesIo } from '../home/BackgroundProcesses';
@@ -48,7 +49,9 @@ import { loadedPage } from './loaded-page';
 import KnowledgeEditorDialog from '../knowledge/KnowledgeEditorDialog';
 import MemoryImportDialog from '../knowledge/MemoryImportDialog';
 import { memoryImportIO } from '../knowledge/memory-import-io';
-import MemoryReviewDialog from '../knowledge/MemoryReviewDialog';
+import MemoryReviewDialog, {
+  MemoryReview,
+} from '../knowledge/MemoryReviewDialog';
 import { memoryReviewIO } from '../knowledge/memory-review-io';
 import { neverUsed, type HomeVoice } from './new-chat';
 import { useAttention } from './needs';
@@ -104,6 +107,14 @@ const homeTabs = [
   'monitor',
   'insights',
   'learning',
+];
+/** Knowledge's views a link can open (`?tab=knowledge&view=…`). */
+const KNOWLEDGE_VIEWS: readonly KnowledgeView[] = [
+  'graph',
+  'list',
+  'documents',
+  'review',
+  'activity',
 ];
 /** Snapshots read in the last few seconds are reused when switching tabs. */
 const REUSE_MS = 20_000;
@@ -167,6 +178,12 @@ export default function Home({
   );
   const requestedView = search.get('view') ?? '';
   const memoryProject = search.get('project') ?? '';
+  // A link may open Knowledge on one view (?tab=knowledge&view=review).
+  const knowledgeView = KNOWLEDGE_VIEWS.find(
+    (item) => tab === 'knowledge' && item === requestedView,
+  );
+  const knowledgeDocument =
+    (tab === 'knowledge' && search.get('doc')) || undefined;
   const projects = useProjects(tab === 'knowledge');
   const projectNames = useMemo(
     () =>
@@ -794,6 +811,8 @@ export default function Home({
                   snapshot={knowledge}
                   projectNames={projectNames}
                   initialProject={memoryProject}
+                  initialView={knowledgeView}
+                  initialDocument={knowledgeDocument}
                   loading={knowledgeLoading}
                   error={knowledgeError}
                   reload={() => setKnowledgeReload((value) => value + 1)}
@@ -808,7 +827,17 @@ export default function Home({
                   }
                   onImport={() => setImporting(true)}
                   onDocuments={() => navigate('/settings/documents')}
-                  onReview={() => setReviewing({})}
+                  cleanUp={
+                    <MemoryReview
+                      io={reviewIO}
+                      refreshKey={knowledge?.revision}
+                      onChanged={() => setKnowledgeReload((value) => value + 1)}
+                    />
+                  }
+                  onMemorySettings={() => navigate('/settings/knowledge')}
+                  onSearchSettings={() =>
+                    navigate('/settings/documents#embedding')
+                  }
                   onMerge={mergeMemory}
                   onDelete={(id, subject) => deleteMemories([{ id, subject }])}
                   onDeleteMany={deleteMemories}
@@ -820,6 +849,7 @@ export default function Home({
                   onOpenConversation={openConversation}
                   dream={dreamState}
                   dreamLastRun={monitor?.dream.last_run ?? null}
+                  dreamRuns={monitor?.dream_journal}
                   onDream={dream}
                 />
               ),

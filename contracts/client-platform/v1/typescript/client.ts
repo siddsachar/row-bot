@@ -1992,6 +1992,10 @@ export type DocumentProcessingPayload = {
   "review_id": string;
   "revision": string;
 };
+export type DocumentProject = {
+  "id": string;
+  "name": string;
+};
 export type DocumentQueueItem = {
   "attempt": number | null;
   "batch_id": string | null;
@@ -2076,12 +2080,14 @@ export type DocumentSummary = {
   "index_current": number | null;
   "index_total": number | null;
   "name": string;
+  "projects"?: Array<DocumentProject>;
   "record_state": "saved" | "job_only" | "record_only" | "partial" | "removed";
   "searchability": "unknown";
   "stage": string;
   "status": string;
   "truncated": boolean;
   "updated_at": string;
+  "waiting"?: boolean;
 };
 export type DocumentUploadCommand = {
   "client_session_id": string;
@@ -4786,6 +4792,13 @@ export type ProjectDefaults = {
   "model_ref"?: string;
   "provider_id"?: string;
   "workspace_id"?: string;
+};
+export type ProjectDocument = {
+  "added_at": string;
+  "always_include": boolean;
+  "id": string;
+  "name": string;
+  "state": "ready" | "reading" | "waiting" | "failed";
 };
 export type ProjectView = {
   "archived"?: boolean;
@@ -9885,6 +9898,19 @@ export type ProjectDeleteResult = {
   "deleted_chats": number;
   "project_id": string;
 };
+export type ProjectDocumentList = {
+  "items": Array<ProjectDocument>;
+  "limit": number;
+  "project_id": string;
+  "revision": string;
+  "schema_version": 1;
+};
+export type ProjectDocumentUpdateRequest = {
+  "always_include": boolean;
+};
+export type ProjectDocumentsAddRequest = {
+  "document_ids": Array<string>;
+};
 export type ProjectList = {
   "items": Array<ProjectView>;
 };
@@ -14514,6 +14540,16 @@ const wireDefs: Record<string, any> = {
 "title": "DocumentProcessingPayload",
 "type": "object",
 },
+"DocumentProject": {
+"additionalProperties": false,
+"properties": {
+"id": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Id","type":"string"},
+"name": {"maxLength":256,"title":"Name","type":"string"},
+},
+"required": ["id","name"],
+"title": "DocumentProject",
+"type": "object",
+},
 "DocumentQueueItem": {
 "additionalProperties": false,
 "properties": {
@@ -14660,12 +14696,14 @@ const wireDefs: Record<string, any> = {
 "index_current": {"anyOf":[{"maximum":9007199254740991,"minimum":0,"type":"integer"},{"type":"null"}],"title":"Index Current"},
 "index_total": {"anyOf":[{"maximum":9007199254740991,"minimum":0,"type":"integer"},{"type":"null"}],"title":"Index Total"},
 "name": {"maxLength":256,"title":"Name","type":"string"},
+"projects": {"items":{"$ref":"#/$defs/DocumentProject"},"maxItems":20,"title":"Projects","type":"array"},
 "record_state": {"enum":["job_only","partial","record_only","removed","saved"],"title":"Record State","type":"string"},
 "searchability": {"const":"unknown","title":"Searchability","type":"string"},
 "stage": {"maxLength":64,"title":"Stage","type":"string"},
 "status": {"maxLength":64,"title":"Status","type":"string"},
 "truncated": {"title":"Truncated","type":"boolean"},
 "updated_at": {"maxLength":64,"title":"Updated At","type":"string"},
+"waiting": {"default":false,"title":"Waiting","type":"boolean"},
 },
 "required": ["extraction_current","extraction_total","id","index_current","index_total","name","record_state","searchability","stage","status","truncated","updated_at"],
 "title": "DocumentSummary",
@@ -19469,6 +19507,20 @@ const wireDefs: Record<string, any> = {
 "workspace_id": {"default":"","maxLength":256,"title":"Workspace Id","type":"string"},
 },
 "title": "ProjectDefaults",
+"type": "object",
+},
+"ProjectDocument": {
+"additionalProperties": false,
+"description": "A document from Knowledge in a project (5.6 P4): searched by its chats, or sent in full (Always include).",
+"properties": {
+"added_at": {"maxLength":64,"title":"Added At","type":"string"},
+"always_include": {"title":"Always Include","type":"boolean"},
+"id": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Id","type":"string"},
+"name": {"maxLength":256,"title":"Name","type":"string"},
+"state": {"enum":["failed","reading","ready","waiting"],"title":"State","type":"string"},
+},
+"required": ["added_at","always_include","id","name","state"],
+"title": "ProjectDocument",
 "type": "object",
 },
 "ProjectView": {
@@ -29115,6 +29167,41 @@ const wireSchemas: Record<string, any> = {
 "title": "ProjectDeleteResult",
 "type": "object",
 },
+"ProjectDocument": {
+"$ref": "#/$defs/ProjectDocument",
+},
+"ProjectDocumentList": {
+"additionalProperties": false,
+"properties": {
+"items": {"items":{"$ref":"#/$defs/ProjectDocument"},"maxItems":100,"title":"Items","type":"array"},
+"limit": {"maximum":100,"minimum":1,"title":"Limit","type":"integer"},
+"project_id": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Project Id","type":"string"},
+"revision": {"maxLength":64,"minLength":64,"title":"Revision","type":"string"},
+"schema_version": {"const":1,"title":"Schema Version","type":"integer"},
+},
+"required": ["items","limit","project_id","revision","schema_version"],
+"title": "ProjectDocumentList",
+"type": "object",
+},
+"ProjectDocumentUpdateRequest": {
+"additionalProperties": false,
+"properties": {
+"always_include": {"title":"Always Include","type":"boolean"},
+},
+"required": ["always_include"],
+"title": "ProjectDocumentUpdateRequest",
+"type": "object",
+},
+"ProjectDocumentsAddRequest": {
+"additionalProperties": false,
+"description": "Add documents from Knowledge (or just uploaded) to a project; ones already in it are kept as they are.",
+"properties": {
+"document_ids": {"items":{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},"maxItems":100,"minItems":1,"title":"Document Ids","type":"array"},
+},
+"required": ["document_ids"],
+"title": "ProjectDocumentsAddRequest",
+"type": "object",
+},
 "ProjectList": {
 "additionalProperties": false,
 "description": "The projects, most recently used first.",
@@ -31636,6 +31723,15 @@ export const deleteProject = (base: string, proof: SessionProof, project: string
   jsonRequest(base, `/projects/${id(project)}/delete`, 'ProjectDeleteResult', proof, 'POST', body, undefined, signal);
 export const restoreProject = (base: string, proof: SessionProof, project: string, signal?: AbortSignal): Promise<ProjectRestoreResult> =>
   jsonRequest(base, `/projects/${id(project)}/restore`, 'ProjectRestoreResult', proof, 'POST', undefined, undefined, signal);
+/** A project's documents (5.6 P4): list, add from Knowledge, Always include on or off, take one out. */
+export const listProjectDocuments = (base: string, proof: SessionProof, project: string, signal?: AbortSignal): Promise<ProjectDocumentList> =>
+  jsonRequest(base, `/projects/${id(project)}/documents`, 'ProjectDocumentList', proof, 'GET', undefined, undefined, signal);
+export const addProjectDocuments = (base: string, proof: SessionProof, project: string, body: ProjectDocumentsAddRequest, signal?: AbortSignal): Promise<ProjectDocumentList> =>
+  jsonRequest(base, `/projects/${id(project)}/documents`, 'ProjectDocumentList', proof, 'POST', body, undefined, signal);
+export const updateProjectDocument = (base: string, proof: SessionProof, project: string, document: string, body: ProjectDocumentUpdateRequest, signal?: AbortSignal): Promise<ProjectDocumentList> =>
+  jsonRequest(base, `/projects/${id(project)}/documents/${id(document)}`, 'ProjectDocumentList', proof, 'POST', body, undefined, signal);
+export const removeProjectDocument = (base: string, proof: SessionProof, project: string, document: string, signal?: AbortSignal): Promise<ProjectDocumentList> =>
+  jsonRequest(base, `/projects/${id(project)}/documents/${id(document)}`, 'ProjectDocumentList', proof, 'DELETE', undefined, undefined, signal);
 /** One frame address for a visual in a reply (F3): served once, sandboxed, no network. */
 export const createVisualFrame = (base: string, proof: SessionProof, conversation: string, body: VisualFrameRequest, signal?: AbortSignal): Promise<VisualFrame> =>
   jsonRequest(base, `/conversations/${id(conversation)}/visual-frame`, 'VisualFrame', proof, 'POST', body, undefined, signal);

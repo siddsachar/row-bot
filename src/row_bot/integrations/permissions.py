@@ -163,7 +163,7 @@ def paid(cfg: Mapping[str, Any]) -> str:
     new voices"); "" when nothing."""
     kept, known = saved(cfg), declared(cfg)
     have = {name.casefold() for name in kept[1]} if kept else set()
-    return _some([scope for scope in known.values() if scope.spends and _covered(scope.name, have)], known, "and")
+    return _some([scope for scope in known.values() if scope.spends and _covered(scope.name, have)], known, "and", "more")
 
 
 def beyond(cfg: Mapping[str, Any]) -> str:
@@ -173,11 +173,12 @@ def beyond(cfg: Mapping[str, Any]) -> str:
     have = {name.casefold() for name in kept[1]} if kept else set()
     missing = sorted((scope for scope in known.values() if not scope.reads and not _covered(scope.name, have)),
                      key=lambda scope: not scope.spends)
-    return _some(missing, known, "or")
+    return _some(missing, known, "or", "make other changes")
 
 
-def _some(scopes: list, known: Mapping[str, Any], word: str) -> str:
-    words = [_inside(label(scope.name, known)) for scope in scopes[:3]]
+def _some(scopes: list, known: Mapping[str, Any], word: str, rest: str) -> str:
+    """The first three in words, and ``rest`` for any others: never as if these were all."""
+    words = [_inside(label(scope.name, known)) for scope in scopes[:3]] + ([rest] if len(scopes) > 3 else [])
     return f" {word} ".join(part for part in (", ".join(words[:-1]), words[-1]) if part) if words else ""
 
 

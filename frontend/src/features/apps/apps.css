@@ -232,7 +232,7 @@
   color: var(--status-info-text);
 }
 .app-banner > span {
-  flex: 1;
+  flex: 1 1 14rem;
 }
 .plan-progress {
   display: grid;

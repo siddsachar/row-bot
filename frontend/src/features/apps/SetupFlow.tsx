@@ -70,6 +70,8 @@ export function usePlan(
   const [spends, setSpends] = useState<string[]>([]);
   // Whether that was asked: the access step then shows what was chosen rather than asking again.
   const [chose, setChose] = useState(false);
+  // Retry checked this plan's last change and still couldn't tell how it ended.
+  const [stuck, setStuck] = useState('');
   const signingIn = useRef(false);
   // This page watched the plan run, and the step it carried on from by itself (G25).
   const watched = useRef(false);
@@ -166,9 +168,22 @@ export function usePlan(
     });
   const resume = (body: PlanContinueRequest = {}) =>
     run(async () => {
-      if (plan?.plan_id)
+      if (!plan?.plan_id) return;
+      const again = plan.state === 'uncertain' ? plan.plan_id : '';
+      try {
         setPlan(await controller.continueInstallPlan(plan.plan_id, body));
+      } finally {
+        setStuck(again);
+      }
     });
+  /** Waiting doesn't settle a change that never confirmed itself; a setup that works does (its plan ends first). */
+  const setUpAgain = async () => {
+    await run(async () => {
+      if (plan?.plan_id) await controller.cancelInstallPlan(plan.plan_id);
+      setPlan(null);
+      await review('', 'Set up again');
+    });
+  };
   const cancel = () =>
     run(async () => {
       if (plan?.plan_id)
@@ -245,6 +260,8 @@ export function usePlan(
     apply,
     resume,
     cancel,
+    setUpAgain,
+    stuck: Boolean(planId) && stuck === planId,
     finishSignIn,
     notice,
     readOnly,
@@ -485,6 +502,42 @@ function ReviewPanel({
   );
 }
 
+/** A change whose end Row-Bot can't tell. Once Retry didn't settle it, setting the app up again does. */
+export function UnconfirmedBanner({
+  name,
+  still,
+  busy,
+  onRetry,
+  onSetUpAgain,
+}: {
+  name: string;
+  still: boolean;
+  busy: boolean;
+  onRetry: () => void;
+  onSetUpAgain?: () => void;
+}) {
+  const offer = still && onSetUpAgain;
+  return (
+    <div className="app-banner" role="status">
+      <span>
+        {offer
+          ? `Row-Bot still can't confirm it. Set ${name} up again to clear this.`
+          : still
+            ? "Row-Bot still can't confirm your last change. Try again in a minute."
+            : "Row-Bot couldn't confirm your last change."}
+      </span>
+      <Button disabled={busy} onClick={onRetry}>
+        Retry
+      </Button>
+      {offer && (
+        <Button variant="primary" disabled={busy} onClick={onSetUpAgain}>
+          Set up again
+        </Button>
+      )}
+    </div>
+  );
+}
+
 /** The plan's progress and the one thing it is waiting for, if anything. */
 export function PlanProgress({
   control,
@@ -513,12 +566,18 @@ export function PlanProgress({
   if (!plan) return null;
   if (plan.state === 'uncertain')
     return (
-      <div className="app-banner" role="status">
-        <span>Row-Bot couldn&apos;t confirm your last change.</span>
-        <Button disabled={busy} onClick={() => void control.resume()}>
-          Retry
-        </Button>
-      </div>
+      <UnconfirmedBanner
+        name={name}
+        still={control.stuck}
+        busy={busy}
+        onRetry={() => void control.resume()}
+        onSetUpAgain={
+          plan.kind === 'mcp' &&
+          !['turn_off', 'remove', 'update'].includes(plan.intent)
+            ? () => void control.setUpAgain()
+            : undefined
+        }
+      />
     );
   const done = ['completed', 'failed', 'cancelled', 'expired'].includes(
     plan.state,

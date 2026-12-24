@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import unicodedata
 from typing import Any
 
 # High impact: destroys, reaches other people, runs code, moves money or grants access. Always asks.
@@ -92,6 +93,23 @@ _BROWSER_SESSION_SAFE_TOOLS = {
 }
 _BROWSER_READS = {"browser_console_messages", "browser_network_requests", "browser_snapshot",
                   "browser_take_screenshot", "browser_wait_for"}
+
+
+_NO_NAME = {"mcp", "server", "servers", "fastmcp", "fast", "remote", "http", "the", "my", "example", "default"}
+
+
+def server_title(value: Any) -> str:
+    """The name a server gives itself, as words to show: one bounded line of printable text, "" for none or
+    for one that names nothing ("mcp-server"). A code name reads as words ("acme-notes" -> "Acme notes")."""
+    if type(value) is not str:
+        return ""
+    text = " ".join("".join("" if unicodedata.category(character) == "Cf" else " " if unicodedata.category(character)[0] in "CZ"
+                            else character for character in value[:512]).split())
+    if " " not in text and text == text.lower():
+        text = " ".join(re.split(r"[-_./]+", text)).strip()
+        text = text[:1].upper() + text[1:]
+    words = re.findall(r"[^\W_]+", text.casefold())
+    return text[:64].strip() if words and not set(words) <= _NO_NAME else ""
 
 
 def sanitize_name_component(value: str) -> str:

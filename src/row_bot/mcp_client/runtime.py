@@ -38,7 +38,7 @@ from row_bot.integrations import permissions
 from row_bot.integrations.presets import locked as recorded_locked
 from row_bot.mcp_client.safety import (asks_first, classify_tool_effect, hints, is_destructive_tool, moves_money,
                                        prefixed_tool_name,
-                                       sanitize_name_component, saved_schema_digest, schema_digest)
+                                       sanitize_name_component, saved_schema_digest, schema_digest, server_title)
 
 logger = logging.getLogger(__name__)
 
@@ -124,6 +124,7 @@ class McpServerStatus:
     tools_changed: dict[str, int] = field(default_factory=dict)
     # When the server offers more tools than Row-Bot reads (_list_pages' bounds): how many it read.
     tools_more: int = 0
+    title: str = ""  # What the server calls itself, cleaned; only ever a name to show.
 
 
 _loop: asyncio.AbstractEventLoop | None = None
@@ -801,6 +802,7 @@ class McpServerRuntime:
         self._finished = threading.Event()
         self._connected_admitted = False
         self._probe_result: dict[str, Any] | None = None
+        self.title = ""  # What the server calls itself, once it has opened.
         self._before_release: Callable[["McpServerRuntime"], None] | None = None
         self._release_confirmed = True
         self._release_inflight = False
@@ -991,8 +993,10 @@ class McpServerRuntime:
         # The SDK's own session says it can show app views; any other (a test's fake) is used as it is.
         session_type = _AppsSession if ClientSession is _SDK_SESSION and _AppsSession is not None else ClientSession
         self.session = await self.exit_stack.enter_async_context(session_type(read_stream, write_stream))
-        await asyncio.wait_for(self.session.initialize(), timeout=float(self.cfg.get("connect_timeout", 30)))
-        self._status(status="connected", last_connected_at=_now(), last_error="")
+        opened = await asyncio.wait_for(self.session.initialize(), timeout=float(self.cfg.get("connect_timeout", 30)))
+        said = getattr(opened, "serverInfo", None)
+        self.title = server_title(getattr(said, "title", None)) or server_title(getattr(said, "name", None))
+        self._status(status="connected", last_connected_at=_now(), last_error="", title=self.title)
         with _runtime_lock:
             _stderr_tails.pop(self.name, None)
         host = ""  # Only where it connected: an address's path, query or sign-in, or an argument, can hold a key.
@@ -2142,6 +2146,7 @@ def get_passive_server_statuses(names: tuple[str, ...]) -> dict[str, dict[str, A
                                   if key in {"added", "removed", "changed"} and type(value) is int and value > 0}
                                  if type(changed) is dict else {},
                 "tools_more": more if type(more := getattr(status, "tools_more", 0)) is int and 0 < more <= 10000 else 0,
+                "title": server_title(getattr(status, "title", "")),
             }
         return result
 

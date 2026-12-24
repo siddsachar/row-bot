@@ -49,6 +49,25 @@ const NOUN = {
 } as const;
 
 /**
+ * Asking beyond the copies kept here, and what leaves when you do. It goes by what is searched, not by the page:
+ * the Apps page can search skills, and only a skill catalog is sent the words (the others are whole lists).
+ */
+const ONLINE = {
+  app: {
+    action: 'Refresh catalogs',
+    help: 'Gets the latest Hermes and Row-Bot lists and searches again. What you typed isn’t sent. Update the MCP Registry in Advanced › Catalogs.',
+    done: 'Searched again, using the latest lists Row-Bot could get.',
+    hint: 'refresh catalogs',
+  },
+  skill: {
+    action: 'Search online catalogs',
+    help: 'Also searches ClawHub and GitHub, which may get what you typed.',
+    done: 'Includes online catalogs.',
+    hint: 'search online catalogs',
+  },
+} as const;
+
+/**
  * What each page is for, in one line, and where the other one is. Plain text:
  * both pages sit side by side in Settings, and a link inside a sentence is too
  * small a target on a phone.
@@ -324,6 +343,7 @@ export default function Library({
   const onlyYours =
     Boolean(page) && !rest.length && !featured.length && mine.length > 0;
   const about = ABOUT[kind];
+  const beyond = ONLINE[filters.kind === 'skill' ? 'skill' : 'app'];
   const changeFilters = (next: Filters) => {
     if (next.backed !== filters.backed) rememberBacked(next.backed);
     setFilters(next);
@@ -331,8 +351,12 @@ export default function Library({
   const actions = (
     <div className="button-row">
       {query && (
-        <Button disabled={busy} onClick={() => void searchOnline()}>
-          Search online catalogs
+        <Button
+          disabled={busy}
+          aria-describedby={`${headingId}-online`}
+          onClick={() => void searchOnline()}
+        >
+          {beyond.action}
         </Button>
       )}
       <Button onClick={() => setAdding(true)}>Add from link or file</Button>
@@ -368,6 +392,11 @@ export default function Library({
           </Link>
         )}
       </div>
+      {query && (
+        <p className="settings-help" id={`${headingId}-online`}>
+          {beyond.help}
+        </p>
+      )}
       {preparing && (
         <p className="settings-help" role="status">
           Preparing the app catalog… More apps appear in a moment.
@@ -410,6 +439,11 @@ export default function Library({
           total={page ? page.total : null}
           onChange={changeFilters}
         />
+      )}
+      {searching && online && (
+        <p className="settings-help" role="status">
+          {beyond.done}
+        </p>
       )}
       {kind === 'app' && !query && (
         <div className="apps-categories" role="group" aria-label="Categories">
@@ -457,7 +491,6 @@ export default function Library({
           }
           busy={busy}
           everything={everything}
-          online={online}
           onMore={() => void more()}
           onEverything={() => setEverything(true)}
         />
@@ -471,9 +504,7 @@ export default function Library({
             aria-busy={!page || filling}
           >
             <h3 id={`${headingId}-all`}>
-              {query
-                ? `Results for “${query}”${online ? ' · includes online catalogs' : ''}`
-                : `All ${many}`}
+              {query ? `Results for “${query}”` : `All ${many}`}
             </h3>
             {(!page || filling) && !error && (
               <Skeleton label={`Loading ${many}`} />
@@ -486,7 +517,7 @@ export default function Library({
                 action={actions}
               >
                 {query
-                  ? `Try another word, search online catalogs, or add ${one} from a link.`
+                  ? `Try another word, ${beyond.hint}, or add ${one} from a link.`
                   : `Add ${one} from a link or a file.`}
               </EmptyState>
             )}

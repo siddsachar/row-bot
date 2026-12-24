@@ -597,16 +597,22 @@ def test_a_sign_in_the_person_allowed_in_part_says_what_is_missing_and_signing_i
     assert saved["tools"] == first["tools"] and saved["enabled"] is True  # What was accepted stays, and it stays on.
 
 
+def voice_lab():
+    """An app of the directory under a made-up name."""
+    from dataclasses import replace
+
+    from row_bot.integrations import apps
+    return replace(apps.catalog()[0]["notion"], name="Voice Lab")
+
+
 def test_looking_things_up_leaves_out_using_credits_unless_it_is_ticked(hosted, owner, monkeypatch):
     """What each permission does comes from the reviewed way: the sheet lists them, a read-only sign-in asks for the
     reads, and one that uses credits only when the person ticked it. Its tool then asks first."""
-    from types import SimpleNamespace
-
     from row_bot.integrations import apps
     scopes = tuple(apps.Scope(name, label, reads=name == "voices", spends=name == "text_to_speech")
                    for name, label in (("voices", "See your voices"), ("agents", "Change your agents"),
                                        ("text_to_speech", "Make speech")))
-    monkeypatch.setattr(apps, "way_of", lambda cfg: (SimpleNamespace(name="Voice Lab"), apps.Way(kind="hosted", scopes=scopes))
+    monkeypatch.setattr(apps, "way_of", lambda cfg: (voice_lab(), apps.Way(kind="hosted", scopes=scopes))
                         if cfg.get("url") == MCP else None)
     hosted(dcr=True, scopes=[scope.name for scope in scopes])
     owner.tools.append({"name": "text_to_speech", "description": "Text to audio", "inputSchema": {}})
@@ -645,12 +651,10 @@ def test_looking_things_up_leaves_out_using_credits_unless_it_is_ticked(hosted, 
     (["voices", "agents", "text_to_speech"], "voices agents", "off")])  # Ticked, and not allowed by the service.
 def test_a_ticked_use_of_credits_works_however_the_service_answers(hosted, owner, monkeypatch, listed, granted, state):
     """What the person ticked is what they get, or the page says it isn't allowed; everything else stays off."""
-    from types import SimpleNamespace
-
     from row_bot.integrations import apps
     scopes = (apps.Scope("voices", "See your voices", reads=True), apps.Scope("agents", "Change your agents"),
               apps.Scope("text_to_speech", "Make speech", spends=True), apps.Scope("make_video", "Make videos", spends=True))
-    monkeypatch.setattr(apps, "way_of", lambda cfg: (SimpleNamespace(name="Voice Lab"), apps.Way(kind="hosted", scopes=scopes))
+    monkeypatch.setattr(apps, "way_of", lambda cfg: (voice_lab(), apps.Way(kind="hosted", scopes=scopes))
                         if cfg.get("url") == MCP else None)
     hosted(dcr=True, **({"scopes": listed} if listed else {}), **({"grants": granted} if granted else {}))
     owner.tools.extend({"name": name, "description": "Text to media", "inputSchema": {}} for name in ("text_to_speech", "make_video"))
@@ -686,7 +690,7 @@ def test_connecting_elevenlabs_unchanged_makes_things_and_never_changes_the_acco
     found = mcp_runtime._normalize_tools("Notes", notes(), owner.tools)
     # Only one the way names, and that does nothing else, stops asking after the first yes in a chat.
     assert [name for name, info in found.items() if info.enabled and info.once] == ["text_to_speech"]
-    assert access["limited"] and access["note"].startswith("Notes was asked for what you ticked only. It can't make, change")
+    assert access["limited"] and access["note"].startswith("ElevenLabs was asked for what you ticked only. It can't make, change")
 
 
 def test_signing_in_again_works_when_a_read_only_app_has_a_tool_switched_off(hosted):

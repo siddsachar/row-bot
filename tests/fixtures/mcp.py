@@ -1,19 +1,6 @@
 from __future__ import annotations
 
-from types import SimpleNamespace
-
-
-def reviewed_way(monkeypatch, *scopes: dict, url: str = "https://voice.example.test/mcp", name: str = "Voice Lab") -> dict:
-    """A connection at ``url`` whose app's reviewed way describes ``scopes`` ({name, label, reads, spends, tools}).
-    Only that exact address has the way, as in ``apps.way_of``."""
-    from row_bot.integrations import apps
-
-    way = apps.Way(kind="hosted", scopes=tuple(apps.Scope(**{"label": "", **scope}) for scope in scopes))
-    monkeypatch.setattr(apps, "way_of", lambda cfg: (SimpleNamespace(name=name), way) if (cfg or {}).get("url") == url
-                        else None, raising=False)
-    return {"enabled": True, "transport": "streamable_http", "url": url}
-
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 
@@ -65,3 +52,15 @@ class FakeClientSession:
 
     async def list_tools(self):
         return type("ToolList", (), {"tools": [FakeMcpTool("read_file", "Read", {"type": "object"})]})()
+
+
+def reviewed_way(monkeypatch, *scopes: dict, url: str = "https://voice.example.test/mcp", name: str = "Voice Lab") -> dict:
+    """A connection at ``url`` whose app's reviewed way describes ``scopes`` ({name, label, reads, spends, tools}).
+    Only that exact address has the way, as in ``apps.way_of``."""
+    from row_bot.integrations import apps
+
+    way = apps.Way(kind="hosted", scopes=tuple(apps.Scope(**{"label": "", **scope}) for scope in scopes))
+    app = replace(apps.catalog()[0]["notion"], name=name)  # An app of the directory under a made-up name.
+    monkeypatch.setattr(apps, "way_of", lambda cfg: (app, way) if (cfg or {}).get("url") == url
+                        else None, raising=False)
+    return {"enabled": True, "transport": "streamable_http", "url": url}
