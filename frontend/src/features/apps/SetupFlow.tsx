@@ -44,6 +44,7 @@ const VERBS: Record<string, string> = {
   remove: 'Remove',
   access: 'Save',
   settings: 'Save',
+  sign_in: 'Sign in',
 };
 
 type Target = { itemId: string; revision: string; name: string };
@@ -66,6 +67,8 @@ export function usePlan(
   const [readOnly, setReadOnly] = useState(true);
   // Whether that was asked: the access step then shows what was chosen rather than asking again.
   const [chose, setChose] = useState(false);
+  // Retry checked this plan's last change and still couldn't tell how it ended.
+  const [stuck, setStuck] = useState('');
   const signingIn = useRef(false);
   // This page watched the plan run, and the step it carried on from by itself (G25).
   const watched = useRef(false);
@@ -150,9 +153,22 @@ export function usePlan(
     });
   const resume = (body: PlanContinueRequest = {}) =>
     run(async () => {
-      if (plan?.plan_id)
+      if (!plan?.plan_id) return;
+      const again = plan.state === 'uncertain' ? plan.plan_id : '';
+      try {
         setPlan(await controller.continueInstallPlan(plan.plan_id, body));
+      } finally {
+        setStuck(again);
+      }
     });
+  /** Waiting doesn't settle a change that never confirmed itself; a setup that works does (its plan ends first). */
+  const setUpAgain = async () => {
+    await run(async () => {
+      if (plan?.plan_id) await controller.cancelInstallPlan(plan.plan_id);
+      setPlan(null);
+      await review('', 'Set up again');
+    });
+  };
   const cancel = () =>
     run(async () => {
       if (plan?.plan_id)
@@ -229,6 +245,8 @@ export function usePlan(
     apply,
     resume,
     cancel,
+    setUpAgain,
+    stuck: Boolean(planId) && stuck === planId,
     finishSignIn,
     notice,
     readOnly,
@@ -356,13 +374,13 @@ export function InputsForm({
                     {input.required ? 'Choose…' : 'Not set'}
                   </option>
                 )}
-                {choices.map((choice) => (
+                {choices.map((choice, at) => (
                   <option key={choice} value={choice}>
                     {input.format === 'boolean'
                       ? choice === 'true'
                         ? 'Yes'
                         : 'No'
-                      : choice}
+                      : (input.choice_labels?.[at] ?? choice)}
                   </option>
                 ))}
               </Select>
@@ -467,6 +485,42 @@ function ReviewPanel({
   );
 }
 
+/** A change whose end Row-Bot can't tell. Once Retry didn't settle it, setting the app up again does. */
+export function UnconfirmedBanner({
+  name,
+  still,
+  busy,
+  onRetry,
+  onSetUpAgain,
+}: {
+  name: string;
+  still: boolean;
+  busy: boolean;
+  onRetry: () => void;
+  onSetUpAgain?: () => void;
+}) {
+  const offer = still && onSetUpAgain;
+  return (
+    <div className="app-banner" role="status">
+      <span>
+        {offer
+          ? `Row-Bot still can't confirm it. Set ${name} up again to clear this.`
+          : still
+            ? "Row-Bot still can't confirm your last change. Try again in a minute."
+            : "Row-Bot couldn't confirm your last change."}
+      </span>
+      <Button disabled={busy} onClick={onRetry}>
+        Retry
+      </Button>
+      {offer && (
+        <Button variant="primary" disabled={busy} onClick={onSetUpAgain}>
+          Set up again
+        </Button>
+      )}
+    </div>
+  );
+}
+
 /** The plan's progress and the one thing it is waiting for, if anything. */
 export function PlanProgress({
   control,
@@ -495,13 +549,18 @@ export function PlanProgress({
   if (!plan) return null;
   if (plan.state === 'uncertain')
     return (
-      <div className="app-banner" role="status">
-        <LoaderCircle size={16} aria-hidden />
-        <span>Finishing your last change…</span>
-        <Button disabled={busy} onClick={() => void control.resume()}>
-          Retry
-        </Button>
-      </div>
+      <UnconfirmedBanner
+        name={name}
+        still={control.stuck}
+        busy={busy}
+        onRetry={() => void control.resume()}
+        onSetUpAgain={
+          plan.kind === 'mcp' &&
+          !['turn_off', 'remove', 'update'].includes(plan.intent)
+            ? () => void control.setUpAgain()
+            : undefined
+        }
+      />
     );
   const done = ['completed', 'failed', 'cancelled', 'expired'].includes(
     plan.state,
@@ -659,7 +718,11 @@ function safe(place: PlaceWords) {
   ];
 }
 
+/** Where an app's requests go, in words. Until a region or a company's own address is chosen it is the
+ *  vendor's domain: "elevenlabs.io", or "datadoghq.com or datadoghq.eu" when it has more than one. */
 export function hostOf(place: string) {
+  const open = /^https?:\/\/(\*\..+)$/.exec(place);
+  if (open) return open[1].replaceAll('*.', '');
   try {
     return new URL(place).host || place;
   } catch {
@@ -692,6 +755,11 @@ function facts(plan: InstallPlan, name: string, place: PlaceWords) {
   if (plan.intent === 'update')
     lines.push(
       `Downloads the newest version from ${consent.downloads[0] ?? 'its source'} and checks it first.`,
+    );
+  if (plan.intent === 'sign_in')
+    lines.push(
+      `You sign in to ${name} in your browser, and choose what to allow.`,
+      'What you chose for its tools stays as it is.',
     );
   if (['connect', 'add', 'fix', 'turn_on'].includes(plan.intent)) {
     for (const destination of consent.destinations)
@@ -741,7 +809,7 @@ export function ConsentSheet({
   const remove = consent?.intent === 'remove';
   const title = consent
     ? VERBS[consent.intent]
-      ? `${verb} ${name}`
+      ? `${verb} ${consent.intent === 'sign_in' ? 'to ' : ''}${name}`
       : verb
     : '';
   return (

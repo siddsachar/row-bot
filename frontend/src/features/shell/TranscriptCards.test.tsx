@@ -572,6 +572,39 @@ it('shows a setting Row-Bot changed, its row, and undoes it with one click', asy
   expect(within(undone).queryByRole('button')).toBeNull();
 });
 
+it('says what an action did, and what undoing it did', async () => {
+  renderSettingCard(
+    vi.fn(async () => ({ status: 'undone', message: 'Undone.' })),
+    {
+      ...settingCard,
+      change: {
+        label: 'Back up and restore',
+        where: 'Settings › Data › Back up and restore',
+        href: '/settings/data#backup',
+        before: 'deleted the new backup',
+        after: 'Backed up to workspace › Backups',
+        action: {
+          verb: 'Back up',
+          doing: 'Backing up…',
+          declined: 'No backup was made.',
+        },
+      },
+    } as TranscriptCard,
+  );
+
+  const card = screen.getByRole('group', {
+    name: 'Backed up to workspace › Backups',
+  });
+  expect(card).not.toHaveTextContent('Changed');
+  await act(async () => {
+    fireEvent.click(within(card).getByRole('button', { name: 'Undo' }));
+  });
+
+  expect(
+    screen.getByRole('group', { name: 'Undone: deleted the new backup' }),
+  ).toHaveTextContent('Undone: deleted the new backup');
+});
+
 it('says when a setting changed since and leaves it alone', async () => {
   const undoSettingChange = vi.fn(async () => ({
     status: 'changed_since',

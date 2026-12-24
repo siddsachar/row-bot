@@ -39,7 +39,7 @@ import {
   useShellSettled,
 } from '../../shell-settled';
 import { useOverlay } from '../../ui/overlays';
-import { fitField, useTouchFirst } from '../../ui/use-media';
+import { fitField, stableGutterWidth, useTouchFirst } from '../../ui/use-media';
 import {
   applyComposerEdit,
   enterEdit,
@@ -180,6 +180,7 @@ import {
   useChatTeach,
   useLearningChatMenu,
 } from '../learning/chat-learning';
+import { useForgetChatMenu } from '../knowledge/forget-by-source';
 import { publicBlockText } from './TranscriptBlocks';
 import {
   answerStreaming,
@@ -203,6 +204,7 @@ import {
   cardKey,
   liveCards,
   TranscriptCards,
+  UnlistedRecordings,
   WorkingFilesRow,
   type CardActions,
 } from './TranscriptCards';
@@ -303,6 +305,46 @@ function readContextHidden(): boolean {
     return localStorage.getItem(CONTEXT_HIDDEN_KEY) === '1';
   } catch {
     return false;
+  }
+}
+
+/** Whether each chat's details were open when last shown, for this tab's session. */
+const DETAILS_SHOWN_KEY = 'row-bot.details-shown.v1';
+const DETAILS_SHOWN_LIMIT = 200;
+
+function readDetailsShown(): Map<string, boolean> {
+  try {
+    const saved: unknown = JSON.parse(
+      sessionStorage.getItem(DETAILS_SHOWN_KEY) ?? '[]',
+    );
+    if (!Array.isArray(saved)) return new Map();
+    return new Map(
+      saved.filter(
+        (pair): pair is [string, boolean] =>
+          Array.isArray(pair) &&
+          typeof pair[0] === 'string' &&
+          typeof pair[1] === 'boolean',
+      ),
+    );
+  } catch {
+    return new Map();
+  }
+}
+
+function rememberDetailsShown(conversation: string, open: boolean) {
+  const shown = readDetailsShown();
+  if (shown.get(conversation) === open) return;
+  // The newest last: the oldest go first past the limit.
+  shown.delete(conversation);
+  shown.set(conversation, open);
+  for (const old of shown.keys()) {
+    if (shown.size <= DETAILS_SHOWN_LIMIT) break;
+    shown.delete(old);
+  }
+  try {
+    sessionStorage.setItem(DETAILS_SHOWN_KEY, JSON.stringify([...shown]));
+  } catch {
+    /* Remembered for no longer than this page, then. */
   }
 }
 const QUEUE_EVENTS = new Set([
@@ -446,6 +488,8 @@ export default function Conversation({
   // Learning (preview): Teach on replies and failed steps, the chat menu's item.
   const learningChat = useChatTeach(id);
   const learningMenuItem = useLearningChatMenu();
+  // What Row-Bot learned from this chat, forgotten after a count (5.6 F2).
+  const forgetMenuItem = useForgetChatMenu(id);
   const historyReady =
     Boolean(id) && !state.loadingConversation && state.conversation?.id === id;
   // Incognito (N11): its mark in the header, its words in the composer, its
@@ -467,6 +511,8 @@ export default function Conversation({
   const project = projects.byId(projectId);
   const draft = controller.getDraft(id ?? 'new');
   const voiceScope = controller.dictationScope();
+  // Drawn while the chat opens too; they start nothing until voiceScope is set.
+  const voiceShown = controller.voiceControlsScope();
   const [talkBusy, setTalkBusy] = useState(false);
   // The Agents rail section stays hidden until delegated work exists (B7).
   const [agentsContent, setAgentsContent] = useState<{
@@ -766,9 +812,12 @@ export default function Conversation({
   const floatingContext = hosted && narrowChat;
   const pinnedContext = hosted && !narrowChat;
   // Details with nothing in them (no resources, outputs, agents or waits)
-  // stay out of the chat; they open by themselves when there is something to
-  // show. Once the person presses the toggle in a chat, that choice holds
-  // there: nothing that loads later opens or closes them (5.6 K1).
+  // stay out of the chat (5.6 K1). Whether they show is decided as the chat
+  // paints: open if they were open when this chat was last shown in this tab,
+  // or if it has a resource bound. Nothing that loads or arrives after that
+  // opens them, or the column would move under the person's eyes: the toggle
+  // gets a dot instead, and the chat opens with them next time. Once the
+  // person presses the toggle in a chat, that choice holds there.
   const [detailsEmpty, setDetailsEmpty] = useState(true);
   const [detailsChoice, setDetailsChoice] = useState<{
     conversation: string | null | undefined;
@@ -776,12 +825,34 @@ export default function Conversation({
   } | null>(null);
   const chosenOpen =
     detailsChoice?.conversation === id ? detailsChoice.open : null;
+  const [visit, setVisit] = useState<{
+    conversation: string;
+    open: boolean;
+  } | null>(null);
+  // Remembered open, but nothing in them once they loaded: they close.
+  const [emptied, setEmptied] = useState<string | null>(null);
+  if (id && visit?.conversation !== id) {
+    // Decided in the first render with the chat, before its history arrives:
+    // the composer and header show from then on, and must not move.
+    setVisit({
+      conversation: id,
+      open:
+        readDetailsShown().get(id) === true ||
+        Boolean(
+          state.workspace?.conversation_id === id &&
+          state.workspace.resources.length,
+        ),
+    });
+    setEmptied(null);
+  }
+  const visitOpen = visit?.conversation === id && visit.open;
+  const detailsGone = emptied === id;
   const cardActive =
     Boolean(id) &&
     hosted &&
     (floatingContext
       ? floatingOpen
-      : (chosenOpen ?? (!contextHidden && !detailsEmpty)));
+      : (chosenOpen ?? (!contextHidden && visitOpen && !detailsGone)));
   // Without a host, a wide chat still gives the card a column of its own.
   const compactContext = hosted
     ? floatingContext
@@ -853,10 +924,13 @@ export default function Conversation({
     const transcript = transcriptRef.current;
     const workspace = chatWorkspaceRef.current;
     if (!transcript || !workspace) return;
+    // A hidden chat (Home, a route) measures 0, and the composer would then
+    // move by the gutter in the frame the chat is shown. Its gutter is
+    // stable, so a hidden chat takes the width a stable gutter reserves.
     const measure = () =>
       workspace.style.setProperty(
         '--transcript-scrollbar',
-        `${transcript.offsetWidth - transcript.clientWidth}px`,
+        `${transcript.offsetWidth ? transcript.offsetWidth - transcript.clientWidth : stableGutterWidth()}px`,
       );
     measure();
     if (typeof ResizeObserver === 'undefined') return;
@@ -1805,6 +1879,42 @@ export default function Conversation({
       observer.disconnect();
     };
   }, [id, state.history, state.loadingConversation, hasLiveTranscript]);
+  // An empty chat taller than its space (a phone, with the Waiting strip under
+  // it) fades at the edge that hides more of it, so a suggestion cut at the
+  // edge reads as more to scroll to, never as covered. Its live transcript
+  // keeps to the latest instead.
+  const [emptyClipped, setEmptyClipped] = useState('');
+  useLayoutEffect(() => {
+    const transcript = transcriptRef.current;
+    if (!transcript || hasLiveTranscript) {
+      setEmptyClipped('');
+      return;
+    }
+    const measure = () => {
+      const above = transcript.scrollTop > 1;
+      const below =
+        transcript.scrollHeight -
+          transcript.clientHeight -
+          transcript.scrollTop >
+        1;
+      setEmptyClipped(
+        above && below ? 'both' : above ? 'start' : below ? 'end' : '',
+      );
+    };
+    measure();
+    transcript.addEventListener('scroll', measure, { passive: true });
+    const observer =
+      typeof ResizeObserver === 'function'
+        ? new ResizeObserver(measure)
+        : undefined;
+    observer?.observe(transcript);
+    if (transcriptContentRef.current)
+      observer?.observe(transcriptContentRef.current);
+    return () => {
+      transcript.removeEventListener('scroll', measure);
+      observer?.disconnect();
+    };
+  }, [id, hasLiveTranscript]);
   useEffect(() => {
     if (
       focusConversationId &&
@@ -3055,6 +3165,7 @@ export default function Conversation({
         title: state.conversation?.id === id ? state.conversation.title : '',
         incognito,
       })}
+      forgetMenu={id ? forgetMenuItem({ id, incognito }) : []}
       onOpenSuggestion={(suggestion) => {
         onPanel(suggestion.descriptor);
         controller.dismissSuggestion(suggestion);
@@ -3191,6 +3302,12 @@ export default function Conversation({
     shown.working.media.length + shown.working.cards.length
       ? shown.working
       : undefined;
+  // Every card the transcript has: a recording running with none shows at
+  // its foot (5.6).
+  const transcriptCards = new Set([
+    ...settledCards,
+    ...[...shown.cards, ...shown.working.cards].map(cardKey),
+  ]);
   const cardCommands: Omit<CardActions, 'resource' | 'conversationId'> = {
     open: resourcePanel,
     rename: async (bindingId, name) => {
@@ -4055,8 +4172,9 @@ export default function Conversation({
     shortcutCount.current = contextToggle;
     toggleFromShortcut();
   }, [contextToggle]);
-  // The toggle says shown or not once the chat's details are decided: its
-  // agents and outputs have loaded, and anything in them shows (5.6 K1).
+  // Once the chat's agents and outputs have loaded, what its details hold is
+  // known (5.6 K1): for the next time the chat opens, for the toggle's dot,
+  // and to close remembered details that hold nothing now.
   const detailsSettled =
     contextReady &&
     delegatedPage !== null &&
@@ -4068,11 +4186,30 @@ export default function Conversation({
     madeOutputs?.counts?.working ||
     resources.length,
   );
-  const detailsKnown =
-    floatingContext ||
-    chosenOpen !== null ||
-    (detailsSettled && (!detailsExpected || !detailsEmpty));
-  const contextShown = hosted && detailsKnown ? cardActive : undefined;
+  const detailsFull = detailsSettled && !detailsEmpty;
+  const detailsNone = detailsSettled && !detailsExpected && detailsEmpty;
+  useEffect(() => {
+    if (!id || !pinnedContext) return;
+    if (chosenOpen !== null) rememberDetailsShown(id, chosenOpen);
+    else if (detailsFull) rememberDetailsShown(id, true);
+    else if (detailsNone) {
+      rememberDetailsShown(id, false);
+      if (visitOpen) setEmptied(id);
+    }
+  }, [id, pinnedContext, chosenOpen, detailsFull, detailsNone, visitOpen]);
+  // Something to see that came after the chat painted: a dot on the toggle.
+  const detailsNew =
+    pinnedContext &&
+    !cardActive &&
+    chosenOpen === null &&
+    !contextHidden &&
+    detailsFull;
+  // Shown or not is known from the chat's first paint (nothing opens it later).
+  const contextShown =
+    hosted &&
+    (floatingContext || chosenOpen !== null || visit?.conversation === id)
+      ? cardActive
+      : undefined;
   const needsModel =
     !isRunning &&
     Boolean(state.workspace) &&
@@ -4216,6 +4353,7 @@ export default function Conversation({
               id && (hosted || compactContext) ? toggleContext : undefined
             }
             contextPressed={contextShown}
+            contextNew={detailsNew}
             contextDisabled={!contextReady}
             actions={headerActions}
             leading={headerLeading}
@@ -4264,7 +4402,8 @@ export default function Conversation({
                         void projectActions.adoptChatSettings(project, id),
                     }
                   : null;
-              return [move, adopt, item].filter(
+              const forget = id ? forgetMenuItem({ id, incognito }) : [];
+              return [move, adopt, item, ...forget].filter(
                 (entry): entry is MenuAction => entry !== null,
               );
             })()}
@@ -4281,6 +4420,7 @@ export default function Conversation({
             // Busy while the messages above the newest are still to be drawn.
             aria-busy={olderWaiting || undefined}
             className="transcript"
+            data-clipped={emptyClipped || undefined}
             ref={transcriptRef}
             tabIndex={0}
             onScroll={(event) => {
@@ -4555,6 +4695,14 @@ export default function Conversation({
                     </div>
                   </div>
                 )}
+              {id && !state.history && (
+                <UnlistedRecordings
+                  conversation={id}
+                  shown={transcriptCards}
+                  turn={generation?.generation_id}
+                  running={Boolean(running)}
+                />
+              )}
               {unanswered && (
                 // A stop can land after queued guidance was delivered: say so
                 // instead of leaving the last message silently unanswered.
@@ -4715,7 +4863,9 @@ export default function Conversation({
           </div>
           {learningChat.sheet}
           {skillOffers.sheet}
-          {(state.history || showLatest) && (
+          {/* A chat with no messages yet has no latest to go to: scrolled, its
+              pill sat over the last suggestion on a phone. */}
+          {(state.history || (showLatest && hasLiveTranscript)) && (
             <button
               type="button"
               className="latest-pill"
@@ -4905,6 +5055,8 @@ export default function Conversation({
                   )}
                   <ComposerAttachments
                     attachments={draft.attachments}
+                    conversation={id}
+                    modelRef={controls?.model_selection?.model_ref}
                     uploads={pendingUploads}
                     retryDisabled={attachBlocked}
                     onRemove={(reference) =>
@@ -5153,23 +5305,24 @@ export default function Conversation({
                   {!singleLine && (
                     <ContextUsage usage={state.workspace?.context_usage} />
                   )}
-                  {voiceScope && (
+                  {voiceShown && (
                     <span className="composer-voice">
                       <VoiceControls
                         compact
-                        scope={voiceScope}
+                        scope={voiceShown}
                         available={
                           voiceExposure.key === voiceHostKey &&
                           voiceExposure.dictate
                         }
                         unavailableReason={voiceExposure.dictateReason}
                         disabled={busy || talkBusy}
+                        opening={!voiceScope}
                         start={(request, signal) =>
-                          controller.startDictation(voiceScope, request, signal)
+                          controller.startDictation(voiceShown, request, signal)
                         }
                         transcribe={(handle, utterance, audio, signal) =>
                           controller.transcribeDictation(
-                            voiceScope,
+                            voiceShown,
                             handle,
                             utterance,
                             audio,
@@ -5177,19 +5330,19 @@ export default function Conversation({
                           )
                         }
                         stop={(handle, signal) =>
-                          controller.stopDictation(voiceScope, handle, signal)
+                          controller.stopDictation(voiceShown, handle, signal)
                         }
                         applyTranscript={(scope, result) =>
                           controller.applyDictation(scope, result)
                         }
                       />
                       <ConversationVoice
-                        key={`talk:${voiceScope.clientSessionId}:${voiceScope.serverEpoch}:${voiceScope.conversationId}:${voiceScope.selectionKey}`}
+                        key={`talk:${voiceShown.clientSessionId}:${voiceShown.serverEpoch}:${voiceShown.conversationId}:${voiceShown.selectionKey}`}
                         compact
                         chevron
                         startOnOpen={singleLine}
                         controller={controller}
-                        scope={voiceScope}
+                        scope={voiceShown}
                         available={
                           voiceExposure.key === voiceHostKey &&
                           voiceExposure.talk
@@ -5208,6 +5361,7 @@ export default function Conversation({
                         }
                         incognito={incognito}
                         disabled={busy}
+                        opening={!voiceScope}
                         running={isRunning}
                         onBusy={setTalkBusy}
                         context={

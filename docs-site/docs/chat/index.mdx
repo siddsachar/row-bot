@@ -101,6 +101,9 @@ Switches and mentions only narrow what a chat can use; they never widen it. The 
 
 If you ask for something none of your apps can do, Row-Bot can suggest apps from its own catalog, the copy kept on this computer. A card says "Row-Bot can do this with one of these apps." (or "with an app." for one) and lists up to three. Each shows what Row-Bot's catalog knows about it, never text from the model or a web page: its logo and name, who publishes it (**by _publisher_** with a check when the service's own vendor publishes it, **Built in**, or **Community · _publisher_**) and its status.
 
+- When you name an app, such as Notion or ElevenLabs, the card offers only that app, never look-alikes from other people. Its other ways to connect are on its page. One that Row-Bot can't set up by itself says so and offers **Set up in Advanced**.
+- Some services, such as Spotify, have no app of their own. The card says so and offers at most two well-kept community servers, each marked **Not made by _service_**. For money, email, files or accounts it offers none.
+
 - **Details** opens the app's page in Settings › Apps.
 - **Connect** (or **Sign in**, **Set up** or whatever the app needs next) opens the same **Connect _app_** sheet and setup as Settings › Apps, right in the chat, ending with **Here's what _app_ can do** and **Allow**. For an app built into Row-Bot, **Set up** opens its own settings instead.
 - An app you added but turned off offers **Turn on** instead of connecting it again. An app set to look things up only offers **Allow changes** when the work is a change.
@@ -222,6 +225,8 @@ A chat can wait for something and carry on by itself when it happens: a backgrou
 
 Attach files with **+ › Attach file**, by dropping them on the conversation, or by pasting. Each file shows as a small tile above the text: pictures show a preview, other files their type, name and size. Tiles show upload progress and offer **Retry** if an upload fails. You can keep adding files while others upload; **Send** waits for them. Click a tile to preview it, or × to remove it.
 
+Row-Bot reads pictures, PDFs, Word documents (.docx), EPUB books, web pages, text and code files, and tables (.csv, .tsv, .xlsx, .xls, .json, .jsonl), up to 200 MB each. Older Word files (.doc) can't be read: save them as .docx first. A file's text goes into the message, up to about a third of what the model can take in. A longer file is cut at a whole page, line, paragraph or section, and its tile says how much the model sees, such as **Sees 1–15 of 310 pages**. Row-Bot is told what's missing and reads the rest of the file when a question needs it.
+
 ## Context And Usage
 
 The small ring beside **Send** shows how much of the model's context the conversation fills. It appears after the first reply, and the mark on it shows where compaction starts.
@@ -287,7 +292,7 @@ In the native Windows and macOS apps, drag Buddy from the sidebar onto the deskt
 
 <Screenshot id="conversation-library" alt="Row-Bot conversation library with search, the type filter and selected conversations." caption="The conversation library searches titles and messages, filters by type, and acts on a selection from the bar at the top." />
 
-In the library, **Search titles and messages** as you type: every matching title comes first, then messages, newest first, with plain-text excerpts; **Continue search** looks further back. Filter by type (All, Chats, Designs, Code, Workflows), and select conversations. The selection bar at the top pins or unpins them, exports them as Markdown or PDF, or deletes them; **Clear selection** (Esc) starts again. Exported files go to Row-Bot's Exports folder; **Show in folder** opens it.
+In the library, **Search titles and messages** as you type: every matching title comes first, then messages, newest first, with plain-text excerpts; **Continue search** looks further back. Filter by type (All, Chats, Designs, Code, Workflows) or, on a computer, by [project](/docs/projects/), and select conversations. The selection bar at the top pins or unpins them, moves them to a project, exports them as Markdown or PDF, or deletes them; **Clear selection** (Esc) starts again. Exported files go to Row-Bot's Exports folder; **Show in folder** opens it.
 
 Deleting a conversation stops its running work, then removes its messages, drafts, attachments, media, tool sessions, workflow state and agent state after you confirm. Bound designs and code folders remain. Developer worktrees with changes and containers with unimported work are kept and reported, so deletion does not discard source work. Deleting one conversation from the sidebar or the details card offers **Undo** for a few seconds; deleting a selection in the library asks first ("Delete 3 conversations?") and cannot be undone, so export anything you need before confirming.
 

@@ -709,6 +709,12 @@ async def _run_startup_sequence():
     with _startup_phase("file_logging"):
         setup_file_logging()
 
+    # The chat and memory databases are set up on first use, not at import: here, before recovery and the
+    # first request read them (a failure is logged, as it was at import).
+    with _startup_phase("data_stores"):
+        from row_bot.application.data_stores import open_data_stores
+        await asyncio.to_thread(open_data_stores)
+
     from row_bot.application.lifecycle import application_lifecycle
     with _startup_phase("client_platform_recovery"):
         await application_lifecycle.startup()
@@ -908,6 +914,10 @@ async def _run_startup_sequence():
     _set("🌙 Starting dream cycle daemon…")
     with _startup_phase("dream_cycle_daemon"):
         await asyncio.to_thread(start_dream_loop)
+    # Memories saved while the search model couldn't take them are added to search by themselves.
+    from row_bot import memory_index_retry
+
+    memory_index_retry.start()
 
     # Learning: its store exists while it is on (on by default, O195); an unfinished past-chat import carries
     # on. Off: one check, nothing else.
@@ -1103,6 +1113,8 @@ async def _run_startup_sequence():
     except Exception as exc:
         logger.warning("Account sign-in migration skipped; old files stay in use: %s", exc)
     auto_start_channels = []
+    # A restart asked for in a chat (row_bot_update_setting's restart_channel) runs on this loop, as a start does.
+    _ch_registry.remember_loop(asyncio.get_running_loop())
     with _startup_phase("channel_auto_start_plan"):
         for _ch in _ch_registry.all_channels():
             auto_start = bool(_ch_config.get(_ch.name, "auto_start", False))
@@ -1253,6 +1265,15 @@ async def _run_startup_sequence():
         _safe_console_print("[startup] ⏱️ Browser idle-tab eviction scheduled (every 5 min, 10 min TTL)")
     except Exception as exc:
         logger.warning("Could not schedule browser idle eviction: %s", exc)
+
+    # What the person removed is kept 30 days for Undo, then deleted, as its dialog says (5.6 F2).
+    try:
+        from row_bot import kept_copies
+        from row_bot.tasks import _get_scheduler
+        with _startup_phase("kept_copies_sweep_scheduler"):
+            kept_copies.schedule(_get_scheduler())
+    except Exception as exc:
+        logger.warning("Could not schedule the clean-up of kept copies: %s", exc)
 
     # Monitor's checks run by themselves and are kept (B252): local ones
     # every 15 minutes, connection ones hourly while their switch is on.
@@ -1448,6 +1469,9 @@ async def _cleanup_runtime(reason: str = "shutdown") -> bool:
     _install_count = sys.modules.get("row_bot.install_count")
     if _install_count is not None:
         _install_count.stop()
+    _memory_retry = sys.modules.get("row_bot.memory_index_retry")
+    if _memory_retry is not None:
+        await asyncio.to_thread(_memory_retry.stop, 5.0)
     from row_bot.application.lifecycle import application_lifecycle
     runtime_shutdown = await application_lifecycle.shutdown()
     # A Claude Code waiting for a chat's next step (an approval, say) would outlive Row-Bot and keep an update

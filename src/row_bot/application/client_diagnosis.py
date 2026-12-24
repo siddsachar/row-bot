@@ -27,6 +27,7 @@ from typing import Any, Callable
 import row_bot.status_checks as status_checks
 from row_bot import file_replace
 from row_bot.data_paths import get_row_bot_data_dir
+from row_bot.search_model_files import SEARCH_MODEL_PAGE
 
 logger = logging.getLogger(__name__)
 
@@ -69,12 +70,15 @@ _PLACES: dict[str, tuple[str, str]] = {
     "github": ("/settings/apps/github", "GitHub"),
     "workflows": ("/?tab=workflows", "Workflows"),
     "knowledge": ("/settings/knowledge#memory-graph", "Memory"),
-    "memory-index": ("/settings/knowledge#memory-graph", "Memory"),
+    # The Memory index row is in Search index, beside the search model, on the page one constant names. It offers
+    # Download while the model isn't here, and Rebuild otherwise.
+    "memory-index": (f"/settings/{SEARCH_MODEL_PAGE[0]}#search-index", SEARCH_MODEL_PAGE[1]),
     "dream-cycle": ("/settings/knowledge#dream-cycle", "Dream Cycle"),
     "tts": ("/settings/voice#read-aloud", "Read aloud"),
     "wiki-vault": ("/settings/knowledge#wiki-vault", "Wiki vault"),
     "logging": ("/settings/system#logging.level", "Logging"),
-    "documents": ("/settings/documents#embedding", "Documents"),
+    # The library and its queue; the search model and its index are in Models (A1).
+    "documents": ("/settings/documents", "Documents"),
     "search": ("/settings/tools#search-tools", "Search tools"),
     "skills": ("/settings/skills", "Skills"),
     "tracker": ("/settings/tracker#tracker.enabled", "Tracking"),
@@ -252,9 +256,16 @@ def sign_in_provider(slug: str) -> tuple[str, str] | None:
     return None
 
 
+def _place(check_id: str, settings_tab: str) -> tuple[str, str] | None:
+    """The row a check is put right in, and its name; None for a check this table doesn't know."""
+    if check_id == "documents" and settings_tab == SEARCH_MODEL_PAGE[1]:
+        check_id = "memory-index"  # A document index to rebuild is beside the memory's, not in the library.
+    return _PLACES.get(check_id)
+
+
 def settings_href(check_id: str, settings_tab: str) -> str | None:
     """Where in Settings a check's setting is: its row when known, else its page; None when it has none."""
-    place = _PLACES.get(check_id)
+    place = _place(check_id, settings_tab)
     if place is not None and place[0].startswith("/settings/"):
         return place[0]
     page = _PAGE_IDS.get(settings_tab)
@@ -287,9 +298,8 @@ def fix_for_check(check_id: str, entry: dict[str, Any]) -> dict[str, Any] | None
     if check_id in _ACCOUNTS:
         account, label = _ACCOUNTS[check_id]
         return _fix("reconnect_account", f"/settings/apps/{account}", label, account)
-    if check_id in _PLACES:
-        href, label = _PLACES[check_id]
-        return _fix("open", href, label)
+    if (place := _place(check_id, entry["settings_tab"])) is not None:
+        return _fix("open", *place)
     if check_id in _CHECK_AGAIN:
         return _fix("check_again", _CHECK_AGAIN[check_id], name)
     # A check this table doesn't know yet: its settings page, else check again.

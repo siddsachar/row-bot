@@ -69,7 +69,7 @@ const PARTS = [
   ['instructions', "Row-Bot's instructions"],
   ['tools', 'Tools'],
   ['skills', 'Skills and guides'],
-  ['project', 'Project instructions'],
+  ['project', 'Project'],
   ['memory', 'Memories'],
   ['conversation', 'Conversation'],
 ] as const;

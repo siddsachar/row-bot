@@ -34,7 +34,6 @@ import Phase4RetainedSettings, {
 import {
   AccountsSnapshotPanel,
   ComputerUseSetup,
-  DocumentEmbeddingSnapshot,
   DocumentModelSetting,
   DreamCycleGroup,
   PreferencesSnapshotPanel,
@@ -47,6 +46,9 @@ import {
   type SettingsMutationIO,
 } from './SettingsSnapshotPanels';
 import { ComputerUseSetupCard } from './ComputerUseSetupCard';
+import type { SearchHealthRead } from '../knowledge/SearchHealth';
+import SearchModelSetting, { SearchModelMoved } from './SearchModelSetting';
+import { SettingsGroup } from './anatomy';
 
 const INSTALL_NOTE =
   'Computer use uses the open-source Cua Driver 0.64.4, downloaded from GitHub when you choose Install. Row-Bot runs it with its telemetry and update check off, and uses only its window, input and accessibility tools.';
@@ -421,6 +423,38 @@ const snapshot = {
 } satisfies SettingsSnapshot;
 
 let mutation: SettingsMutationIO;
+/** Models › Defaults › Search model, as the Models page shows it: its rows, then Search index. */
+function SearchModel({
+  snapshot: documents,
+  mutation: io,
+  memories = 0,
+  readHealth,
+}: {
+  snapshot: SettingsSnapshot['documents'];
+  mutation: SettingsMutationIO;
+  memories?: number | null;
+  readHealth?: SearchHealthRead;
+}) {
+  return (
+    <>
+      <SettingsGroup title="Defaults">
+        <SearchModelSetting
+          part="row"
+          snapshot={documents}
+          memories={memories}
+          mutation={io}
+          readHealth={readHealth}
+        />
+      </SettingsGroup>
+      <SearchModelSetting
+        part="advanced"
+        snapshot={documents}
+        memories={memories}
+        mutation={io}
+      />
+    </>
+  );
+}
 beforeEach(() => {
   sessionStorage.clear();
   mutation = {
@@ -2582,7 +2616,7 @@ it('the search model says its size, then how far its download is (N28)', async (
     ],
   });
   let now = at(0, false);
-  mutation.page = 'documents';
+  mutation.page = 'models';
   mutation.downloads = vi.fn(async () => now);
   mutation.execute = vi.fn(async (...sent: Parameters<typeof run>) => {
     now = at(335_700_685, true);
@@ -2591,7 +2625,7 @@ it('the search model says its size, then how far its download is (N28)', async (
     return run(...sent);
   });
   render(
-    <DocumentEmbeddingSnapshot
+    <SearchModel
       snapshot={{
         ...snapshot.documents,
         local_runtime: { state: 'missing', detail: 'Not downloaded.' },
@@ -2599,7 +2633,7 @@ it('the search model says its size, then how far its download is (N28)', async (
       mutation={mutation}
     />,
   );
-  fireEvent.click(screen.getByText('Advanced'));
+  fireEvent.click(screen.getByText('Search index'));
   expect(await screen.findByText('671 MB download')).toBeVisible();
   fireEvent.click(
     screen.getByRole('button', { name: 'download search model' }),
@@ -2613,6 +2647,7 @@ it('the search model says its size, then how far its download is (N28)', async (
 
 it.each([
   ['missing', ['Download']],
+  ['partial', ['Download']],
   ['loading', []],
   ['failed', ['Retry', 'Repair']],
   ['cached', ['Repair']],
@@ -2620,9 +2655,9 @@ it.each([
 ] as const)(
   'a search model that is %s offers only what fits',
   (state, offered) => {
-    mutation.page = 'documents';
+    mutation.page = 'models';
     render(
-      <DocumentEmbeddingSnapshot
+      <SearchModel
         snapshot={{
           ...snapshot.documents,
           local_runtime: { state, detail: "It didn't load." },
@@ -2630,7 +2665,7 @@ it.each([
         mutation={mutation}
       />,
     );
-    fireEvent.click(screen.getByText('Advanced'));
+    fireEvent.click(screen.getByText('Search index'));
     const row = screen
       .getByText('Search model files')
       .closest<HTMLElement>('[data-setting-anchor]')!;
@@ -2643,8 +2678,44 @@ it.each([
   },
 );
 
+it('the search model’s row says what stops search, as Knowledge does', async () => {
+  mutation.page = 'models';
+  const line =
+    'Search model changed: rebuild 312 memories to search by meaning.';
+  render(
+    <MemoryRouter>
+      <SearchModel
+        snapshot={{
+          ...snapshot.documents,
+          local_runtime: { state: 'ready', detail: 'Loaded.' },
+        }}
+        mutation={mutation}
+        readHealth={async () => ({
+          schema_version: 1,
+          state: 'needs_rebuild',
+          line,
+          detail: '',
+          action: {
+            kind: 'rebuild',
+            label: 'Rebuild',
+            href: '/settings/models#search-index',
+          },
+        })}
+      />
+    </MemoryRouter>,
+  );
+  const row = (await screen.findByText(line)).closest<HTMLElement>(
+    '[data-setting-anchor]',
+  )!;
+  expect(row).toHaveAttribute('data-setting-anchor', 'search-model');
+  expect(within(row).getByRole('link', { name: 'Rebuild' })).toHaveAttribute(
+    'href',
+    '/settings/models#search-index',
+  );
+});
+
 it('while the search model is repaired, its row shows only the progress', async () => {
-  mutation.page = 'documents';
+  mutation.page = 'models';
   mutation.downloads = vi.fn(async () => ({
     schema_version: 1 as const,
     downloads: [
@@ -2657,7 +2728,7 @@ it('while the search model is repaired, its row shows only the progress', async 
     ],
   }));
   render(
-    <DocumentEmbeddingSnapshot
+    <SearchModel
       snapshot={{
         ...snapshot.documents,
         local_runtime: { state: 'failed', detail: "It didn't load." },
@@ -2665,7 +2736,7 @@ it('while the search model is repaired, its row shows only the progress', async 
       mutation={mutation}
     />,
   );
-  fireEvent.click(screen.getByText('Advanced'));
+  fireEvent.click(screen.getByText('Search index'));
   expect(await screen.findByText('50% of 671 MB')).toBeVisible();
   const row = screen
     .getByText('Search model files')
@@ -2677,7 +2748,7 @@ it('while the search model is repaired, its row shows only the progress', async 
 it('a search model that loads is followed until it is ready', async () => {
   vi.useFakeTimers();
   try {
-    mutation.page = 'documents';
+    mutation.page = 'models';
     const ready = {
       ...snapshot,
       documents: {
@@ -2687,7 +2758,7 @@ it('a search model that loads is followed until it is ready', async () => {
     };
     mutation.refreshSnapshot = vi.fn(async () => ready);
     render(
-      <DocumentEmbeddingSnapshot
+      <SearchModel
         snapshot={{
           ...snapshot.documents,
           local_runtime: { state: 'loading', detail: '' },
@@ -2702,17 +2773,17 @@ it('a search model that loads is followed until it is ready', async () => {
   }
 });
 
-it('says to download the search model rather than show documents as searchable', () => {
-  mutation.page = 'documents';
+it('Documents say to download the search model rather than show documents as searchable', () => {
   render(
-    <DocumentEmbeddingSnapshot
-      snapshot={{
-        ...snapshot.documents,
-        indexed_documents: 0,
-        local_runtime: { state: 'missing', detail: 'Not downloaded.' },
-      }}
-      mutation={mutation}
-    />,
+    <MemoryRouter>
+      <SearchModelMoved
+        snapshot={{
+          ...snapshot.documents,
+          indexed_documents: 0,
+          local_runtime: { state: 'missing', detail: 'Not downloaded.' },
+        }}
+      />
+    </MemoryRouter>,
   );
   expect(
     screen.getByText('Download the search model to search documents'),
@@ -2737,23 +2808,27 @@ it.each([
 ] as const)(
   'says a memory index that is %s in words, never as its id (B339)',
   (state, words) => {
-    mutation.page = 'documents';
+    mutation.page = 'models';
     render(
-      <DocumentEmbeddingSnapshot
+      <SearchModel
         snapshot={{
           ...snapshot.documents,
           document_vectors: { state: 'stale', detail: 'Rebuild it.' },
-          local_runtime: { state: 'missing', detail: 'Not downloaded yet.' },
+          // Its files are here (a missing model is what the memory index would say instead).
+          local_runtime: { state: 'failed', detail: "It didn't load." },
           memory_index: { state, detail: 'Its help.' },
         }}
         mutation={mutation}
       />,
     );
-    fireEvent.click(screen.getByText('Advanced'));
+    // A document index to rebuild opens Search index by itself.
+    expect(screen.getByText('Search index').closest('details')).toHaveAttribute(
+      'open',
+    );
     const memory = screen.getByText('Its help.').parentElement!;
     expect(within(memory).getByText(words)).toBeVisible();
-    // The search model is downloaded, not built; the document index here needs a rebuild.
-    expect(screen.getAllByText('Not downloaded')[0]).toBeVisible();
+    // The search model is loaded, not built; the document index here needs a rebuild.
+    expect(screen.getAllByText("Couldn't load")[0]).toBeVisible();
     expect(screen.getAllByText('Needs a rebuild')[0]).toBeVisible();
     expect(document.body).not.toHaveTextContent(
       /not_checked|Memory index: |Local model: |Document index: /,
@@ -2761,18 +2836,52 @@ it.each([
   },
 );
 
-it('Documents say where search runs: this computer, or the Row-Bot server (U7)', () => {
-  mutation.page = 'documents';
-  const show = () =>
+it.each([
+  ['missing', "Row-Bot's memory search model isn't on this computer any more."],
+  ['partial', "Row-Bot's memory search model is only partly downloaded."],
+] as const)(
+  'a memory index whose search model is %s offers Download, not Rebuild',
+  (state, detail) => {
+    mutation.page = 'models';
     render(
-      <DocumentEmbeddingSnapshot
-        snapshot={snapshot.documents}
+      <SearchModel
+        snapshot={{
+          ...snapshot.documents,
+          local_runtime: { state, detail: 'Not downloaded.' },
+          memory_index: { state: 'missing', detail },
+        }}
         mutation={mutation}
       />,
     );
+    fireEvent.click(screen.getByText('Search index'));
+    const row = screen
+      .getByText('Memory index')
+      .closest<HTMLElement>('[data-setting-anchor]')!;
+    expect(row).toHaveTextContent(detail);
+    expect(row).toHaveTextContent('Needs its search model');
+    expect(row).not.toHaveTextContent('Not built yet');
+    expect(
+      within(row)
+        .queryAllByRole('button')
+        .map((button) => button.textContent),
+    ).toEqual(['Download']);
+    expect(
+      within(row).getByRole('button', {
+        name: 'download search model for memories',
+      }),
+    ).toBeVisible();
+  },
+);
+
+it('Documents say where search runs: this computer, or the Row-Bot server (U7)', () => {
+  mutation.page = 'models';
+  const show = () =>
+    render(<SearchModel snapshot={snapshot.documents} mutation={mutation} />);
   const desktop = show();
   expect(
-    screen.getByText(/^On this computer, your documents never leave it\./),
+    screen.getByText(
+      /^Indexing and searching happen on this computer, and nothing is sent to do them\./,
+    ),
   ).toBeVisible();
   desktop.unmount();
   setPlace({ kind: 'hosted', host_name: 'PikaPods' });
@@ -2781,10 +2890,9 @@ it('Documents say where search runs: this computer, or the Row-Bot server (U7)',
   expect(
     within(runs).getByRole('radio', { name: 'Your Row-Bot server' }),
   ).toHaveAttribute('aria-checked', 'true');
-  expect(screen.getByText('search runs on your Row-Bot server')).toBeVisible();
   expect(
     screen.getByText(
-      /^On your Row-Bot server at PikaPods, your documents never leave it\. Cloud sends/,
+      /^Indexing and searching happen on your Row-Bot server at PikaPods, and nothing is sent to do them\. Cloud sends/,
     ),
   ).toBeVisible();
   hosted.unmount();
@@ -2792,19 +2900,129 @@ it('Documents say where search runs: this computer, or the Row-Bot server (U7)',
   show();
   expect(
     screen.getByText(
-      /^On the computer Row-Bot runs on, your documents never leave it\./,
+      /^Indexing and searching happen on the computer Row-Bot runs on, and nothing is sent to do them\./,
     ),
   ).toBeVisible();
   expect(document.body).not.toHaveTextContent(/this computer/);
 });
 
+it('Documents keep their status line and send the search model to Models (A1)', () => {
+  const show = () =>
+    render(
+      <MemoryRouter>
+        <SearchModelMoved snapshot={snapshot.documents} />
+      </MemoryRouter>,
+    );
+  const desktop = show();
+  expect(screen.getByText('12 searchable')).toBeVisible();
+  expect(screen.getByText('search runs on this computer')).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Open in Models' })).toHaveAttribute(
+    'href',
+    '/settings/models#search-model',
+  );
+  // Nothing to change here: the model is chosen in one place.
+  expect(screen.queryByRole('radiogroup')).toBeNull();
+  expect(screen.queryByRole('combobox')).toBeNull();
+  desktop.unmount();
+  setPlace({ kind: 'hosted', host_name: 'PikaPods' });
+  show();
+  expect(screen.getByText('search runs on your Row-Bot server')).toBeVisible();
+});
+
+it.each([
+  [
+    'local model',
+    'embedding.local_model',
+    'nomic-v1.5',
+    18,
+    12,
+    /^Search for your 18 memories and 12 documents has to be rebuilt with the new model, on this computer\. Until then they're found by their words\./,
+  ],
+  [
+    'cloud move',
+    'embedding.provider',
+    'cloud',
+    1,
+    0,
+    /^Your documents and memories will be sent to OpenAI to be indexed\. Search for your 1 memory has to be rebuilt with the new model, by OpenAI\./,
+  ],
+  [
+    'how many memories unknown',
+    'embedding.local_model',
+    'nomic-v1.5',
+    null,
+    0,
+    /^Search for your saved memories and documents has to be rebuilt with the new model, on this computer\. Until then they're found by their words\./,
+  ],
+  [
+    'how many documents unknown',
+    'embedding.local_model',
+    'nomic-v1.5',
+    18,
+    null,
+    /^Search for your saved memories and documents has to be rebuilt with the new model, on this computer\. Until then they're found by their words\./,
+  ],
+  ['nothing saved yet', 'embedding.local_model', 'nomic-v1.5', 0, 0, null],
+] as const)(
+  'a new search model asks first with what it rebuilds: %s (A1)',
+  async (_case, field, value, memories, documents, question) => {
+    mutation.page = 'models';
+    render(
+      <SearchModel
+        snapshot={{
+          ...snapshot.documents,
+          indexed_documents: documents,
+          embedding: {
+            ...snapshot.documents.embedding,
+            local_options: [
+              ...snapshot.documents.embedding.local_options,
+              { value: 'nomic-v1.5', label: 'Nomic' },
+            ],
+          },
+        }}
+        memories={memories}
+        mutation={mutation}
+      />,
+    );
+    if (field === 'embedding.provider')
+      fireEvent.click(
+        within(
+          screen.getByRole('radiogroup', { name: 'Search runs' }),
+        ).getByRole('radio', { name: 'Cloud' }),
+      );
+    else
+      fireEvent.change(screen.getByLabelText('Search model'), {
+        target: { value },
+      });
+    if (question === null) {
+      // Nothing to lose: it saves at once, from the Models page.
+      await waitFor(() =>
+        expect(mutation.review).toHaveBeenCalledWith(
+          expect.objectContaining({ page: 'models', field, value }),
+          expect.any(AbortSignal),
+        ),
+      );
+      return;
+    }
+    const ask = screen.getByRole('group', {
+      name: `Confirm ${field === 'embedding.provider' ? 'Search runs' : 'Search model'}`,
+    });
+    expect(ask).toHaveTextContent(question);
+    expect(mutation.review).not.toHaveBeenCalled();
+    fireEvent.click(within(ask).getByRole('button', { name: 'Change it' }));
+    await waitFor(() =>
+      expect(mutation.review).toHaveBeenCalledWith(
+        expect.objectContaining({ page: 'models', field, value }),
+        expect.any(AbortSignal),
+      ),
+    );
+  },
+);
+
 it('renders editable document, tool, and preference owners', async () => {
-  mutation.page = 'documents';
+  mutation.page = 'models';
   const documents = render(
-    <DocumentEmbeddingSnapshot
-      snapshot={snapshot.documents}
-      mutation={mutation}
-    />,
+    <SearchModel snapshot={snapshot.documents} mutation={mutation} />,
   );
   const runs = screen.getByRole('radiogroup', { name: 'Search runs' });
   expect(
@@ -2813,14 +3031,12 @@ it('renders editable document, tool, and preference owners', async () => {
   expect(screen.getByLabelText('Search model')).toHaveValue('qwen3-0.6b');
   expect(screen.getByLabelText('Free memory when idle')).toBeChecked();
   expect(screen.getByLabelText('Index size')).toHaveValue(null);
-  expect(screen.getByText('12 searchable')).toBeVisible();
-  expect(screen.getByText('search runs on this computer')).toBeVisible();
-  expect(screen.getByText(/In use: Qwen3 0\.6B \(local\)/)).toBeVisible();
-  // Index health and maintenance sit under Advanced.
-  expect(screen.getByText('Advanced').closest('details')).not.toHaveAttribute(
-    'open',
-  );
-  fireEvent.click(screen.getByText('Advanced'));
+  expect(screen.getByText('Finds your memories and documents.')).toBeVisible();
+  // Index health and maintenance sit under Search index.
+  expect(
+    screen.getByText('Search index').closest('details'),
+  ).not.toHaveAttribute('open');
+  fireEvent.click(screen.getByText('Search index'));
   expect(screen.getAllByText('Downloaded')[0]).toBeVisible();
   expect(screen.getByText('Updating…')).toBeVisible();
   expect(
@@ -2835,7 +3051,7 @@ it('renders editable document, tool, and preference owners', async () => {
   await waitFor(() =>
     expect(mutation.review).toHaveBeenCalledWith(
       expect.objectContaining({
-        page: 'documents',
+        page: 'models',
         field: 'vectors.rebuild',
         value: true,
       }),
@@ -2848,7 +3064,7 @@ it('renders editable document, tool, and preference owners', async () => {
   );
   // Data would leave this computer, so it asks first (decision 19).
   const ask = screen.getByRole('group', { name: 'Confirm Search runs' });
-  expect(ask).toHaveTextContent(/sent to the cloud embedding provider/);
+  expect(ask).toHaveTextContent(/will be sent to OpenAI to be indexed/);
   expect(mutation.review).not.toHaveBeenCalledWith(
     expect.objectContaining({ field: 'embedding.provider' }),
     expect.anything(),
@@ -3865,10 +4081,10 @@ it.each([
 );
 
 it('suggests Free memory when idle where the search model is chosen on a small server (U8)', () => {
-  mutation.page = 'documents';
+  mutation.page = 'models';
   const show = (autoUnload: boolean, provider: 'local' | 'cloud' = 'local') =>
     render(
-      <DocumentEmbeddingSnapshot
+      <SearchModel
         snapshot={{
           ...snapshot.documents,
           embedding: {

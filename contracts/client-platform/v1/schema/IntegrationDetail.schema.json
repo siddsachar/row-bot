@@ -1,5 +1,59 @@
 {
   "$defs": {
+    "AppPermission": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "maxLength": 128,
+          "title": "Label",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 256,
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "label"
+      ],
+      "title": "AppPermission",
+      "type": "object"
+    },
+    "AppPermissions": {
+      "additionalProperties": false,
+      "description": "What its sign-in was given, and what it asked for and wasn't: scope names and their words, never a token.",
+      "properties": {
+        "allowed": {
+          "items": {
+            "$ref": "#/$defs/AppPermission"
+          },
+          "maxItems": 200,
+          "title": "Allowed",
+          "type": "array"
+        },
+        "needed": {
+          "default": true,
+          "title": "Needed",
+          "type": "boolean"
+        },
+        "not_allowed": {
+          "items": {
+            "$ref": "#/$defs/AppPermission"
+          },
+          "maxItems": 200,
+          "title": "Not Allowed",
+          "type": "array"
+        }
+      },
+      "required": [
+        "allowed",
+        "not_allowed"
+      ],
+      "title": "AppPermissions",
+      "type": "object"
+    },
     "AppRef": {
       "additionalProperties": false,
       "properties": {
@@ -128,6 +182,7 @@
             "fix",
             "access",
             "settings",
+            "sign_in",
             "turn_off",
             "remove",
             "update"
@@ -306,6 +361,17 @@
           "maxLength": 256,
           "title": "Package",
           "type": "string"
+        },
+        "permissions": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AppPermissions"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "pin": {
           "maxLength": 128,
@@ -642,6 +708,12 @@
         },
         "next_action": {
           "$ref": "#/$defs/IntegrationNextAction"
+        },
+        "not_made_by": {
+          "default": "",
+          "maxLength": 128,
+          "title": "Not Made By",
+          "type": "string"
         },
         "parent_id": {
           "anyOf": [
@@ -1085,6 +1157,14 @@
     "PlanInput": {
       "additionalProperties": false,
       "properties": {
+        "choice_labels": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 64,
+          "title": "Choice Labels",
+          "type": "array"
+        },
         "choices": {
           "items": {
             "type": "string"

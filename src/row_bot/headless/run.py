@@ -58,6 +58,8 @@ WAIT_POLL_SECONDS = 2.0
 # Tool groups a run doesn't offer: it has no chat to show finals in, and offering present cost a round in 9
 # Terminal-Bench trials (T7).
 NOT_IN_A_RUN = frozenset({"presentation"})
+# How long a run waits at its end for the video of a recording its task left running.
+SAVE_SECONDS = 15.0
 _EXIT_BY_STATUS = {"done": EXIT_DONE, "refused": EXIT_REFUSED, "budget": EXIT_BUDGET,
                    "provider_error": EXIT_PROVIDER, "usage_error": EXIT_USAGE, "error": EXIT_ERROR}
 
@@ -104,6 +106,8 @@ def run(options: RunOptions, *, data_dir: Path, throwaway: bool) -> RunResult:
             try:
                 model_ref = _setup(options, data_dir)
                 result.model = model_ref
+                from row_bot.application.data_stores import open_data_stores
+                open_data_stores()  # as the app's start-up does: some readers open threads.db directly
                 thread_id = _new_conversation(model_ref, options)
                 drive(thread_id, model_ref, options, result)
             except UsageError as exc:
@@ -121,6 +125,10 @@ def run(options: RunOptions, *, data_dir: Path, throwaway: bool) -> RunResult:
                 except Exception as exc:  # noqa: BLE001 - the run's answer is still printed
                     logger.exception("row-bot run couldn't write its output files")
                     result.stop("error", f"the output files weren't written: {type(exc).__name__}: {exc}")
+            try:
+                _save_recordings(throwaway)
+            except Exception:  # noqa: BLE001 - the run's result stands
+                logger.warning("A recording the run started may not be saved", exc_info=True)
     except FolderInUse as exc:
         result.stop("usage_error", str(exc))
     finally:
@@ -141,6 +149,40 @@ def run(options: RunOptions, *, data_dir: Path, throwaway: bool) -> RunResult:
         if throwaway:
             _forget(data_dir)
     return result
+
+
+def _save_recordings(throwaway: bool) -> None:
+    """A recording the task left running stops, and its video is saved before the process and its browser go, as
+    when Row-Bot quits. Bounded, and Ctrl+C skips the wait: the run's outputs are written, and its result stands."""
+    recordings = sys.modules.get("row_bot.recordings")
+    left = recordings.stop_running() if recordings is not None else []
+    if not left:
+        return
+    _say(f"saving {_recordings(len(left))} the task left running, {SAVE_SECONDS:g} seconds at most (Ctrl+C to skip)")
+    unsaved = left
+    deadline = time.monotonic() + SAVE_SECONDS
+    try:
+        while (unsaved := [record for record in unsaved if not recordings.wait(record, 0)]) \
+                and time.monotonic() < deadline:
+            recordings.wait(unsaved[0], 0.2)  # In short waits: on Windows Ctrl+C isn't seen during one.
+    except KeyboardInterrupt:
+        unsaved = [record for record in left if not recordings.wait(record, 0)]
+    for record in unsaved:
+        _say("a recording wasn't saved" + (
+            ": it goes with the run's throwaway data folder" if throwaway else
+            f" in time. Its unfinished file, which may not play, until Row-Bot next opens this data folder: "
+            f"{recordings.working_path(record)}"))
+    if failed := sum(1 for record in left if record not in unsaved and record.status == "failed"):
+        _say(f"{_recordings(failed)} couldn't be saved")
+
+
+def _recordings(count: int) -> str:
+    return "a recording" if count == 1 else f"{count} recordings"
+
+
+def _say(line: str) -> None:
+    """On stderr, as the command says how a run ended: stdout has the answer to itself."""
+    print(f"row-bot run: {line}", file=sys.stderr, flush=True)
 
 
 class _Terminated(BaseException):

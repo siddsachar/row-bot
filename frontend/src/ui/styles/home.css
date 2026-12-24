@@ -759,7 +759,34 @@
   display: grid;
   gap: 16px;
 }
-.workflow-header > h1,
+/* New workflow and its neighbours hold the top right from the first paint: the count, a filter or the app's font
+   arriving never moves them under the pointer. The title, search, filter and count wrap among themselves, the
+   search giving way first. */
+.workflow-header {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+.workflow-header-main {
+  display: flex;
+  flex: 1 1 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+  min-width: 0;
+  min-height: 32px;
+}
+.workflow-header-main > .home-search {
+  flex: 1 1 160px;
+  max-width: 280px;
+}
+.workflow-header-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  min-height: 32px;
+}
+.workflow-header-main > h1,
 .workflow-editor-view > .home-page-header > h1 {
   margin: 0;
   font-size: var(--text-17);
@@ -2356,12 +2383,6 @@
   color: var(--text-muted);
   text-wrap: balance;
 }
-.knowledge-controls.ui-toolbar-floating {
-  z-index: 6;
-  flex-wrap: wrap;
-  gap: 4px;
-  max-width: calc(100% - 24px);
-}
 .knowledge-search {
   position: relative;
   display: flex;
@@ -2504,34 +2525,9 @@
   padding: 4px 8px;
   font-size: var(--text-13);
 }
-.knowledge-dream-action {
-  position: relative;
-}
-.knowledge-dream-dot {
-  position: absolute;
-  top: 5px;
-  right: 5px;
-  display: none;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-}
-.knowledge-dream-action[data-state='accent'] .knowledge-dream-dot {
-  display: block;
-  background: var(--accent-solid);
-  animation: home-pulse 1.4s var(--ease-standard) infinite;
-}
-.knowledge-dream-action[data-state='success'] .knowledge-dream-dot {
-  display: block;
-  background: var(--status-success-text);
-}
-.knowledge-dream-action[data-state='danger'] .knowledge-dream-dot {
-  display: block;
-  background: var(--status-danger-text);
-}
 .knowledge-dream-status {
   position: absolute;
-  top: 58px;
+  top: 12px;
   left: 12px;
   z-index: 5;
   max-width: min(420px, calc(100% - 24px));
@@ -2653,14 +2649,14 @@
 }
 .knowledge-list-frame {
   position: absolute;
-  inset: 60px 0 52px;
+  inset: 12px 0 52px;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   gap: 8px;
   padding: 0 12px;
 }
 .knowledge-home[data-view='list'] .knowledge-list-frame {
-  inset: 60px 184px 52px 0;
+  inset: 12px 184px 52px 0;
 }
 .knowledge-list-note {
   margin: 0;
@@ -2791,17 +2787,18 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-/* Review and Activity: a readable column under the controls. */
+/* Documents, Review and Activity: a readable column under the header. */
 .knowledge-view-frame {
   position: absolute;
-  inset: 60px 0 0;
-  padding: 0 12px 24px;
+  inset: 0;
+  padding: 16px 12px 24px;
   overflow: auto;
 }
 .knowledge-review,
 .knowledge-activity {
   display: grid;
   gap: 12px;
+  width: 100%;
   max-width: 760px;
   margin: 0 auto;
 }
@@ -2913,21 +2910,8 @@
   font-variant-numeric: tabular-nums;
 }
 @container knowledge (max-width: 700px) {
-  .knowledge-view-frame {
-    top: 104px;
-  }
   .knowledge-review-meta {
     display: none;
-  }
-  /* The four views fit beside the search as icons; their names stay for
-     assistive technology. */
-  .knowledge-controls .segmented-option > span {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
   }
   /* Above the stats caption, which can wrap to two lines here. */
   .knowledge-legend {
@@ -2943,7 +2927,7 @@
     min-width: max-content;
   }
   .knowledge-home[data-view='list'] .knowledge-list-frame {
-    inset: 104px 0 132px;
+    inset: 12px 0 132px;
   }
   .knowledge-search-input {
     width: 150px;
@@ -4150,4 +4134,138 @@
 }
 .say-to-run-field .input.input[aria-invalid='true'] {
   border-color: var(--status-danger-text);
+}
+
+/* Home › Knowledge's header (B2): scope, search, Add, more, the search
+   status, and the views over the stage. */
+.knowledge-home:not(.phone-memory) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.knowledge-home:not(.phone-memory) > .knowledge-stage {
+  flex: 1 1 auto;
+  height: auto;
+}
+.knowledge-header {
+  position: relative;
+  z-index: 6;
+  display: grid;
+  gap: 8px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border-hairline);
+  background: var(--canvas);
+}
+.knowledge-header-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  /* The same height in every view, so switching never moves the page. */
+  min-height: 34px;
+}
+.knowledge-header-space {
+  flex: 1 1 0;
+}
+.knowledge-header .knowledge-search-input {
+  width: clamp(200px, 32cqi, 380px);
+  height: 32px;
+}
+.knowledge-scope {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: var(--text-13);
+}
+.knowledge-scope select {
+  max-width: 240px;
+}
+.knowledge-filter-trigger[aria-pressed='true'] {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+.knowledge-filter-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  box-sizing: border-box;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-foreground);
+  font-size: var(--text-12);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.knowledge-search-file {
+  flex: none;
+  color: var(--text-muted);
+}
+.knowledge-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+/* Review: the needs-review queue, the clean-up and documents that need you. */
+.knowledge-review-page {
+  display: grid;
+  gap: 28px;
+  max-width: 760px;
+  margin: 0 auto;
+}
+/* The clean-up's place and its host take no room: its panel is the page's. */
+.knowledge-clean-up,
+.knowledge-clean-up > div {
+  display: contents;
+}
+.memory-review-inline {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 12px;
+  background: var(--surface-raised);
+}
+.memory-review-inline .memory-import {
+  max-height: none;
+}
+.memory-review-inline .memory-import-scroll {
+  max-height: none;
+  overflow: visible;
+  padding: 0;
+}
+.memory-review-inline .memory-import-footer {
+  position: static;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+/* Activity: Dream Cycle, then the logs. */
+.knowledge-dream-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+.knowledge-dream-row p {
+  flex: 1 1 280px;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-13);
+}
+
+@container home (max-width: 760px) {
+  .knowledge-header .knowledge-search-input {
+    width: 100%;
+  }
+  .knowledge-header .knowledge-search {
+    flex: 1 1 200px;
+  }
 }

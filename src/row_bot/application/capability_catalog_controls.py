@@ -12,11 +12,11 @@ from row_bot.application import capability_configuration_controls as configurati
 from row_bot.application import capability_policy_controls as policy
 from row_bot.integrations import brokers, presets
 from row_bot.mcp_client import config, targets
-from row_bot.mcp_client.safety import is_destructive_tool, saved_hints, schema_digest
+from row_bot.mcp_client.safety import is_destructive_tool, saved_hints, schema_digest, server_title
 from row_bot.runtime import admissions
 
 Error = configuration.CapabilityConfigurationError
-_SNAPSHOT_BYTES = 128 * 1024  # Leaves the existing 256 KiB receipt budget intact.
+_SNAPSHOT_BYTES = 768 * 1024  # Every tool runtime._list_pages keeps; within admissions._RECEIPT_BYTES.
 _TOOL_LIMIT = 1000
 
 
@@ -146,7 +146,7 @@ def _captured(owner_id, server_id, test_command_id, saved):
         {**row, "prefixed_name": str(index)} if type(row) is dict else row for index, row in enumerate(rows)]})
     if normalized != catalog:
         raise Error("mcp_catalog_unavailable")
-    return catalog
+    return {**catalog, "server_title": server_title(private.get("server_title"))}
 
 
 def _document(saved, server_id, captured, preset=None, overrides=None):
@@ -161,6 +161,9 @@ def _document(saved, server_id, captured, preset=None, overrides=None):
     policy._tool_policies(server_id, tools)  # Retain strict existing safety shapes.
     enabled, catalog = tools.setdefault("enabled", {}), tools.setdefault("catalog", {})
     tools["accepted_names"] = [row["name"] for row in captured["tools"]]
+    tools.pop("server_title", None)
+    if captured["server_title"]:
+        tools["server_title"] = captured["server_title"]  # What the server calls itself: only ever a name to show.
     approvals = set(tools.get("require_approval", []))
     for row in captured["tools"]:
         tool_name = row["name"]

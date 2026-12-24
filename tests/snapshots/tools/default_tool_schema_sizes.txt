@@ -26,7 +26,7 @@ browser_upload: 444
 browser_viewport: 393
 browser_wait_for: 468
 calculate: 712
-check_process: 452
+check_process: 496
 code_folder: 735
 conversation_links: 215
 conversation_read: 432
@@ -89,7 +89,7 @@ row_bot_proposal: 775
 row_bot_review_skill_library: 422
 row_bot_send_feedback: 743
 row_bot_status: 1011
-row_bot_update_setting: 1510
+row_bot_update_setting: 1544
 run_command: 636
 sandbox: 1886
 save_memory: 631
@@ -99,7 +99,7 @@ send_file: 1002
 speak: 1045
 start_process: 856
 stop_process: 306
-suggest_apps: 673
+suggest_apps: 666
 task_create: 1712
 task_delete: 277
 task_list: 430
@@ -124,8 +124,8 @@ workspace_delete_file: 337
 workspace_edit_file: 644
 workspace_find: 408
 workspace_move_file: 397
-workspace_read_file: 630
+workspace_read_file: 628
 workspace_write_file: 680
 youtube_search: 665
 youtube_transcript: 720
-TOTAL (130 tools): 91282
+TOTAL (130 tools): 91351

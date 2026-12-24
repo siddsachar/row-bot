@@ -246,37 +246,45 @@ test('ordinary queued messages support edit and removal before one accepted disp
   if (cleanupFailure) throw cleanupFailure.error;
 });
 
-test('one hundred sixty token events preserve acknowledgement progress and Stop authority', async ({
-  page,
-}, testInfo) => {
-  const conversation = await newConversation(page);
-  await composer(page).fill('burst fixture');
-  await page.getByRole('button', { name: 'Send', exact: true }).click();
-  await expect(
-    page
-      .locator('.message-text')
-      .filter({ hasText: 'Burst complete; waiting for Stop.' }),
-  ).toBeVisible();
-  const call = (await fixtureState(page)).calls.at(-1)!;
-  await page.getByRole('button', { name: 'Stop', exact: true }).click();
-  await expect
-    .poll(
-      async () =>
-        (await fixtureState(page)).calls.find(
-          (item) => item.barrier_id === call.barrier_id,
-        )?.quiesced,
-    )
-    .toBe(true);
-  await expect(
-    page.getByRole('button', { name: 'Send', exact: true }),
-  ).toBeVisible();
-  await writeEvidence(testInfo, 'burst-stop-control', {
-    conversation,
-    generation: call.generation_id,
-    tokens: 160,
-    quiesced: true,
-  });
-});
+test(
+  'one hundred sixty token events preserve acknowledgement progress and Stop authority',
+  { tag: '@phone' },
+  async ({ page }, testInfo) => {
+    const conversation = await newConversation(page);
+    await composer(page).fill('burst fixture');
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    await expect(
+      page
+        .locator('.message-text')
+        .filter({ hasText: 'Burst complete; waiting for Stop.' }),
+    ).toBeVisible();
+    const call = (await fixtureState(page)).calls.at(-1)!;
+    await page.getByRole('button', { name: 'Stop', exact: true }).click();
+    await expect
+      .poll(
+        async () =>
+          (await fixtureState(page)).calls.find(
+            (item) => item.barrier_id === call.barrier_id,
+          )?.quiesced,
+      )
+      .toBe(true);
+    // The composer is the person's again: Stop gone, and what they write next
+    // can be sent (a phone shows Send only once there are words, Talk before).
+    await expect(
+      page.getByRole('button', { name: 'Stop', exact: true }),
+    ).toHaveCount(0);
+    await composer(page).fill('After Stop');
+    await expect(
+      page.getByRole('button', { name: 'Send', exact: true }),
+    ).toBeEnabled();
+    await writeEvidence(testInfo, 'burst-stop-control', {
+      conversation,
+      generation: call.generation_id,
+      tokens: 160,
+      quiesced: true,
+    });
+  },
+);
 
 test('ordinary conversation streams, settles once and restores its unsent draft', async ({
   page,
@@ -557,3 +565,71 @@ test('tool media appears through the real opaque attachment owner and preserves 
       await releaseProducer(page, call);
   }
 });
+
+for (const width of [1280, 1440])
+  test(`a new chat's composer takes its place before it is first drawn, beside the transcript's scrollbar (${width} wide)`, async ({
+    page,
+  }) => {
+    // The chat is put together while hidden behind Home: its transcript
+    // measured no scrollbar then, and the composer moved by half of one in
+    // the frame the chat was shown.
+    await page.addInitScript(() => {
+      const moves: string[] = [];
+      (window as unknown as { __composerMoves: string[] }).__composerMoves =
+        moves;
+      type Shift = PerformanceEntry & {
+        sources?: {
+          node?: Node;
+          previousRect: DOMRectReadOnly;
+          currentRect: DOMRectReadOnly;
+        }[];
+      };
+      // Only Chromium reports layout shifts; elsewhere the record stays empty.
+      if (!PerformanceObserver.supportedEntryTypes.includes('layout-shift'))
+        return;
+      new PerformanceObserver((list) => {
+        for (const entry of list.getEntries() as Shift[])
+          for (const source of entry.sources ?? []) {
+            const node = source.node;
+            if (node instanceof Element && node.closest('.composer'))
+              moves.push(
+                `${node.className} x${source.previousRect.x}->${source.currentRect.x}`,
+              );
+          }
+      }).observe({ type: 'layout-shift', buffered: true });
+    });
+    await page.setViewportSize({ width, height: 900 });
+    await newConversation(page);
+    await expect(composer(page)).toBeVisible();
+    // The column the composer follows leaves out the transcript's gutter.
+    const gutter = () =>
+      page.evaluate(() => {
+        const transcript = document.querySelector('.transcript')!;
+        const workspace = document.querySelector('.chat-workspace')!;
+        return {
+          transcript: `${(transcript as HTMLElement).offsetWidth - transcript.clientWidth}px`,
+          column: getComputedStyle(workspace)
+            .getPropertyValue('--transcript-scrollbar')
+            .trim(),
+        };
+      });
+    await expect
+      .poll(async () => {
+        const { transcript, column } = await gutter();
+        return column === transcript;
+      })
+      .toBe(true);
+    // Two frames on, every frame the chat has drawn is in the record.
+    await page.evaluate(
+      () =>
+        new Promise((done) =>
+          requestAnimationFrame(() => requestAnimationFrame(done)),
+        ),
+    );
+    expect(
+      await page.evaluate(
+        () =>
+          (window as unknown as { __composerMoves: string[] }).__composerMoves,
+      ),
+    ).toEqual([]);
+  });

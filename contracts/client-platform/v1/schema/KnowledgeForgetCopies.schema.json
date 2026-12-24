@@ -1,0 +1,82 @@
+{
+  "$defs": {
+    "KnowledgeForgetCopy": {
+      "additionalProperties": false,
+      "description": "A forget's kept copy that can still be brought back: its counts and times (none while a wrong clock makes\nthem nonsense), never what it holds.",
+      "properties": {
+        "command_id": {
+          "format": "uuid",
+          "title": "Command Id",
+          "type": "string"
+        },
+        "forgotten_at": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Forgotten At"
+        },
+        "forgotten_count": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "title": "Forgotten Count",
+          "type": "integer"
+        },
+        "keep_until": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Keep Until"
+        },
+        "link_count": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "title": "Link Count",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "command_id",
+        "forgotten_count",
+        "link_count",
+        "forgotten_at",
+        "keep_until"
+      ],
+      "title": "KnowledgeForgetCopy",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "copies": {
+      "items": {
+        "$ref": "#/$defs/KnowledgeForgetCopy"
+      },
+      "maxItems": 50,
+      "title": "Copies",
+      "type": "array"
+    },
+    "schema_version": {
+      "const": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema_version",
+    "copies"
+  ],
+  "title": "KnowledgeForgetCopies",
+  "type": "object"
+}

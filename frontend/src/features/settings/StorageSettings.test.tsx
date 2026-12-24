@@ -2,9 +2,20 @@ import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { ClientController } from '../../api/controller';
-import type { StorageAreaView, StorageView } from '../../api/types';
+import type {
+  StorageAreaView,
+  StorageFreeUp,
+  StorageView,
+} from '../../api/types';
 import { RuntimeContext } from '../../runtime';
 import { StorageAreas } from './StorageSettings';
+
+// 2027-01-23, the fixtures' deleted_on, in the person's own locale and on that calendar day wherever they are.
+const DELETED_ON = new Date(2027, 0, 23).toLocaleDateString(undefined, {
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+});
 
 afterEach(() => {
   vi.useRealTimers();
@@ -194,4 +205,226 @@ it('offers to free up duplicate received files only while there are some, keepin
     'Their copies in your workspace’s Received Files stay.',
   );
   expect(check).not.toHaveTextContent('The newest 3');
+});
+
+function copiesPlan(
+  held: NonNullable<StorageFreeUp['held']>,
+  goes = true,
+  outcome: StorageFreeUp['outcome'] = '',
+): StorageFreeUp {
+  return {
+    area_id: 'documents',
+    goes: goes
+      ? [
+          {
+            words: '12 processing copies of finished documents',
+            size_bytes: 540_000_000,
+            kind: 'finished' as const,
+            optional: false,
+            note: '',
+          },
+          {
+            words: '3 recovery copies of removed documents',
+            size_bytes: 210_000_000,
+            kind: 'recovery' as const,
+            optional: true,
+            note: 'Row-Bot kept these when you removed the documents. Tick to let them go too.',
+          },
+        ]
+      : [],
+    size_bytes: goes ? 750_000_000 : 0,
+    sets_aside: true,
+    deleted_on: '2027-01-23',
+    held,
+    held_bytes: held.reduce((sum, item) => sum + item.size_bytes, 0),
+    outcome,
+  };
+}
+
+const HELD = {
+  hold_id: '20261224-finished-0123456789abcdef0123456789abcdef',
+  words: 'Launch checklist.md · processing copy',
+  size_bytes: 45_000_000,
+  deleted_on: '2027-01-23',
+};
+
+function setupCopies() {
+  const view = storage(true);
+  view.areas.push(
+    area('documents', 'Document processing copies', 'free_up', 750_000_000),
+  );
+  const controller = setup([view]);
+  vi.mocked(controller.storage).mockImplementation(async () => view);
+  vi.mocked(controller.planStorageFreeUp).mockResolvedValue(copiesPlan([]));
+  vi.mocked(controller.freeUpStorage).mockResolvedValue({
+    ...copiesPlan([HELD], false),
+    goes: [copiesPlan([]).goes[0]],
+  });
+  Object.assign(controller, {
+    putBackStorageHeld: vi.fn(async () => copiesPlan([], true, 'restored')),
+    deleteStorageHeld: vi.fn(async () => copiesPlan([], true, 'deleted')),
+  });
+  return controller;
+}
+
+it('sets document processing copies aside for 30 days, a recovery copy only when ticked', async () => {
+  const user = userEvent.setup();
+  const controller = setupCopies();
+  const row = (await screen.findByText('Document processing copies')).closest(
+    'li',
+  )!;
+
+  await user.click(
+    within(row).getByRole('button', {
+      name: 'Free up document processing copies…',
+    }),
+  );
+  const check = await within(row).findByRole('group', {
+    name: 'Free up document processing copies',
+  });
+  expect(check).toHaveTextContent(
+    'Row-Bot sets these aside for 30 days, then deletes them. Until then you can put each one back.',
+  );
+  const recovery = within(check).getByRole('checkbox', {
+    name: /3 recovery copies of removed documents \(210 MB\)/,
+  });
+  expect(recovery).not.toBeChecked();
+  expect(check).toHaveTextContent('Tick to let them go too.');
+  expect(
+    within(check).getByRole('button', { name: 'Set aside 540 MB' }),
+  ).toBeEnabled();
+
+  await user.click(recovery);
+  await user.click(
+    within(check).getByRole('button', { name: 'Set aside 750 MB' }),
+  );
+
+  expect(controller.freeUpStorage).toHaveBeenCalledWith('documents', [
+    'recovery',
+  ]);
+  expect(
+    await within(check).findByText(`Set aside until ${DELETED_ON}`),
+  ).toBeInTheDocument();
+  expect(check).toHaveTextContent(
+    /Then they’re deleted; until then you can put each one back below\./,
+  );
+  const held = within(check).getByRole('group', { name: 'Set aside' });
+  expect(held).toHaveTextContent(
+    'Launch checklist.md · processing copy · 45 MB',
+  );
+  expect(held).toHaveTextContent(`Deleted on ${DELETED_ON}`);
+});
+
+it.each([
+  ['en-US', 'Jan 23, 2027'],
+  ['en-GB', '23 Jan 2027'],
+])(
+  'says the day set-aside copies go in the person’s own locale (%s)',
+  async (locale, words) => {
+    // Node on Windows ignores LANG, so the locale is pinned here; the day is the same in every time zone.
+    const format = Date.prototype.toLocaleDateString;
+    const pinned = vi
+      .spyOn(Date.prototype, 'toLocaleDateString')
+      .mockImplementation(function (
+        this: Date,
+        locales?: Intl.LocalesArgument,
+        options?: Intl.DateTimeFormatOptions,
+      ) {
+        return format.call(this, locales ?? locale, options);
+      });
+    try {
+      const user = userEvent.setup();
+      setupCopies();
+      const row = (
+        await screen.findByText('Document processing copies')
+      ).closest('li')!;
+      await user.click(
+        within(row).getByRole('button', {
+          name: 'Free up document processing copies…',
+        }),
+      );
+      const check = await within(row).findByRole('group', {
+        name: 'Free up document processing copies',
+      });
+      await user.click(
+        within(check).getByRole('button', { name: 'Set aside 540 MB' }),
+      );
+
+      expect(
+        await within(check).findByText(`Set aside until ${words}`),
+      ).toBeInTheDocument();
+      expect(
+        within(check).getByRole('group', { name: 'Set aside' }),
+      ).toHaveTextContent(`Deleted on ${words}`);
+    } finally {
+      pinned.mockRestore();
+    }
+  },
+);
+
+it('puts a set-aside copy back, and deletes them all only after asking', async () => {
+  const user = userEvent.setup();
+  const controller = setupCopies();
+  vi.mocked(controller.planStorageFreeUp).mockResolvedValue(
+    copiesPlan([HELD], false),
+  );
+  const row = (await screen.findByText('Document processing copies')).closest(
+    'li',
+  )!;
+  await user.click(
+    within(row).getByRole('button', {
+      name: 'Free up document processing copies…',
+    }),
+  );
+  const held = await within(row).findByRole('group', { name: 'Set aside' });
+  expect(
+    within(row).queryByRole('button', { name: /^Set aside/ }),
+  ).not.toBeInTheDocument();
+
+  await user.click(within(held).getByRole('button', { name: 'Delete now' }));
+  expect(controller.deleteStorageHeld).not.toHaveBeenCalled();
+  expect(held).toHaveTextContent(
+    'Delete 45 MB now? It can’t be put back after this.',
+  );
+  await user.click(within(held).getByRole('button', { name: 'Keep it' }));
+  expect(controller.deleteStorageHeld).not.toHaveBeenCalled();
+
+  await user.click(within(held).getByRole('button', { name: 'Put back' }));
+  expect(controller.putBackStorageHeld).toHaveBeenCalledWith(
+    'documents',
+    HELD.hold_id,
+  );
+  expect(
+    within(row).queryByRole('group', { name: 'Set aside' }),
+  ).not.toBeInTheDocument();
+});
+
+it('asks about two set-aside copies as them', async () => {
+  const user = userEvent.setup();
+  const controller = setupCopies();
+  const other = {
+    ...HELD,
+    hold_id: '20261224-recovery-fedcba9876543210fedcba9876543210',
+    words: 'Old budget.pdf · recovery copy',
+  };
+  vi.mocked(controller.planStorageFreeUp).mockResolvedValue({
+    ...copiesPlan([HELD, other], false),
+    held_bytes: 90_000_000,
+  });
+  const row = (await screen.findByText('Document processing copies')).closest(
+    'li',
+  )!;
+  await user.click(
+    within(row).getByRole('button', {
+      name: 'Free up document processing copies…',
+    }),
+  );
+  const held = await within(row).findByRole('group', { name: 'Set aside' });
+  expect(held).toHaveTextContent('Old budget.pdf · recovery copy · 45 MB');
+  await user.click(within(held).getByRole('button', { name: 'Delete now' }));
+  expect(held).toHaveTextContent(
+    'Delete 90 MB now? They can’t be put back after this.',
+  );
+  await user.click(within(held).getByRole('button', { name: 'Keep them' }));
+  expect(controller.deleteStorageHeld).not.toHaveBeenCalled();
 });

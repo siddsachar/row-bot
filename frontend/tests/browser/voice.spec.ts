@@ -8,6 +8,13 @@ import {
   releaseProducer,
 } from './unified-helpers';
 
+// Dictate and Talk as a computer's composer shows them; a phone's are
+// phone-composer-controls.spec's.
+test.skip(
+  ({ hasTouch }) => hasTouch,
+  'Desktop composer; the phone has its own spec',
+);
+
 test.beforeEach(async ({ context, page }) => {
   await blockFixtureServiceWorkers(context);
   await page.addInitScript(() => {

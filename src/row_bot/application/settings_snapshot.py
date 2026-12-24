@@ -1254,7 +1254,8 @@ def _documents(root: Path) -> dict[str, Any]:
     }
     document_vectors = _document_vector_status(root, normalized_config)
     local_runtime = _local_embedding_status(normalized_config)
-    memory_index = memory_index_status(root / "memory.db")
+    memory_index = _with_changed_model(root, normalized_config, memory_index_status(
+        root / "memory.db", model=local_runtime if provider == "local" else None))
     return {
         "availability": "available",
         # "" follows the conversation's model (the picker's first choice).
@@ -1403,53 +1404,111 @@ def _local_embedding_status(config: dict[str, Any]) -> dict[str, str]:
             if state != "idle":
                 return {
                     "state": state
-                    if state in {"loading", "ready", "missing", "failed"}
+                    if state in {"loading", "ready", "missing", "partial", "cached", "failed"}
                     else "unavailable",
                     "detail": _text(status.get("detail") or status.get("label"), 512),
                 }
         except (OSError, ValueError, TypeError, KeyError, AttributeError):
             pass
-    from row_bot.data_paths import downloads_dir
+    from row_bot.search_model_files import files_state
 
     model, _dimension = _LOCAL_EMBEDDING_METADATA[str(config["local_model"])]
     # Row-Bot's own copy (S10), else one downloaded before 5.5 into the shared Hugging Face cache.
-    cache_roots = [downloads_dir() / "cache" / "embeddings"]
-    cache = os.environ.get("HF_HUB_CACHE")
-    if cache:
-        cache_roots.append(Path(cache))
-    elif os.environ.get("HF_HOME"):
-        cache_roots.append(Path(os.environ["HF_HOME"]) / "hub")
-    elif os.environ.get("XDG_CACHE_HOME"):
-        cache_roots.append(Path(os.environ["XDG_CACHE_HOME"]) / "huggingface" / "hub")
-    elif os.environ.get("USERPROFILE"):
-        cache_roots.append(Path(os.environ["USERPROFILE"]) / ".cache" / "huggingface" / "hub")
     try:
-        cached = any(
-            snapshots.is_dir()
-            and next((item for item in snapshots.iterdir() if item.is_dir()), None)
-            is not None
-            for snapshots in (
-                root / ("models--" + model.replace("/", "--")) / "snapshots"
-                for root in cache_roots
-            )
-        )
+        files = files_state(model)
     except OSError:
         return {
             "state": "unavailable",
             "detail": "Saved local model cache status could not be read.",
         }
     return {
-        "state": "cached" if cached else "missing",
-        "detail": (
-            "Available in the local cache."
-            if cached
-            else "Not available in the local cache."
-        ),
-    }
+        "complete": {"state": "cached", "detail": "Available in the local cache."},
+        # A download that stopped: Download finishes it.
+        "partial": {"state": "partial",
+                    "detail": "Partly downloaded: Download finishes it, keeping the files already here."},
+        "missing": {"state": "missing", "detail": "Not available in the local cache."},
+    }[files]
 
 
-def memory_index_status(path: Path) -> dict[str, str]:
-    """Read bounded projection bookkeeping without importing its initializing owner."""
+from row_bot.search_model_files import SEARCH_MODEL_PAGE, SEARCH_MODEL_PLACE  # noqa: E402 - folders only
+
+# knowledge_graph.DEFERRED_PROJECTION_CODES: a save or removal whose search update waits, not a failed build.
+_DEFERRED_INDEX_CODES = frozenset({"upsert_incomplete", "removal_incomplete"})
+# Why a rebuild or repair failed (knowledge_graph.projection_failure_cause), in words.
+_INDEX_FAILURE_WORDS = {
+    "disk_full": "Building it failed: the disk is full. Free some space, then Rebuild.",
+    "no_permission": "Building it failed: Row-Bot wasn't allowed to write its files. Rebuild to try again.",
+    "timed_out": "Building it failed: the search model took too long. Rebuild to try again.",
+    "local_model_failed": (
+        f"Building it failed: the search model didn't load. Repair it in {SEARCH_MODEL_PLACE}, then Rebuild."
+    ),
+    "local_model_timeout": "Building it failed: the search model took too long to load. Rebuild to try again.",
+    "local_runtime_import_failed": (
+        "Building it failed: the search model's software didn't load. Restart Row-Bot, then Rebuild."
+    ),
+    "search_unreachable": (
+        "Building it failed: Row-Bot couldn't reach the search model. Check your connection, then Rebuild."
+    ),
+    "search_key_missing": "Building it failed: the search model needs an API key. Save one in Settings › Models.",
+    "search_key_refused": "Building it failed: the search model's API key was refused. Check it in Settings › Models.",
+    "search_no_credit": "Building it failed: the search model's account has no credit left.",
+    "search_rate_limited": (
+        "Building it failed: the search model's API key reached its limit for now. Rebuild in a few minutes."
+    ),
+}
+# Memories are saved either way, and found by their words until the search model is back.
+_STILL_SAVED = "Memories are still saved and found by their words."
+MODEL_GONE = (
+    "Row-Bot's memory search model isn't on this computer any more. "
+    f"Download it again in {SEARCH_MODEL_PLACE}. {_STILL_SAVED}"
+)
+MODEL_NOT_YET = f"Row-Bot's memory search model isn't downloaded yet. Download it in {SEARCH_MODEL_PLACE}. {_STILL_SAVED}"
+MODEL_PARTLY_DOWNLOADED = (
+    "Row-Bot's memory search model is only partly downloaded. "
+    f"Download finishes it in {SEARCH_MODEL_PLACE}. {_STILL_SAVED}"
+)
+DEFERRED_INDEX = (
+    "New memories are waiting to be added to search; Row-Bot will add them when its search model is free."
+)
+
+
+# The same sentences beside the search model's own Download and Repair: no page to go to.
+_IN_PLACE = {
+    words: words.replace(f" in {SEARCH_MODEL_PLACE}", "")
+    for words in (MODEL_GONE, MODEL_NOT_YET, MODEL_PARTLY_DOWNLOADED, _INDEX_FAILURE_WORDS["local_model_failed"])
+}
+
+
+def _in_place(documents: dict[str, Any]) -> dict[str, Any]:
+    """*documents* as Settings shows it: its memory index sits beside the buttons its words name."""
+    index = documents.get("memory_index")
+    if not index:
+        return documents
+    return {**documents, "memory_index": {**index, "detail": _IN_PLACE.get(index["detail"], index["detail"])}}
+
+
+def memory_index_for(root: Path) -> dict[str, str]:
+    """The memory index as Settings says it, with the selected local search model's files taken into account."""
+    return _documents(root)["memory_index"]
+
+
+def _with_changed_model(root: Path, config: Mapping[str, Any], index: dict[str, str]) -> dict[str, str]:
+    """*index*, unless it was built with another search model: then nothing in it can be searched."""
+    from .search_health import CHANGED_MODEL, built_with_another_model
+
+    if index["state"] in {"not_checked", "pending"} and built_with_another_model(
+            root, _active_embedding_metadata(config)):
+        return dict(CHANGED_MODEL)
+    return index
+
+
+def memory_index_status(path: Path, *, model: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Read bounded projection bookkeeping without importing its initializing owner.
+
+    *model* is the local search model's status (None for a cloud one): without its files no build can work, so
+    that is what the index says. A save or removal whose search update waits reads as pending and catches up by
+    itself (``memory_index_retry``); only a rebuild or repair that failed says so, and why where it is known.
+    """
 
     if not path.is_file():
         return {
@@ -1497,8 +1556,9 @@ def memory_index_status(path: Path) -> dict[str, str]:
                     "detail": "Row-Bot couldn't read the memory index.",
                 }
             state_row = connection.execute(
-                "SELECT generation, vector_error FROM knowledge_projection_state "
-                "WHERE singleton = 1"
+                "SELECT generation, vector_error, "
+                f"{'vector_revision' if 'vector_revision' in state_columns else '1'} "
+                "FROM knowledge_projection_state WHERE singleton = 1"
             ).fetchone()
             pending = int(
                 connection.execute(
@@ -1513,15 +1573,29 @@ def memory_index_status(path: Path) -> dict[str, str]:
             "state": "unavailable",
             "detail": "Row-Bot couldn't read the memory index.",
         }
+    model_state = str((model or {}).get("state") or "")
+    code, _, cause = str((state_row[1] if state_row is not None else "") or "").partition(":")
+    # Without the search model's files no build can work: that is what to fix, with Download.
+    if model_state == "partial":
+        return {"state": "missing", "detail": MODEL_PARTLY_DOWNLOADED}
+    if model_state == "missing" or (model is not None and cause == "local_model_missing"):
+        # Built once with it, it was removed; never built, it was never downloaded. A search before the
+        # first memory leaves an empty index (revision 0), made without the model.
+        built = state_row is not None and bool(state_row[0]) and int(state_row[2] or 0) > 0
+        return {"state": "missing", "detail": MODEL_GONE if built else MODEL_NOT_YET}
+    if code and code not in _DEFERRED_INDEX_CODES:
+        return {
+            "state": "failed",
+            "detail": _INDEX_FAILURE_WORDS.get(cause, "Building it failed. Rebuild to try again."),
+        }
+    if code:
+        # Saved, and found by their words meanwhile: memory_index_retry adds them to search by itself (and builds
+        # the index first if it never was, as 5.5.2 left some).
+        return {"state": "pending", "detail": DEFERRED_INDEX}
     if state_row is None or not state_row[0]:
         return {
             "state": "missing",
             "detail": "Rebuild to make it from your saved memories.",
-        }
-    if state_row[1]:
-        return {
-            "state": "failed",
-            "detail": "Building it failed. Rebuild to try again.",
         }
     if pending:
         return {
@@ -2008,7 +2082,7 @@ def read_settings_snapshot(
         "tracker": _tracker(root, tools, registered),
         "knowledge": _knowledge(root, tools, registered),
         "wiki": _wiki(root),
-        "documents": _documents(root),
+        "documents": _in_place(_documents(root)),
         "tools": _tools(tools, tool_configs, global_config, registered),
         "accounts": _accounts(root, tools, tool_configs, registered),
         "utilities": _utilities(tools, registered),

@@ -153,6 +153,23 @@
   flex: none;
   margin-bottom: 26px;
 }
+/* Its Project (P11): the editor's picker, with the same tick to save it. */
+.phone-workflow-project {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+.phone-workflow-project:empty {
+  display: none;
+}
+.phone-workflow-project > .project-picker {
+  flex: 1;
+  min-width: 0;
+}
+.phone-workflow-project > .icon-action {
+  flex: none;
+}
 .phone-task-run {
   display: grid;
   gap: 12px;

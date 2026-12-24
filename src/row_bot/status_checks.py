@@ -512,12 +512,24 @@ def check_threads_db() -> CheckResult:
 
 
 def check_memory_index() -> CheckResult:
-    """Whether the index memories are searched with is built and up to date, as Settings › Memory says it."""
-    from row_bot.application.settings_snapshot import memory_index_status
+    """Whether memories can be searched by meaning, as Knowledge and Settings › Models say it: the cause first."""
+    from row_bot.application.search_health import read_search_health
+    from row_bot.application.settings_snapshot import MODEL_GONE, MODEL_NOT_YET, MODEL_PARTLY_DOWNLOADED
+    from row_bot.search_model_files import SEARCH_MODEL_PAGE
 
-    index = memory_index_status(_DATA_DIR / "memory.db")
-    status = {"failed": "error", "unavailable": "error"}.get(index["state"], "ok")
-    return CheckResult("Memory Index", status, index["detail"], settings_tab="Memory")
+    health = read_search_health(_DATA_DIR, with_documents=False)
+    state, detail = health["state"], health["line"]
+    if state in {"index_failed", "catching_up"}:
+        detail = health["detail"]  # The whole sentence: why, and what to do.
+    elif state in {"model_failed", "needs_key"}:
+        detail = f"{detail} {health['detail']}".strip()
+    status = {"index_failed": "error", "model_failed": "error", "needs_key": "warn",
+              "needs_rebuild": "warn"}.get(state, "ok")
+    # Memories wait (and are found by their words) until the search model is downloaded; with none, nothing waits.
+    if state == "needs_model" and health["detail"] in {MODEL_GONE, MODEL_NOT_YET, MODEL_PARTLY_DOWNLOADED}:
+        status, detail = "warn", health["detail"]
+    # Its row, Rebuild and the Download are beside the search model; Memory has no index row.
+    return CheckResult("Memory Index", status, detail, settings_tab=SEARCH_MODEL_PAGE[1])
 
 
 def check_dream_cycle() -> CheckResult:
@@ -595,6 +607,7 @@ def check_document_store() -> CheckResult:
     try:
         from row_bot.document_jobs import DocumentJobService
         from row_bot.documents import document_vector_status, load_processed_files
+        from row_bot.search_model_files import SEARCH_MODEL_PAGE
 
         service = DocumentJobService()
         durable_records = service.list_document_records()
@@ -614,11 +627,11 @@ def check_document_store() -> CheckResult:
                 f"Queue database needs repair · {queue_health.get('error') or 'integrity check failed'}",
                 settings_tab="Documents",
             )
-        interrupted = (
+        partial = int(vector_status.get("partial_documents") or 0)
+        interrupted = partial + (
             int(queue_health.get("missing_sources") or 0)
             + int(queue_health.get("staging_orphans") or 0)
             + int(queue_health.get("work_orphans") or 0)
-            + int(vector_status.get("partial_documents") or 0)
             + int(vector_status.get("orphan_documents") or 0)
         )
         active = service.active_summary()
@@ -630,7 +643,8 @@ def check_document_store() -> CheckResult:
                 "Documents",
                 "warn",
                 f"{label} · {interrupted} interrupted item{'s' if interrupted != 1 else ''} need recovery",
-                settings_tab="Documents",
+                # Only the index is behind: its Rebuild is beside the search model, not in the library.
+                settings_tab=SEARCH_MODEL_PAGE[1] if interrupted == partial else "Documents",
             )
         if paused and remaining:
             return CheckResult(
@@ -647,7 +661,8 @@ def check_document_store() -> CheckResult:
                 settings_tab="Documents",
             )
         if stale:
-            return CheckResult("Documents", "warn", f"{label} · rebuild recommended", settings_tab="Documents")
+            return CheckResult("Documents", "warn", f"{label} · rebuild recommended",
+                               settings_tab=SEARCH_MODEL_PAGE[1])
         if doc_count:
             return CheckResult("Documents", "ok", label, settings_tab="Documents")
         if exists:

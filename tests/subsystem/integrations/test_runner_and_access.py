@@ -4,6 +4,7 @@ and access that only an explicit Full access (or one tool's "Use") widens. Fakes
 import copy
 import io
 import json
+from types import SimpleNamespace
 from uuid import uuid4
 import zipfile
 
@@ -14,6 +15,7 @@ from row_bot.application import client_integrations as api
 from row_bot.application.client_platform import ClientPlatformError
 from row_bot.integrations import facts, plans, presets, uploads
 from row_bot.mcp_client import config, runtime as mcp_runtime, safety
+from tests.helpers.catalog_pack import catalog_readers, refuse
 from tests.subsystem.mcp.test_capability_catalog_controls import owner  # noqa: F401
 from tests.subsystem.plugins.conftest import MemoryKeyring
 
@@ -259,6 +261,49 @@ def test_connecting_an_app_lets_chats_use_it(item, owner, chats):
     assert "mcp_synthetic_get_record" in {tool.name for tool in registry.get_langchain_tools()}
 
 
+@pytest.mark.parametrize("preset", ["full", "ask", "read_only"])
+def test_a_refused_catalog_leaves_a_connected_app_working_with_the_same_access(item, owner, chats, monkeypatch, tmp_path, preset):
+    """The catalog names an app; what it may do is the person's own saved choice. Without the catalog the app
+    starts again, runs, and asks exactly where it asked before; a tool it gains meanwhile stays off."""
+    registry, _ = chats
+
+    def start() -> dict:
+        mcp_runtime.shutdown()
+        facts.invalidate()
+        mcp_runtime.discover_enabled_servers()
+        assert mcp_runtime._servers["Synthetic"]._ready.wait(10)
+
+        async def call_tool(name, arguments):
+            return SimpleNamespace(content=[SimpleNamespace(type="text", text="ran " + name)], structuredContent=None, isError=False)
+        mcp_runtime._servers["Synthetic"].session.call_tool = call_tool
+        offered = {tool.name: tool for tool in registry.get_langchain_tools()}
+        row = next(row for row in facts.inventory()[0] if row["id"] == item)
+        return {"app": (row["app"] or {}).get("id"), "status": mcp_runtime.get_status_summary()["servers"]["Synthetic"]["status"],
+                "lifecycle": row["lifecycle"], "readiness": row["readiness"],
+                "offered": sorted(offered), "asks": mcp_runtime.get_destructive_tool_names(),
+                "money": mcp_runtime.get_money_tool_names(), "gate": gate(owner.tools), "saved": saved(),
+                "ran": offered["mcp_synthetic_get_record"].invoke({})}
+    connect(item, preset)
+    document = config.read_saved_configuration().document  # An app the catalog knows, as one added from it is saved.
+    document["servers"]["Synthetic"]["source"] = {"marketplace": "curated", "id": "github-hosted"}
+    config.CONFIG_PATH.write_text(json.dumps(document), encoding="utf-8")
+    monkeypatch.setattr(config, "_config_cache", None)
+    before = start()
+    assert (before["app"], before["status"]) == ("github", "connected") and "ran get_record" in before["ran"]
+    try:
+        refuse(monkeypatch, tmp_path)
+        after = start()
+        assert after.pop("app") is None and before.pop("app")  # It loses its name and icon, nothing else.
+        assert after == before
+        page, _plan = api.read_item(owner_id="owner", item_id=item)  # Its own page still opens, with its access.
+        assert page["entry"]["lifecycle"] == before["lifecycle"] and page["about"]["access"]
+        owner.tools.append({"name": "list_everything", "description": "Read more synthetic data", "inputSchema": {}})
+        assert "mcp_synthetic_list_everything" not in start()["offered"]
+    finally:
+        for reader in catalog_readers():
+            reader.cache_clear()
+
+
 @pytest.mark.parametrize("on_at_consent", [True, False])
 def test_a_chats_switch_turned_off_after_agreeing_stays_off_and_is_named(item, owner, chats, on_at_consent):
     registry, switch = chats
@@ -361,7 +406,7 @@ def test_a_remove_left_unfinished_after_the_app_is_gone_can_still_be_found_and_f
 
 
 def test_a_tool_list_row_bot_cannot_keep_says_so_instead_of_claiming_a_change(item, owner):
-    owner.tools[:] = [{"name": f"get_{n}", "description": "d" * 16000, "inputSchema": {}} for n in range(10)]
+    owner.tools[:] = [{"name": "get_one", "description": "d" * 16385, "inputSchema": {}}]
     _, plan = api.read_item(owner_id="owner", item_id=item)
     failed = api.start_plan(ctx(), plan_id=str(uuid4()), item_id=item, digest=plan["digest"], preset="ask")
     assert failed["state"] == "failed" and failed["message"] == plans._MESSAGES["tools_unreadable"]
@@ -823,6 +868,17 @@ def test_a_pasted_link_is_recognised_locally_and_only_https_is_accepted(owner, l
                 "https://mcp.example.com/mcp?api_key=secret"):
         with pytest.raises(ClientPlatformError, match="integration_link_unsupported"):
             api.resolve_reference(owner_id="owner", reference=bad)
+
+
+@pytest.mark.parametrize(("link", "app"), [
+    ("https://mcp.notion.com/mcp", "Notion"),
+    ("https://api.us.elevenlabs.io/v1/mcp", "ElevenLabs"),  # A region.
+    ("https://evil.api.aws/mcp", None),
+    ("https://notion.example.com/mcp", None),
+])
+def test_a_pasted_link_names_the_directory_app_at_its_address(owner, link, app):
+    row = api.resolve_reference(owner_id="owner", reference=link)["items"][0]
+    assert (row["app"] or {}).get("name") == app and row["name"] == link.split("/")[2]
 
 
 def test_a_skill_or_package_link_keeps_only_its_address(owner):

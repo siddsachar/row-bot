@@ -973,6 +973,78 @@ def test_validator_rejects_fake_docs_screenshot_route(monkeypatch) -> None:
     assert any("forbidden fake docs route" in error for error in validator.validate())
 
 
+def _validate_with_projects_page(monkeypatch, **changes) -> list[str]:
+    import scripts.docs.validate_public_docs as validator
+
+    original = getattr(validator._load_yaml, "__wrapped__", validator._load_yaml)
+
+    def fake_load(path: Path):
+        data = original(path)
+        if path.name in {"screenshots.yml", "screenshot_policies.yml"}:
+            data = json.loads(json.dumps(data))
+            shot = data["screenshots"]["projects-page"]
+            for key, value in changes.get(path.name, {}).items():
+                if value is None:
+                    shot.pop(key, None)
+                else:
+                    shot[key] = value
+        return data
+
+    fake_load.__wrapped__ = original  # A later call in the same test starts from the real files again.
+    monkeypatch.setattr(validator, "_load_yaml", fake_load)
+    return validator.validate()
+
+
+def test_a_cropped_screenshot_must_be_automated_and_name_what_it_shows(monkeypatch) -> None:
+    assert not any("projects-page" in error for error in _validate_with_projects_page(monkeypatch))
+
+    without_selector = _validate_with_projects_page(monkeypatch, **{"screenshots.yml": {"crop_selector": None}})
+    assert any("Cropped screenshot projects-page must be automated" in error for error in without_selector)
+    at_window_size = _validate_with_projects_page(
+        monkeypatch, **{"screenshot_policies.yml": {"dimension_policy": None}}
+    )
+    assert any("needs dimension_policy cropped" in error for error in at_window_size)
+
+
+def test_a_cropped_image_may_be_any_size_above_the_minimum(tmp_path: Path) -> None:
+    from PIL import Image
+
+    import scripts.docs.capture_real_ui_screenshots as capture
+
+    def errors_for(size: tuple[int, int]) -> list[str]:
+        path = tmp_path / f"{size[0]}x{size[1]}.png"
+        Image.effect_noise(size, 64).convert("RGB").save(path)
+        return capture._validate_image(path, {"viewport": "desktop", "dimension_policy": "cropped"})
+
+    assert not any("dimension" in error for error in errors_for((1504, 1006)))
+    assert any("below the desktop minimum" in error for error in errors_for((1200, 700)))
+
+
+def test_the_crop_covers_every_match_with_its_margin_inside_the_window() -> None:
+    import scripts.docs.capture_real_ui_screenshots as capture
+
+    class Item:
+        def __init__(self, box):
+            self.box = box
+
+        def bounding_box(self):
+            return self.box
+
+    class Page:
+        def __init__(self, boxes):
+            self.boxes = boxes
+
+        def locator(self, _selector):
+            return type("Locator", (), {"all": lambda _self: [Item(box) for box in self.boxes]})()
+
+    boxes = [{"x": 100, "y": 20, "width": 300, "height": 200}, {"x": 500, "y": 400, "width": 100, "height": 50}, None]
+    clip = capture._crop_clip(Page(boxes), {"crop_selector": ".panel", "crop_margin": 40}, 620, 1080)
+    assert clip == {"x": 60.0, "y": 0.0, "width": 560.0, "height": 490.0}
+    assert capture._crop_clip(Page(boxes), {}, 620, 1080) is None
+    with pytest.raises(RuntimeError, match="matched nothing visible"):
+        capture._crop_clip(Page([None]), {"crop_selector": ".gone"}, 620, 1080)
+
+
 def test_validator_allows_the_home_install_folders_but_not_the_checkouts_private_one() -> None:
     import scripts.docs.validate_public_docs as validator
 

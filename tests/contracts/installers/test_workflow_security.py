@@ -162,3 +162,38 @@ def test_a_browser_smoke_shard_stops_itself_inside_its_steps_limits() -> None:
 
     assert int(smoke["env"]["ROW_BOT_BROWSER_TIMEOUT"]) < minutes["smoke"] * 60
     assert minutes["install"] + minutes["smoke"] < minutes["job"]
+
+
+def test_the_catalog_check_can_only_read_and_holds_no_secret() -> None:
+    """It reads what strangers publish, so nothing it reads may reach a token that can write (Apps WP6)."""
+    workflow = _load(Path(".github/workflows/catalog-health.yml"))
+    assert _triggers(workflow) == {"schedule", "workflow_dispatch"}
+    check, keep = (entry["cron"] for entry in workflow["on"]["schedule"])
+    for cron in (check, keep):
+        assert cron.split()[2:4] == ["*", "*"] and cron.split()[4].isdigit()  # One day a week.
+    # The second day only reads the cache: nothing is probed twice a week.
+    assert workflow["jobs"]["report"]["if"] == f"github.event.schedule != '{keep}'"
+    assert workflow["jobs"]["remember"]["if"] == f"github.event.schedule == '{keep}'"
+    assert not any("run" in step for step in workflow["jobs"]["remember"]["steps"])
+    assert workflow["permissions"] == {"contents": "read"}
+    for name, job in workflow["jobs"].items():
+        assert "permissions" not in job, name  # No job asks for more.
+        assert "secrets" not in str(job), name
+        assert "timeout-minutes" in job, name
+        for step in job["steps"]:
+            if str(step.get("uses", "")).startswith("actions/checkout@"):
+                assert step["with"]["persist-credentials"] == "false"
+            assert set(step.get("env", {})) <= {"GITHUB_TOKEN"}, name
+            assert "${{" not in str(step.get("run", "")), name  # Nothing is pasted into a shell line.
+    script = [step for job in workflow["jobs"].values() for step in job["steps"] if "catalog_health.py" in str(step.get("run", ""))]
+    assert len(script) == 1
+
+
+def test_the_app_catalog_has_named_owners() -> None:
+    rules = [line.split() for line in Path(".github/CODEOWNERS").read_text(encoding="utf-8").splitlines()
+             if line.strip() and not line.startswith("#")]
+    owned = {rule[0]: rule[1:] for rule in rules}
+    for path in ("/src/row_bot/integrations/*.json", "/src/row_bot/integrations/pack.py",
+                 "/src/row_bot/mcp_client/recommended_servers.json", "/src/row_bot/mcp_client/registry_*.xz"):
+        assert owned.get(path), path
+        assert list(Path(".").glob(path.lstrip("/"))), path  # A rule for a file that moved protects nothing.

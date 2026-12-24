@@ -277,7 +277,8 @@ def test_embedding_resource_release_keeps_stable_local_execution_lane(monkeypatc
     assert len(set(worker_ids)) == 1
 
 
-def test_local_embedding_provider_is_strictly_cache_only(monkeypatch, tmp_path):
+@pytest.mark.parametrize("model", ["qwen3-0.6b", "nomic-v1.5", "mxbai-large-v1"])
+def test_local_embedding_provider_is_strictly_cache_only(monkeypatch, tmp_path, model):
     import langchain_huggingface
     import row_bot.embedding_providers as embedding_providers
 
@@ -306,7 +307,7 @@ def test_local_embedding_provider_is_strictly_cache_only(monkeypatch, tmp_path):
     provider = embedding_providers._build_local_provider(
         {
             "provider": "local",
-            "local_model": "mxbai-large-v1",
+            "local_model": model,
             "cloud_model": "openai:text-embedding-3-small",
             "dimension": None,
             "batch_size": 16,
@@ -314,11 +315,37 @@ def test_local_embedding_provider_is_strictly_cache_only(monkeypatch, tmp_path):
     )
 
     assert captured["model_kwargs"]["local_files_only"] is True
+    assert not captured["model_kwargs"].get("trust_remote_code")  # never runs code a model repository names
     assert captured["model_kwargs"]["device"] == "cpu"
     assert captured["encode_kwargs"]["batch_size"] == 16
     assert captured["model_name"] == str(tmp_path)
     assert isinstance(provider, embedding_providers._SerializedLocalEmbeddings)
     assert isinstance(provider.inner, FakeHuggingFaceEmbeddings)
+
+
+@pytest.mark.slow
+def test_nomic_loads_from_what_download_fetches(monkeypatch, tmp_path):
+    """Nomic's config names a second repository for its own code. Download fetches only the model's, so the search
+    model has to load without the other one (a tiny model here, with the config's shape)."""
+    from transformers import BertTokenizer, NomicBertConfig, NomicBertModel
+
+    import row_bot.embedding_providers as embedding_providers
+
+    words = ["[PAD]", "[UNK]", "[CLS]", "[SEP]", "[MASK]", "pear", "tree"]
+    (tmp_path / "vocab.txt").write_text("\n".join(words), encoding="utf-8")
+    BertTokenizer(str(tmp_path / "vocab.txt")).save_pretrained(tmp_path)
+    NomicBertModel(NomicBertConfig(vocab_size=len(words), hidden_size=16, num_hidden_layers=1, num_attention_heads=2,
+                                   intermediate_size=16, head_dim=8)).save_pretrained(tmp_path)
+    config = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
+    config["auto_map"] = {"AutoConfig": "nomic-ai/nomic-bert-2048--configuration_hf_nomic_bert.NomicBertConfig",
+                          "AutoModel": "nomic-ai/nomic-bert-2048--modeling_hf_nomic_bert.NomicBertModel"}
+    (tmp_path / "config.json").write_text(json.dumps(config), encoding="utf-8")
+    monkeypatch.setattr(embedding_providers, "_require_cached_snapshot", lambda _model_key: tmp_path)
+
+    provider = embedding_providers._build_local_provider(
+        {"provider": "local", "local_model": "nomic-v1.5", "dimension": None, "batch_size": 2})
+
+    assert len(provider.embed_query("pear tree")) == 16
 
 
 def test_concurrent_recall_callers_share_one_normal_load(monkeypatch):
@@ -573,7 +600,12 @@ def test_a_model_downloaded_before_5_5_is_still_found_where_it_is(monkeypatch, t
 def test_download_reuses_cached_snapshot_without_network(monkeypatch, tmp_path):
     import huggingface_hub
     import row_bot.embedding_providers as embedding_providers
+    from tests.helpers.fake_hugging_face import write_snapshot
 
+    # Every file of it is here (a partly downloaded one is finished instead).
+    monkeypatch.setenv("ROW_BOT_DOWNLOADS_DIR", str(tmp_path / "models"))
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "shared-cache"))
+    write_snapshot(tmp_path / "models" / "cache" / "embeddings")
     calls = []
     monkeypatch.setattr(
         embedding_providers,
@@ -590,6 +622,36 @@ def test_download_reuses_cached_snapshot_without_network(monkeypatch, tmp_path):
 
     assert result == tmp_path
     assert calls == []
+
+
+def test_documents_reads_word_and_epub_files_from_a_staged_copy_with_no_extension(case_dir):
+    """H1: every Word file and EPUB failed in Documents ("unstructured package not found"). They are read by
+    the same reader a chat uses, from the staged copy, whose own name has no extension."""
+    import row_bot.documents as documents
+    from row_bot.document_text import OLD_WORD_REFUSAL
+    from tests.fixtures.office_files import docx_bytes, epub_bytes
+
+    word = case_dir / "staged-word"
+    word.write_bytes(docx_bytes([f"Paragraph {number} of the field guide." for number in range(1, 3_001)],
+                                table=[["Species", "Count"], ["Heron", "4"]]))
+    pages = list(documents.iter_document_pages(word, original_extension=".docx"))
+    assert len(pages) > 1 and [page.metadata["page"] for page in pages] == list(range(len(pages)))
+    assert all(len(page.page_content) <= documents.TEXT_PAGE_CHARS for page in pages)
+    text = "\n".join(page.page_content for page in pages)
+    assert text.startswith("Paragraph 1 of the field guide.\n") and text.endswith("Species | Count\nHeron | 4")
+
+    book = case_dir / "staged-book"
+    book.write_bytes(epub_bytes([("The Harbour", "Boats come in."), ("The Lamp", "It turns at night.")],
+                                blank_page=True))
+    pages = list(documents.iter_document_pages(book, original_extension=".epub"))
+    assert [(page.metadata["page"], page.metadata["title"], page.page_content) for page in pages] == [
+        (0, "The Harbour", "Boats come in."), (1, "The Lamp", "It turns at night.")]
+
+    old = case_dir / "staged-old"
+    old.write_bytes(b"\xd0\xcf\x11\xe0")
+    with pytest.raises(ValueError, match=r"^Old Word files \(\.doc\) can't be read") as refused:
+        list(documents.iter_document_pages(old, original_extension=".doc"))
+    assert str(refused.value) == OLD_WORD_REFUSAL
 
 
 def test_markdown_loader_uses_builtin_encoding_fallback(case_dir):

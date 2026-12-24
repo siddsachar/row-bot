@@ -405,7 +405,7 @@ export function DocumentProcessingPanel({
       aria-label="Document processing"
       className="settings-divided document-processing"
     >
-      <h3>Process saved documents</h3>
+      <h3>Read saved documents</h3>
       {!settings && (
         <p title={state.selection.conversationId}>
           Conversation:{' '}
@@ -462,7 +462,7 @@ export function DocumentProcessingPanel({
             invoke(() => (state.review ? owner.confirm() : owner.review()))
           }
         >
-          {state.review ? 'Start processing' : 'Check again'}
+          {state.review ? 'Start reading' : 'Check again'}
         </Button>
       )}
       {state.original && (

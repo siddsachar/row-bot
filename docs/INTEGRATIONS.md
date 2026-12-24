@@ -93,7 +93,8 @@ delivery, combined-search fields and catalog updates.
   be repaired by an explicit refresh.
   Optional-MCP manifests are fetched individually from a captured repository pin.
   Recipes with install/bootstrap or foreign OAuth-client requirements are unavailable.
-- Vendor recommendations: `recommended_servers.json` recipes carry dated evidence.
+- Vendor recommendations: the recipes of `recommended_servers.json`, and those written
+  from the reviewed ways of `apps.json`, carry dated evidence.
   GitHub's two hosted ways, Notion, Linear, Sentry, Supabase, Stripe and Context7
   were validated live with Row-Bot on Windows and are marked tested; the others
   rest on vendor documentation. Local text tools 1.0.0 (shipped under
@@ -106,7 +107,9 @@ delivery, combined-search fields and catalog updates.
 Settings › Apps (MCP servers, packages and the built-in accounts and channels,
 one card per app) and Settings › Skills each list the person's own items first,
 then featured ones, then everything, searched locally as they type. Only an
-explicit **Search online catalogs** fans out to eligible catalogs. Official
+explicit **Refresh catalogs** (for skills, **Search online catalogs**) fans out to
+eligible catalogs. Only skill catalogs are sent the words; app and plugin
+catalogs are whole lists. Official
 Registry search always uses the local mirror; a catalog **Update** (Apps ›
 Advanced › Catalogs, or the optional schedule) is the only other time a catalog
 is contacted. Server eligibility remains authoritative. Source/publisher and
@@ -175,7 +178,7 @@ media refresh remains with the landing task.
 
 The domain package composes the owners above; it never replaces them.
 
-- `apps.py` and `apps.json`: curated app identities (104, 98 of them featured and
+- `apps.py` and `apps.json`: curated app identities (108, 100 of them featured and
   ranked), each with jobs, synonyms, example prompts, links, auth, vendor domains
   and GitHub orgs, and the vendor documentation that confirmed it. A record attaches
   only through a reviewed reference (curated recipe, Registry namespace or exact

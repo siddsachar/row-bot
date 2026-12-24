@@ -303,10 +303,18 @@ def test_a_result_is_read_once_though_the_persons_message_and_a_due_goal_step_wa
 
 def test_results_that_arrive_while_the_coordinator_works_are_read_together(chats):
     parts = ["Part 1", "Part 2", "Part 3"]
+
+    def written(part: str) -> Any:
+        # Only once the coordinator works: it reads one that is in by its step before, so three would never wait.
+        def reply() -> Any:
+            assert chats.working.wait(WAIT)
+            return says(f"{part} is written.")
+        return reply
+
     chats.model.replies = {
         HERE: [asks(*(start(part, f"c{n}") for n, part in enumerate(parts))), asks(call("work", "w1")),
                says("All three are in.")],
-        **{part: [says(f"{part} is written.")] for part in parts}}
+        **{part: [written(part)] for part in parts}}
     chats.person(HERE, "Coordinate this")
     assert chats.working.wait(WAIT)
     chats.queued(HERE, 3)

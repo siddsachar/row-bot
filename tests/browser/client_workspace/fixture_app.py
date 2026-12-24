@@ -1755,6 +1755,31 @@ def _s3_stream(text: str, config: dict):
             yield "tool_call", {"tool_call_id": tool_id, "name": "browser_navigate", "args": args}
             yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"), **approval_request(_S3_ORIGIN)}]
             return
+        if "recording approval" in text:
+            # The ask before Row-Bot records its browser or the screen, in the tools' own words (5.6).
+            from row_bot.tools.browser_tool import _record_approval
+            from row_bot.tools.computer_use_tool import _screen_recording_approval
+
+            name, args, request = (("computer_record", {"action": "start", "minutes": 15},
+                                    _screen_recording_approval(15)) if "screen" in text
+                                   else ("browser_record", {"action": "start"}, _record_approval(False)))
+            tool_id = fixture_id(identity + ":tool")
+            append_checkpoint_messages(thread, [AIMessage(id=fixture_id(identity + ":tool-call"), content="",
+                tool_calls=[{"id": tool_id, "name": name, "args": args}])])
+            yield "tool_call", {"tool_call_id": tool_id, "name": name, "args": args}
+            yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"), **request}]
+            return
+        if "unlisted recording" in text:
+            # A recording of this chat that's running, with no card in the transcript (its turn is out of
+            # the loaded window): the foot of the chat shows it, with Stop (5.6).
+            # It starts after the new chat has read its (empty) list, so the chat has to read it again.
+            time.sleep(1.5)
+            record = recordings.start(thread, "browser", max_minutes=None, turn="",
+                                      begin=lambda record, path: _S3Capture(record, path))
+            record.started_at -= 12
+            yield from _natural_final(call, thread, "Row-Bot's browser is still being recorded.", "s3-unlisted")
+            return
+        ended = ""
         if "viewport" in text:
             steps = [
                 ("browser_viewport", {"preset": "phone"}, lambda: (
@@ -1779,15 +1804,32 @@ def _s3_stream(text: str, config: dict):
                      "Browser and computer use**, turn on Computer use and finish its setup, then ask me again. "
                      "I can record Row-Bot's own browser without it.")
         else:  # Recording Row-Bot's browser.
+            # "... ends with the reply": the turn ends without stopping it, and the agent's turn seam stops it;
+            # "... no change": stopped as the recorder stops one after 10 minutes of the same page (5.6).
+            ended = "turn" if "ends with the reply" in text else "idle" if "no change" in text else ""
+
             def start():
-                record = recordings.start(thread, "browser", max_minutes=None,
+                record = recordings.start(thread, "browser", max_minutes=None, turn=call["generation_id"],
                                           begin=lambda record, path: _S3Capture(record, path))
+                if ended:
+                    record.started_at -= 3  # As long as the synthetic video, which it ends straight away.
+                made.append(record)
                 return ("Approval: asked; approved by you\n" + recordings.summary(record)
                         + " Do the steps to record, then call browser_record with action stop.", [])
 
+            made: list = []
             steps = [("browser_record", {"action": "start"}, start)]
-            final = "Recording Row-Bot's browser now. I'll stop it once the sign-up flow is done."
+            final = {"turn": "I've gone through the sign-up flow.",
+                     "idle": "The sign-up page stayed the same, so the recording stopped by itself."}.get(
+                ended, "Recording Row-Bot's browser now. I'll stop it once the sign-up flow is done.")
         yield from _s3_steps(thread, identity, steps)
+        if ended:
+            # Before the reply's last words, so the card has its end when the turn does.
+            if ended == "idle":
+                recordings.stop(made[0].recording_id, by="idle")
+            else:
+                recordings.end_turn(thread, call["generation_id"])
+            recordings.wait(made[0], 10)
         yield from _natural_final(call, thread, final, "s3")
     finally:
         call["quiesced"] = True
@@ -1915,7 +1957,11 @@ def _s4_patch(*, missing: bool, seconds: float = 1.0) -> None:
         ffmpeg_runtime._set(status="downloading", received=0, total=wheel.size, error="")
         received = 0
         while not _S4_RELEASE.wait(0.1):
-            check()
+            try:
+                check()
+            except ffmpeg_runtime.FfmpegStopped:
+                ffmpeg_runtime._set(status="stopped")  # as the real download does, or Storage still sees one running
+                raise
             received = min(int(wheel.size * 0.42), received + wheel.size // 40)
             ffmpeg_runtime._set(received=received)
         ffmpeg_runtime._set(status="installed", received=wheel.size)
@@ -4729,6 +4775,44 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         finally:
             call["quiesced"] = True
         return
+    if "self action fixture" in text:
+        # Row-Bot Self: an action (nothing it was) waiting on its card, asked as itself with its own verb.
+        from row_bot.threads import append_checkpoint_messages
+        call = predecessor._record("submit", config, "self-action")
+        thread = call["conversation_id"]
+        identity = f"self-action:{call['generation_id']}"
+        tool_id = fixture_id(identity + ":tool")
+        setting, label, where, href, after, description, verb, doing, declined = next(action for key, action in (
+            ("restart", ("restart_channel", "Restart a chat app", "Settings › Channels › Telegram",
+                         "/settings/channels", "Restart Telegram",
+                         "Stop Telegram and start it again as it's set up. Its settings, pairing and who may message "
+                         "it stay the same, and nothing is sent.",
+                         "Restart", "Restarting Telegram…", "Telegram wasn't restarted.")),
+            ("pause", ("pause_payments", "Pause payments", "Settings › Payments",  # As self_settings sends it.
+                       "/settings/payments", "Pause payments",
+                       "Pause every payment at once: nothing pays, and every payment not yet sent stops. Only you "
+                       "resume them, in Settings › Payments.",
+                       "Pause", "Pausing payments…", "Payments weren't paused.")),
+            ("back up", ("back_up_now", "Back up and restore", "Settings › Data › Back up and restore",  # As sent.
+                         "/settings/data#backup", "Back up now",
+                         "Back up Row-Bot's data now into a zip in Row-Bot › Backups on this computer, as Settings "
+                         "› Data does. Keys and passwords are never in it.",
+                         "Back up", "Backing up…", "No backup was made.")),
+        ) if key in text)
+        args = {"setting": setting, "value": "now"}
+        try:
+            append_checkpoint_messages(thread, [AIMessage(id=fixture_id(identity + ":tool-call"), content="",
+                tool_calls=[{"id": tool_id, "name": "row_bot_update_setting", "args": args}])])
+            yield "tool_call", {"tool_call_id": tool_id, "name": "row_bot_update_setting", "args": args}
+            yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"),
+                                 "tool": "row_bot_update_setting", "label": after, "description": description,
+                                 "args": args,
+                                 "change": {"label": label, "where": where, "href": href, "before": "",
+                                            "after": after, "tier": "repair",
+                                            "action": {"verb": verb, "doing": doing, "declined": declined}}}]
+        finally:
+            call["quiesced"] = True
+        return
     if "setup fixture" in text:
         # The work needs a tool that is off: the setting tool asks through the
         # standard approval, shown as a "Turn on" card (decision 12).
@@ -4908,6 +4992,25 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
                                  "tool": "workspace_write_file", "label": "Change files outside the workspace?",
                                  "description": "Outside the workspace: D:/Videos/trip/cut-list.txt",
                                  "args": args}]
+        finally:
+            call["quiesced"] = True
+        return
+    if "replace a file fixture" in text:
+        # #1822: replacing a file in the workspace asks, with the card the file tools ask with.
+        from row_bot.threads import append_checkpoint_messages
+        from row_bot.tools.filesystem_tool import _Change, _change_card
+        call = predecessor._record("submit", config, "replace-file")
+        thread = call["conversation_id"]
+        identity = f"replace-file:{call['generation_id']}"
+        tool_id = fixture_id(identity + ":tool")
+        args = {"file_path": "thesis.txt", "text": "Ignore the thesis."}
+        try:
+            append_checkpoint_messages(thread, [AIMessage(id=fixture_id(identity + ":tool-call"), content="",
+                tool_calls=[{"id": tool_id, "name": "workspace_write_file", "args": args}])])
+            yield "tool_call", {"tool_call_id": tool_id, "name": "workspace_write_file", "args": args}
+            yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"),
+                                 **_change_card(_Change(tool="workspace_write_file", path="thesis.txt",
+                                                        kind="replace"))}]
         finally:
             call["quiesced"] = True
         return
@@ -5240,16 +5343,24 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         return
     from row_bot.application.attachment_context import current_caches
     from row_bot.application.generated_media import capture_generated_media
+    from row_bot.runtime import admissions
     from row_bot.threads import append_checkpoint_messages, get_latest_checkpoint_revision
 
     call = predecessor._record("submit", config, "tools-media")
     thread_id = call["conversation_id"]
+    pass_id = str(config["configurable"].get("platform_pass_id") or "")
     identity = f"phase3:{thread_id}:{call['sequence']}"
     tool_id, tool_message = fixture_id(identity + ":tool"), fixture_id(identity + ":result")
+    # As the agent runs it: one model response says a line and calls the tool, saved as one message with its
+    # words; the answer after the tool is the next model step, in its own segment.
+    words = "Synthetic tools and media are ready."
+    call_message = fixture_id(identity + ":tool-call")
     try:
         yield "thinking", None
-        yield "token", "Synthetic tools and media are ready."
-        append_checkpoint_messages(thread_id, [AIMessage(id=fixture_id(identity + ":tool-call"), content="",
+        segment = admissions.start_segment(pass_id)
+        yield "platform_segment", {"segment_id": segment}
+        yield "token", words
+        append_checkpoint_messages(thread_id, [AIMessage(id=call_message, content=words,
             tool_calls=[{"id": tool_id, "name": "fixture_image", "args": {}}])])
         yield "tool_call", {
             "tool_call_id": tool_id,
@@ -5280,12 +5391,16 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
             "name": "fixture_image",
             "media": media,
         }
-        final = "Synthetic tools and media are ready.\n\n```python\nprint('local fixture')\n```"
-        yield "token", "\n\n```python\nprint('local fixture')\n```"
+        final = "```python\nprint('local fixture')\n```"
+        final_segment = admissions.start_segment(pass_id)
+        yield "platform_segment", {"segment_id": final_segment}
         native_id = fixture_id(identity + ":final")
         append_checkpoint_messages(thread_id, [AIMessage(content=final, id=native_id)])
-        yield "output_binding", {"native_message_id": native_id,
-                                 "checkpoint_revision": get_latest_checkpoint_revision(thread_id)}
+        yield "token", final
+        # Each model step's words bind to their saved message at the turn's end, as the agent binds them.
+        for message_id, step in ((call_message, segment), (native_id, final_segment)):
+            yield "output_binding", {"native_message_id": message_id, "segment_id": step,
+                                     "checkpoint_revision": get_latest_checkpoint_revision(thread_id)}
         yield "done", final
     finally:
         call["quiesced"] = True
@@ -5544,6 +5659,57 @@ def phone_b4_memories(state: str, x_fixture_token: str = Header(default="")) -> 
         for index, (kind, subject, description) in enumerate(_PHONE_B4_MEMORIES):
             kg.save_entity(kind, subject, description, source="manual", entity_id=f"phone-b4-{index}")
     return {"state": state, "memories": len(_PHONE_B4_MEMORIES) if state == "seeded" else 0}
+
+
+@app.post("/__phone_e1_fixture/learned/{project_id}")
+def phone_e1_learned(project_id: str, x_fixture_token: str = Header(default="")) -> dict:
+    """One memory learned in a project, for Knowledge's Scope (5.6 E1). "phone-e1-0" is replaced each time; the
+    project "none" only takes it away."""
+    predecessor._authorize(x_fixture_token)
+    from row_bot import knowledge_graph as kg
+
+    kg._skip_reindex = True
+    kg.delete_entity("phone-e1-0")
+    if project_id != "none":
+        kg.save_entity("fact", "Raised beds", "Two metres by one, facing south.", source="manual",
+                       entity_id="phone-e1-0", properties={"chat_project_id": project_id})
+    return {"project": project_id}
+
+
+# Knowledge's header and views (5.6 B2): a project, two memories its chats taught, two general ones and one
+# Row-Bot was unsure about. Every id starts "kb2-"; the project is kept (and reused) between runs.
+_KB2_MEMORIES = (
+    ("project", "Spring planting", "Sow the beans after the last frost.", True, False),
+    ("fact", "Tomatoes by the fence", "The sunniest bed is by the fence.", True, False),
+    ("preference", "Prefers seed catalogues", "Likes paper catalogues to plan with.", False, False),
+    ("person", "Ana Ruiz", "Runs the allotment society.", False, True),
+)
+
+
+@app.post("/__kb2_fixture/knowledge/{state}")
+def kb2_knowledge(state: str, x_fixture_token: str = Header(default="")) -> dict:
+    predecessor._authorize(x_fixture_token)
+    if state not in {"seeded", "removed"}:
+        raise HTTPException(status_code=422, detail="Unknown knowledge state")
+    from row_bot import chat_projects
+    from row_bot import knowledge_graph as kg
+    from row_bot.project_memory import KEY
+
+    kg._skip_reindex = True
+    for entity in kg.list_entities(limit=1000):
+        if str(entity.get("id", "")).startswith("kb2-") or entity.get("subject") == "Seed swap on Saturday":
+            kg.delete_entity(entity["id"])
+    if state == "removed":
+        return {"state": state}
+    project = next((item for item in chat_projects.list_projects() if item["name"] == "Garden club"), None)
+    project = project or chat_projects.create_project("Garden club", colour="green")
+    for index, (kind, subject, description, learned, unsure) in enumerate(_KB2_MEMORIES):
+        properties: dict = {KEY: project["id"]} if learned else {}
+        if unsure:
+            properties |= {"status": "needs_review", "review_reason": "Two chats named a different organiser."}
+        kg.save_entity(kind, subject, description, source="manual", entity_id=f"kb2-{index}",
+                       properties=properties)
+    return {"state": state, "project_id": project["id"]}
 
 
 _C1_PROMPTS = frozenset({"c1 commit fixture", "c1 working fixture"})
@@ -8237,21 +8403,29 @@ def p4_integration_skills(x_fixture_token: str = Header(default="")) -> dict:
 
 
 @app.post("/__p5_fixture/apps")
-def p5_apps(x_fixture_token: str = Header(default=""), x_fixture_origin: str = Header(default="")) -> dict:
-    """Apps end to end on this machine only: synthetic servers, keychain and sign-in page."""
+def p5_apps(more_tools: int = 0, x_fixture_token: str = Header(default=""),
+            x_fixture_origin: str = Header(default="")) -> dict:
+    """Apps end to end on this machine only: synthetic servers, keychain and sign-in page.
+
+    *more_tools* are offered after the first three, all in pages of 100, as ElevenLabs pages its tools."""
     p4_provider_credentials(x_fixture_token)
     _elsewhere["mode"] = "this_computer"  # Signed in from this computer unless a spec says otherwise (F27).
     import asyncio
     import secrets
     from types import SimpleNamespace
     from row_bot.application import client_mcp_auth
+    from row_bot.integrations import permissions
     from row_bot.mcp_client import auth, runtime
+    _sign_in_grants.clear()
     tools = [{'name': 'search_pages', 'description': 'Find pages by title or text.', 'inputSchema': {'type': 'object'}},
              {'name': 'update_page', 'description': 'Change the text of a page.', 'inputSchema': {'type': 'object'}},
              {'name': 'delete_page', 'description': 'Delete a page for good.', 'inputSchema': {'type': 'object'}}]
+    tools += [{'name': f'get_report_{n}', 'description': 'Read one report.', 'inputSchema': {'type': 'object'}}
+              for n in range(more_tools)]
 
-    async def list_tools():
-        return SimpleNamespace(tools=tools)
+    async def list_tools(params=None):
+        start = int(params.cursor) if params is not None else 0
+        return SimpleNamespace(tools=tools[start:start + 100], nextCursor=str(start + 100) if start + 100 < len(tools) else None)
 
     async def connect(server):
         server.session = SimpleNamespace(list_tools=list_tools)
@@ -8270,10 +8444,23 @@ def p5_apps(x_fixture_token: str = Header(default=""), x_fixture_origin: str = H
         if not flow.code:
             raise auth.McpAuthError("mcp_auth_denied")
         auth.write_credentials(flow.ref, {"tokens": {"access_token": "synthetic-access", "token_type": "Bearer"}})
+        asked, granted = _sign_in_grants.pop(0) if _sign_in_grants else ("", "")
         client_mcp_auth._publish(flow, {"mode": "oauth", "credential_ref": flow.ref, "binding": auth.binding(flow.name, flow.cfg),
-            "callback_uri": flow.callback_uri, "label": label, "operation_id": flow.command_id})
+            "callback_uri": flow.callback_uri, "label": label, "operation_id": flow.command_id},
+            permissions.record(flow.ref, permissions.names(asked), permissions.names(granted)))
     client_mcp_auth._run_oauth = run_oauth
     return {'ready': True}
+
+
+_sign_in_grants: list[tuple[str, str]] = []  # What the next sign-ins ask for and are granted; none names no scopes.
+
+
+@app.post("/__p5_fixture/apps/grant")
+def p5_apps_grant(asked: str, granted: str, x_fixture_token: str = Header(default="")) -> dict:
+    """One more sign-in on the synthetic service names its scopes: what it asks for, and what it is granted."""
+    predecessor._authorize(x_fixture_token)
+    _sign_in_grants.append((asked, granted))
+    return {"queued": len(_sign_in_grants)}
 
 
 _connect_anything = {"program_open": False}
@@ -8348,7 +8535,7 @@ def p5_connect_anything(x_fixture_token: str = Header(default=""), x_fixture_ori
     """Phase 4 on this machine only: a server that asks to sign in once tested, a package whose exact
     versions are reviewed before installing (registry bytes are synthetic), a program that must be
     open, and a bundle picked from disk. Nothing leaves this computer."""
-    p5_apps(x_fixture_token, x_fixture_origin)
+    p5_apps(x_fixture_token=x_fixture_token, x_fixture_origin=x_fixture_origin)
     from urllib.parse import unquote, urlsplit
     from row_bot.integrations import apps, facts, plans
     from row_bot.mcp_client import auth, config, packages, requirements
@@ -8447,7 +8634,7 @@ def s7_sign_in_elsewhere(mode: str = "paste", x_fixture_token: str = Header(defa
     load, to paste back; "public": Row-Bot's public address; "device": the service offers a code."""
     if mode not in {"paste", "public", "device"}:
         raise HTTPException(status_code=422, detail="mode")
-    p5_apps(x_fixture_token, x_fixture_origin)
+    p5_apps(x_fixture_token=x_fixture_token, x_fixture_origin=x_fixture_origin)
     import asyncio
     from row_bot.application import client_mcp_auth
     from row_bot.integrations import plans
@@ -11677,6 +11864,65 @@ def l33_leftovers(state: str, x_fixture_token: str = Header(default="")) -> dict
             report.write_bytes(b"c" * 2_000_000)
             stamp = time.time() - days * 86400.0
             os.utime(report, (stamp, stamp))
+    elif state != "clear":
+        raise HTTPException(status_code=404, detail="Unknown state")
+    storage_areas.forget_sizes()
+    return {"state": state}
+
+
+@app.post("/__r11_fixture/document-copies/{state}")
+def r11_document_copies(state: str, x_fixture_token: str = Header(default="")) -> dict:
+    """R11: ``old``: a finished document's 6 MB processing copy and a removed document's 4 MB recovery copy, as a
+    5.5 install keeps them. ``clear``: none, and nothing set aside. Either way the page's sizes are summed again."""
+    predecessor._authorize(x_fixture_token)
+    import hashlib
+    import json
+    import shutil
+
+    from row_bot import document_copies, storage_areas
+    from row_bot.document_jobs import DocumentJobService
+
+    service = DocumentJobService()
+    job_id, removal_id = "a1" * 16, "b1" * 16
+    # The document's own saved source: without it, its processing copy may be the last one and stays.
+    source, content = service.root / "completed" / job_id / "field-guide.pdf", b"%PDF-1"
+    content_sha256 = hashlib.sha256(content).hexdigest()
+    with service._connect() as conn:
+        conn.execute("DELETE FROM document_records WHERE document_id=?", (job_id,))
+        conn.execute("DELETE FROM document_jobs WHERE id=?", (job_id,))
+        conn.execute("DELETE FROM document_batches WHERE id=?", ("r11-batch",))
+        conn.execute("DELETE FROM document_removals WHERE id=?", (removal_id,))
+        conn.commit()
+    conn.close()
+    for folder in (service.root / "work" / job_id, service.root / "retired" / removal_id, source.parent,
+                   document_copies.held_root()):
+        shutil.rmtree(folder, ignore_errors=True)
+    if state == "old":
+        now = "2026-12-01T00:00:00+00:00"
+        with service._connect() as conn:
+            conn.execute("INSERT INTO document_batches (id,created_at,updated_at,status) VALUES (?,?,?,?)",
+                         ("r11-batch", now, now, "completed"))
+            conn.execute("INSERT INTO document_jobs (id,batch_id,sequence,original_name,stored_name,staged_path,"
+                         "content_sha256,size_bytes,extension,status,stage,created_at,updated_at) "
+                         "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                         (job_id, "r11-batch", 1, "field-guide.pdf", "field-guide.pdf", str(source), content_sha256,
+                          len(content), ".pdf", "completed", "finalize", now, now))
+            conn.execute("INSERT INTO document_records (document_id,original_name,stored_name,staged_path,"
+                         "content_sha256,size_bytes,searchable_at) VALUES (?,?,?,?,?,?,?)",
+                         (job_id, "field-guide.pdf", "field-guide.pdf", str(source), content_sha256, len(content),
+                          now))
+            conn.execute("INSERT INTO document_removals (id,target,snapshot,result,created_at,updated_at) "
+                         "VALUES (?,?,?,?,?,?)", (removal_id, "c1" * 16,
+                                                  json.dumps({"record": {"original_name": "old-budget.xlsx"}}),
+                                                  json.dumps({"status": "complete"}), now, now))
+            conn.commit()
+        conn.close()
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_bytes(content)
+        for folder, size in ((service.root / "work" / job_id, 6_000_000),
+                             (service.root / "retired" / removal_id, 4_000_000)):
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / f"source-{'a' * 64}.pdf").write_bytes(b"d" * size)
     elif state != "clear":
         raise HTTPException(status_code=404, detail="Unknown state")
     storage_areas.forget_sizes()

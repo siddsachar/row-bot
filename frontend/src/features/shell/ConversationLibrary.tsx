@@ -12,6 +12,7 @@ import {
   FolderInput,
   FolderMinus,
   Layers,
+  ListFilter,
   MessageSquare,
   MoreHorizontal,
   Palette,
@@ -1114,6 +1115,59 @@ export default function ConversationLibrary({
       </IconButton>
     </>
   );
+  // The project filter (5.6 P6): every chat, chats in no project, or one
+  // project's, archived ones marked. A computer shows it as a menu button with
+  // the chosen project's name; a phone as a button beside the search (P11).
+  const offerProjects =
+    Boolean(project) || projects.projects.length + projects.archived.length > 0;
+  const projectFilter: MenuAction[] = [
+    {
+      label: 'All projects',
+      icon: <Layers size={16} />,
+      selected: !project,
+      onSelect: () => chooseProject(''),
+    },
+    {
+      label: 'No project',
+      icon: <FolderMinus size={16} />,
+      selected: project === 'none',
+      onSelect: () => chooseProject('none'),
+    },
+    ...[...projects.projects, ...projects.archived].map((item, index) => ({
+      label: item.archived ? `${item.name} (archived)` : item.name,
+      icon: <ProjectDot colour={item.colour} />,
+      selected: project === item.id,
+      separatorBefore: index === 0,
+      onSelect: () => chooseProject(item.id),
+    })),
+  ];
+  const search = (
+    <form
+      className="library-search"
+      role="search"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void runSearch();
+      }}
+    >
+      <Search size={16} aria-hidden />
+      <Input
+        type="search"
+        aria-label={
+          scope ? `Search ${scope.name}` : 'Search titles and messages'
+        }
+        placeholder={
+          scope ? `Search ${scope.name}` : 'Search titles and messages'
+        }
+        value={query}
+        maxLength={200}
+        onChange={(event) => {
+          setQuery(event.target.value);
+          if (!event.target.value.trim() && searchedFor) clearSearch();
+        }}
+      />
+    </form>
+  );
   return (
     <section
       className="conversation-library"
@@ -1135,31 +1189,27 @@ export default function ConversationLibrary({
       }}
     >
       <div className="library-toolbar">
-        <form
-          className="library-search"
-          role="search"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void runSearch();
-          }}
-        >
-          <Search size={16} aria-hidden />
-          <Input
-            type="search"
-            aria-label={
-              scope ? `Search ${scope.name}` : 'Search titles and messages'
-            }
-            placeholder={
-              scope ? `Search ${scope.name}` : 'Search titles and messages'
-            }
-            value={query}
-            maxLength={200}
-            onChange={(event) => {
-              setQuery(event.target.value);
-              if (!event.target.value.trim() && searchedFor) clearSearch();
-            }}
-          />
-        </form>
+        {/* On a phone the search keeps one place, so the projects arriving
+            never move a field being typed in. */}
+        {phone ? (
+          <div className="phone-library-search">
+            {search}
+            {offerProjects && (
+              <Menu
+                label={`Project: ${scopeName}`}
+                hint="Show one project's chats"
+                iconOnly
+                variant="secondary"
+                className="icon-action icon-action-md"
+                actions={projectFilter}
+              >
+                <ListFilter size={20} aria-hidden />
+              </Menu>
+            )}
+          </div>
+        ) : (
+          search
+        )}
         {/* A phone's filters are labelled chips; Refresh is in its ⋯. */}
         <Segmented
           size="sm"
@@ -1179,48 +1229,22 @@ export default function ConversationLibrary({
             };
           })}
         />
-        {!phone &&
-          (project ||
-            projects.projects.length + projects.archived.length > 0) && (
-            <Menu
-              label={`Project: ${scopeName}`}
-              className="library-project"
-              actions={[
-                {
-                  label: 'All projects',
-                  icon: <Layers size={16} />,
-                  selected: !project,
-                  onSelect: () => chooseProject(''),
-                },
-                {
-                  label: 'No project',
-                  icon: <FolderMinus size={16} />,
-                  selected: project === 'none',
-                  onSelect: () => chooseProject('none'),
-                },
-                ...[...projects.projects, ...projects.archived].map(
-                  (item, index) => ({
-                    label: item.archived
-                      ? `${item.name} (archived)`
-                      : item.name,
-                    icon: <ProjectDot colour={item.colour} />,
-                    selected: project === item.id,
-                    separatorBefore: index === 0,
-                    onSelect: () => chooseProject(item.id),
-                  }),
-                ),
-              ]}
-            >
-              {scope ? (
-                <ProjectDot colour={scope.colour} />
-              ) : project === 'none' ? (
-                <FolderMinus size={15} aria-hidden />
-              ) : (
-                <Layers size={15} aria-hidden />
-              )}
-              <span className="library-project-name">{scopeName}</span>
-            </Menu>
-          )}
+        {!phone && offerProjects && (
+          <Menu
+            label={`Project: ${scopeName}`}
+            className="library-project"
+            actions={projectFilter}
+          >
+            {scope ? (
+              <ProjectDot colour={scope.colour} />
+            ) : project === 'none' ? (
+              <FolderMinus size={15} aria-hidden />
+            ) : (
+              <Layers size={15} aria-hidden />
+            )}
+            <span className="library-project-name">{scopeName}</span>
+          </Menu>
+        )}
         {!phone && (
           <IconButton
             label="Refresh library"

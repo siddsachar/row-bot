@@ -882,42 +882,6 @@
     }
   },
   {
-    "id": "intercom-mcp",
-    "name": "Intercom MCP",
-    "description": "Search Intercom conversations, contacts and companies, add internal notes and edit Help Center articles.",
-    "source": "curated",
-    "url": "https://developers.intercom.com/docs/guides/mcp",
-    "publisher": "Intercom",
-    "classification": "official",
-    "category": "Communication",
-    "trust_tier": "official_vendor",
-    "risk_level": "medium",
-    "action_scope": "read_write",
-    "transport": "streamable_http",
-    "requires_auth": true,
-    "recommended": false,
-    "capabilities": [
-      "customer_support",
-      "inbox",
-      "help_center"
-    ],
-    "overlaps_native": [],
-    "last_reviewed": "2026-10-04",
-    "notes": [
-      "Intercom accepts sign-in only from apps it has registered or approved; Row-Bot cannot sign in to it yet.",
-      "Requests and the data you choose go to Intercom under its terms."
-    ],
-    "install": {
-      "transport": "streamable_http",
-      "url": "https://mcp.intercom.com/mcp"
-    },
-    "metadata": {
-      "version_policy": "Vendor-managed HTTPS endpoint; re-test and accept tools after changes.",
-      "license": "Hosted service terms apply",
-      "evidence": "Vendor documentation reviewed 2026-10-04; live account untested."
-    }
-  },
-  {
     "id": "resend-mcp",
     "name": "Resend MCP",
     "description": "Send and schedule email and manage Resend contacts, broadcasts, templates and domains.",
@@ -1078,88 +1042,6 @@
       "version_policy": "Vendor-managed HTTPS endpoint; re-test and accept tools after changes.",
       "license": "Hosted service terms apply",
       "evidence": "Vendor documentation reviewed 2026-10-04; live account untested."
-    }
-  },
-  {
-    "id": "datadog-mcp",
-    "name": "Datadog MCP",
-    "description": "Search Datadog logs, metrics, traces, monitors and incidents on the US1 site; can create monitors.",
-    "source": "curated",
-    "url": "https://docs.datadoghq.com/bits_ai/mcp_server/setup/",
-    "publisher": "Datadog",
-    "classification": "official",
-    "category": "Developer",
-    "trust_tier": "official_vendor",
-    "risk_level": "medium",
-    "action_scope": "read_write",
-    "transport": "streamable_http",
-    "requires_auth": true,
-    "recommended": false,
-    "capabilities": [
-      "observability",
-      "monitoring",
-      "apm"
-    ],
-    "overlaps_native": [],
-    "last_reviewed": "2026-10-04",
-    "notes": [
-      "Uses a Datadog API key, kept in your system keychain.",
-      "Requests and the data you choose go to Datadog under its terms."
-    ],
-    "install": {
-      "transport": "streamable_http",
-      "url": "https://mcp.datadoghq.com/v1/mcp"
-    },
-    "metadata": {
-      "version_policy": "Vendor-managed HTTPS endpoint; re-test and accept tools after changes.",
-      "license": "Hosted service terms apply",
-      "evidence": "Vendor documentation reviewed 2026-10-04; live account untested.",
-      "auth_mode": "api_key",
-      "auth_bindings": [
-        {
-          "kind": "header",
-          "name": "Authorization",
-          "key": "api_key",
-          "prefix": "Bearer "
-        }
-      ]
-    }
-  },
-  {
-    "id": "netlify-mcp",
-    "name": "Netlify MCP",
-    "description": "Create, build and deploy Netlify projects and manage their environment variables.",
-    "source": "curated",
-    "url": "https://docs.netlify.com/build/build-with-ai/agent-setup-guides/set-up-claude-code-for-netlify/",
-    "publisher": "Netlify",
-    "classification": "official",
-    "category": "Developer",
-    "trust_tier": "official_vendor",
-    "risk_level": "medium",
-    "action_scope": "read_write",
-    "transport": "streamable_http",
-    "requires_auth": true,
-    "recommended": false,
-    "capabilities": [
-      "deploy",
-      "hosting",
-      "static_site"
-    ],
-    "overlaps_native": [],
-    "last_reviewed": "2026-10-04",
-    "notes": [
-      "Sign in to Netlify in your browser when you connect.",
-      "Requests and the data you choose go to Netlify under its terms."
-    ],
-    "install": {
-      "transport": "streamable_http",
-      "url": "https://netlify-mcp.netlify.app/mcp"
-    },
-    "metadata": {
-      "version_policy": "Vendor-managed HTTPS endpoint; re-test and accept tools after changes.",
-      "license": "Hosted service terms apply",
-      "evidence": "Vendor documentation reviewed 2026-10-04; live account untested.",
-      "auth_mode": "oauth"
     }
   },
   {
@@ -1789,6 +1671,39 @@
         "-y",
         "reddit-mcp-buddy@1.1.14"
       ]
+    }
+  },
+  {
+    "id": "elevenlabs-mcp",
+    "name": "ElevenLabs",
+    "description": "ElevenLabs' own hosted MCP server: make speech, music, sound effects, images and video, design voices, and manage your voice agents.",
+    "source": "curated",
+    "url": "https://elevenlabs.io/docs/eleven-api/resources/mcp-server",
+    "publisher": "ElevenLabs",
+    "classification": "official",
+    "category": "Design & Media",
+    "trust_tier": "official_vendor",
+    "risk_level": "medium",
+    "action_scope": "read_write",
+    "transport": "streamable_http",
+    "requires_auth": true,
+    "recommended": true,
+    "capabilities": ["speech", "voices", "music", "images", "video", "voice_agents"],
+    "overlaps_native": [],
+    "last_reviewed": "2026-12-24",
+    "notes": ["Making speech, voices, images, video, music or sound effects uses the credits of the ElevenLabs workspace you sign in to.", "Changing a voice agent publishes the change straight away."],
+    "install": {
+      "transport": "streamable_http",
+      "url": "https://{region}.elevenlabs.io/v1/mcp",
+      "inputs": [
+        {"key": "region", "label": "Where your workspace is", "description": "Most accounts are US / global. EU, India and Singapore are separate workspaces with their own accounts.", "secret": false, "required": true, "target": "url_variable", "name": "region", "default": "api", "choices": ["api", "api.eu.residency", "api.in.residency", "api.sg.residency"], "choice_labels": ["US / global", "EU", "India", "Singapore"], "help_url": "https://elevenlabs.io/docs/eleven-agents/operate/hosted-mcp#data-residency-regions", "format": "string", "flag": ""}
+      ]
+    },
+    "metadata": {
+      "auth_mode": "oauth",
+      "version_policy": "Vendor-managed HTTPS endpoint; re-test and accept tools after changes.",
+      "license": "Hosted service terms apply",
+      "evidence": "Vendor docs, 2026-12-24: hosted endpoint, OAuth with client ID metadata documents (no registration, no API keys), and the EU, India and Singapore addresses. Scope names from the server's public resource metadata. Untested with a live account."
     }
   }
 ]

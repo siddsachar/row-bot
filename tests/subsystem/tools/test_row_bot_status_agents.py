@@ -591,6 +591,10 @@ def test_row_bot_makes_a_chat_stricter_on_the_persons_ok_and_its_controls_move_o
 
     assert result.startswith("This chat's approval level is now Ask")
     assert asked[0].description == "This chat's approval level: Auto → Ask"
+    from row_bot.self_settings import approval_payload
+
+    card = approval_payload(asked[0])["change"]
+    assert (card["before"], card["after"]) == ("Auto", "Ask")  # The card says what it is now, not only what it becomes.
     assert "Undo:" not in result  # Loosening it again is the person's own, in the chat's level menu.
     assert threads._get_thread_approval_mode(thread_id) == "approve"
     assert [(conversation, event) for conversation, event, _payload in published] == [
