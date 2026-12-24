@@ -67,6 +67,19 @@ def test_every_curated_recipe_has_a_valid_plan_and_only_supported_ones_can_start
     assert review("mcp:curated:makenotion-notion-mcp-server")[1]["digest"] == notion["digest"]
 
 
+def test_an_app_row_bot_cannot_sign_in_to_says_so_before_anything_starts_and_one_that_needs_your_own_app_asks_for_it():
+    """Microsoft 365's own server can't be signed in to safely; BigQuery takes only the person's own Google app."""
+    first = search_catalog(kind="app", query="microsoft 365")["items"][0]
+    assert first["app"]["id"] == "microsoft-365"
+    plan = review(first["id"])[1]
+    assert not plan["supported"] and "can't sign in" in plan["unsupported_reason"]
+    first = search_catalog(kind="app", query="bigquery")["items"][0]
+    assert first["app"]["id"] == "bigquery"
+    plan = review(first["id"])[1]
+    steps = {s["type"]: s for s in plan["steps"]}
+    assert plan["supported"] and steps["sign_in"]["sign_in"]["method"] == "oauth_client"
+
+
 def test_a_local_app_check_and_python_tools_are_part_of_a_plan():
     from row_bot.integrations import apps
     row = facts.finish(facts.entry("mcp", "x", "Blender", installed=False, lifecycle="available",
