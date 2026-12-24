@@ -102,7 +102,8 @@ def test_memory_tool_saves_without_a_local_search_model_and_indexes_later(
 ) -> None:
     from huggingface_hub.errors import LocalEntryNotFoundError
 
-    from row_bot import embedding_config
+    # embedding_providers copies the settings functions when it is imported: before the patches below, or it keeps them.
+    from row_bot import embedding_config, embedding_providers  # noqa: F401
 
     kg, memory, _evolution, memory_tool, wiki_vault = reload_for_data_dir(
         tmp_path / "row-bot-data",
