@@ -42,6 +42,7 @@ def machine(monkeypatch, tmp_path, key_file):
     write_parts(package)
     release.develop(pack.shipped_manifest())
     monkeypatch.setattr(pack, "current", pack.resolve)
+    monkeypatch.setattr(apps, "_PATH", pack.shipped("apps.json"))
     monkeypatch.setattr(registry_snapshot, "SHIPPED", pack.shipped("registry_snapshot.jsonl.xz"))
     monkeypatch.setattr(registry_signals, "SHIPPED", pack.shipped("registry_signals.json.xz"))
     monkeypatch.setattr(marketplace, "CURATED_STARTER_CATALOG", ["fixture"])

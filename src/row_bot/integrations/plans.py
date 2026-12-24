@@ -180,7 +180,8 @@ def _mcp_steps(row: dict, cfg: dict, intent: str) -> tuple[list[dict], dict, dic
         return steps, {"destinations": [], "runs_locally": not hosted, "downloads": [], "access_preset": presets.DEFAULT,
                        "turns_on_mcp": False, "cleanup": False}, {"settings": [f["key"] for f in fields]}
     if fields:
-        done = not (setup["auth_mode"] == "api_key" and not signed_in) and not setup["inputs_missing"]
+        done = (not (setup["auth_mode"] == "api_key" and not signed_in) and not setup["inputs_missing"]
+                and (signed_in or not inputs.places(cfg)))
         steps.append(_step("inputs", "done" if done else "pending",
                            "Add your key" if all(f["secret"] for f in fields) else "Add your settings", inputs=fields,
                            plain_http=plain_http(cfg, fields)))
@@ -280,7 +281,7 @@ def _fields(cfg: dict, setup: dict, app: apps.App | None) -> list[dict]:
         label, description = _shown(item, keep)
         found.append({"key": item["key"], "label": label, "secret": item["secret"],
                       "required": item["required"], "target": item["target"], "name": item["name"], "template": "",
-                      "choices": item["choices"], "default": "" if item["secret"] else str(saved.get(item["key"]) or item["default"]),
+                      "choices": item["choices"], "choice_labels": item.get("choice_labels") or [], "default": "" if item["secret"] else str(saved.get(item["key"]) or item["default"]),
                       "help_url": item.get("help_url") or (help_url if item["secret"] else ""),
                       "description": description, "format": item.get("format", "string"),
                       "saved": item["secret"] and stored})
@@ -1154,6 +1155,10 @@ def _save_inputs(ctx: Context, record: dict, step: dict) -> str:
                and not any(keys.values()) and not any(given.get(i["key"], "").strip() for i in declared if i["secret"]))
     if keeping:
         declared = [dict(item, required=False) if item["secret"] else item for item in declared]
+    unmade = next((item for item in inputs.places(cfg) if not given.get(item["key"], "").strip()), None)
+    if unmade is not None:
+        step["message"] = f"Choose {_shown(unmade, ())[0][:1].lower() + _shown(unmade, ())[0][1:]} to continue."[:512]
+        return "inputs"
     try:
         plain, secret = inputs.values(declared, {**(cfg.get("input_values") or {}), **given})
     except inputs.InputError as error:

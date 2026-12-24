@@ -211,6 +211,7 @@ def refused(monkeypatch, tmp_path):
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
     nothing = pack.Pack("refused", (tmp_path / "nothing").joinpath, reason="pack_signature_invalid")
     monkeypatch.setattr(pack, "current", lambda: nothing)
+    monkeypatch.setattr(apps, "_PATH", pack.part("apps.json"))
     monkeypatch.setattr(registry_snapshot, "SHIPPED", pack.part("registry_snapshot.jsonl.xz"))
     monkeypatch.setattr(registry_signals, "SHIPPED", pack.part("registry_signals.json.xz"))
     monkeypatch.setattr(marketplace, "CATALOG_PATH", pack.part("recommended_servers.json"))

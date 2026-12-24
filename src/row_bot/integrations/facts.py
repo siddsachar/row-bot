@@ -198,7 +198,10 @@ def mcp_setup(server: dict, cfg: dict) -> dict:
     destination = "Local process"
     if not local:
         try:
-            url = urlsplit(str(cfg.get("url", "")))  # Never its path: a link's path can hold a key.
+            # The person's own choice (a region, a tenant) once made; before that "*.example.com", never a template.
+            chosen = cfg.get("input_values") or {}
+            address = _PLACEHOLDER.sub(lambda found: str(chosen.get(found.group(0)[1:-1]) or "*"), str(cfg.get("url", "")))
+            url = urlsplit(address)  # Never its path: a link's path can hold a key.
             destination = f"{url.scheme}://{url.hostname or ''}" + (f":{url.port}" if url.port else "")
         except ValueError:
             destination = "Invalid connection destination"

@@ -386,3 +386,46 @@ def test_a_registry_listing_that_changed_or_went_away_is_answered_in_words_never
 
     answer = problem(ValueError(code))
     assert answer.status_code == 409 and json.loads(answer.body)["code"] == code
+
+
+@pytest.mark.parametrize(("chosen", "address"), [
+    ({}, "https://api.elevenlabs.io/v1/mcp"),  # Most accounts: nothing to change.
+    ({"region": "api.eu.residency"}, "https://api.eu.residency.elevenlabs.io/v1/mcp"),
+    ({"region": "api.example.test/x#"}, ""),
+])
+def test_a_region_is_chosen_by_name_and_only_that_address_is_signed_in_to(owner, monkeypatch, chosen, address):
+    from row_bot.application import client_mcp_auth
+    from row_bot.mcp_client import auth as auth_module
+    asked = []
+    monkeypatch.setattr(auth_module, "discover_sign_in",
+                        lambda url: asked.append(url) or {"required": True, "metadata": True, "cimd": True, "dcr": False})
+
+    def start_sign_in(**fields):
+        admissions.claim_command(fields["owner_id"], fields["command_id"], {"command_id": fields["command_id"], "type": "mcp.auth.start"}, "fixture")
+        return {"state": "starting", "authorization_url": None}
+    monkeypatch.setattr(client_mcp_auth, "execute_auth", start_sign_in)
+    monkeypatch.setattr(client_mcp_auth, "auth_status", lambda **_: {"state": "waiting", "message": "",
+                                                                     "authorization_url": "https://auth.example.test/authorize"})
+    secret_store._set_backend_for_tests(MemoryKeyring())
+    try:
+        facts.invalidate()
+        item_id, plan_id = "mcp:curated:elevenlabs-mcp", str(uuid4())
+        _, plan = api.read_item(owner_id="owner", item_id=item_id)
+        assert plan["consent"]["destinations"] == ["https://*.elevenlabs.io"]  # Never a template.
+        (region,) = next(s for s in plan["steps"] if s["type"] == "inputs")["inputs"]
+        assert region["choice_labels"] == ["US / global", "EU", "India", "Singapore"] and region["default"] == "api"
+        started = context(redirect_uri="http://127.0.0.1:1/api/v1/settings/mcp/auth/callback", inputs=chosen)
+        found = api.start_plan(started, plan_id=plan_id, item_id=item_id, digest=plan["digest"])
+        if not chosen:  # The default is shown, never assumed: another region is another account.
+            assert found["pause"] == "inputs" and not asked, found
+            assert next(s for s in found["steps"] if s["type"] == "inputs")["message"] == "Choose where your workspace is to continue."
+            found = plans.resume(context(redirect_uri=started.redirect_uri, inputs={"region": region["default"]}), plan_id)
+        assert found["pause"] == ("sign_in" if address else "inputs"), found
+        assert set(asked) == ({address} if address else set())
+        if address:
+            saved = next(cfg for cfg in config.read_saved_configuration().document["servers"].values()
+                         if (cfg.get("source") or {}).get("id") == "elevenlabs-mcp")
+            assert facts.mcp_setup({}, saved)["destination"] == address.removesuffix("/v1/mcp")
+            assert found["steps"][[s["type"] for s in found["steps"]].index("sign_in")]["sign_in"]["method"] == "oauth_cimd"
+    finally:
+        secret_store._set_backend_for_tests(None)

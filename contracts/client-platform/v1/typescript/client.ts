@@ -4374,6 +4374,7 @@ export type PlanDeviceCode = {
   "verification_uri_complete"?: string;
 };
 export type PlanInput = {
+  "choice_labels"?: Array<string>;
   "choices": Array<string>;
   "default": string;
   "description"?: string;
@@ -18630,6 +18631,7 @@ const wireDefs: Record<string, any> = {
 "PlanInput": {
 "additionalProperties": false,
 "properties": {
+"choice_labels": {"items":{"type":"string"},"maxItems":64,"title":"Choice Labels","type":"array"},
 "choices": {"items":{"type":"string"},"maxItems":64,"title":"Choices","type":"array"},
 "default": {"maxLength":1024,"title":"Default","type":"string"},
 "description": {"default":"","maxLength":512,"title":"Description","type":"string"},

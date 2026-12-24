@@ -13038,6 +13038,8 @@ class PlanInput(WireModel):
     template: str = Field(max_length=256)
     default: str = Field(max_length=1024)
     choices: list[str] = Field(max_length=64)
+    # What each choice is called ("EU"), in the same order; empty when the choices read well themselves.
+    choice_labels: list[str] = Field(default_factory=list, max_length=64)
     help_url: str = Field(max_length=2048)
     description: str = Field(default="", max_length=512)
     format: Literal["string", "number", "boolean", "filepath"] = "string"
