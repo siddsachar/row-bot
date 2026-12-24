@@ -3722,9 +3722,21 @@ class KnowledgeForgetCopies(WireModel):
     copies: list[KnowledgeForgetCopy] = Field(max_length=50)
 
 
+class KnowledgeForgetCopyReview(WireModel):
+    """What stays in the wiki vault when a forget's kept copy is deleted now; none when nothing does."""
+    command_id: UUID
+    vault: KnowledgeVaultLeaves | None = None
+
+
 class KnowledgeForgetCopyDeleted(WireModel):
+    """The kept copy is gone; by name, the vault's articles that stay for the person to delete, and the vault folders
+    that aren't connected, whose copies go once they are."""
     command_id: UUID
     status: Literal["deleted"]
+    stays: list[Annotated[str, StringConstraints(max_length=512)]] = Field(max_length=5)
+    away: list[Annotated[str, StringConstraints(max_length=512)]] = Field(max_length=5)
+    stays_count: int = Field(ge=0, le=9007199254740991)
+    away_count: int = Field(ge=0, le=9007199254740991)
 
 
 class KnowledgeCleanupResult(WireModel):

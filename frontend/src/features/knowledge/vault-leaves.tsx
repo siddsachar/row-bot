@@ -2,7 +2,7 @@ import type { KnowledgeMaintenanceReview } from '../../api/types';
 
 type Leaves = NonNullable<KnowledgeMaintenanceReview['vault']>;
 
-const named = (names: readonly string[], count: number) =>
+export const named = (names: readonly string[], count: number) =>
   names.join(', ') +
   (count > names.length ? ` and ${count - names.length} more` : '');
 

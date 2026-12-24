@@ -1683,6 +1683,10 @@ export interface ClientTransport {
     source: Wire.KnowledgeForgetSource,
     signal?: AbortSignal,
   ): Promise<Wire.KnowledgeForgetCopies>;
+  knowledgeForgetCopy?(
+    command: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.KnowledgeForgetCopyReview>;
   deleteKnowledgeForgetCopy?(
     command: string,
     signal?: AbortSignal,

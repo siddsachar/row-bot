@@ -1,6 +1,22 @@
 {
   "additionalProperties": false,
+  "description": "The kept copy is gone; by name, the vault's articles that stay for the person to delete, and the vault folders\nthat aren't connected, whose copies go once they are.",
   "properties": {
+    "away": {
+      "items": {
+        "maxLength": 512,
+        "type": "string"
+      },
+      "maxItems": 5,
+      "title": "Away",
+      "type": "array"
+    },
+    "away_count": {
+      "maximum": 9007199254740991,
+      "minimum": 0,
+      "title": "Away Count",
+      "type": "integer"
+    },
     "command_id": {
       "format": "uuid",
       "title": "Command Id",
@@ -10,11 +26,30 @@
       "const": "deleted",
       "title": "Status",
       "type": "string"
+    },
+    "stays": {
+      "items": {
+        "maxLength": 512,
+        "type": "string"
+      },
+      "maxItems": 5,
+      "title": "Stays",
+      "type": "array"
+    },
+    "stays_count": {
+      "maximum": 9007199254740991,
+      "minimum": 0,
+      "title": "Stays Count",
+      "type": "integer"
     }
   },
   "required": [
     "command_id",
-    "status"
+    "status",
+    "stays",
+    "away",
+    "stays_count",
+    "away_count"
   ],
   "title": "KnowledgeForgetCopyDeleted",
   "type": "object"
