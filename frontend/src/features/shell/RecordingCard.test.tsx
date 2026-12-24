@@ -405,12 +405,12 @@ it('never gives up reading a recording that may be running: it tries again, wait
   const recordings = io([view({ seconds: 3600 })]);
   const answer = recordings.load.getMockImplementation()!;
   let failures = 7;
-  recordings.load.mockImplementation(async (scope, signal) => {
+  recordings.load.mockImplementation(async () => {
     if (failures > 0) {
       failures -= 1;
       throw new Error('Row-Bot is not answering');
     }
-    return answer(scope, signal);
+    return answer();
   });
   renderCard(recordings);
   await act(async () => vi.advanceTimersByTimeAsync(0));
