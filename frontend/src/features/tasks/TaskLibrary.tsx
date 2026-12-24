@@ -529,95 +529,99 @@ export function SavedTasks({
       aria-busy={loading}
     >
       <header className="home-page-header workflow-header">
-        <h1>Workflows</h1>
-        <form
-          className="home-search"
-          role="search"
-          aria-label="Filter workflows"
-          onSubmit={(event) => {
-            event.preventDefault();
-            setFilter((value) => ({ ...value, query: draft.trim() }));
-          }}
-        >
-          <Search className="home-search-icon" size={14} aria-hidden />
-          <Input
-            type="search"
-            aria-label="Search workflows"
-            placeholder="Search workflows"
-            maxLength={256}
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
+        {/* New workflow and its neighbours keep their place whatever the count, filter or font beside them. */}
+        <div className="workflow-header-main">
+          <h1>Workflows</h1>
+          <form
+            className="home-search"
+            role="search"
+            aria-label="Filter workflows"
+            onSubmit={(event) => {
+              event.preventDefault();
+              setFilter((value) => ({ ...value, query: draft.trim() }));
+            }}
+          >
+            <Search className="home-search-icon" size={14} aria-hidden />
+            <Input
+              type="search"
+              aria-label="Search workflows"
+              placeholder="Search workflows"
+              maxLength={256}
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+            />
+            <IconButton
+              size="sm"
+              type="submit"
+              label="Search workflows"
+              tooltip={false}
+              className="home-search-submit"
+            >
+              <CornerDownLeft size={13} aria-hidden />
+            </IconButton>
+          </form>
+          <Segmented
+            label="Show workflows"
+            size="sm"
+            value={filter.state}
+            onChange={(state) => setFilter((value) => ({ ...value, state }))}
+            options={FILTERS}
           />
+          {page && (
+            <p className="home-caption" role="status">
+              {caption}
+            </p>
+          )}
+        </div>
+        <div className="workflow-header-actions">
           <IconButton
             size="sm"
-            type="submit"
-            label="Search workflows"
-            tooltip={false}
-            className="home-search-submit"
+            label="Refresh workflows"
+            disabled={loading}
+            onClick={() => {
+              // A refreshed list is what the person acts on next.
+              setActionError('');
+              setReload((value) => value + 1);
+            }}
           >
-            <CornerDownLeft size={13} aria-hidden />
+            <RefreshCw size={15} aria-hidden />
           </IconButton>
-        </form>
-        <Segmented
-          label="Show workflows"
-          size="sm"
-          value={filter.state}
-          onChange={(state) => setFilter((value) => ({ ...value, state }))}
-          options={FILTERS}
-        />
-        {page && (
-          <p className="home-caption" role="status">
-            {caption}
-          </p>
-        )}
-        <span className="home-page-header-spacer" />
-        <IconButton
-          size="sm"
-          label="Refresh workflows"
-          disabled={loading}
-          onClick={() => {
-            // A refreshed list is what the person acts on next.
-            setActionError('');
-            setReload((value) => value + 1);
-          }}
-        >
-          <RefreshCw size={15} aria-hidden />
-        </IconButton>
-        {onSetDeliveryDefaults && (
-          <DeliveryDefaults
-            defaults={deliveryDefaults}
-            options={deliveryOptions}
-            busy={Boolean(action)}
-            onSave={(ids) =>
-              invoke(
-                'delivery:save',
-                () => onSetDeliveryDefaults(ids),
-                'Workflow default delivery saved.',
-              )
-            }
-          />
-        )}
-        {headerMenu.length > 0 && (
-          <Menu
-            label="More workflow actions"
-            iconOnly
-            variant="ghost"
-            className="icon-action icon-action-sm"
-            actions={headerMenu}
-          >
-            <MoreHorizontal size={16} aria-hidden />
-          </Menu>
-        )}
-        {onCreate && (
-          <Button
-            ref={createButtonRef}
-            variant="primary"
-            className="small workflow-new"
-            onClick={onCreate}
-          >
-            New workflow
-          </Button>
-        )}
+          {onSetDeliveryDefaults && (
+            <DeliveryDefaults
+              defaults={deliveryDefaults}
+              options={deliveryOptions}
+              busy={Boolean(action)}
+              onSave={(ids) =>
+                invoke(
+                  'delivery:save',
+                  () => onSetDeliveryDefaults(ids),
+                  'Workflow default delivery saved.',
+                )
+              }
+            />
+          )}
+          {headerMenu.length > 0 && (
+            <Menu
+              label="More workflow actions"
+              iconOnly
+              variant="ghost"
+              className="icon-action icon-action-sm"
+              actions={headerMenu}
+            >
+              <MoreHorizontal size={16} aria-hidden />
+            </Menu>
+          )}
+          {onCreate && (
+            <Button
+              ref={createButtonRef}
+              variant="primary"
+              className="small workflow-new"
+              onClick={onCreate}
+            >
+              New workflow
+            </Button>
+          )}
+        </div>
       </header>
       {loading && <Skeleton label="Loading saved workflows" />}
       {error && (

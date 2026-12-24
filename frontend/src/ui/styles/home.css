@@ -759,13 +759,34 @@
   display: grid;
   gap: 16px;
 }
-/* The search gives way first, so the count arriving with the list never pushes New workflow to another line
-   under the pointer. */
-.workflow-header > .home-search {
+/* New workflow and its neighbours hold the top right from the first paint: the count, a filter or the app's font
+   arriving never moves them under the pointer. The title, search, filter and count wrap among themselves, the
+   search giving way first. */
+.workflow-header {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+.workflow-header-main {
+  display: flex;
+  flex: 1 1 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+  min-width: 0;
+  min-height: 32px;
+}
+.workflow-header-main > .home-search {
   flex: 1 1 160px;
   max-width: 280px;
 }
-.workflow-header > h1,
+.workflow-header-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  min-height: 32px;
+}
+.workflow-header-main > h1,
 .workflow-editor-view > .home-page-header > h1 {
   margin: 0;
   font-size: var(--text-17);
