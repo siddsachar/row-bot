@@ -538,7 +538,8 @@ export function DocumentJobs({
   }, [active, session]);
   const ask = state.review && CONFIRM[state.review.action];
   // An empty queue says nothing: the documents list below already does (U39).
-  if (state.batches && !items.length && !state.error) return null;
+  // Neither does one that hasn't loaded yet, so nothing moves the list down.
+  if (!items.length && !state.error) return null;
   // Finished uploads fold away under their own line: "Being added" counts only
   // what is still being added, and a finished one can still be cleared (C1).
   const working = items.filter((item) => !terminal.has(item.status));
@@ -627,35 +628,38 @@ export function DocumentJobs({
       </div>
     </div>
   );
+  const refresh = (
+    <IconButton
+      size="sm"
+      label="Refresh queue"
+      disabled={disabled}
+      onClick={() => invoke(session.load)}
+    >
+      <RefreshCw size={14} aria-hidden />
+    </IconButton>
+  );
+  // Only finished uploads left: their own line is enough.
+  const heading = working.length > 0 || Boolean(state.error);
   return (
     <section aria-label="Document ingestion queue" className="document-queue">
-      <div className="settings-divided document-queue-head">
-        <span>
-          {!state.batches
-            ? 'Documents being added'
-            : working.length
-              ? `Being added · ${working.length}`
-              : 'Nothing being added'}
-        </span>
-        {paused.length > 1 && (
-          <Button
-            variant="ghost"
-            className="settings-link"
-            disabled={disabled}
-            onClick={() => invoke(resumeAll)}
-          >
-            Resume all
-          </Button>
-        )}
-        <IconButton
-          size="sm"
-          label="Refresh queue"
-          disabled={disabled}
-          onClick={() => invoke(session.load)}
-        >
-          <RefreshCw size={14} aria-hidden />
-        </IconButton>
-      </div>
+      {heading && (
+        <div className="settings-divided document-queue-head">
+          <span>
+            {working.length ? `Being added · ${working.length}` : 'Uploads'}
+          </span>
+          {paused.length > 1 && (
+            <Button
+              variant="ghost"
+              className="settings-link"
+              disabled={disabled}
+              onClick={() => invoke(resumeAll)}
+            >
+              Resume all
+            </Button>
+          )}
+          {refresh}
+        </div>
+      )}
       {state.error && (
         <p role="alert" className="settings-divided document-queue-note">
           {state.error}
@@ -663,10 +667,13 @@ export function DocumentJobs({
       )}
       {working.map(row)}
       {finished.length > 0 && (
-        <details className="settings-divided document-queue-finished">
-          <summary>Finished · {finished.length}</summary>
-          {finished.map(row)}
-        </details>
+        <div className="settings-divided document-queue-finished">
+          <details>
+            <summary>Finished · {finished.length}</summary>
+            {finished.map(row)}
+          </details>
+          {!heading && refresh}
+        </div>
       )}
       {(state.batches?.next_cursor || state.selected.length > 0) && (
         <div className="settings-divided document-queue-foot">

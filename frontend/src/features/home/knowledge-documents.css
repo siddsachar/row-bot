@@ -64,7 +64,18 @@
   justify-content: flex-end;
 }
 
-.document-queue-finished > summary {
+.document-queue-finished {
+  position: relative;
+}
+
+/* With nothing being added, Refresh sits beside this line (it has no other). */
+.document-queue-finished > .icon-button {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+}
+
+.document-queue-finished summary {
   cursor: pointer;
   color: var(--text-secondary);
   font-size: var(--text-13);
