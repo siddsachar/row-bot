@@ -1,0 +1,129 @@
+"""Row-Bot backs up when asked in a chat (row_bot_update_setting 'back_up_now'): the same backup as Settings › Data's
+Back up, into the workspace's Backups folder on this computer and nowhere else, approved by the chat's level. Its
+Undo deletes the one file it made, and only while it's still that file.
+"""
+from __future__ import annotations
+
+import zipfile
+from pathlib import Path
+
+import pytest
+
+from row_bot import self_settings
+from row_bot.application import client_data_backup as data
+from row_bot.application import profile_backup
+from tests.subsystem.tools.test_row_bot_update_setting import level, person  # noqa: F401
+
+pytestmark = pytest.mark.subsystem
+
+SECRET = "sk-SYNTHETIC-never-archived"
+
+
+@pytest.fixture
+def places(tmp_path, monkeypatch):
+    profile = tmp_path / "profile"
+    profile.mkdir()
+    (profile / "tools_config.json").write_text('{"enabled": ["web_search"]}', encoding="utf-8")
+    (profile / "api_keys.json").write_text(f'{{"openai": "{SECRET}"}}', encoding="utf-8")
+    workspace = tmp_path / "Row-Bot"
+    workspace.mkdir()
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(profile))
+    monkeypatch.setattr("row_bot.agent.clear_agent_cache", lambda: None)
+    monkeypatch.setattr(data, "_workspace", lambda: workspace)
+    data._JOB.clear()
+    yield profile, workspace / "Backups"
+    data._JOB.clear()
+
+
+def _undo(answer: str) -> tuple[str, str]:
+    found = self_settings.parse_undo(answer)
+    assert found is not None, answer
+    return self_settings.undo(found["setting"], found["value"], found["now"])
+
+
+def test_back_up_now_writes_one_local_zip_as_settings_does_and_says_where(places, level, person):  # noqa: F811
+    profile, backups = places
+
+    answer = self_settings.change("back_up_now", "now")
+
+    [card] = person["cards"]
+    assert card["label"] == "Back up now" and card["change"]["where"] == "Settings › Data › Back up and restore"
+    [made] = list(backups.iterdir())
+    assert answer.startswith(f"Backed up to Row-Bot › Backups › {made.name} on this computer")
+    with zipfile.ZipFile(made) as archive:
+        assert not any(SECRET.encode() in archive.read(name) for name in archive.namelist())
+    view = data.read_state()
+    assert view["job"]["status"] == "completed" and view["last_backup_name"] == made.name
+
+
+def test_its_undo_deletes_only_the_file_it_made(places, level, person):  # noqa: F811
+    profile, backups = places
+    earlier = profile_backup.create_backup(profile, backups)["path"]  # Made from Settings › Data.
+    (backups / "notes.txt").write_text("the person's own", encoding="utf-8")
+
+    answer = self_settings.change("back_up_now", "now")
+    made = [path for path in backups.iterdir() if str(path) != earlier and path.suffix == ".zip"]
+    assert len(made) == 1
+
+    status, words = _undo(answer)
+
+    assert status == "undone" and words.startswith("Undone: deleted the backup Row-Bot made")
+    assert not made[0].exists()
+    assert sorted(path.name for path in backups.iterdir()) == sorted(["notes.txt", Path(earlier).name])
+    assert data.read_state()["last_backup_name"] is None, "the page no longer offers a backup that's gone"
+
+
+def test_its_undo_leaves_a_file_that_changed_since(places, level, person):  # noqa: F811
+    _profile, backups = places
+    answer = self_settings.change("back_up_now", "now")
+    [made] = list(backups.iterdir())
+    made.write_bytes(made.read_bytes() + b"more")
+
+    status, _words = _undo(answer)
+
+    assert status != "undone" and made.exists()
+
+
+@pytest.mark.parametrize("place", ["D:/OneDrive/Backups", "s3://bucket/row-bot", "google drive", "~/Dropbox"])
+def test_row_bot_backs_up_nowhere_else(places, level, person, place):  # noqa: F811
+    _profile, backups = places
+
+    answer = self_settings.change("back_up_now", place)
+
+    assert "backs up nowhere else" in answer
+    assert person["cards"] == [] and not backups.exists()
+
+
+def test_the_undo_value_never_deletes_another_file(places, level, person):  # noqa: F811
+    profile, backups = places
+    earlier = profile_backup.create_backup(profile, backups)
+    for value in (f"delete:{earlier['name']}", "delete:" + "0" * 32, "delete:../profile"):
+        assert "left alone" in self_settings.change("back_up_now", value)
+    assert (backups / earlier["name"]).exists() and person["cards"] == []
+
+
+def test_a_backup_already_running_is_said_and_none_is_added(places, level, person):  # noqa: F811
+    _profile, backups = places
+    data._JOB.update(kind="backup", status="running")
+
+    answer = self_settings.change("back_up_now", "now")
+
+    assert answer == "A backup or restore is already running; Settings › Data shows it."
+    assert not backups.exists() or not any(backups.iterdir())
+
+
+def test_with_no_workspace_folder_nothing_is_asked_or_made(places, level, person, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(data, "_workspace", lambda: None)
+
+    answer = self_settings.change("back_up_now", "now")
+
+    assert "no workspace folder" in answer and "/settings/system#workspace-folder" in answer
+    assert person["cards"] == []
+
+
+def test_a_declined_backup_makes_nothing(places, level, person):  # noqa: F811
+    _profile, backups = places
+    person["answer"] = False
+
+    assert self_settings.change("back_up_now", "now") == "No backup was made."
+    assert not backups.exists()

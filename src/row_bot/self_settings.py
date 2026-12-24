@@ -88,6 +88,7 @@ class Change:
     cancelled: str
     setup: dict | None = None
     question: str = ""  # A download's card asks this, as Row-Bot's other download cards do.
+    undone: str = ""  # What the person's Undo says when it ran this change (else "… is back to …").
 
 
 @dataclass(frozen=True)
@@ -630,6 +631,70 @@ def _prepare_run_dream(setting: Setting, value: str) -> Change:
     return _change(setting, None, Value("now", "Run now"), apply, title="Run the Dream Cycle now",
                    description="Tidy up memory now instead of waiting for its hours.",
                    cancelled="Dream cycle run cancelled.")
+
+
+_UNDO_BACKUP = "delete:"
+_BACKUP_TOKEN = re.compile(r"[a-f0-9]{32}")
+
+
+def _prepare_back_up_now(setting: Setting, value: str) -> Change:
+    """Back up now, asked in a chat: the same local backup as Settings › Data's, into the workspace's Backups folder
+    on this computer, never anywhere else (no value names a place). Its Undo deletes the one file it made."""
+    import uuid
+    from dataclasses import replace
+
+    from row_bot.application import client_data_backup as backups
+    from row_bot.application.client_platform import ClientPlatformError
+
+    text = value.strip()
+    if text.lower().startswith(_UNDO_BACKUP):
+        token = text[len(_UNDO_BACKUP):].strip().lower()
+        found = backups.backup_made(token) if _BACKUP_TOKEN.fullmatch(token) else None
+        if found is None:
+            raise SettingRefused("That backup isn't there as Row-Bot made it any more, so it's left alone.")
+
+        def delete() -> str:
+            if not backups.delete_backup_made(token):
+                raise SettingRefused("That backup changed or went since, so it's left alone.")
+            return f"Deleted the backup Row-Bot made, {found['name']}."
+
+        undo = _change(setting, Value(token, found["name"]), Value("deleted", "Deleted"), delete,
+                       title="Delete the backup Row-Bot made", description=f"Delete {found['name']}, which Row-Bot "
+                       "made when asked: only that file.", cancelled="The backup was kept.")
+        return replace(undo, undone=f"Undone: deleted the backup Row-Bot made, {found['name']}.")
+    if text.lower() not in {"", "now", "yes", "on", "back up", "backup"}:
+        raise SettingRefused("Use 'now' to back up into the Backups folder on this computer; Row-Bot backs up "
+                             "nowhere else.")
+    folder = backups._folder_words()
+    if backups._workspace() is None:  # Nothing is made before it's approved, the Backups folder included.
+        raise SettingRefused("There's no workspace folder to keep backups in. The person chooses one in "
+                             "[Workspace folder](/settings/system#workspace-folder).")
+    token = uuid.uuid4().hex
+
+    def apply() -> str:
+        try:
+            made = backups.back_up_and_wait(token)
+        except ClientPlatformError as error:
+            if error.code == "data_job_running":
+                raise SettingRefused("A backup or restore is already running; Settings › Data shows it.") from None
+            raise
+        if not made:
+            return (f"The backup didn't finish ({backups.job_code() or 'backup_failed'}). Settings › Data says "
+                    "what happened.")
+        return (f"Backed up to {made['folder']} › {made['name']} on this computer ({_size_words(made['size'])}). "
+                "Keys and passwords are never in a backup.")
+
+    return _change(setting, Value(_UNDO_BACKUP + token, "No new backup"), Value(token, f"A new backup in {folder}"),
+                   apply, title="Back up now",
+                   description=f"Back up Row-Bot's data now into a zip in {folder} on this computer, as Settings › "
+                               "Data does. Keys and passwords are never in it.",
+                   cancelled="No backup was made.")
+
+
+def _size_words(size: int) -> str:
+    from row_bot.disk_space import size_words
+
+    return size_words(size)
 
 
 def _log_now() -> Value:
@@ -1677,6 +1742,9 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("search_model", "Search model", "documents", "Documents", "embedding", "download",
             "'now' downloads the local model that searches documents and memory, when it isn't there",
             _prepare_search_model),
+    Setting("back_up_now", "Back up and restore", "data", "Data", "backup", "preference",
+            "'now' backs up Row-Bot's data into a zip in the workspace's Backups folder on this computer (never "
+            "anywhere else); its Undo deletes only the file it made", _prepare_back_up_now),
     Setting("log_detail", "Log detail", "system", "System", "logging.level", "preference",
             "debug, info, warning or error", _prepare_log_detail, _log_now),
     Setting("open_logs", "Log detail", "system", "System", "logging.level", "repair",
@@ -1892,7 +1960,7 @@ def undo(setting_id: str, value: str, now: str) -> tuple[str, str]:
     except Exception as exc:
         logger.warning("Undoing %s failed", setting_id, exc_info=True)
         return "unavailable", f"Couldn't undo {proposed.label}: {exc}"
-    return "undone", f"Undone: {proposed.label} is back to {proposed.after.words}."
+    return "undone", proposed.undone or f"Undone: {proposed.label} is back to {proposed.after.words}."
 
 
 def turn_on(name: str, label: str, why: str) -> bool:

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import logging
 import os
 import re
@@ -100,12 +101,8 @@ def _backups_folder() -> Path:
 
 
 def _folder_words() -> str:
-    try:
-        from row_bot.application.conversation_creation import configured_workspace_root
-
-        return f"{configured_workspace_root().name} › {_BACKUPS_FOLDER}"
-    except Exception:
-        return _BACKUPS_FOLDER
+    root = _workspace()
+    return f"{root.name} › {_BACKUPS_FOLDER}" if root is not None else _BACKUPS_FOLDER
 
 
 def _job_view() -> dict | None:
@@ -151,16 +148,20 @@ def _sign_ins(value) -> list[dict]:
     ][:100]
 
 
-def _start(kind: str, work: Callable[[], dict]) -> None:
+def _start(kind: str, work: Callable[[], dict], *, wait: bool = False) -> dict:
+    """Run one backup or restore at a time, as the page's job: in the background, or with *wait* in this thread
+    (a backup asked for in a chat), returning what it made ({} when it failed; the job says why)."""
     with _LOCK:
         if _JOB.get("status") == "running":
             raise ClientPlatformError("data_job_running")
         _JOB.clear()
         _JOB.update(kind=kind, status="running", started_at=datetime.now().isoformat(timespec="seconds"))
+    made: dict = {}
 
     def run() -> None:
         try:
             outcome = work()
+            made.update(outcome)
             with _LOCK:
                 _JOB.update(status="completed", finished_at=datetime.now().isoformat(timespec="seconds"),
                             name=outcome.get("name"),
@@ -177,7 +178,11 @@ def _start(kind: str, work: Callable[[], dict]) -> None:
                 _JOB.update(status="failed", code=f"{kind}_failed",
                             finished_at=datetime.now().isoformat(timespec="seconds"))
 
+    if wait:
+        run()
+        return made
     threading.Thread(target=run, name=f"row-bot-data-{kind}", daemon=True).start()
+    return {}
 
 
 def _review_id(path: Path, info: dict) -> str:
@@ -236,6 +241,80 @@ def backup() -> None:
     folder = _backups_folder()
     data = _data_dir()
     _start("backup", lambda: profile_backup.create_backup(data, folder, outside=(folder.parent,)))
+
+
+_MADE_FILE = "chat_backups.json"  # The backups made when asked in a chat, by their change's token, for its Undo.
+_MADE_KEPT = 20
+
+
+def _made() -> dict:
+    try:
+        value = json.loads((_data_dir() / _MADE_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def back_up_and_wait(token: str) -> dict:
+    """Back up now, asked in a chat: the same backup as the page's Back up, into the same local Backups folder, run
+    here so the answer can say what it made. The page shows it running, and one already running refuses. What it
+    made is kept under *token*, so its Undo deletes that file and nothing else. {} when it failed (``job_code``)."""
+    folder = _backups_folder()
+    data = _data_dir()
+    made = _start("backup", lambda: profile_backup.create_backup(data, folder, outside=(folder.parent,)), wait=True)
+    target = folder / str(made.get("name") or "")
+    if not made.get("name") or target.is_symlink() or not target.is_file():
+        return {}
+    stat = target.stat()
+    record = {"name": target.name, "size": stat.st_size, "mtime_ns": stat.st_mtime_ns}
+    with _LOCK:
+        kept = _made()
+        kept[token] = record
+        for old in list(kept)[:-_MADE_KEPT]:
+            kept.pop(old, None)
+        (data / _MADE_FILE).write_text(json.dumps(kept, indent=2), encoding="utf-8")
+    return {**record, "folder": _folder_words()}
+
+
+def job_code() -> str:
+    with _LOCK:
+        return str(_JOB.get("code") or "")
+
+
+def backup_made(token: str) -> dict | None:
+    """The backup a chat's Back up now made under *token*, while that very file is still there unchanged."""
+    record = _made().get(token)
+    if not isinstance(record, dict) or not isinstance(record.get("name"), str):
+        return None
+    try:
+        folder = _backups_folder()
+    except ClientPlatformError:
+        return None
+    target = folder / record["name"]
+    if (target.is_symlink() or not target.is_file() or target.resolve().parent != folder.resolve()
+            or target.name != Path(record["name"]).name):
+        return None
+    stat = target.stat()
+    if (stat.st_size, stat.st_mtime_ns) != (record.get("size"), record.get("mtime_ns")):
+        return None  # Not the file it made any more.
+    return {**record, "path": target}
+
+
+def delete_backup_made(token: str) -> bool:
+    """Undo a chat's Back up now: delete the one file it made, only while it's still that file; nothing else."""
+    found = backup_made(token)
+    if found is None:
+        return False
+    found["path"].unlink()
+    data = _data_dir()
+    with _LOCK:
+        kept = _made()
+        kept.pop(token, None)
+        (data / _MADE_FILE).write_text(json.dumps(kept, indent=2), encoding="utf-8")
+        state = profile_backup.backup_state(data)
+        if state.get("name") == found["name"]:  # The page no longer offers a backup that's gone.
+            (data / profile_backup.STATE_FILE).unlink(missing_ok=True)
+    return True
 
 
 def cancel_restore() -> bool:
