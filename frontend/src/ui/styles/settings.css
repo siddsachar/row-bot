@@ -2639,11 +2639,24 @@
 .settings-wiki-tidy code {
   overflow-wrap: anywhere;
 }
+.settings-wiki-notes {
+  display: grid;
+  gap: var(--space-2);
+  padding: 0;
+  list-style: none;
+}
 .settings-wiki-notes li {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
+}
+.settings-wiki-notes li > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.settings-wiki-notes li > button {
+  flex: none;
 }
 
 /* Buddy. */
