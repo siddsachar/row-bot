@@ -4221,8 +4221,9 @@ export default function Conversation({
             leading={headerLeading}
             incognito={incognito}
             workingOn={workingOn}
+            // A phone's Waiting strip already says it, under the chat.
             waiting={
-              id ? (
+              id && !phone ? (
                 <WaitingChip
                   conversationId={id}
                   waits={waits.waits}
@@ -4830,7 +4831,11 @@ export default function Conversation({
             />
             {/* Conversation details list the waits while they show. */}
             {!detailsShown && (
-              <WaitsStrip conversationId={id ?? ''} waits={waits} />
+              <WaitsStrip
+                conversationId={id ?? ''}
+                waits={waits}
+                compact={phone}
+              />
             )}
             <div
               className="composer-field"
