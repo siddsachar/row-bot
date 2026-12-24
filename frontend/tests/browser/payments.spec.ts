@@ -156,8 +156,20 @@ for (const [size, viewport] of [
     page,
   }, info) => {
     await page.setViewportSize(viewport);
-    // Link's sign-in page opens in the person's browser: never reached here.
-    await page.context().route(/link\.example/, (route) => route.abort());
+    // Link's sign-in page opens in a new tab the person's click asks for:
+    // noted here, never fetched. (Under phone emulation Playwright hears the
+    // new tab's first request, an outside address, which no test may ask for.)
+    await page.addInitScript(() => {
+      const follow = HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) {
+        if (this.target === '_blank' && this.origin !== location.origin) {
+          const seen = window as unknown as { opened?: string[] };
+          seen.opened = [...(seen.opened ?? []), this.href];
+          return;
+        }
+        follow.call(this);
+      };
+    });
     await preview(page, { on: true, history: true, link: 'signed_out' });
     await openPayments(page);
 
@@ -183,6 +195,12 @@ for (const [size, viewport] of [
 
     await page.getByRole('button', { name: 'Sign in to Link' }).click();
     await expect(page.getByText('brave-otter-42')).toBeVisible();
+    // The person's click opened Link's own page, and nothing else.
+    expect(
+      await page.evaluate(
+        () => (window as unknown as { opened?: string[] }).opened ?? [],
+      ),
+    ).toEqual(['https://link.example/device']);
     await page.getByText('brave-otter-42').scrollIntoViewIfNeeded();
     await shoot(page, info, 'payments-link-sign-in');
   });
