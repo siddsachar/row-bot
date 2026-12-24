@@ -100,28 +100,139 @@ def test_a_document_being_removed_keeps_its_folder_for_the_removal(library, monk
 
 @pytest.mark.slow  # The whole way a document goes, then a rebuild of search.
 def test_rebuilding_search_works_without_any_processing_copy(library, tmp_path, monkeypatch):
-    """A new search model rebuilds search from the vault's copies of each document, never from ``work``.
-
-    The vault's copy is taken from the saved source (``extract_document_job``), so it is put here from the
-    kept source the same way, after processing has finished and left no ``work`` folder.
-    """
-    import shutil
-
+    """A new search model rebuilds search from the vault's copies of each document, never from ``work``."""
     import row_bot.documents as documents
     import row_bot.wiki_vault as wiki_vault
     from tests.subsystem.knowledge_graph.test_document_index_shards import FakeEmbeddings
 
+    wiki_vault.set_vault_path(str(tmp_path / "vault"))
+    wiki_vault.set_enabled(True)
+    monkeypatch.setattr(wiki_vault, "is_enabled", lambda: True)  # The providers fixture keeps it off.
     client, owner = library
     batch = add(client, owner, ["field-guide.txt"], through=work)
     (job,) = owner.list_jobs(batch)
     assert job.status == "completed" and not (owner.work_root / job.id).exists()
-    wiki_vault.set_vault_path(str(tmp_path / "vault"))
-    wiki_vault.set_enabled(True)
-    raw = tmp_path / "vault" / "raw"
-    raw.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(owner.completed_root / job.id / job.stored_name, raw / job.stored_name)
+    assert (tmp_path / "vault" / "raw" / job.stored_name).is_file()
 
     monkeypatch.setattr(documents, "get_embedding_model", lambda config=None: FakeEmbeddings())
     assert documents.rebuild_vector_store_from_vault() == 1
     manifest = document_index.read_corpus_manifest(documents.DOCUMENT_INDEX_DIR)
     assert len(manifest["documents"]) == 1
+
+
+class _StandInLoader:
+    """Any document type's parser, standing in: its bytes as one page of text."""
+
+    def __init__(self, path: str) -> None:
+        self.path = path
+
+    def lazy_load(self):
+        from langchain_core.documents import Document
+
+        from pathlib import Path
+
+        yield Document(page_content=Path(self.path).read_bytes().decode("latin-1"), metadata={"page": 0})
+
+
+@pytest.fixture
+def any_type(monkeypatch):
+    from row_bot.documents import DocumentLoader
+
+    for extension in list(DocumentLoader.supported_file_types):
+        monkeypatch.setitem(DocumentLoader.supported_file_types, extension, _StandInLoader)
+    return sorted(DocumentLoader.supported_file_types)
+
+
+@pytest.mark.slow  # Each type the whole way, with the vault off and on.
+@pytest.mark.parametrize("vault", ["off", "on"])
+def test_every_type_of_document_keeps_its_source_whole_before_its_processing_copy_goes(
+        library, any_type, vault, tmp_path, monkeypatch):
+    """Every document reaches ``work`` the same way, by the Documents upload, whatever its type. Before the copy
+    goes, the document's saved copy is whole, and with the vault on so is the vault's copy."""
+    import hashlib
+
+    import row_bot.wiki_vault as wiki_vault
+
+    if vault == "on":
+        wiki_vault.set_vault_path(str(tmp_path / "vault"))
+        wiki_vault.set_enabled(True)
+        monkeypatch.setattr(wiki_vault, "is_enabled", lambda: True)  # The providers fixture keeps it off.
+    client, owner = library
+    names = [f"kind{extension}" for extension in any_type]
+    batch = add(client, owner, names, through=work)
+    for job in owner.list_jobs(batch):
+        assert job.status == "completed", job.original_name
+        saved = owner.completed_root / job.id / job.stored_name
+        assert hashlib.sha256(saved.read_bytes()).hexdigest() == job.content_sha256
+        if vault == "on":
+            raw = tmp_path / "vault" / "raw" / job.stored_name
+            assert hashlib.sha256(raw.read_bytes()).hexdigest() == job.content_sha256
+        assert not (owner.work_root / job.id).exists(), job.original_name
+
+
+@pytest.mark.parametrize("damage", ["missing", "changed"])
+def test_a_processing_copy_stays_while_the_kept_source_isnt_whole(library, damage):
+    client, owner = library
+    (job,) = owner.list_jobs(add(client, owner, ["atlas.txt"]))
+    folder = owner.work_root / job.id
+    folder.mkdir(parents=True, exist_ok=True)
+    saved = owner.completed_root / job.id / job.stored_name
+    if damage == "missing":
+        saved.unlink()
+    else:
+        saved.write_bytes(b"x" * job.size_bytes)  # Same size, other bytes.
+    assert owner.drop_finished_work(job.id) is False
+    assert folder.is_dir()
+
+
+def _link(link, target) -> None:
+    import os
+
+    try:
+        os.symlink(target, link, target_is_directory=True)
+    except OSError:
+        if os.name != "nt":
+            raise
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+
+
+@pytest.mark.parametrize("where", ["inside", "itself"])
+def test_a_link_in_or_as_the_processing_folder_is_never_followed(library, tmp_path, where):
+    """A junction (Windows) or symlink planted in ``work/<job>``, or standing for it, pointing at a folder outside:
+    nothing is deleted, and the outside folder is untouched."""
+    client, owner = library
+    (job,) = owner.list_jobs(add(client, owner, ["map.txt"]))
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "theirs.txt").write_text("keep", encoding="utf-8")
+    folder = owner.work_root / job.id
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    if where == "inside":
+        folder.mkdir()
+        _link(folder / "index", outside)
+    else:
+        _link(folder, outside)
+    assert owner.drop_finished_work(job.id) is False
+    assert (outside / "theirs.txt").read_text(encoding="utf-8") == "keep"
+    assert folder.exists()
+
+
+def test_a_backup_made_after_the_copy_went_holds_no_processing_folder(library, tmp_path):
+    """Export: Settings › Data › Back up writes the data folder into a zip, leaving out ``document_ingestion``
+    (``profile_restore.LOCAL_ENTRIES``): it never read the processing copy, and works the same once it's gone."""
+    import zipfile
+
+    from row_bot.application import profile_backup
+    from row_bot.data_paths import get_row_bot_data_dir
+
+    client, owner = library
+    (job,) = owner.list_jobs(add(client, owner, ["ledger.txt"]))
+    (owner.work_root / job.id).mkdir(parents=True, exist_ok=True)
+    assert owner.drop_finished_work(job.id) is True
+    made = profile_backup.create_backup(get_row_bot_data_dir(), tmp_path / "backups")
+    with zipfile.ZipFile(made["path"]) as archive:
+        members = archive.namelist()
+    assert members, "a backup holds the rest of the data folder"
+    assert not [name for name in members if "document_ingestion" in name]

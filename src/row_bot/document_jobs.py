@@ -1560,6 +1560,11 @@ class DocumentJobService:
         reads the vault's copies, so nothing reads the folder again. It goes only for a completed job whose
         searchable record is saved and whose removal isn't under way; a failed, paused or unfinished job keeps
         it for its retry. Called once the parser's snapshot is closed (Windows holds it open while parsing).
+
+        Two more guards, since it deletes. The kept source must be there, whole: the document's saved copy and,
+        with the vault on, the vault's copy, each with the size and hash the job recorded; otherwise the
+        folder stays. And only a real folder directly in ``work``, holding no link or junction, is deleted:
+        nothing is followed, and nothing outside ``work`` can be reached.
         """
         with self._write_lock:
             try:
@@ -1571,12 +1576,56 @@ class DocumentJobService:
             with contextlib.closing(self._connect()) as conn, conn:
                 if conn.execute("SELECT 1 FROM document_records WHERE document_id=?", (job_id,)).fetchone() is None:
                     return False
+            folder = self.work_root / job_id
+            if pathlib.Path(job_id).name != job_id or job_id in {".", ".."}:
+                return False
+            if not folder.exists() and not folder.is_symlink() and not os.path.isjunction(folder):
+                return True  # Already gone.
+            if not self._plain_folder(folder):
+                logger.warning("A finished document's processing folder holds a link, so it stays")
+                return False
+            missing = self._kept_source_missing(job)
+            if missing:
+                logger.warning("A finished document's processing copy stays: its %s copy isn't whole", missing)
+                return False
             try:
-                self._remove_owned_tree(self.work_root / job_id, self.work_root)
-            except (OSError, DocumentJobError):
+                shutil.rmtree(folder)
+            except OSError:
                 logger.warning("A finished document's processing copy couldn't be deleted yet", exc_info=True)
                 return False
         return True
+
+    def _plain_folder(self, folder: pathlib.Path) -> bool:
+        """A real folder directly in ``work`` (not a link or junction), holding no link or junction anywhere."""
+        def linked(path: pathlib.Path) -> bool:
+            return path.is_symlink() or os.path.isjunction(path)
+
+        if linked(folder) or not folder.is_dir() or folder.parent != self.work_root or linked(self.work_root):
+            return False
+        for parent, names, files in os.walk(folder):
+            if any(linked(pathlib.Path(parent) / name) for name in (*names, *files)):
+                return False
+        return True
+
+    def _kept_source_missing(self, job: DocumentJob) -> str:
+        """Which kept copy of a finished document isn't whole ("" when both are): its saved copy in ``completed``
+        and, with the vault on, the vault's copy in ``raw``."""
+        kept = [("saved", self.completed_root / job.id / job.stored_name)]
+        try:
+            from row_bot import wiki_vault
+
+            if wiki_vault.is_enabled():
+                kept.append(("vault", wiki_vault.get_vault_path() / "raw" / job.stored_name))
+        except Exception:
+            return "vault"
+        for name, path in kept:
+            try:
+                if (path.is_symlink() or not path.is_file() or path.stat().st_size != job.size_bytes
+                        or self._source_hash(path) != job.content_sha256):
+                    return name
+            except OSError:
+                return name
+        return ""
 
     def mark_completed(self, job_id: str, *, validate: Callable[[], None] | None = None) -> DocumentJob:
         initial = self.get_job(job_id)
