@@ -1,10 +1,19 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ClientController } from '../../api/controller';
 import { FixtureTransport } from '../../api/fixtures';
+import type { LiveUpdates } from '../../api/live-updates';
 import type { ProjectView } from '../../api/types';
+import { provideLive } from '../../live';
 import { createFakePlatform } from '../../platform/fake';
 import { RuntimeContext } from '../../runtime';
 import { OverlayProvider } from '../../ui/overlays';
@@ -18,7 +27,9 @@ import ProjectPage from './ProjectPage';
 // Projects (5.6 P4): a project's Documents card, against the fixture client.
 
 const clients: ClientController[] = [];
+const NO_LIVE = { subscribe: () => () => {} } as unknown as LiveUpdates;
 afterEach(() => {
+  provideLive(NO_LIVE);
   clients.splice(0).forEach((controller) => controller.dispose());
 });
 
@@ -134,6 +145,48 @@ it('an empty Documents card says what it is for and offers Add from Knowledge an
     within(card).getByRole('button', { name: 'Add from Knowledge' }),
   ).toBeVisible();
   expect(within(card).getByRole('button', { name: 'Upload' })).toBeVisible();
+});
+
+it('reads again when projects change, but never once its project is gone; Undo brings it back', async () => {
+  // The server's `projects` live update, sent by hand.
+  const heard = new Set<() => void>();
+  provideLive({
+    subscribe: (topic: string, listener: () => void) => {
+      if (topic !== 'projects') return () => {};
+      heard.add(listener);
+      return () => heard.delete(listener);
+    },
+  } as unknown as LiveUpdates);
+  const changed = () =>
+    act(async () => heard.forEach((listener) => listener()));
+  const { transport, card } = await setup();
+  await within(card).findByRole('button', { name: 'Add from Knowledge' });
+  const read = vi.spyOn(transport, 'listProjectDocuments');
+
+  // Another window adds a document.
+  const [first] = transport.knowledgeDocuments;
+  await transport.addProjectDocuments('p-writing', {
+    document_ids: [first.id],
+  });
+  await changed();
+  expect(await within(card).findByText(first.name)).toBeVisible();
+  expect(read).toHaveBeenCalled();
+
+  // The project is deleted while its page is open.
+  read.mockClear();
+  await transport.deleteProject('p-writing', { delete_chats: false });
+  await changed();
+  expect(await screen.findByText('Project not found')).toBeVisible();
+  expect(read).not.toHaveBeenCalled();
+
+  await transport.restoreProject('p-writing');
+  await changed();
+  expect(
+    await within(
+      await screen.findByRole('region', { name: 'Documents' }),
+    ).findByText(first.name),
+  ).toBeVisible();
+  await waitFor(() => expect(read).toHaveBeenCalled());
 });
 
 it('adds two documents from Knowledge in one go and lists them', async () => {
