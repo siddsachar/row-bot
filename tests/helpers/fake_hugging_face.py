@@ -7,7 +7,7 @@ Serves the repository (``/api/models/<repo>/revision/<rev>``), its file list (``
 (``/<repo>/resolve/<commit>/<file>``, HEAD and GET, with the headers the real Hub sends). ``fail`` names files
 whose download is cut off part way through, as a dropped connection does, that many times each; ``gets`` counts the GETs
 of each file, so a test can see which files a second download fetched again. ``agents`` keeps each request's
-User-Agent and ``paths`` its path: like the real Hub it serves the list of AI coding agents its library asks for.
+User-Agent, ``tokens`` its Authorization and ``paths`` its path: like the real Hub it serves the list of AI coding agents its library asks for.
 """
 
 from __future__ import annotations
@@ -33,6 +33,7 @@ class FakeHub:
     fail: Counter = field(default_factory=Counter)
     gets: Counter = field(default_factory=Counter)
     agents: list[str] = field(default_factory=list)
+    tokens: list[str] = field(default_factory=list)
     paths: list[str] = field(default_factory=list)
     lock: threading.Lock = field(default_factory=threading.Lock)
 
@@ -99,6 +100,7 @@ def fake_hub(*, files: dict[str, bytes], repo_id: str = "fake-org/fake-search-mo
 
         def _keep(self) -> None:
             state.agents.append(self.headers.get("User-Agent", ""))
+            state.tokens.append(self.headers.get("Authorization", ""))
             state.paths.append(unquote(urlsplit(self.path).path))
 
         def do_HEAD(self) -> None:

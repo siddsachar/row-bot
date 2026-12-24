@@ -113,6 +113,22 @@ def test_a_search_model_download_asks_only_for_its_files_and_loading_it_asks_for
     assert not (tmp_path / "hf" / ".agent_harnesses.json").exists()
 
 
+def test_learnings_calls_report_nothing_even_when_the_library_was_loaded_first(tmp_path):
+    """As its results are read from the person's private repository, with their own sign-in and no other token."""
+    script = """
+        import os
+        import huggingface_hub.constants
+
+        from row_bot.learning.remote import hub
+        hub.ENDPOINT = os.environ["HF_ENDPOINT"]
+        print(hub.HfHub(lambda: "sign-in").read_text("me/results", "model", "manifest.json"))
+    """
+    with fake_hub(files={"manifest.json": b"whole"}, repo_id="me/results") as hub:
+        assert _row_bot(tmp_path, script, HF_ENDPOINT=hub.url, HF_TOKEN="found-on-the-computer").split() == ["whole"]
+    _asked_only_for(hub, "me/results")
+    assert set(hub.tokens) == {"Bearer sign-in"}
+
+
 @pytest.mark.slow
 def test_the_real_libraries_ask_only_for_the_models_files_when_they_load_them(tmp_path):
     """faster-whisper's own download, and a tiny real search model downloaded, loaded and asked for a vector."""
