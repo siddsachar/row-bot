@@ -39,7 +39,7 @@ import {
   useShellSettled,
 } from '../../shell-settled';
 import { useOverlay } from '../../ui/overlays';
-import { fitField, useTouchFirst } from '../../ui/use-media';
+import { fitField, stableGutterWidth, useTouchFirst } from '../../ui/use-media';
 import {
   applyComposerEdit,
   enterEdit,
@@ -918,10 +918,13 @@ export default function Conversation({
     const transcript = transcriptRef.current;
     const workspace = chatWorkspaceRef.current;
     if (!transcript || !workspace) return;
+    // A hidden chat (Home, a route) measures 0, and the composer would then
+    // move by the gutter in the frame the chat is shown. Its gutter is
+    // stable, so a hidden chat takes the width a stable gutter reserves.
     const measure = () =>
       workspace.style.setProperty(
         '--transcript-scrollbar',
-        `${transcript.offsetWidth - transcript.clientWidth}px`,
+        `${transcript.offsetWidth ? transcript.offsetWidth - transcript.clientWidth : stableGutterWidth()}px`,
       );
     measure();
     if (typeof ResizeObserver === 'undefined') return;
