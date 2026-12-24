@@ -141,31 +141,82 @@ def _run_mode() -> str:
     return "on this computer"
 
 
+def _short_commit(app: Path) -> str:
+    """The checkout's commit, short, read from its .git (a folder, or a worktree's file naming one); "" if unclear."""
+
+    try:
+        git = app / ".git"
+        if git.is_file():
+            pointer = git.read_text(encoding="utf-8").strip()
+            if not pointer.startswith("gitdir:"):
+                return ""
+            git = (app / pointer.removeprefix("gitdir:").strip()).resolve()
+        head = (git / "HEAD").read_text(encoding="utf-8").strip()
+        if head.startswith("ref:"):
+            ref = head.removeprefix("ref:").strip()
+            common = git
+            if (git / "commondir").is_file():
+                common = (git / (git / "commondir").read_text(encoding="utf-8").strip()).resolve()
+            for folder in (git, common):
+                if (folder / ref).is_file():
+                    head = (folder / ref).read_text(encoding="utf-8").strip()
+                    break
+            else:
+                packed = common / "packed-refs"
+                found = [line.split()[0] for line in packed.read_text(encoding="utf-8").splitlines()
+                         if line.endswith(" " + ref)] if packed.is_file() else []
+                head = found[0] if found else ""
+        return head[:7] if re.fullmatch(r"[0-9a-f]{40}([0-9a-f]{24})?", head) else ""
+    except (OSError, UnicodeDecodeError):
+        return ""
+
+
+def _version() -> str:
+    """The version Settings › Updates shows; a run from a source checkout adds "dev" and its commit, as its
+    version number is only the last release's."""
+
+    from row_bot.install_layout import InstallKind, detect
+    from row_bot.runtime_paths import app_root
+    from row_bot.version import __version__
+
+    try:
+        if detect().kind is not InstallKind.DEV:
+            return __version__
+    except Exception:
+        return __version__
+    commit = _short_commit(app_root())
+    return f"{__version__} (dev, {commit})" if commit else f"{__version__} (dev)"
+
+
 def _system() -> str:
     name = {"Windows": "Windows", "Darwin": "macOS", "Linux": "Linux"}.get(platform.system(), platform.system())
     release = platform.mac_ver()[0] if name == "macOS" else platform.release()
     return " ".join(part for part in (name, release, platform.machine()) if part)
 
 
-def _providers() -> list[str]:
+def _providers(chat: str) -> list[str]:
+    """The providers the chat can use: each with models that nobody switched off ("enabled" stays unset until
+    someone does), local ones included, and always the chat model's own."""
+
+    found = {chat} if chat else set()
     try:
         from row_bot.providers.client_status import read_provider_snapshot
 
-        # A provider is in use when it has models and nobody switched it off ("enabled" is unset until someone does).
-        return sorted({row.provider_id for row in read_provider_snapshot().providers
-                       if row.enabled is not False and (row.model_count or 0) > 0})
+        found |= {row.provider_id for row in read_provider_snapshot().providers
+                  if row.enabled is not False and (row.model_count or 0) > 0}
     except Exception:
         logger.debug("Copy diagnostics could not read the providers", exc_info=True)
-        return []
+    return sorted(found)
 
 
 def _chat_provider() -> str:
     try:
         from row_bot.models import get_current_model
-        from row_bot.providers.selection import parse_model_ref
+        from row_bot.providers.selection import provider_id_from_choice_value
 
-        parsed = parse_model_ref(get_current_model())
-        return parsed[0] if parsed else ""
+        current = get_current_model()
+        # A saved choice is a model ref ("model:ollama:qwen3:14b") or, from before refs, a bare name.
+        return provider_id_from_choice_value(current) if current else ""
     except Exception:
         return ""
 
@@ -213,16 +264,14 @@ def build() -> dict[str, Any]:
     from row_bot.brand import STRUCTURED_LOG_FILENAME
     from row_bot.data_paths import get_row_bot_data_dir
     from row_bot.logging_config import get_log_dir
-    from row_bot.version import __version__
-
-    providers = _providers()
     chat = _chat_provider()
+    providers = _providers(chat)
     parts = [
         "Row-Bot diagnostics",
-        f"Version: {__version__}",
+        f"Version: {_version()}",
         f"System: {_system()}",
         f"Runs: {_run_mode()}",
-        f"Model providers with models: {', '.join(providers) or 'none'}",
+        f"Model providers in use: {', '.join(providers) or 'none'}",
         f"Chat model from: {chat or 'none chosen'}",
         *(f"{label}: {value}" for label, value in _switches()),
     ]
