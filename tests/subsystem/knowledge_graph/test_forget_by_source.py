@@ -436,6 +436,39 @@ def test_a_locked_copy_is_logged_without_its_contents_and_tried_again(client, cl
     assert kept_copies.sweep() == 1 and copies_on_disk() == []
 
 
+def test_brought_back_while_the_copy_is_locked_is_still_brought_back(client, monkeypatch, caplog):
+    api, kg, _ = client
+    fact = learned(kg, "Private clinic appointment", "chat-a")
+    learned(kg, "Second fact", "chat-a")
+    before = full_rows(kg)
+    command_id, _ = run(client, review(client, "chat", "chat-a"))
+    copy, = copies_on_disk()
+
+    def undo():
+        return api.undo_forget_source(command_id=command_id, validate=lambda: None)
+
+    def offered():
+        return api.read_forget_copies(kind="chat", source_id="chat-a", validate=lambda: None)["copies"]
+
+    def locked(path, _value):
+        raise PermissionError(13, "in use", str(path))
+
+    content = copy.read_bytes()
+    assert len(offered()) == 1
+    with monkeypatch.context() as patch, caplog.at_level("DEBUG"):
+        patch.setattr(kept_copies, "write", locked)
+        assert undo()["restored_count"] == 2  # never "it failed" once they are back
+    assert full_rows(kg) == before and offered() == []
+    assert copy.read_bytes() == content  # listing never rewrites a copy
+    assert copy.name in caplog.text and "clinic" not in caplog.text
+
+    # Changed since, then Undo again: what the memory says now stays, and the copy keeps no memory any more.
+    kg.update_entity(fact["id"], "Moved to Tuesday")
+    changed = full_rows(kg)
+    assert undo()["restored_count"] == 2
+    assert full_rows(kg) == changed and b"clinic" not in copy.read_bytes()
+
+
 @pytest.mark.parametrize(("content", "reason"), [
     (b"", "readable"), (b'{"subject": "clinic', "readable"), (b"\xff\xfe\x00", "readable"), (b"[]", "readable"),
     (b'{"subject": "clinic"}', "no usable date"), (b'{"undo_until": null}', "no usable date"),

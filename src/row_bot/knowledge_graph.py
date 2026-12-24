@@ -2806,10 +2806,11 @@ _RELATION_COLUMNS = ("id", "source_id", "target_id", "relation_type", "confidenc
 
 def restore_entities(entities: Iterable[dict], relations: Iterable[dict] = (), *,
                      remove_relations: Iterable[str] = (), recall: dict[str, str] | None = None,
-                     validate: Callable[[], None] | None = None) -> list[dict]:
+                     keep_existing: bool = False, validate: Callable[[], None] | None = None) -> list[dict]:
     """Put memories back exactly as they were saved (an Undo): every column of each row, by id.
 
-    A row that still exists is overwritten, a deleted one inserted again; then the relations in
+    A row that still exists is overwritten (left alone, with its recall stamp, when ``keep_existing``), a
+    deleted one inserted again; then the relations in
     ``remove_relations`` (by id) go, and ``relations`` come back by id when both ends exist and no equal
     edge was saved since. ``recall`` puts back recall stamps. One transaction; returns the rows as saved.
     """
@@ -2819,6 +2820,10 @@ def restore_entities(entities: Iterable[dict], relations: Iterable[dict] = (), *
         conn.execute("BEGIN IMMEDIATE")
         if validate is not None:
             validate()
+        if keep_existing:
+            existing = _stored_ids(conn, "entities", [row["id"] for row in rows])
+            rows = [row for row in rows if row["id"] not in existing]
+            recall = {key: value for key, value in (recall or {}).items() if key not in existing}
         for row in rows:
             values = tuple(row[column] for column in _ENTITY_COLUMNS)
             if conn.execute("SELECT 1 FROM entities WHERE id=?", (row["id"],)).fetchone():
@@ -3073,6 +3078,19 @@ def _has_table(conn: sqlite3.Connection, name: str) -> bool:
     return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
 
 
+def _stored_ids(conn: sqlite3.Connection, table: str, ids: list[str]) -> set[str]:
+    return {identifier for identifier in ids
+            if conn.execute(f"SELECT 1 FROM {table} WHERE id=?", (identifier,)).fetchone()}
+
+
+def _is_back(conn: sqlite3.Connection, held: dict[str, Any]) -> bool:
+    """Whether everything a copy holds is in the store: brought back, though the copy couldn't be made a note."""
+    for table in ("entities", "relations"):
+        if ids := [str(row["id"]) for row in held.get(table) or []]:
+            return len(_stored_ids(conn, table, ids)) == len(set(ids))
+    return False
+
+
 def bring_back_forgotten(hold_id: str, *, validate: Callable[[], None] | None = None) -> dict[str, Any]:
     """Undo a forget-by-source: put back exactly the rows, links and recall stamps it kept. Twice is once."""
     if not isinstance(hold_id, str) or not _FORGET_ID.fullmatch(hold_id):
@@ -3093,11 +3111,16 @@ def bring_back_forgotten(hold_id: str, *, validate: Callable[[], None] | None = 
     if kept_copies.is_over(held):
         raise ValueError("knowledge_undo_expired")
     entities = held.get("entities") or []
-    restore_entities(entities, held.get("relations") or [], recall=held.get("recall") or {}, validate=validate)
+    # A forgotten memory that is in the store came back before: what it says now stays.
+    restore_entities(entities, held.get("relations") or [], recall=held.get("recall") or {}, keep_existing=True,
+                     validate=validate)
     # Brought back, the memories are in the store again: the copy keeps only a note, so a second Undo is once.
-    kept_copies.write(path, {
-        "schema_version": 1, "hold_id": hold_id, "kind": held.get("kind"), "source_id": held.get("source_id"),
-        "status": "restored", "entity_count": len(entities), "undo_until": held["undo_until"]})
+    try:
+        kept_copies.write(path, {
+            "schema_version": 1, "hold_id": hold_id, "kind": held.get("kind"), "source_id": held.get("source_id"),
+            "status": "restored", "entity_count": len(entities), "undo_until": held["undo_until"]})
+    except OSError as error:  # They are back all the same; the copy goes with its 30 days.
+        logger.warning("The kept copy %s couldn't be made a note (%s)", path.name, type(error).__name__)
     try:
         from row_bot import memory_evolution
 
@@ -3117,22 +3140,27 @@ def forgotten_copies(kind: str, source_id: str) -> list[dict[str, Any]]:
     if not folder.is_dir():
         return []
     found = []
+    conn = _get_conn()
     first_builds = (entry for entry in folder.glob("*.json") if _FORGET_ID.fullmatch(entry.stem))
-    for entry in (*folder.glob(f"{_source_key(kind, source_id)}-*.json"), *first_builds):
-        try:
-            if entry.is_symlink() or not _FORGET_ID.fullmatch(entry.stem.rpartition("-")[2]):
+    try:
+        for entry in (*folder.glob(f"{_source_key(kind, source_id)}-*.json"), *first_builds):
+            try:
+                if entry.is_symlink() or not _FORGET_ID.fullmatch(entry.stem.rpartition("-")[2]):
+                    continue
+                held = kept_copies.read(entry)
+            except OSError:
                 continue
-            held = kept_copies.read(entry)
-        except OSError:
-            continue
-        if (held is None or held.get("status") != "held" or held.get("kind") != kind
-                or held.get("source_id") != source_id or kept_copies.is_over(held)):
-            continue
-        found.append({"hold_id": str(held["hold_id"]),
-                      "entity_count": int(held.get("entity_count", len(held.get("entities") or []))),
-                      "link_count": int(held.get("link_count") or 0),
-                      "forgotten_at": float(held.get("forgotten_at") or 0),
-                      "undo_until": float(held["undo_until"])})
+            # Only left out, never rewritten here: a forget writes its copy just before its rows go.
+            if (held is None or held.get("status") != "held" or held.get("kind") != kind
+                    or held.get("source_id") != source_id or kept_copies.is_over(held) or _is_back(conn, held)):
+                continue
+            found.append({"hold_id": str(held["hold_id"]),
+                          "entity_count": int(held.get("entity_count", len(held.get("entities") or []))),
+                          "link_count": int(held.get("link_count") or 0),
+                          "forgotten_at": float(held.get("forgotten_at") or 0),
+                          "undo_until": float(held["undo_until"])})
+    finally:
+        conn.close()
     return sorted(found, key=lambda item: item["forgotten_at"], reverse=True)
 
 
