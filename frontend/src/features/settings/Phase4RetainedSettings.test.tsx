@@ -2613,6 +2613,7 @@ it('the search model says its size, then how far its download is (N28)', async (
 
 it.each([
   ['missing', ['Download']],
+  ['partial', ['Download']],
   ['loading', []],
   ['failed', ['Retry', 'Repair']],
   ['cached', ['Repair']],
@@ -2758,6 +2759,41 @@ it.each([
     expect(document.body).not.toHaveTextContent(
       /not_checked|Memory index: |Local model: |Document index: /,
     );
+  },
+);
+
+it.each([
+  ['missing', "Row-Bot's memory search model isn't on this computer any more."],
+  ['partial', "Row-Bot's memory search model is only partly downloaded."],
+] as const)(
+  'a memory index whose search model is %s offers Download, not Rebuild',
+  (state, detail) => {
+    mutation.page = 'documents';
+    render(
+      <DocumentEmbeddingSnapshot
+        snapshot={{
+          ...snapshot.documents,
+          local_runtime: { state, detail: 'Not downloaded.' },
+          memory_index: { state: 'missing', detail },
+        }}
+        mutation={mutation}
+      />,
+    );
+    fireEvent.click(screen.getByText('Advanced'));
+    const row = screen
+      .getByText('Memory index')
+      .closest<HTMLElement>('[data-setting-anchor]')!;
+    expect(row).toHaveTextContent(detail);
+    expect(
+      within(row)
+        .queryAllByRole('button')
+        .map((button) => button.textContent),
+    ).toEqual(['Download']);
+    expect(
+      within(row).getByRole('button', {
+        name: 'download search model for memories',
+      }),
+    ).toBeVisible();
   },
 );
 

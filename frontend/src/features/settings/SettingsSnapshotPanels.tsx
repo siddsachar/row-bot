@@ -6838,6 +6838,7 @@ const INDEX_WORDS: Record<DocumentRuntimeStatus['state'], string> = {
 // The search model is downloaded and loaded rather than built.
 const MODEL_WORDS: Partial<Record<DocumentRuntimeStatus['state'], string>> = {
   missing: 'Not downloaded',
+  partial: 'Partly downloaded',
   ready: 'Loaded',
   failed: "Couldn't load",
 };
@@ -6853,11 +6854,13 @@ function modelFilesHelp({ state, detail }: { state: string; detail: string }) {
     'Row-Bot uses them to search your documents and memories by meaning.';
   return state === 'missing'
     ? use
-    : ['failed', 'unavailable'].includes(state)
-      ? `${detail} Repair downloads the files again.`
-      : state === 'loading'
-        ? use
-        : `${use} Repair downloads them again, if search stops working.`;
+    : state === 'partial'
+      ? `${use} ${detail}`
+      : ['failed', 'unavailable'].includes(state)
+        ? `${detail} Repair downloads the files again.`
+        : state === 'loading'
+          ? use
+          : `${use} Repair downloads them again, if search stops working.`;
 }
 function healthTone(state: string): 'success' | 'warning' | undefined {
   return ['current', 'cached', 'ready', 'loaded'].includes(state)
@@ -6933,8 +6936,9 @@ export function DocumentEmbeddingSnapshot({
     detail: "Row-Bot couldn't read the memory index.",
   };
   const local = provider === 'local';
-  // Searching needs the search model on this computer: until it is downloaded the header says so.
-  const modelMissing = localRuntime.state === 'missing';
+  // Searching needs the search model on this computer: until it is downloaded the header says so. Partly
+  // downloaded (a download that stopped) is the same, and Download finishes it.
+  const modelMissing = ['missing', 'partial'].includes(localRuntime.state);
   const modelFailed = ['failed', 'unavailable'].includes(localRuntime.state);
   // A model to download or mend comes first, in Search itself, and stays there while it loads; a healthy one is
   // under Advanced.
@@ -7017,7 +7021,9 @@ export function DocumentEmbeddingSnapshot({
         ]}
       >
         {local && modelMissing
-          ? 'Download the search model to search documents'
+          ? localRuntime.state === 'partial'
+            ? 'Finish downloading the search model to search documents'
+            : 'Download the search model to search documents'
           : snapshot.indexed_documents == null
             ? 'Indexed count unavailable'
             : `${snapshot.indexed_documents.toLocaleString()} searchable`}
@@ -7143,6 +7149,7 @@ export function DocumentEmbeddingSnapshot({
           />
           <SettingsItem
             label="Memory index"
+            anchor="memory-index"
             help={memoryIndex.detail}
             bind={false}
             status={
@@ -7153,14 +7160,29 @@ export function DocumentEmbeddingSnapshot({
               ) : undefined
             }
             control={
-              <ReviewedSettingsAction
-                mutation={mutation}
-                field="memory_index.rebuild"
-                label="Rebuild memory index"
-                text="Rebuild"
-                description="Recreate the local memory vector index with the saved embedding configuration."
-                presentation="button"
-              />
+              // Without the search model's files a rebuild can't work: downloading it is what helps.
+              local && modelMissing ? (
+                <ReviewedSettingsAction
+                  mutation={mutation}
+                  key={`memory download ${embedding.local_model}`}
+                  field="local_model.download"
+                  label="download search model for memories"
+                  text="Download"
+                  busyText="Downloading…"
+                  description="Download the search model's files. Memories saved meanwhile are added to search afterwards."
+                  presentation="button"
+                  onRunning={setFetching}
+                />
+              ) : (
+                <ReviewedSettingsAction
+                  mutation={mutation}
+                  field="memory_index.rebuild"
+                  label="Rebuild memory index"
+                  text="Rebuild"
+                  description="Recreate the local memory vector index with the saved embedding configuration."
+                  presentation="button"
+                />
+              )
             }
           />
           {local && !needsModel && modelFiles}
