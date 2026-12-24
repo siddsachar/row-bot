@@ -264,6 +264,19 @@ def test_a_tool_row_bot_cannot_place_asks_every_time_until_it_is_accepted_as_one
     assert moved["text_to_speech"].locked
 
 
+def test_a_local_program_with_an_apps_address_left_beside_it_never_asks_less_often(monkeypatch) -> None:
+    """A local connection never uses a web address saved with it, so that address can't lend it the app's rules."""
+    from row_bot.mcp_client.safety import schema_digest
+
+    cfg = reviewed_way(monkeypatch, SPENDS)
+    row = {"name": "text_to_speech", "description": "", "effect": "unknown", "destructive": False, "requires_approval": True,
+           "spends": True, "input_schema_digest": schema_digest({"type": "object"})}
+    hosted, local = (_found(given, "text_to_speech", catalog={"text_to_speech": row})["text_to_speech"]
+                     for given in (cfg, {**cfg, "transport": "stdio", "command": "anything"}))
+    assert (hosted.once, hosted.locked, bool(hosted.spends)) == (True, False, True)  # At the address, the app's rule.
+    assert (local.once, local.locked, local.requires_approval, local.spends, local.says) == (False, True, True, "", "")
+
+
 def test_a_local_way_never_asks_less_often(monkeypatch) -> None:
     """It is matched by its package's name, wherever that package comes from: its tools keep asking every time."""
     from row_bot.integrations import apps
