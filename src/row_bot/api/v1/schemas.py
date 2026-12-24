@@ -762,7 +762,7 @@ class KnowledgeEntityDetail(WireModel):
     # The app an imported memory came from ("ChatGPT"); empty for any other source.
     source_label: str = Field(max_length=128)
     # The projects whose chats or documents taught it; empty for general memory.
-    project_ids: list[OpaqueId] = Field(default_factory=list, max_length=20)
+    project_ids: list[OpaqueId] = Field(default_factory=list, max_length=500)
 
 
 class KnowledgeRecallCandidate(WireModel):
@@ -812,7 +812,7 @@ class KnowledgeMemoryProvenance(WireModel):
     message_index: int | None = Field(ge=0, le=2147483647)
     document: KnowledgeMemoryDocument | None
     app_label: str = Field(max_length=128)
-    project_ids: list[OpaqueId] = Field(max_length=20)
+    project_ids: list[OpaqueId] = Field(max_length=500)
     learned_at: str = Field(max_length=128)
     changed_at: str = Field(max_length=128)
     recall_count: int | None = Field(ge=0, le=9007199254740991)
@@ -2441,7 +2441,7 @@ class KnowledgeGraphNode(WireModel):
     # The app an imported memory came from ("ChatGPT"); empty for any other source.
     source_label: str = Field(max_length=128)
     # The projects whose chats or documents taught it; empty for general memory.
-    project_ids: list[OpaqueId] = Field(default_factory=list, max_length=20)
+    project_ids: list[OpaqueId] = Field(default_factory=list, max_length=500)
 
 
 class KnowledgeGraphEdge(WireModel):

@@ -8,8 +8,12 @@ of other chats because one project's chat said something about it. Deleting a pr
 
 A memory taken from a document belongs to every project the document is in now. That is read from the document's
 links (``chat_project_documents``), never copied onto the memory: adding a document to a project, moving it, taking
-it out or deleting the project moves its memories too, the ones saved long before included. The one thing kept on
-the memory is the person's own choice to make it general (``properties.chat_project_general``).
+it out or deleting the project moves its memories too, the ones saved long before included. So once its document is
+in a project, a memory is never merged with one from anywhere else: the other's facts would move with it. The one
+thing kept on the memory is the person's own choice to make it general (``properties.chat_project_general``).
+
+When the links can't be read, nobody can tell where a document's memories belong: they are left out of projects'
+chats, merged with nothing and not exported, never taken for general memory.
 """
 
 from __future__ import annotations
@@ -67,41 +71,50 @@ class Scopes:
 
     def __init__(self) -> None:
         self._documents: dict[str, frozenset[str]] | None = None
+        self._unreadable = False
 
-    def of(self, entity: dict[str, Any]) -> frozenset[str]:
-        """The projects a memory belongs to; empty for general memory."""
+    def of(self, entity: dict[str, Any]) -> frozenset[str] | None:
+        """The projects a memory belongs to; empty for general memory, None when that can't be told now."""
         props = _props(entity)
         learned_in = str(props.get(KEY) or "")
         projects = frozenset({learned_in} if learned_in else ())
         source = str(entity.get("source") or "")
         if not source.startswith(_DOCUMENT_SOURCE) or props.get(GENERAL_KEY) or _is_person(entity.get("subject")):
             return projects
+        if self._documents is None and not self._unreadable:
+            from row_bot.chat_projects import document_projects
+
+            try:
+                self._documents = document_projects()
+            except Exception:
+                self._unreadable = True
+                logger.warning("Could not read which projects documents are in", exc_info=True)
         if self._documents is None:
-            self._documents = _document_projects()
+            return None
         return projects | self._documents.get(source.removeprefix(_DOCUMENT_SOURCE), frozenset())
 
     def left_out(self, entity: dict[str, Any], project_id: str) -> bool:
-        """Whether a chat in *project_id* leaves this memory out: it belongs only to other projects."""
-        projects = self.of(entity) if project_id else frozenset()
-        return bool(projects) and project_id not in projects
+        """Whether a chat in *project_id* leaves this memory out: it belongs only to other projects, or may."""
+        if not project_id:
+            return False
+        projects = self.of(entity)
+        return projects is None or (bool(projects) and project_id not in projects)
 
     def own(self, entity: dict[str, Any], project_id: str) -> bool:
         """Whether this memory belongs to *project_id*."""
-        return bool(project_id) and project_id in self.of(entity)
+        return bool(project_id) and project_id in (self.of(entity) or ())
 
-    def same(self, first: dict[str, Any], second: dict[str, Any]) -> bool:
-        """Whether two memories share a scope: the same projects, or both general."""
-        return self.of(first) == self.of(second)
-
-
-def _document_projects() -> dict[str, frozenset[str]]:
-    try:
-        from row_bot.chat_projects import document_projects
-
-        return document_projects()
-    except Exception:
-        logger.warning("Could not read the projects' documents; their memories count as general", exc_info=True)
-        return {}
+    def may_merge(self, first: dict[str, Any], second: dict[str, Any]) -> bool:
+        """Whether two memories may become one: both from chats (or the person) in the same project, or in none; or
+        both from one document, or from documents in no project. Never a document's with a chat's."""
+        documents = [str(entity.get("source") or "") for entity in (first, second)]
+        documents = [source if source.startswith(_DOCUMENT_SOURCE) else "" for source in documents]
+        projects = self.of(first)
+        if projects != self.of(second) or bool(documents[0]) != bool(documents[1]):
+            return False
+        if bool(_props(first).get(GENERAL_KEY)) != bool(_props(second).get(GENERAL_KEY)):
+            return False
+        return documents[0] == documents[1] or projects == frozenset()
 
 
 def tag(properties: dict[str, Any], project_id: str, subject: str) -> dict[str, Any]:

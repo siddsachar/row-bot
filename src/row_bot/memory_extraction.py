@@ -763,14 +763,18 @@ def _dedup_and_save(
         project_memory.KEY: (source_context or {}).get(project_memory.KEY)}})
 
     def apart(entity: dict) -> bool:
-        """A document's memory in other projects than this document: neither may hold the other's facts, because
-        a document's memories move with it. This document's own memories are never apart."""
+        """Another document's memory, when either document is in a project (or that can't be told): neither may
+        hold the other's facts, because a document's memories move with it."""
         held = str(entity.get("source") or "")
-        return held.startswith("document:") and held != source and scopes.of(entity) != projects
+        return (held.startswith("document:") and held != source
+                and not (scopes.of(entity) == projects == frozenset()))
 
     def reachable(entity: dict) -> bool:
         """Whether a fact from here may link to a memory: not to one that belongs only to other projects."""
-        return not projects or not (theirs := scopes.of(entity)) or bool(theirs & projects)
+        if projects == frozenset():
+            return True
+        theirs = scopes.of(entity)
+        return theirs is not None and (not theirs or bool(theirs & (projects or frozenset())))
 
     saved_count = 0
     strict = {"validate":validate} if validate is not None else {}

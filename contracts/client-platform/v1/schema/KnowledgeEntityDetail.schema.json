@@ -147,7 +147,7 @@
         "pattern": "^[A-Za-z0-9:_-]+$",
         "type": "string"
       },
-      "maxItems": 20,
+      "maxItems": 500,
       "title": "Project Ids",
       "type": "array"
     },

@@ -29,10 +29,13 @@ def test_only_memories_in_the_same_scope_are_paired(tmp_path, monkeypatch, reloa
         memory("novel", "Raj signs off the novel's art.", "writing", "2026-01-02"),
         memory("general", "Raj signs off things.", "", "2026-01-03"),
         memory("acme2", "Raj signs off every Acme invoice.", "client-work", "2026-01-04"),
-        # A document's memories are in the projects the document is in.
+        # A document's memories go where the document goes, so in a project only its own are paired.
         memory("pears", "Raj buys the pears.", "", "2026-01-05", "document:in_orchard"),
-        memory("pears2", "Raj buys every pear.", "", "2026-01-06", "document:also_in_orchard"),
-        memory("vans", "Raj buys the vans.", "", "2026-01-07", "document:in_no_project"),
+        memory("pears2", "Raj buys every pear.", "", "2026-01-06", "document:in_orchard"),
+        memory("apples", "Raj buys the apples.", "", "2026-01-07", "document:also_in_orchard"),
+        memory("orchard chat", "Raj's fee is 400.", orchard, "2026-01-08"),
+        memory("vans", "Raj buys the vans.", "", "2026-01-09", "document:in_no_project"),
+        memory("vans2", "Raj buys every van.", "", "2026-01-10", "document:also_in_no_project"),
     ]
 
     def fake_semantic_search(text, top_k, threshold, stats=None):
@@ -44,6 +47,6 @@ def test_only_memories_in_the_same_scope_are_paired(tmp_path, monkeypatch, reloa
 
     pairs = dream_cycle._find_pair_candidates(entities)
 
-    # Every memory is close to every other; only those from the same project, or both general, become a pair.
+    # Every memory is close to every other; only those that will always stay together become a pair.
     assert {(older["id"], newer["id"]) for older, newer, _score in pairs} == {
-        ("acme", "acme2"), ("pears", "pears2"), ("general", "vans")}
+        ("acme", "acme2"), ("pears", "pears2"), ("vans", "vans2")}

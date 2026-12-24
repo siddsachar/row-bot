@@ -23,8 +23,8 @@ from row_bot.project_memory import Scopes
 
 logger = logging.getLogger(__name__)
 
-# The most projects one memory names: a document can be in several, and its memories with it.
-MEMORY_PROJECTS = 20
+# The most projects one memory names: a document can be in many, and its memories with it.
+MEMORY_PROJECTS = 500
 
 
 class KnowledgeViewError(ValueError):
@@ -853,8 +853,9 @@ def _source_bucket(source: str, props: dict[str, Any]) -> str:
 
 
 def memory_project_ids(entity: dict[str, Any], scopes: Scopes) -> tuple[str, ...]:
-    """The projects a memory belongs to, for a client; at most :data:`MEMORY_PROJECTS`."""
-    ids = sorted(value for value in scopes.of(entity) if re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value))
+    """The projects a memory belongs to, for a client; at most :data:`MEMORY_PROJECTS`. None are named while that
+    can't be told."""
+    ids = sorted(value for value in scopes.of(entity) or () if re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value))
     return tuple(ids[:MEMORY_PROJECTS])
 
 

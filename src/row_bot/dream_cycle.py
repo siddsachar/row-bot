@@ -557,8 +557,9 @@ def _find_pair_candidates(entities: list[dict], *, limit: int = _PAIRS_PER_NIGHT
             other = pool.get(str(hit.get("id") or ""))
             if other is None or other["id"] == entity["id"] or _type_family(other) != _type_family(entity):
                 continue
-            if not scopes.same(entity, other):
-                # Two projects' memories, or one project's and general memory, are never merged (P5).
+            if not scopes.may_merge(entity, other):
+                # Two projects' memories, or one project's and general memory, are never merged (P5), nor a
+                # project document's with anything else: its memories move with it.
                 continue
             if (_is_lesson(entity) or _is_lesson(other)) and not _near_identical(entity, other):
                 continue
@@ -623,6 +624,8 @@ def _supersede(older: dict, newer: dict, similarity: float) -> dict | None:
     """The newer memory changes the older one: the older is kept, marked superseded."""
     from row_bot import memory_evolution
 
+    if not project_memory.Scopes().may_merge(older, newer):
+        return None  # Their document has joined or left a project since they were paired.
     old, new = memory_evolution.mark_superseded(
         older["id"], newer["id"], reason="A newer memory changes this one (Dream Cycle)", actor="dream_cycle")
     if not old or not new:
@@ -729,6 +732,8 @@ def merge_into(survivor: dict, duplicate: dict, merged_desc: str) -> dict | None
     lessons = _is_lesson(survivor), _is_lesson(duplicate)
     if any(lessons) and not all(lessons):
         return None
+    if not project_memory.Scopes().may_merge(survivor, duplicate):
+        return None  # Their document has joined or left a project since they were paired.
     dup_subj = duplicate.get("subject", "").strip()
     surv_subj = survivor.get("subject", "").strip()
 

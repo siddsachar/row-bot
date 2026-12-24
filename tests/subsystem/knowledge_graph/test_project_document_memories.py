@@ -6,7 +6,10 @@ adding the document to a project, moving it, taking it out or deleting the proje
 
 from __future__ import annotations
 
+import io
 import json
+import sqlite3
+import zipfile
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -158,16 +161,100 @@ def test_a_project_documents_fact_never_rewrites_another_scopes_memory(world):
     }
 
 
-@pytest.mark.parametrize("second", [DOCUMENT, OTHER_DOCUMENT], ids=["read again", "same project"])
-def test_facts_of_one_scope_still_update_one_memory(world, second):
+@pytest.mark.parametrize(("second", "linked"), [(DOCUMENT, True), (OTHER_DOCUMENT, False)],
+                         ids=["a project's document read again", "two documents in no project"])
+def test_facts_still_update_one_memory(world, second, linked):
     kg = world["kg"]
-    world["chat_projects"].link_documents(world["Orchard"], [DOCUMENT, OTHER_DOCUMENT])
+    if linked:
+        world["chat_projects"].link_documents(world["Orchard"], [DOCUMENT])
     _learn_mara(world)
 
     _learn(world, second, "Mara Ellis", "Mara Ellis also grafts the apple trees.")
 
     assert [entity["description"] for entity in kg.list_entities() if entity["subject"] == "Mara Ellis"] == [
         "Mara Ellis planted the pear trees in 2019 and prunes them. Mara Ellis also grafts the apple trees."]
+
+
+def test_two_documents_of_one_project_keep_their_own_facts_so_each_can_move_alone(world):
+    projects = world["chat_projects"]
+    projects.link_documents(world["Orchard"], [DOCUMENT, OTHER_DOCUMENT])
+    _learn_mara(world)
+    _learn(world, OTHER_DOCUMENT, "Mara Ellis", "Mara Ellis charges 400 a day.")
+
+    projects.link_documents(world["Fleet"], [OTHER_DOCUMENT])
+    projects.unlink_document(world["Orchard"], OTHER_DOCUMENT)
+
+    from row_bot.project_memory import Scopes
+
+    scopes = Scopes()
+    facts = {name: [entity["description"] for entity in world["kg"].list_entities()
+                    if entity["subject"] == "Mara Ellis" and scopes.own(entity, world[name])]
+             for name in ("Orchard", "Fleet")}
+    assert facts == {"Orchard": ["Mara Ellis planted the pear trees in 2019 and prunes them."],
+                     "Fleet": ["Mara Ellis charges 400 a day."]}
+
+
+@pytest.mark.parametrize("document_survives", [True, False])
+def test_a_chats_fact_is_never_merged_with_a_documents_so_it_stays_when_the_document_moves(world, document_survives):
+    import row_bot.dream_cycle as dream
+    from row_bot.project_memory import Scopes
+
+    kg, projects = world["kg"], world["chat_projects"]
+    projects.link_documents(world["Orchard"], [DOCUMENT])
+    _learn_mara(world)
+    pair = [kg.find_by_subject(None, "Mara Ellis"),
+            kg.save_entity("person", "Mara E.", "Mara's fee is 400.", source="extraction",
+                           properties={"chat_project_id": world["Orchard"]})]
+    if not document_survives:
+        pair.reverse()
+
+    assert dream.merge_into(*pair, "Mara Ellis planted the pear trees; her fee is 400.") is None
+
+    projects.link_documents(world["Fleet"], [DOCUMENT])
+    projects.unlink_document(world["Orchard"], DOCUMENT)
+    scopes = Scopes()
+    assert {entity["subject"]: scopes.of(entity) for entity in kg.list_entities()
+            if entity["subject"].startswith("Mara")} == {
+        "Mara Ellis": {world["Fleet"]}, "Mara E.": {world["Orchard"]}}
+
+
+@pytest.fixture
+def unreadable_links(world):
+    """A project's document has taught Row-Bot something, and which projects it is in can't be read just now."""
+    world["chat_projects"].link_documents(world["Orchard"], [DOCUMENT])
+    _learn_mara(world)
+
+    def locked():
+        raise sqlite3.OperationalError("database is locked")
+
+    world["monkeypatch"].setattr(world["chat_projects"], "document_projects", locked)
+    return world
+
+
+def test_while_the_links_cant_be_read_no_project_recalls_a_documents_memory(unreadable_links):
+    assert _recalled_in(unreadable_links) == {"none"}
+
+
+def test_while_the_links_cant_be_read_nothing_is_merged_or_linked_across_documents(unreadable_links):
+    world, kg = unreadable_links, unreadable_links["kg"]
+    _learn(world, OTHER_DOCUMENT, "Mara Ellis", "Mara Ellis services the vans.")
+
+    assert sorted(entity["description"] for entity in kg.list_entities() if entity["subject"] == "Mara Ellis") == [
+        "Mara Ellis planted the pear trees in 2019 and prunes them.", "Mara Ellis services the vans."]
+
+    from row_bot.project_memory import Scopes
+
+    first, second = [entity for entity in kg.list_entities() if entity["subject"] == "Mara Ellis"]
+    assert not Scopes().may_merge(first, second)
+
+
+@pytest.mark.parametrize("scope", ["", "general", "Orchard"])
+def test_while_the_links_cant_be_read_there_is_no_export(unreadable_links, scope):
+    from row_bot.application.memory_export import MemoryExportError, build_memory_export
+
+    with pytest.raises(MemoryExportError) as refused:
+        build_memory_export(scope=unreadable_links.get(scope, scope))
+    assert refused.value.code == "knowledge_unavailable"
 
 
 def test_exploring_connections_in_a_project_leaves_out_another_projects_memories(world):
@@ -190,21 +277,33 @@ def test_exploring_connections_in_a_project_leaves_out_another_projects_memories
     assert "Mara Ellis" in tool._explore_connections("Kent")
 
 
-def test_knowledge_and_the_export_show_a_documents_memory_under_each_project(world):
-    import io
-    import zipfile
-
-    from row_bot import knowledge_views
+def _exported(scope: str) -> list[dict]:
     from row_bot.application.memory_export import build_memory_export
+
+    with zipfile.ZipFile(io.BytesIO(build_memory_export(scope=scope).data)) as archive:
+        return json.loads(archive.read("memories.json"))["memories"]
+
+
+def test_every_projects_export_and_scope_holds_the_memory_however_many_there_are(world):
+    from row_bot import knowledge_views
+
+    _learn_mara(world)
+    ids = sorted(world["chat_projects"].create_project(f"Orchard {number}")["id"] for number in range(22))
+    for project in ids:
+        world["chat_projects"].link_documents(project, [DOCUMENT])
+
+    assert [project for project in ids if [item["subject"] for item in _exported(project)] != ["Mara Ellis"]] == []
+    assert [list(node.project_ids) for node in knowledge_views.read_knowledge_graph().nodes
+            if node.subject == "Mara Ellis"] == [ids]
+
+
+def test_knowledge_and_the_export_show_a_documents_memory_under_each_project(world):
+    from row_bot import knowledge_views
 
     _learn_mara(world)
     memory = world["kg"].find_by_subject(None, "Mara Ellis")["id"]
 
-    def exported(scope: str) -> list[dict]:
-        with zipfile.ZipFile(io.BytesIO(build_memory_export(scope=scope).data)) as archive:
-            return json.loads(archive.read("memories.json"))["memories"]
-
-    assert [item["project_ids"] for item in exported("general")] == [[]]
+    assert [item["project_ids"] for item in _exported("general")] == [[]]
     for project in (world["Orchard"], world["Fleet"]):
         world["chat_projects"].link_documents(project, [DOCUMENT])
     both = sorted([world["Orchard"], world["Fleet"]])
@@ -212,10 +311,10 @@ def test_knowledge_and_the_export_show_a_documents_memory_under_each_project(wor
     graph = {node.id: list(node.project_ids) for node in knowledge_views.read_knowledge_graph().nodes}
     assert graph[memory] == both
     assert list(knowledge_views.read_saved_entity_detail(memory).project_ids) == both
-    assert [item["project_ids"] for item in exported("")] == [both]
+    assert [item["project_ids"] for item in _exported("")] == [both]
     # One project's export doesn't name the other.
-    assert [item["project_ids"] for item in exported(world["Fleet"])] == [[world["Fleet"]]]
-    assert exported("general") == exported(world["Writing"]) == []
+    assert [item["project_ids"] for item in _exported(world["Fleet"])] == [[world["Fleet"]]]
+    assert _exported("general") == _exported(world["Writing"]) == []
 
 
 def test_reading_memories_makes_no_chats_database(tmp_path, monkeypatch, reload_for_data_dir):

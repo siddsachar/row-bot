@@ -195,8 +195,12 @@ def _review(kind, payload):
         status = _public(entity)['status']
         if (kind == 'knowledge.restore' and status != 'archived') or (kind == 'knowledge.resolve' and status != 'needs_review'):
             raise _error('knowledge_changed')
-        if kind == 'knowledge.make_general' and not project_memory.Scopes().of(entity):
-            raise _error('knowledge_changed')
+        if kind == 'knowledge.make_general':
+            projects = project_memory.Scopes().of(entity)
+            if projects is None:
+                raise _error()
+            if not projects:
+                raise _error('knowledge_changed')
     review = {'schema_version': 1, 'action': kind, 'entity_id': identifier,
               'revision': _digest(entity), 'fields_digest': _digest(fields),
               'reuse_entity_id': entity['id'] if kind == 'knowledge.create' and entity else None}

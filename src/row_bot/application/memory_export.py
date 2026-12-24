@@ -30,7 +30,7 @@ from typing import Any
 import zipfile
 
 from row_bot.data_paths import get_memory_db_path, get_row_bot_data_dir
-from row_bot.knowledge_views import memory_origin, memory_project_ids
+from row_bot.knowledge_views import memory_origin
 from row_bot.project_memory import Scopes
 
 logger = logging.getLogger(__name__)
@@ -181,21 +181,24 @@ def _source(source: str, props: dict[str, Any]) -> dict[str, str]:
 
 def _memory(row: sqlite3.Row, scopes: Scopes, scope: str = "") -> dict[str, Any]:
     """One memory as the export writes it; ``ValueError`` when it can't be read. One project's export (*scope*)
-    names no other project the memory is in."""
+    names no other project the memory is in. When a memory's projects can't be told, there is no export: it would
+    put them under general memory, or leave them out unsaid."""
     values = {key: row[key] for key in _COLUMNS}
     if not all(isinstance(values[key], str) for key in _COLUMNS if key != "properties") or not _ID.fullmatch(
             values["id"]):
         raise ValueError("unreadable memory")
     props = _props(values["properties"])
     status = str(props.get("status") or "active").lower()
-    projects = memory_project_ids(values, scopes)
+    projects = scopes.of(values)
+    if projects is None:
+        raise MemoryExportError("knowledge_unavailable")
     return {
         "id": values["id"],
         "type": values["entity_type"][:64],
         "subject": values["subject"].replace("\0", "")[:256],
         "content": values["description"].replace("\0", ""),
         "status": status if status in _STATUSES else "active",
-        "project_ids": [scope] if scope in projects else list(projects),
+        "project_ids": [scope] if scope in projects else sorted(filter(_PROJECT.fullmatch, projects)),
         "source": _source(values["source"], props),
         "created_at": values["created_at"][:64],
         "updated_at": values["updated_at"][:64],
