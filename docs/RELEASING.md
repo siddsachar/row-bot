@@ -104,8 +104,8 @@ Node 24.15.0, `npm ci --ignore-scripts`), and the build scripts stage it into
    and licence per repository, first publish and version count per record), then
    `scripts/trim_catalog.py`, which leaves out what Row-Bot has no use for and
    prints how many each rule left out. Of 104,616 records on 24 December 2026
-   it left out 4,928 that Row-Bot can't set up and 894 whose publisher already
-   lists the same address or package. Then come the directory checks
+   it left out 4,925 that Row-Bot can't set up and 859 whose publisher already
+   lists one that connects exactly alike. Then come the directory checks
    (`scripts/catalog_pack.py check`): every catalog file loads, the snapshot is
    complete, the signals belong to it, both are at most 14 days old, and the
    Registry is within its budget (size in the installer, index size, processor

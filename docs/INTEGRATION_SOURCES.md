@@ -93,9 +93,13 @@ Two kinds of record are left out of Row-Bot's copy (`integrations/registry_rules
 - A record Row-Bot can't set up: it is deprecated, names no address or package,
   or needs something Row-Bot can't express (more than 16 declared remotes, for
   example).
-- A record whose publisher already lists the same address or package under
-  another name. The first one published stays, and is also found by the others'
-  titles. Their descriptions are not searched.
+- A record whose publisher already lists one that connects exactly alike: the
+  same transport and address or package, the same headers and variables, and the
+  same questions (their name, where the answer goes, whether it is required or
+  secret, its default and choices). Only versions and the wording of a question
+  may differ. The first one published stays, and is also found by the others'
+  titles. Their descriptions are not searched. Someone who connected one that is
+  left out finds that connection when they open the one that stayed.
 
 A record the app directory refers to, or one by the vendor of an app in it,
 always stays, listed with the reason when it can't be set up. Nothing is left out
