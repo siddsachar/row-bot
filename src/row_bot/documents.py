@@ -144,6 +144,35 @@ class _BoundedTextLoader:
         return list(self.lazy_load())
 
 
+class _PackagedTextLoader:
+    """Word (.docx) and EPUB, read by ``document_text``: the same paragraphs and sections a chat sees (H1).
+
+    The Unstructured loaders these used needed a package Row-Bot doesn't ship, so every Word file and EPUB
+    failed. An old Word file (.doc) fails with words that say to save it as .docx.
+    """
+
+    def __init__(self, path: str, *, extension: str) -> None:
+        self.path = pathlib.Path(path)
+        self.extension = extension  # A staged copy's own name has none.
+
+    @classmethod
+    def of(cls, extension: str) -> Callable[[str], _PackagedTextLoader]:
+        return lambda path: cls(path, extension=extension)
+
+    def lazy_load(self) -> Iterator[Document]:
+        from row_bot.document_text import iter_pages
+
+        with self.path.open("rb") as handle:
+            for page, title, text in iter_pages(handle, self.extension, page_chars=TEXT_PAGE_CHARS):
+                metadata = {"source": str(self.path), "page": page}
+                if title:
+                    metadata["title"] = title
+                yield Document(page_content=text, metadata=metadata)
+
+    def load(self) -> list[Document]:
+        return list(self.lazy_load())
+
+
 def _upstream_loader(module_name: str, class_name: str):
     def build(path: str):
         try:
@@ -164,14 +193,8 @@ class DocumentLoader:
             "langchain_community.document_loaders.pdf",
             "PyPDFLoader",
         ),
-        ".docx": _upstream_loader(
-            "langchain_community.document_loaders.word_document",
-            "UnstructuredWordDocumentLoader",
-        ),
-        ".doc": _upstream_loader(
-            "langchain_community.document_loaders.word_document",
-            "UnstructuredWordDocumentLoader",
-        ),
+        ".docx": _PackagedTextLoader.of(".docx"),
+        ".doc": _PackagedTextLoader.of(".doc"),
         ".txt": _BoundedTextLoader,
         ".md": _BoundedTextLoader,
         ".html": _upstream_loader(
@@ -182,10 +205,7 @@ class DocumentLoader:
             "langchain_community.document_loaders.html_bs",
             "BSHTMLLoader",
         ),
-        ".epub": _upstream_loader(
-            "langchain_community.document_loaders.epub",
-            "UnstructuredEPubLoader",
-        ),
+        ".epub": _PackagedTextLoader.of(".epub"),
     }
 
 

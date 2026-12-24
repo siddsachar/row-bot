@@ -2356,6 +2356,15 @@ export class ClientController {
     body: import('./types').ConversationComposerQuery,
     signal?: AbortSignal,
   ) => this.query(() => this.transport.composer?.(conversation, body, signal));
+  /** How much of each draft file the chat's model would see if sent now (H1): read only. */
+  attachmentFit = (
+    conversation: string,
+    body: import('./types').AttachmentFitRequest,
+    signal?: AbortSignal,
+  ) =>
+    this.query(() =>
+      this.transport.attachmentFit?.(conversation, body, signal),
+    );
   composerCommand = (
     conversation: string,
     command_id: import('./types').SlashCommandRead['command_id'],

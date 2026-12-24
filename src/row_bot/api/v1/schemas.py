@@ -10845,6 +10845,31 @@ class AttachmentView(WireModel):
     revision: Revision
 
 
+class AttachmentFitRequest(WireModel):
+    """The draft's files, and the model the chat would send them to (H1)."""
+
+    attachment_refs: list[Reference] = Field(max_length=32)
+    model_ref: str = Field(default="", max_length=256)
+
+
+class AttachmentCut(WireModel):
+    """A draft file the model would see only part of: the last page, line, paragraph or section it sees."""
+
+    attachment_ref: Reference
+    unit: Literal["page", "line", "paragraph", "section"]
+    shown: int = Field(ge=0, le=100_000_000)
+    total: int = Field(ge=1, le=100_000_000)
+    # Only the start of the first one fits.
+    partial: bool
+
+
+class AttachmentFitView(WireModel):
+    conversation_id: OpaqueId
+    model_ref: str = Field(max_length=256)
+    # Only the files that are cut; one that isn't here is seen whole.
+    cuts: list[AttachmentCut] = Field(max_length=32)
+
+
 class SessionProof(WireModel):
     client_session_id: UUID
     csrf_token: Annotated[str, StringConstraints(min_length=32, max_length=256)]

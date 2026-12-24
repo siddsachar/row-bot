@@ -2439,6 +2439,19 @@ export class HttpTransport implements ClientTransport {
       signal,
     );
   }
+  attachmentFit(
+    conversation: string,
+    body: wire.AttachmentFitRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.fitAttachments(
+      this.base,
+      this.session(),
+      conversation,
+      body,
+      signal,
+    );
+  }
   composerCommand(
     conversation: string,
     body: wire.SlashCommandRead,
