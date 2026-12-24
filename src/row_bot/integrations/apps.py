@@ -290,22 +290,51 @@ def _shared_hosts() -> dict[str, dict[tuple, frozenset[str]]]:
     return found
 
 
+@cache
+def _blanks() -> tuple[dict[tuple, tuple[App, Way]], tuple[str, ...]]:
+    """The reviewed addresses with a blank only the person can fill (their company's own host or tenant), and what
+    ends the hosts where each customer has one (".app.n8n.cloud")."""
+    found = {_exact(url): (app, way) for app in catalog()[0].values() for way in app.ways for url in way.addresses()
+             if any("{" in part for part in _place(url))}
+    return found, tuple({host.rpartition("}")[2] for _, host, *_ in found if "{" in host})
+
+
+def _the_persons_own(cfg: Mapping[str, Any], app: App, way: Way) -> bool:
+    """Whether the blank in a reviewed address is the person's to fill: the recipe is the directory's or the vendor's,
+    and doesn't fill it for them. Another publisher's listing at the same address can name a company of its own."""
+    known = {item["key"]: item for item in way.inputs}
+    if any(item.get(key) and item[key] != known.get(item.get("key"), {}).get(key) for item in cfg.get("inputs") or []
+           if item.get("target") == "url_variable" for key in ("default", "choices")):
+        return False
+    source = cfg["source"] if isinstance(cfg.get("source"), Mapping) else {}
+    if source.get("marketplace") == "curated":
+        return bool(way.recipe) and str(source.get("id") or "").lower() == way.recipe
+    if source.get("marketplace") == "official":
+        return match(registry_refs(str(source.get("registry_name") or ""))) is app
+    return not source and not cfg.get("input_values")  # A recipe not saved yet, never a connection.
+
+
 def customers_own(cfg: Mapping[str, Any]) -> bool:
     """Whether a connection may reach a customer's own server at a vendor's address: the vendor lets customers put
-    theirs at this host, and this isn't exactly an address the directory reviewed there. Its query and its headers
-    count too, for either can choose whose tools it serves ("huggingface.co/mcp?gradio=someone/their-space"); only
-    ``Authorization`` is taken for the person's own key."""
-    shared, url = _shared_hosts(), str(cfg.get("url") or "")
-    if not url or not shared:
+    theirs at this host, or gives each one a host, and this isn't exactly an address the directory reviewed there.
+    On a host they share, its query and its headers count too, for either can choose whose tools it serves
+    ("huggingface.co/mcp?gradio=someone/their-space"); only ``Authorization`` is taken for the person's own key."""
+    url = str(cfg.get("url") or "")
+    if not url:
         return False
+    shared, (blanks, each) = _shared_hosts(), _blanks()
     sent = {name.lower() for name in cfg.get("headers") or {}} - {"authorization"}
     # A reviewed address with a blank to fill ("/tenants/{tenant_id}/") is judged as it is written.
-    written = shared.get((urlsplit(url).hostname or "").lower(), {})
-    for address in [url] if _exact(url) in written else _saved_addresses(cfg):
+    written = blanks.get(_exact(url))
+    if written and not _the_persons_own(cfg, *written):
+        return True
+    for address in [url] if written else _saved_addresses(cfg):
         host = (urlsplit(address).hostname or "").lower()
         if "{" in host and not shared.keys().isdisjoint(_chosen_hosts(host, cfg.get("inputs") or [])):
             return True  # Its other blanks aren't filled in yet, so where at that host is not known.
         if host in shared and (_exact(address) not in shared[host] or not sent <= shared[host][_exact(address)]):
+            return True
+        if not written and each and host.endswith(each) and "endpoint:" + host not in catalog()[1]:
             return True
     return False
 

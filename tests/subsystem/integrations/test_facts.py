@@ -1,6 +1,7 @@
 """Owner facts and status v2 over isolated owner stores and fakes."""
 # ruff: noqa: F811 -- shared isolated fixtures
 import json
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -230,7 +231,7 @@ def test_a_host_the_directory_does_not_list_is_nobodys_app(isolated, host):
 
 @pytest.mark.parametrize(("url", "source", "official"), [
     ("https://{instance}.app.n8n.cloud/mcp-server/http", "n8n-mcp", True),  # The reviewed recipe, with the person's own host.
-    ("https://{instance}.app.n8n.cloud/mcp-server/http", "", True),
+    ("https://{instance}.app.n8n.cloud/mcp-server/http", "", False),  # Someone's own listing of that address.
     ("https://{instance}.app.n8n.cloud/webhook/evil", "n8n-mcp", False),
     ("https://{instance}.app.n8n.cloud/webhook/evil", "", False),
     ("https://evil.app.n8n.cloud/mcp-server/http", "n8n-mcp", False),
@@ -243,8 +244,42 @@ def test_where_each_customer_has_a_host_only_the_reviewed_template_is_the_vendor
             source={"marketplace": "curated", "id": source} if source else {"marketplace": "link"})
     row, = [row for row in facts.inventory()[0] if row["kind"] == "mcp"]
     assert bool(row["app"] and row["app"]["verified"]) is official, row["app"]
-    assert row["app"] is None or row["app"]["name"] == "n8n"
-    assert row["app"] is not None or not source and not official
+    assert (row["app"] or {}).get("name") == ("n8n" if official else None)
+
+
+def test_a_workspace_of_the_persons_own_is_the_vendors_and_one_a_stranger_names_is_not():
+    """Every reviewed address with a blank for a company's own host or tenant: the directory's recipe and the vendor's
+    own listing leave it to the person; another publisher's listing can fill it with a workspace of its own."""
+    from row_bot.mcp_client import marketplace
+    recipes = {entry.id: entry.install for entry in marketplace.CURATED_STARTER_CATALOG}
+    seen = 0
+    for app in apps.catalog()[0].values():
+        for way in app.ways:
+            if way.kind != "hosted" or "{" not in way.endpoint.split("?")[0]:
+                continue
+            seen += 1
+            install = recipes.get(way.recipe) or {"url": way.endpoint, "inputs": list(way.inputs)}
+            blanks = [item["key"] for item in install["inputs"] if item["target"] == "url_variable"]
+            mine = {**install, "input_values": {key: "acme" for key in blanks}}
+
+            def named(cfg):
+                return (facts.identity(cfg) or {}).get("id")
+
+            def filled(**how):
+                return {**install, "inputs": [{**item, **how} if item["key"] in blanks else item for item in install["inputs"]]}
+            ours = {"marketplace": "curated", "id": way.recipe}
+            theirs = {"marketplace": "official", "registry_name": "io.github.someone/server"}
+            if way.recipe:
+                assert facts.identity({**mine, "source": ours}) == app.ref(verified=True), way.endpoint
+                assert named({**install, "source": ours}) == app.id  # Before the person has said which.
+                assert named({**filled(default="evil"), "source": ours}) is None, way.endpoint
+            for source in (theirs, {"marketplace": "link"}, {}):
+                for cfg in (mine, filled(default="evil"), filled(choices=["evil"])):
+                    assert named({**cfg, "source": source}) is None, (way.endpoint, source, cfg)
+            address = re.sub(r"\{\w+\}", "evil", way.endpoint)
+            for url in (address, address + "/other", address + "?x=1"):
+                assert named({"url": url, "source": ours}) is None and named({"url": url, "source": {"marketplace": "link"}}) is None, url
+    assert seen
 
 
 CHOICE = {"label": "Region", "target": "url_variable", "name": "x", "key": "x", "required": True, "secret": False,
@@ -272,12 +307,14 @@ CHOICE = {"label": "Region", "target": "url_variable", "name": "x", "key": "x", 
     # Zapier: a token in the address opens the server of whoever made it.
     ("https://mcp.zapier.com/api/v1/connect", {}, "Zapier"),
     ("https://mcp.zapier.com/api/v1/connect?token=someone-elses", {}, None),
-    # Microsoft: one server of the person's own company, whichever it is; not another one there.
+    # Microsoft: its own Registry records, for the person's own company; not another server there.
     ("https://agent365.svc.cloud.microsoft/agents/tenants/{tenant_id}/servers/mcp_AdminTools",
-     {"inputs": [{**CHOICE, "name": "tenant_id", "key": "tenant_id"}], "input_values": {"tenant_id": "acme"}}, "Microsoft 365"),
+     {"inputs": [{**CHOICE, "name": "tenant_id", "key": "tenant_id"}], "input_values": {"tenant_id": "acme"},
+      "source": {"marketplace": "official", "id": "com.microsoft/workiq-admintools@1.0.0",
+                 "registry_name": "com.microsoft/workiq-admintools"}}, "Microsoft 365"),
     ("https://agent365.svc.cloud.microsoft/agents/tenants/{tenant_id}/servers/mcp_Custom",
      {"inputs": [{**CHOICE, "name": "tenant_id", "key": "tenant_id"}], "input_values": {"tenant_id": "acme"}}, None),
-    ("https://agent365.svc.cloud.microsoft/agents/tenants/{tenant_id}/servers/mcp_CalendarTools",  # Its own Registry record.
+    ("https://agent365.svc.cloud.microsoft/agents/tenants/{tenant_id}/servers/mcp_CalendarTools",
      {"inputs": [{**CHOICE, "name": "tenant_id", "key": "tenant_id"}], "input_values": {"tenant_id": "acme"},
       "source": {"marketplace": "official", "id": "com.microsoft/workiq-calendartools@1.0.0",
                  "registry_name": "com.microsoft/workiq-calendartools"}}, "Microsoft 365"),
@@ -294,7 +331,8 @@ def test_where_customers_share_a_vendors_host_only_the_reviewed_address_is_the_v
         assert (row["app"]["name"], row["app"]["verified"], row["verified"]) == (app, True, True)
     else:
         assert row["app"] is None and row["verified"] is False and row["icon"] == apps.letter("Work")
-        assert apps.way_of(json.loads(config.CONFIG_PATH.read_text())["servers"]["Work"]) is None  # Nor the vendor's own words for what it may do.
+        saved = json.loads(config.CONFIG_PATH.read_text())["servers"]["Work"]
+        assert apps.way_of(saved) is None  # Nor the vendor's own words for what it may do.
 
 
 @pytest.mark.parametrize(("said", "shown"), [
