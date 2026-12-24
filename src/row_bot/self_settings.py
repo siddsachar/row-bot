@@ -101,6 +101,7 @@ class Setting:
     takes: str  # What values it takes, in words, for the model.
     prepare: Callable[["Setting", str], Change]
     current: Callable[[], Value] | None = None
+    offered: Callable[[], bool] | None = None  # Listed for the model only while this is true (a preview's own row).
 
     @property
     def href(self) -> str:
@@ -630,6 +631,49 @@ def _prepare_run_dream(setting: Setting, value: str) -> Change:
     return _change(setting, None, Value("now", "Run now"), apply, title="Run the Dream Cycle now",
                    description="Tidy up memory now instead of waiting for its hours.",
                    cancelled="Dream cycle run cancelled.")
+
+
+_PAYMENTS = "[Payments](/settings/payments)"
+_RESUME = {"off", "resume", "unpause", "start", "no", "false", "0"}
+
+
+def _payments_offered() -> bool:
+    import row_bot.payments as payments
+
+    return payments.preview()
+
+
+def _prepare_pause_payments(setting: Setting, value: str) -> Change:
+    """The kill switch, asked for in a chat: pause only. Resuming is the person's own, in Settings › Payments: no
+    value resumes, and there is no Undo for the model to call."""
+    import row_bot.payments as payments
+
+    text = value.strip().lower()
+    if text in _RESUME:
+        raise SettingRefused(f"Only the person resumes payments, in {_PAYMENTS}. Row-Bot can pause them, never "
+                             "resume them.")
+    if text not in {"", "now", "on", "pause", "paused", "yes", "true", "1"}:
+        raise SettingRefused("Use 'now' to pause every payment.")
+    if not payments.preview():
+        raise SettingRefused("Payments aren't part of this Row-Bot, so there's nothing to pause.")
+    current = payments.settings()
+    if current.paused:
+        raise SettingRefused(f"Payments are already paused. Only the person resumes them, in {_PAYMENTS}.")
+    if not current.enabled:
+        raise SettingRefused("Payments are off, so nothing pays and there's nothing to pause.")
+
+    def apply() -> str:
+        from row_bot.application.client_payments import set_paused
+
+        set_paused(True)  # As Settings › Payments' Pause: every payment not yet sent stops, Link's requests too.
+        return (f"Payments are paused: nothing pays, and every payment not yet sent was stopped. Only the person "
+                f"resumes them, in {_PAYMENTS}.")
+
+    # No Undo (no 'before'): resuming is the person's own, in Settings › Payments.
+    return _change(setting, None, Value("paused", "Pause payments"), apply, title="Pause payments",
+                   description="Pause every payment at once: nothing pays, and every payment not yet sent stops. "
+                               "Only you resume them, in Settings › Payments.",
+                   cancelled="Payments weren't paused.")
 
 
 def _log_now() -> Value:
@@ -1677,6 +1721,10 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("search_model", "Search model", "documents", "Documents", "embedding", "download",
             "'now' downloads the local model that searches documents and memory, when it isn't there",
             _prepare_search_model),
+    # No Settings row to point at: Payments is a preview's page, kept out of Settings search.
+    Setting("pause_payments", "Pause payments", "", "", "", "preference",
+            "'now' pauses every payment at once and stops those not yet sent (the kill switch); resuming is the "
+            "person's own, in Settings › Payments", _prepare_pause_payments, offered=_payments_offered),
     Setting("log_detail", "Log detail", "system", "System", "logging.level", "preference",
             "debug, info, warning or error", _prepare_log_detail, _log_now),
     Setting("open_logs", "Log detail", "system", "System", "logging.level", "repair",
@@ -1914,6 +1962,8 @@ def describe() -> str:
     lines = ["**Settings Row-Bot can change** (row_bot_update_setting; the chat's approval level decides who "
              "approves, and each change can be undone; a download is approved only by the person and isn't undone)"]
     for setting in SETTINGS:
+        if setting.offered is not None and not setting.offered():
+            continue
         now = ""
         if setting.current is not None:
             try:
