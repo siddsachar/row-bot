@@ -53,6 +53,7 @@ import { memoryImportIO } from '../knowledge/memory-import-io';
 import MemoryImportDialog from '../knowledge/MemoryImportDialog';
 import { memoryReviewIO } from '../knowledge/memory-review-io';
 import DocumentsPage from './DocumentsPage';
+import { KNOWLEDGE_DOCUMENTS_HREF } from '../knowledge/document-words';
 import ProviderConfiguration from './ProviderConfiguration';
 import ProviderSettingsPanel from './ProviderSettingsPanel';
 import ModelsPanel from './ModelsPanel';
@@ -96,6 +97,9 @@ import {
   type SettingsPage,
   SettingsDraftOwner,
 } from './SettingsSnapshotPanels';
+
+/** Settings › Documents rows that moved to Knowledge › Documents (C1). */
+const MOVED_DOCUMENT_ANCHORS = new Set(['document-upload', 'your-documents']);
 
 /** Saved defaults for one page, when the server reports them. */
 function settingsDefaults(snapshot: SettingsSnapshot, page: SettingsPage) {
@@ -278,6 +282,12 @@ export default function SettingRoute() {
     // Accounts and channels are apps now: their old links open the app.
     return <Navigate to={connectionHref(setting, location.hash)} replace />;
   if (!leaf) return <Navigate to="/settings/models" replace />;
+  // The documents moved to Knowledge › Documents (C1): their old rows land there.
+  if (
+    leaf.id === 'documents' &&
+    MOVED_DOCUMENT_ANCHORS.has(location.hash.slice(1))
+  )
+    return <Navigate to={KNOWLEDGE_DOCUMENTS_HREF} replace />;
   if (leaf.id !== setting.toLowerCase()) {
     // Legacy ids and moved pages land on their new home (and row).
     if (['integrations', 'plugins', 'mcp'].includes(setting.toLowerCase()))
@@ -878,7 +888,6 @@ export default function SettingRoute() {
             snapshot={settingsSnapshot?.documents}
             mutation={mutation}
             snapshotState={snapshotState}
-            onChanged={() => setSettingsSnapshotReload((value) => value + 1)}
           />
         ) : ['voice', 'tracker', 'system', 'access'].includes(leaf.id) ? (
           settingsSnapshot && mutation ? (
@@ -973,9 +982,9 @@ function DataDangerZone({
     <SettingsDangerZone meta="Irreversible clean-up">
       <DangerAction
         title="Remove documents"
-        description="Remove a document from its row on the Documents page."
+        description="Remove a document from its row in Knowledge › Documents."
       >
-        <Link className="button danger" to="/settings/documents#your-documents">
+        <Link className="button danger" to={KNOWLEDGE_DOCUMENTS_HREF}>
           Open Documents
         </Link>
       </DangerAction>

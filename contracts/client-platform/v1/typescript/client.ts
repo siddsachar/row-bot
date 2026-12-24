@@ -2057,6 +2057,7 @@ export type DocumentSettingsSnapshot = {
   "processing_model"?: string;
 };
 export type DocumentSummary = {
+  "batch_id"?: string | null;
   "error_code"?: string | null;
   "extraction_current": number | null;
   "extraction_total": number | null;
@@ -14502,6 +14503,7 @@ const wireDefs: Record<string, any> = {
 "DocumentSummary": {
 "additionalProperties": false,
 "properties": {
+"batch_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},{"type":"null"}],"default":null,"title":"Batch Id"},
 "error_code": {"anyOf":[{"maxLength":64,"pattern":"^[a-z0-9_]+$","type":"string"},{"type":"null"}],"default":null,"title":"Error Code"},
 "extraction_current": {"anyOf":[{"maximum":9007199254740991,"minimum":0,"type":"integer"},{"type":"null"}],"title":"Extraction Current"},
 "extraction_total": {"anyOf":[{"maximum":9007199254740991,"minimum":0,"type":"integer"},{"type":"null"}],"title":"Extraction Total"},

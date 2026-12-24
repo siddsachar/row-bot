@@ -63,7 +63,7 @@ function metadata(files: readonly File[]): DocumentUploadFile[] {
         Array.from(file.name).some(
           (character) => character.charCodeAt(0) < 32,
         ) ||
-        !/\.(pdf|docx?|txt|md|html?|epub)$/i.test(file.name) ||
+        !/\.(pdf|docx|txt|md|html?|epub)$/i.test(file.name) ||
         !Number.isSafeInteger(file.size) ||
         file.size <= 0 ||
         file.size > maximum,
@@ -194,8 +194,10 @@ export function createDocumentUploadsSession(
         });
       } catch (error) {
         emit({
-          error:
-            'Choose up to 50 files Row-Bot can read, none empty and each up to 256 MB.',
+          // An old Word file says what to do with it (H1's words).
+          error: files.some((file) => /\.doc$/i.test(file.name))
+            ? "Old Word files (.doc) can't be read. Open it in Word, save it as .docx (Word Document), and add that file instead."
+            : 'Choose up to 50 files Row-Bot can read, none empty and each up to 256 MB.',
         });
         throw error;
       }
@@ -357,6 +359,7 @@ export function DocumentUploads({
           <strong>{touch ? 'Add files' : 'Drop files here'}</strong>
           <small>
             PDF, Word, text, Markdown, web pages or EPUB · up to 256 MB each.
+            Spreadsheets go in a chat.
           </small>
         </div>
         <label htmlFor={inputId} className="button document-dropzone-choose">
@@ -368,7 +371,7 @@ export function DocumentUploads({
           className="document-dropzone-input"
           type="file"
           multiple
-          accept=".pdf,.doc,.docx,.txt,.md,.html,.htm,.epub"
+          accept=".pdf,.docx,.txt,.md,.html,.htm,.epub"
           disabled={disabled}
           onChange={(event) => choose(Array.from(event.target.files ?? []))}
         />
@@ -436,14 +439,14 @@ export function DocumentUploads({
             added
             {duplicates > 0 && ` (${duplicates} already in your documents)`}
             {processing
-              ? '. Check the details and start processing in Your documents.'
+              ? '. Reading starts below once Row-Bot has checked where it runs; a cloud model asks you first.'
               : added.files?.length === 1
                 ? '. It waits until you start reading it.'
                 : '. They wait until you start reading them.'}
           </span>
           {onView && (
             <Button variant="ghost" className="settings-link" onClick={onView}>
-              View in Your documents
+              Show in the list
             </Button>
           )}
         </p>

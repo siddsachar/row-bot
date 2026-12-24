@@ -699,6 +699,8 @@ class DocumentSummary(WireModel):
     projects: list[DocumentProject] = Field(default_factory=list, max_length=20)
     # A reviewed upload waiting, paused, for the person to start reading it (5.6 Projects P4).
     waiting: bool = False
+    # The upload it came in, so Knowledge › Documents can read it again from its row (C1).
+    batch_id: OpaqueId | None = None
 
 
 class EntitySummaryPage(WireModel):

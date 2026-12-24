@@ -1,11 +1,18 @@
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { FileText, Trash2 } from 'lucide-react';
 import type { DocumentSummaryPage } from '../../api/types';
-import { IconButton, Select, type Tone } from '../../ui/primitives';
+import { Button, IconButton, Select, type Tone } from '../../ui/primitives';
 import { AppLink } from '../../ui/app-link';
 import { absoluteTime, relativeTime } from '../../ui/format';
-import { documentFailure } from '../knowledge/document-words';
-import { SavedCatalog, type SavedLoader } from './KnowledgeCatalog';
+import { documentFailure } from './document-words';
+import { SavedCatalog, type SavedLoader } from '../settings/KnowledgeCatalog';
 
 type DocumentSummary = DocumentSummaryPage['items'][number];
 
@@ -15,8 +22,8 @@ const statuses: Record<string, string> = {
   indexing: 'Reading',
   searchable: 'Searchable',
   extracting: 'Finding knowledge',
-  completed: 'Completed',
-  failed: 'Failed',
+  completed: 'Read in full',
+  failed: "Couldn't read",
   cancelled: 'Cancelled',
   skipped_duplicate: 'Skipped duplicate',
   removed: 'Removed',
@@ -38,6 +45,48 @@ const finishedUnsearchable = new Set([
   'cancelled',
   'skipped_duplicate',
 ]);
+/**
+ * The search model isn't there (or isn't usable): the document waits for it,
+ * and the row says so with the way to get it, not as a reading failure.
+ */
+const SEARCH_MODEL_CODES = new Set([
+  'local_model_missing',
+  'search_model_missing',
+  'search_key_missing',
+]);
+export function waitsForSearchModel(item: DocumentSummary) {
+  return (
+    item.status === 'failed' &&
+    item.record_state !== 'removed' &&
+    SEARCH_MODEL_CODES.has(item.error_code ?? '')
+  );
+}
+
+/** A row's state in a few words (section 3.3): Queued, Reading 12 of 41, Read in full… */
+export function documentState(item: DocumentSummary) {
+  if (item.record_state === 'removed') return statuses.removed;
+  // A reviewed upload waits until the person starts reading it (5.6 P4).
+  if (item.waiting) return 'Not read yet';
+  if (waitsForSearchModel(item)) return 'Waiting for the search model';
+  const counted = (
+    label: string,
+    current: number | null,
+    total: number | null,
+  ) =>
+    total
+      ? `${label} ${(current ?? 0).toLocaleString()} of ${total.toLocaleString()}`
+      : label;
+  if (item.status === 'indexing')
+    return counted('Reading', item.index_current, item.index_total);
+  if (item.status === 'extracting')
+    return counted(
+      'Finding knowledge',
+      item.extraction_current,
+      item.extraction_total,
+    );
+  return statuses[item.status] ?? statuses.unknown;
+}
+
 /** Only the saved states a person can act on get a sentence. */
 const recordNotes: Record<string, string> = {
   removed: 'Removed from search. Its history is kept.',
@@ -92,7 +141,7 @@ export function listOnlyDocument(item: DocumentSummary) {
 }
 
 /**
- * Settings › Documents › Your documents (B258): one row per document with
+ * Knowledge › Documents, the list (B258, C1): one row per document with
  * its status as a dot and words, why it stopped when it did, details on
  * demand and Remove as an icon. While documents are being added the list
  * reads itself again, so their states move on without a refresh.
@@ -101,6 +150,9 @@ export default function DocumentsCatalog({
   load,
   changes,
   onRemove,
+  onRetry,
+  searchModel,
+  onLoaded,
 }: {
   load: SavedLoader<DocumentSummaryPage>;
   /** Counts up when the documents changed elsewhere on the page. */
@@ -110,6 +162,15 @@ export default function DocumentsCatalog({
     label: string,
     options: { listOnly: boolean },
   ) => void;
+  /** Read a document that couldn't be read again (its job's reviewed retry). */
+  onRetry?: (item: DocumentSummary) => void;
+  /** Where to get the search model, for documents waiting for it. */
+  searchModel?: ReactNode;
+  /** Each first page read, unfiltered or not: the view's empty state follows it. */
+  onLoaded?: (
+    page: DocumentSummaryPage,
+    filter: { query?: string; status?: string },
+  ) => void;
 }) {
   // Newer saved states for the rows on show, read while work is active.
   const [fresh, setFresh] = useState<ReadonlyMap<string, DocumentSummary>>(
@@ -117,11 +178,16 @@ export default function DocumentsCatalog({
   );
   const [active, setActive] = useState(false);
   const shown = useRef<{ query?: string; status?: string } | null>(null);
+  const loaded = useRef(onLoaded);
+  useEffect(() => {
+    loaded.current = onLoaded;
+  });
   const observed = useCallback<SavedLoader<DocumentSummaryPage>>(
     async (query, status, cursor, signal) => {
       const page = await load(query, status, cursor, signal);
       if (!cursor) {
         shown.current = { query, status };
+        loaded.current?.(page, { query, status });
         setFresh(new Map());
         setActive(page.items.some((item) => working.has(item.status)));
       }
@@ -181,11 +247,20 @@ export default function DocumentsCatalog({
             // Removed: its history stays listed, but it isn't Completed and there's nothing left to remove (S5),
             // nor to try again.
             const removed = item.record_state === 'removed';
+            const waitsForModel = waitsForSearchModel(item);
             const failure =
-              !removed && documentFailure(item.status, item.error_code);
+              !removed &&
+              !waitsForModel &&
+              documentFailure(item.status, item.error_code);
+            const retry =
+              onRetry &&
+              !removed &&
+              item.status === 'failed' &&
+              item.record_state !== 'record_only';
             return (
               <li
                 className="settings-document-result settings-divided"
+                data-document-id={item.id}
                 key={item.id}
               >
                 <span className="settings-row-icon" data-tone="1" aria-hidden>
@@ -199,7 +274,9 @@ export default function DocumentsCatalog({
                       data-tone={
                         removed || item.waiting
                           ? undefined
-                          : statusTones[item.status]
+                          : waitsForModel
+                            ? 'warning'
+                            : statusTones[item.status]
                       }
                     >
                       <span
@@ -211,13 +288,7 @@ export default function DocumentsCatalog({
                         }
                         aria-hidden
                       />
-                      <span>
-                        {/* A reviewed upload waits until the person starts reading it (5.6 P4). */}
-                        {item.waiting
-                          ? 'Not read yet'
-                          : (statuses[removed ? 'removed' : item.status] ??
-                            'Unknown')}
-                      </span>
+                      <span>{documentState(item)}</span>
                     </span>
                     {item.updated_at ? (
                       <small>
@@ -232,6 +303,12 @@ export default function DocumentsCatalog({
                     {failure && (
                       <span className="settings-document-reason">
                         {failure}
+                      </span>
+                    )}
+                    {waitsForModel && (
+                      <span className="settings-document-reason">
+                        Row-Bot needs its search model to read this. Get it,
+                        then press Retry.
                       </span>
                     )}
                     {item.projects?.length ? (
@@ -264,6 +341,17 @@ export default function DocumentsCatalog({
                     </dl>
                   </div>
                 </details>
+                {waitsForModel && searchModel}
+                {retry && (
+                  <Button
+                    variant="ghost"
+                    className="settings-link"
+                    aria-label={`Retry ${item.name}`}
+                    onClick={() => onRetry(item)}
+                  >
+                    Retry
+                  </Button>
+                )}
                 {onRemove && !removed && (
                   <IconButton
                     size="sm"

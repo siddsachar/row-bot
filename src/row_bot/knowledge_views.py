@@ -60,6 +60,8 @@ class DocumentSummary:
     error_code: str | None = None
     # A reviewed upload waiting, paused, for the person to start reading it.
     waiting: bool = False
+    # The upload it came in (a job's batch), so its row can read it again.
+    batch_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -334,10 +336,13 @@ def _entity(row):
 
 def _waiting_projection(conn, ordinary_tables, sql):
     """A queued document whose reviewed upload is paused waits for the person to start reading it (5.6 P4).
-    Stores without the batches table, or without a job's batch, read as before."""
+    Stores without the batches table, or without a job's batch, read as before.
+    A job's batch is listed too, so Knowledge › Documents can retry it from its row (C1)."""
+    jobs = {row[1] for row in conn.execute('PRAGMA table_xinfo("document_jobs")')}
+    if "batch_id" in jobs:
+        sql = sql.replace("NULL batch_id", "j.batch_id batch_id", 1)
     if "document_batches" not in ordinary_tables:
         return sql
-    jobs = {row[1] for row in conn.execute('PRAGMA table_xinfo("document_jobs")')}
     batch_columns = list(conn.execute('PRAGMA table_xinfo("document_batches")'))
     batches = {row[1] for row in batch_columns}
     if (any(row[6] != 0 for row in batch_columns) or "batch_id" not in jobs
@@ -387,6 +392,8 @@ def _document(row):
         bool(row["truncated"]),
         error_code=code,
         waiting=bool(row["waiting"]),
+        # The upload it came in, so its row can read it again (C1).
+        batch_id=_identity(row["batch_id"]) if row["batch_id"] else None,
     )
 
 
@@ -1293,18 +1300,18 @@ def list_saved_documents(
                 (r.document_id IS NOT NULL AND j.completed_at!='' AND r.completed_at!=''
                  AND j.completed_at=r.completed_at AND j.staged_path=r.staged_path
                  AND j.content_sha256=r.content_sha256 AND j.size_bytes=r.size_bytes) consistent,
-                0 legacy_order, j.id catalog_order
+                0 legacy_order, j.id catalog_order, NULL batch_id
             FROM document_jobs j LEFT JOIN document_records r ON r.document_id=j.id
             UNION ALL
             SELECT r.document_id, r.original_name, 'unknown', 'unknown',
-                NULL,NULL,NULL,NULL,r.completed_at,NULL,0,1,0,0,0,0,r.document_id
+                NULL,NULL,NULL,NULL,r.completed_at,NULL,0,1,0,0,0,0,r.document_id,NULL
             FROM document_records r LEFT JOIN document_jobs j ON j.id=r.document_id
             WHERE j.id IS NULL
         ), catalog AS (
             SELECT * FROM saved
             UNION ALL
             SELECT legacy.id, legacy.name, 'unknown', 'unknown',
-                NULL,NULL,NULL,NULL,'',NULL,0,0,0,0,0,1,legacy.catalog_order
+                NULL,NULL,NULL,NULL,'',NULL,0,0,0,0,0,1,legacy.catalog_order,NULL
             FROM legacy
             WHERE NOT EXISTS (
                 SELECT 1 FROM document_records r WHERE r.original_name=legacy.name
@@ -1313,7 +1320,7 @@ def list_saved_documents(
         SELECT substr(id,1,129) id, substr(name,-256) name, substr(status,1,64) status,
             substr(stage,1,64) stage, index_current,index_total,extraction_current,extraction_total,
             substr(updated_at,1,64) updated_at,substr(error_code,1,129) error_code,
-            has_job,has_record,consistent,removed,waiting,
+            has_job,has_record,consistent,removed,waiting,substr(batch_id,1,129) batch_id,
             length(name)>256 truncated,
             ((? IS NULL OR (CASE WHEN has_job AND NOT has_record AND removed THEN 'removed'
               WHEN status IN

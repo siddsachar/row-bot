@@ -91,6 +91,8 @@ export type KnowledgeHomeProps = MemoryPanelServices & {
   snapshot: KnowledgeGraphSnapshot | null;
   /** Open filtered to one project's memories (a project page's link). */
   initialProject?: string;
+  /** Open on this view (the address's `view`: documents, list, review…). */
+  initialView?: string;
   loading: boolean;
   error: string;
   reload: () => void;

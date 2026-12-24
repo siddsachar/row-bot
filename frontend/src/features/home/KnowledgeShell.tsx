@@ -46,6 +46,12 @@ import PhoneKnowledge from './PhoneKnowledge';
 const NO_NAMES: Readonly<Record<string, string>> = {};
 
 type KnowledgeView = 'graph' | 'list' | 'documents' | 'review' | 'activity';
+const VIEWS: readonly string[] = ['graph', 'list', 'review', 'activity'];
+/** The view the address names, if Knowledge offers it; else the graph. */
+function asView(value: string): KnowledgeView {
+  if (value === 'documents') return knowledgeDocumentsReady ? value : 'graph';
+  return VIEWS.includes(value) ? (value as KnowledgeView) : 'graph';
+}
 
 function errorMessage(cause: unknown) {
   return cause instanceof Error
@@ -72,6 +78,7 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
     snapshot,
     projectNames = NO_NAMES,
     initialProject = '',
+    initialView = '',
     loading,
     error,
     reload,
@@ -96,7 +103,8 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
   // graph, filters, import, clean-up and Dream Cycle stay on the computer.
   // The desktop's choices are kept for when the window widens again.
   const phone = usePhone();
-  const [view, setView] = useState<KnowledgeView>('graph');
+  const [view, setView] = useState<KnowledgeView>(() => asView(initialView));
+  useEffect(() => setView(asView(initialView)), [initialView]);
   // '' every memory, GENERAL general memory only, or one project's id.
   const [project, setProject] = useState(initialProject);
   useEffect(() => setProject(initialProject), [initialProject]);
@@ -297,6 +305,14 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
   const hasGraph =
     snapshot?.availability === 'available' && snapshot.total_entities > 0;
 
+  // Settings' links to the documents land here on a phone too (C1), until
+  // the phone's Knowledge screen offers them itself (E2).
+  if (phone && view === 'documents')
+    return (
+      <div className="knowledge-phone-documents">
+        <KnowledgeDocuments scope={project} projectNames={projectNames} />
+      </div>
+    );
   if (phone)
     return (
       <PhoneKnowledge

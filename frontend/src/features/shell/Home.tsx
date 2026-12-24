@@ -50,6 +50,7 @@ import MemoryImportDialog from '../knowledge/MemoryImportDialog';
 import { memoryImportIO } from '../knowledge/memory-import-io';
 import MemoryReviewDialog from '../knowledge/MemoryReviewDialog';
 import { memoryReviewIO } from '../knowledge/memory-review-io';
+import { KNOWLEDGE_DOCUMENTS_HREF } from '../knowledge/document-words';
 import { neverUsed, type HomeVoice } from './new-chat';
 import { useAttention } from './needs';
 import { LEARNING_VIEWS, type LearningView } from '../learning/learning-views';
@@ -794,6 +795,7 @@ export default function Home({
                   snapshot={knowledge}
                   projectNames={projectNames}
                   initialProject={memoryProject}
+                  initialView={requestedView}
                   loading={knowledgeLoading}
                   error={knowledgeError}
                   reload={() => setKnowledgeReload((value) => value + 1)}
@@ -807,7 +809,7 @@ export default function Home({
                       : undefined
                   }
                   onImport={() => setImporting(true)}
-                  onDocuments={() => navigate('/settings/documents')}
+                  onDocuments={() => navigate(KNOWLEDGE_DOCUMENTS_HREF)}
                   onReview={() => setReviewing({})}
                   onMerge={mergeMemory}
                   onDelete={(id, subject) => deleteMemories([{ id, subject }])}

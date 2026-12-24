@@ -19,7 +19,8 @@ For the relationship between thread history, memory, documents, the graph, Wiki 
 
 - **Home › Knowledge** is where you see and manage memories.
 - **Settings › Memory** turns memory on or off, shows graph health, configures the [Wiki Vault](/docs/knowledge/wiki-vault), and holds **Delete all memories**.
-- **Settings › Documents** is where you add documents for Row-Bot to search and learn from, and where document search and its embedding model are set. The **Documents** button in Knowledge's toolbar opens it, and so does **Add documents** when the memory map is empty.
+- **Home › Knowledge › Documents** is where you add documents for Row-Bot to search and learn from, see how far each one is read, and remove them. The **Documents** button in Knowledge's toolbar opens it, and so does **Add documents** when the memory map is empty.
+- **Settings › Documents** sets what reads documents, where search runs and its search model.
 
 ## Views
 
@@ -29,8 +30,20 @@ Choose a view at the top of the Knowledge tab:
 - **List** shows the whole library, newest first, with search across every memory.
 - **Review** is the queue of memories Row-Bot was unsure about. **Mark as reviewed**, **Edit memory** or **Archive memory** settles each one.
 - **Activity** shows recent recalls (memory used or skipped in a conversation) and recent changes.
+- **Documents** is your document library. See [Documents](#documents) below.
 
 **Filters** narrow the graph and list by source, status, memory type and [project](/docs/projects/#what-a-project-remembers), show or hide you as the central memory, and can hide unconnected memories.
+
+## Documents
+
+Give Row-Bot whole books, manuals and reports. It reads every page on your computer, writes a summary you can check, links what it learns to your memory, and cites the page when it answers.
+
+- **Drop files** on the drop zone, or **Choose files…**: PDF, Word (.docx), text, Markdown, web pages or EPUB, up to 256 MB each. An old Word file (.doc) needs saving as .docx first. Spreadsheets go in a chat instead.
+- **Read documents with** chooses the model that reads them. **Add and read** adds the files and starts reading them: when everything runs on this computer it starts at once; with a cloud model, Row-Bot shows what goes where and waits for **Start reading**. **Add only** adds them to read later; they say **Not read yet**.
+- **Being added** lists the uploads still being added, with **Pause**, **Resume** and **Cancel**. Finished uploads fold away under **Finished**, where you can clear them.
+- Each document's row says where it is: **Queued**, **Reading 12 of 41**, **Searchable**, **Finding knowledge**, **Read in full**, or **Couldn't read** with the reason and **Retry**. While the search model is missing, rows say **Waiting for the search model**, with the way to get it.
+- **Remove** (the bin on a row) asks once, then takes the document out of search and deletes the memories Row-Bot took from it. Row-Bot keeps a recovery copy. **Remove all documents…** at the foot of the list says how many first.
+- With a [project](/docs/projects/) chosen in Knowledge, the list shows that project's documents; each row names the projects that use it.
 
 ## A Memory's Details
 
@@ -61,7 +74,7 @@ Memories are local Row-Bot data, kept on this computer. They reach a model provi
 
 ## Troubleshooting
 
-- If Knowledge is empty, turn on memory in Settings › Memory, or choose **Add documents** to add files in Settings › Documents.
+- If Knowledge is empty, turn on memory in Settings › Memory, or choose **Add documents** to add files in Knowledge › Documents.
 - If a memory is wrong, edit, merge or archive it rather than deleting whole topics.
 - If recall feels noisy, review the **Review** queue and archive stale memories.
 

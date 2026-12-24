@@ -343,3 +343,30 @@ it('says the settings could not be read after a restart, not loading bars for ev
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   await waitFor(() => expect(settingsSnapshot).toHaveBeenCalledTimes(3));
 });
+
+it.each([
+  '/settings/documents#document-upload',
+  '/settings/documents#your-documents',
+])('the old %s link lands on Knowledge › Documents (C1)', async (path) => {
+  const state = { conversations: [], selectedConversationId: null };
+  const controller = {
+    getSnapshot: () => state,
+    subscribe: () => () => {},
+    settingsSnapshot: () => new Promise(() => {}),
+  } as unknown as ClientController;
+  render(
+    <RuntimeContext.Provider
+      value={{ controller, platform: {} as ClientPlatform }}
+    >
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route path="/" element={<Where />} />
+          <Route path="settings/:setting/*" element={<SettingRoute />} />
+        </Routes>
+      </MemoryRouter>
+    </RuntimeContext.Provider>,
+  );
+  expect(await screen.findByLabelText('Location')).toHaveTextContent(
+    '/?tab=knowledge&view=documents',
+  );
+});

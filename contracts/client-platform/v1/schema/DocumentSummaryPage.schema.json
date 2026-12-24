@@ -26,6 +26,21 @@
     "DocumentSummary": {
       "additionalProperties": false,
       "properties": {
+        "batch_id": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9:_-]+$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Batch Id"
+        },
         "error_code": {
           "anyOf": [
             {

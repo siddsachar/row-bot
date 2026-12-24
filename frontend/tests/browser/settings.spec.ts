@@ -236,12 +236,20 @@ async function openAdvancedSettings(page: Page, name: string) {
   await expect(page).toHaveURL(/[?&]edit=1$/);
 }
 
+/** Knowledge › Documents (C1), reached as a person does: Settings › Documents › Open Documents. */
+const KNOWLEDGE_DOCUMENTS = '/app-v2/?tab=knowledge&view=documents';
+
 async function openDocumentsFromHome(page: Page) {
   await openSettingsRouteFromHome(page, {
     linkName: 'Documents',
     path: '/app-v2/settings/documents',
     headingName: 'Documents',
   });
+  await page
+    .getByRole('link', { name: 'Open Documents', exact: true })
+    .first()
+    .click();
+  await expect(page).toHaveURL(/[?&]view=documents/);
   await expect(
     page.getByRole('region', { name: 'Document uploads', exact: true }),
   ).toBeVisible();
@@ -830,7 +838,9 @@ test('Document processing reviews the selected conversation and runs the admitte
   await page
     .getByRole('button', { name: 'Refresh queue', exact: true })
     .click();
-  // The row states the batch status in words beside its actions.
+  // A finished upload folds away under Finished (C1); its row states the
+  // batch status in words beside its actions.
+  await page.getByText(/^Finished · \d+$/).click();
   await expect(
     page
       .locator('.document-batch-row')
@@ -875,7 +885,7 @@ test('Document upload retains selected files and stages exact streamed bytes pau
     'X-Fixture-Token': process.env.ROW_BOT_BROWSER_CONTROL_TOKEN!,
     Origin: new URL(process.env.ROW_BOT_BROWSER_BASE_URL!).origin,
   };
-  await page.goto('/app-v2/settings/documents');
+  await page.goto(KNOWLEDGE_DOCUMENTS);
   const upload = page.getByRole('region', {
     name: 'Document uploads',
     exact: true,
@@ -974,7 +984,7 @@ test('Document queue reviews pause resume cancellation and clearing while preser
     expect(response.ok()).toBe(true);
     return response.json();
   };
-  await page.goto('/app-v2/settings/documents');
+  await page.goto(KNOWLEDGE_DOCUMENTS);
   const queue = page.getByRole('region', {
     name: 'Document ingestion queue',
     exact: true,
@@ -1030,6 +1040,8 @@ test('Document queue reviews pause resume cancellation and clearing while preser
   await queue
     .getByRole('button', { name: 'Refresh queue', exact: true })
     .click();
+  // A finished upload waits under Finished (C1), where it can be cleared.
+  await queue.getByText(/^Finished · \d+$/).click();
   await queue.getByLabel('Select Synthetic queue.txt', { exact: true }).check();
   await queue
     .getByRole('button', { name: 'Clear selected finished', exact: true })
@@ -2001,13 +2013,12 @@ test('A document is removed from its row, and one that stopped part way is finis
   });
   expect(seeded.ok()).toBe(true);
   const target = await seeded.json();
-  await page.goto('/app-v2/settings/documents');
+  await page.goto(KNOWLEDGE_DOCUMENTS);
   let row = await findDocumentRow(page, target);
-  await expect(row).toContainText('Completed');
+  await expect(row).toContainText('Read in full');
   // Removing every document says how many, and can still be called off.
-  await page.getByText('Danger zone', { exact: true }).click();
   await page
-    .getByRole('button', { name: 'Remove all documents', exact: true })
+    .getByRole('button', { name: 'Remove all documents…', exact: true })
     .click();
   const askAll = page.getByRole('alertdialog', {
     name: /^Remove (your only document|all \d+ documents)\?$/,
@@ -2064,7 +2075,7 @@ test('A document is removed from its row, and one that stopped part way is finis
   // The open page says so at once: Removed, with nothing left to remove (S5).
   row = await findDocumentRow(page, target, { removed: true });
   await expect(row).toContainText('Removed');
-  await expect(row).not.toContainText('Completed');
+  await expect(row).not.toContainText('Read in full');
   for (const appearance of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: appearance });
     await expect(row).toContainText('Removed');
