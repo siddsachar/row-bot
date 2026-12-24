@@ -1,0 +1,308 @@
+"""What is forgotten leaves Row-Bot's own records too (5.6 F2).
+
+A memory's words are also in the journals Activity reads, in memory.db's old table and search index, and in the
+log. Destructive on purpose and never past what is gone, so these run in the pull request lane.
+"""
+# ruff: noqa: F811 -- the Dream Cycle's fixtures.
+from __future__ import annotations
+
+import json
+import logging
+from pathlib import Path
+import sqlite3
+
+from langchain_core.messages import AIMessage, HumanMessage
+import pytest
+
+from row_bot import kept_copies, memory_traces
+from tests.subsystem.dream_cycle.test_dream_cycle_memory_upkeep import _memory, _search, night  # noqa: F401
+from tests.subsystem.knowledge_graph.test_forget_by_source import clock  # noqa: F401
+
+pytestmark = pytest.mark.subsystem
+
+HOLD = "a" * 32
+DAY = 24 * 3600
+NEEDLE = b"barquux"  # Of "zanzibarquux", without the start a search index may share with the word before it.
+BACKUPS = ("memory.db.pre-dream-whole-graph", "memory.db.pre-review-")
+
+
+def data() -> Path:
+    return kept_copies.folder("")
+
+
+def files_with_the_word() -> set[str]:
+    """Every file that holds the word, but the chats themselves and the backups."""
+    return {path.relative_to(data()).as_posix() for path in data().rglob("*")
+            if path.is_file() and not path.name.startswith(("threads.db", *BACKUPS))
+            and NEEDLE in (path.read_bytes() + str(path.relative_to(data())).encode()).lower()}
+
+
+def rows(name: str) -> list[dict]:
+    return json.loads((data() / name).read_text(encoding="utf-8"))
+
+
+def learned(kg, kind, subject, description, day, chat="chat-a"):
+    """A memory saved from a chat, so forgetting the chat forgets it."""
+    entity = _memory(kg, kind, subject, description, day)
+    conn = kg._get_conn()
+    conn.execute("UPDATE entities SET properties = ? WHERE id = ?", (json.dumps(
+        {"source_thread_id": chat, "source_context": {"kind": "thread", "thread_id": chat}}), entity["id"]))
+    conn.commit()
+    conn.close()
+    return kg.get_entity(entity["id"])
+
+
+def old_table(kg, *kept: tuple[str, str]) -> None:
+    """The table a profile from before the knowledge graph still has."""
+    with sqlite3.connect(kg.DB_PATH) as conn:
+        conn.execute("CREATE TABLE memories_v35_backup (id TEXT PRIMARY KEY, category TEXT, subject TEXT, content TEXT)")
+        conn.executemany("INSERT INTO memories_v35_backup VALUES (?, 'fact', 'Old', ?)", kept)
+
+
+def old_ids(kg) -> set[str]:
+    with sqlite3.connect(kg.DB_PATH) as conn:
+        return {row[0] for row in conn.execute("SELECT id FROM memories_v35_backup")}
+
+
+def forget(kg, chat="chat-a", hold=HOLD) -> dict:
+    from row_bot import knowledge_views
+
+    conn = kg._get_conn()
+    try:
+        selection = knowledge_views.source_selection(conn, "chat", chat)
+    finally:
+        conn.close()
+    return kg.forget_reviewed_source("chat", chat, selection_revision=selection.revision, hold_id=hold,
+                                     validate=lambda: None)
+
+
+def dreamt(*entries: tuple[str, dict]) -> None:
+    """A Dream Cycle's journal with one run."""
+    run = {"cycle_id": "c1", "timestamp": "2026-12-01T03:00:00", "summary": "1 merge(s)", "duration_s": 4.5,
+           "merges": [], "superseded": [], "enrichments": [], "inferred_relations": [], "errors": ["kept as it is"]}
+    for kind, entry in entries:
+        run[kind].append(entry)
+    (data() / memory_traces.DREAMS).write_text(json.dumps([run]), encoding="utf-8")
+
+
+def enriched(entity: dict, text="zanzibarquux") -> tuple[str, dict]:
+    return "enrichments", {"entity_id": entity["id"], "subject": entity["subject"], "old_length": 4,
+                           "new_length": 9, "old_description": text, "new_description": text}
+
+
+@pytest.fixture
+def store(night, clock, monkeypatch, reload_for_data_dir):
+    """The Dream Cycle's fixtures with the vault on inside the data folder, and a file log at full detail."""
+    _threads, kg, evolution, dream, model = night
+    wiki, _policy = reload_for_data_dir(None, "row_bot.wiki_vault", "row_bot.memory_policy")
+    monkeypatch.setattr("time.time", lambda: clock[0])
+    wiki.set_vault_path(str(data() / "vault"))
+    wiki.set_enabled(True)
+    (data() / "logs").mkdir(exist_ok=True)
+    handler = logging.FileHandler(data() / "logs" / "row-bot.log", encoding="utf-8")
+    logger = logging.getLogger("row_bot")
+    monkeypatch.setattr(logger, "level", logger.level)
+    logger.setLevel(logging.INFO)
+    logger.addHandler(handler)
+    yield kg, evolution, dream, model
+    logger.removeHandler(handler)
+    handler.close()
+
+
+def test_a_forgotten_word_is_nowhere_in_the_data_folder_after_thirty_days(store, night, clock, monkeypatch):
+    """The one test that protects all of it: saved, merged, rewritten, linked, recalled, exported, forgotten."""
+    kg, evolution, dream, model = store
+    threads = night[0]
+    from row_bot import memory_policy, wiki_vault
+
+    marina = learned(kg, "place", "Zanzibarquux marina", "Zanzibarquux marina by the lake.", 1)
+    again = learned(kg, "place", "The marina", "Zanzibarquux marina is near the lake.", 2)
+    fee = learned(kg, "fact", "Berth fee", "The zanzibarquux berth costs 10 pounds.", 3)
+    price = learned(kg, "fact", "Berth price", "The zanzibarquux berth costs 20 pounds now.", 4)
+    bob = _memory(kg, "person", "Bob", "Bob, a neighbour.", 5)
+    old_table(kg, (marina["id"], "zanzibarquux"), (again["id"], "zanzibarquux"), (bob["id"], "Bob"))
+    for thread, text in (("t1", "Bob sails from Zanzibarquux marina near the lake."),
+                         ("t2", "Zanzibarquux marina near the lake has a boat for Bob.")):
+        threads.create_thread(thread, thread_id=thread, seed_default_skills=False)
+        threads.append_checkpoint_messages(thread, [HumanMessage(id=f"{thread}-h", content=text),
+                                                    AIMessage(id=f"{thread}-a", content="Noted.")])
+    _search(kg, monkeypatch, {frozenset((marina["id"], again["id"])): 0.9, frozenset((fee["id"], price["id"])): 0.9})
+    model.decide = lambda block: "same" if "marina" in block else "replaces"
+    model.merged = "Zanzibarquux marina near the lake."
+
+    def answer(prompt, **options):
+        if "thin description" in prompt and "Zanzibarquux marina" in prompt.split("excerpt")[0]:
+            return '{"description": "Zanzibarquux marina near the lake has a boat for Bob."}'
+        if "co-occur in" in prompt:
+            return json.dumps({"has_relation": True, "relation_type": "sails_from", "confidence": 0.9, "source": "Bob",
+                               "target": "Zanzibarquux marina", "evidence": "Bob sails from Zanzibarquux marina"})
+        return model(prompt, **options)
+
+    monkeypatch.setattr(dream, "_llm_call", answer)
+    summary = dream.run_dream_cycle()
+    assert [len(summary[key]) for key in ("merges", "superseded", "enrichments", "inferred_relations")] == [1, 1, 1, 1]
+    wiki_vault.rebuild_vault()
+    evolution.mark_needs_review(fee["id"], "10 pounds at zanzibarquux, or 20?", actor="extraction")
+    evolution.append_journal("wiki_import", entity_id=marina["id"], details={"vault_path": "Zanzibarquux marina.md"})
+    memory_policy.record_recall_trace(memory_policy.MemoryRecallDecision(
+        True, "selected", "where is the boat", [marina], 1,
+        {"top_scores": [{"id": marina["id"], "subject": marina["subject"], "final": 0.9}]}))
+
+    before = files_with_the_word()
+    assert {"memory.db", memory_traces.DREAMS, memory_traces.CHANGES} <= before
+    assert any(name.startswith("vault/") for name in before)
+    assert not {name for name in before if name.startswith("logs/")} and memory_traces.RECALLS not in before
+
+    forget(kg)
+    clock[0] += 29 * DAY
+    kept_copies.sweep()
+    assert any(name.startswith(kept_copies.FORGOTTEN) for name in files_with_the_word())  # Undo still works.
+    clock[0] += DAY + 1
+    kept_copies.sweep()
+
+    assert files_with_the_word() == set()
+    assert kg.get_entity(bob["id"])["description"] == "Bob, a neighbour." and old_ids(kg) == {bob["id"]}
+    [run] = rows(memory_traces.DREAMS)
+    [merge] = run["merges"]
+    assert merge["survivor_id"] == marina["id"] and merge["survivor_subject"] == ""
+    assert merge["score"] == summary["merges"][0]["score"]
+    assert run["timestamp"] == summary["timestamp"] and run["summary"] == summary["summary"]
+    assert run["enrichments"][0]["new_length"] == summary["enrichments"][0]["new_length"]
+
+
+def test_until_the_copy_goes_nothing_is_taken_out_and_undo_brings_it_all_back(store):
+    kg, *_ = store
+    boat = learned(kg, "fact", "Boat", "The boat is called zanzibarquux.", 1)
+    old_table(kg, (boat["id"], "zanzibarquux"))
+    dreamt(enriched(boat))
+    before = (data() / memory_traces.DREAMS).read_bytes()
+
+    forget(kg)
+    kept_copies.sweep()
+    assert (data() / memory_traces.DREAMS).read_bytes() == before and old_ids(kg) == {boat["id"]}
+
+    assert kg.bring_back_forgotten(HOLD)["restored_count"] == 1
+    kept_copies.sweep()
+    assert (data() / memory_traces.DREAMS).read_bytes() == before and old_ids(kg) == {boat["id"]}
+    assert kg.get_entity(boat["id"]) == boat
+
+
+def test_deleting_the_copy_now_takes_the_text_out_now(store):
+    kg, *_ = store
+    boat = learned(kg, "fact", "Boat", "The boat is called zanzibarquux.", 1)
+    old_table(kg, (boat["id"], "zanzibarquux"))
+    dreamt(enriched(boat))
+    forget(kg)
+
+    assert kg.delete_forgotten_copy(HOLD) == {"status": "deleted"}
+
+    # The wiki vault keeps its own copy for 30 days; deleting that now is its own change.
+    assert {name for name in files_with_the_word() if not name.startswith("vault/")} == set()
+    assert old_ids(kg) == set()
+
+
+def test_the_copy_stays_when_the_records_cannot_be_written(store, monkeypatch):
+    kg, *_ = store
+    boat = learned(kg, "fact", "Boat", "The boat is called zanzibarquux.", 1)
+    dreamt(enriched(boat))
+    forget(kg)
+    with monkeypatch.context() as held:
+        held.setattr(memory_traces, "_write", lambda *_args: (_ for _ in ()).throw(PermissionError("in use")))
+        with pytest.raises(ValueError, match="knowledge_copy_not_deleted"):
+            kg.delete_forgotten_copy(HOLD)
+    assert kg.bring_back_forgotten(HOLD)["restored_count"] == 1  # Never said to be deleted, and it isn't.
+
+
+@pytest.mark.parametrize("way", ["one", "several", "all", "document"])
+def test_a_deleted_memory_leaves_at_once_and_no_other_does(store, way):
+    kg, *_ = store
+    boat = learned(kg, "fact", "Boat", "The boat is called zanzibarquux.", 1)
+    dog = _memory(kg, "fact", "Dog", "The dog is called Miso.", 2)
+    old_table(kg, (boat["id"], "zanzibarquux"), (dog["id"], "Miso"))
+    dreamt(enriched(boat), enriched(dog, "Miso"))
+    if way == "one":
+        assert kg.delete_entity(boat["id"])
+    elif way == "document":
+        conn = kg._get_conn()
+        conn.execute("UPDATE entities SET source = 'document:boats.pdf' WHERE id = ?", (boat["id"],))
+        conn.commit()
+        conn.close()
+        assert kg.delete_entities_by_source("document:boats.pdf") == 1
+    else:
+        from row_bot import knowledge_views
+
+        every = {"catalog_revision": knowledge_views.list_saved_entities(limit=1).revision, "delete_all": True}
+        one = {"expected_revisions": {boat["id"]: knowledge_views.read_saved_entity_detail(boat["id"]).revision}}
+        outcome = kg.delete_reviewed_entities(**(every if way == "all" else one), validate=lambda: None)
+        assert boat["id"] in outcome["deleted"]
+
+    [run] = rows(memory_traces.DREAMS)
+    assert run["enrichments"][0] == {**enriched(boat)[1], "subject": "", "old_description": "", "new_description": ""}
+    assert run["errors"] == ["kept as it is"] and run["duration_s"] == 4.5
+    if way == "all":
+        assert old_ids(kg) == set() and run["enrichments"][1]["subject"] == ""
+    else:
+        assert old_ids(kg) == {dog["id"]} and run["enrichments"][1] == enriched(dog, "Miso")[1]
+
+
+def test_the_sweep_cleans_up_after_memories_deleted_before_this_version(store):
+    """Their text is only in the records now; a merged one's stays while the memory it went into is there."""
+    kg, *_ = store
+    boat = learned(kg, "fact", "Boat", "The boat is red.", 1)
+    gone, merged = {"id": "gone1", "subject": "Zanzibarquux"}, {"id": "dup1", "subject": "The red boat"}
+    old_table(kg, ("gone1", "zanzibarquux"), (boat["id"], "The boat is red."))
+    merge = {"survivor_id": boat["id"], "survivor_subject": "Boat", "duplicate_id": "dup1",
+             "duplicate_subject": "The red boat", "merged_description": "The boat is red.", "aliases": "The red boat"}
+    dreamt(enriched(gone), enriched(merged, "red"), ("merges", merge))
+    (data() / memory_traces.RECALLS).write_text(json.dumps(
+        [{"allowed": True, "top_scores": [{"id": "gone1", "subject": "Zanzibarquux", "final": 0.9}]}]), encoding="utf-8")
+
+    kept_copies.sweep()
+
+    assert files_with_the_word() == set() and old_ids(kg) == {boat["id"]}
+    [run] = rows(memory_traces.DREAMS)
+    assert run["merges"] == [merge] and run["enrichments"][1] == enriched(merged, "red")[1]
+    assert rows(memory_traces.RECALLS)[0]["top_scores"] == [{"id": "gone1", "final": 0.9}]
+    settled = (data() / memory_traces.DREAMS).stat().st_mtime_ns
+    kept_copies.sweep()
+    assert (data() / memory_traces.DREAMS).stat().st_mtime_ns == settled  # Twice is once.
+
+
+@pytest.mark.parametrize("unreadable", ["copy", "store", "journal"])
+def test_a_read_error_changes_nothing(store, monkeypatch, unreadable):
+    kg, *_ = store
+    boat = learned(kg, "fact", "Boat", "The boat is called zanzibarquux.", 1)
+    old_table(kg, (boat["id"], "zanzibarquux"))
+    dreamt(enriched(boat))
+    before = (data() / memory_traces.DREAMS).read_bytes()
+    forget(kg)
+
+    def refuse(*_args, **_kwargs):
+        raise PermissionError("in use")
+
+    if unreadable == "copy":
+        monkeypatch.setattr(kept_copies, "read", refuse)
+    elif unreadable == "store":
+        monkeypatch.setattr(kg, "saved_ids", refuse)
+    else:
+        monkeypatch.setattr(memory_traces, "_read", refuse)
+    assert memory_traces.clean_up() is False
+    assert (data() / memory_traces.DREAMS).read_bytes() == before and old_ids(kg) == {boat["id"]}
+
+
+def test_a_review_that_can_be_undone_holds_its_memories_text(store, clock):
+    kg, *_ = store
+    boat = learned(kg, "fact", "Boat", "The boat is called zanzibarquux.", 1)
+    dreamt(enriched(boat))
+    receipt = data() / "memory_review" / ("b" * 32) / "receipt.json"
+    receipt.parent.mkdir(parents=True)
+    with memory_traces.together():
+        kg.delete_entity(boat["id"])
+        receipt.write_text(json.dumps({"status": "applied", "applied_ts": clock[0], "changes": [
+            {"kind": "restore", "entities": [boat], "relations": []}]}), encoding="utf-8")
+
+    kept_copies.sweep()
+    assert rows(memory_traces.DREAMS)[0]["enrichments"][0]["subject"] == "Boat"
+    clock[0] += 30 * DAY + 1
+    kept_copies.sweep()  # Nobody opened Review memory: the receipt goes on its day all the same.
+    assert not receipt.exists() and memory_traces.DREAMS not in files_with_the_word()

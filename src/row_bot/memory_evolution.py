@@ -12,6 +12,7 @@ import json
 import logging
 from typing import Any
 
+from row_bot import memory_traces
 from row_bot.data_paths import get_row_bot_data_dir
 
 logger = logging.getLogger(__name__)
@@ -221,23 +222,24 @@ def append_journal(
 ) -> None:
     try:
         _JOURNAL_FILE.parent.mkdir(parents=True, exist_ok=True)
-        rows = _load_journal()
-        rows.append({
-            "timestamp": now_iso(),
-            "action": action,
-            "entity_id": entity_id,
-            "entity_ids": entity_ids or ([entity_id] if entity_id else []),
-            "actor": actor,
-            "reason": reason,
-            "source": source,
-            "old_status": old_status,
-            "new_status": new_status,
-            "details": details or {},
-        })
-        _JOURNAL_FILE.write_text(
-            json.dumps(rows[-JOURNAL_MAX_ENTRIES:], ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
+        with memory_traces.LOCK:
+            rows = _load_journal()
+            rows.append({
+                "timestamp": now_iso(),
+                "action": action,
+                "entity_id": entity_id,
+                "entity_ids": entity_ids or ([entity_id] if entity_id else []),
+                "actor": actor,
+                "reason": reason,
+                "source": source,
+                "old_status": old_status,
+                "new_status": new_status,
+                "details": details or {},
+            })
+            _JOURNAL_FILE.write_text(
+                json.dumps(rows[-JOURNAL_MAX_ENTRIES:], ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
     except Exception:
         logger.debug("Failed to append memory evolution journal", exc_info=True)
 

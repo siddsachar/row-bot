@@ -42,7 +42,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 from row_bot.data_paths import get_row_bot_data_dir
-from row_bot import project_memory
+from row_bot import memory_traces, project_memory
 
 logger = logging.getLogger(__name__)
 
@@ -129,9 +129,10 @@ def _save_journal(entries: list[dict]) -> None:
 
 
 def _append_journal(entry: dict) -> None:
-    journal = _load_journal()
-    journal.append(entry)
-    _save_journal(journal)
+    with memory_traces.LOCK:
+        journal = _load_journal()
+        journal.append(entry)
+        _save_journal(journal)
 
 
 def get_journal(limit: int = 10) -> list[dict]:
@@ -647,14 +648,12 @@ def _settle_pairs(pairs: list[tuple[dict, dict, float]], summary: dict, status) 
                 if result:
                     result["score"] = round(similarity, 4)
                     summary["merges"].append(result)
-                    status(f"Merged: '{result['duplicate_subject']}' → "
-                           f"'{result['survivor_subject']}' ({similarity:.2f})")
+                    status(f"Merged {result['duplicate_id']} into {result['survivor_id']} ({similarity:.2f})")
             elif decision == "replaces" and not lesson:
                 result = _supersede(older, newer, similarity)
                 if result:
                     summary["superseded"].append(result)
-                    status(f"Replaced: '{result['old_subject']}' by a newer memory "
-                           f"'{result['new_subject']}' ({similarity:.2f})")
+                    status(f"Replaced {result['old_id']} by the newer {result['new_id']} ({similarity:.2f})")
             else:
                 # "different" — or "replaces" for a lesson, which is never superseded.
                 _record_rejection("merge", _pair_key(older["id"], newer["id"]), _pair_evidence(older, newer))
@@ -1017,8 +1016,8 @@ def _validate_enrichment(
         pattern = _name_pattern(name)
         if pattern.search(enriched_lower) and not pattern.search(sources):
             logger.info(
-                "Dream enrich REJECTED for '%s': names '%s', which the evidence does not",
-                entity.get("subject", ""), name,
+                "Dream enrich REJECTED for %s: it names something the evidence does not",
+                entity["id"],
             )
             return False
     return True
@@ -1093,8 +1092,8 @@ def _enrich_entity(
     # Identity check: reject if the LLM returned the exact same text
     if enriched.strip() == old_desc.strip():
         logger.info(
-            "Dream enrich skipped identity (no change): '%s' (%d chars)",
-            entity.get("subject", ""), len(old_desc),
+            "Dream enrich skipped identity (no change): %s (%d chars)",
+            entity["id"], len(old_desc),
         )
         turned_down()
         return None
@@ -1134,9 +1133,8 @@ def _enrich_entity(
 
     if ungrounded:
         logger.warning(
-            "Dream enrich rejected for '%s': %d ungrounded sentence(s): %s",
-            entity.get("subject", ""), len(ungrounded),
-            "; ".join(ungrounded[:3]),
+            "Dream enrich rejected for %s: %d ungrounded sentence(s)",
+            entity["id"], len(ungrounded),
         )
         turned_down()
         return None
@@ -1210,14 +1208,14 @@ def _find_cooccurring_pairs(entities: list[dict], conversations: _Conversations)
         _same_type = ea.get("entity_type") == eb.get("entity_type")
         if _same_type and _subj_b and len(_subj_b) > 2 and _re.search(r"\b" + _re.escape(_subj_b) + r"\b", _desc_a):
             logger.info(
-                "Dream skip infer (probable duplicate): '%s' description mentions '%s'",
-                ea.get("subject", ""), eb.get("subject", ""),
+                "Dream skip infer (probable duplicate): %s's description mentions %s",
+                ea["id"], eb["id"],
             )
             continue
         if _same_type and _subj_a and len(_subj_a) > 2 and _re.search(r"\b" + _re.escape(_subj_a) + r"\b", _desc_b):
             logger.info(
-                "Dream skip infer (probable duplicate): '%s' description mentions '%s'",
-                eb.get("subject", ""), ea.get("subject", ""),
+                "Dream skip infer (probable duplicate): %s's description mentions %s",
+                eb["id"], ea["id"],
             )
             continue
 
@@ -1291,8 +1289,8 @@ def _infer_relation(entity_a: dict, entity_b: dict, excerpt: str,
     if _subj_a_low and _subj_b_low and len(_subj_a_low) > 2 and len(_subj_b_low) > 2:
         if _subj_a_low in _subj_b_low or _subj_b_low in _subj_a_low:
             logger.info(
-                "Dream infer rejected tautology: '%s' ↔ '%s' (substring match)",
-                entity_a.get("subject", ""), entity_b.get("subject", ""),
+                "Dream infer rejected tautology: %s ↔ %s (substring match)",
+                entity_a["id"], entity_b["id"],
             )
             return None
 
@@ -1332,7 +1330,7 @@ def _infer_relation(entity_a: dict, entity_b: dict, excerpt: str,
     if rel_type in _BANNED_TYPES:
         logger.info(
             "Dream infer rejected vague type '%s' for %s → %s",
-            rel_type, entity_a.get("subject", ""), entity_b.get("subject", ""),
+            rel_type, entity_a["id"], entity_b["id"],
         )
         turned_down()
         return None
@@ -1348,7 +1346,7 @@ def _infer_relation(entity_a: dict, entity_b: dict, excerpt: str,
     if final_confidence < 0.80:
         logger.info(
             "Dream infer rejected low confidence (%.2f) for %s → %s",
-            final_confidence, entity_a.get("subject", ""), entity_b.get("subject", ""),
+            final_confidence, entity_a["id"], entity_b["id"],
         )
         turned_down()
         return None
@@ -1822,7 +1820,9 @@ def run_dream_cycle(on_status=None) -> dict:
     """
     _dreaming.set()
     try:
-        return _run_dream_cycle(on_status)
+        # What it merged goes into its journal before the clean-up looks for memories that are gone.
+        with memory_traces.together():
+            return _run_dream_cycle(on_status)
     finally:
         _dreaming.clear()
 
@@ -1983,7 +1983,7 @@ def _run_dream_cycle(on_status=None) -> dict:
                 if result:
                     summary["enrichments"].append(result)
                     _status(
-                        f"Enriched: '{result['subject']}' "
+                        f"Enriched {result['entity_id']} "
                         f"({result['old_length']} → {result['new_length']} chars)"
                     )
             except Exception as exc:
@@ -2018,9 +2018,9 @@ def _run_dream_cycle(on_status=None) -> dict:
                 if result:
                     summary["inferred_relations"].append(result)
                     _status(
-                        f"Inferred: '{result['source_subject']}' "
+                        f"Inferred: {result['source_id']} "
                         f"--[{result['relation_type']}]--> "
-                        f"'{result['target_subject']}' "
+                        f"{result['target_id']} "
                         f"(conf={result['confidence']:.2f}, "
                         f"co_occ={result.get('co_occurrences', '?')})"
                     )

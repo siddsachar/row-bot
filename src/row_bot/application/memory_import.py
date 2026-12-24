@@ -42,7 +42,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from row_bot import file_replace
+from row_bot import file_replace, memory_traces
 from row_bot.application.client_platform import ClientPlatformError
 
 logger = logging.getLogger(__name__)
@@ -1053,7 +1053,7 @@ def undo(batch_id: str, *, validate: Callable[[], None] | None = None) -> dict:
     import row_bot.knowledge_graph as kg
     import row_bot.memory_evolution as memory_evo
 
-    with _LOCK:
+    with _LOCK, memory_traces.together():
         batch, folder, receipt = _stored(batch_id)
         if receipt.get("status") == "undone":
             return _receipt_view(receipt)

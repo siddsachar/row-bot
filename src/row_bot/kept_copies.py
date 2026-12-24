@@ -9,6 +9,7 @@ the clock may be what is wrong. Logs name a copy, never what it holds.
 from __future__ import annotations
 
 from datetime import datetime
+import importlib
 import json
 import logging
 import math
@@ -177,8 +178,23 @@ def sweep() -> int:
                 continue
             if due and remove(entry):
                 removed += 1
+    _sweep_receipts()
     _sweep_vault()
+    from row_bot import memory_traces
+
+    memory_traces.clean_up()  # Last: what the copies that just went held is gone now.
     return removed
+
+
+def _sweep_receipts() -> None:
+    """Imports and Review memory keep what their own Undo needs, for 7 and 30 days; only opening them swept that."""
+    for name in ("memory_import", "memory_review"):
+        if not folder(name).is_dir():
+            continue
+        try:
+            importlib.import_module(f"row_bot.application.{name}").sweep()
+        except Exception as error:
+            logger.warning("The receipts in %s couldn't be swept (%s)", name, type(error).__name__)
 
 
 def _sweep_vault() -> None:

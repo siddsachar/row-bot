@@ -653,6 +653,9 @@ function LogConsole({
 
 // History tables ------------------------------------------------------------
 
+/** Row-Bot takes a memory's words out of its history once the memory is gone. */
+const DELETED_SINCE = 'A memory deleted since';
+
 function DreamHistory({
   entries,
   now,
@@ -737,8 +740,9 @@ function DreamHistory({
                             <li
                               key={`${merge.duplicate_subject}-${mergeIndex}`}
                             >
-                              {merge.duplicate_subject} →{' '}
-                              {merge.survivor_subject}
+                              {merge.survivor_subject
+                                ? `${merge.duplicate_subject} → ${merge.survivor_subject}`
+                                : DELETED_SINCE}
                               {merge.score !== null &&
                                 ` · ${Math.round(merge.score * 100)}% similar`}
                             </li>
@@ -752,8 +756,8 @@ function DreamHistory({
                         <ul>
                           {entry.enrichments.map((item, itemIndex) => (
                             <li key={`${item.subject}-${itemIndex}`}>
-                              {item.subject} · {item.old_length} →{' '}
-                              {item.new_length} characters
+                              {item.subject || DELETED_SINCE} ·{' '}
+                              {item.old_length} → {item.new_length} characters
                             </li>
                           ))}
                         </ul>
@@ -768,9 +772,9 @@ function DreamHistory({
                               <li
                                 key={`${relation.source_subject}-${relation.target_subject}-${relationIndex}`}
                               >
-                                {relation.source_subject} —{' '}
-                                {relation.relation_type.replaceAll('_', ' ')} →{' '}
-                                {relation.target_subject}
+                                {relation.source_subject
+                                  ? `${relation.source_subject} — ${relation.relation_type.replaceAll('_', ' ')} → ${relation.target_subject}`
+                                  : DELETED_SINCE}
                                 {relation.confidence !== null &&
                                   ` · ${Math.round(relation.confidence * 100)}% confident`}
                               </li>

@@ -18,6 +18,7 @@ import threading
 from time import perf_counter
 from typing import Any
 
+from row_bot import memory_traces
 from row_bot.data_paths import get_row_bot_data_dir
 
 logger = logging.getLogger(__name__)
@@ -822,6 +823,10 @@ def in_incognito_chat(thread_id: object) -> bool:
         return True
 
 
+def _unnamed(items: list[dict]) -> list[dict]:
+    return [{key: value for key, value in item.items() if key != "subject"} for item in items]
+
+
 def record_recall_trace(decision: MemoryRecallDecision, *, block_chars: int = 0) -> None:
     """Append a compact recall decision trace for debugging UX outcomes.
 
@@ -833,14 +838,6 @@ def record_recall_trace(decision: MemoryRecallDecision, *, block_chars: int = 0)
     try:
         path = Path(_RECALL_TRACE_FILE)
         path.parent.mkdir(parents=True, exist_ok=True)
-        existing: list[dict[str, Any]] = []
-        if path.exists():
-            try:
-                loaded = json.loads(path.read_text(encoding="utf-8") or "[]")
-                if isinstance(loaded, list):
-                    existing = loaded
-            except (json.JSONDecodeError, OSError):
-                existing = []
         entry = {
             "ts": datetime.now().isoformat(),
             "allowed": decision.allowed,
@@ -863,13 +860,23 @@ def record_recall_trace(decision: MemoryRecallDecision, *, block_chars: int = 0)
             "semantic_status": decision.trace.get("semantic_status"),
             "semantic_fallback_code": decision.trace.get("semantic_fallback_code"),
             "semantic_wait_ms": decision.trace.get("semantic_wait_ms"),
-            "top_scores": decision.trace.get("top_scores", [])[:5],
-            "rejected": decision.trace.get("rejected", [])[:5],
+            # By id alone: Activity looks the name up, so a deleted memory's isn't kept here.
+            "top_scores": _unnamed(decision.trace.get("top_scores", [])[:5]),
+            "rejected": _unnamed(decision.trace.get("rejected", [])[:5]),
         }
-        existing.append(entry)
-        path.write_text(
-            json.dumps(existing[-_RECALL_TRACE_MAX:], ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
+        with memory_traces.LOCK:
+            existing: list[dict[str, Any]] = []
+            if path.exists():
+                try:
+                    loaded = json.loads(path.read_text(encoding="utf-8") or "[]")
+                    if isinstance(loaded, list):
+                        existing = loaded
+                except (json.JSONDecodeError, OSError):
+                    existing = []
+            existing.append(entry)
+            path.write_text(
+                json.dumps(existing[-_RECALL_TRACE_MAX:], ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
     except Exception:
         logger.debug("Failed to write memory recall trace", exc_info=True)

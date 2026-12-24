@@ -50,7 +50,7 @@ import threading
 import networkx as nx
 import numpy as np
 
-from row_bot import kept_copies
+from row_bot import kept_copies, memory_traces
 from row_bot.data_paths import get_row_bot_data_dir
 
 logger = logging.getLogger(__name__)
@@ -439,6 +439,7 @@ def _get_conn() -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
+    conn.execute("PRAGMA secure_delete=ON")  # A deleted memory's words are overwritten, not left in the file.
     return conn
 
 
@@ -2792,6 +2793,43 @@ def _learning_memories_deleted(entities: Iterable[Any] = (), *, everything: bool
         logger.warning("Learning could not mark the lessons of deleted memories", exc_info=True)
 
 
+def saved_ids() -> set[str]:
+    conn = _get_conn()
+    try:
+        return {str(row[0]) for row in conn.execute("SELECT id FROM entities")}
+    finally:
+        conn.close()
+
+
+_OLD_TABLE = "memories_v35_backup"  # The memories as they were before the knowledge graph; same ids, never read.
+
+
+def drop_deleted_text(there: set[str]) -> None:
+    """Take out what memory.db keeps of memories that are gone (not in *there*): their rows in the old table, and
+    their words in the search index, which marks an entry deleted and drops it only when it is tidied."""
+    conn = _get_conn()
+    try:
+        if _has_table(conn, _OLD_TABLE):
+            conn.execute("BEGIN IMMEDIATE")
+            old = [str(row[0]) for row in conn.execute(
+                f"SELECT id FROM {_OLD_TABLE} WHERE id NOT IN (SELECT id FROM entities)")]
+            conn.executemany(f"DELETE FROM {_OLD_TABLE} WHERE id=?", [(item,) for item in old if item not in there])
+            conn.commit()
+        if _has_table(conn, _FTS_TABLE):
+            conn.execute(f"INSERT INTO {_FTS_TABLE}({_FTS_TABLE}) VALUES('optimize')")
+            conn.commit()
+        # The write-ahead log still holds the pages as they were, for as long as anything has the database open.
+        if conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
+            raise sqlite3.OperationalError("memory.db is being read")
+    finally:
+        conn.close()
+
+
+def _empty_old_table(conn: sqlite3.Connection) -> None:
+    if _has_table(conn, _OLD_TABLE):
+        conn.execute(f"DELETE FROM {_OLD_TABLE}")
+
+
 def delete_entity(entity_id: str) -> bool:
     """Delete an entity and its relations.  Returns True if deleted."""
     # Capture entity data before deletion for wiki cleanup
@@ -2817,6 +2855,7 @@ def delete_entity(entity_id: str) -> bool:
                 _wiki_drop_from_indexes()
             except Exception as exc:
                 logger.warning("The wiki article of a deleted memory was not retired yet (%s)", type(exc).__name__)
+        memory_traces.clean_up()
     return deleted
 
 
@@ -2929,6 +2968,7 @@ def delete_reviewed_entities(
             captured = [dict(row) for row in conn.execute("SELECT * FROM entities ORDER BY id")]
             conn.execute("DELETE FROM relations")
             conn.execute("DELETE FROM entities")
+            _empty_old_table(conn)
         else:
             for identifier, revision in expected_revisions.items():
                 row = conn.execute("SELECT * FROM entities WHERE id=?", (identifier,)).fetchone()
@@ -2977,6 +3017,7 @@ def delete_reviewed_entities(
             cleanup["wiki"] = "failed"
     else:
         cleanup = _cleanup_deleted(captured)
+    memory_traces.clean_up()
     return {
         "deleted": [str(row["id"]) for row in captured],
         "stale": stale,
@@ -3203,7 +3244,8 @@ def delete_forgotten_copy(hold_id: str) -> dict[str, Any]:
         held = kept_copies.read(path) or {}
     except OSError:
         held = {}
-    if not kept_copies.remove(path):
+    # Row-Bot's own records first: when they can't be written now, the copy stays and the person can try again.
+    if not memory_traces.clean_up(releasing=hold_id) or not kept_copies.remove(path):
         raise ValueError("knowledge_copy_not_deleted")
     try:
         from row_bot import memory_evolution
@@ -3287,6 +3329,7 @@ def delete_entities_by_source(source: str, *, retry_entities: list[dict] | None 
                                        **({"validate": validate} if validate is not None else {}))
     if cleanup_entities:
         wiki_vault.drop_from_indexes(**({"validate": validate} if validate is not None else {}))
+    memory_traces.clean_up()
 
     return len(current_ids)
 
@@ -3319,8 +3362,9 @@ def delete_entities_by_source_prefix(prefix: str) -> int:
     conn.close()
 
     total = 0
-    for (src,) in sources:
-        total += delete_entities_by_source(src)
+    with memory_traces.together():
+        for (src,) in sources:
+            total += delete_entities_by_source(src)
     return total
 
 
@@ -4458,6 +4502,7 @@ def delete_all_entities() -> int:
     conn = _get_conn()
     conn.execute("DELETE FROM relations")
     cur = conn.execute("DELETE FROM entities")
+    _empty_old_table(conn)
     conn.commit()
     conn.close()
     count = cur.rowcount
@@ -4478,6 +4523,7 @@ def delete_all_entities() -> int:
         wiki_vault.clear_wiki_folder()
     except Exception as exc:
         logger.debug("Wiki cleanup skipped: %s", exc)
+    memory_traces.clean_up()
 
     return count
 
@@ -4593,8 +4639,8 @@ def consolidate_duplicates(threshold: float = 0.90) -> int:
                 deleted_ids.add(drop["id"])
                 removed += 1
                 logger.info(
-                    "Consolidated duplicate: kept %s (%s), removed %s",
-                    keep["id"], keep["subject"], drop["id"],
+                    "Consolidated duplicate: kept %s, removed %s",
+                    keep["id"], drop["id"],
                 )
 
     # Reload graph after bulk consolidation

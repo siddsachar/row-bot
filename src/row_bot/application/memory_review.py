@@ -52,7 +52,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from row_bot import file_replace
+from row_bot import file_replace, memory_traces
 
 logger = logging.getLogger(__name__)
 
@@ -1125,7 +1125,8 @@ def apply(session_id: str, run_id: str, *, command_id: str, revision: str, choic
     import row_bot.memory_evolution as memory_evo
     import row_bot.memory_reconcile as reconcile
 
-    with _LOCK:
+    # Together: the receipt, which Undo needs, is written before anything counts as gone.
+    with _LOCK, memory_traces.together():
         run = _run(session_id, run_id)
         if run.receipt is not None:
             return _receipt_view(run.receipt)
@@ -1252,7 +1253,7 @@ def undo(run_id: str, *, validate: Callable[[], None] | None = None) -> dict:
     import row_bot.knowledge_graph as kg
     import row_bot.memory_evolution as memory_evo
 
-    with _LOCK:
+    with _LOCK, memory_traces.together():
         run, folder, receipt = _stored(run_id)
         if receipt.get("status") == "undone":
             return _receipt_view(receipt)

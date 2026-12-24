@@ -928,6 +928,53 @@ it('renders populated summaries and bounded journal details', () => {
   ).toBeVisible();
 });
 
+it('keeps what a cycle did to memories deleted since, without their names', () => {
+  render(
+    <MonitorHome
+      snapshot={{
+        ...snapshot,
+        dream_journal: [
+          {
+            ...dreamEntry,
+            merges: [
+              { duplicate_subject: '', survivor_subject: '', score: 0.94 },
+            ],
+            enrichments: [
+              {
+                subject: '',
+                old_length: 20,
+                new_length: 45,
+                new_description: '',
+              },
+            ],
+            inferred_relations: [
+              {
+                source_subject: '',
+                target_subject: '',
+                relation_type: '',
+                confidence: 0.91,
+                evidence: '',
+              },
+            ],
+          },
+        ],
+      }}
+      refresh={async () => {}}
+    />,
+  );
+  const history = screen.getByRole('table', { name: 'Dream Cycle history' });
+  fireEvent.click(within(history).getByRole('button'));
+  expect(
+    within(history)
+      .getAllByText(/A memory deleted since/)
+      .map((item) => item.textContent),
+  ).toEqual([
+    'A memory deleted since · 94% similar',
+    'A memory deleted since · 20 → 45 characters',
+    'A memory deleted since · 91% confident',
+  ]);
+});
+
 it('bounds history to the 20 newest runs, newest first', () => {
   const cycles = Array.from({ length: 25 }, (_, index) => ({
     ...dreamEntry,
