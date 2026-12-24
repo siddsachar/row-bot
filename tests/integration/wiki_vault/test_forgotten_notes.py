@@ -202,6 +202,20 @@ def test_a_list_drops_the_text_when_the_article_was_edited_too(ada):
     assert "kippers" not in index.read_text(encoding="utf-8")
 
 
+def test_the_list_links_the_newest_article_when_an_edit_keeps_an_older_one(ada):
+    wiki, index = ada["wiki_vault"], ada["vault"] / "wiki" / "person" / "_index.md"
+    wiki.rebuild_vault()
+    _edit(ada, OWN_TEXT["a section below Connections"])
+    ada["kg"].update_entity(ada["id"], TEXT, subject="A new name")  # Sorts before the old one.
+    assert ada["path"].is_file() and (index.parent / "A new name.md").is_file()
+
+    wiki.rebuild_vault()
+    ada["kg"].update_entity(ada["bob"], "Bob looks after the boats and the nets.")
+
+    listed = index.read_text(encoding="utf-8")
+    assert "- [[A new name]]" in listed and "[[Ada" not in listed
+
+
 def _stale(ada, line="- **Ada before**: Likes kippers."):
     """A list an older version left: it still has a memory under the name it had once."""
     wiki = ada["wiki_vault"]

@@ -375,10 +375,11 @@ def _article_relative(entity: dict, manifest: dict, claimed: set[str] | None = N
 def _article_names(manifest: dict) -> dict[str, str]:
     """Entity ID → the file name (without ``.md``) of its managed article, for links.
 
-    A readable name wins over an old hashed one kept for review.
+    A readable name wins over an old hashed one kept for review, and the newest over one an unsynced edit keeps.
     """
     names: dict[str, str] = {}
-    for relative, entry in sorted(manifest["files"].items(), key=lambda item: not _HASHED_NAME.search(item[0])):
+    for relative, entry in sorted(manifest["files"].items(), key=lambda item: (
+            not _HASHED_NAME.search(item[0]), str(item[1].get("source_updated_at") or ""))):
         if entry.get("entity_id") and entry.get("managed") is not False and relative.endswith(".md"):
             names[entry["entity_id"]] = relative.rpartition("/")[2][:-3]
     return names
