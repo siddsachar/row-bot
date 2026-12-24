@@ -553,6 +553,62 @@ def test_posix_extended_attributes_are_not_discarded(domain):
     assert target.read_bytes() == b"original" and os.getxattr(target, name) == b"retained"
 
 
+_HOME_LABEL = b"unconfined_u:object_r:user_home_t:s0\0"
+
+
+def _selinux_labels(monkeypatch, label_for, extra=()):
+    """Every file carries security.selinux, as on Fedora or Red Hat; label_for(stat) gives each file's label."""
+    def stat_of(path):
+        return os.fstat(path) if isinstance(path, int) else os.lstat(path)
+
+    def listxattr(path, follow_symlinks=True):
+        return ["security.selinux", *extra]
+
+    def getxattr(path, name, follow_symlinks=True):
+        assert name == "security.selinux"
+        return label_for(stat_of(path))
+
+    monkeypatch.setattr(os, "listxattr", listxattr)
+    monkeypatch.setattr(os, "getxattr", getxattr)
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux extended attributes")
+def test_an_selinux_label_the_replacement_keeps_does_not_block_a_save(domain, monkeypatch):
+    """On SELinux Linux every file has a label; a new file in the folder gets the same one."""
+    d = domain
+    target = d.root / "hello.txt"
+    target.write_bytes(b"original")
+    _selinux_labels(monkeypatch, lambda _stat: _HOME_LABEL)
+    result = d.save()
+    assert result.status == "saved", result
+    assert target.read_bytes() == b"new\n"
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux extended attributes")
+def test_an_selinux_label_the_replacement_would_change_is_not_discarded(domain, monkeypatch):
+    """A file relabelled by hand keeps its label: the edit is refused rather than replace it with the default."""
+    d = domain
+    target = d.root / "hello.txt"
+    target.write_bytes(b"original")
+    original = (target.stat().st_dev, target.stat().st_ino)
+    custom = b"system_u:object_r:httpd_sys_content_t:s0\0"
+    _selinux_labels(monkeypatch, lambda stat: custom if (stat.st_dev, stat.st_ino) == original else _HOME_LABEL)
+    result = d.save()
+    assert result.status == "denied" and result.code == "file_metadata_unavailable", result
+    assert target.read_bytes() == b"original" and d.receipts == []
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux extended attributes")
+def test_other_attributes_beside_an_selinux_label_are_not_discarded(domain, monkeypatch):
+    d = domain
+    target = d.root / "hello.txt"
+    target.write_bytes(b"original")
+    _selinux_labels(monkeypatch, lambda _stat: _HOME_LABEL, extra=("user.row_bot_review",))
+    result = d.save()
+    assert result.status == "denied" and result.code == "file_metadata_unavailable", result
+    assert target.read_bytes() == b"original" and d.receipts == []
+
+
 def _set_macos_xattr(path: Path, name: str, value: bytes) -> None:
     import ctypes
     library = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)
