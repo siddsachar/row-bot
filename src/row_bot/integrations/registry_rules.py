@@ -1,8 +1,9 @@
 """Which MCP Registry records Row-Bot leaves out of its copy, by rules a person can check.
 
 Two kinds, and nothing else: a record that names no address, package or bundle Row-Bot can set
-up, and a record whose publisher already lists the same address or package under another name (the
-first one published is kept, and takes the others' titles as words to search for). A record the
+up, and a record whose publisher already lists the same thing under another name: connecting would
+do exactly the same (``setup``). The first one published is kept, and takes the others' titles as
+words to search for. A record the
 app directory refers to, or one by the vendor of an app in it, always stays, and nothing is left out
 for being unpopular.
 
@@ -11,7 +12,7 @@ Registry update to what changed, so a record left out of a release does not come
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 import hashlib
 import json
 import re
@@ -28,9 +29,8 @@ _VERSION = re.compile(r"(?<=.)(?:@|==)\d[\w.+-]*$")
 TITLES = 20  # Other titles a kept record is found by.
 
 
-def address(entry: MarketplaceEntry) -> str:
-    """What connecting would reach or run, whatever its version; "" when Row-Bot can't set the record up."""
-    install = entry.install or {}
+def address(install: Mapping) -> str:
+    """What connecting would reach or run, whatever its version; "" when Row-Bot can't set it up."""
     if url := str(install.get("url") or ""):
         parts = urlsplit(url)
         return json.dumps([parts.scheme.lower(), parts.netloc.lower(), parts.path.rstrip("/"), parts.query])
@@ -41,10 +41,39 @@ def address(entry: MarketplaceEntry) -> str:
     return ""
 
 
+def setup(install: Mapping | None) -> str:
+    """Everything connecting would do, of a record or a saved connection: where, how, what is sent, and what the
+    person is asked for. One address can serve another server for each header value, and a record without the key
+    another one asks for can't be signed in to. Only versions and the words of a question don't count."""
+    install = install or {}
+    where = address(install)
+    if not where or (install.get("bundle") or {}).get("url"):  # The bundle itself says how it runs and what it asks.
+        return where
+    sent = [sorted([name.lower() if field == "headers" else name, value] for name, value in (install.get(field) or {}).items())
+            for field in ("headers", "env")]
+    asked = sorted([item.get("name", "").lower() if item.get("target") == "header" else item.get("name", ""), item.get("target", ""), bool(item.get("required")), bool(item.get("secret")),
+                    item.get("default") or "", list(item.get("choices") or []), item.get("flag") or ""]
+                   for item in install.get("inputs") or [])
+    return json.dumps([install.get("transport", ""), where, *sent, asked])
+
+
 def listing_key(entry: MarketplaceEntry) -> bytes:
     """The same for every record of one publisher that sets up the same thing; empty when nothing can be set up."""
-    where = address(entry)
-    return hashlib.sha256(f"{entry.publisher.lower()}\n{where}".encode("utf-8")).digest()[:16] if where else b""
+    what = setup(entry.install)
+    return hashlib.sha256(f"{entry.publisher.lower()}\n{what}".encode("utf-8")).digest()[:16] if what else b""
+
+
+def connected_as(saved: Mapping, entry: MarketplaceEntry) -> bool:
+    """Whether a saved connection is what connecting this record would make, though it was added from another record
+    of the same publisher (one a later release leaves out)."""
+    from row_bot.mcp_client.marketplace import entry_to_server_config
+    source = saved.get("source") or {}
+    if source.get("marketplace") != "official" or str(source.get("publisher") or "").lower() != entry.publisher.lower():
+        return False
+    try:
+        return setup(saved) == setup(entry_to_server_config(entry)) != ""
+    except ValueError:  # Row-Bot can't set this record up.
+        return False
 
 
 def in_directory(entry: MarketplaceEntry) -> bool:

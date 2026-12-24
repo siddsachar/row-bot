@@ -7,12 +7,14 @@ import scripts.trim_catalog as release
 from tests.helpers.registry import search_catalog, use_registry
 
 
-def envelope(name, title="", *, url="", npm="", version="1.0.0", status="active", updated="2026-12-20T00:00:00Z"):
+def envelope(name, title="", *, url="", npm="", version="1.0.0", status="active", updated="2026-12-20T00:00:00Z",
+             headers=(), env=(), kind="streamable-http"):
     server = {"name": name, "version": version, "title": title or name, "description": "Fixture server"}
     if url:
-        server["remotes"] = [{"type": "streamable-http", "url": url}]
+        server["remotes"] = [{"type": kind, "url": url, **({"headers": list(headers)} if headers else {})}]
     if npm:
-        server["packages"] = [{"registryType": "npm", "identifier": npm, "version": version, "transport": {"type": "stdio"}}]
+        server["packages"] = [{"registryType": "npm", "identifier": npm, "version": version, "transport": {"type": "stdio"},
+                                **({"environmentVariables": list(env)} if env else {})}]
     return {"server": server, "_meta": {"io.modelcontextprotocol.registry/official": {"status": status, "updatedAt": updated}}}
 
 
@@ -73,6 +75,31 @@ def test_a_release_leaves_out_what_cannot_be_set_up_and_a_publishers_repeats(loc
     assert header["left_out"] == {"nothing_to_set_up": 2, "same_address": 3}
     assert registry_signals.read_header()["snapshot_digest"] == header["digest"]
     assert set(registry_signals.read_all(registry_signals.SHIPPED)[1]) == {"org.maker/weather", "org.tool/first"}
+
+
+KEY = {"name": "X-Api-Key", "description": "Your key", "isRequired": True, "isSecret": True}
+
+
+@pytest.mark.parametrize(("one", "other", "same"), [
+    ({"url": HUB, "headers": [{"name": "X-Api-Host", "value": "zillow.example.test"}]},
+     {"url": HUB, "headers": [{"name": "X-Api-Host", "value": "instagram.example.test"}]}, False),
+    ({"url": HUB, "headers": [KEY]}, {"url": HUB}, False),  # Without the key, there is no way in.
+    ({"url": HUB, "headers": [KEY]}, {"url": HUB, "headers": [{**KEY, "isRequired": False}]}, False),
+    ({"url": HUB}, {"url": HUB, "kind": "sse"}, False),
+    ({"npm": "tool-mcp", "env": [{"name": "MODE", "value": "jobs"}]},
+     {"npm": "tool-mcp", "env": [{"name": "MODE", "value": "video"}]}, False),
+    ({"npm": "tool-mcp", "env": [{"name": "MODE", "default": "jobs"}]},
+     {"npm": "tool-mcp", "env": [{"name": "MODE", "default": "video"}]}, False),
+    ({"url": HUB, "headers": [KEY]}, {"url": HUB, "headers": [{**KEY, "name": "x-api-key", "description": "The key we sent you"}]}, True),
+    ({"npm": "tool-mcp", "version": "1.0.0", "env": [KEY]}, {"npm": "tool-mcp", "version": "2.0.0", "env": [KEY]}, True),
+])
+def test_only_records_that_connect_exactly_alike_are_repeats(local, monkeypatch, one, other, same):
+    if "npm" in one:
+        one, other = ({**fields, "env": [{**item, "name": item["name"].upper().replace("-", "_")} for item in fields["env"]]}
+                      for fields in (one, other))
+    use_registry(monkeypatch, local, [record("org.maker/a", "A", **one), record("org.maker/b", "B", **other)],
+                 records={"org.maker/a": (10, 1), "org.maker/b": (20, 1)})
+    assert release.trim(registry_snapshot.SHIPPED, registry_signals.SHIPPED)["same_address"] == int(same)
 
 
 def test_trimming_again_changes_nothing(local, monkeypatch):

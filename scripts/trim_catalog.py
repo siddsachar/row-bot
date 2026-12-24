@@ -17,7 +17,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
 
-REASONS = {"nothing_to_set_up": "Row-Bot can't set up", "same_address": "whose publisher lists the same address or package already"}
+REASONS = {"nothing_to_set_up": "Row-Bot can't set up", "same_address": "whose publisher already lists one that connects exactly alike"}
 
 
 def trim(snapshot_path: Path, signals_path: Path) -> dict[str, int]:
