@@ -406,7 +406,7 @@ def test_a_remove_left_unfinished_after_the_app_is_gone_can_still_be_found_and_f
 
 
 def test_a_tool_list_row_bot_cannot_keep_says_so_instead_of_claiming_a_change(item, owner):
-    owner.tools[:] = [{"name": f"get_{n}", "description": "d" * 16000, "inputSchema": {}} for n in range(10)]
+    owner.tools[:] = [{"name": "get_one", "description": "d" * 16385, "inputSchema": {}}]
     _, plan = api.read_item(owner_id="owner", item_id=item)
     failed = api.start_plan(ctx(), plan_id=str(uuid4()), item_id=item, digest=plan["digest"], preset="ask")
     assert failed["state"] == "failed" and failed["message"] == plans._MESSAGES["tools_unreadable"]
