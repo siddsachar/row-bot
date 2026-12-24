@@ -11701,7 +11701,8 @@ def r11_document_copies(state: str, x_fixture_token: str = Header(default="")) -
                          "content_sha256,size_bytes,searchable_at) VALUES (?,?,?,?,?,?,?)",
                          (job_id, "field-guide.pdf", "field-guide.pdf", "staged", "0" * 64, 6, now))
             conn.execute("INSERT INTO document_removals (id,target,snapshot,result,created_at,updated_at) "
-                         "VALUES (?,?,?,?,?,?)", (removal_id, "c1" * 16, "{}",
+                         "VALUES (?,?,?,?,?,?)", (removal_id, "c1" * 16,
+                                                  json.dumps({"record": {"original_name": "old-budget.xlsx"}}),
                                                   json.dumps({"status": "complete"}), now, now))
             conn.commit()
         conn.close()

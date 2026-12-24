@@ -784,11 +784,12 @@ function DocumentCopies({
           {confirmDelete ? (
             <div className="downloads-location-plan-actions storage-held-confirm">
               <span>
-                Delete {diskWords(plan?.held_bytes ?? 0)} now? They can’t be put
-                back after this.
+                Delete {diskWords(plan?.held_bytes ?? 0)} now?{' '}
+                {held.length === 1 ? 'It' : 'They'} can’t be put back after
+                this.
               </span>
               <Button variant="ghost" onClick={() => setConfirmDelete(false)}>
-                Keep them
+                {held.length === 1 ? 'Keep it' : 'Keep them'}
               </Button>
               <Button
                 variant="danger"

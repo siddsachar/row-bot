@@ -236,7 +236,7 @@ function copiesPlan(
 
 const HELD = {
   hold_id: '20261224-finished-0123456789abcdef0123456789abcdef',
-  words: 'Processing copy of a finished document',
+  words: 'Launch checklist.md · processing copy',
   size_bytes: 45_000_000,
   deleted_on: '2027-01-23',
 };
@@ -303,7 +303,7 @@ it('sets document processing copies aside for 30 days, a recovery copy only when
   );
   const held = within(check).getByRole('group', { name: 'Set aside' });
   expect(held).toHaveTextContent(
-    'Processing copy of a finished document · 45 MB',
+    'Launch checklist.md · processing copy · 45 MB',
   );
   expect(held).toHaveTextContent('Deleted on 23 Jan 2027');
 });
@@ -330,9 +330,9 @@ it('puts a set-aside copy back, and deletes them all only after asking', async (
   await user.click(within(held).getByRole('button', { name: 'Delete now' }));
   expect(controller.deleteStorageHeld).not.toHaveBeenCalled();
   expect(held).toHaveTextContent(
-    'Delete 45 MB now? They can’t be put back after this.',
+    'Delete 45 MB now? It can’t be put back after this.',
   );
-  await user.click(within(held).getByRole('button', { name: 'Keep them' }));
+  await user.click(within(held).getByRole('button', { name: 'Keep it' }));
   expect(controller.deleteStorageHeld).not.toHaveBeenCalled();
 
   await user.click(within(held).getByRole('button', { name: 'Put back' }));
@@ -343,4 +343,34 @@ it('puts a set-aside copy back, and deletes them all only after asking', async (
   expect(
     within(row).queryByRole('group', { name: 'Set aside' }),
   ).not.toBeInTheDocument();
+});
+
+it('asks about two set-aside copies as them', async () => {
+  const user = userEvent.setup();
+  const controller = setupCopies();
+  const other = {
+    ...HELD,
+    hold_id: '20261224-recovery-fedcba9876543210fedcba9876543210',
+    words: 'Old budget.pdf · recovery copy',
+  };
+  vi.mocked(controller.planStorageFreeUp).mockResolvedValue({
+    ...copiesPlan([HELD, other], false),
+    held_bytes: 90_000_000,
+  });
+  const row = (await screen.findByText('Document processing copies')).closest(
+    'li',
+  )!;
+  await user.click(
+    within(row).getByRole('button', {
+      name: 'Free up document processing copies…',
+    }),
+  );
+  const held = await within(row).findByRole('group', { name: 'Set aside' });
+  expect(held).toHaveTextContent('Old budget.pdf · recovery copy · 45 MB');
+  await user.click(within(held).getByRole('button', { name: 'Delete now' }));
+  expect(held).toHaveTextContent(
+    'Delete 90 MB now? They can’t be put back after this.',
+  );
+  await user.click(within(held).getByRole('button', { name: 'Keep them' }));
+  expect(controller.deleteStorageHeld).not.toHaveBeenCalled();
 });

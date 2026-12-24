@@ -249,9 +249,18 @@ def _documents_plan(goes: list, size: int, *, outcome: str = "") -> dict:
     held = document_copies.held()
     return {"area_id": DOCUMENTS, "goes": goes, "size_bytes": size, "sets_aside": True,
             "deleted_on": document_copies.deleted_on(),
-            "held": [{"hold_id": item.hold_id, "words": document_copies.WORDS[item.kind][0].capitalize(),
+            "held": [{"hold_id": item.hold_id, "words": _held_words(item),
                       "size_bytes": item.size, "deleted_on": item.deleted_on} for item in held],
             "held_bytes": sum(item.size for item in held), "outcome": outcome}
+
+
+def _held_words(item) -> str:
+    """"Launch checklist.md · processing copy", or the kind's words when the document's name is gone."""
+    from row_bot import document_copies
+
+    if item.name:
+        return f"{item.name} · {document_copies.SHORT[item.kind]}"
+    return document_copies.WORDS[item.kind][0].capitalize()
 
 
 def _copies_goes(copies: list) -> list[dict]:

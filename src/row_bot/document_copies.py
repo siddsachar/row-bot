@@ -42,9 +42,14 @@ WORDS = {
     INTERRUPTED: ("copy set aside after interrupted processing", "copies set aside after interrupted processing"),
     RECOVERY: ("recovery copy of a removed document", "recovery copies of removed documents"),
 }
+# Said after the document's name in the held list: "Launch checklist.md · processing copy".
+SHORT = {FINISHED: "processing copy", REMOVED: "processing copy", INTERRUPTED: "processing copy",
+         RECOVERY: "recovery copy"}
 NOTES = {RECOVERY: "Row-Bot kept these when you removed the documents. Tick to let them go too."}
 _ID = re.compile(r"[a-f0-9]{32}")
 _ORPHAN = re.compile(r"(?:(?:work|staging)-[A-Za-z0-9_-]{1,128}-\d{8}T\d{12}|finalize-[a-f0-9]{32})")
+_JOB_IN = re.compile(r"(?:work|staging)-([A-Za-z0-9_-]{1,128})-\d{8}T\d{12}|finalize-([a-f0-9]{32})")
+_NAME_LENGTH = 120
 _DAY_NAME = re.compile(r"\d{8}")
 HOLD_ID = re.compile(r"(\d{8})-(finished|removed|interrupted|recovery)-([A-Za-z0-9_-]{1,200})")
 
@@ -63,6 +68,7 @@ class Held:
     path: Path
     size: int
     deleted_on: str  # ISO date the daily pass deletes it.
+    name: str = ""  # The document's name, when the queue still knows it.
 
 
 def root() -> Path:
@@ -149,6 +155,44 @@ def _state() -> dict | None:
     return {"jobs": jobs, "records": records, "removals": removals}
 
 
+def _names() -> dict[str, str]:
+    """Each document's name by its id, and each removal's by its own: what the queue still knows, read only."""
+    path = root() / "jobs.db"
+    if not path.is_file():
+        return {}
+    names: dict[str, str] = {}
+    try:
+        with contextlib.closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=5)) as conn:
+            for table, column in (("document_jobs", "id"), ("document_records", "document_id")):
+                names.update(conn.execute(f"SELECT {column}, original_name FROM {table}").fetchall())  # noqa: S608
+            for removal_id, target, snapshot in conn.execute("SELECT id, target, snapshot FROM document_removals"):
+                try:
+                    record = json.loads(snapshot or "{}").get("record") or {}
+                    name = record.get("original_name") if isinstance(record, dict) else None
+                except (ValueError, AttributeError):
+                    name = None
+                if isinstance(name, str) and name:
+                    names.setdefault(removal_id, name)
+                    names.setdefault(target, name)
+    except sqlite3.Error:
+        logger.debug("The document queue couldn't be read for the held copies' names", exc_info=True)
+        return {}
+    return {key: value for key, value in names.items() if isinstance(key, str) and isinstance(value, str)}
+
+
+def _shown(name: str) -> str:
+    """A document's name as the list shows it: one line, no control characters, and not too long."""
+    plain = " ".join("".join(" " if ord(char) < 32 or ord(char) == 127 else char for char in name).split())
+    return plain if len(plain) <= _NAME_LENGTH else plain[: _NAME_LENGTH - 1].rstrip() + "…"
+
+
+def _document_name(kind: str, folder: str, names: dict[str, str]) -> str:
+    if kind == INTERRUPTED:
+        match = _JOB_IN.fullmatch(folder)
+        folder = (match.group(1) or match.group(2)) if match else ""
+    return _shown(names.get(folder, "")) if folder else ""
+
+
 def found() -> list[Copy]:
     """The copies Row-Bot can set aside now, by kind; nothing while the queue can't be read."""
     state = _state()
@@ -224,6 +268,7 @@ def held(*, now: float | None = None) -> list[Held]:
     items = []
     if _linked(root()) or _linked(held_root()):
         return []
+    names = _names()
     for day in reversed(_children(held_root())):
         if not _DAY_NAME.fullmatch(day.name) or _linked(day):
             continue
@@ -233,7 +278,8 @@ def held(*, now: float | None = None) -> list[Held]:
             for path in _children(day / kind):
                 hold_id = f"{day.name}-{kind}-{path.name}"
                 if _held_place(path):
-                    items.append(Held(hold_id, kind, path, _size(path), _deleted_on(day.name)))
+                    items.append(Held(hold_id, kind, path, _size(path), _deleted_on(day.name),
+                                      _document_name(kind, path.name, names)))
     return items
 
 

@@ -30,7 +30,7 @@ def ingestion(tmp_path, monkeypatch):
     return service, notes
 
 
-def _job(service, status: str, *, record: bool = False) -> str:
+def _job(service, status: str, *, record: bool = False, name: str = "notes.txt") -> str:
     job_id = uuid.uuid4().hex
     now = "2026-12-01T00:00:00+00:00"
     batch = service.create_batch()
@@ -38,22 +38,23 @@ def _job(service, status: str, *, record: bool = False) -> str:
         conn.execute("INSERT INTO document_jobs (id,batch_id,sequence,original_name,stored_name,staged_path,"
                      "content_sha256,size_bytes,extension,status,stage,created_at,updated_at) "
                      "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                     (job_id, batch, 1, "notes.txt", "notes.txt", "staged", "0" * 64, 10, ".txt", status,
+                     (job_id, batch, 1, name, "notes.txt", "staged", "0" * 64, 10, ".txt", status,
                       "parse", now, now))
         if record:
             conn.execute("INSERT INTO document_records (document_id,original_name,stored_name,staged_path,"
                          "content_sha256,size_bytes,searchable_at) VALUES (?,?,?,?,?,?,?)",
-                         (job_id, "notes.txt", "notes.txt", "staged", "0" * 64, 10, now))
+                         (job_id, name, "notes.txt", "staged", "0" * 64, 10, now))
         conn.commit()
     conn.close()
     return job_id
 
 
-def _removal(service, target: str, status: str) -> str:
+def _removal(service, target: str, status: str, *, name: str = "") -> str:
     removal_id = uuid.uuid4().hex
+    snapshot = json.dumps({"record": {"original_name": name}} if name else {})
     with service._connect() as conn:
         conn.execute("INSERT INTO document_removals (id,target,snapshot,result,created_at,updated_at) "
-                     "VALUES (?,?,?,?,?,?)", (removal_id, target, "{}", json.dumps({"status": status}), "t", "t"))
+                     "VALUES (?,?,?,?,?,?)", (removal_id, target, snapshot, json.dumps({"status": status}), "t", "t"))
         conn.commit()
     conn.close()
     return removal_id
@@ -252,3 +253,27 @@ def test_a_copy_is_never_set_aside_into_a_hold_that_is_a_link(ingestion, tmp_pat
     _plant(service.root / "held", outside)
     assert document_copies.set_aside(now=NOW) == []
     assert finished.is_dir() and not any(outside.rglob("*"))
+
+
+def test_each_held_copy_names_its_document_while_the_queue_knows_it(ingestion):
+    """Storage lists "Launch checklist.md · processing copy · 6 MB", not only the kind: the person can tell which
+    document each one was. With the name gone, the kind's words."""
+    from row_bot import storage_areas
+
+    service, _notes = ingestion
+    base = service.root
+    _folder(base / "work" / _job(service, "completed", record=True, name="Launch checklist.md"), 60)
+    interrupted = _job(service, "completed", record=True, name="Q3 plan.docx")
+    _folder(base / "recovery_orphans" / f"finalize-{interrupted}", 20)
+    _folder(base / "retired" / _removal(service, uuid.uuid4().hex, "complete", name="Old budget.pdf"), 40)
+    _folder(base / "work" / uuid.uuid4().hex, 30)  # Removed before 5.5.1: no name left anywhere.
+    _folder(base / "work" / _job(service, "completed", record=True, name="two\nlines\x07" + "x" * 300 + ".md"), 10)
+
+    storage_areas.free_up(storage_areas.DOCUMENTS, include=frozenset({"recovery"}))
+    words = sorted(item["words"] for item in storage_areas.free_up_plan(storage_areas.DOCUMENTS)["held"])
+
+    assert words[:4] == ["Copy from a document removed earlier", "Launch checklist.md · processing copy",
+                         "Old budget.pdf · recovery copy", "Q3 plan.docx · processing copy"]
+    (long,) = words[4:]
+    assert long.startswith("two lines xxx") and "\n" not in long and "\x07" not in long
+    assert long.endswith("… · processing copy") and len(long) <= 200

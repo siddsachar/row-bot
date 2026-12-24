@@ -184,16 +184,16 @@ test('document processing copies are set aside for 30 days and can be put back',
   const ours = check
     .getByRole('group', { name: 'Set aside' })
     .getByRole('listitem')
-    .filter({ hasText: 'Processing copy of a finished document · 6 MB' });
+    .filter({ hasText: 'field-guide.pdf · processing copy · 6 MB' });
   await expect(ours).toHaveCount(1);
   await expect(ours).toContainText('Deleted on');
   await shoot(page, info, 'storage-document-copies-held');
 
   // Delete now asks first; Keep them deletes nothing.
   await check.getByRole('button', { name: 'Delete now' }).click();
-  await expect(check).toContainText(/They can’t be put back after this\./);
+  await expect(check).toContainText(/(It|They) can’t be put back after this\./);
   await shoot(page, info, 'storage-document-copies-delete-confirm');
-  await check.getByRole('button', { name: 'Keep them' }).click();
+  await check.getByRole('button', { name: /^Keep (it|them)$/ }).click();
   await expect(check).not.toContainText(/can’t be put back/);
   await expect(ours).toHaveCount(1);
 
