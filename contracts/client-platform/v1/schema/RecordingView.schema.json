@@ -20,6 +20,16 @@
       ],
       "title": "Ended At"
     },
+    "kept_bytes": {
+      "minimum": 0,
+      "title": "Kept Bytes",
+      "type": "integer"
+    },
+    "kept_in": {
+      "maxLength": 2048,
+      "title": "Kept In",
+      "type": "string"
+    },
     "kind": {
       "enum": [
         "browser",
@@ -145,7 +155,9 @@
     "later_parts",
     "mime_type",
     "size_bytes",
-    "problem"
+    "problem",
+    "kept_in",
+    "kept_bytes"
   ],
   "title": "RecordingView",
   "type": "object"

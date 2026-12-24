@@ -2049,6 +2049,25 @@ const CATALOG: Record<string, Entry> = {
   ],
   process_unavailable: ['That command is no longer running.', 'none'],
   recording_unavailable: ['That recording is no longer listed.', 'none'],
+  recording_not_kept: ["The video isn't in its folder any more.", 'none'],
+  recording_no_room: [
+    "There isn't room on the disk to save it to this chat. Free up space, then try again. The video is still kept.",
+    'review',
+    STORAGE,
+  ],
+  recording_cut_short: [
+    "Row-Bot closed before this video was finished, so the chat can't play it. What was recorded is still kept.",
+    'none',
+  ],
+  recording_too_large: [
+    'The video is too large for a chat. It is still kept in its folder.',
+    'none',
+  ],
+  recording_not_saved: [
+    "The video still couldn't be saved to this chat. It is still kept.",
+    'retry',
+    RETRY,
+  ],
   video_edit_unavailable: ['That video edit is no longer listed.', 'none'],
   video_project_unavailable: ['That video is no longer here.', 'none'],
   video_project_stale: [

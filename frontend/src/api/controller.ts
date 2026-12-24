@@ -3209,6 +3209,15 @@ export class ClientController {
         throw clientError({ code: 'capability_unavailable' });
       return this.transport.stopRecording(recordingId, signal);
     });
+  /** Try again to save a recording whose video couldn't be saved to its chat and was kept. */
+  saveRecording = (recordingId: string) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.saveRecording)
+        throw clientError({ code: 'capability_unavailable' });
+      return this.transport.saveRecording(recordingId, signal);
+    });
+  revealRecording = (recordingId: string, signal?: AbortSignal) =>
+    this.query(() => this.transport.revealRecording?.(recordingId, signal));
   /** A conversation's code folder's sandbox (F18): Docker, its image, what Prepare would install. */
   conversationSandbox = (conversationId: string, signal?: AbortSignal) =>
     this.query(() =>

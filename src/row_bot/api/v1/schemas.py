@@ -6980,12 +6980,17 @@ class RecordingView(WireModel):
     size_bytes: int | None = Field(ge=0)
     # Why there is no video: not saved, too large for the chat, or nothing was recorded.
     problem: Literal["", "not_saved", "too_large", "nothing_recorded"]
+    # Where a video that couldn't be saved to the chat is kept on Row-Bot's computer ("": there is none).
+    kept_in: str = Field(max_length=2048)
+    kept_bytes: int = Field(ge=0)
 
 
 class RecordingPage(WireModel):
     """Recordings: those running now first, then finished ones, newest first."""
     items: list[RecordingView] = Field(max_length=200)
     recording: int = Field(ge=0)
+    # Whether this device is Row-Bot's own computer, where a kept video's folder can be opened.
+    on_this_computer: bool
 
 
 VideoEditId = Annotated[str, StringConstraints(pattern=r"^edit-[0-9a-f]{8}$")]

@@ -7,6 +7,8 @@ import { useNow } from './background-processes';
 import {
   RecordingIoContext,
   clockWords,
+  keptWords,
+  recordingKept,
   recordingLive,
   recordingSeconds,
   recordingStatus,
@@ -18,7 +20,8 @@ import {
 /**
  * A recording a step started (F2), in the conversation: while it records,
  * "Recording · 0:42" with Stop; then the video with a player, saved to the
- * conversation's files, or why there is none.
+ * conversation's files, or why there is none. A video that couldn't be saved
+ * is kept (5.6): the card says where, with Try saving again and Show in folder.
  */
 export function RecordingCard({
   recordingId,
@@ -33,6 +36,7 @@ export function RecordingCard({
   useEffect(() => want(recordingId), [want, recordingId]);
   const view = feed.items.find((item) => item.recording_id === recordingId);
   const [stopping, setStopping] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const live = view ? recordingLive(view) : false;
   const now = useNow(live);
@@ -47,6 +51,33 @@ export function RecordingCard({
       setError(clientError(cause).message);
     } finally {
       setStopping(false);
+    }
+  }
+
+  async function save() {
+    if (!io || !view || saving) return;
+    setSaving(true);
+    setError('');
+    try {
+      feed.merge(await io.save(view.recording_id));
+    } catch (cause) {
+      setError(clientError(cause).message);
+      feed.refresh(); // The person may have moved the file meanwhile.
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function reveal() {
+    if (!io || !view) return;
+    setError('');
+    try {
+      const shown = await io.reveal(view.recording_id);
+      if (shown?.status === 'opened') return;
+      setError("Row-Bot couldn't open the folder.");
+      feed.refresh();
+    } catch (cause) {
+      setError(clientError(cause).message);
     }
   }
 
@@ -85,6 +116,7 @@ export function RecordingCard({
   const subject = recordingSubject(view);
   const Icon = view.kind === 'screen' ? Monitor : Video;
   const stopped = view.status === 'recording' ? '' : stoppedWords(view);
+  const kept = recordingKept(view);
   return (
     <div
       className="transcript-card recording-card"
@@ -115,7 +147,26 @@ export function RecordingCard({
               )
             : stopped && <span>{stopped}</span>}
         </span>
+        {kept && (
+          <span className="recording-card-kept">
+            {keptWords(view, feed.here)}
+          </span>
+        )}
       </div>
+      {kept && (view.problem !== 'too_large' || feed.here) && (
+        <div className="transcript-card-actions">
+          {view.problem !== 'too_large' && (
+            <Button disabled={saving} onClick={() => void save()}>
+              {saving ? 'Saving…' : 'Try saving again'}
+            </Button>
+          )}
+          {feed.here && (
+            <Button variant="ghost" onClick={() => void reveal()}>
+              Show in folder
+            </Button>
+          )}
+        </div>
+      )}
       {view.status === 'recording' && (
         <div className="transcript-card-actions">
           <Button disabled={stopping} onClick={() => void stop()}>

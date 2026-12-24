@@ -6,7 +6,9 @@ asked to, when its conversation is deleted and when Row-Bot quits; a screen reco
 time limit and before its video outgrows what a chat can hold. A browser recording carries on in
 parts, each a file a chat can hold, and the video tool joins them (V8). The finished video (H.264
 MP4) is saved to the conversation's files as a working file (``present`` shows it to the person);
-the capture's own files go.
+the capture's own files go then, and only then: a video that couldn't be saved stays where it was
+recorded, through a restart too, and the chat, the model and ``row-bot run`` say where
+(``kept_videos``). It goes once ``save_again`` saves it, the person deletes it, or its chat is deleted.
 
 A recording Row-Bot started in a turn (``started_by`` "agent") lasts no longer than that turn: when
 the turn ends without stopping it (its answer, an error, a Stop, a cut-off), the agent's seam
@@ -36,9 +38,10 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Iterator, Literal, Protocol
+from typing import Any, Callable, Iterable, Iterator, Literal, Protocol
 
-from row_bot import file_replace
+from row_bot import disk_space, file_replace
+from row_bot.data_paths import display_path
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +68,8 @@ IDLE_MINUTES = 10
 SIZE_LIMIT = 190 * 1024 * 1024
 # Finished recordings listed per conversation (their videos stay in its files).
 KEEP_PER_CONVERSATION = 100
+# Left free on the disk after a kept video is saved to its chat by hand.
+SAVE_MARGIN = 100 * 1000 * 1000
 _FOLDER = "recordings"
 _LISTENERS: list[Callable[[], None]] = []
 
@@ -199,10 +204,53 @@ def working_path(record: Recording) -> Path:
 
 
 def _working_files(record: Recording) -> list[Path]:
-    """What the backend wrote: a browser recording's parts, or a screen recording's folder."""
+    """What the backend wrote: a browser recording's parts in order, or a screen recording's folder."""
 
     path = working_path(record)
-    return [path, *sorted(path.parent.glob(f"{record.recording_id}-*.mp4"))] if record.kind == "browser" else [path]
+    if record.kind != "browser":
+        return [path]
+    later = sorted((int(number), part) for part in path.parent.glob(f"{record.recording_id}-*.mp4")
+                   if (number := part.stem.rpartition("-")[2]).isdigit())
+    return [path, *(part for _number, part in later)]
+
+
+def _videos(record: Recording) -> list[Path]:
+    """The videos among its working files that hold something, in order."""
+
+    videos = _working_files(record) if record.kind == "browser" else sorted(working_path(record).glob("*.mp4"))
+    try:
+        return [video for video in videos if video.is_file() and video.stat().st_size]
+    except OSError:
+        return []
+
+
+def _keep_only_videos(record: Recording) -> None:
+    """Of a recording that wasn't saved, only its videos stay: Cua's pictures of each step go, and empty files."""
+
+    videos = _videos(record)
+    for path in _working_files(record):
+        if path in videos:
+            continue
+        if videos and path.is_dir():
+            for child in list(path.iterdir()):
+                if child not in videos:
+                    _remove(child)
+        else:
+            _remove(path)
+
+
+def _size(videos: list[Path]) -> int:
+    try:
+        return sum(video.stat().st_size for video in videos)
+    except OSError:  # Deleted by hand just now.
+        return 0
+
+
+def kept_videos(record: Recording) -> list[Path]:
+    """The videos of a recording that couldn't be saved to its chat (5.6). They stay where they were recorded,
+    a restart included, until they are saved (``save_again``), the person deletes them or their chat goes."""
+
+    return _videos(record) if record.status == "failed" else []
 
 
 def _record_path(record: Recording) -> Path:
@@ -226,13 +274,14 @@ def _data(record: Recording) -> dict[str, Any]:
 
 def _save(record: Recording) -> None:
     path = _record_path(record)
+    partial = path.with_name(f"{path.name}.{os.getpid()}.part")
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        partial = path.with_name(f"{path.name}.{os.getpid()}.part")
         partial.write_text(json.dumps(_data(record)), encoding="utf-8", newline="\n")
         file_replace.replace(partial, path)
     except OSError:
         logger.warning("Could not save a recording's record", exc_info=True)
+        _remove(partial)  # On a full disk, not even this is left behind.
 
 
 def _remove(path: Path) -> None:
@@ -274,7 +323,7 @@ def _load(path: Path) -> Recording | None:
 
 
 def _ensure_loaded() -> None:
-    """Read this data folder's recordings once; one a crash cut short is marked, and its files go."""
+    """Read this data folder's recordings once; one a crash cut short is marked, and what it recorded is kept."""
 
     global _LOADED_ROOT
     root = recordings_root()
@@ -290,19 +339,19 @@ def _ensure_loaded() -> None:
             if record is None:
                 continue
             if record.active:
-                # Row-Bot closed while it recorded: the unfinished video can't be played.
+                # Row-Bot closed while it recorded, or before its video was saved: the person's own work, so
+                # it is kept, though a video cut short may not play.
                 record.status, record.problem = "failed", "not_saved"
                 record.stopped_by = record.stopped_by or "quit"
                 record.ended_at = record.ended_at or record.started_at
-                for path in _working_files(record):
-                    _remove(path)
+                _keep_only_videos(record)
                 _save(record)
             record.done.set()
             _RECORDS[record.recording_id] = record
 
 
 def sweep_leftovers() -> int:
-    """At start-up: recordings a crash cut short are marked, and their working files removed."""
+    """At start-up: recordings a crash cut short are marked; what they recorded is kept."""
 
     global _LOADED_ROOT
     with _LOCK:
@@ -373,6 +422,9 @@ def start(
     if not conversation:
         raise RecordingError("Recordings belong to a conversation.")
     _ensure_loaded()
+    # Room for one full video and its copy in the chat: a recording that can't be saved isn't started.
+    if missing := disk_space.shortfall(recordings_root(), 2 * SIZE_LIMIT, margin=0):
+        raise RecordingError(f"There isn't room on the disk to record. {missing.words()} {disk_space.TELL_THE_PERSON}")
     with _LOCK:
         for record in _RECORDS.values():
             if record.status != "recording":
@@ -422,39 +474,149 @@ def finished(record: Recording, reason: str, video: Path | None) -> None:
         record.beats = [list(beat) for beat in getattr(record.capture, "beats", None) or []][:200]
         record.trail = [list(point) for point in getattr(record.capture, "trail", None) or []][-2_000:]
         record.actions = [list(action) for action in getattr(record.capture, "actions", None) or []][-500:]
-        parts = [Path(part) for part in getattr(record.capture, "parts", None) or []][1:]
+        videos = [video, *(Path(part) for part in (getattr(record.capture, "parts", None) or [])[1:])] if video else []
         record.stopped_by = record.stopped_by or _stopped_by(reason)
         record.ended_at = time.time()
         record.duration_seconds = max(0.0, record.ended_at - record.started_at)
-    problem: Problem = ""
+    problem: Problem = "not_saved"
     try:
-        if video is None or not video.is_file() or video.stat().st_size == 0:
-            problem = "nothing_recorded" if reason != "error" else "not_saved"
+        if not videos or not videos[0].is_file() or videos[0].stat().st_size == 0:
+            problem = "not_saved" if reason == "error" or _videos(record) else "nothing_recorded"
         else:
-            refs: list[str] = []
-            for number, part in enumerate([video, *parts], start=1):
-                problem, ref = _save_part(record, part, number)
-                if problem:
-                    break
-                refs.append(ref)
-                record.size_bytes += part.stat().st_size
-            if not problem:
-                record.media_ref, record.later_parts = refs[0], refs[1:]
-                record.mime_type = "video/mp4"
+            problem = _save_videos(record, videos)
     except OSError:
         logger.warning("Could not save a finished recording", exc_info=True)
-        problem = "not_saved"
     finally:
+        _ended(record, problem)
+
+
+def _ended(record: Recording, problem: Problem) -> None:
+    """A save is over. The recorded files go only once the chat has the video, when there is no video in them,
+    or with a chat that was deleted meanwhile."""
+
+    gone = bool(problem) and _chat_deleted(record.conversation_id)
+    if not problem or gone:
         for path in _working_files(record):
             _remove(path)
-        with _LOCK:
-            record.problem = problem
-            record.status = "failed" if problem else "saved"
-            record.capture = None
+    else:
+        _keep_only_videos(record)
+    with _LOCK:
+        record.problem = problem
+        record.status = "failed" if problem else "saved"
+        record.capture = None
+        if gone:
+            _RECORDS.pop(record.recording_id, None)
+    if gone:
+        _remove(_record_path(record))
+    else:
         _save(record)
-        record.done.set()
-        _changed()
-        logger.info("Recording ended (%s, %s)", record.kind, record.status)
+    record.done.set()
+    _changed()
+    logger.info("Recording ended (%s, %s)", record.kind, record.status)
+
+
+def _chat_deleted(conversation_id: str) -> bool:
+    """Whether its chat's deletion is past undoing; one that can't be read now isn't known to be. A deletion still
+    going on removes the chat's folder itself."""
+    from row_bot.runtime.admissions import deletion_state
+
+    try:
+        return deletion_state(conversation_id) == "physical_delete_ready"
+    except Exception:
+        logger.debug("Could not check a recording's chat", exc_info=True)
+        return False
+
+
+def _save_videos(record: Recording, videos: list[Path]) -> Problem:
+    """Save every part to the chat's files, or none of them: "" only once they are all there."""
+
+    refs: list[str] = []
+    size = 0
+    problem: Problem = "not_saved"
+    try:
+        for number, video in enumerate(videos, start=1):
+            size += video.stat().st_size
+            problem, ref = _save_part(record, video, number)
+            if problem:
+                break
+            refs.append(ref)
+    except Exception:  # A full disk, a locked chat database: the video stays where it was recorded.
+        logger.warning("Could not save a recording's video to its chat", exc_info=True)
+        problem = "not_saved"
+    if problem:
+        _take_back(refs)
+        return problem
+    record.media_ref, record.later_parts = refs[0], refs[1:]
+    record.mime_type, record.size_bytes = "video/mp4", size
+    return ""
+
+
+def _take_back(refs: list[str]) -> None:
+    """Remove the parts already in the chat when a later one couldn't be saved: they are all kept together."""
+    from row_bot.application.attachments import remove_attachment
+
+    for ref in refs:
+        try:
+            remove_attachment(ref)
+        except Exception:
+            logger.debug("Could not take back a part of a recording", exc_info=True)
+
+
+class SaveAgainError(RuntimeError):
+    """A kept video can't be saved now: ``code`` is ``not_kept``, ``no_room``, ``too_large``, ``cut_short`` or
+    ``not_saved``."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+def save_again(recording_id: str) -> Recording | None:
+    """The person's Try saving again on a recording whose video was kept: save it to its chat now. Never by itself:
+    on a full disk another copy would only make it fuller, so the room is checked first."""
+    record = get(recording_id)
+    if record is None:
+        return None
+    with _LOCK:
+        if record.status == "saved":
+            return record
+        videos = kept_videos(record)
+        if not videos:
+            raise SaveAgainError("not_kept")
+        problem, why = record.problem or "not_saved", ""
+        record.status = "saving"
+        record.done.clear()
+    try:
+        if problem == "too_large":
+            why = "too_large"
+        elif disk_space.shortfall(videos[0], _size(videos), margin=SAVE_MARGIN):
+            why = "no_room"
+        elif not all(_plays(video) for video in videos):
+            why = "cut_short"
+        else:
+            problem = _save_videos(record, videos)
+            why = problem
+    except OSError:
+        logger.warning("Could not save a kept recording", exc_info=True)
+        why = "not_saved"
+    finally:
+        _ended(record, problem)
+    if why:
+        raise SaveAgainError(why)
+    return record
+
+
+def _plays(video: Path) -> bool:
+    """Whether a video has its end written: one Row-Bot closed in the middle of has pictures nothing can show."""
+    try:
+        import av
+    except ImportError:
+        return True
+    try:
+        with av.open(str(video), metadata_errors="ignore") as container:
+            return bool(container.streams.video) and next(container.decode(video=0), None) is not None
+    except av.error.FFmpegError:
+        return False
 
 
 def _save_part(record: Recording, video: Path, number: int) -> tuple[Problem, str]:
@@ -471,6 +633,7 @@ def _save_part(record: Recording, video: Path, number: int) -> tuple[Problem, st
     except AttachmentError:
         return "not_saved", ""  # The conversation is gone or can't take files now.
     if saved.get("mime_type") != "video/mp4":
+        _take_back([str(saved["attachment_ref"])])
         return "not_saved", ""
     return "", str(saved["attachment_ref"])
 
@@ -605,13 +768,16 @@ def latest_for(conversation_id: str, kind: Kind) -> Recording | None:
 def _forget_old(conversation_id: str) -> None:
     finished_records = [record for record in list_recordings(conversation_id) if not record.active]
     for record in finished_records[KEEP_PER_CONVERSATION:]:
+        if kept_videos(record):
+            continue  # Its card is how the person finds it.
         with _LOCK:
             _RECORDS.pop(record.recording_id, None)
         _remove(_record_path(record))
 
 
 def delete_conversation(conversation_id: str) -> int:
-    """Forget a deleted conversation's recordings and remove their records (its files go with it)."""
+    """Forget a deleted conversation's recordings and remove their records, with any video that couldn't be saved
+    to it (its files go with it)."""
 
     _ensure_loaded()
     with _LOCK:
@@ -624,9 +790,36 @@ def delete_conversation(conversation_id: str) -> int:
     return 1
 
 
+def sweep_orphaned(conversation_ids: Iterable[str], *, older_than: float) -> int:
+    """Remove the recordings of conversations that no longer exist (a video open elsewhere can outlast its chat's
+    deletion). A folder changed after *older_than* stays: its conversation may be one still being created."""
+    from row_bot.thread_cleanup import resolve_managed_path
+    from row_bot.tool_outputs import thread_folder_name
+
+    root = recordings_root()
+    if not root.is_dir():
+        return 0
+    owners = {thread_folder_name(conversation_id) for conversation_id in conversation_ids}
+    removed = 0
+    for folder in list(root.iterdir()):
+        if folder.name in owners:
+            continue
+        try:
+            if folder.stat().st_mtime > older_than:
+                continue
+            path = resolve_managed_path(root, folder)
+        except (OSError, ValueError):
+            logger.warning("Could not check an orphaned recording folder", exc_info=True)
+            continue
+        _remove(path)
+        removed += not path.exists()
+    return removed
+
+
 def view(record: Recording) -> dict[str, Any]:
     """The client's view of one recording."""
 
+    kept = kept_videos(record)
     return {
         "recording_id": record.recording_id,
         "conversation_id": record.conversation_id,
@@ -642,7 +835,18 @@ def view(record: Recording) -> dict[str, Any]:
         "mime_type": record.mime_type or None,
         "size_bytes": record.size_bytes or None,
         "problem": record.problem,
+        "kept_in": display_path(kept[0].parent) if kept else "",
+        "kept_bytes": _size(kept),
     }
+
+
+def kept_words(record: Recording) -> str:
+    """Where a video that couldn't be saved is: "kept on this computer: ~/…/rec-….mp4", or ""."""
+
+    kept = kept_videos(record)
+    if not kept:
+        return ""
+    return "kept on this computer: " + ", ".join(display_path(video) for video in kept)
 
 
 def clock_words(seconds: float) -> str:
@@ -724,6 +928,10 @@ def summary(record: Recording) -> str:
         "nothing_recorded": "nothing was recorded",
     }.get(record.problem, "the video couldn't be saved")
     early = _why_stopped(record)
+    kept = kept_words(record)
+    where = (f" It is {kept}. Tell the person where it is"
+             + (" (the chat's card opens its folder)." if record.problem == "too_large"
+                else "; Try saving again on the chat's card saves it to this chat.") if kept else "")
     if early:
-        return f"Recording {record.recording_id}: {early[:-2]}, and {reason}."
-    return f"Recording {record.recording_id}: stopped, but {reason}."
+        return f"Recording {record.recording_id}: {early[:-2]}, and {reason}.{where}"
+    return f"Recording {record.recording_id}: stopped, but {reason}.{where}"

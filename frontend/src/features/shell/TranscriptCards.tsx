@@ -35,7 +35,12 @@ import { ComputerUseSetupCard } from '../settings/ComputerUseSetupLater';
 import AppViewFrame from '../apps/AppViewFrame';
 import { ProcessCard } from './BackgroundProcess';
 import { RecordingCard } from './RecordingCard';
-import { RecordingIoContext, recordingLive, useRecordings } from './recordings';
+import {
+  RecordingIoContext,
+  recordingKept,
+  recordingLive,
+  useRecordings,
+} from './recordings';
 import { VideoEditIoContext, editLive, useVideoEdits } from './video-edits';
 import { VideoEditCard } from './VideoEditCard';
 import { DeliveryCard } from './DeliveryCard';
@@ -851,7 +856,8 @@ function workingKey(
 const UNLISTED_AFTER_SECONDS = 5;
 
 /**
- * A chat's recordings still running that no card in the transcript shows
+ * A chat's recordings still running, or whose video couldn't be saved and is
+ * kept, that no card in the transcript shows
  * (the reply that started one isn't loaded, or left no step to show it
  * under), each with Stop: a recording is never running out of sight in its
  * chat. `shown` holds the cards the transcript has (`recording:rec-…`).
@@ -887,10 +893,11 @@ export function UnlistedRecordings({
   }, [refresh, turn, running]);
   const live = recordings.items.filter(
     (view) =>
-      recordingLive(view) &&
       !shown.has(`recording:${view.recording_id}`) &&
-      // One just started is on its way into the transcript with its step.
-      view.seconds >= UNLISTED_AFTER_SECONDS,
+      (recordingLive(view)
+        ? // One just started is on its way into the transcript with its step.
+          view.seconds >= UNLISTED_AFTER_SECONDS
+        : recordingKept(view) && !running),
   );
   if (!conversation || !live.length) return null;
   return (
@@ -910,7 +917,8 @@ export function UnlistedRecordings({
  * What a reply made on the way (finals first): recordings, edits, frames,
  * contact sheets and screenshots, as one quiet row under its steps,
  * "12 working files". They load only when it is opened. A recording or an
- * edit still running shows above it, with Stop, until it ends.
+ * edit still running shows above it, with Stop, until it ends; so does a
+ * recording whose video couldn't be saved, until it is.
  */
 export function WorkingFilesRow({
   working,
@@ -942,7 +950,7 @@ export function WorkingFilesRow({
   }, [wantRecording, wantEdit, wanted]);
   const running = new Set([
     ...recordings.items
-      .filter(recordingLive)
+      .filter((view) => recordingLive(view) || recordingKept(view))
       .map((view) => `recording:${view.recording_id}`),
     ...edits.items.filter(editLive).map((view) => `video_edit:${view.edit_id}`),
   ]);

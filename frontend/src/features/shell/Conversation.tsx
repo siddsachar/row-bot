@@ -3660,6 +3660,8 @@ export default function Conversation({
       load: (conversation, signal) =>
         controller.recordings(conversation, signal),
       stop: (recording) => controller.stopRecording(recording),
+      save: (recording) => controller.saveRecording(recording),
+      reveal: (recording) => controller.revealRecording(recording),
     }),
     [controller],
   );
