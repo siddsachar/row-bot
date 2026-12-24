@@ -40,8 +40,8 @@ export class TaskEditSession {
   private operation: Promise<unknown> | null = null;
   /** A new workflow's fields to start from (a watch's “Make this a workflow”, B4). */
   seed: TaskEditableFields | null = null;
-  /** Runs once the seeded workflow is saved. */
-  afterCreate: (() => void) | null = null;
+  /** Runs once the seeded workflow is saved; the editor closes when what it returns settles. */
+  afterCreate: (() => unknown) | null = null;
   private reads = new Set<AbortController>();
   private loadedRevision: number | null = null;
   private retry: (() => Promise<unknown>) | null = null;
@@ -332,7 +332,7 @@ export function createTaskEditSessions(
     seed?: {
       key: string;
       fields: TaskEditableFields;
-      afterCreate?: () => void;
+      afterCreate?: () => unknown;
     },
   ): TaskEditEntry | null {
     sync();

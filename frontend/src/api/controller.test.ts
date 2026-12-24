@@ -533,6 +533,35 @@ describe('connection and lifecycle ownership', () => {
       ['', proof, 'terminal-subscription', undefined, true],
     ]);
   });
+  it('sends a stop kept alive only when asked, so a page closing straight after cannot cancel it', async () => {
+    const handshake = recorded<wire.HandshakeView>('F-P06', 'HandshakeView')[0];
+    vi.spyOn(wire, 'handshake').mockResolvedValue(handshake);
+    const transport = new HttpTransport();
+    await transport.connect();
+    const fetches = vi.spyOn(globalThis, 'fetch').mockImplementation(
+      async () =>
+        new Response(JSON.stringify({ schema_version: 1, items: [] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+    );
+    try {
+      await transport.stopWait('a1b2c3d4e5f6');
+      await transport.stopWait('a1b2c3d4e5f6', true);
+      expect(
+        fetches.mock.calls.map(([url, init]) => [
+          String(url),
+          init?.method,
+          init?.keepalive ?? false,
+        ]),
+      ).toEqual([
+        ['/api/v1/waits/a1b2c3d4e5f6/stop', 'POST', false],
+        ['/api/v1/waits/a1b2c3d4e5f6/stop', 'POST', true],
+      ]);
+    } finally {
+      fetches.mockRestore();
+    }
+  });
   it('keeps ordinary subscription release abortable and terminal release bounded to one keepalive request', async () => {
     const releases: { signal?: AbortSignal; keepalive: boolean }[] = [];
     class ReleaseFixture extends FixtureTransport {

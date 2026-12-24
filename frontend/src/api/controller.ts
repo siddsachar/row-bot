@@ -3448,8 +3448,9 @@ export class ClientController {
   /** What conversations wait for (5.3.1); a stopped one starts nothing. */
   waits = (signal?: AbortSignal) =>
     this.query(() => this.transport.waits?.(signal));
-  stopWait = (waitId: string) =>
-    this.query(() => this.transport.stopWait?.(waitId));
+  /** *keepalive*: it still reaches the server if the page goes away meanwhile. */
+  stopWait = (waitId: string, keepalive = false) =>
+    this.query(() => this.transport.stopWait?.(waitId, keepalive));
   /** A watch's Pause, Resume, Check now and Extend; /watch with no model call (B4). */
   controlWatch = (waitId: string, body: import('./types').WatchControl) =>
     this.query(() => this.transport.controlWatch?.(waitId, body));

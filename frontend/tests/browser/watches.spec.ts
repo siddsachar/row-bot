@@ -342,6 +342,83 @@ test('an ended watch offers to become a workflow; saving the workflow puts the w
   await expect(card(page)).toHaveCount(0);
 });
 
+test('a watch that could not be put away when its workflow was saved keeps its card, which says so', async ({
+  page,
+}, info) => {
+  // The browser says the stop it never sent failed (Chromium's words).
+  info.annotations.push({
+    type: 'expected-console-error',
+    description: JSON.stringify({
+      owner: 'watches',
+      fixture: 'a stop that never reaches the server',
+      signature: 'Failed to load resource: net::ERR_FAILED',
+      count: 1,
+    }),
+  });
+  const conversation = await newConversation(page);
+  // A second watch: on a phone the strip shows a line each.
+  await seed(page, conversation, 'watching');
+  await seed(page, conversation, 'capped', 'command');
+  await page.reload();
+  const watch = card(page).filter({ hasText: 'CI on PR 590' });
+  await watch.getByRole('button', { name: 'Make this a workflow' }).click();
+  await expect(page).toHaveURL(/tab=workflows/);
+  // The stop never reaches the server.
+  await page.route('**/api/v1/waits/*/stop', (route) => route.abort('failed'));
+  await page
+    .getByRole('button', { name: 'Save workflow', exact: true })
+    .click();
+  await expect(
+    page.getByRole('region', { name: 'Workflow editor' }),
+  ).toHaveCount(0);
+
+  // Back to the chat in the app: the watch still runs, and its card says so.
+  await page.goBack();
+  await expect(page).toHaveURL(new RegExp(`/conversations/${conversation}`));
+  await expect(watch).toContainText('Stopped watching CI on PR 590');
+  await expect(watch).toContainText('Couldn’t put this watch away. Try again.');
+  await dismissNotices(page);
+  await watch.scrollIntoViewIfNeeded();
+  await assertNoOverflow(page);
+  await screenshot(page, info, 'watch-unstopped-light');
+  // On a phone, a line each: the problem stays under its line while it's
+  // closed, as the strip's other problems do.
+  await page.setViewportSize(PHONE);
+  const strip = page.getByRole('region', { name: 'Waiting', exact: true });
+  const line = strip
+    .locator('.waits-compact')
+    .filter({ hasText: 'CI on PR 590' });
+  await expect(strip.locator('.waits-compact-row')).toHaveCount(2);
+  await expect(card(page)).toHaveCount(0);
+  await expect(line.locator('.waits-compact-problem')).toHaveText(
+    'Couldn’t put this watch away. Try again.',
+  );
+  await expect(
+    strip
+      .locator('.waits-compact')
+      .filter({ hasText: 'PR 590 is ready to merge' })
+      .locator('.waits-compact-problem'),
+  ).toHaveCount(0);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await line.scrollIntoViewIfNeeded();
+  await assertNoOverflow(page);
+  await screenshot(page, info, 'watch-unstopped-phone-dark');
+  await page.emulateMedia({ colorScheme: 'light' });
+  // Open, its card (under the line, without the name again) says so instead.
+  await line.locator('.waits-compact-row').click();
+  await expect(line.locator('.watch-card')).toContainText(
+    'Couldn’t put this watch away. Try again.',
+  );
+  await expect(line.locator('.waits-compact-problem')).toHaveCount(0);
+
+  // Trying again puts it away.
+  await page.unroute('**/api/v1/waits/*/stop');
+  await line.getByRole('button', { name: 'Dismiss' }).click();
+  await expect(line).toHaveCount(0);
+  await expect(strip.locator('.waits-compact-row')).toHaveCount(0);
+});
+
 test('on a phone the Waiting strip stays within a quarter of the screen: a line per watch past one, a count past two, a problem in sight', async ({
   page,
 }, info) => {
