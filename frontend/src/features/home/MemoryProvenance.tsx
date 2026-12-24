@@ -157,12 +157,18 @@ export default function MemoryProvenance({
   revision,
   load,
   onOpenConversation,
+  onOrigin,
+  fallback,
 }: {
   id: string;
   /** The detail's revision: a changed memory is read again. */
   revision: string;
   load: LoadMemoryProvenance;
   onOpenConversation?: (id: string) => void;
+  /** Told, once it is read, whether "Where it came from" says anything. */
+  onOrigin?: (id: string, known: boolean) => void;
+  /** Shown under "can't be read right now": what is known without the read. */
+  fallback?: ReactNode;
 }) {
   const key = `${id}:${revision}`;
   const [read, setRead] = useState<Read>({ key, state: 'loading' });
@@ -179,17 +185,29 @@ export default function MemoryProvenance({
     return () => controller.abort();
   }, [id, key, load]);
   const current: Read = read.key === key ? read : { key, state: 'loading' };
+  const readable =
+    current.state === 'ready' && current.value.availability === 'available';
+  const known =
+    current.state === 'loading'
+      ? null
+      : readable && originLine(current.value) !== null;
+  useEffect(() => {
+    if (known !== null) onOrigin?.(id, known);
+  }, [id, known, onOrigin]);
   if (current.state === 'loading')
     return (
       <p className="home-caption" role="status">
         Reading where this memory came from…
       </p>
     );
-  if (current.state === 'error' || current.value.availability !== 'available')
+  if (!readable)
     return (
-      <p className="home-caption">
-        Where this memory came from can’t be read right now.
-      </p>
+      <>
+        <p className="home-caption">
+          Where this memory came from can’t be read right now.
+        </p>
+        {fallback}
+      </>
     );
   const value = current.value;
   const origin = originLine(value, onOpenConversation);

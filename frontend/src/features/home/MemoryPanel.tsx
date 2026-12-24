@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import {
   Archive,
   ArchiveRestore,
@@ -93,31 +93,6 @@ export type MemoryPanelServices = {
   loadProvenance?: LoadMemoryProvenance;
 };
 
-/** Where an imported memory came from (Knowledge › Import memories). */
-const IMPORTED_FROM: Record<string, string> = {
-  chatgpt: 'ChatGPT',
-  claude: 'Claude',
-  gemini: 'Gemini',
-  copilot: 'Microsoft Copilot',
-  perplexity: 'Perplexity',
-  grok: 'Grok',
-  deepseek: 'DeepSeek',
-  mem0: 'mem0',
-  letta: 'Letta',
-  pasted: 'Pasted answer',
-};
-
-function memorySourceLabel(source: string) {
-  const value = source.trim();
-  if (!value) return 'Unknown';
-  if (value.startsWith('document:'))
-    return `Document · ${value.slice('document:'.length) || 'unnamed'}`;
-  if (value.startsWith('dream_')) return 'Dream Cycle';
-  if (value.startsWith('import:'))
-    return `Imported · ${IMPORTED_FROM[value.slice('import:'.length)] ?? humanizeToken(value.slice('import:'.length))}`;
-  return humanizeToken(value);
-}
-
 /** "thread id: abc" lines from the detail's source context. */
 function contextValue(lines: readonly string[] | undefined, key: string) {
   const line = lines?.find((item) => item.startsWith(`${key}: `));
@@ -157,6 +132,29 @@ export default function MemoryPanel({
   const [summaryOpenFor, setSummaryOpenFor] = useState<string | null>(null);
   const summaryOpen = Boolean(memory) && summaryOpenFor === memory?.id;
   const value = detail?.state === 'ready' ? detail.value : undefined;
+  // "Where it came from" says it better: the Source fact is for a memory that
+  // has none there, or whose provenance can't be read.
+  const [origin, setOrigin] = useState({ id: '', known: false });
+  const noteOrigin = useCallback(
+    (id: string, known: boolean) => setOrigin({ id, known }),
+    [],
+  );
+  const showSource =
+    !loadProvenance ||
+    detail?.state === 'error' ||
+    (origin.id === memory?.id && !origin.known);
+  const source = memory
+    ? sourceWords(
+        value?.source_bucket ?? memory.source,
+        value?.source_label ?? memory.source_label,
+      )
+    : '';
+  const sourceLink = (
+    <SourceLink
+      context={detail?.value?.source_context}
+      onOpenConversation={onOpenConversation}
+    />
+  );
 
   async function changeLifecycle(action: KnowledgeLifecycleAction) {
     if (!onLifecycle || !memory || !value?.revision) return;
@@ -187,7 +185,7 @@ export default function MemoryPanel({
       title={detail?.value?.subject ?? memory?.subject ?? ''}
       description={
         memory
-          ? `${humanizeToken(detail?.value?.entity_type ?? memory.entity_type)} · ${sourceWords(value?.source_bucket ?? memory.source, value?.source_label ?? memory.source_label)}`
+          ? `${humanizeToken(detail?.value?.entity_type ?? memory.entity_type)} · ${source}`
           : undefined
       }
       closeLabel="Close memory detail"
@@ -330,12 +328,12 @@ export default function MemoryPanel({
                 <When value={detail?.value?.updated_at ?? memory.updated_at} />
               </dd>
             </div>
-            <div>
-              <dt>Source</dt>
-              <dd title={detail?.value?.source ?? memory.source}>
-                {memorySourceLabel(detail?.value?.source ?? memory.source)}
-              </dd>
-            </div>
+            {showSource && (
+              <div>
+                <dt>Source</dt>
+                <dd>{source}</dd>
+              </div>
+            )}
             {value?.project_id && (
               <div>
                 <dt>Learned in</dt>
@@ -381,12 +379,11 @@ export default function MemoryPanel({
               revision={value.revision ?? ''}
               load={loadProvenance}
               onOpenConversation={onOpenConversation}
+              onOrigin={noteOrigin}
+              fallback={sourceLink}
             />
           ) : (
-            <SourceLink
-              context={detail?.value?.source_context}
-              onOpenConversation={onOpenConversation}
-            />
+            sourceLink
           )}
           {(!!detail?.value?.aliases?.length ||
             !!detail?.value?.tags?.length) && (

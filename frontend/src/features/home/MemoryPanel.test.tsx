@@ -55,7 +55,7 @@ describe('memory inspector', () => {
     expect(updated).toHaveAttribute('title', expect.stringMatching(/2026/));
     expect(within(body).queryByText('Tier')).toBeNull();
     expect(fact('Memory type')).toHaveTextContent('From a conversation');
-    expect(fact('Source')).toHaveTextContent('Chat');
+    expect(fact('Source')).toHaveTextContent('From conversations');
     expect(fact('Confidence')).toHaveTextContent('82%');
     // Active is the normal state, so it is not called out.
     expect(within(body).queryByText('Status', { selector: 'dt' })).toBeNull();
@@ -87,7 +87,7 @@ describe('memory inspector', () => {
     expect(within(quiet).queryByRole('alert')).not.toBeInTheDocument();
     expect(
       within(quiet).getByText('Source', { selector: 'dt' }).nextElementSibling,
-    ).toHaveTextContent('Document · notes.txt');
+    ).toHaveTextContent('From documents');
     expect(loadDetail.mock.calls.filter(([id]) => id === 'quiet')).toHaveLength(
       2,
     );
@@ -556,5 +556,69 @@ describe('where a memory came from and where it was used (5.6 F1)', () => {
     expect(
       within(quiet).getByRole('region', { name: 'Connections' }),
     ).toBeVisible();
+  });
+
+  it('says where a memory came from once: the Source fact shows only without an origin', async () => {
+    const user = userEvent.setup();
+    const loadProvenance = vi.fn(async (id: string) =>
+      id === 'alpha'
+        ? provenance()
+        : provenance({ origin: 'other' as const, conversation: null }),
+    );
+    render(<KnowledgeHome {...props({ loadProvenance })} />);
+    const inspector = await openMemory(user, 'Alpha project');
+    await within(inspector).findByRole('region', {
+      name: 'Where it came from',
+    });
+    const source = (panel: HTMLElement) =>
+      within(panel).queryByText('Source', { selector: 'dt' });
+    expect(source(inspector)).toBeNull();
+
+    // No origin to show: the fact stays, in the header's words.
+    const quiet = await openMemory(user, 'Quiet preference');
+    await within(quiet).findByRole('region', { name: 'Where it was used' });
+    expect(
+      within(quiet).queryByRole('region', { name: 'Where it came from' }),
+    ).toBeNull();
+    const words = source(quiet)?.nextElementSibling?.textContent ?? '';
+    expect(words).toMatch(/^From /);
+    expect(quiet).toHaveAccessibleDescription(
+      expect.stringContaining(` · ${words}`),
+    );
+  });
+
+  it('keeps the chat link and the Source fact when the provenance can’t be read', async () => {
+    const user = userEvent.setup();
+    const onOpenConversation = vi.fn();
+    render(
+      <KnowledgeHome
+        {...props({
+          onOpenConversation,
+          loadProvenance: vi.fn(async () => {
+            throw new Error('offline');
+          }),
+          loadDetail: vi.fn(async (id: string) => ({
+            ...detail(id),
+            source_context: ['thread id: thread-42', 'thread name: Planning'],
+          })),
+        })}
+      />,
+    );
+    const inspector = await openMemory(user, 'Alpha project');
+    expect(
+      await within(inspector).findByText(
+        'Where this memory came from can’t be read right now.',
+      ),
+    ).toBeVisible();
+    await user.click(
+      within(inspector).getByRole('button', {
+        name: 'Open source conversation: Planning',
+      }),
+    );
+    expect(onOpenConversation).toHaveBeenCalledWith('thread-42');
+    expect(
+      within(inspector).getByText('Source', { selector: 'dt' })
+        .nextElementSibling,
+    ).toHaveTextContent('From conversations');
   });
 });
