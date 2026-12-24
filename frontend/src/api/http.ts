@@ -1660,6 +1660,45 @@ export class HttpTransport implements ClientTransport {
       signal,
     );
   }
+  reviewDocumentKeep(
+    conversation: string,
+    body: wire.DocumentKeepReviewRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.reviewDocumentKeep(
+      this.base,
+      this.session(),
+      conversation,
+      body,
+      signal,
+    );
+  }
+  executeDocumentKeep(
+    conversation: string,
+    command: wire.Command,
+    signal?: AbortSignal,
+  ) {
+    return wire.executeDocumentKeep(
+      this.base,
+      this.session(),
+      conversation,
+      command,
+      signal,
+    );
+  }
+  documentKeepReceipt(
+    conversation: string,
+    command: string,
+    signal?: AbortSignal,
+  ) {
+    return wire.getDocumentKeepReceipt(
+      this.base,
+      this.session(),
+      conversation,
+      command,
+      signal,
+    );
+  }
   runtimeInstallation(runtime: string, signal?: AbortSignal) {
     return wire.getRuntimeInstallation(
       this.base,

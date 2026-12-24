@@ -76,6 +76,15 @@
       "title": "Conversation Id",
       "type": "string"
     },
+    "depth": {
+      "default": "read",
+      "enum": [
+        "read",
+        "search"
+      ],
+      "title": "Depth",
+      "type": "string"
+    },
     "embedding": {
       "$ref": "#/$defs/DocumentProcessingEmbedding"
     },
