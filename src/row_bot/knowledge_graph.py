@@ -50,6 +50,7 @@ import threading
 import networkx as nx
 import numpy as np
 
+from row_bot import kept_copies
 from row_bot.data_paths import get_row_bot_data_dir
 
 logger = logging.getLogger(__name__)
@@ -2979,13 +2980,11 @@ def _cleanup_deleted(captured: list[dict[str, Any]]) -> dict[str, str]:
     return cleanup
 
 
-FORGET_FOLDER = "knowledge_forget"
-FORGET_KEEP_SECONDS = 30 * 24 * 3600  # Undo puts a forget back for 30 days, as Review memory's does.
 _FORGET_ID = re.compile(r"[0-9a-f]{32}")
 
 
 def _forget_folder() -> pathlib.Path:
-    return get_row_bot_data_dir() / FORGET_FOLDER
+    return kept_copies.folder(kept_copies.FORGOTTEN)
 
 
 def _source_key(kind: str, source_id: str) -> str:
@@ -3007,43 +3006,6 @@ def _held_path(hold_id: str) -> pathlib.Path | None:
     return None
 
 
-def _write_held(path: pathlib.Path, value: dict) -> None:
-    import tempfile
-
-    from row_bot import file_replace
-
-    path.parent.mkdir(parents=True, exist_ok=True)
-    handle, temporary = tempfile.mkstemp(prefix="tmp-", suffix=".json", dir=path.parent)
-    try:
-        with os.fdopen(handle, "w", encoding="utf-8") as sink:
-            json.dump(value, sink, ensure_ascii=False)
-        file_replace.replace(temporary, path)
-    except BaseException:
-        pathlib.Path(temporary).unlink(missing_ok=True)
-        raise
-
-
-def sweep_forget_copies(now: float | None = None) -> None:
-    """Remove kept copies whose Undo has run out (a kept copy holds what was forgotten: it isn't kept longer)."""
-    folder = _forget_folder()
-    if not folder.is_dir():
-        return
-    limit = (time.time() if now is None else now) - FORGET_KEEP_SECONDS
-    for entry in folder.iterdir():
-        try:
-            if entry.is_file() and not entry.is_symlink() and entry.stat().st_mtime < limit:
-                entry.unlink()
-        except OSError:
-            logger.debug("A kept forget copy couldn't be swept", exc_info=True)
-
-
-def schedule_forget_sweep(scheduler: Any) -> None:
-    """Delete kept copies once their 30 days are over, as the person was told: at start-up, then every 6 hours,
-    whether or not anything else is ever forgotten."""
-    scheduler.add_job(sweep_forget_copies, trigger="interval", hours=6, id="forget_copy_sweep",
-                      replace_existing=True, coalesce=True, max_instances=1, next_run_time=datetime.now())
-
-
 def forget_reviewed_source(kind: str, source_id: str, *, selection_revision: str, hold_id: str,
                            validate: Callable[[], None]) -> dict[str, Any]:
     """Forget what Row-Bot learned from one chat or one document, exactly as reviewed (5.6 F2).
@@ -3056,7 +3018,6 @@ def forget_reviewed_source(kind: str, source_id: str, *, selection_revision: str
 
     if not _FORGET_ID.fullmatch(hold_id):
         raise ValueError("invalid_knowledge_maintenance")
-    sweep_forget_copies()
     path = _forget_folder() / f"{_source_key(kind, source_id)}-{hold_id}.json"
     conn = _get_conn()
     try:
@@ -3073,10 +3034,10 @@ def forget_reviewed_source(kind: str, source_id: str, *, selection_revision: str
         recall = {str(row[0]): str(row[1]) for row in conn.execute(
             f"SELECT entity_id, recalled_at FROM knowledge_recall_stamps WHERE entity_id IN ({marks})", ids)
         } if ids and _has_table(conn, "knowledge_recall_stamps") else {}
-        now = time.time()
-        _write_held(path, {
+        now = kept_copies.now()
+        kept_copies.write(path, {
             "schema_version": 1, "hold_id": hold_id, "kind": kind, "source_id": source_id,
-            "forgotten_at": now, "undo_until": now + FORGET_KEEP_SECONDS, "status": "held",
+            "forgotten_at": now, "undo_until": now + kept_copies.KEEP_SECONDS, "status": "held",
             "entity_count": len(selection.entities), "link_count": len(selection.links),
             "entities": list(selection.entities), "relations": [*attached, *selection.links], "recall": recall,
         })
@@ -3105,7 +3066,7 @@ def forget_reviewed_source(kind: str, source_id: str, *, selection_revision: str
     except Exception:
         logger.debug("The forget couldn't be journaled", exc_info=True)
     return {"deleted": ids, "links_deleted": len(selection.links), "stale": [], "missing": [], "cleanup": cleanup,
-            "undo_until": datetime.fromtimestamp(now + FORGET_KEEP_SECONDS).isoformat(timespec="seconds")}
+            "undo_until": datetime.fromtimestamp(now + kept_copies.KEEP_SECONDS).isoformat(timespec="seconds")}
 
 
 def _has_table(conn: sqlite3.Connection, name: str) -> bool:
@@ -3120,22 +3081,23 @@ def bring_back_forgotten(hold_id: str, *, validate: Callable[[], None] | None = 
     if path is None:
         raise ValueError("knowledge_undo_expired")
     try:
-        held = json.loads(path.read_text(encoding="utf-8"))
+        held = kept_copies.read(path)
     except FileNotFoundError:
         raise ValueError("knowledge_undo_expired") from None
-    except (OSError, json.JSONDecodeError):
+    except OSError:
         raise ValueError("knowledge_operation_unavailable") from None
-    if not isinstance(held, dict) or held.get("hold_id") != hold_id:
+    if held is None or held.get("hold_id") != hold_id:
         raise ValueError("knowledge_operation_unavailable")
     if held.get("status") == "restored":
         return {"status": "restored", "restored_count": int(held.get("entity_count") or 0)}
-    if time.time() > float(held.get("undo_until") or 0):
+    if kept_copies.is_over(held):
         raise ValueError("knowledge_undo_expired")
     entities = held.get("entities") or []
     restore_entities(entities, held.get("relations") or [], recall=held.get("recall") or {}, validate=validate)
     # Brought back, the memories are in the store again: the copy keeps only a note, so a second Undo is once.
-    _write_held(path, {"schema_version": 1, "hold_id": hold_id, "kind": held.get("kind"),
-                       "source_id": held.get("source_id"), "status": "restored", "entity_count": len(entities)})
+    kept_copies.write(path, {
+        "schema_version": 1, "hold_id": hold_id, "kind": held.get("kind"), "source_id": held.get("source_id"),
+        "status": "restored", "entity_count": len(entities), "undo_until": held["undo_until"]})
     try:
         from row_bot import memory_evolution
 
@@ -3148,24 +3110,23 @@ def bring_back_forgotten(hold_id: str, *, validate: Callable[[], None] | None = 
     return {"status": "restored", "restored_count": len(entities)}
 
 
-def forgotten_copies(kind: str, source_id: str, *, now: float | None = None) -> list[dict[str, Any]]:
+def forgotten_copies(kind: str, source_id: str) -> list[dict[str, Any]]:
     """The kept copies of one chat's or document's forgets that can still be brought back, newest first. Only
     their counts and times: what they hold is read by Undo alone."""
     folder = _forget_folder()
     if not folder.is_dir():
         return []
-    moment = time.time() if now is None else now
     found = []
     first_builds = (entry for entry in folder.glob("*.json") if _FORGET_ID.fullmatch(entry.stem))
     for entry in (*folder.glob(f"{_source_key(kind, source_id)}-*.json"), *first_builds):
         try:
             if entry.is_symlink() or not _FORGET_ID.fullmatch(entry.stem.rpartition("-")[2]):
                 continue
-            held = json.loads(entry.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+            held = kept_copies.read(entry)
+        except OSError:
             continue
-        if (not isinstance(held, dict) or held.get("status") != "held" or held.get("kind") != kind
-                or held.get("source_id") != source_id or moment > float(held.get("undo_until") or 0)):
+        if (held is None or held.get("status") != "held" or held.get("kind") != kind
+                or held.get("source_id") != source_id or kept_copies.is_over(held)):
             continue
         found.append({"hold_id": str(held["hold_id"]),
                       "entity_count": int(held.get("entity_count", len(held.get("entities") or []))),
@@ -3184,10 +3145,11 @@ def delete_forgotten_copy(hold_id: str) -> dict[str, Any]:
     if path is None:
         return {"status": "deleted"}
     try:
-        held = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        held = kept_copies.read(path) or {}
+    except OSError:
         held = {}
-    path.unlink(missing_ok=True)
+    if not kept_copies.remove(path):
+        raise ValueError("knowledge_operation_unavailable")
     try:
         from row_bot import memory_evolution
 

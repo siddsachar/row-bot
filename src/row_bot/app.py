@@ -1266,14 +1266,14 @@ async def _run_startup_sequence():
     except Exception as exc:
         logger.warning("Could not schedule browser idle eviction: %s", exc)
 
-    # What the person forgot is kept 30 days for Undo, then deleted, as its dialog says (5.6 F2).
+    # What the person removed is kept 30 days for Undo, then deleted, as its dialog says (5.6 F2).
     try:
-        from row_bot.knowledge_graph import schedule_forget_sweep
+        from row_bot import kept_copies
         from row_bot.tasks import _get_scheduler
-        with _startup_phase("forget_copy_sweep_scheduler"):
-            schedule_forget_sweep(_get_scheduler())
+        with _startup_phase("kept_copies_sweep_scheduler"):
+            kept_copies.schedule(_get_scheduler())
     except Exception as exc:
-        logger.warning("Could not schedule the clean-up of forgotten memories' copies: %s", exc)
+        logger.warning("Could not schedule the clean-up of kept copies: %s", exc)
 
     # Monitor's checks run by themselves and are kept (B252): local ones
     # every 15 minutes, connection ones hourly while their switch is on.
