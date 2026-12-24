@@ -305,6 +305,46 @@ function readContextHidden(): boolean {
     return false;
   }
 }
+
+/** Whether each chat's details were open when last shown, for this tab's session. */
+const DETAILS_SHOWN_KEY = 'row-bot.details-shown.v1';
+const DETAILS_SHOWN_LIMIT = 200;
+
+function readDetailsShown(): Map<string, boolean> {
+  try {
+    const saved: unknown = JSON.parse(
+      sessionStorage.getItem(DETAILS_SHOWN_KEY) ?? '[]',
+    );
+    if (!Array.isArray(saved)) return new Map();
+    return new Map(
+      saved.filter(
+        (pair): pair is [string, boolean] =>
+          Array.isArray(pair) &&
+          typeof pair[0] === 'string' &&
+          typeof pair[1] === 'boolean',
+      ),
+    );
+  } catch {
+    return new Map();
+  }
+}
+
+function rememberDetailsShown(conversation: string, open: boolean) {
+  const shown = readDetailsShown();
+  if (shown.get(conversation) === open) return;
+  // The newest last: the oldest go first past the limit.
+  shown.delete(conversation);
+  shown.set(conversation, open);
+  for (const old of shown.keys()) {
+    if (shown.size <= DETAILS_SHOWN_LIMIT) break;
+    shown.delete(old);
+  }
+  try {
+    sessionStorage.setItem(DETAILS_SHOWN_KEY, JSON.stringify([...shown]));
+  } catch {
+    /* Remembered for no longer than this page, then. */
+  }
+}
 const QUEUE_EVENTS = new Set([
   'queue.updated',
   'queue.changed',
@@ -766,9 +806,12 @@ export default function Conversation({
   const floatingContext = hosted && narrowChat;
   const pinnedContext = hosted && !narrowChat;
   // Details with nothing in them (no resources, outputs, agents or waits)
-  // stay out of the chat; they open by themselves when there is something to
-  // show. Once the person presses the toggle in a chat, that choice holds
-  // there: nothing that loads later opens or closes them (5.6 K1).
+  // stay out of the chat (5.6 K1). Whether they show is decided as the chat
+  // paints: open if they were open when this chat was last shown in this tab,
+  // or if it has a resource bound. Nothing that loads or arrives after that
+  // opens them, or the column would move under the person's eyes: the toggle
+  // gets a dot instead, and the chat opens with them next time. Once the
+  // person presses the toggle in a chat, that choice holds there.
   const [detailsEmpty, setDetailsEmpty] = useState(true);
   const [detailsChoice, setDetailsChoice] = useState<{
     conversation: string | null | undefined;
@@ -776,12 +819,34 @@ export default function Conversation({
   } | null>(null);
   const chosenOpen =
     detailsChoice?.conversation === id ? detailsChoice.open : null;
+  const [visit, setVisit] = useState<{
+    conversation: string;
+    open: boolean;
+  } | null>(null);
+  // Remembered open, but nothing in them once they loaded: they close.
+  const [emptied, setEmptied] = useState<string | null>(null);
+  if (id && visit?.conversation !== id) {
+    // Decided in the first render with the chat, before its history arrives:
+    // the composer and header show from then on, and must not move.
+    setVisit({
+      conversation: id,
+      open:
+        readDetailsShown().get(id) === true ||
+        Boolean(
+          state.workspace?.conversation_id === id &&
+          state.workspace.resources.length,
+        ),
+    });
+    setEmptied(null);
+  }
+  const visitOpen = visit?.conversation === id && visit.open;
+  const detailsGone = emptied === id;
   const cardActive =
     Boolean(id) &&
     hosted &&
     (floatingContext
       ? floatingOpen
-      : (chosenOpen ?? (!contextHidden && !detailsEmpty)));
+      : (chosenOpen ?? (!contextHidden && visitOpen && !detailsGone)));
   // Without a host, a wide chat still gives the card a column of its own.
   const compactContext = hosted
     ? floatingContext
@@ -4091,8 +4156,9 @@ export default function Conversation({
     shortcutCount.current = contextToggle;
     toggleFromShortcut();
   }, [contextToggle]);
-  // The toggle says shown or not once the chat's details are decided: its
-  // agents and outputs have loaded, and anything in them shows (5.6 K1).
+  // Once the chat's agents and outputs have loaded, what its details hold is
+  // known (5.6 K1): for the next time the chat opens, for the toggle's dot,
+  // and to close remembered details that hold nothing now.
   const detailsSettled =
     contextReady &&
     delegatedPage !== null &&
@@ -4104,11 +4170,30 @@ export default function Conversation({
     madeOutputs?.counts?.working ||
     resources.length,
   );
-  const detailsKnown =
-    floatingContext ||
-    chosenOpen !== null ||
-    (detailsSettled && (!detailsExpected || !detailsEmpty));
-  const contextShown = hosted && detailsKnown ? cardActive : undefined;
+  const detailsFull = detailsSettled && !detailsEmpty;
+  const detailsNone = detailsSettled && !detailsExpected && detailsEmpty;
+  useEffect(() => {
+    if (!id || !pinnedContext) return;
+    if (chosenOpen !== null) rememberDetailsShown(id, chosenOpen);
+    else if (detailsFull) rememberDetailsShown(id, true);
+    else if (detailsNone) {
+      rememberDetailsShown(id, false);
+      if (visitOpen) setEmptied(id);
+    }
+  }, [id, pinnedContext, chosenOpen, detailsFull, detailsNone, visitOpen]);
+  // Something to see that came after the chat painted: a dot on the toggle.
+  const detailsNew =
+    pinnedContext &&
+    !cardActive &&
+    chosenOpen === null &&
+    !contextHidden &&
+    detailsFull;
+  // Shown or not is known from the chat's first paint (nothing opens it later).
+  const contextShown =
+    hosted &&
+    (floatingContext || chosenOpen !== null || visit?.conversation === id)
+      ? cardActive
+      : undefined;
   const needsModel =
     !isRunning &&
     Boolean(state.workspace) &&
@@ -4252,6 +4337,7 @@ export default function Conversation({
               id && (hosted || compactContext) ? toggleContext : undefined
             }
             contextPressed={contextShown}
+            contextNew={detailsNew}
             contextDisabled={!contextReady}
             actions={headerActions}
             leading={headerLeading}

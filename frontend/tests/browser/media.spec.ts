@@ -90,6 +90,18 @@ for (const width of [1280, 390])
       grid.getByRole('img', { name: 'Generated result', exact: true }),
     ).toBeVisible();
     expect(Math.abs((await height()) - waiting)).toBeLessThan(1);
+    if (width === 1280) {
+      // The chat's outputs list is read after it painted: its details stay
+      // closed, so the column and its media keep their size, and the toggle
+      // says something is new (5.6 K1).
+      await expect(
+        page.getByRole('button', { name: 'Conversation details', exact: true }),
+      ).toHaveAccessibleDescription('Something new');
+      await expect(
+        page.getByRole('complementary', { name: 'Conversation details' }),
+      ).toBeHidden();
+      expect(Math.abs((await height()) - waiting)).toBeLessThan(1);
+    }
     const saved = log.locator('article[data-streamed]');
     await expect(saved).toHaveAttribute(
       'data-row-id',
