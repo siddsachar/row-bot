@@ -161,6 +161,31 @@ def test_memory_tool_saves_without_a_local_search_model_and_indexes_later(
     assert diagnostics["semantic_status"] == "used"
 
 
+def test_a_failed_search_by_meaning_is_said_only_where_it_can_have_missed_a_memory(
+        tmp_path, monkeypatch, reload_for_data_dir) -> None:
+    stack = fresh_memory_stack(tmp_path, monkeypatch, reload_for_data_dir)
+    memory_tool, kg = stack["memory_tool"], stack["kg"]
+    pet = kg.save_entity("person", "Biscuit", "The user's dog.", source="test")
+    kg.save_entity("project", "Quote", "The client's quote.", source="test",
+                   properties={"chat_project_id": "client"})
+
+    def by_words(_query, *, diagnostics=None, **_kwargs):
+        diagnostics.update(semantic_status="fallback", semantic_fallback_code="local_model_missing",
+                           semantic_fallback_detail="The search model isn't downloaded yet.")
+        return [{**kg.get_entity(pet["id"]), "score": 0.9}]
+
+    monkeypatch.setattr(memory_tool.kg, "retrieve_memory_candidates", by_words)
+    nothing = "No memories found matching that query."
+    # Only Biscuit has the word. No place is saved, so none was missed; a project is, and may have been.
+    assert memory_tool._search_memory("Biscuit", category="place") == nothing
+    missed = memory_tool._search_memory("Biscuit", category="Project")
+    assert missed.startswith("Error: Row-Bot couldn't search the saved memories by meaning")
+    assert "The search model isn't downloaded yet." in missed
+    # In another project's chat that one is left out of the search, and nothing hints at it.
+    monkeypatch.setattr(memory_tool, "_chat_project", lambda: "writing")
+    assert memory_tool._search_memory("Biscuit", category="project") == nothing
+
+
 def test_memory_tool_search_formats_properties_and_graph_context(tmp_path, monkeypatch, reload_for_data_dir) -> None:
     stack = fresh_memory_stack(tmp_path, monkeypatch, reload_for_data_dir)
     memory_tool = stack["memory_tool"]

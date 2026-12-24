@@ -1366,7 +1366,7 @@ describe('memories learned in a project (5.6 P5)', () => {
     expect(phoneRows()).toEqual(['Alpha project']);
   });
 
-  it('a phone filters by project from a button beside the search, and the line above clears it (P11)', async () => {
+  it('a phone filters by project from a button in its header, which names the choice (P11)', async () => {
     windowWidth(390);
     const user = userEvent.setup();
     const { rerender } = render(
@@ -1383,14 +1383,18 @@ describe('memories learned in a project (5.6 P5)', () => {
       screen.getByRole('menuitem', { name: 'Writing · 1 memory' }),
     );
     expect(phoneRows()).toEqual(['Alpha project']);
-    expect(screen.getByText('Learned in Writing')).toBeVisible();
 
-    await user.click(screen.getByRole('button', { name: 'Scope: Writing' }));
+    const chosen = screen.getByRole('button', { name: 'Scope: Writing' });
+    expect(chosen).toHaveTextContent('Writing');
+    await user.click(chosen);
     await user.click(
       screen.getByRole('menuitem', { name: 'General, no project' }),
     );
     expect(phoneRows()).toEqual(['User', 'Quiet preference']);
-    await user.click(screen.getByRole('button', { name: 'Show all' }));
+    await user.click(
+      screen.getByRole('button', { name: 'Scope: General, no project' }),
+    );
+    await user.click(screen.getByRole('menuitem', { name: 'Everything' }));
     expect(phoneRows()).toHaveLength(3);
 
     // Without projects there is nothing to choose between.

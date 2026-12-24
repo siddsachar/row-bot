@@ -100,11 +100,12 @@ class LocalEmbeddingUnavailable(RuntimeError):
         super().__init__(self.detail)
 
 
-# Why a cloud search model can't be used, and how the person fixes it.
+# Why a cloud search model can't be used, and how the person fixes it. API keys are saved in Settings › Models
+# wherever the search model is.
 _SEARCH_MODEL_WORDS = {
     "search_key_missing": (
         "{name} needs an API key for the search model, and none is saved in Row-Bot.",
-        "Save one in Settings › Models, or choose another search model in Settings › Documents › Advanced."),
+        "Save one in Settings › Models, or choose another there under Search model."),
     "search_key_refused": (
         "{name} refused the API key saved in Row-Bot.",
         "Check it in Settings › Models, or save a new one."),
@@ -119,7 +120,7 @@ _SEARCH_MODEL_WORDS = {
         "Check your internet connection, then try again."),
     "search_model_missing": (
         "{name} doesn't offer this search model to your API key.",
-        "Choose another search model in Settings › Documents › Advanced, then try again."),
+        f"Choose another in {search_model_files.SEARCH_MODEL_PLACE} › Search model, then try again."),
     "search_service_failed": (
         "{name} couldn't run the search model just now.",
         "Wait a few minutes, then try again."),
@@ -410,6 +411,9 @@ def _embedding_key(cfg: dict[str, Any]) -> tuple[Any, ...]:
     )
 
 
+_LOAD_FAILED = ("local_model_failed", "The search model's files are here, but it didn't load.")
+
+
 def _classify_local_load_error(exc: Exception) -> tuple[str, str]:
     detail = str(exc or "").strip()
     lowered = detail.lower()
@@ -435,16 +439,26 @@ def _classify_local_load_error(exc: Exception) -> tuple[str, str]:
             _IMPORT_FAILED,
             "The search model's software didn't load. Row-Bot tries again shortly; restart it if this stays.",
         )
-    return (
-        "local_model_failed",
-        "The search model's files are here, but it didn't load.",
-    )
+    return _LOAD_FAILED
+
+
+def _files_here(key: tuple[Any, ...]) -> bool:
+    """All of the local search model's files are on this computer, read from its folders."""
+    return key[0] == "local" and search_model_files.local_model_complete(str(key[1]))
+
+
+def _load_error(key: tuple[Any, ...], error: Exception) -> tuple[str, str]:
+    """Why the load stopped. Files that are all here aren't missing: they couldn't be loaded, and Repair helps."""
+    code, detail = _classify_local_load_error(error)
+    return _LOAD_FAILED if code == "local_model_missing" and _files_here(key) else (code, detail)
 
 
 def _begin_local_load(key: tuple[Any, ...], *, force: bool = False) -> tuple[int, bool]:
     global _load_generation, _load_key, _load_status
     global _load_started_at, _load_deadline, _load_error_code, _load_error_detail
     global _load_event
+    # Its files came since, not by Download here: a restored folder, or another Row-Bot's download.
+    appeared = _load_status == "missing" and _load_key == key and _files_here(key)
     with _load_state_lock:
         if not force and _provider is not None and _provider_key == key:
             _load_key = key
@@ -456,7 +470,8 @@ def _begin_local_load(key: tuple[Any, ...], *, force: bool = False) -> tuple[int
         retry_import = (_load_status == "failed" and _load_error_code == _IMPORT_FAILED
                         and time.monotonic() - _load_started_at >= _IMPORT_RETRY_SECONDS)
         if not force and _load_key == key and _load_status in {"loading", "missing", "failed"} and not retry_import:
-            return _load_generation, False
+            if not (appeared and _load_status == "missing"):
+                return _load_generation, False
         if not force and _load_key == key and _load_status == "ready":
             return _load_generation, False
         _load_generation += 1
@@ -477,16 +492,12 @@ def _finish_local_load(
     error: Exception | None = None,
 ) -> None:
     global _load_status, _load_error_code, _load_error_detail
+    code, detail = ("", "") if error is None else _load_error(key, error)
     with _load_state_lock:
         if _load_key != key or _load_generation != generation:
             return
-        if error is None:
-            _load_status = "ready"
-            _load_error_code = ""
-            _load_error_detail = ""
-        else:
-            _load_error_code, _load_error_detail = _classify_local_load_error(error)
-            _load_status = "missing" if _load_error_code == "local_model_missing" else "failed"
+        _load_error_code, _load_error_detail = code, detail
+        _load_status = "ready" if error is None else "missing" if code == "local_model_missing" else "failed"
         _load_event.set()
 
 
@@ -533,7 +544,7 @@ def get_embedding_provider(config: dict[str, Any] | None = None) -> Any:
         provider = _get_or_build_provider(cfg, key, generation=generation)
     except Exception as exc:
         _finish_local_load(key, generation, error=exc)
-        raise LocalEmbeddingUnavailable(*_classify_local_load_error(exc)) from exc
+        raise LocalEmbeddingUnavailable(*_load_error(key, exc)) from exc
     _finish_local_load(key, generation)
     return provider
 
@@ -666,7 +677,8 @@ def get_local_embedding_status(*, probe_cache: bool = True, config: dict[str, An
         if (state == "idle" and probe_cache) or state in {"missing", "failed"}:
             # A download that stopped leaves some of the files: Download finishes it rather than starting again.
             files = search_model_files.local_model_files(model_key)
-            if state == "idle" or files == "partial":
+            # A remembered "missing" is over once they're all here.
+            if state == "idle" or files == "partial" or (state == "missing" and files == "complete"):
                 state, detail = {
                     "complete": ("cached", "Available in the local cache."),
                     "partial": ("partial", PARTLY_DOWNLOADED),

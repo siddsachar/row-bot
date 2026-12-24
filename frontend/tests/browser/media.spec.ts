@@ -125,6 +125,20 @@ for (const width of [1280, 390])
     // saved message that replaces the streamed one keeps it where it was.
     await page.setViewportSize({ width, height: 900 });
     await newConversation(page);
+    // The line fades in as it arrives, once: read again before its tool runs,
+    // the chat must not draw it anew.
+    await page.evaluate(() => {
+      const fades: string[] = [];
+      Object.assign(window, { __QA_FADES__: fades });
+      document.addEventListener('animationstart', (event) => {
+        const text = (event.target as Element).textContent;
+        if (
+          text === 'Synthetic tools and media are ready.' &&
+          !event.pseudoElement
+        )
+          fades.push(event.animationName);
+      });
+    });
     await composer(page).fill('rich fixture video');
     await page.getByRole('button', { name: 'Send', exact: true }).click();
     const log = page.getByRole('log', { name: 'Conversation', exact: true });
@@ -132,6 +146,11 @@ for (const width of [1280, 390])
       exact: true,
     });
     await expect(words).toBeVisible();
+    // A new line rises 2px as it fades in: watch it from where it comes to
+    // rest. A fade that started again later would still show below.
+    await words.evaluate((line) =>
+      Promise.all(line.getAnimations().map((each) => each.finished)),
+    );
     // Where the line sits in the chat, every frame, and every layout shift
     // that touches its message, until the turn is saved.
     await page.evaluate(() => {
@@ -212,6 +231,11 @@ for (const width of [1280, 390])
       Math.max(...record.places) - Math.min(...record.places),
     ).toBeLessThan(0.5);
     expect(record.shifts).toEqual([]);
+    expect(
+      await page.evaluate(
+        () => (window as unknown as { __QA_FADES__: string[] }).__QA_FADES__,
+      ),
+    ).toEqual(['chat-fade-in']);
   });
 
 for (const width of [1280, 390])
