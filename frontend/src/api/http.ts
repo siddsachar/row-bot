@@ -1,4 +1,5 @@
 import * as wire from '../../../contracts/client-platform/v1/typescript/client';
+import type { StorageFreeUpRequest } from '../../../contracts/client-platform/v1/typescript/client';
 import type {
   ClientTransport,
   OutputFilter,
@@ -285,6 +286,14 @@ export class HttpTransport implements ClientTransport {
   }
   knowledgeEntityDetail(entity: string, signal?: AbortSignal) {
     return wire.getSavedEntityDetail(this.base, this.session(), entity, signal);
+  }
+  knowledgeEntityProvenance(entity: string, signal?: AbortSignal) {
+    return wire.getSavedEntityProvenance(
+      this.base,
+      this.session(),
+      entity,
+      signal,
+    );
   }
   knowledgeRecalls(signal?: AbortSignal) {
     return wire.getKnowledgeRecalls(this.base, this.session(), signal);
@@ -695,8 +704,14 @@ export class HttpTransport implements ClientTransport {
   waits(signal?: AbortSignal) {
     return wire.getWaits(this.base, this.session(), signal);
   }
-  stopWait(waitId: string) {
-    return wire.stopWait(this.base, this.session(), waitId);
+  stopWait(waitId: string, keepalive = false) {
+    return wire.stopWait(
+      this.base,
+      this.session(),
+      waitId,
+      undefined,
+      keepalive,
+    );
   }
   controlWatch(waitId: string, body: wire.WatchControl) {
     return wire.controlWatch(this.base, this.session(), waitId, body);
@@ -845,8 +860,16 @@ export class HttpTransport implements ClientTransport {
   planStorageFreeUp(area: string, signal?: AbortSignal) {
     return wire.planStorageFreeUp(this.base, this.session(), area, signal);
   }
-  freeUpStorage(area: string) {
-    return wire.freeUpStorage(this.base, this.session(), area);
+  freeUpStorage(area: string, include: StorageFreeUpRequest['include'] = []) {
+    return wire.freeUpStorage(this.base, this.session(), area, { include });
+  }
+  putBackStorageHeld(area: string, holdId: string) {
+    return wire.putBackStorageHeld(this.base, this.session(), area, {
+      hold_id: holdId,
+    });
+  }
+  deleteStorageHeld(area: string) {
+    return wire.deleteStorageHeld(this.base, this.session(), area);
   }
   openStorageFolder(area: string) {
     return wire.openStorageFolder(this.base, this.session(), area);
@@ -956,6 +979,9 @@ export class HttpTransport implements ClientTransport {
       { hourly_network_checks: enabled },
       signal,
     );
+  }
+  diagnosticsCopy(signal?: AbortSignal) {
+    return wire.getDiagnosticsCopy(this.base, this.session(), signal);
   }
   installCount(signal?: AbortSignal) {
     return wire.getInstallCount(this.base, this.session(), signal);

@@ -109,6 +109,9 @@ class FakeWindow:
     # Its menu bar's commands by path ("File > Export > PDF"): what each does, or None when it is greyed out.
     menu: dict[str, Callable[["FakeDesktop", "FakeWindow"], None] | None] = field(default_factory=dict)
     owner: int = 0  # the window it is a modal dialog of, which takes no input meanwhile
+    # macOS: Accessibility says it is modal (AXModal: an app-modal panel or alert), so its app's other windows
+    # take no clicks or keys meanwhile. A sheet open on a Mac window is an AXSheet among its own controls.
+    modal: bool = False
     # A flyout of its owner (a colour picker, a menu): its owner still takes input, and it closes as soon as
     # another window comes to the front.
     light_dismiss: bool = False
@@ -438,6 +441,18 @@ class FakeDesktop:
 
     def takes_input(self, window_id: int) -> bool:
         return all(window.owner != window_id or window.light_dismiss or window.popup for window in self.windows)
+
+    def mac_waits_for(self, pid: int, window_id: int) -> str:
+        """macOS' Accessibility: "modal" while another window of the app is modal, "sheet" while a sheet is open on
+        the window, else ""."""
+
+        window = next((window for window in self.windows if window.window_id == window_id), None)
+        if window is None:
+            return ""
+        if any(other.pid == pid and other.window_id != window_id and other.modal and not other.minimized
+               for other in self.windows):
+            return "modal"
+        return "sheet" if any(control.role == "AXSheet" for control in window.controls) else ""
 
     def app_name(self, pid: int) -> str:
         return self.file_names.get(pid, "")

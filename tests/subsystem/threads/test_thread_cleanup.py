@@ -39,6 +39,7 @@ def _fresh_stack(tmp_path, reload_for_data_dir):
             "row_bot.tools.browser_tool",
         )[:8]
     )
+    threads._ensure_thread_db()  # noqa: SLF001 -- set up on first use, as the app's start-up does
 
     return {
         "data_dir": data_dir,

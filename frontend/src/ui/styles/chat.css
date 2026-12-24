@@ -271,6 +271,22 @@ button.conversation-waiting-chip:hover {
   line-height: var(--type-line-reading);
   container: transcript / inline-size;
 }
+/* An empty chat taller than its space fades where it hides more (Conversation). */
+.transcript[data-clipped='end'] {
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent);
+}
+.transcript[data-clipped='start'] {
+  mask-image: linear-gradient(to bottom, transparent, #000 40px);
+}
+.transcript[data-clipped='both'] {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    #000 40px,
+    #000 calc(100% - 40px),
+    transparent
+  );
+}
 .transcript:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
@@ -4569,6 +4585,17 @@ button.attachment-tile-face:hover {
 }
 .composer-voice .button.icon-button:hover {
   color: var(--text-primary);
+}
+/* Dictate or Talk that can't start yet (no speech model, no voice): a dimmed glyph, never the disabled box.
+   .button:disabled's fill and edge made them look pressed beside the live ones, heaviest in light. Talk still takes
+   a tap, to say why. */
+.composer-voice .button.icon-button:disabled,
+.composer-voice .button.icon-button[aria-disabled='true'],
+.composer-voice .button.icon-button[aria-disabled='true']:hover {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  color: var(--text-disabled);
 }
 /* Composer actions keep the 34px fine-pointer minimum of text controls. */
 .composer-queue-button.button,

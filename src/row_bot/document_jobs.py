@@ -1552,6 +1552,81 @@ class DocumentJobService:
                 staged.parent.rmdir()
         return completed
 
+    def drop_finished_work(self, job_id: str) -> bool:
+        """R11: a finished document's processing folder goes once its success is recorded.
+
+        ``work/<job>`` holds the copy parsing took of the saved source and the index built before it was
+        published. ``completed`` is final (no job leaves it), search reads the published index, and a rebuild
+        reads the vault's copies, so nothing reads the folder again. It goes only for a completed job whose
+        searchable record is saved and whose removal isn't under way; a failed, paused or unfinished job keeps
+        it for its retry. Called once the parser's snapshot is closed (Windows holds it open while parsing).
+
+        Two more guards, since it deletes. The kept source must be there, whole: the document's saved copy and,
+        with the vault on, the vault's copy, each with the size and hash the job recorded; otherwise the
+        folder stays. And only a real folder directly in ``work``, holding no link or junction, is deleted:
+        nothing is followed, and nothing outside ``work`` can be reached.
+        """
+        with self._write_lock:
+            try:
+                job = self.get_job(job_id)
+            except KeyError:
+                return False
+            if job.status != "completed" or self.latest_removal(job_id) is not None:
+                return False
+            with contextlib.closing(self._connect()) as conn, conn:
+                if conn.execute("SELECT 1 FROM document_records WHERE document_id=?", (job_id,)).fetchone() is None:
+                    return False
+            folder = self.work_root / job_id
+            if pathlib.Path(job_id).name != job_id or job_id in {".", ".."}:
+                return False
+            if not folder.exists() and not folder.is_symlink() and not os.path.isjunction(folder):
+                return True  # Already gone.
+            if not self._plain_folder(folder):
+                logger.warning("A finished document's processing folder holds a link, so it stays")
+                return False
+            missing = self._kept_source_missing(job)
+            if missing:
+                logger.warning("A finished document's processing copy stays: its %s copy isn't whole", missing)
+                return False
+            try:
+                shutil.rmtree(folder)
+            except OSError:
+                logger.warning("A finished document's processing copy couldn't be deleted yet", exc_info=True)
+                return False
+        return True
+
+    def _plain_folder(self, folder: pathlib.Path) -> bool:
+        """A real folder directly in ``work`` (not a link or junction), holding no link or junction anywhere."""
+        def linked(path: pathlib.Path) -> bool:
+            return path.is_symlink() or os.path.isjunction(path)
+
+        if linked(folder) or not folder.is_dir() or folder.parent != self.work_root or linked(self.work_root):
+            return False
+        for parent, names, files in os.walk(folder):
+            if any(linked(pathlib.Path(parent) / name) for name in (*names, *files)):
+                return False
+        return True
+
+    def _kept_source_missing(self, job: DocumentJob) -> str:
+        """Which kept copy of a finished document isn't whole ("" when both are): its saved copy in ``completed``
+        and, with the vault on, the vault's copy in ``raw``."""
+        kept = [("saved", self.completed_root / job.id / job.stored_name)]
+        try:
+            from row_bot import wiki_vault
+
+            if wiki_vault.is_enabled():
+                kept.append(("vault", wiki_vault.get_vault_path() / "raw" / job.stored_name))
+        except Exception:
+            return "vault"
+        for name, path in kept:
+            try:
+                if (path.is_symlink() or not path.is_file() or path.stat().st_size != job.size_bytes
+                        or self._source_hash(path) != job.content_sha256):
+                    return name
+            except OSError:
+                return name
+        return ""
+
     def mark_completed(self, job_id: str, *, validate: Callable[[], None] | None = None) -> DocumentJob:
         initial = self.get_job(job_id)
         if initial.batch_id.startswith("client_") and validate is None:
@@ -1683,6 +1758,7 @@ class DocumentJobService:
                         elif is_finalizing:
                             was_current = self._record_is_current(job, self.completed_root / job.id / job.stored_name)
                             self.mark_completed(job.id)
+                            self.drop_finished_work(job.id)
                             counts["finalization_recovered"] += not was_current
                         else:
                             self._owned_source_locations(job)
@@ -1812,6 +1888,7 @@ class DocumentJobService:
             conn.commit()
             if finalized:
                 result = self.mark_completed(target, validate=validate)
+                self.drop_finished_work(target)
                 with contextlib.closing(self._connect()) as final_conn, final_conn:
                     final_conn.execute("BEGIN IMMEDIATE")
                     validate()
@@ -1978,6 +2055,7 @@ class DocumentJobService:
                     conn.execute("UPDATE document_batches SET status='queued',cancel_requested=0,pause_requested=0,updated_at=? WHERE id=?",
                                  (self._now(), job.batch_id))
                 finalized = self.mark_completed(job_id)
+                self.drop_finished_work(job_id)
                 self.finalize_batch(job.batch_id)
                 return finalized
         if not pathlib.Path(job.staged_path).is_file():
@@ -2680,6 +2758,7 @@ class DocumentSupervisor:
                     extract_document_job(job,self.service)
                     self.service.raise_if_cancelled(job.id)
                     self.service.mark_completed(job.id)
+                    self.service.drop_finished_work(job.id)
                 return
             with self.service.source_snapshot(job,validate=policy.validate) as (path,extension,source_check):
                 policy.add_source_guard(source_check)
@@ -2694,6 +2773,8 @@ class DocumentSupervisor:
                         extract_document_job(job,self.service,source_path=path,original_extension=extension)
                     self.service.raise_if_cancelled(job.id)
                     self.service.mark_completed(job.id,validate=policy.validate)
+            # After the snapshot is closed: Windows can't delete a file it still holds.
+            self.service.drop_finished_work(job.id)
 
     def _finalize_ready_batches(self) -> None:
         for batch_id in self.service.finalizable_batches():

@@ -709,6 +709,12 @@ async def _run_startup_sequence():
     with _startup_phase("file_logging"):
         setup_file_logging()
 
+    # The chat and memory databases are set up on first use, not at import: here, before recovery and the
+    # first request read them (a failure is logged, as it was at import).
+    with _startup_phase("data_stores"):
+        from row_bot.application.data_stores import open_data_stores
+        await asyncio.to_thread(open_data_stores)
+
     from row_bot.application.lifecycle import application_lifecycle
     with _startup_phase("client_platform_recovery"):
         await application_lifecycle.startup()
@@ -1103,6 +1109,8 @@ async def _run_startup_sequence():
     except Exception as exc:
         logger.warning("Account sign-in migration skipped; old files stay in use: %s", exc)
     auto_start_channels = []
+    # A restart asked for in a chat (row_bot_update_setting's restart_channel) runs on this loop, as a start does.
+    _ch_registry.remember_loop(asyncio.get_running_loop())
     with _startup_phase("channel_auto_start_plan"):
         for _ch in _ch_registry.all_channels():
             auto_start = bool(_ch_config.get(_ch.name, "auto_start", False))

@@ -48,6 +48,9 @@ def test_back_up_now_writes_one_local_zip_as_settings_does_and_says_where(places
 
     [card] = person["cards"]
     assert card["label"] == "Back up now" and card["change"]["where"] == "Settings › Data › Back up and restore"
+    # Asked as itself, "Back up now?" with a Back up button; its Undo keeps the change's own words.
+    assert (card["change"]["before"], card["change"]["after"]) == ("", "Back up now")
+    assert card["change"]["action"] == {"verb": "Back up", "doing": "Backing up…", "declined": "No backup was made."}
     [made] = list(backups.iterdir())
     assert answer.startswith(f"Backed up to Row-Bot › Backups › {made.name} on this computer")
     with zipfile.ZipFile(made) as archive:

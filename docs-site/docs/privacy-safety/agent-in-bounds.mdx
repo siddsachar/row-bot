@@ -11,7 +11,7 @@ An assistant that reads your email, browses for you and runs commands is useful 
 
 ## In Short
 
-- **Actions go through your approval level.** Sending, deleting, paying, most commands and anything outside the workspace wait for you, or for Auto's reviewer, unless you chose Hands-off.
+- **Actions go through your approval level.** Sending, deleting, paying, changing your files, most commands and anything outside the workspace wait for you, or for Auto's reviewer, unless you chose Hands-off.
 - **Auto's reviewer reads your words, not what Row-Bot read.** It never sees web pages, email or tool results. It does read the scripts a command runs, and the action's description, which the assistant writes and which may quote outside text; it's told to treat both as data and to ask you when text addresses it.
 - **Outside text is marked as outside.** Web pages, files, mail and app results reach the model fenced off, with an instruction not to follow what's inside.
 - **Row-Bot's own data folder is off limits to its tools.** Your conversations, settings and keys live there.
@@ -22,6 +22,7 @@ An assistant that reads your email, browses for you and runs commands is useful 
 Most reading and searching just runs. An action that changes something, sends something or reaches outside goes through the approval gate:
 
 - reading or writing outside the workspace folder, and moving or deleting files anywhere;
+- replacing, editing, adding to or copying over a file in the workspace, and exporting a PDF over one. A new file in the workspace asks under **Ask**, is saved under **Auto** and **Hands-off**, and isn't saved under **Block**;
 - commands that aren't on the read-only list, or that read outside the workspace and the folder the shell is in, installs, background processes and servers;
 - paying, buying, booking, sending, posting, deleting, uploading and account changes in Row-Bot's browser, and paying, sending, deleting or changing settings in an app on your screen;
 - opening an address on this computer or your network in Row-Bot's browser;
@@ -102,7 +103,7 @@ The approval gate is the boundary. These are not, and the safer habit for each i
 
 - **Hands-off runs everything.** It still refuses blocked commands, tools you switched off and the data folder (unless you allowed it), but nothing else asks, and workflows don't pause. Use it for work you understand, in conversations you watch.
 - **The reviewer is a model.** It can approve an action that matches your words but not what you meant. Use **Ask** for unfamiliar or high-stakes work.
-- **The workspace folder is open to the file tools.** Inside it they read, write, edit and copy without asking; moving and deleting ask. Choose a narrow workspace folder.
+- **The workspace folder is open to the file tools.** Inside it they read without asking, and under **Auto** they save new files without asking; changing a file that is there goes through your level. Choose a narrow workspace folder.
 - **Commands, Row-Bot's browser and apps on your screen run as you.** They have your account's rights on this computer; only a code folder's container isolates commands. Approvals decide what starts, not what a program does once it runs.
 - **Packages and MCP servers that run on this computer aren't sandboxed.** Their code can read files and start programs like any program. Their tools follow your approvals, but add them only from publishers you trust, and keep them off until you need them.
 - **There is no list of allowed websites.** A tool that may reach the internet can reach any public site. Addresses on this computer or your network ask first in Row-Bot's browser.

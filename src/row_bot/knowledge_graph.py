@@ -130,8 +130,8 @@ def extract_json_block(text: str, bracket: str = "[") -> str | None:
     return None  # unbalanced brackets
 
 # ── Data directory ───────────────────────────────────────────────────────────
-_DATA_DIR = get_row_bot_data_dir()
-_DATA_DIR.mkdir(parents=True, exist_ok=True)
+# The database is made, migrated and indexed on first use (``_get_conn``), not at import.
+_DATA_DIR = get_row_bot_data_dir(create=False)
 
 DB_PATH = str(_DATA_DIR / "memory.db")
 _VECTOR_DIR = _DATA_DIR / "memory_vectors"
@@ -380,8 +380,41 @@ def _wiki_delete_entity(entity: dict) -> None:
 # SQLite schema & connection
 # ═════════════════════════════════════════════════════════════════════════════
 
+_ready_lock = threading.RLock()
+_ready_for: str | None = None
+_readying = threading.local()
+
+
+def _ensure_db() -> None:
+    """Create, migrate and index the memory database once per path, on first use.
+
+    Importing the module opens nothing, so a plain import (a script, a test, a ``--help``) never creates or
+    migrates a data folder's database. The set-up's own connections come back through ``_get_conn`` and
+    skip this while it runs.
+    """
+    global _ready_for
+    if _ready_for == DB_PATH or getattr(_readying, "busy", False):
+        return
+    with _ready_lock:
+        if _ready_for == DB_PATH:
+            return
+        _readying.busy = True
+        try:
+            pathlib.Path(DB_PATH).parent.mkdir(parents=True, exist_ok=True)
+            _init_db()
+            if _migrate_from_memories():
+                rebuild_fts_index()
+            else:
+                _ensure_fts_populated()
+            _scrub_surrogates()
+            _ready_for = DB_PATH
+        finally:
+            _readying.busy = False
+
+
 def _get_conn() -> sqlite3.Connection:
     """Return a connection with WAL mode and row-factory enabled."""
+    _ensure_db()
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
@@ -2225,17 +2258,6 @@ def _migrate_from_memories() -> int:
     return migrated
 
 
-# ═════════════════════════════════════════════════════════════════════════════
-# Initialise on import
-# ═════════════════════════════════════════════════════════════════════════════
-
-_init_db()
-_migrated_count = _migrate_from_memories()
-if _migrated_count:
-    rebuild_fts_index()
-else:
-    _ensure_fts_populated()
-
 
 def _scrub_surrogates() -> None:
     """One-time startup cleanup: strip surrogate chars from existing entities.
@@ -2276,9 +2298,6 @@ def _scrub_surrogates() -> None:
             "Scrubbed surrogate characters from %d entities.", len(updates)
         )
     conn.close()
-
-
-_scrub_surrogates()
 
 
 # ═════════════════════════════════════════════════════════════════════════════
