@@ -768,6 +768,8 @@ _STATUS.update(
     dict.fromkeys(("knowledge_missing", "knowledge_operation_unavailable"), 404)
 )
 _STATUS["knowledge_unavailable"] = 503
+_STATUS["knowledge_undo_expired"] = 410  # Undo of a forget-by-source ran out (30 days).
+_STATUS["knowledge_forget_too_many"] = 413
 _STATUS.update(
     dict.fromkeys(
         (
@@ -3652,6 +3654,17 @@ def create_router(
         )
         await readable_conversation(conversation_id)
         return await respond(request, dto.ConversationComposer, result)
+
+    @router.post("/conversations/{conversation_id}/attachments/fit")
+    async def attachment_fit(conversation_id: str, request: Request) -> JSONResponse:
+        """How much of each draft file the chat's model would see (H1), for the composer's tiles. Read only."""
+        await session(request, lane="view")
+        body = await _body(request, dto.AttachmentFitRequest, 16 * 1024)
+        await readable_conversation(conversation_id)
+        from row_bot.application.attachment_context import attachment_fit as fit
+
+        result = await call(fit, conversation_id, list(body.attachment_refs), body.model_ref or None)
+        return await respond(request, dto.AttachmentFitView, result)
 
     @router.post("/conversations/{conversation_id}/setting-changes/undo")
     async def undo_setting_change(conversation_id: str, request: Request) -> JSONResponse:
@@ -8059,6 +8072,8 @@ def create_router(
             "catalog_revision": body.catalog_revision,
             "targets": [item.model_dump(mode="json") for item in body.targets],
         }
+        if body.source is not None:
+            payload["source"] = body.source.model_dump(mode="json")
         result = await call(
             read_knowledge_maintenance_review,
             body.action,
@@ -8116,15 +8131,31 @@ def create_router(
                 str(body.command_id),
             )
 
+        command = body.model_dump(mode="json")
+        if command["payload"].get("source") is None:
+            command["payload"].pop("source", None)
         result = await call(
             execute_knowledge_maintenance_command,
-            body.model_dump(mode="json"),
+            command,
             owner_id=current.id,
             key=key,
             validate=validate_access,
             validate_review=validate_review,
         )
         return await respond(request, dto.KnowledgeMaintenanceReceipt, result)
+
+    @router.post("/knowledge/maintenance/commands/{command_id}/undo")
+    async def knowledge_forget_undo(command_id: UUID, request: Request) -> JSONResponse:
+        """Undo a forget-by-source (5.6 F2): put back exactly what it kept, for 30 days."""
+        current = await session(request, lane="mutation")
+        from row_bot.application.knowledge_commands import undo_forget_source
+
+        result = await call(
+            undo_forget_source,
+            command_id=str(command_id),
+            validate=dispatch_validation(request, current),
+        )
+        return await respond(request, dto.KnowledgeForgetUndoReceipt, result)
 
     @router.get("/knowledge/relations")
     async def knowledge_relations(

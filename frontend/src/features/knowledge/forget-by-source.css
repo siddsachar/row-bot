@@ -1,0 +1,15 @@
+/* What a forget by source removes and keeps (5.6 F2), under its question. */
+.forget-review {
+  display: grid;
+  gap: var(--space-2);
+}
+.forget-review p,
+.forget-review ul {
+  margin: 0;
+}
+.forget-review ul {
+  display: grid;
+  gap: 2px;
+  padding-left: 1.25em;
+  overflow-wrap: anywhere;
+}

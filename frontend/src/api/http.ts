@@ -1227,6 +1227,9 @@ export class HttpTransport implements ClientTransport {
       signal,
     );
   }
+  undoKnowledgeForget(command: string, signal?: AbortSignal) {
+    return wire.undoKnowledgeForget(this.base, this.session(), command, signal);
+  }
   knowledgeRelations(entity: string, cursor?: string, signal?: AbortSignal) {
     return wire.getKnowledgeRelations(
       this.base,
@@ -2440,6 +2443,19 @@ export class HttpTransport implements ClientTransport {
     signal?: AbortSignal,
   ) {
     return wire.queryComposer(
+      this.base,
+      this.session(),
+      conversation,
+      body,
+      signal,
+    );
+  }
+  attachmentFit(
+    conversation: string,
+    body: wire.AttachmentFitRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.fitAttachments(
       this.base,
       this.session(),
       conversation,

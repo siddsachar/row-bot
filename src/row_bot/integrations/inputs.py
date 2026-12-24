@@ -100,7 +100,8 @@ def label(text: str, keep: tuple[str, ...] = ()) -> str:
 def declaration(key: str, *, target: str, name: str, label: str = "", description: str = "", secret: bool = False,
                 required: bool = False, default: str = "", choices: list | tuple = (), help_url: str = "",
                 format: str = "string", flag: str = "") -> dict:
-    """One declared input. ``flag`` is a named argument's own word (``--region``), dropped with an empty value."""
+    """One declared input. ``flag`` is a named argument's own word (``--region``), dropped with an empty value. A
+    reviewed recipe may add ``choice_labels``: what each of its ``choices`` is called ("EU" for "api.eu")."""
     return {"key": key, "label": (label or name or key)[:128], "description": description[:512], "secret": bool(secret),
             "required": bool(required), "target": target, "name": name[:128], "default": "" if secret else str(default)[:1024],
             "choices": [str(choice)[:256] for choice in choices][:64], "help_url": help_url[:2048],
@@ -119,9 +120,11 @@ def check(declared: object) -> list[dict]:
         if (type(item) is not dict or not KEY.fullmatch(str(item.get("key", ""))) or item["key"] in keys
                 or item.get("target") not in TARGETS or type(item.get("secret")) is not bool
                 or type(item.get("required")) is not bool or type(item.get("choices", [])) is not list
+                or type(item.get("choice_labels", [])) is not list
+                or len(item.get("choice_labels") or item.get("choices", [])) != len(item.get("choices", []))
                 or any(type(value) is not str or len(value) > 2048 for value in
                        [item.get("name", ""), item.get("label", ""), item.get("default", ""), item.get("help_url", ""),
-                        item.get("flag", ""), *item.get("choices", [])])
+                        item.get("flag", ""), *item.get("choices", []), *item.get("choice_labels", [])])
                 or (item["secret"] and item.get("default"))):
             raise InputError("invalid_inputs")
         if item["secret"] and item["target"] == "argument":
@@ -226,6 +229,14 @@ def missing(cfg: dict) -> bool:
     saved = cfg.get("input_values") or {}
     return any(not item["secret"] and item["required"] and not (saved.get(item["key"]) or item.get("default"))
                for item in cfg.get("inputs") or [])
+
+
+def places(cfg: dict) -> list[dict]:
+    """The choices that decide which host a connection signs in to (a region, a site) and aren't made yet. Each is
+    asked even when it has a default: another region is another account."""
+    host, saved = str(cfg.get("url") or "").split("://", 1)[-1].partition("/")[0], cfg.get("input_values") or {}
+    named = set(_PLACEHOLDER.findall(host))
+    return [item for item in cfg.get("inputs") or [] if item["key"] in named and item.get("choices") and not saved.get(item["key"])]
 
 
 def _fill(text: str, found: dict, *, url_part: str = "") -> str:
