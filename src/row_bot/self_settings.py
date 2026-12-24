@@ -27,6 +27,7 @@ from __future__ import annotations
 from row_bot.refusals import BLOCKED_PREFIX, is_blocked
 import json
 import logging
+import os
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -637,9 +638,15 @@ _PAYMENTS = "[Payments](/settings/payments)"
 _RESUME = {"off", "resume", "unpause", "start", "no", "false", "0"}
 
 
+# payments.PREVIEW_ENV, read here: every turn binds its tools, and with the preview off Payments import nothing.
+_PAYMENTS_PREVIEW = "ROW_BOT_PAYMENTS_PREVIEW"
+
+
 def _payments_offered() -> bool:
     """Offered with the preview and the person's own switch on: with Payments off there's nothing to pause. Turning
     the switch on or off rebuilds the tools for the next turn (client_payments.update_settings)."""
+    if os.environ.get(_PAYMENTS_PREVIEW, "").strip() != "1":
+        return False
     import row_bot.payments as payments
 
     return payments.preview() and payments.settings().enabled
