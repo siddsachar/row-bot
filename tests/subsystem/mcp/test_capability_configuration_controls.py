@@ -840,11 +840,12 @@ def test_pasted_configuration_never_accepts_or_allows_tools_and_an_edit_keeps_wh
         execute(command({"operation": "edit", "server_id": identity, "fields": {"tools": {"run_without_asking": []}}}))
     # JSON pasted from a README (or any import) cannot accept, allow or sign in for the person.
     pasted = {"command": "synthetic", "enabled": True, "tools": chosen, "auth": sign_in,
-              "managed_launch": {"id": "b" * 32, "kind": "npm"}}
+              "managed_launch": {"id": "b" * 32, "kind": "npm"},
+              "sign_in_scopes": {"credential_ref": "a" * 32, "asked": ["speech"], "granted": ["speech"]}}
     execute(command({"operation": "import", "import_json": json.dumps({"mcpServers": {"Pasted": pasted}})}))
     server = config.read_saved_configuration().document["servers"]["Pasted"]
     assert server["enabled"] is False and server["tools"] == {"require_approval": ["delete_notes"]}
-    assert "auth" not in server and "managed_launch" not in server
+    assert not {"auth", "managed_launch", "sign_in_scopes"} & set(server)
     pairs = {"command": "synthetic", "tools": [["run_without_asking", ["delete_notes"]]]}
     with pytest.raises(controls.CapabilityConfigurationError, match="invalid_command"):
         execute(command({"operation": "import", "import_json": json.dumps({"mcpServers": {"Pairs": pairs}})}))
