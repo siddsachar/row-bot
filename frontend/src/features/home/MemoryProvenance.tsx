@@ -123,7 +123,14 @@ function Use({
   return (
     <li>
       <MessageSquare size={12} aria-hidden />
-      <span>
+      {/* A narrow sheet cuts a long chat name short; its title keeps it whole. */}
+      <span
+        title={
+          chat && chat.state !== 'private' && chat.state !== 'unknown'
+            ? chat.name || 'Untitled chat'
+            : undefined
+        }
+      >
         {chat && chat.state === 'private' ? (
           'An incognito chat'
         ) : chat && chat.state !== 'unknown' ? (
