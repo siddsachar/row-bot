@@ -4460,7 +4460,7 @@ button.attachment-tile-face:hover {
 /* Keep in Knowledge (H2): in view on a file the model sees only part of, else on hover. It stands
    clear of ×, whose target reaches further into the tile than it looks. */
 .attachment-tile[data-keep] {
-  --tile-keep-room: 54px;
+  --tile-keep-room: 60px;
 }
 .attachment-tile[data-keep] .attachment-tile-face {
   max-width: calc(210px + var(--tile-keep-room));
@@ -4532,7 +4532,7 @@ button.attachment-tile-face:hover {
     --tile-remove-overhang: 14px;
   }
   .attachment-tile[data-keep] {
-    --tile-keep-room: 78px;
+    --tile-keep-room: 84px;
   }
 }
 @media (hover: none), (pointer: coarse) {
