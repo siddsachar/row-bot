@@ -43,7 +43,7 @@ MODELS = {name: getattr(schemas, name) for name in (
     "NativeTerminalOpenRequest", "NativeTerminalExternalRequest", "NativeTerminalView", "NativeTerminalInput",
     "NativeTerminalResize",
     "NativeTerminalFrame", "NativeTerminalOutput", "NativeTerminalChanged", "NativeTerminalClosed",
-    "StreamReset", "LazyContent", "SearchPage", "ConversationWorkspace", "ConversationComposer", "ConversationComposerQuery", "SlashCommandRead", "SlashCommandResult", "SettingChangeUndoRequest", "SettingChangeUndoResult", "SavedMemoryUndoRequest", "SavedMemoryUndoResult", "UsedMemory", "UsedMemoriesView", "UsedMemoryHoldRequest", "UsedMemoryHoldResult", "GuidePageView", "ResourceChoicePage",
+    "StreamReset", "LazyContent", "SearchPage", "ConversationWorkspace", "ConversationComposer", "ConversationComposerQuery", "SlashCommandRead", "SlashCommandResult", "SettingChangeUndoRequest", "SettingChangeUndoResult", "SavedMemoryForgetRequest", "SavedMemoryUndoRequest", "SavedMemoryUndoResult", "UsedMemory", "UsedMemoriesView", "UsedMemoryHoldRequest", "UsedMemoryHoldResult", "GuidePageView", "ResourceChoicePage",
     "DelegatedRun", "DelegatedActivityView",
     "ContextUsageView", "ConversationOpenView", "ProviderStatusSnapshot", "ProviderLiveSnapshot", "ProviderCatalogRefresh", "ProviderRuntimeProbe", "ClaudeCodeInstallRequest", "ClaudeCodeInstallState", "ClaudeSignInOpenRequest", "ClaudeSignInView", "ClaudeSignInOutput", "CachedModelPage", "ModelsSettingsState", "ModelSurfaceMutation", "ModelContextMutation", "LocalModelContextChoice", "LocalModelContextSettings", "LocalModelThinkingSettings", "LocalModelReplyLimitSettings", "LocalModelSamplingValues", "LocalModelSamplingCard", "LocalModelSamplingSettings", "LocalModelSettingsView", "LocalModelSettingsMutation", "LocalModelReloadRequest", "ModelVisibilityMutation", "ModelVisibilityState", "AgentRuntimeSettingsState", "ModelCatalogSummary", "ModelCameraList", "TaskSummaryPage", "TaskDeliverySnapshot", "ToolCatalogPage",
     "SettingsSnapshot", "SettingsMutationRequest", "SettingsMutationReview", "SettingsMutationCommand", "SettingsMutationReceipt", "TrackerEntryPage", "GitHubAccessSnapshot", "GitHubAccessCommand", "GitHubAccessReceipt", "AccountAuthSnapshot", "AccountAuthCommand", "AccountAuthReceipt",
@@ -657,7 +657,7 @@ OPERATIONS = (
     ("get", "/conversations/{conversation_id}/used-memories", None, "UsedMemoriesView"),
     ("post", "/conversations/{conversation_id}/used-memories/hold", "UsedMemoryHoldRequest", "UsedMemoryHoldResult"),
     ("post", "/conversations/{conversation_id}/used-memories/hold/undo", "UsedMemoryHoldRequest", "UsedMemoryHoldResult"),
-    ("post", "/conversations/{conversation_id}/saved-memories/undo", "SavedMemoryUndoRequest", "SavedMemoryUndoResult"),
+    ("post", "/conversations/{conversation_id}/saved-memories/undo", "SavedMemoryForgetRequest", "SavedMemoryUndoResult"),
     ("post", "/conversations/{conversation_id}/saved-memories/redo", "SavedMemoryUndoRequest", "SavedMemoryUndoResult"),
     ("get", "/guides/page", None, "GuidePageView"),
     ("get", "/conversations/{conversation_id}/open", None, "ConversationOpenView"),
@@ -1094,8 +1094,8 @@ export const holdUsedMemoryForReview = (base: string, proof: SessionProof, conve
   jsonRequest(base, `/conversations/${id(conversation)}/used-memories/hold`, 'UsedMemoryHoldResult', proof, 'POST', validateWire<UsedMemoryHoldRequest>('UsedMemoryHoldRequest', body), undefined, signal);
 export const undoHoldUsedMemory = (base: string, proof: SessionProof, conversation: string, body: UsedMemoryHoldRequest, signal?: AbortSignal): Promise<UsedMemoryHoldResult> =>
   jsonRequest(base, `/conversations/${id(conversation)}/used-memories/hold/undo`, 'UsedMemoryHoldResult', proof, 'POST', validateWire<UsedMemoryHoldRequest>('UsedMemoryHoldRequest', body), undefined, signal);
-export const forgetSavedMemory = (base: string, proof: SessionProof, conversation: string, body: SavedMemoryUndoRequest, signal?: AbortSignal): Promise<SavedMemoryUndoResult> =>
-  jsonRequest(base, `/conversations/${id(conversation)}/saved-memories/undo`, 'SavedMemoryUndoResult', proof, 'POST', validateWire<SavedMemoryUndoRequest>('SavedMemoryUndoRequest', body), undefined, signal);
+export const forgetSavedMemory = (base: string, proof: SessionProof, conversation: string, body: SavedMemoryForgetRequest, signal?: AbortSignal): Promise<SavedMemoryUndoResult> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/saved-memories/undo`, 'SavedMemoryUndoResult', proof, 'POST', validateWire<SavedMemoryForgetRequest>('SavedMemoryForgetRequest', body), undefined, signal);
 export const restoreSavedMemory = (base: string, proof: SessionProof, conversation: string, body: SavedMemoryUndoRequest, signal?: AbortSignal): Promise<SavedMemoryUndoResult> =>
   jsonRequest(base, `/conversations/${id(conversation)}/saved-memories/redo`, 'SavedMemoryUndoResult', proof, 'POST', validateWire<SavedMemoryUndoRequest>('SavedMemoryUndoRequest', body), undefined, signal);
 export const getGuidePage = (base: string, proof: SessionProof, route: string, signal?: AbortSignal): Promise<GuidePageView> =>

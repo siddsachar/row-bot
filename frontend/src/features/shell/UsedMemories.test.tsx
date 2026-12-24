@@ -174,3 +174,18 @@ it('opens a memory in the editor', async () => {
 
   expect(owner.open).toHaveBeenCalledWith('3f2a9c1b7d4e');
 });
+
+it('says Used when no earlier turn recalled any', () => {
+  render(
+    <OverlayProvider>
+      <UsedMemories
+        count={1}
+        all
+        conversation="conversation-a"
+        messageId="reply-a"
+      />
+    </OverlayProvider>,
+  );
+
+  expect(screen.getByText('Used 1 memory')).toBeInTheDocument();
+});

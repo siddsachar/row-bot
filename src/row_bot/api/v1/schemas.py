@@ -11605,9 +11605,12 @@ class TranscriptRow(WireModel):
     answered_by: Literal["personal_model"] | None = None
     # Learning (preview): its turn recalled a lesson in use ("Used a lesson").
     used_lesson: bool = False
-    # How many saved memories Row-Bot recalled for this reply ("Recalled N memories this turn", G2); 0 for none
-    # and in an incognito chat. The list is read on request, by the reply's message id.
+    # How many saved memories this reply's turn recalled (G2), 0 for none. The list is read on request, by the
+    # reply's message id.
     used_memories: int = Field(default=0, ge=0, le=64)
+    # Whether those are all it had in view ("Used N memories"); false when an earlier turn recalled some, or when
+    # that isn't known ("Recalled N memories this turn").
+    used_memories_all: bool = False
 
 
 class Snapshot(WireModel):
@@ -12243,15 +12246,23 @@ class UsedMemoryHoldResult(WireModel):
     message: str = Field(max_length=512)
 
 
+class SavedMemoryForgetRequest(WireModel):
+    """Undo on the Remembered chip: the save step's result message, and the memory as the chip showed it."""
+
+    message_id: str = Field(min_length=1, max_length=256)
+    revision: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
 class SavedMemoryUndoRequest(WireModel):
-    """Undo or Redo on the Remembered chip: the save step's result message, read again by the server."""
+    """Redo on the Remembered chip: the save step's result message, read again by the server."""
 
     message_id: str = Field(min_length=1, max_length=256)
 
 
 class SavedMemoryUndoResult(WireModel):
-    # forgotten (Undo deleted it) · restored (Redo put it back) · gone (deleted already) · unavailable
-    status: Literal["forgotten", "restored", "gone", "unavailable"]
+    # forgotten (Undo deleted it) · restored (Redo put it back) · gone (deleted already) · changed (edited since
+    # the chip showed it) · unavailable
+    status: Literal["forgotten", "restored", "gone", "changed", "unavailable"]
     subject: str = Field(max_length=256)
     message: str = Field(max_length=512)
 

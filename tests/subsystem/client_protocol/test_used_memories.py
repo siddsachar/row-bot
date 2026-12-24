@@ -147,7 +147,7 @@ def test_hold_for_review_sends_the_memory_to_review_and_undo_puts_it_back_as_it_
     assert marked.json() == {"status": "held", "subject": "Vegetarian",
                              "message": "'Vegetarian' won't be recalled until you review it."}
     # It waits in Review with the reason. Recall skips it until then (test_memory_evolution.py).
-    assert _status(kg, veg["id"]) == ("needs_review", "Held for review from a chat")
+    assert _status(kg, veg["id"]) == ("needs_review", "Marked in a chat")
     assert _used(service, conversation, "reply-a").json()["items"][0]["status"] == "needs_review"
     assert _mark(service, conversation, veg["id"]).json()["status"] == "already"
 
@@ -195,3 +195,22 @@ def test_a_memory_deleted_since_says_so(service, kg):
     kg.delete_entity(veg["id"])
 
     assert _mark(service, conversation, veg["id"]).json()["status"] == "gone"
+
+
+def test_used_is_said_only_when_no_earlier_turn_recalled_any(service, kg):
+    """A turn's record lists only what it newly recalled; what an earlier turn recalled may still be in view."""
+    from row_bot.runtime.checkpoint_reader import open_checkpoint
+
+    veg, sam = (kg.save_entity("fact", name, f"{name}.") for name in ("Vegetarian", "Sam Rivera"))
+    chat = _chat(("plain", ()), ("reply-a", (_memory(veg),)), ("reply-b", (_memory(sam),)))
+    loose = _chat(("reply-c", (_memory(veg), {"subject": "Loose note", "content": "No id."})))
+
+    rows = _rows(chat)
+    assert rows["reply-a"]["used_memories_all"] is True
+    assert rows["reply-b"]["used_memories"] == 1 and "used_memories_all" not in rows["reply-b"]
+    # A recalled memory that can't be listed makes the list incomplete too.
+    assert "used_memories_all" not in _rows(loose)["reply-c"]
+    # Read from its latest messages only, what came before isn't known.
+    with open_checkpoint(chat) as reader:
+        tail = {record["message_id"]: reader.public_row(record) for _index, record in reader.records(start=-3)}
+    assert tail["reply-b"]["used_memories"] == 1 and "used_memories_all" not in tail["reply-b"]

@@ -3702,11 +3702,11 @@ def create_router(
     async def forget_saved_memory(conversation_id: str, request: Request) -> JSONResponse:
         """Undo on the Remembered chip: the person's own action, so nothing is asked (G1)."""
         await session(request, lane="mutation")
-        body = await _body(request, dto.SavedMemoryUndoRequest, 1024)
+        body = await _body(request, dto.SavedMemoryForgetRequest, 1024)
         await readable_conversation(conversation_id)
         from row_bot.application.saved_memory_undo import forget_saved_memory as forget
 
-        result = await call(forget, conversation_id, body.message_id)
+        result = await call(forget, conversation_id, body.message_id, body.revision)
         return await respond(request, dto.SavedMemoryUndoResult, result)
 
     @router.post("/conversations/{conversation_id}/saved-memories/redo")

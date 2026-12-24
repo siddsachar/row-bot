@@ -1157,6 +1157,7 @@ export const TranscriptMessage = memo(function TranscriptMessage({
           row.message_id && (
             <UsedMemories
               count={row.used_memories}
+              all={row.used_memories_all}
               conversation={conversationId}
               messageId={row.message_id}
             />

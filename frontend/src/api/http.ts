@@ -2510,7 +2510,7 @@ export class HttpTransport implements ClientTransport {
   }
   forgetSavedMemory(
     conversation: string,
-    body: wire.SavedMemoryUndoRequest,
+    body: wire.SavedMemoryForgetRequest,
     signal?: AbortSignal,
   ) {
     return wire.forgetSavedMemory(

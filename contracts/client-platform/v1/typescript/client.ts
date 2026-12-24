@@ -6521,6 +6521,7 @@ export type TranscriptRow = {
   "traces"?: Array<TranscriptTraceGroup>;
   "used_lesson"?: boolean;
   "used_memories"?: number;
+  "used_memories_all"?: boolean;
 };
 export type TranscriptSettled = {
   "adoption": "exact" | "no_adoption";
@@ -10032,12 +10033,16 @@ export type SaveOffer = {
 export type SaveOfferRequest = {
   "source": SavePageSource | SaveDeliverySource | SaveDesignExportSource | SaveWorkflowWebhookSource | SaveMemoryExportSource | SaveContentSource;
 };
+export type SavedMemoryForgetRequest = {
+  "message_id": string;
+  "revision": string;
+};
 export type SavedMemoryUndoRequest = {
   "message_id": string;
 };
 export type SavedMemoryUndoResult = {
   "message": string;
-  "status": "forgotten" | "restored" | "gone" | "unavailable";
+  "status": "forgotten" | "restored" | "gone" | "changed" | "unavailable";
   "subject": string;
 };
 export type ScheduledPostCancelled = {
@@ -22429,6 +22434,7 @@ const wireDefs: Record<string, any> = {
 "traces": {"items":{"$ref":"#/$defs/TranscriptTraceGroup"},"maxItems":256,"title":"Traces","type":"array"},
 "used_lesson": {"default":false,"title":"Used Lesson","type":"boolean"},
 "used_memories": {"default":0,"maximum":64,"minimum":0,"title":"Used Memories","type":"integer"},
+"used_memories_all": {"default":false,"title":"Used Memories All","type":"boolean"},
 },
 "required": ["blocks","id","role"],
 "title": "TranscriptRow",
@@ -29403,9 +29409,20 @@ const wireSchemas: Record<string, any> = {
 "title": "SaveOfferRequest",
 "type": "object",
 },
+"SavedMemoryForgetRequest": {
+"additionalProperties": false,
+"description": "Undo on the Remembered chip: the save step's result message, and the memory as the chip showed it.",
+"properties": {
+"message_id": {"maxLength":256,"minLength":1,"title":"Message Id","type":"string"},
+"revision": {"pattern":"^[a-f0-9]{64}$","title":"Revision","type":"string"},
+},
+"required": ["message_id","revision"],
+"title": "SavedMemoryForgetRequest",
+"type": "object",
+},
 "SavedMemoryUndoRequest": {
 "additionalProperties": false,
-"description": "Undo or Redo on the Remembered chip: the save step's result message, read again by the server.",
+"description": "Redo on the Remembered chip: the save step's result message, read again by the server.",
 "properties": {
 "message_id": {"maxLength":256,"minLength":1,"title":"Message Id","type":"string"},
 },
@@ -29417,7 +29434,7 @@ const wireSchemas: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "message": {"maxLength":512,"title":"Message","type":"string"},
-"status": {"enum":["forgotten","gone","restored","unavailable"],"title":"Status","type":"string"},
+"status": {"enum":["changed","forgotten","gone","restored","unavailable"],"title":"Status","type":"string"},
 "subject": {"maxLength":256,"title":"Subject","type":"string"},
 },
 "required": ["message","status","subject"],
@@ -31332,8 +31349,8 @@ export const holdUsedMemoryForReview = (base: string, proof: SessionProof, conve
   jsonRequest(base, `/conversations/${id(conversation)}/used-memories/hold`, 'UsedMemoryHoldResult', proof, 'POST', validateWire<UsedMemoryHoldRequest>('UsedMemoryHoldRequest', body), undefined, signal);
 export const undoHoldUsedMemory = (base: string, proof: SessionProof, conversation: string, body: UsedMemoryHoldRequest, signal?: AbortSignal): Promise<UsedMemoryHoldResult> =>
   jsonRequest(base, `/conversations/${id(conversation)}/used-memories/hold/undo`, 'UsedMemoryHoldResult', proof, 'POST', validateWire<UsedMemoryHoldRequest>('UsedMemoryHoldRequest', body), undefined, signal);
-export const forgetSavedMemory = (base: string, proof: SessionProof, conversation: string, body: SavedMemoryUndoRequest, signal?: AbortSignal): Promise<SavedMemoryUndoResult> =>
-  jsonRequest(base, `/conversations/${id(conversation)}/saved-memories/undo`, 'SavedMemoryUndoResult', proof, 'POST', validateWire<SavedMemoryUndoRequest>('SavedMemoryUndoRequest', body), undefined, signal);
+export const forgetSavedMemory = (base: string, proof: SessionProof, conversation: string, body: SavedMemoryForgetRequest, signal?: AbortSignal): Promise<SavedMemoryUndoResult> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/saved-memories/undo`, 'SavedMemoryUndoResult', proof, 'POST', validateWire<SavedMemoryForgetRequest>('SavedMemoryForgetRequest', body), undefined, signal);
 export const restoreSavedMemory = (base: string, proof: SessionProof, conversation: string, body: SavedMemoryUndoRequest, signal?: AbortSignal): Promise<SavedMemoryUndoResult> =>
   jsonRequest(base, `/conversations/${id(conversation)}/saved-memories/redo`, 'SavedMemoryUndoResult', proof, 'POST', validateWire<SavedMemoryUndoRequest>('SavedMemoryUndoRequest', body), undefined, signal);
 export const getGuidePage = (base: string, proof: SessionProof, route: string, signal?: AbortSignal): Promise<GuidePageView> =>

@@ -1898,6 +1898,11 @@
           "minimum": 0,
           "title": "Used Memories",
           "type": "integer"
+        },
+        "used_memories_all": {
+          "default": false,
+          "title": "Used Memories All",
+          "type": "boolean"
         }
       },
       "required": [

@@ -7252,7 +7252,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "./SavedMemoryUndoRequest.schema.json"
+                "$ref": "./SavedMemoryForgetRequest.schema.json"
               }
             }
           },

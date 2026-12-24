@@ -895,7 +895,7 @@ export interface ClientTransport {
   ): Promise<Wire.UsedMemoryHoldResult>;
   forgetSavedMemory?(
     conversation: string,
-    body: Wire.SavedMemoryUndoRequest,
+    body: Wire.SavedMemoryForgetRequest,
     signal?: AbortSignal,
   ): Promise<Wire.SavedMemoryUndoResult>;
   restoreSavedMemory?(

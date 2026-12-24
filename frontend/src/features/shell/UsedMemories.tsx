@@ -10,18 +10,21 @@ import { plural } from '../home/home-format';
 import { MemoryEditor } from './MemorySavedCard';
 
 /**
- * Recalled N memories this turn (G2): the saved memories the reply's turn
+ * Used N memories, or Recalled N memories this turn (G2): the saved memories the reply's turn
  * newly recalled, read when the person opens the line, each as it is saved
  * now. One recalled in an earlier turn and still in view isn't listed, so the
- * line never says "used". Hold for review sends a memory to Knowledge's Review:
+ * line says "used" only when no earlier turn recalled any. Hold for review sends a memory to Knowledge's Review:
  * no chat recalls it until the person decides there. The toast offers Undo.
  */
 export function UsedMemories({
   count,
+  all = false,
   conversation,
   messageId,
 }: {
   count: number;
+  /** Whether these are all the memories the reply had in view. */
+  all?: boolean;
   conversation: string;
   messageId: string;
 }) {
@@ -89,7 +92,7 @@ export function UsedMemories({
       summary={
         <span className="used-memories-summary">
           <Brain size={14} aria-hidden />
-          {`Recalled ${plural(shown, 'memory', 'memories')} this turn`}
+          {`${all ? 'Used' : 'Recalled'} ${plural(shown, 'memory', 'memories')}${all ? '' : ' this turn'}`}
         </span>
       }
       onOpenChange={(open) => {
@@ -126,6 +129,7 @@ export function UsedMemories({
                   <IconButton
                     size="sm"
                     label={`Hold '${item.subject}' for review`}
+                    title="Hold for review: stop recalling this until you check it in Review"
                     disabled={busy !== ''}
                     onClick={() => void holdForReview(item)}
                   >

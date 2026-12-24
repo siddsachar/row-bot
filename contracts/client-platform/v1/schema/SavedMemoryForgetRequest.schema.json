@@ -1,0 +1,23 @@
+{
+  "additionalProperties": false,
+  "description": "Undo on the Remembered chip: the save step's result message, and the memory as the chip showed it.",
+  "properties": {
+    "message_id": {
+      "maxLength": 256,
+      "minLength": 1,
+      "title": "Message Id",
+      "type": "string"
+    },
+    "revision": {
+      "pattern": "^[a-f0-9]{64}$",
+      "title": "Revision",
+      "type": "string"
+    }
+  },
+  "required": [
+    "message_id",
+    "revision"
+  ],
+  "title": "SavedMemoryForgetRequest",
+  "type": "object"
+}

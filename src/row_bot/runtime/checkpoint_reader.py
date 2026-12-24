@@ -86,6 +86,10 @@ class BlobReader:
         # The memories the turn being read recalled (its turn context's ids), for "Used N memories" under its
         # reply (G2); ``turn_memories`` keeps them by that reply's message id.
         self._recalled_memories: list[str] = []
+        # Whether the turn recalled one that can't be listed, and whether an earlier turn recalled any: its
+        # memories may still be in view, so a reply's list isn't all it had.
+        self._recalled_unlisted = False
+        self._recalled_earlier = False
         self.turn_memories: dict[str, tuple[str, ...]] = {}
 
     def _read(self, size: int) -> bytes:
@@ -380,6 +384,7 @@ class BlobReader:
         if messages.kind != "array":
             raise ValueError("checkpoint_format_invalid")
         first = max(0, messages.size + start) if start < 0 else start
+        self._recalled_earlier = first > 0  # What came before this read is unknown.
         remembering = bool(self.chat) and not self.duplicate_keys
         known, digest = self._known_starts(messages) if first and remembering else ((0,), None)
         resume = min(first, len(known) - 1)
@@ -393,7 +398,7 @@ class BlobReader:
                 if record:
                     if record["role"] == "user":
                         self._recalled_lesson = False
-                        self._recalled_memories = []
+                        self._end_recall()
                     elif (record["role"] == "assistant" and not record["tool_call_ids"]
                           and not record["tool_ids_lazy"] and not record["note"]):
                         if self._recalled_lesson:
@@ -401,9 +406,10 @@ class BlobReader:
                             self._recalled_lesson = False
                         if self._recalled_memories:
                             record["used_memories"] = len(self._recalled_memories)
+                            record["used_memories_all"] = not (self._recalled_earlier or self._recalled_unlisted)
                             if record["message_id"]:
                                 self.turn_memories[record["message_id"]] = tuple(self._recalled_memories)
-                            self._recalled_memories = []
+                        self._end_recall()
                     yield index, record
             position = end
         if remembering and not self.duplicate_keys:
@@ -458,6 +464,13 @@ class BlobReader:
                 self._lessons = frozenset()
         return self._lessons
 
+    def _end_recall(self) -> None:
+        """The turn's recall is done: later replies may still have it in view."""
+        if self._recalled_memories or self._recalled_unlisted:
+            self._recalled_earlier = True
+        self._recalled_memories = []
+        self._recalled_unlisted = False
+
     def _note_turn_context(self, position: int) -> None:
         """A turn context's recalled memories: the turn's reply lists them (G2), and does any of them hold a
         lesson in use?"""
@@ -470,12 +483,15 @@ class BlobReader:
             return
         lessons = self.lesson_memories()
         current = ids.body
+        self._recalled_unlisted = self._recalled_unlisted or ids.size > MAX_TURN_MEMORIES
         for _ in range(min(ids.size, MAX_TURN_MEMORIES)):
             memory_id = self.text(current, 128)
             if memory_id in lessons:
                 self._recalled_lesson = True
             # A memory without an id is keyed by a digest of its words: nothing to open, so not listed.
-            if _MEMORY_ID.fullmatch(memory_id) and memory_id not in self._recalled_memories:
+            if not _MEMORY_ID.fullmatch(memory_id):
+                self._recalled_unlisted = True
+            elif memory_id not in self._recalled_memories:
                 self._recalled_memories.append(memory_id)
             current = self.end(current)
 
@@ -841,6 +857,8 @@ class BlobReader:
             row["used_lesson"] = True
         if record.get("used_memories"):
             row["used_memories"] = record["used_memories"]
+            if record.get("used_memories_all"):
+                row["used_memories_all"] = True
         content = bytearray()
         for chunk in self.content_chunks(record):
             if len(content) + len(chunk) > maximum:

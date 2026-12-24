@@ -2421,10 +2421,15 @@ export class ClientController {
   forgetSavedMemory = (
     conversation: string,
     message_id: string,
+    revision: string,
     signal?: AbortSignal,
   ) =>
     this.query(() =>
-      this.transport.forgetSavedMemory?.(conversation, { message_id }, signal),
+      this.transport.forgetSavedMemory?.(
+        conversation,
+        { message_id, revision },
+        signal,
+      ),
     );
   /** Redo after that Undo: the memory comes back exactly as it was. */
   restoreSavedMemory = (
