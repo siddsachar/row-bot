@@ -153,6 +153,40 @@ export const settingsRedirects: Record<
   devices: { leaf: 'access', anchor: 'devices' },
 };
 
+/**
+ * Rows that moved to another page (`page#row`), and where they are now: the
+ * search model serves memories and documents, so it's in Models (A1).
+ */
+export const movedSettingsRows: Record<
+  string,
+  { leaf: SettingsLeafId; anchor: string }
+> = {
+  'documents#embedding': { leaf: 'models', anchor: 'search-model' },
+  'documents#search-model-files': {
+    leaf: 'models',
+    anchor: 'search-model-files',
+  },
+  ...Object.fromEntries(
+    ['provider', 'local_model', 'cloud_model', 'auto_unload', 'dimension'].map(
+      (field) => [
+        `documents#embedding.${field}`,
+        {
+          leaf: 'models' as const,
+          anchor:
+            field === 'dimension' ? 'embedding.dimension' : 'search-model',
+        },
+      ],
+    ),
+  ),
+};
+
+/** Where a row that moved is now ("/settings/models#search-model"), or undefined. */
+export function movedSettingsRow(page: string, anchor = '') {
+  const row =
+    movedSettingsRows[`${page.toLowerCase()}#${anchor.replace(/^#/, '')}`];
+  return row && `/settings/${row.leaf}#${row.anchor}`;
+}
+
 /** Former Settings pages that now live in a conversation's Context card. */
 export const THREAD_SETTINGS = new Set(['goals']);
 
@@ -237,6 +271,8 @@ export function settingsHref(value: string, anchor = '') {
   const leaf = resolveSetting(key);
   if (!leaf) return undefined;
   const section = anchor || redirect?.anchor;
+  const moved = section && movedSettingsRow(leaf.id, section);
+  if (moved) return moved;
   return section ? `${leaf.href}#${section.replace(/^#/, '')}` : leaf.href;
 }
 
@@ -467,6 +503,26 @@ export const settingsRows: SettingsRow[] = [
   },
   {
     leaf: 'models',
+    anchor: 'search-model',
+    label: 'Search model',
+    keywords:
+      'embedding engine vectors semantic meaning memories documents search runs cloud free memory when idle',
+  },
+  {
+    leaf: 'models',
+    anchor: 'search-model-files',
+    label: 'Search model files',
+    keywords: 'embedding download repair retry',
+  },
+  {
+    leaf: 'models',
+    anchor: 'search-index',
+    label: 'Search index',
+    keywords:
+      'memory index document index rebuild vectors embedding dimensions size',
+  },
+  {
+    leaf: 'models',
     anchor: 'reading-limit',
     label: 'Cloud reading limit',
     keywords: 'context window tokens cloud advanced',
@@ -558,12 +614,6 @@ export const settingsRows: SettingsRow[] = [
     anchor: 'wiki-vault',
     label: 'Wiki vault',
     keywords: 'obsidian markdown vault path folder',
-  },
-  {
-    leaf: 'documents',
-    anchor: 'embedding',
-    label: 'Search model',
-    keywords: 'embedding engine vectors',
   },
   {
     leaf: 'documents',
@@ -920,8 +970,12 @@ export function settingsLink(href: string): SettingsLink | null {
     path,
   );
   if (!match) return null;
-  const [, page, rest = '', query = '', anchor = ''] = match;
-  const leaf = resolveSetting(page);
+  const [, page, rest = '', query = '', written = ''] = match;
+  const moved = movedSettingsRows[`${page}#${written}`];
+  const leaf = moved
+    ? settingsLeaves.find((item) => item.id === moved.leaf)
+    : resolveSetting(page);
+  const anchor = moved?.anchor ?? written;
   if (!leaf) return null;
   if (rest) {
     const own = settingsRows.find(

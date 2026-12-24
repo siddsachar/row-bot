@@ -3083,7 +3083,8 @@
           "accounts",
           "utilities",
           "preferences",
-          "learning"
+          "learning",
+          "models"
         ]
       },
       "title": "Defaults",
