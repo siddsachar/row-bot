@@ -31,7 +31,8 @@ def write_parts(package: Path, *, app: str = "Example", captured_at: float = NOW
         "server": {"name": "org.example/one", "version": "1.0.0", "title": app, "description": "Fixture",
                    "remotes": [{"type": "streamable-http", "url": "https://mcp.example.org/mcp"}]},
         "_meta": {"io.modelcontextprotocol.registry/official": {"status": "active", "updatedAt": "2026-12-01T00:00:00Z"}}}]})
-    snapshot = registry_snapshot.build_snapshot(entries, captured_at=captured_at, watermark="2026-12-01T00:00:00Z")
+    snapshot = registry_snapshot.build_snapshot(entries, captured_at=captured_at, watermark="2026-12-01T00:00:00Z",
+                                                left_out={"nothing_to_set_up": 0, "same_address": 0})
     digest = json.loads(lzma.decompress(snapshot).partition(b"\n")[0])["digest"]
     apps = [{"id": "example", "name": app, "publisher": "Example", "category": "developer", "summary": "Fixture",
              "refs": ["registry:org.example"], "variants": ["hosted_mcp"]}]

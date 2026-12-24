@@ -103,9 +103,9 @@ def _copy(create: bool = False) -> Path | None:
     return folder(create=create) / f"signals-{name}.sqlite3" if name else None
 
 
-def _rows() -> Iterator[tuple[str, list]]:
-    header, left = read_header(), MAX_BYTES
-    with lzma.open(SHIPPED, "rb") as stream:
+def _rows(path: Path) -> Iterator[tuple[str, list]]:
+    header, left = read_header(path), MAX_BYTES
+    with lzma.open(path, "rb") as stream:
         stream.readline(MAX_LINE)
         for number in range(header["repositories"] + header["records"]):
             line = stream.readline(MAX_LINE)
@@ -119,6 +119,16 @@ def _rows() -> Iterator[tuple[str, list]]:
                 yield "records", [str(row[0]), int(row[1]), int(row[2])]
         if stream.readline(MAX_LINE):
             raise ValueError("invalid_registry_signals")
+
+
+def read_all(path: Path) -> tuple[dict[str, Repository], dict[str, tuple[int, int]]]:
+    """Every signal at once, for release preparation: the repositories and the records."""
+    found: dict[str, list[list]] = {"repositories": [], "records": []}
+    for table, row in _rows(path):
+        found[table].append(row)
+    return ({name: Repository(stars, pushed, bool(archived), parent, licence)
+             for name, stars, pushed, archived, parent, licence in found["repositories"]},
+            {name: (first, versions) for name, first, versions in found["records"]})
 
 
 def _whole(path: Path) -> bool:
@@ -145,7 +155,7 @@ def prepare() -> None:
         db = sqlite3.connect(building)
         try:
             db.executescript("PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF;" + _TABLES)
-            for table, rows in groupby(_rows(), key=lambda found: found[0]):
+            for table, rows in groupby(_rows(SHIPPED), key=lambda found: found[0]):
                 places = {"repositories": "?, ?, ?, ?, ?, ?", "records": "?, ?, ?"}[table]
                 db.executemany(f"INSERT INTO {table} VALUES ({places})", (row for _, row in rows))  # noqa: S608
             db.commit()

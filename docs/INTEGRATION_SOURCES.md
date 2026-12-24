@@ -44,9 +44,9 @@ supported by this implementation; no shared desktop secret is shipped.
 
 ## Registry mirror: snapshot, index and updates
 
-`registry_snapshot.jsonl.xz` is packaged with the application: every latest
-Registry record (104,616 captured on 24 December 2026), normalized and sorted by name,
-as xz-compressed JSON lines. A header records the source, capture time, the newest
+`registry_snapshot.jsonl.xz` is packaged with the application: the latest
+Registry records (98,794 of the 104,616 captured on 24 December 2026; see "What is
+left out"), normalized and sorted by name, as xz-compressed JSON lines. A header records the source, capture time, the newest
 `updatedAt` (the update watermark), the record count and the SHA-256 of the
 records; the loader refuses a changed digest, schema or oversized file. The same
 records and capture time always produce the same bytes.
@@ -82,11 +82,28 @@ the old one only after the whole snapshot was checked.
 What the Registry may cost a person's computer has a budget, checked with the
 directory (`scripts/catalog_pack.py measure`): megabytes in the installer, index
 size on disk, processor time and peak memory, measured by building the index as at a
-first start. Signing refuses a catalog over budget. Records that cannot
-be reviewed (for example more than 16 declared remotes) stay listed with a reason
-and no recipe, so they can never be imported. SVG icons are dropped at
-normalization. Registry metadata is CC0; that does not license packages or imply
-endorsement.
+first start, and the number of servers. The checks warn from 80% of a budget on,
+and signing refuses a catalog over one. SVG icons are dropped at normalization.
+Registry metadata is CC0; that does not license packages or imply endorsement.
+
+### What is left out
+
+Two kinds of record are left out of Row-Bot's copy (`integrations/registry_rules.py`):
+
+- A record Row-Bot can't set up: it is deprecated, names no address or package,
+  or needs something Row-Bot can't express (more than 16 declared remotes, for
+  example).
+- A record whose publisher already lists the same address or package under
+  another name. The first one published stays, and is also found by the others'
+  titles. Their descriptions are not searched.
+
+A record the app directory refers to, or one by the vendor of an app in it,
+always stays, listed with the reason when it can't be set up. Nothing is left out
+for being unpopular. `scripts/trim_catalog.py` applies this to a release's
+snapshot and signals, and a person's own Registry update applies it to what
+changed, so a record left out doesn't come back with an update. A server left out
+can still be added from its link, if Row-Bot can run it. If a publisher later
+removes the record that stayed, the others are back with the next release.
 
 ## The signed catalog pack
 

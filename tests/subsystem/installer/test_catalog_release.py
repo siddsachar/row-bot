@@ -74,10 +74,25 @@ def test_a_catalog_over_any_budget_is_not_signed(machine, key_file, monkeypatch,
     monkeypatch.setattr(release, "measure", lambda: {**dict.fromkeys(release.BUDGET, 1.0), cost: limit + 1})
     with pytest.raises(release.Refused) as refusal:
         release.sign(key_file, PASSPHRASE, now=NOW)
-    assert f"costs {limit + 1} {what}; the budget is {limit}" in str(refusal.value)
+    assert f"costs {limit + 1:,} {what}; the budget is {limit:,}" in str(refusal.value)
     assert pack.shipped_manifest().read_bytes() == before
     monkeypatch.setattr(release, "measure", lambda: {key: limit for key, (limit, _what) in release.BUDGET.items()})
     assert release.check(now=NOW) == []  # At the budget is in it.
+
+
+def test_a_cost_near_its_budget_is_warned_about_and_still_ships(machine, monkeypatch):
+    monkeypatch.setattr(release, "measure", lambda: {**dict.fromkeys(release.BUDGET, 1.0), "servers": 200_000})
+    warnings = []
+    assert release.check(now=NOW, warn=warnings.append) == []
+    assert warnings == ["80% of the budget: 200,000 of 250,000 servers"]
+
+
+def test_a_snapshot_with_the_records_a_release_leaves_out_is_not_signed(machine, key_file):
+    snapshot = registry_snapshot.read_snapshot()
+    pack.shipped("registry_snapshot.jsonl.xz").write_bytes(registry_snapshot.build_snapshot(
+        snapshot["entries"], captured_at=NOW, watermark=snapshot["watermark"]))
+    with pytest.raises(release.Refused, match="trim_catalog.py"):
+        release.sign(key_file, PASSPHRASE, now=NOW)
 
 
 @pytest.mark.slow

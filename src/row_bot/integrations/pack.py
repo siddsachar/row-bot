@@ -49,7 +49,7 @@ PARTS: dict[str, tuple[str, int]] = {
     "icons.json": ("integrations", 1),
     "skills.json": ("integrations", 1),
     "recommended_servers.json": ("mcp_client", 0),
-    "registry_snapshot.jsonl.xz": ("mcp_client", 4),
+    "registry_snapshot.jsonl.xz": ("mcp_client", 5),
     "registry_signals.json.xz": ("mcp_client", 2),
 }
 MAX_MANIFEST = 64 * 1024

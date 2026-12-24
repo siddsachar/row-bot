@@ -90,7 +90,7 @@ def test_a_cut_refreshes_the_registry_then_its_signals_then_checks_the_catalog(c
     cut_release.main(["9.8.7", "--root", str(checkout), "--no-docs"])
     # The signals are read for the new snapshot's records, and only that step is handed the token.
     assert started == [(["build_mcp_registry_snapshot.py", "--sync", "--no-capture"], ""),
-                       (["build_catalog_signals.py"], "fixture-token"),
+                       (["build_catalog_signals.py"], "fixture-token"), (["trim_catalog.py"], ""),
                        (["catalog_pack.py", "develop"], ""), (["catalog_pack.py", "check"], "")]
     assert "catalog_pack.py sign --key" in capsys.readouterr().out  # The owner's step: a cut never signs.
 

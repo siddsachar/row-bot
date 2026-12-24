@@ -17,7 +17,7 @@ import time
 from urllib.parse import parse_qsl, urlsplit
 
 from row_bot.hosting import on_server
-from row_bot.integrations import apps, facts, icons, index, pack
+from row_bot.integrations import apps, facts, icons, index, pack, registry_rules
 from row_bot.integrations.safe import public_url
 
 
@@ -226,7 +226,7 @@ class _McpCatalog(Source):
             verified=apps.verified(app, refs), setup_tier=0 if supported and known else 1 if supported else 2,
             updated_at=updated, icon=icons.entry_icon(app, metadata.get("icon", ""), name),
             # A Registry record is also known by its server part ("reddit-mcp-buddy"), as the index matches it.
-            keywords=[canonical.rpartition("/")[2]] if canonical else [], has_icon=bool(metadata.get("icon")),
+            keywords=[canonical.rpartition("/")[2], *metadata.get("also", ())] if canonical else [], has_icon=bool(metadata.get("icon")),
             sign_in=sign_in(entry.install, metadata.get("auth_mode", ""), entry.requires_auth),
             signals=shipped["signals"], pushed_at=shipped["pushed_at"], archived=shipped["archived"],
             fork_parent=shipped["fork_parent"], fork=shipped["fork"], first_published=shipped["first_published"],
@@ -310,7 +310,7 @@ class Registry(_McpCatalog):
         """Records changed since the mirror's watermark (all of them when it is old), merged into
         a new index generation; then new Registry icons. Failure leaves the mirror as it was."""
         from datetime import datetime, timedelta, timezone
-        from row_bot.mcp_client import registry_snapshot
+        from row_bot.mcp_client import registry_signals, registry_snapshot
         current = index.ensure()
         try:
             mark = datetime.strptime(current["watermark"][:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
@@ -324,7 +324,11 @@ class Registry(_McpCatalog):
                                             into=changed)
             count = len(changed) + len(result["deleted"])
             if not result["not_modified"]:
-                current = index.build(index.merged(index.rows(current) if since else (), changed, set(result["deleted"])),
+                # What a release leaves out stays out (``registry_rules``).
+                known, deleted = (lambda: index.rows(current)) if since else tuple, set(result["deleted"])
+                left_out = registry_rules.settle((entry for entry in known() if index.canonical(entry) not in deleted),
+                                                 changed, lambda name: registry_signals.record(name)[0])
+                current = index.build(index.merged(known(), changed, deleted.union(*left_out.values())),
                                       captured_at=current["captured_at"], etag=result["etag"],
                                       watermark=max(current["watermark"], result["watermark"], key=registry_snapshot.instant),
                                       updated_at=time.time(), cancelled=cancelled)

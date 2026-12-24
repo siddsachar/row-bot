@@ -34,6 +34,7 @@ from packaging.version import InvalidVersion, Version
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 from row_bot.integrations import pack  # noqa: E402
+from row_bot.mcp_client.registry_snapshot import MAX_BYTES, MAX_RECORDS  # noqa: E402
 
 MAX_AGE_DAYS = 14  # What is signed was refreshed for this release.
 MAX_RELEASE_AGE_DAYS = 30  # What is released: a signature outlasts a run of release candidates, not a season.
@@ -45,7 +46,12 @@ BUDGET = {
     "index_mb": (120, "MB on disk once Row-Bot has built its search index"),
     "build_seconds": (60, "seconds of processor time to build that index, once per release, in the background"),
     "peak_mb": (160, "MB of memory at the most while building it"),
+    # Past these the app refuses to read the snapshot at all.
+    "servers": (MAX_RECORDS, "servers"),
+    "unpacked_mb": (MAX_BYTES // 1_000_000, "MB of records once unpacked"),
 }
+#: From this share of a budget on, a check that passes still says so.
+WARN = 0.8
 
 
 class Refused(Exception):
@@ -173,6 +179,9 @@ def measure() -> dict[str, float]:
             raise Refused(f"the search index could not be built from this catalog: {done.stderr.strip()[-500:]}")
         index_bytes = sum(path.stat().st_size for path in Path(scratch).rglob("*") if path.is_file())
     built = json.loads(done.stdout.splitlines()[-1])
+    with lzma.open(parts[0], "rb") as stream:
+        servers = json.loads(stream.readline())["count"]
+        built |= {"servers": servers, "unpacked_mb": sum(len(chunk) for chunk in iter(lambda: stream.read(1 << 20), b"")) / 1e6}
     return {"files_mb": sum(path.stat().st_size for path in parts) / 1e6, "index_mb": index_bytes / 1e6, **built}
 
 
@@ -194,13 +203,23 @@ def build_index(snapshot: Path, signals: Path) -> dict[str, float]:
     return {"build_seconds": seconds, "peak_mb": peak / 1e6}
 
 
+def _figure(value: float) -> str:
+    return f"{value:,.1f}".removesuffix(".0")
+
+
 def over_budget(cost: Mapping[str, float]) -> list[str]:
-    return [f"the Registry costs {cost[key]:.0f} {what}; the budget is {limit} (BUDGET in scripts/catalog_pack.py)"
+    return [f"the Registry costs {_figure(cost[key])} {what}; the budget is {limit:,} (BUDGET in scripts/catalog_pack.py)"
             for key, (limit, what) in BUDGET.items() if cost[key] > limit]
 
 
-def check(*, now: float | None = None) -> list[str]:
-    """What stops this catalog from shipping: a part that doesn't load, or one that isn't this release's."""
+def near_budget(cost: Mapping[str, float]) -> list[str]:
+    return [f"{cost[key] / limit:.0%} of the budget: {_figure(cost[key])} of {limit:,} {what}"
+            for key, (limit, what) in BUDGET.items() if WARN * limit <= cost[key] <= limit]
+
+
+def check(*, now: float | None = None, warn: Callable[[str], None] = lambda line: print("Warning: " + line)) -> list[str]:
+    """What stops this catalog from shipping: a part that doesn't load, or one that isn't this release's. A cost near
+    its budget is only warned about."""
     from row_bot.integrations import apps, brokers, icons, sources
     from row_bot.mcp_client import marketplace, registry_signals, registry_snapshot
     now, problems = time.time() if now is None else now, []
@@ -222,6 +241,8 @@ def check(*, now: float | None = None) -> list[str]:
         return [*problems, f"the Registry snapshot or its signals do not load: {exc}"]
     if not snapshot["complete"]:
         problems.append("the Registry snapshot is not complete")
+    if "left_out" not in snapshot:
+        problems.append("the Registry snapshot still has the records a release leaves out (scripts/trim_catalog.py)")
     if signals.get("snapshot_digest") != snapshot["digest"]:
         problems.append("the quality signals were read for another Registry snapshot (scripts/build_catalog_signals.py)")
     for label, captured in (("Registry snapshot is", snapshot["captured_at"]),
@@ -230,7 +251,10 @@ def check(*, now: float | None = None) -> list[str]:
         if age > MAX_AGE_DAYS:
             problems.append(f"the {label} {age:.0f} days old; a release ships them at most {MAX_AGE_DAYS} days old")
     try:
-        return problems + over_budget(measure())
+        cost = measure()
+        for line in near_budget(cost):
+            warn(line)
+        return problems + over_budget(cost)
     except Refused as exc:
         return [*problems, str(exc)]
 
@@ -315,7 +339,7 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "measure":
             cost = measure()
             for key, (limit, what) in BUDGET.items():
-                print(f"{cost[key]:7.1f} of {limit:4} {what}")
+                print(f"{_figure(cost[key]):>9} of {limit:7,} {what}" + (" (near it)" if WARN * limit <= cost[key] <= limit else ""))
             if problems := over_budget(cost):
                 raise Refused("over budget:\n  - " + "\n  - ".join(problems))
         elif args.command == "build-index":

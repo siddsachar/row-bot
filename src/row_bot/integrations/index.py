@@ -25,7 +25,7 @@ from uuid import uuid4
 import zlib
 
 from row_bot import file_replace
-from row_bot.integrations import apps
+from row_bot.integrations import apps, registry_rules
 from row_bot.integrations.safe import write_atomic
 from row_bot.mcp_client import registry_signals
 
@@ -144,10 +144,12 @@ class Staged(MutableMapping):
 
     def __init__(self) -> None:
         self._db = sqlite3.connect("")  # SQLite's own temporary file, which it spills to and deletes.
-        self._db.execute("CREATE TABLE staged(name TEXT PRIMARY KEY, row BLOB NOT NULL) WITHOUT ROWID")
+        self._db.executescript("CREATE TABLE staged(name TEXT PRIMARY KEY, key BLOB NOT NULL, row BLOB NOT NULL) WITHOUT ROWID;"
+                               "CREATE INDEX staged_keys ON staged(key);")
 
     def __setitem__(self, name: str, entry: MarketplaceEntry) -> None:
-        self._db.execute("INSERT OR REPLACE INTO staged VALUES (?, ?)", (name, zlib.compress(_line(entry))))
+        self._db.execute("INSERT OR REPLACE INTO staged VALUES (?, ?, ?)",
+                         (name, registry_rules.listing_key(entry), zlib.compress(_line(entry))))
 
     def __getitem__(self, name: str) -> MarketplaceEntry:
         from row_bot.mcp_client.registry_snapshot import expand
@@ -165,6 +167,15 @@ class Staged(MutableMapping):
 
     def __len__(self) -> int:
         return self._db.execute("SELECT count(*) FROM staged").fetchone()[0]
+
+    def keyed(self, key: bytes) -> list[str]:
+        """The records with this ``registry_rules.listing_key``."""
+        return [name for (name,) in self._db.execute("SELECT name FROM staged WHERE key = ? ORDER BY name", (key,))]
+
+    def shared(self) -> list[list[str]]:
+        """The records that share a key, in groups."""
+        found = self._db.execute("SELECT key FROM staged WHERE key != x'' GROUP BY key HAVING count(*) > 1").fetchall()
+        return [self.keyed(key) for (key,) in found]
 
     def close(self) -> None:
         self._db.close()
@@ -249,7 +260,8 @@ def build(entries: Iterable, *, captured_at: float, watermark: str, etag: str = 
                     # Only words people search for: the server part, a real title, the app's names and the namespace's
                     # owner, never "io", "github" or "com" from the namespace itself.
                     db.execute("INSERT INTO fts(rowid, name, title, app_names, publisher, about) VALUES (?, ?, ?, ?, ?, ?)",
-                               (cursor.lastrowid, server, title, found["app_names"], owner_label(namespace),
+                               (cursor.lastrowid, server, title,
+                                " ".join([found["app_names"], *(entry.metadata or {}).get("also", ())]), owner_label(namespace),
                                 found["about"] + " " + entry.description))
                 # Copies of one listing collapse into the best: vendor, featured, ready, fresh.
                 db.execute("UPDATE entries SET quality = 2 WHERE quality = 0 AND NOT verified AND featured IS NULL AND id IN ("

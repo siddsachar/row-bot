@@ -27,7 +27,7 @@ if TYPE_CHECKING:
 
 SOURCE = "https://registry.modelcontextprotocol.io/v0.1/servers"
 SHIPPED = pack.part("registry_snapshot.jsonl.xz")
-SCHEMA = 4  # 4: recipes carry their declared inputs.
+SCHEMA = 5  # 4: recipes carry their declared inputs. 5: what a record's name says isn't repeated, and some are left out.
 MAX_RECORDS = 250_000
 MAX_BYTES = 160 * 1024 * 1024
 MAX_LINE = 1024 * 1024
@@ -36,15 +36,29 @@ _FIXED = {"source": "official", "classification": "official-registry"}
 
 
 def compact(entry: MarketplaceEntry) -> dict:
-    """A record without its fixed and empty fields (every default is empty); a declared input keeps
-    only what differs from a declaration's defaults."""
+    """A record without its fixed and empty fields (every default is empty), or what its name, version and
+    recipe already say; a declared input keeps only what differs from a declaration's defaults."""
     row = {key: value for key, value in asdict(entry).items() if key not in _FIXED and value not in ("", None, [], {}, False)}
     if (row.get("install") or {}).get("inputs"):
         row["install"] = {**row["install"], "inputs": [
             {key: value for key, value in item.items() if key in {"key", "target", "name"} or not (
                 value in ("", [], False) or (key == "format" and value == "string") or (key == "label" and value == item["name"]))}
             for item in row["install"]["inputs"]]}
+    said = _said(row)
+    row = {key: value for key, value in row.items() if value != said.get(key)}
+    if (row.get("metadata") or {}).get("status") == "active" and said:
+        row["metadata"] = {key: value for key, value in row["metadata"].items() if key != "status"}
     return row
+
+
+def _said(row: dict) -> dict:
+    """What a Registry record's name, version and recipe already say."""
+    metadata = row.get("metadata") or {}
+    name = metadata.get("canonical_name")
+    if not name:
+        return {}
+    return {"id": f"{name}@{metadata.get('version', '')}", "publisher": name.split("/", 1)[0],
+            "transport": (row.get("install") or {}).get("transport", "")}
 
 
 def expand(row: dict) -> MarketplaceEntry:
@@ -54,18 +68,22 @@ def expand(row: dict) -> MarketplaceEntry:
         row = {**row, "install": {**row["install"], "inputs": [
             declaration(item["key"], **{key: value for key, value in item.items() if key != "key"})
             for item in row["install"]["inputs"]]}}
+    if said := _said(row):
+        row = {**said, **row, "metadata": {"status": "active", **row["metadata"]}}
     return MarketplaceEntry(**{"description": "", **row, **_FIXED})
 
 
 def build_snapshot(entries: Iterable[MarketplaceEntry], *, captured_at: float, watermark: str = "",
-                   complete: bool = True) -> bytes:
-    """Reproducible normalized metadata, with no package contents or execution."""
+                   complete: bool = True, left_out: dict[str, int] | None = None) -> bytes:
+    """Reproducible normalized metadata, with no package contents or execution. ``left_out`` counts what
+    ``registry_rules`` left out, by reason, once it was applied."""
     by_name = {(entry.metadata or {}).get("canonical_name") or entry.id: entry for entry in entries}
     lines = [json.dumps(compact(by_name[name]), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
              for name in sorted(by_name)]
     body = "\n".join(lines).encode("utf-8")
     header = {"schema_version": SCHEMA, "source": SOURCE, "api_version": "v0.1", "captured_at": captured_at,
-              "watermark": watermark, "complete": complete, "count": len(lines), "digest": hashlib.sha256(body).hexdigest()}
+              "watermark": watermark, "complete": complete, "count": len(lines), "digest": hashlib.sha256(body).hexdigest(),
+              **({"left_out": left_out} if left_out is not None else {})}
     text = json.dumps(header, sort_keys=True, separators=(",", ":")).encode("utf-8") + b"\n" + body + b"\n"
     return lzma.compress(text, format=lzma.FORMAT_XZ, check=lzma.CHECK_CRC64, preset=6 | lzma.PRESET_EXTREME)
 
