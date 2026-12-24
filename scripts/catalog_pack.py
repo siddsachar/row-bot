@@ -33,7 +33,7 @@ import time
 from packaging.version import InvalidVersion, Version
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
 from row_bot.integrations import pack  # noqa: E402
 from row_bot.mcp_client.registry_snapshot import MAX_BYTES, MAX_RECORDS  # noqa: E402
 
@@ -149,6 +149,8 @@ def guard_key_file(path: Path) -> Path:
     path = path.expanduser().resolve()
     if in_checkout(path):
         raise Refused("the catalog key must be kept outside every git checkout")
+    if not path.parent.is_dir():
+        raise Refused(f"there is no folder {path.parent}; make it first")
     return path
 
 
@@ -271,6 +273,9 @@ def check(*, now: float | None = None, warn: Callable[[str], None] = lambda line
         age = (now - float(captured)) / 86400
         if age > MAX_AGE_DAYS:
             problems.append(f"the {label} {age:.0f} days old; a release ships them at most {MAX_AGE_DAYS} days old")
+    from scripts import catalog_review
+    failures, _warnings = catalog_review.problems(catalog_review.directory(), datetime.fromtimestamp(now, timezone.utc).date())
+    problems += failures
     try:
         cost = measure()
         for line in near_budget(cost):

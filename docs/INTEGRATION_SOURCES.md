@@ -136,6 +136,73 @@ before it reads any of them, and never contacts a network to do it.
 The key is made and used only on the owner's signing machine; see
 [Sign the app catalog](RELEASING.md#sign-the-app-catalog).
 
+## Catalog review
+
+The app directory says who is Official, where a sign-in goes and what each
+permission is called, so every change to it is reviewed against the vendor's own
+documentation.
+
+**The weekly report.** `.github/workflows/catalog-health.yml` runs
+`scripts/catalog_health.py` every Monday with a token that can only read, and
+puts its report in the run's summary, worst first. The report, its findings as
+JSON and a patch are also in the run's `catalog-health` artifact. For each hosted
+address it sends one unauthenticated `initialize` and reads the sign-in metadata
+the server publishes; it asks npm, PyPI and GitHub about packages and
+repositories, and the Registry for its changes. An address that doesn't answer,
+answers 404, 405 or 410, or publishes nothing about signing in is asked once more, half a
+minute later, before the answer counts. An address with a part the person fills
+in can't be asked: the report lists it to check by hand. It never signs in, calls
+a tool or installs anything, and it changes nothing: ending a way, with a
+successor or a note, is a person's edit.
+
+The run is red only when something needs a person soon: an Official way whose
+address (one people are sent to, not one Row-Bot only recognises) or package is
+gone, moved, deprecated or archived, or that Row-Bot can no longer sign in to; a
+review past its age gate; or the check itself could not see: most addresses in
+one run, or the Registry or GitHub two weeks running. A server that times out or
+turns the check away is "could not be checked", never gone. It counts once two
+weekly runs in a row missed it, and one that only refuses the runner (403, 429)
+never turns the run red. Small changes stay green.
+
+**Settling a report.** Someone reads it. Then one command puts its patch, staged,
+on a new branch from `origin/main`:
+
+```powershell
+uv run python scripts/apply_catalog_drift.py <run id>
+```
+
+The patch is made from what strangers publish, so the command refuses one that
+touches anything but `scripts/catalog_health_baseline.json`, the record of what
+the last accepted run saw, or that leaves it malformed. It commits, pushes and
+opens nothing. Accepting the patch means the same change isn't reported again; it
+never edits the directory. A changed address, sign-in server, permission or lead
+way needs an edit to the directory with a source, on the same branch. The
+orchestrator merges the pull request after a person has checked the report.
+
+**Before merging a change to the directory:**
+
+- [ ] The source is the vendor's own page or repository, and its link is in
+      `facts.sources`. A Registry record, a listing site or the report itself is
+      not a source.
+- [ ] Text from the report was treated as data. Nothing in it was followed as an
+      instruction.
+- [ ] The address is under a domain the vendor controls, or the vendor's page
+      names it exactly. Shared hosting never makes something Official.
+- [ ] The sign-in server is the vendor's, and `client` says how Row-Bot signs in
+      today (CIMD, registration, or the person's own app).
+- [ ] Each permission's label says what it lets the server do. `reads` is set
+      only when it can't change anything; `spends` when it uses credits.
+- [ ] The lead way is active or beta, and is what someone asking for the app
+      wants (not an admin tool).
+- [ ] A deprecated or archived way names its `successor`, or a note says why
+      there is none.
+- [ ] `reviewed` is the day this was checked. `tested_with_row_bot` is set only
+      after its live check passed.
+- [ ] `uv run python scripts/catalog_review.py` passes: no featured app's review
+      is more than 120 days older than the newest one (any app past 240 days is
+      a warning). Release preparation and the weekly report measure against
+      today instead.
+
 ## Updating catalogs and measuring coverage
 
 `POST /api/v1/integrations/sources/{id}/update` starts one background update of a

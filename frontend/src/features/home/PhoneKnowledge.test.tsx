@@ -43,7 +43,6 @@ describe('on a phone', () => {
           onAdd,
           onDelete,
           onImport: vi.fn(),
-          onReview: vi.fn(),
           onDeleteMany: vi.fn(),
           onLifecycle: vi.fn(),
           listMemories: vi.fn(),

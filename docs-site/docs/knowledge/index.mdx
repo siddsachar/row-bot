@@ -19,18 +19,28 @@ For the relationship between thread history, memory, documents, the graph, Wiki 
 
 - **Home › Knowledge** is where you see and manage memories.
 - **Settings › Memory** turns memory on or off, shows graph health, configures the [Wiki Vault](/docs/knowledge/wiki-vault), and holds **Delete all memories**.
-- **Settings › Documents** is where you add documents for Row-Bot to search and learn from, and where document search and its embedding model are set. The **Documents** button in Knowledge's toolbar opens it, and so does **Add documents** when the memory map is empty.
+- **Settings › Documents** is where you add documents for Row-Bot to search and learn from, and where document search and its embedding model are set. **+ Add › Documents** in Knowledge opens it, and so does **Add documents** when the memory map is empty.
+
+## The Header
+
+The row at the top of the Knowledge tab holds:
+
+- **Scope** shows everything, **General, no project**, or the memories one [project](/docs/projects/#what-a-project-remembers) taught. Search and **Memories** follow it; **Review** and **Activity** always cover everything. It appears once you have a project.
+- **Search memories** finds a memory by name or description, across the whole library.
+- **+ Add** saves a **Memory** yourself, adds **Documents**, or brings in what another assistant knows (**Import from another assistant**).
+- **⋯** holds **Refresh**, **Memory & documents settings** and **Search model settings**.
 
 ## Views
 
-Choose a view at the top of the Knowledge tab:
+Choose a view under the header. Knowledge opens on the view you chose last.
 
-- **Graph** draws memories and their connections and lets the layout settle into place. It opens with up to 2,000 memories; **Show all memories** draws up to 5,000. Use **Zoom in**, **Zoom out** and **Fit**, and hide or show memory types from the legend.
-- **List** shows the whole library, newest first, with search across every memory.
-- **Review** is the queue of memories Row-Bot was unsure about. **Mark as reviewed**, **Edit memory** or **Archive memory** settles each one.
-- **Activity** shows recent recalls (memory used or skipped in a conversation) and recent changes.
+- **Memories** shows them as a **Graph** or a **List**:
+  - **Graph** draws memories and their connections and lets the layout settle into place. It opens with up to 2,000 memories; **Show all memories** draws up to 5,000. Use **Zoom in**, **Zoom out** and **Fit**, and hide or show memory types from the legend.
+  - **List** shows the whole library, newest first.
+- **Review** is what needs you. Its count is the memories Row-Bot was unsure about: **Mark as reviewed**, **Edit memory** or **Archive memory** settles each one. Below them, **Clean-up suggestions** reads your memories with your chat model and suggests what to remove, rewrite or merge; nothing changes until you approve it in a list, memory is backed up first, and you can undo the review. A review stays open while you look at Knowledge's other views; leaving Knowledge drops it.
+- **Activity** shows recent recalls (memory used or skipped in a conversation), recent changes, and [Dream Cycle](#dream-cycle) with its last runs.
 
-**Filters** narrow the graph and list by source, status, memory type and [project](/docs/projects/#what-a-project-remembers), show or hide you as the central memory, and can hide unconnected memories.
+**Filters** narrow the graph and list by source, status and memory type, show or hide you as the central memory, and can hide unconnected memories. The button shows how many filters are on.
 
 ## A Memory's Details
 
@@ -41,11 +51,11 @@ Select a memory to see its description, memory type, status, source, confidence 
 - **Archive memory** keeps it but stops it being recalled; **Restore memory** brings it back.
 - **Delete memory** removes it, its connections and its search entries after you confirm.
 
-Select several memories to delete them together, up to 100 at a time. Use **Add memory** to save something yourself.
+Select several memories to delete them together, up to 100 at a time. Use **+ Add › Memory** to save something yourself.
 
 ## Dream Cycle
 
-Dream Cycle tidies memory overnight: it merges duplicates, enriches thin memories and infers missing links. Turn it on and choose its hours in **Settings › Memory › Overnight tidy-up**. **Run Dream Cycle** on the Knowledge tab reviews what it would do and runs it now after you confirm. Its history is in [Monitor](/docs/monitor/).
+Dream Cycle tidies memory overnight: it merges duplicates, enriches thin memories and infers missing links. Turn it on and choose its hours in **Settings › Memory › Overnight tidy-up**. **Run Dream Cycle** in Knowledge › **Activity** reviews what it would do and runs it now after you confirm. Activity lists its last runs, with what each merged, filled in and linked; its full history is in [Monitor](/docs/monitor/).
 
 ## Common Workflow
 
@@ -63,6 +73,7 @@ Memories are local Row-Bot data, kept on this computer. They reach a model provi
 
 - If Knowledge is empty, turn on memory in Settings › Memory, or choose **Add documents** to add files in Settings › Documents.
 - If a memory is wrong, edit, merge or archive it rather than deleting whole topics.
-- If recall feels noisy, review the **Review** queue and archive stale memories.
+- If recall feels noisy, open **Review**: settle what Row-Bot was unsure about, and run the clean-up suggestions to archive stale memories.
+- If a memory seems missing, check **Scope**: a project's scope leaves out general memory and other projects.
 
 Continue with [Wiki Vault](/docs/knowledge/wiki-vault) and [Provenance And Repair](/docs/knowledge/provenance-repair) for the file-output and recovery workflows.

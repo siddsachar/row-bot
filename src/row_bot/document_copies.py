@@ -11,7 +11,8 @@ Row-Bot's own ``document_ingestion`` folder keeps, besides each document's saved
 Settings › Storage sets them aside: each folder moves, whole, to ``held/<YYYYmmdd>/<kind>/<name>`` in the same
 folder, where it can be put back until the daily pass deletes it 30 days later (``storage_cleanup``'s rule). The
 person can also delete what is held at once. Nothing else is touched: never a document that still needs a folder
-(one still processing, failed and waiting for its retry, or being removed), never the search index or a saved
+(one still processing, failed and waiting for its retry, or being removed), never one of a document in the library
+whose own saved source isn't in its place (this may be the only copy left), never the search index or a saved
 source, never a name Row-Bot doesn't make, and never a folder holding a link.
 """
 
@@ -141,7 +142,8 @@ def _state() -> dict | None:
     try:
         with contextlib.closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=5)) as conn:
             jobs = dict(conn.execute("SELECT id, status FROM document_jobs").fetchall())
-            records = {row[0] for row in conn.execute("SELECT document_id FROM document_records")}
+            records = {row[0]: (row[1], row[2]) for row in conn.execute(
+                "SELECT document_id, stored_name, size_bytes FROM document_records")}
             removals = {}
             for removal_id, target, result in conn.execute("SELECT id, target, result FROM document_removals"):
                 try:
@@ -153,6 +155,30 @@ def _state() -> dict | None:
         logger.warning("The document queue couldn't be read to find processing copies", exc_info=True)
         return None
     return {"jobs": jobs, "records": records, "removals": removals}
+
+
+def _document_id(kind: str, folder: str) -> str:
+    """The document a folder belongs to, by Row-Bot's own name for it."""
+    if kind != INTERRUPTED:
+        return folder
+    match = _JOB_IN.fullmatch(folder)
+    return (match.group(1) or match.group(2)) if match else ""
+
+
+def _only_copy(kind: str, folder: str, records: dict[str, tuple[str, int]]) -> bool:
+    """Whether this may hold the last copy of a document in the library: its own source isn't in its place."""
+    document = _document_id(kind, folder)
+    if kind == RECOVERY or document not in records:
+        return False
+    stored_name, size = records[document]
+    for home in ("completed", "staging"):
+        source = root() / home / document / stored_name
+        try:
+            if source.is_file() and source.stat().st_size == size:
+                return False
+        except OSError:
+            continue
+    return True
 
 
 def _names() -> dict[str, str]:
@@ -187,9 +213,7 @@ def _shown(name: str) -> str:
 
 
 def _document_name(kind: str, folder: str, names: dict[str, str]) -> str:
-    if kind == INTERRUPTED:
-        match = _JOB_IN.fullmatch(folder)
-        folder = (match.group(1) or match.group(2)) if match else ""
+    folder = _document_id(kind, folder)
     return _shown(names.get(folder, "")) if folder else ""
 
 
@@ -221,7 +245,8 @@ def found() -> list[Copy]:
     for path in _children(_home(RECOVERY)):
         if _ID.fullmatch(path.name) and removals.get(path.name, (None, None))[1] == "complete":
             picked.append((RECOVERY, path))
-    return [Copy(kind, path, _size(path)) for kind, path in picked if _plain_tree(path)]
+    return [Copy(kind, path, _size(path)) for kind, path in picked
+            if not _only_copy(kind, path.name, records) and _plain_tree(path)]
 
 
 def _day(now: float) -> str:
@@ -318,12 +343,20 @@ def _remove(path: Path) -> bool:
 
 def delete_held(*, older_than_days: int | None = None, now: float | None = None) -> list[Held]:
     """Delete what is held: all of it (the person's Delete now), or what has been held *older_than_days* (the daily
-    pass); what was deleted. An emptied day folder goes too."""
+    pass); what was deleted. An emptied day folder goes too. One that may be the last copy of a document in the
+    library stays held, and so does everything while the queue is there but can't say."""
+    state = _state()
+    if state is None and (root() / "jobs.db").exists():
+        return []
+    records = state["records"] if state else {}
     moment = time.time() if now is None else now
     today = time.strftime("%Y-%m-%d", time.localtime(moment))
     gone = []
     for item in held(now=moment):
         if older_than_days is not None and item.deleted_on > today:
+            continue
+        if _only_copy(item.kind, item.path.name, records):
+            logger.warning("A held copy stays: the document is in the library and its own source is missing")
             continue
         if _remove(item.path):
             gone.append(item)
