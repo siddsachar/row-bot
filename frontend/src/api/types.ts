@@ -1442,6 +1442,8 @@ export interface ClientTransport {
     enabled: boolean,
     signal?: AbortSignal,
   ): Promise<Wire.SystemDiagnosis>;
+  /** Copy diagnostics (P2-10): the text shown before it is copied. */
+  diagnosticsCopy?(signal?: AbortSignal): Promise<Wire.DiagnosticsCopy>;
   installCount?(signal?: AbortSignal): Promise<Wire.InstallCountSnapshot>;
   chooseInstallCount?(
     enabled: boolean,

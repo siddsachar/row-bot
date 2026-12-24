@@ -1,0 +1,104 @@
+"""Copy diagnostics (P2-10): Settings › System › Logs shows this text, and the person alone copies it.
+
+What it says: which Row-Bot this is, its providers and switches, and the last warnings and errors of its logs.
+What it never says: a key or token, the home folder or an email address."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from row_bot import diagnostics_copy
+from row_bot.version import __version__
+from tests.subsystem.client_protocol.test_protocol_security import bootstrap, client_app
+
+pytestmark = pytest.mark.subsystem
+
+KEY = "sk-live" + "Q7w9e2r4t6y8u0i1o3p5a7s9d1f3g5h7"
+TOKEN_LINE = "api_key=" + "hunter2hunter2hunter2"
+EMAIL = "pat.example@example.com"
+
+
+@pytest.fixture
+def logs(tmp_path, monkeypatch):
+    data = tmp_path / "profile"
+    log_dir = data / "logs"
+    log_dir.mkdir(parents=True)
+    home = tmp_path / "home" / "pat"
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(data))
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setattr("row_bot.logging_config.get_log_dir", lambda: log_dir)
+    monkeypatch.setattr(
+        "row_bot.providers.client_status.read_provider_snapshot",
+        lambda **_: SimpleNamespace(providers=(
+            SimpleNamespace(provider_id="openai", enabled=True, model_count=5),
+            SimpleNamespace(provider_id="anthropic", enabled=False, model_count=5),  # switched off
+            SimpleNamespace(provider_id="ollama", enabled=None, model_count=2),  # never switched: on
+            SimpleNamespace(provider_id="groq", enabled=None, model_count=None))))  # no models
+    return SimpleNamespace(data=data, log_dir=log_dir, home=home)
+
+
+def _entry(level: str, message: str, **extra: str) -> str:
+    return json.dumps({"ts": "2026-12-24 00:10:00.123", "level": level, "logger": "row_bot.test", "msg": message,
+                       **extra})
+
+
+def _read(client) -> dict:
+    _, headers = bootstrap(client)
+    response = client.get("/api/v1/system/diagnostics", headers=headers)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_a_key_an_email_and_the_home_folder_never_reach_the_copied_text(logs):
+    structured = [_entry("INFO", "a chat said something private: book the dentist"),
+                  _entry("WARNING", f"provider refused {KEY} for {EMAIL}"),
+                  _entry("ERROR", f"couldn't open {logs.home / 'Documents' / 'plan.txt'}",
+                         exc=f"Traceback\nOSError: {TOKEN_LINE}"),
+                  _entry("WARNING", 'settings {"authorization": "Bearer abcdefghijklmnop"}')]
+    (logs.log_dir / "row_bot.log").write_text("\n".join(structured) + "\n", encoding="utf-8")
+    (logs.data / "launcher.log").write_text(
+        "2026-12-24 00:09:00,001 INFO launcher.process_start elapsed_ms=1\n"
+        f"2026-12-24 00:09:01,002 WARNING the window couldn't start from C:\\Users\\someone\\AppData {EMAIL}\n"
+        f"2026-12-24 00:09:02,003 ERROR {TOKEN_LINE}\n"
+        "Traceback (most recent call last):\n", encoding="utf-8")
+
+    client, _, _ = client_app()
+    with client:
+        found = _read(client)
+    text = found["text"]
+
+    for secret in (KEY, "hunter2hunter2", EMAIL, "abcdefghijklmnop", str(logs.home), "someone"):
+        assert secret not in text
+    assert "[hidden]" in text and "[email]" in text
+    assert "~/Documents/plan.txt" in text.replace("\\", "/")
+    # Only warnings and errors: an ordinary line, and what a chat said in it, stay out.
+    assert "book the dentist" not in text and "process_start" not in text and "Traceback" not in text
+    assert found["log_lines"] == 5
+    assert f"Version: {__version__}" in text
+    assert "Runs: on this computer" in text
+    assert "Model providers with models: ollama, openai" in text
+
+
+def test_at_most_fifty_warnings_from_each_log_and_the_newest_are_kept(logs):
+    (logs.log_dir / "row_bot.log").write_text(
+        "\n".join(_entry("WARNING", f"warning number {index}") for index in range(80)) + "\n", encoding="utf-8")
+    found = diagnostics_copy.build()
+
+    assert found["log_lines"] == diagnostics_copy.LOG_LINES == 50
+    assert "warning number 79" in found["text"] and "warning number 30" in found["text"]
+    assert "warning number 29" not in found["text"]
+    assert "launcher.log: no warnings or errors" in found["text"]
+
+
+@pytest.mark.parametrize("text,kept", [
+    ("token: abcdefgh12345678", "token: [hidden]"),
+    ("Authorization: Bearer eyJhbGciOi.eyJzdWIiOiIx.c2lnbmF0dXJl", "Authorization: [hidden]"),
+    ("ghp_" + "a" * 36, "[hidden]"),
+    ("write to someone@example.org now", "write to [email] now"),
+    ("/home/someone/.row-bot/logs", "~/.row-bot/logs"),
+])
+def test_redact_hides_each_kind(text, kept):
+    assert diagnostics_copy.redact(text) == kept

@@ -2559,6 +2559,15 @@ class SystemDiagnosisSettings(WireModel):
     hourly_network_checks: bool
 
 
+class DiagnosticsCopy(WireModel):
+    """Copy diagnostics (P2-10), for Settings › System › Logs: the exact text the person sees and may copy. Which
+    Row-Bot this is, its providers and switches, and its last warnings and errors, with keys, the home folder and
+    email addresses taken out. Never a chat, prompt, file or memory; only ever copied, never sent."""
+    text: str = Field(max_length=200_000)
+    # Warnings and errors from row_bot.log and launcher.log, at most 50 from each.
+    log_lines: int = Field(ge=0, le=100)
+
+
 class InstallCountSnapshot(WireModel):
     """Install stats (N6), for Settings › System › Privacy: never the install ID or its deletion secret."""
     # A collector is set and ROW_BOT_INSTALL_COUNT allows it; false while dormant.

@@ -3621,6 +3621,9 @@ export class ClientController {
       return this.transport.setHourlyConnectionChecks(enabled, signal);
     });
   /** Install stats (N6): Settings › System › Privacy, the only place they show. */
+  /** Copy diagnostics (P2-10): shown first, then only ever copied. */
+  diagnosticsCopy = (signal?: AbortSignal) =>
+    this.query(() => this.transport.diagnosticsCopy?.(signal));
   installCount = (signal?: AbortSignal) =>
     this.query(() => this.transport.installCount?.(signal));
   chooseInstallCount = (enabled: boolean) =>
