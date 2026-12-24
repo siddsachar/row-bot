@@ -41,8 +41,10 @@ import {
   useProjectChoices,
 } from './MemoriesView';
 import PhoneMemorySheet from './PhoneMemorySheet';
+import { scopeTotals } from './knowledge-scope';
 
 const NO_NAMES: Readonly<Record<string, string>> = {};
+const NO_COUNTS: Readonly<Record<string, number>> = {};
 const NO_NODES: readonly KnowledgeGraphNode[] = [];
 
 type PhoneView = 'memories' | 'documents' | 'review' | 'activity';
@@ -124,15 +126,32 @@ export default function PhoneKnowledge(
     () => (project ? nodes.filter((node) => inProject(node, project)) : nodes),
     [nodes, project],
   );
-  const leftOut = leftOutWords(nodes, project);
+  const totals = useMemo(
+    () => scopeTotals(snapshot, project),
+    [project, snapshot],
+  );
+  const leftOut = leftOutWords(snapshot?.left_out ?? 0, project);
   // One control with the desktop's Scope: the same choices, in its words.
-  const projects = useProjectChoices(nodes, project, projectNames);
+  const projects = useProjectChoices(
+    snapshot?.project_counts ?? NO_COUNTS,
+    project,
+    projectNames,
+  );
   const loadReview = useMemo(
     () =>
       listMemories &&
       ((cursor?: string, signal?: AbortSignal) =>
         listMemories({ status: 'needs_review' }, cursor, signal)),
     [listMemories],
+  );
+  const searchSaved = useMemo(
+    () =>
+      listMemories &&
+      ((
+        query: { query: string; entityType?: string; source?: string },
+        signal: AbortSignal,
+      ) => listMemories({ ...query, project }, undefined, signal)),
+    [listMemories, project],
   );
   const reviewable = Boolean((loadReview && onLifecycle) || cleanUp);
   const waiting = snapshot?.status_counts.needs_review ?? 0;
@@ -295,22 +314,25 @@ export default function PhoneKnowledge(
       {available && view === 'memories' && (
         <PhoneMemoryList
           nodes={shown}
-          total={project ? shown.length : snapshot.total_entities}
-          // Memories elsewhere but none here: say so.
+          total={totals?.memories ?? shown.length}
+          // Memories elsewhere but none here: say so, once that is known.
           none={
-            project && snapshot.total_entities > 0
-              ? leftOut || nothingInScope(project, projectNames)
-              : undefined
+            !totals
+              ? loading
+                ? 'Loading memories…'
+                : ''
+              : project && snapshot.saved_entities > 0
+                ? leftOut || nothingInScope(project, projectNames)
+                : undefined
           }
           sources={snapshot.sources}
-          onOpen={(id) =>
-            setOpened(nodes.find((node) => node.id === id) ?? null)
-          }
+          onOpen={setOpened}
+          search={searchSaved}
           onAdd={onAdd}
           onImport={onImport}
           onDocuments={onDocuments}
           onDelete={onDelete && ((id, subject) => void onDelete(id, subject))}
-          onShowEverything={() => onProjectChange('')}
+          onShowEverything={totals ? () => onProjectChange('') : undefined}
           onShowAll={snapshot.truncated && !showingAll ? onShowAll : undefined}
         />
       )}

@@ -55,6 +55,7 @@ import MemoryReviewDialog, {
 } from '../knowledge/MemoryReviewDialog';
 import { memoryReviewIO } from '../knowledge/memory-review-io';
 import SearchHealth from '../knowledge/SearchHealth';
+import { holdsEverything } from '../home/knowledge-scope';
 import { neverUsed, type HomeVoice } from './new-chat';
 import { useAttention } from './needs';
 import { LEARNING_VIEWS, type LearningView } from '../learning/learning-views';
@@ -207,6 +208,10 @@ export default function Home({
   const [knowledgeError, setKnowledgeError] = useState('');
   const [knowledgeReload, setKnowledgeReload] = useState(0);
   const [graphLimit, setGraphLimit] = useState(GRAPH_DEFAULT_LIMIT);
+  // Once every memory is loaded, a scope only hides some of them. Past the
+  // limit it is read on its own, so none of its memories is cut for another's.
+  const [memoryScope, setMemoryScope] = useState(memoryProject);
+  const readScope = knowledge && holdsEverything(knowledge) ? '' : memoryScope;
   const [importing, setImporting] = useState(false);
   const importIO = useMemo(() => memoryImportIO(controller), [controller]);
   // Review memory: the whole memory, or one import's (from its done step).
@@ -352,16 +357,20 @@ export default function Home({
   }, [controller, identity]);
   useEffect(() => {
     if (tab !== 'knowledge' || !identity) return;
-    const key = `${identity}:${knowledgeReload}:${graphLimit}`;
+    const key = `${identity}:${knowledgeReload}:${graphLimit}:${readScope}`;
     if (
       knowledgeRead.current.key === key &&
       Date.now() - knowledgeRead.current.at < REUSE_MS
-    )
+    ) {
+      // Back on the scope that is loaded, before another one's read ended.
+      setKnowledgeLoading(false);
+      setKnowledgeError('');
       return;
+    }
     const abort = new AbortController();
     setKnowledgeLoading(true);
     setKnowledgeError('');
-    controller.knowledgeGraph(graphLimit, abort.signal).then(
+    controller.knowledgeGraph(graphLimit, abort.signal, readScope).then(
       (value) => {
         knowledgeRead.current = { at: Date.now(), key };
         setKnowledge(value);
@@ -374,7 +383,7 @@ export default function Home({
       },
     );
     return () => abort.abort();
-  }, [controller, graphLimit, identity, knowledgeReload, tab]);
+  }, [controller, graphLimit, identity, knowledgeReload, readScope, tab]);
   useEffect(() => {
     // A phone reads it only for Knowledge's Dream Cycle: its Home lists nothing
     // from Monitor (its Today and Monitor stay on the computer).
@@ -428,12 +437,13 @@ export default function Home({
     (query: KnowledgeMemoryQuery, cursor?: string, signal?: AbortSignal) =>
       controller.knowledgeEntities(
         query.query ?? '',
-        undefined,
+        query.entityType,
         query.status,
-        undefined,
+        query.source,
         undefined,
         cursor,
         signal,
+        query.project,
       ),
     [controller],
   );
@@ -843,6 +853,7 @@ export default function Home({
                   snapshot={knowledge}
                   projectNames={projectNames}
                   initialProject={memoryProject}
+                  onScopeChange={setMemoryScope}
                   initialView={knowledgeView}
                   initialDocument={knowledgeDocument}
                   loading={knowledgeLoading}

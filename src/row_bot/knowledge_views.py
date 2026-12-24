@@ -761,7 +761,8 @@ def list_saved_entities(
     project: str = "",
 ) -> EntitySummaryPage:
     """Search the entire saved subject/description/alias/tag library, literally. With a *project*, only what belongs
-    to it; with ``GENERAL``, only general memory. The total and the cursor count what is left."""
+    to it; with ``GENERAL``, only general memory. The total and the cursor count what is left. The memory named so
+    comes first, then names that start with it or have it, so a page never holds only mentions of it."""
     if (
         status is not None
         and status not in _ENTITY_STATUSES
@@ -806,7 +807,8 @@ def list_saved_entities(
               OR instr(lower(description),lower(?))>0 OR instr(lower(aliases),lower(?))>0
               OR instr(lower(tags),lower(?))>0)
               AND (?='' OR in_scope(id))) matched
-        FROM normalized ORDER BY id
+        FROM normalized ORDER BY CASE instr(lower(subject),lower(?)) WHEN 1 THEN length(subject)>length(?)
+          WHEN 0 THEN 3 ELSE 2 END, id
     """
 
     def scoped(conn: sqlite3.Connection, _tables: set[str]) -> str:
@@ -837,6 +839,8 @@ def list_saved_entities(
             term,
             term,
             project,
+            term,
+            term,
         ),
         _entity,
         EntitySummaryPage,

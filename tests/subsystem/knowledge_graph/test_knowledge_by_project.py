@@ -109,6 +109,17 @@ def test_a_search_covers_the_whole_scope_and_nothing_else(library):
         views.list_saved_entities(query="Truck", project=library["Orchard"], limit=30, cursor=first.next_cursor)
 
 
+def test_the_memory_named_so_comes_before_every_mention_of_it(library):
+    _add(library, "Fleet", "chat", [
+        ("a-mention", "Route", "Truck 7 takes it."), ("z-exact", "truck", "What the user calls the van."),
+        ("z-within", "Old truck", "Sold.")])
+
+    ids = [item.id for item in views.list_saved_entities(query="Truck", project=library["Fleet"], limit=100).items]
+
+    assert ids[0] == "z-exact" and ids[-2:] == ["z-within", "a-mention"]
+    assert ids[1:-2] == sorted(f"truck{number}" for number in range(CROWD))
+
+
 def test_the_client_reads_one_project(library):
     client, _service, _ = client_app()
     with client:

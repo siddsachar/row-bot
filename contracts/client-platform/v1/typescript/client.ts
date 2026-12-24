@@ -8795,7 +8795,7 @@ export type KnowledgeGraphSnapshot = {
   "left_out": number;
   "nodes": Array<KnowledgeGraphNode>;
   "project": string;
-  "project_counts": { [key: string]: unknown };
+  "project_counts": { [key: string]: number };
   "revision": string;
   "saved_entities": number;
   "schema_version": 1;
@@ -26918,7 +26918,7 @@ const wireSchemas: Record<string, any> = {
 "left_out": {"maximum":9007199254740991,"minimum":0,"title":"Left Out","type":"integer"},
 "nodes": {"items":{"$ref":"#/$defs/KnowledgeGraphNode"},"maxItems":5000,"title":"Nodes","type":"array"},
 "project": {"maxLength":64,"title":"Project","type":"string"},
-"project_counts": {"maxProperties":1000,"patternProperties":{"^[A-Za-z0-9:_-]+$":{"maximum":9007199254740991,"minimum":1,"type":"integer"}},"propertyNames":{"maxLength":128,"minLength":1},"title":"Project Counts","type":"object"},
+"project_counts": {"additionalProperties":{"type":"integer"},"maxProperties":1000,"title":"Project Counts","type":"object"},
 "revision": {"pattern":"^[0-9a-f]{64}$","title":"Revision","type":"string"},
 "saved_entities": {"maximum":9007199254740991,"minimum":0,"title":"Saved Entities","type":"integer"},
 "schema_version": {"const":1,"title":"Schema Version","type":"integer"},

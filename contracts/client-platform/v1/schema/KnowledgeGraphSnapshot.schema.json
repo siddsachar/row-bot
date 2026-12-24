@@ -263,18 +263,10 @@
       "type": "string"
     },
     "project_counts": {
+      "additionalProperties": {
+        "type": "integer"
+      },
       "maxProperties": 1000,
-      "patternProperties": {
-        "^[A-Za-z0-9:_-]+$": {
-          "maximum": 9007199254740991,
-          "minimum": 1,
-          "type": "integer"
-        }
-      },
-      "propertyNames": {
-        "maxLength": 128,
-        "minLength": 1
-      },
       "title": "Project Counts",
       "type": "object"
     },
