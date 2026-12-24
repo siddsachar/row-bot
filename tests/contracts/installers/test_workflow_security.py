@@ -168,8 +168,13 @@ def test_the_catalog_check_can_only_read_and_holds_no_secret() -> None:
     """It reads what strangers publish, so nothing it reads may reach a token that can write (Apps WP6)."""
     workflow = _load(Path(".github/workflows/catalog-health.yml"))
     assert _triggers(workflow) == {"schedule", "workflow_dispatch"}
-    assert [entry["cron"].split()[2:4] for entry in workflow["on"]["schedule"]] == [["*", "*"]]
-    assert workflow["on"]["schedule"][0]["cron"].split()[4].isdigit()  # One day a week.
+    check, keep = (entry["cron"] for entry in workflow["on"]["schedule"])
+    for cron in (check, keep):
+        assert cron.split()[2:4] == ["*", "*"] and cron.split()[4].isdigit()  # One day a week.
+    # The second day only reads the cache: nothing is probed twice a week.
+    assert workflow["jobs"]["report"]["if"] == f"github.event.schedule != '{keep}'"
+    assert workflow["jobs"]["remember"]["if"] == f"github.event.schedule == '{keep}'"
+    assert not any("run" in step for step in workflow["jobs"]["remember"]["steps"])
     assert workflow["permissions"] == {"contents": "read"}
     for name, job in workflow["jobs"].items():
         assert "permissions" not in job, name  # No job asks for more.
@@ -179,6 +184,7 @@ def test_the_catalog_check_can_only_read_and_holds_no_secret() -> None:
             if str(step.get("uses", "")).startswith("actions/checkout@"):
                 assert step["with"]["persist-credentials"] == "false"
             assert set(step.get("env", {})) <= {"GITHUB_TOKEN"}, name
+            assert "${{" not in str(step.get("run", "")), name  # Nothing is pasted into a shell line.
     script = [step for job in workflow["jobs"].values() for step in job["steps"] if "catalog_health.py" in str(step.get("run", ""))]
     assert len(script) == 1
 

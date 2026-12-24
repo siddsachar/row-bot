@@ -110,24 +110,33 @@ documentation.
 
 **The weekly report.** `.github/workflows/catalog-health.yml` runs
 `scripts/catalog_health.py` every Monday with a token that can only read, and
-uploads `catalog-health` (the report, its findings as JSON, and the next
-baseline). For each hosted address it sends one unauthenticated `initialize` and
+puts its report in the run's summary, worst first. The report, its findings as
+JSON and a patch are also in the run's `catalog-health` artifact. For each hosted address it sends one unauthenticated `initialize` and
 reads the sign-in metadata the server publishes; it asks npm, PyPI and GitHub
 about packages and repositories, and the Registry for its changes. It never
 signs in, calls a tool or installs anything, and it changes nothing.
 
-**Settling a report.** Someone reads it, then opens a draft pull request:
+The run is red only when something needs a person soon: an Official way whose
+address or package is gone, moved, deprecated or archived, or that Row-Bot can no
+longer sign in to; or a review past its age gate. A server that times out or
+turns the check away is "could not be checked", never gone. It counts once two
+weekly runs in a row missed it, and one that only refuses the runner (403, 429)
+never turns the run red. Small changes stay green.
+
+**Settling a report.** Someone reads it. Then one command puts its patch, staged,
+on a new branch from `origin/main`:
 
 ```powershell
-gh run download <run id> --name catalog-health --dir <a new empty folder>
-Copy-Item <that folder>/baseline.json scripts/catalog_health_baseline.json
-gh pr create --draft --title "catalog: refresh" --body-file <that folder>/report.md
+uv run python scripts/apply_catalog_drift.py <run id>
 ```
 
-The baseline alone records what was seen, so the same change isn't reported
-again. The orchestrator merges the pull request after a person has checked the
-report. A changed address, sign-in server, permission or lead way is never
-settled by the baseline alone: it needs an edit to the directory with a source.
+The patch is made from what strangers publish, so the command refuses one that
+touches anything but `scripts/catalog_health_baseline.json`, the record of what
+the last accepted run saw, or that leaves it malformed. It commits, pushes and
+opens nothing. Accepting the patch means the same change isn't reported again; it
+never edits the directory. A changed address, sign-in server, permission or lead
+way needs an edit to the directory with a source, on the same branch. The
+orchestrator merges the pull request after a person has checked the report.
 
 **Before merging a change to the directory:**
 

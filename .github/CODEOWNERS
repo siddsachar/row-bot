@@ -7,5 +7,6 @@
 /src/row_bot/mcp_client/recommended_servers.json @siddsachar
 /src/row_bot/mcp_client/registry_*.xz @siddsachar
 /scripts/catalog_*.py @siddsachar
+/scripts/apply_catalog_drift.py @siddsachar
 /scripts/catalog_health_baseline.json @siddsachar
 /.github/workflows/catalog-*.yml @siddsachar
