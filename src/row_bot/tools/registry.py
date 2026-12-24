@@ -27,9 +27,8 @@ logger = logging.getLogger(__name__)
 # resolved dynamically because tests and channel runtimes may isolate
 # ROW_BOT_DATA_DIR after module import.
 def _data_dir() -> pathlib.Path:
-    data_dir = get_row_bot_data_dir()
-    data_dir.mkdir(parents=True, exist_ok=True)
-    return data_dir
+    # Made by the first save, not by registering a tool at import.
+    return get_row_bot_data_dir(create=False)
 
 
 def _config_path() -> pathlib.Path:
@@ -75,6 +74,7 @@ def _load_config() -> dict | None:
 
 def _write_config_atomic(path: pathlib.Path, payload: dict, *, expected_digest: str | None = None) -> None:
     try:
+        path.parent.mkdir(parents=True, exist_ok=True)
         tool_configuration.legacy_publish(path, payload, expected_digest=expected_digest)
     finally:
         from row_bot.integrations import builtin

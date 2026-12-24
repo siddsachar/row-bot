@@ -396,7 +396,7 @@ def validate_context_size(value: object) -> int:
     return parsed
 
 
-_DATA_DIR = get_row_bot_data_dir()
+_DATA_DIR = get_row_bot_data_dir(create=False)  # made by the first save, not at import
 _SETTINGS_PATH = _DATA_DIR / "model_settings.json"
 _CLOUD_CACHE_PATH = _DATA_DIR / "cloud_models_cache.json"
 _CONTEXT_CATALOG_PATH = _DATA_DIR / "context_catalog_cache.json"

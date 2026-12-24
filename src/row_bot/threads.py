@@ -23,14 +23,13 @@ from row_bot.application.live_updates import publishes as _publishes_live
 
 logger = logging.getLogger(__name__)
 
-DATA_DIR = get_row_bot_data_dir()
-DATA_DIR.mkdir(parents=True, exist_ok=True)
+# Importing the module creates and opens nothing: the folders and the database are made on first use
+# (``_ensure_thread_db``, the checkpointer's first read or write, and the writers below).
+DATA_DIR = get_row_bot_data_dir(create=False)
 
 _THREAD_UI_DIR = DATA_DIR / "thread_ui"
-_THREAD_UI_DIR.mkdir(parents=True, exist_ok=True)
 
 _MEDIA_DIR = DATA_DIR / "media"
-_MEDIA_DIR.mkdir(parents=True, exist_ok=True)
 
 DB_PATH = str(DATA_DIR / "threads.db")
 
@@ -181,6 +180,8 @@ _initialised_dbs: set[str] = set()
 def _init_thread_db(*, raise_on_error: bool = False):
     """Create and migrate the thread metadata table."""
     try:
+        for folder in (pathlib.Path(DB_PATH).parent, _THREAD_UI_DIR, _MEDIA_DIR):
+            folder.mkdir(parents=True, exist_ok=True)
         # Waits for a writer as every other open here does: with the default 5 s, a start beside a long write
         # failed 47 times ("database is locked", R13).
         with closing(sqlite3.connect(DB_PATH, timeout=30)) as conn, conn:
@@ -258,11 +259,20 @@ def _init_thread_db(*, raise_on_error: bool = False):
             raise
 
 
-def _ensure_thread_db() -> None:
-    """Set up the schema once per database a process opens; again only if the file is gone."""
+_thread_db_lock = threading.RLock()
+
+
+def _ensure_thread_db(*, raise_on_error: bool = True) -> None:
+    """Set up the schema once per database a process opens; again only if the file is gone.
+
+    One thread sets it up; the others wait for it rather than running the same migration beside it.
+    """
     if str(DB_PATH) in _initialised_dbs and pathlib.Path(DB_PATH).exists():
         return
-    _init_thread_db(raise_on_error=True)
+    with _thread_db_lock:
+        if str(DB_PATH) in _initialised_dbs and pathlib.Path(DB_PATH).exists():
+            return
+        _init_thread_db(raise_on_error=raise_on_error)
 
 def _list_threads(*, include_details: bool = False):
     _ensure_thread_db()
@@ -1074,6 +1084,7 @@ def save_thread_draft(thread_id: str, text: str, *, source: str = "", attachment
             payload["attachments"] = attachments
         with checkpoint_mutation(thread_id):
             path = _thread_ui_draft_path(thread_id)
+            path.parent.mkdir(parents=True, exist_ok=True)
             temporary = path.with_name(path.name + "." + uuid.uuid4().hex + ".tmp")
             try:
                 temporary.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
@@ -1153,7 +1164,6 @@ def _next_media_filename(thread_id: str, prefix: str, ext: str) -> str:
     next_num = max(nums, default=0) + 1
     return f"{prefix}_{next_num:03d}.{ext}"
 
-_init_thread_db()
 
 def _get_thread_cleanup_context(thread_id: str) -> dict[str, object]:
     """Read deletion ownership in one snapshot before metadata is removed."""
@@ -2324,18 +2334,39 @@ def copy_validated_summary_state(source_thread_id: str, target_thread_id: str) -
 
 
 class _ManagedSqliteConnection:
+    """The checkpointer's connection, opened on its first use rather than at import.
+
+    The thread database is set up first (WAL included, B175), so importing ``row_bot.threads`` creates and
+    opens nothing in the data folder.
+    """
+
     def __init__(self, path: str) -> None:
-        self._conn = sqlite3.connect(path, check_same_thread=False)
+        self._path = path
+        self._conn: sqlite3.Connection | None = None
         self._closed = False
+        self._opening = threading.Lock()
+
+    def _connection(self) -> sqlite3.Connection:
+        if self._conn is None:
+            with self._opening:
+                if self._closed:
+                    raise sqlite3.ProgrammingError("Cannot operate on a closed database.")
+                if self._conn is None:
+                    if self._path == DB_PATH:
+                        _ensure_thread_db(raise_on_error=False)
+                    pathlib.Path(self._path).parent.mkdir(parents=True, exist_ok=True)
+                    self._conn = sqlite3.connect(self._path, check_same_thread=False)
+        return self._conn
 
     def __getattr__(self, name: str):
-        return getattr(self._conn, name)
+        return getattr(self._connection(), name)
 
     def close(self) -> None:
         if self._closed:
             return
         self._closed = True
-        self._conn.close()
+        if self._conn is not None:
+            self._conn.close()
         gc.collect()
 
 
