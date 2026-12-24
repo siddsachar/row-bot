@@ -75,6 +75,17 @@ for (const width of [1280, 390])
     await expect(
       grid.getByText('Loading generated result…', { exact: true }),
     ).toHaveCount(2);
+    // At 1280 wide the chat's details open by themselves, as a rail, once its
+    // outputs list is read (5.6 K1), and the narrower chat makes every tile
+    // smaller. That read is its own request: measure once they are open. A
+    // phone opens them only on request.
+    if (width === 1280)
+      await expect(
+        page.getByRole('complementary', {
+          name: 'Conversation details',
+          exact: true,
+        }),
+      ).toBeVisible();
     const height = async () => (await grid.boundingBox())!.height;
     const waiting = await height();
     // The player has its address, and nothing of the video yet.
