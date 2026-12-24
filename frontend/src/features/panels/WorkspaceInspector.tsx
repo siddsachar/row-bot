@@ -155,6 +155,8 @@ export type WorkspaceInspectorProps = {
   undo?: ReactNode;
   /** Sandbox changes waiting to be imported, shown in Changes. */
   imports?: ReactNode;
+  /** The imports still have something to say (a result, an error, one to recover). */
+  importsHaveNews?: boolean;
 };
 
 function scopeUnavailable(error: unknown): boolean {
@@ -825,10 +827,13 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
   );
   const policy = current.policy;
   // Commands on this computer write straight to the folder: there is nothing to import, so the
-  // container's rows stay out of the way unless an earlier container run left changes (X9).
+  // container's rows stay out of the way unless an earlier container run left changes (X9), or an
+  // import still has its outcome to tell: the last import leaves none waiting.
   const inContainer = policy.execution_mode === 'docker';
   const showImports =
-    inContainer || (props.repository?.sandbox?.pending_imports ?? 0) > 0;
+    inContainer ||
+    !!props.importsHaveNews ||
+    (props.repository?.sandbox?.pending_imports ?? 0) > 0;
   // A sandbox with its network on runs without it while its network gate can't start.
   const networkNote =
     policy.execution_mode === 'docker' ? current.sandbox_network_note : '';
