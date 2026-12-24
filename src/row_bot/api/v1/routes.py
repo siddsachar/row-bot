@@ -768,6 +768,8 @@ _STATUS.update(
     dict.fromkeys(("knowledge_missing", "knowledge_operation_unavailable"), 404)
 )
 _STATUS["knowledge_unavailable"] = 503
+_STATUS["knowledge_undo_expired"] = 410  # Undo of a forget-by-source ran out (30 days).
+_STATUS["knowledge_forget_too_many"] = 413
 _STATUS.update(
     dict.fromkeys(
         (
@@ -3653,6 +3655,17 @@ def create_router(
         await readable_conversation(conversation_id)
         return await respond(request, dto.ConversationComposer, result)
 
+    @router.post("/conversations/{conversation_id}/attachments/fit")
+    async def attachment_fit(conversation_id: str, request: Request) -> JSONResponse:
+        """How much of each draft file the chat's model would see (H1), for the composer's tiles. Read only."""
+        await session(request, lane="view")
+        body = await _body(request, dto.AttachmentFitRequest, 16 * 1024)
+        await readable_conversation(conversation_id)
+        from row_bot.application.attachment_context import attachment_fit as fit
+
+        result = await call(fit, conversation_id, list(body.attachment_refs), body.model_ref or None)
+        return await respond(request, dto.AttachmentFitView, result)
+
     @router.post("/conversations/{conversation_id}/setting-changes/undo")
     async def undo_setting_change(conversation_id: str, request: Request) -> JSONResponse:
         """The person's Undo on a setting Row-Bot changed: their own action, so nothing is asked."""
@@ -3664,15 +3677,49 @@ def create_router(
         result = await call(undo, conversation_id, body.message_id)
         return await respond(request, dto.SettingChangeUndoResult, result)
 
+    @router.get("/conversations/{conversation_id}/used-memories")
+    async def used_memories(conversation_id: str, request: Request, message_id: str) -> JSONResponse:
+        """The memories one reply used, read when the person opens its details (G2)."""
+        await session(request, lane="view")
+        if not 0 < len(message_id) <= 256:
+            raise ProtocolError("invalid_command", 422)
+        await readable_conversation(conversation_id)
+        from row_bot.application.used_memories import read_used_memories
+
+        result = await call(read_used_memories, conversation_id, message_id)
+        return await respond(request, dto.UsedMemoriesView, result)
+
+    @router.post("/conversations/{conversation_id}/used-memories/hold")
+    async def hold_used_memory_for_review(conversation_id: str, request: Request) -> JSONResponse:
+        """Hold for review on a memory a reply used: it waits in Knowledge's Review, with Undo (G2)."""
+        await session(request, lane="mutation")
+        body = await _body(request, dto.UsedMemoryHoldRequest, 1024)
+        await readable_conversation(conversation_id)
+        from row_bot.application.used_memories import hold_for_review
+
+        result = await call(hold_for_review, conversation_id, body.message_id, body.memory_id)
+        return await respond(request, dto.UsedMemoryHoldResult, result)
+
+    @router.post("/conversations/{conversation_id}/used-memories/hold/undo")
+    async def undo_hold_used_memory(conversation_id: str, request: Request) -> JSONResponse:
+        """Undo Hold for review: the memory comes back exactly as it was, unless it was changed since (G2)."""
+        await session(request, lane="mutation")
+        body = await _body(request, dto.UsedMemoryHoldRequest, 1024)
+        await readable_conversation(conversation_id)
+        from row_bot.application.used_memories import undo_hold_for_review
+
+        result = await call(undo_hold_for_review, conversation_id, body.message_id, body.memory_id)
+        return await respond(request, dto.UsedMemoryHoldResult, result)
+
     @router.post("/conversations/{conversation_id}/saved-memories/undo")
     async def forget_saved_memory(conversation_id: str, request: Request) -> JSONResponse:
         """Undo on the Remembered chip: the person's own action, so nothing is asked (G1)."""
         await session(request, lane="mutation")
-        body = await _body(request, dto.SavedMemoryUndoRequest, 1024)
+        body = await _body(request, dto.SavedMemoryForgetRequest, 1024)
         await readable_conversation(conversation_id)
         from row_bot.application.saved_memory_undo import forget_saved_memory as forget
 
-        result = await call(forget, conversation_id, body.message_id)
+        result = await call(forget, conversation_id, body.message_id, body.revision)
         return await respond(request, dto.SavedMemoryUndoResult, result)
 
     @router.post("/conversations/{conversation_id}/saved-memories/redo")
@@ -8059,6 +8106,8 @@ def create_router(
             "catalog_revision": body.catalog_revision,
             "targets": [item.model_dump(mode="json") for item in body.targets],
         }
+        if body.source is not None:
+            payload["source"] = body.source.model_dump(mode="json")
         result = await call(
             read_knowledge_maintenance_review,
             body.action,
@@ -8116,15 +8165,31 @@ def create_router(
                 str(body.command_id),
             )
 
+        command = body.model_dump(mode="json")
+        if command["payload"].get("source") is None:
+            command["payload"].pop("source", None)
         result = await call(
             execute_knowledge_maintenance_command,
-            body.model_dump(mode="json"),
+            command,
             owner_id=current.id,
             key=key,
             validate=validate_access,
             validate_review=validate_review,
         )
         return await respond(request, dto.KnowledgeMaintenanceReceipt, result)
+
+    @router.post("/knowledge/maintenance/commands/{command_id}/undo")
+    async def knowledge_forget_undo(command_id: UUID, request: Request) -> JSONResponse:
+        """Undo a forget-by-source (5.6 F2): put back exactly what it kept, for 30 days."""
+        current = await session(request, lane="mutation")
+        from row_bot.application.knowledge_commands import undo_forget_source
+
+        result = await call(
+            undo_forget_source,
+            command_id=str(command_id),
+            validate=dispatch_validation(request, current),
+        )
+        return await respond(request, dto.KnowledgeForgetUndoReceipt, result)
 
     @router.get("/knowledge/relations")
     async def knowledge_relations(

@@ -175,7 +175,7 @@ media refresh remains with the landing task.
 
 The domain package composes the owners above; it never replaces them.
 
-- `apps.py` and `apps.json`: curated app identities (104, 98 of them featured and
+- `apps.py` and `apps.json`: curated app identities (108, 100 of them featured and
   ranked), each with jobs, synonyms, example prompts, links, auth, vendor domains
   and GitHub orgs, and the vendor documentation that confirmed it. A record attaches
   only through a reviewed reference (curated recipe, Registry namespace or exact

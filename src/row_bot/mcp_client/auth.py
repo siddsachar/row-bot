@@ -16,6 +16,8 @@ import re
 import socket
 import threading
 import time
+from collections.abc import Mapping
+from types import MappingProxyType
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from uuid import uuid4
 
@@ -296,24 +298,29 @@ _CHANGES = {"write", "edit", "manage", "admin", "delete", "create", "update"}
 _ACCOUNT = {"openid", "profile", "email", "offline_access"}
 
 
-def _reads(name: str) -> bool:
+def reads_only(name: str, declared: Mapping[str, bool]) -> bool:
+    """Whether a scope only reads: as its reviewed way says, else by its name."""
+    if name in declared:
+        return declared[name]
     words = re.split(r"[:./_-]", name.lower())
     return name.lower() in _ACCOUNT or (bool({words[0], words[-1]} & _READS) and not _CHANGES & set(words))
 
 
-def read_scope(scope: str) -> str:
+def read_scope(scope: str, declared: Mapping[str, bool] = MappingProxyType({})) -> str:
     """The reads in a scope list ("read:jira", "search:confluence", "Mail.Read", "gmail.readonly", plus the
     account's own), or "" when it doesn't split: nothing to leave out, or nothing but the account left. A
-    scope Row-Bot can't place counts as a change, so looking things up never asks for it."""
+    scope Row-Bot can't place counts as a change, so looking things up never asks for it. ``declared``: whether
+    each scope the connection's reviewed way describes only reads, whatever the scope is called."""
     names = scope.split()
-    reads = [name for name in names if _reads(name)]
+    reads = [name for name in names if reads_only(name, declared)]
     useful = any(name.lower() not in _ACCOUNT for name in reads)
     return " ".join(reads) if useful and len(reads) < len(names) else ""
 
 
-def limited(listed: str, granted: str) -> bool:
+def limited(listed: str, granted: str, declared: Mapping[str, bool] = MappingProxyType({})) -> bool:
     """Whether a sign-in can only look things up although the server lists changes too."""
-    return bool(read_scope(listed)) and bool(granted.split()) and all(_reads(name) for name in granted.split())
+    return (bool(read_scope(listed, declared)) and bool(granted.split())
+            and all(reads_only(name, declared) for name in granted.split()))
 
 
 class TokenStorage:
@@ -371,10 +378,11 @@ class _SafeSdkLog(logging.Filter):
 
 
 def oauth_provider(url: str, callback_uri: str, storage: TokenStorage, *, redirect=None, callback=None,
-                   client_metadata_url: str | None = None, scope: str = "", read_only: bool = False):
+                   client_metadata_url: str | None = None, scope: str = "", read_only: bool = False,
+                   declared: Mapping[str, bool] = MappingProxyType({})):
     """``scope``: what a reviewed recipe asks for instead of everything the server lists (GitHub lists
     write and admin scopes a read-mostly connection never needs). ``read_only``: otherwise only the reads
-    of what it lists. A sign-in notes on ``storage`` what was listed and asked, to tell if it was limited."""
+    of what it lists (``declared``: see ``read_scope``). A sign-in notes on ``storage`` what was listed and asked, to tell if it was limited."""
     from mcp.client.auth import OAuthClientProvider
     from mcp.shared.auth import OAuthClientMetadata, OAuthMetadata
     public_endpoint(url)
@@ -388,7 +396,7 @@ def oauth_provider(url: str, callback_uri: str, storage: TokenStorage, *, redire
             parts = urlsplit(address)
             query = parse_qsl(parts.query, keep_blank_values=True)
             storage.listed = next((value for key, value in query if key == "scope"), "")
-            storage.asked = scope or (read_only and read_scope(storage.listed)) or storage.listed
+            storage.asked = scope or (read_only and read_scope(storage.listed, declared)) or storage.listed
             query = [(k, v) for k, v in query if k != "scope"] + ([("scope", storage.asked)] if storage.asked else [])
             await ask(urlunsplit(parts._replace(query=urlencode(query))))
     sdk_logger = logging.getLogger("mcp.client.auth.oauth2")

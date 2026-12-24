@@ -2299,6 +2299,7 @@ def _turn_recall(messages: list, max_tokens: int) -> tuple[list[dict], Any]:
     from row_bot.memory_policy import (
         build_auto_recall,
         format_recall_block,
+        in_incognito_chat,
         record_recall_trace,
         touch_selected_memories,
     )
@@ -2357,6 +2358,8 @@ def _turn_recall(messages: list, max_tokens: int) -> tuple[list[dict], Any]:
     trace_started = time.perf_counter()
     record_recall_trace(decision, block_chars=block_chars)
     decision.trace["memory_recall.trace_write_ms"] = round((time.perf_counter() - trace_started) * 1000.0, 3)
+    # The trace names memories: an incognito chat's line carries neither it nor the chat (as the recall log).
+    private = in_incognito_chat(thread_id)
     logger.info(
         "memory auto-recall trace: allowed=%s reason=%s candidates=%d selected=%d block_chars=%d total_ms=%.3f query_build_ms=%s gating_ms=%s retrieve_ms=%s rank_filter_ms=%s format_ms=%s touch_ms=%s trace_write_ms=%s thread_id=%s generation_id=%s provider_id=%s model_ref=%s trace=%s",
         decision.allowed,
@@ -2372,11 +2375,11 @@ def _turn_recall(messages: list, max_tokens: int) -> tuple[list[dict], Any]:
         decision.trace.get("memory_recall.format_ms"),
         decision.trace.get("memory_recall.touch_ms"),
         decision.trace.get("memory_recall.trace_write_ms"),
-        thread_id,
-        _current_generation_id_var.get(""),
+        "incognito" if private else thread_id,
+        "" if private else _current_generation_id_var.get(""),
         recall_provider_id,
         recall_model_ref,
-        decision.trace,
+        {} if private else decision.trace,
     )
     if block_chars and selected:
         # Learning's lessons in use ride this recall (E5): "used N times this month". One path check

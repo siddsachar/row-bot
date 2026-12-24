@@ -997,6 +997,17 @@ def _make_pdf_aware_read_tool(root_dir: str):
                 return _page("\n\n".join(pages), offset, limit)
             except Exception as exc:
                 return f"Error reading PDF '{file_path}': {exc}"
+        elif resolved.suffix.lower() in {".docx", ".epub", ".doc"}:
+            # A paragraph a line, or headed sections: the text an attachment's offset counts in (H1).
+            from row_bot.document_text import DocumentTextError, document_text
+            try:
+                with resolved.open("rb") as handle:
+                    text = document_text(handle, resolved.suffix)
+            except DocumentTextError as exc:
+                return f"Can't read '{file_path}': {exc}"
+            if not text.strip():
+                return f"'{file_path}' contains no text."
+            return _page(text, offset, limit)
         else:
             try:
                 text = text_files.plain_newlines(text_files.decode(resolved.read_bytes(), "replace")[0])
@@ -1008,8 +1019,8 @@ def _make_pdf_aware_read_tool(root_dir: str):
         func=read_file,
         name="workspace_read_file",
         description=(
-            "Read a file in pages of lines: text, PDF, CSV, Excel or JSON (an image gives its size only). A long "
-            "file ends with the offset to read on from."
+            "Read a file in pages: text, PDF, Word, EPUB, CSV, Excel or JSON (an image: its size only). "
+            "A long file ends with the offset to read on from."
         ),
         args_schema=_ReadFileInput,
     )

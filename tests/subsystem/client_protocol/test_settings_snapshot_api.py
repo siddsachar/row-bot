@@ -1104,6 +1104,27 @@ def test_a_search_model_download_that_stopped_says_why_and_that_download_again_c
         "Free some space, then press Download again: what's already downloaded is kept.")
 
 
+def test_settings_says_what_the_search_model_needs_beside_its_own_buttons(api, monkeypatch):
+    """Home and a chat name the page with Download and Repair; on that page the row has them."""
+    from row_bot.application import settings_snapshot
+    from row_bot.data_paths import get_row_bot_data_dir
+
+    client, headers = api[0], api[1]
+    didnt_load = settings_snapshot._INDEX_FAILURE_WORDS["local_model_failed"]
+    for detail, in_place in (
+        (settings_snapshot.MODEL_GONE, " any more. Download it again. Memories are still saved"),
+        (settings_snapshot.MODEL_NOT_YET, " yet. Download it. Memories are still saved"),
+        (settings_snapshot.MODEL_PARTLY_DOWNLOADED, " downloaded. Download finishes it. Memories are still saved"),
+        (didnt_load, " didn't load. Repair it, then Rebuild."),
+    ):
+        monkeypatch.setattr(settings_snapshot, "memory_index_status",
+                            lambda _path, *, model=None, detail=detail: {"state": "missing", "detail": detail})
+        shown = client.get(BASE, headers=headers).json()["documents"]["memory_index"]["detail"]
+        assert in_place in shown and "Settings ›" not in shown
+        elsewhere = settings_snapshot.memory_index_for(get_row_bot_data_dir())["detail"]
+        assert f" in {settings_snapshot.SEARCH_MODEL_PLACE}" in elsewhere
+
+
 def test_set_up_voice_reviews_what_it_downloads_and_runs_once(api, monkeypatch):
     """Set up voice (5.5.1): one reviewed action for what Talk, Dictate and spoken replies still need."""
     from row_bot.application import settings_commands
@@ -1948,6 +1969,49 @@ def test_each_snapshot_owned_page_has_a_reviewed_saved_mutation(
     for part in saved_path:
         saved = saved[part]
     assert saved == value
+
+
+@pytest.mark.parametrize("page", ["models", "documents"])
+def test_the_search_model_is_saved_from_models_or_documents(api, page):
+    """A1: Settings › Models › Search model sends the search model's fields; an older client still sends
+    them from Documents. Either way the one saved file changes, and the review names the page that asked."""
+    client, headers, data, _ = api
+    snapshot = client.get(BASE, headers=headers).json()
+    request = {"settings_revision": snapshot["revision"], "page": page,
+               "field": "embedding.local_model", "value": "nomic-v1.5"}
+    review = _review(client, headers, request)
+    assert review["page"] == page
+    response = _execute(client, headers, request, review)
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "completed"
+    assert json.loads((data / "embedding_config.json").read_text())["local_model"] == "nomic-v1.5"
+    assert response.json()["snapshot"]["documents"]["embedding"]["local_model"] == "nomic-v1.5"
+    # A review from one page doesn't carry out a change sent as the other's.
+    other = "documents" if page == "models" else "models"
+    latest = response.json()["snapshot"]["revision"]
+    again = {**request, "settings_revision": latest, "value": "qwen3-0.6b"}
+    moved = _execute(client, headers, {**again, "page": other}, _review(client, headers, again))
+    assert moved.status_code in {403, 409, 422}, moved.text
+    assert json.loads((data / "embedding_config.json").read_text())["local_model"] == "nomic-v1.5"
+
+
+def test_models_sends_only_the_search_model_s_fields(api, monkeypatch):
+    """The Models page is no back door to other pages' settings, and its actions run like Documents'."""
+    from row_bot.application import settings_commands
+
+    client, headers, data, _ = api
+    revision = client.get(BASE, headers=headers).json()["revision"]
+    for field, value in (("processing_model", ""), ("memory_enabled", False), ("shell.enabled", True)):
+        refused = client.post(BASE + "/review", headers=headers, json={
+            "settings_revision": revision, "page": "models", "field": field, "value": value})
+        assert refused.status_code == 422, field
+    calls = []
+    monkeypatch.setattr(settings_commands, "_run_documents_action", lambda action, root: calls.append(action))
+    request = {"settings_revision": revision, "page": "models", "field": "memory_index.rebuild", "value": True}
+    result = _execute(client, headers, request, _review(client, headers, request))
+    assert result.status_code == 200, result.text
+    assert result.json()["status"] == "completed"
+    assert calls == ["memory_index.rebuild"]
 
 
 def test_removed_trim_search_results_setting_loads_and_is_ignored(api):
