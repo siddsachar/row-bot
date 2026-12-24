@@ -10,6 +10,8 @@ import pytest
 from row_bot import knowledge_views as views
 from tests.fixtures.knowledge_graph import fresh_knowledge_graph
 
+pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
+
 READER = {"model_ref": "model:ollama:qwen3.8:27b", "provider_id": "ollama", "execution_location": "local"}
 
 
