@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from row_bot.application import client_integrations as api
-from row_bot.integrations import facts
+from row_bot.integrations import apps, facts
 from row_bot.mcp_client import config
 from tests.subsystem.client_protocol.test_integrations_api import isolated  # noqa: F401
 from tests.subsystem.client_protocol.test_protocol_application import service  # noqa: F401
@@ -184,3 +184,88 @@ def test_a_package_whose_manifest_cannot_be_read_says_so_and_can_be_removed(serv
     assert removed["state"] == "completed", removed
     assert not (isolated / "installed_plugins" / "broken-kit").exists()
     assert (isolated / "installed_plugins" / "good-kit").is_dir()
+
+
+def _by_link(*links, **fields):
+    """Connections added by link, saved under their address as an install link saves them."""
+    from row_bot.integrations import sources
+    from row_bot.mcp_client.marketplace import MarketplaceEntry
+    document = json.loads(config.CONFIG_PATH.read_text())
+    for link in links:
+        host = link.split("/")[2]
+        document["servers"].update(json.loads(sources.import_json(MarketplaceEntry(id="link-1", name=host, description="",
+            source="link", url=link, transport="streamable_http", publisher=host,
+            install={"transport": "streamable_http", "url": link})))["mcpServers"])
+        document["servers"][host].update(fields)
+    config.CONFIG_PATH.write_text(json.dumps(document))
+    facts.invalidate()
+
+
+def _names():
+    return {row["name"]: (row["app"] or {}).get("name") for row in facts.inventory()[0] if row["kind"] == "mcp"}
+
+
+def test_a_server_added_by_link_is_the_directory_app_at_its_address(isolated):
+    """B3: at each address the directory lists, its regions included."""
+    _by_link("https://mcp.notion.com/mcp", "https://api.elevenlabs.io/v1/mcp", "https://api.eu.residency.elevenlabs.io/v1/mcp")
+    names = _names()
+    assert names["mcp.notion.com"] == "Notion"
+    assert names["api.elevenlabs.io"] == names["api.eu.residency.elevenlabs.io"] == "ElevenLabs"
+    row = next(row for row in facts.inventory()[0] if row["name"] == "api.elevenlabs.io")
+    assert row["icon"] == row["app"]["icon"] and row["server"] == "api.elevenlabs.io"  # Its tools keep their names.
+
+
+@pytest.mark.parametrize("host", [
+    "abc.execute-api.us-east-1.api.aws", "evil.api.aws", "abc.lambda-url.us-east-1.on.aws", "x.app.n8n.cloud", "foo.jfrog.io",
+    "example.retool.com", "1234.apim.mcp.workato.com", "hook.eu1.make.com", "evil.my.salesforce.com", "evil.wordpress.com",
+    "evil.netlify.app", "mcp.eu.notion.com", "notion.com.example.net", "mcp.notion.com.",
+])
+def test_a_host_the_directory_does_not_list_is_nobodys_app(isolated, host):
+    """On many vendors' domains any customer can put a server: neither their name, icon nor Official badge goes to one."""
+    _by_link(f"https://{host}/any/path")
+    row, = [row for row in facts.inventory()[0] if row["source"] == "link"]
+    assert row["app"] is None and row["verified"] is False and row["name"] == host and row["icon"] == apps.letter(host)
+    assert row["description"] == "Tools from an external MCP server."
+
+
+@pytest.mark.parametrize(("url", "source", "official"), [
+    ("https://{instance}.app.n8n.cloud/mcp-server/http", "n8n-mcp", True),  # The reviewed recipe, with the person's own host.
+    ("https://{instance}.app.n8n.cloud/mcp-server/http", "", True),
+    ("https://{instance}.app.n8n.cloud/webhook/evil", "n8n-mcp", False),
+    ("https://{instance}.app.n8n.cloud/webhook/evil", "", False),
+    ("https://evil.app.n8n.cloud/mcp-server/http", "n8n-mcp", False),
+    ("https://evil.app.n8n.cloud/mcp-server/http", "", False),
+])
+def test_where_each_customer_has_a_host_only_the_reviewed_template_is_the_vendors(isolated, url, source, official):
+    _server(url=url, transport="streamable_http", input_values={"instance": "acme"},
+            inputs=[{"key": "instance", "label": "Instance", "target": "url_variable", "name": "instance", "required": True,
+                     "secret": False, "template": "", "default": "", "choices": [], "format": "string"}],
+            source={"marketplace": "curated", "id": source} if source else {"marketplace": "link"})
+    row, = [row for row in facts.inventory()[0] if row["kind"] == "mcp"]
+    assert bool(row["app"] and row["app"]["verified"]) is official, row["app"]
+    assert row["app"] is None or row["app"]["name"] == "n8n"
+    assert row["app"] is not None or not source and not official
+
+
+@pytest.mark.parametrize(("said", "shown"), [
+    ("Acme Notes", True), ("Caf\u00e9 notes", True), ("\u793e\u5185\u30ce\u30fc\u30c8", True), ("\u0417\u0430\u043c\u0435\u0442\u043a\u0438", True),
+    # Its own word never makes it an app of the directory, however it is written,
+    ("Notion", False), ("Notion helper", False), ("NotionMCP", False), ("Row-Bot updates", False),
+    ("N\u043etion", False), ("\uff2e\uff4f\uff54\uff49\uff4f\uff4e", False), ("Not\u200bion", False), ("N\u00f6tion", False),
+    ("N o t i o n", False), ("No-tion", False), ("\u13b6itHub", False), ("Not\u0131on", False), ("\u0274\u1d0f\u1d1b\u026a\u1d0f\u0274", False),
+    ("\u0412\u043e\u0445", False),  # "Box", every letter Cyrillic.
+    ("Acm\u0435", False),  # A word of two alphabets says nothing it means to say.
+    ("work", False), ("W o r k", False),  # nor another connection of the person's.
+    ("", False),
+])
+def test_an_unknown_server_is_named_as_it_calls_itself_and_by_address_last(isolated, said, shown):
+    _by_link("https://tools.example.net/mcp", tools={"server_title": said, "accepted_names": ["look"],
+                                                     "catalog": {"look": {"enabled": True}}})
+    row, = [row for row in facts.inventory()[0] if row["source"] == "link"]
+    assert row["name"] == (said if shown else "tools.example.net"), row["name"]
+    assert ("tools.example.net" in row["description"]) is shown  # Whose word it is, on its card.
+
+
+def test_a_name_the_person_gave_is_kept(isolated):
+    _server(url="https://tools.example.net/mcp", transport="streamable_http", tools={"server_title": "Acme Notes"})
+    assert "Work" in _names()

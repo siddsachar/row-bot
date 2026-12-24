@@ -64,7 +64,9 @@ def _name(item: dict) -> str:
 def _shown(items: list[dict]) -> list[str]:
     """How the composer names each app: its app's name, or "App (connection)" when two share one."""
     names = [_name(item) for item in items]
-    return [(name if names.count(name) == 1 else f"{name} ({item['name']})")[:128] for item, name in zip(items, names)]
+    # A connection added by link may carry its server's own name: its address tells it from another.
+    kept = [item["name"] if item.get("app") or item.get("parent_id") else item.get("server") or item["name"] for item in items]
+    return [(name if names.count(name) == 1 else f"{name} ({own})")[:128] for name, own in zip(names, kept)]
 
 
 def _not_in_chats(row: dict) -> str:
