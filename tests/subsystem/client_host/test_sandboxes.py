@@ -570,6 +570,20 @@ def test_an_unnamed_sandbox_is_the_sandbox_never_the_sandbox_sandbox(fake_proces
         "Sandbox", "Test sandbox", "Invoice trial sandbox"]
 
 
+def test_each_unnamed_sandbox_gets_a_name_of_its_own_and_a_typed_name_stays(fake_process, home):
+    """A second unnamed one isn't a second "Sandbox": it is "Sandbox 2", and one from a pack is numbered the same
+    way. A name the person typed is kept as typed, even one another sandbox has."""
+    from row_bot.sandbox_packs import PACKS
+
+    pack = next(key for key in PACKS if key != "empty")
+    names = [sandboxes.create("").name, sandboxes.create("  ").name, sandboxes.create("").name]
+    assert names == ["Sandbox", "Sandbox 2", "Sandbox 3"]
+    assert [sandboxes.create("", pack).name, sandboxes.create("", pack).name] == [PACKS[pack], f"{PACKS[pack]} 2"]
+    assert sandboxes.create("sandbox").name == "sandbox"
+    assert sandboxes.create("").name == "Sandbox 4"
+    assert sorted(item.name for item in sandboxes.list_sandboxes()).count("Sandbox 2") == 1
+
+
 def test_a_starting_point_holds_no_secret_and_needs_room_for_its_copy(fake_process, home, monkeypatch):
     """What a backup leaves out (keys, channel and app sign-ins, the browser's cookies) is never in it; a drive
     without room refuses before anything stops."""
