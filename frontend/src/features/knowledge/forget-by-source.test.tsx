@@ -118,6 +118,10 @@ it('counts what Row-Bot learned from the chat first, forgets it reviewed, and Un
     source: { kind: 'chat', id: 'chat-a' },
   });
   expect(confirm).toHaveTextContent('This also forgets 2 links learned there.');
+  // Said plainly: a person forgetting for privacy must know a copy stays for 30 days.
+  expect(confirm).toHaveTextContent(
+    'A copy is kept for 30 days so you can bring them back, then it’s deleted.',
+  );
   const listed = within(confirm).getByRole('list', {
     name: 'Memories to forget',
   });

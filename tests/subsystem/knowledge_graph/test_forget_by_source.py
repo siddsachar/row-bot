@@ -131,6 +131,36 @@ def test_undo_puts_back_rows_links_and_recall_stamps_exactly(client):
     assert full_rows(kg) == before
 
 
+def test_the_kept_copy_is_only_for_undo_and_nothing_reads_it(client):
+    """A person forgetting for privacy is told a copy stays 30 days: recall, search, Knowledge, Dream Cycle and
+    an export never see what the copy holds, only Undo does."""
+    import zipfile
+    from io import BytesIO
+
+    from row_bot.application import memory_export
+
+    _, kg, _ = client
+    gone = learned(kg, "Private clinic appointment", "chat-a")
+    kept = learned(kg, "Kept fact", "chat-b")
+    run(client, review(client, "chat", "chat-a"))
+
+    copy = next(kg._forget_folder().iterdir())
+    assert "Private clinic appointment" in copy.read_text(encoding="utf-8")  # the copy Undo needs, and only it
+    assert kg.get_entity(gone["id"]) is None  # recall's search results come back through this read
+    assert kg.find_by_subject("fact", "Private clinic appointment") is None
+    assert not kg.search_entities("clinic")  # keyword recall and Knowledge's search
+    assert [item["id"] for item in kg.list_entities(limit=100_000)] == [kept["id"]]  # Knowledge and Dream Cycle
+    conn = kg._get_conn()
+    try:
+        assert not conn.execute("SELECT 1 FROM entities_fts WHERE entity_id=?", (gone["id"],)).fetchall()
+    finally:
+        conn.close()
+    exported = memory_export.build_memory_export()
+    with zipfile.ZipFile(BytesIO(exported.data)) as bundle:
+        text = "".join(bundle.read(name).decode("utf-8") for name in bundle.namelist())
+    assert exported.exported == 1 and "clinic" not in text and "Kept fact" in text
+
+
 def test_a_change_since_the_review_forgets_nothing_and_keeps_no_copy(client, monkeypatch):
     _, kg, _ = client
     learned(kg, "First fact", "chat-a")

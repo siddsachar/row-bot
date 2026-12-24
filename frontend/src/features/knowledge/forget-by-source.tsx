@@ -108,7 +108,7 @@ export function useForgetBySource(): (
           (count > 0 && linkCount > 0
             ? `This also forgets ${links(linkCount)} learned there. `
             : '') +
-          'Row-Bot won’t recall them again. You can undo this right after.',
+          'Row-Bot won’t recall them again. A copy is kept for 30 days so you can bring them back, then it’s deleted.',
         content: <ForgetReviewDetails review={review} from={from} />,
         confirmLabel: `Forget ${what}`,
         returnFocusTo: opener ?? null,
