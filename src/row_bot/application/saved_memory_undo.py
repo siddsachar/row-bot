@@ -124,9 +124,10 @@ def _project_gone(entity: dict) -> bool:
         return True
 
 
-def forget_saved_memory(conversation_id: str, message_id: str) -> dict[str, str]:
-    """Undo one memory a save step added; {status, message, subject}."""
+def forget_saved_memory(conversation_id: str, message_id: str, revision: str) -> dict[str, str]:
+    """Undo one memory a save step added, as the chip showed it (*revision*); {status, message, subject}."""
     import row_bot.knowledge_graph as kg
+    from row_bot.knowledge_views import read_saved_entity_detail
 
     saved = _saved_in(conversation_id, message_id)
     if saved.action != "added":
@@ -141,6 +142,10 @@ def forget_saved_memory(conversation_id: str, message_id: str) -> dict[str, str]
             return {"status": "gone", "subject": saved.subject[:256],
                     "message": f"{_start(saved.subject)} isn't saved any more."[:512]}
         subject = str(entity.get("subject") or saved.subject)[:256]
+        if read_saved_entity_detail(saved.memory_id).revision != revision:
+            # Edited since (here or elsewhere): never forget words the person hasn't seen on the chip.
+            return {"status": "changed", "subject": subject,
+                    "message": f"{_start(subject)} changed since. Check it, then Undo again."[:512]}
         # Each link once (a link to itself is listed both ways), every column kept for restore_entities.
         relations = {relation["id"]: dict(relation)
                      for relation in kg.get_relations(saved.memory_id, direction="both")}
@@ -171,7 +176,9 @@ def restore_saved_memory(conversation_id: str, message_id: str) -> dict[str, str
             # scoped to a project that no longer exists.
             return {"status": "unavailable", "subject": subject,
                     "message": f"{_start(subject)} can't be brought back: its project was deleted since."[:512]}
-        if kg.get_entity(held.entity["id"]) is None:
-            kg.restore_entities([held.entity], held.relations, recall=held.recall)
+        if kg.get_entity(held.entity["id"]) is not None:
+            return {"status": "unavailable", "subject": subject,
+                    "message": f"{_start(subject)} is already saved again, so nothing was brought back."[:512]}
+        kg.restore_entities([held.entity], held.relations, recall=held.recall)
     return {"status": "restored", "subject": subject,
             "message": f"'{subject[:200]}' is back." if subject else "The memory is back."}

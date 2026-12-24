@@ -27,7 +27,7 @@ MODELS = {name: getattr(schemas, name) for name in (
     "IntegrationResolveRequest", "IntegrationSettleRequest",
     "IntegrationAttribution", "IntegrationSourceStatus", "IntegrationSearchRequest",
     "Command", "Event", "Handshake", "Problem", "Outcome", "ResourceBinding",
-    "PreviewContract", "CommandReceipt", "AttachmentView", "SessionProof",
+    "PreviewContract", "CommandReceipt", "AttachmentView", "AttachmentFitRequest", "AttachmentCut", "AttachmentFitView", "SessionProof",
     "ConversationView", "ConversationPage", "ConversationActionSnapshot", "ConversationActionReviewRequest",
     "ConversationActionReview", "ConversationActionCommand", "ConversationActionReceipt",
     "BrowserTab", "BrowserPaneState", "BrowserFrame", "BrowserInputEvent", "BrowserInput", "BrowserInputResult",
@@ -43,7 +43,7 @@ MODELS = {name: getattr(schemas, name) for name in (
     "NativeTerminalOpenRequest", "NativeTerminalExternalRequest", "NativeTerminalView", "NativeTerminalInput",
     "NativeTerminalResize",
     "NativeTerminalFrame", "NativeTerminalOutput", "NativeTerminalChanged", "NativeTerminalClosed",
-    "StreamReset", "LazyContent", "SearchPage", "ConversationWorkspace", "ConversationComposer", "ConversationComposerQuery", "SlashCommandRead", "SlashCommandResult", "SettingChangeUndoRequest", "SettingChangeUndoResult", "SavedMemoryUndoRequest", "SavedMemoryUndoResult", "GuidePageView", "ResourceChoicePage",
+    "StreamReset", "LazyContent", "SearchPage", "ConversationWorkspace", "ConversationComposer", "ConversationComposerQuery", "SlashCommandRead", "SlashCommandResult", "SettingChangeUndoRequest", "SettingChangeUndoResult", "SavedMemoryForgetRequest", "SavedMemoryUndoRequest", "SavedMemoryUndoResult", "UsedMemory", "UsedMemoriesView", "UsedMemoryHoldRequest", "UsedMemoryHoldResult", "GuidePageView", "ResourceChoicePage",
     "DelegatedRun", "DelegatedActivityView",
     "ContextUsageView", "ConversationOpenView", "ProviderStatusSnapshot", "ProviderLiveSnapshot", "ProviderCatalogRefresh", "ProviderRuntimeProbe", "ClaudeCodeInstallRequest", "ClaudeCodeInstallState", "ClaudeSignInOpenRequest", "ClaudeSignInView", "ClaudeSignInOutput", "CachedModelPage", "ModelsSettingsState", "ModelSurfaceMutation", "ModelContextMutation", "LocalModelContextChoice", "LocalModelContextSettings", "LocalModelThinkingSettings", "LocalModelReplyLimitSettings", "LocalModelSamplingValues", "LocalModelSamplingCard", "LocalModelSamplingSettings", "LocalModelSettingsView", "LocalModelSettingsMutation", "LocalModelReloadRequest", "ModelVisibilityMutation", "ModelVisibilityState", "AgentRuntimeSettingsState", "ModelCatalogSummary", "ModelCameraList", "TaskSummaryPage", "TaskDeliverySnapshot", "ToolCatalogPage",
     "SettingsSnapshot", "SettingsMutationRequest", "SettingsMutationReview", "SettingsMutationCommand", "SettingsMutationReceipt", "TrackerEntryPage", "GitHubAccessSnapshot", "GitHubAccessCommand", "GitHubAccessReceipt", "AccountAuthSnapshot", "AccountAuthCommand", "AccountAuthReceipt",
@@ -89,7 +89,7 @@ MODELS = {name: getattr(schemas, name) for name in (
     "LearningSnapshot", "LearningTraining", "LearningDownload", "LearningHardware", "LearningModelSearch", "LearningConversation", "LearningLessonPage", "LearningCommand", "LearningReceipt", "LearningVersionDetails",
     "KnowledgeEditorState", "KnowledgeReviewRequest", "KnowledgeReview", "KnowledgeReceipt",
     "KnowledgeGraphSnapshot", "BackgroundProcessView", "BackgroundProcessPage", "BackgroundProcessOutput", "RecordingView", "RecordingPage", "VideoEditView", "VideoEditPage", "VideoScene", "VideoSceneWrite", "VideoVersionView", "VideoBrand", "AppearancePreference", "VideoExportView", "RowBotSandboxView", "RowBotSandboxPage", "WatchWorkflowDraft", "WatchView", "WaitView", "WaitPage", "WatchCreate", "WatchControl", "ProactiveAction", "ProactiveMomentView", "ProactiveMomentPage", "ProactiveEvidence", "ProactiveActivityEntry", "ProactiveMomentDetail", "ProactiveFeedback", "ProactiveActivityPage", "ProactiveLevelView", "ProactiveSourceView", "ProactiveKindView", "ProactiveRuleView", "ProactiveSettingsView", "ProactiveSettingsChange", "ProactiveRuleWrite", "ProactiveDraftView", "ProactiveDraftPage", "ProactiveBoundary", "ProactiveBoundaryNoted", "ProactiveKindCounts", "ProactiveDraftSendCard", "ProactiveDraftEdit", "ProactiveDraftSendAnswer", "ProactiveDraftSendOutcome", "ProactivePreviewItem", "ProactivePreviewLevel", "ProactivePreview", "RowBotSandboxCreate", "RowBotSandboxLink", "RowBotSandboxDiagnostics", "RowBotSandboxItem", "RowBotSandboxItems", "RowBotSandboxBring", "RowBotSandboxBrought", "RowBotSandboxKeepRequest", "RowBotSandboxKeepView", "VideoProjectExport", "VideoProjectView", "VideoProjectChange", "VideoProjectRestore", "VideoSceneApproval", "DeliveryView", "DeliveryPage", "PageDecisionView", "PageView", "PagePage", "MediaItem", "MediaPage", "MediaTagsWrite", "MediaTags", "OutputVersionView", "OutputView", "OutputCounts", "OutputPage", "PageTheme", "PageFrameRequest", "PageFrame", "AttachmentFrame", "PageStateWrite", "PageDecisionWrite", "WorkspaceFolderPage", "SandboxJobView", "SandboxJobPage", "SandboxStatusView", "SandboxStartPayload", "LocalAddressGrantView", "LocalAddressPage", "MonitorSnapshot", "MonitorLogs", "SystemDiagnosis", "SystemDiagnosisSettings", "DiagnosticsCopy", "InstallCountSnapshot", "InstallCountChoice", "InstallCountDeletion", "UpdateRelease", "UpdateEngineView", "UpdateHostRequest", "UpdateHostView", "UpdateHeldBack", "UpdateSnapshot", "UpdateCommand", "UpdateReceipt", "MigrationScanRequest", "MigrationSource", "MigrationSources", "MigrationPreviewSummary", "MigrationPreviewItem", "MigrationPreview", "MigrationApplyReviewRequest", "MigrationApplyReview", "MigrationApplyCommand", "MigrationFailedItem", "MigrationReplacedKey", "MigrationKeyRestoreRequest", "MigrationApplyReceipt", "OnboardingSnapshot", "OnboardingCommand", "OnboardingReceipt", "LocalRuntimeSnapshot", "LocalModelRuntimeView", "LocalModelInstallRequest", "LocalModelRemoveRequest", "SettingsDownloadsView", "SpeechModelsView", "SpeechModelInstallRequest", "SpeechModelRemoveRequest", "LocalServersSnapshot", "LocalServerConnectRequest", "LocalServerConnection", "ModelTestResult", "ProviderKeyCheckRequest", "ProviderKeyCheck", "DreamRunRequest", "DreamRunReview", "DreamRunCommand", "DreamRunReceipt", "PaymentsLinkView", "PaymentsAllowanceView", "PaymentsRecordView", "PaymentsView", "PaymentsSettingsChange", "PaymentsPause", "PaymentsAllowanceWrite", "PaymentsLinkSignIn",
-    "KnowledgeMaintenanceRequest", "KnowledgeMaintenanceReview", "KnowledgeMaintenanceCommand", "KnowledgeMaintenanceReceipt",
+    "KnowledgeMaintenanceRequest", "KnowledgeMaintenanceReview", "KnowledgeMaintenanceCommand", "KnowledgeMaintenanceReceipt", "KnowledgeForgetUndoReceipt", "KnowledgeForgetCopies", "KnowledgeForgetCopyDeleted",
     "KnowledgeRelationPage", "KnowledgeRelationReviewRequest", "KnowledgeRelationReview", "KnowledgeRelationReceipt",
     "SubscriptionAccountsSnapshot", "SubscriptionFlowSnapshot", "SubscriptionActionReview",
     "SubscriptionActionRequest", "SubscriptionActionResult", "SubscriptionActionReceipt", "SubscriptionQuiescence", "OpenRouterSignIn",
@@ -388,6 +388,9 @@ OPERATIONS = (
     ("post", "/knowledge/maintenance/review", "KnowledgeMaintenanceRequest", "KnowledgeMaintenanceReview"),
     ("get", "/knowledge/maintenance/commands/{command_id}", None, "KnowledgeMaintenanceReceipt"),
     ("post", "/knowledge/maintenance/commands", "KnowledgeMaintenanceCommand", "KnowledgeMaintenanceReceipt"),
+    ("post", "/knowledge/maintenance/commands/{command_id}/undo", None, "KnowledgeForgetUndoReceipt"),
+    ("get", "/knowledge/forget-copies", None, "KnowledgeForgetCopies"),
+    ("delete", "/knowledge/maintenance/commands/{command_id}/copy", None, "KnowledgeForgetCopyDeleted"),
     ("get", "/knowledge/relations", None, "KnowledgeRelationPage"),
     ("post", "/knowledge/relations/review", "KnowledgeRelationReviewRequest", "KnowledgeRelationReview"),
     ("get", "/knowledge/relations/commands/{command_id}", None, "KnowledgeRelationReceipt"),
@@ -652,9 +655,13 @@ OPERATIONS = (
     ("get", "/conversations/{conversation_id}/history", None, "TranscriptPage"),
     ("get", "/conversations/{conversation_id}/workspace", None, "ConversationWorkspace"),
     ("post", "/conversations/{conversation_id}/composer/query", "ConversationComposerQuery", "ConversationComposer"),
+    ("post", "/conversations/{conversation_id}/attachments/fit", "AttachmentFitRequest", "AttachmentFitView"),
     ("post", "/conversations/{conversation_id}/composer/command", "SlashCommandRead", "SlashCommandResult"),
     ("post", "/conversations/{conversation_id}/setting-changes/undo", "SettingChangeUndoRequest", "SettingChangeUndoResult"),
-    ("post", "/conversations/{conversation_id}/saved-memories/undo", "SavedMemoryUndoRequest", "SavedMemoryUndoResult"),
+    ("get", "/conversations/{conversation_id}/used-memories", None, "UsedMemoriesView"),
+    ("post", "/conversations/{conversation_id}/used-memories/hold", "UsedMemoryHoldRequest", "UsedMemoryHoldResult"),
+    ("post", "/conversations/{conversation_id}/used-memories/hold/undo", "UsedMemoryHoldRequest", "UsedMemoryHoldResult"),
+    ("post", "/conversations/{conversation_id}/saved-memories/undo", "SavedMemoryForgetRequest", "SavedMemoryUndoResult"),
     ("post", "/conversations/{conversation_id}/saved-memories/redo", "SavedMemoryUndoRequest", "SavedMemoryUndoResult"),
     ("get", "/guides/page", None, "GuidePageView"),
     ("get", "/conversations/{conversation_id}/open", None, "ConversationOpenView"),
@@ -1081,12 +1088,21 @@ export const getWorkspace = (base: string, proof: SessionProof, conversation: st
   jsonRequest(base, `/conversations/${id(conversation)}/workspace`, 'ConversationWorkspace', proof, 'GET', undefined, undefined, signal);
 export const queryComposer = (base: string, proof: SessionProof, conversation: string, body: ConversationComposerQuery, signal?: AbortSignal): Promise<ConversationComposer> =>
   jsonRequest(base, `/conversations/${id(conversation)}/composer/query`, 'ConversationComposer', proof, 'POST', body, undefined, signal);
+/** How much of each draft file the chat's model would see (H1): read only, nothing is sent. */
+export const fitAttachments = (base: string, proof: SessionProof, conversation: string, body: AttachmentFitRequest, signal?: AbortSignal): Promise<AttachmentFitView> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/attachments/fit`, 'AttachmentFitView', proof, 'POST', body, undefined, signal);
 export const readComposerCommand = (base: string, proof: SessionProof, conversation: string, body: SlashCommandRead, signal?: AbortSignal): Promise<SlashCommandResult> =>
   jsonRequest(base, `/conversations/${id(conversation)}/composer/command`, 'SlashCommandResult', proof, 'POST', body, undefined, signal);
 export const undoSettingChange = (base: string, proof: SessionProof, conversation: string, body: SettingChangeUndoRequest, signal?: AbortSignal): Promise<SettingChangeUndoResult> =>
   jsonRequest(base, `/conversations/${id(conversation)}/setting-changes/undo`, 'SettingChangeUndoResult', proof, 'POST', validateWire<SettingChangeUndoRequest>('SettingChangeUndoRequest', body), undefined, signal);
-export const forgetSavedMemory = (base: string, proof: SessionProof, conversation: string, body: SavedMemoryUndoRequest, signal?: AbortSignal): Promise<SavedMemoryUndoResult> =>
-  jsonRequest(base, `/conversations/${id(conversation)}/saved-memories/undo`, 'SavedMemoryUndoResult', proof, 'POST', validateWire<SavedMemoryUndoRequest>('SavedMemoryUndoRequest', body), undefined, signal);
+export const getUsedMemories = (base: string, proof: SessionProof, conversation: string, message_id: string, signal?: AbortSignal): Promise<UsedMemoriesView> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/used-memories` + query({message_id}), 'UsedMemoriesView', proof, 'GET', undefined, undefined, signal);
+export const holdUsedMemoryForReview = (base: string, proof: SessionProof, conversation: string, body: UsedMemoryHoldRequest, signal?: AbortSignal): Promise<UsedMemoryHoldResult> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/used-memories/hold`, 'UsedMemoryHoldResult', proof, 'POST', validateWire<UsedMemoryHoldRequest>('UsedMemoryHoldRequest', body), undefined, signal);
+export const undoHoldUsedMemory = (base: string, proof: SessionProof, conversation: string, body: UsedMemoryHoldRequest, signal?: AbortSignal): Promise<UsedMemoryHoldResult> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/used-memories/hold/undo`, 'UsedMemoryHoldResult', proof, 'POST', validateWire<UsedMemoryHoldRequest>('UsedMemoryHoldRequest', body), undefined, signal);
+export const forgetSavedMemory = (base: string, proof: SessionProof, conversation: string, body: SavedMemoryForgetRequest, signal?: AbortSignal): Promise<SavedMemoryUndoResult> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/saved-memories/undo`, 'SavedMemoryUndoResult', proof, 'POST', validateWire<SavedMemoryForgetRequest>('SavedMemoryForgetRequest', body), undefined, signal);
 export const restoreSavedMemory = (base: string, proof: SessionProof, conversation: string, body: SavedMemoryUndoRequest, signal?: AbortSignal): Promise<SavedMemoryUndoResult> =>
   jsonRequest(base, `/conversations/${id(conversation)}/saved-memories/redo`, 'SavedMemoryUndoResult', proof, 'POST', validateWire<SavedMemoryUndoRequest>('SavedMemoryUndoRequest', body), undefined, signal);
 export const getGuidePage = (base: string, proof: SessionProof, route: string, signal?: AbortSignal): Promise<GuidePageView> =>
@@ -2094,6 +2110,12 @@ export const getKnowledgeMaintenanceReceipt = (base: string, proof: SessionProof
   jsonRequest(base, `/knowledge/maintenance/commands/${id(command)}`, 'KnowledgeMaintenanceReceipt', proof, 'GET', undefined, undefined, signal);
 export const sendKnowledgeMaintenance = (base: string, proof: SessionProof, command: KnowledgeMaintenanceCommand, signal?: AbortSignal): Promise<KnowledgeMaintenanceReceipt> =>
   jsonRequest(base, '/knowledge/maintenance/commands', 'KnowledgeMaintenanceReceipt', proof, 'POST', validateWire('KnowledgeMaintenanceCommand', command), command.command_id, signal);
+export const undoKnowledgeForget = (base: string, proof: SessionProof, command: string, signal?: AbortSignal): Promise<KnowledgeForgetUndoReceipt> =>
+  jsonRequest(base, `/knowledge/maintenance/commands/${id(command)}/undo`, 'KnowledgeForgetUndoReceipt', proof, 'POST', undefined, undefined, signal);
+export const getKnowledgeForgetCopies = (base: string, proof: SessionProof, source: KnowledgeForgetSource, signal?: AbortSignal): Promise<KnowledgeForgetCopies> =>
+  jsonRequest(base, '/knowledge/forget-copies' + query({kind: source.kind, source_id: source.id}), 'KnowledgeForgetCopies', proof, 'GET', undefined, undefined, signal);
+export const deleteKnowledgeForgetCopy = (base: string, proof: SessionProof, command: string, signal?: AbortSignal): Promise<KnowledgeForgetCopyDeleted> =>
+  jsonRequest(base, `/knowledge/maintenance/commands/${id(command)}/copy`, 'KnowledgeForgetCopyDeleted', proof, 'DELETE', undefined, undefined, signal);
 export const getKnowledgeRelations = (base: string, proof: SessionProof, entity: string, cursor?: string, signal?: AbortSignal): Promise<KnowledgeRelationPage> =>
   jsonRequest(base, '/knowledge/relations' + query({entity_id:entity, cursor}), 'KnowledgeRelationPage', proof, 'GET', undefined, undefined, signal);
 export const reviewKnowledgeRelation = (base: string, proof: SessionProof, body: KnowledgeRelationReviewRequest, signal?: AbortSignal): Promise<KnowledgeRelationReview> =>

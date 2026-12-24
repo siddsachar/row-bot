@@ -125,6 +125,29 @@ describe('settings navigation metadata', () => {
     ).toBe('/settings/apps?view=advanced');
     // Providers merged into Models: its links land on the connections.
     expect(settingsHref('providers')).toBe('/settings/models#connections');
+    // The search model moved from Documents to Models (A1): its old rows land on it.
+    expect(settingsHref('documents', 'embedding')).toBe(
+      '/settings/models#search-model',
+    );
+    expect(settingsHref('documents', '#search-model-files')).toBe(
+      '/settings/models#search-model-files',
+    );
+    expect(settingsHref('documents', 'embedding.local_model')).toBe(
+      '/settings/models#search-model',
+    );
+    expect(settingsHref('documents', 'document-upload')).toBe(
+      '/settings/documents#document-upload',
+    );
+    expect(settingsLink('/settings/documents#embedding')).toEqual({
+      to: '/settings/models#search-model',
+      label: 'Models › Search model',
+    });
+    expect(
+      settingsLink('/app-v2/settings/documents#search-model-files'),
+    ).toEqual({
+      to: '/settings/models#search-model-files',
+      label: 'Models › Search model files',
+    });
     // Accounts and channels are apps: their old pages and rows open the app.
     expect(settingsHref('accounts', 'google')).toBe('/settings/apps/google');
     expect(settingsHref('gmail')).toBe('/settings/apps/google');

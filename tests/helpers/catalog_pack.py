@@ -62,9 +62,11 @@ def write_signed(key, *, version: str, release_version: str = "9.8.7") -> dict:
 def refuse(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Run the app on as if it had started with its catalog refused and none kept. The caller clears
     ``catalog_readers()`` afterwards."""
+    from row_bot.integrations import apps
     from row_bot.mcp_client import marketplace, registry_signals, registry_snapshot
     nothing = pack.Pack("refused", (tmp_path / "nothing").joinpath, reason="pack_signature_invalid")
     monkeypatch.setattr(pack, "current", lambda: nothing)
+    monkeypatch.setattr(apps, "_PATH", pack.part("apps.json"))
     monkeypatch.setattr(registry_snapshot, "SHIPPED", pack.part("registry_snapshot.jsonl.xz"))
     monkeypatch.setattr(registry_signals, "SHIPPED", pack.part("registry_signals.json.xz"))
     monkeypatch.setattr(marketplace, "CATALOG_PATH", pack.part("recommended_servers.json"))
@@ -76,7 +78,7 @@ def refuse(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
 def catalog_readers() -> tuple:
     """What reads a part of the pack once and remembers it."""
     from row_bot.integrations import apps, brokers, icons, sources
-    return apps.catalog, apps.digest, brokers.app_names, icons.marks, sources.featured_skills
+    return apps.catalog, apps.digest, apps.way_at, brokers.app_names, icons.marks, sources.featured_skills
 
 
 def use_package(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, key) -> Path:

@@ -974,3 +974,74 @@ test('a long error in a Settings row leaves its description readable', async ({
     }
   }
 });
+
+test('the search model is a Models default, and an old Documents link lands on it (A1)', async ({
+  page,
+}, info) => {
+  // Counts as a profile with saved memories and documents has them.
+  await page.route('**/api/v1/settings/snapshot', async (route) => {
+    const response = await route.fetch();
+    const snapshot = await response.json();
+    snapshot.knowledge.availability = 'available';
+    snapshot.knowledge.entities = 312;
+    snapshot.documents.indexed_documents = 4;
+    await route.fulfill({ response, json: snapshot });
+  });
+  // Documents keeps one row for search, which opens it in Models.
+  await page.goto('/app-v2/settings/documents');
+  const moved = page.getByRole('link', { name: 'Open in Models', exact: true });
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await moved.scrollIntoViewIfNeeded();
+    await screenshot(page, info, `documents-search-model-moved-${appearance}`);
+  }
+  await page.emulateMedia({ colorScheme: 'light' });
+  await moved.click();
+  await expect(page).toHaveURL(/\/app-v2\/settings\/models#search-model$/);
+  // An old link to the row lands on it too.
+  await page.goto('/app-v2/settings/documents#embedding');
+  await expect(page).toHaveURL(/\/app-v2\/settings\/models#search-model$/);
+  const row = page.locator('[data-setting-anchor="search-model"]');
+  const model = row.getByLabel('Search model', { exact: true });
+  await expect(model).toBeVisible();
+  await expect(row).toContainText('Finds your memories and documents.');
+  await expect(
+    page.getByRole('radiogroup', { name: 'Search runs' }),
+  ).toBeVisible();
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await row.scrollIntoViewIfNeeded();
+    await screenshot(page, info, `models-search-model-${appearance}`);
+  }
+  await page.emulateMedia({ colorScheme: 'light' });
+  await assertNoOverflow(page);
+
+  // Another model asks first, with what it rebuilds; Cancel keeps the saved one.
+  const saved = await model.inputValue();
+  const other = (
+    await model
+      .locator('option')
+      .evaluateAll((options) =>
+        options.map((option) => (option as HTMLOptionElement).value),
+      )
+  ).find((value) => value !== saved)!;
+  await model.selectOption(other);
+  const ask = page.getByRole('group', { name: 'Confirm Search model' });
+  await expect(ask).toContainText(
+    "Search for your 312 memories and 4 documents has to be rebuilt with the new model, on this computer. Until then they're found by their words.",
+  );
+  await screenshot(page, info, 'models-search-model-asks');
+  await accessibility(page, info, 'models-search-model-asks');
+  await ask.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(model).toHaveValue(saved);
+
+  // Index health waits under Search index. The model isn't downloaded here, so the memory index offers
+  // Download (a rebuild couldn't work without it); the document index offers Rebuild.
+  await page.locator('[data-setting-anchor="search-index"] summary').click();
+  await expect(
+    page.getByRole('button', { name: 'download search model for memories' }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Rebuild document index' }),
+  ).toBeVisible();
+});

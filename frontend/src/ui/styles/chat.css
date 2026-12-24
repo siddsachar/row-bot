@@ -2147,6 +2147,67 @@ button.conversation-waiting-chip:hover {
 .transcript-working-files .transcript-cards {
   margin-top: 4px;
 }
+/* One quiet line under the reply (G2): one quiet line under the reply, opened on demand;
+   each memory with Hold for review and Open. */
+.used-memories {
+  margin-top: 8px;
+}
+.used-memories > .disclosure-summary {
+  width: fit-content;
+  min-height: 28px;
+  padding-inline-end: 6px;
+  color: var(--text-muted);
+  font-size: var(--text-12);
+}
+.used-memories > .disclosure-summary:hover {
+  color: var(--text-secondary);
+}
+.used-memories-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.used-memories-note {
+  margin: 4px 0;
+  color: var(--text-muted);
+  font-size: var(--text-12);
+}
+.used-memories-list {
+  display: grid;
+  gap: 4px;
+  max-width: 560px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.used-memories-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 2px 4px 2px 12px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 10px;
+  background: var(--surface-raised);
+}
+.used-memories-subject {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text-primary);
+  font-size: var(--text-14);
+  overflow-wrap: anywhere;
+}
+.used-memories-list small {
+  flex: none;
+  color: var(--text-muted);
+  font-size: var(--text-12);
+}
+.used-memories-list li[data-state='deleted'] {
+  background: none;
+}
+.used-memories-list li[data-state='deleted'] .used-memories-subject {
+  color: var(--text-muted);
+}
 .working-media-grid {
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 160px), 1fr));
   margin: 8px 0 4px;
@@ -4362,6 +4423,13 @@ button.attachment-tile-face:hover {
 .attachment-tile-text small {
   color: var(--text-muted);
   font-size: var(--text-12);
+}
+.attachment-tile-text small[data-cut] {
+  color: var(--status-warning-text);
+}
+/* Room for "Sees 1–939 of 2,400 paragraphs". */
+.attachment-tile[data-cut] .attachment-tile-face {
+  max-width: 280px;
 }
 .attachment-tile[data-state='failed'] .attachment-tile-face {
   padding-inline-end: 44px;

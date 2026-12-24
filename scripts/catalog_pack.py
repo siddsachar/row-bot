@@ -5,6 +5,7 @@
     python scripts/catalog_pack.py sign --key <file>        sign the parts for this version and its candidates (release machine only)
     python scripts/catalog_pack.py verify                   what the release gate runs: signed, whole, recent, for this version
     python scripts/catalog_pack.py develop                  mark the catalog as a development one, between releases
+    python scripts/catalog_pack.py fix-line-endings         an older Windows checkout: the catalog files as releases ship them
     python scripts/catalog_pack.py new-key --out <file>     once: make the release key (docs/RELEASING.md)
 
 The key never enters CI or the repository: ``new-key`` and ``sign`` refuse to run in CI or with a key
@@ -96,12 +97,30 @@ def next_version(now: datetime, previous: str) -> str:
     return f"{today}.{(pack.order(previous) + (1,))[3] + 1}"
 
 
+def windows_line_endings(locate: Callable[[str], Path]) -> list[str]:
+    """The text parts with Windows line endings: a checkout made before .gitattributes gave them LF keeps its old copies."""
+    return [name for name in pack.PARTS if name.endswith(".json") and locate(name).is_file() and b"\r" in locate(name).read_bytes()]
+
+
+def _line_endings_problem(names: list[str]) -> str:
+    return (f"{', '.join(names)} {'has' if len(names) == 1 else 'have'} Windows line endings, but releases ship LF: run "
+            "`uv run python scripts/catalog_pack.py fix-line-endings` (it changes nothing else)")
+
+
+def fix_line_endings(locate: Callable[[str], Path]) -> list[str]:
+    """Give those parts LF, keeping every other byte, so an edit not committed yet is kept too."""
+    names = windows_line_endings(locate)
+    for name in names:
+        locate(name).write_bytes(locate(name).read_bytes().replace(b"\r\n", b"\n").replace(b"\r", b"\n"))
+    return names
+
+
 def build_manifest(locate: Callable[[str], Path], *, version: str, release: str, captured_at: float) -> dict:
+    if names := windows_line_endings(locate):
+        raise Refused(_line_endings_problem(names))
     parts = {}
     for name, (_folder, expected) in pack.PARTS.items():
         data = locate(name).read_bytes()
-        if name.endswith(".json") and b"\r" in data:
-            raise Refused(f"{name} has Windows line endings, but releases ship it with LF: delete it and run `git checkout -- <file>`")
         schema = part_schema(name, data)
         if schema != expected:
             raise Refused(f"{name} has schema {schema}, but the app reads {expected} (pack.PARTS)")
@@ -223,6 +242,8 @@ def check(*, now: float | None = None, warn: Callable[[str], None] = lambda line
     from row_bot.integrations import apps, brokers, icons, sources
     from row_bot.mcp_client import marketplace, registry_signals, registry_snapshot
     now, problems = time.time() if now is None else now, []
+    if names := windows_line_endings(pack.shipped):  # First: a signed catalog's files don't match with them either.
+        return [_line_endings_problem(names)]
     if pack.current().state not in {"development", "signed"}:
         return [f"the signed catalog no longer matches its files ({pack.current().reason}); run "
                 "`python scripts/catalog_pack.py develop`"]
@@ -329,6 +350,7 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("sign").add_argument("--key", type=Path, required=True, help="the encrypted key file")
     commands.add_parser("verify").add_argument("--version", default="", help="default: src/row_bot/version.py's")
     commands.add_parser("develop")
+    commands.add_parser("fix-line-endings")
     commands.add_parser("new-key").add_argument("--out", type=Path, required=True, help="where to write the key file")
     args = parser.parse_args(argv)
     try:
@@ -352,6 +374,8 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "verify":
             manifest = verify_release(args.version or release_version())
             print(f"Catalog {manifest['version']} is signed and intact, for Row-Bot {manifest['release']}")
+        elif args.command == "fix-line-endings":
+            print("Now with LF: " + (", ".join(fix_line_endings(pack.shipped)) or "nothing to change"))
         elif args.command == "develop":
             develop(pack.shipped_manifest())
             print("The app catalog is marked as a development one; a release needs it signed again")

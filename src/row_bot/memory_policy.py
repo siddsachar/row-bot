@@ -806,8 +806,27 @@ def touch_selected_memories(decision: MemoryRecallDecision) -> None:
         logger.debug("Failed to touch selected recalled memories", exc_info=True)
 
 
+def in_incognito_chat(thread_id: object) -> bool:
+    """Whether the recall ran in an incognito chat (an unreadable chat store counts as incognito)."""
+    if not isinstance(thread_id, str) or not thread_id:
+        return False
+    try:
+        from row_bot.threads import incognito_state
+
+        return bool(incognito_state(thread_id).incognito)
+    except Exception:
+        logger.debug("Could not read whether a chat is incognito", exc_info=True)
+        return True
+
+
 def record_recall_trace(decision: MemoryRecallDecision, *, block_chars: int = 0) -> None:
-    """Append a compact recall decision trace for debugging UX outcomes."""
+    """Append a compact recall decision trace for debugging UX outcomes.
+
+    An incognito chat's recall is never written: the shared log (Activity, a memory's uses) would tie the
+    memories to that chat. The chat's own turn record still lists what its replies used.
+    """
+    if in_incognito_chat(decision.trace.get("thread_id")):
+        return
     try:
         path = Path(_RECALL_TRACE_FILE)
         path.parent.mkdir(parents=True, exist_ok=True)

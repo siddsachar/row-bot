@@ -180,6 +180,7 @@ import {
   useChatTeach,
   useLearningChatMenu,
 } from '../learning/chat-learning';
+import { useForgetChatMenu } from '../knowledge/forget-by-source';
 import { publicBlockText } from './TranscriptBlocks';
 import {
   answerStreaming,
@@ -203,6 +204,7 @@ import {
   cardKey,
   liveCards,
   TranscriptCards,
+  UnlistedRecordings,
   WorkingFilesRow,
   type CardActions,
 } from './TranscriptCards';
@@ -486,6 +488,8 @@ export default function Conversation({
   // Learning (preview): Teach on replies and failed steps, the chat menu's item.
   const learningChat = useChatTeach(id);
   const learningMenuItem = useLearningChatMenu();
+  // What Row-Bot learned from this chat, forgotten after a count (5.6 F2).
+  const forgetMenuItem = useForgetChatMenu(id);
   const historyReady =
     Boolean(id) && !state.loadingConversation && state.conversation?.id === id;
   // Incognito (N11): its mark in the header, its words in the composer, its
@@ -3161,6 +3165,7 @@ export default function Conversation({
         title: state.conversation?.id === id ? state.conversation.title : '',
         incognito,
       })}
+      forgetMenu={id ? forgetMenuItem({ id, incognito }) : []}
       onOpenSuggestion={(suggestion) => {
         onPanel(suggestion.descriptor);
         controller.dismissSuggestion(suggestion);
@@ -3297,6 +3302,12 @@ export default function Conversation({
     shown.working.media.length + shown.working.cards.length
       ? shown.working
       : undefined;
+  // Every card the transcript has: a recording running with none shows at
+  // its foot (5.6).
+  const transcriptCards = new Set([
+    ...settledCards,
+    ...[...shown.cards, ...shown.working.cards].map(cardKey),
+  ]);
   const cardCommands: Omit<CardActions, 'resource' | 'conversationId'> = {
     open: resourcePanel,
     rename: async (bindingId, name) => {
@@ -4391,7 +4402,8 @@ export default function Conversation({
                         void projectActions.adoptChatSettings(project, id),
                     }
                   : null;
-              return [move, adopt, item].filter(
+              const forget = id ? forgetMenuItem({ id, incognito }) : [];
+              return [move, adopt, item, ...forget].filter(
                 (entry): entry is MenuAction => entry !== null,
               );
             })()}
@@ -4683,6 +4695,9 @@ export default function Conversation({
                     </div>
                   </div>
                 )}
+              {id && !state.history && (
+                <UnlistedRecordings conversation={id} shown={transcriptCards} />
+              )}
               {unanswered && (
                 // A stop can land after queued guidance was delivered: say so
                 // instead of leaving the last message silently unanswered.
@@ -5035,6 +5050,8 @@ export default function Conversation({
                   )}
                   <ComposerAttachments
                     attachments={draft.attachments}
+                    conversation={id}
+                    modelRef={controls?.model_selection?.model_ref}
                     uploads={pendingUploads}
                     retryDisabled={attachBlocked}
                     onRemove={(reference) =>
