@@ -19,7 +19,7 @@ An adapter subclasses `Source`:
 | `access` | `local` (shipped data), `snapshot` (a shipped copy that updates), `public` (a live catalog) or `unavailable`. |
 | `eligibility` | `eligible`, `explicit_only`, `auth_required`, `contract_unresolved` or `unsupported`. Decided on the server; a source that isn't eligible or `explicit_only` only reports its status. |
 | `network` | `none` (never contacts anything) or `explicit` (contacts its catalog only for an explicit online search or an update). |
-| `search(Search) -> Found` | Returns rows for `search.query`. Must honour `search.refresh` (true only for **Search online catalogs**), `search.cancelled` and `search.validate`. |
+| `search(Search) -> Found` | Returns rows for `search.query`. Must honour `search.refresh` (true only for **Refresh catalogs** and, for skills, **Search online catalogs**). An app or plugin source reads its whole list and never sends `search.query`, because the page says so. Must also honour `search.cancelled` and `search.validate`. |
 | `lookup(reference)` | Resolves one entry from local data only, for its page and its install plan. |
 | `update(cancelled)` | Only for `network = "explicit"`: refreshes the source's local copy and returns a small summary, or raises. A failed update keeps what the source had. |
 | `listed()` | False hides the source on this computer, as Windows connectors do where Windows doesn't have them. |
@@ -41,7 +41,7 @@ An adapter subclasses `Source`:
 ## Passive Reads
 
 - **Searching, browsing and opening a page are passive.** They read shipped data, the local index and saved results, and nothing else. They launch no program, install nothing and send nothing.
-- **Only two things contact a catalog:** an explicit **Search online catalogs** (`POST /api/v1/integrations/items/search` with `refresh`), and an update, chosen by the person or by the schedule they turned on. Each search runs a source under an 8-second deadline.
+- **Only two things contact a catalog:** an explicit **Refresh catalogs**, or **Search online catalogs** for skills (`POST /api/v1/integrations/items/search` with `refresh`), and an update, chosen by the person or by the schedule they turned on. Each search runs a source under an 8-second deadline.
 - **Updates fetch through `integrations/safe.py`**: https only, reviewed hosts or public addresses, per-hop redirect checks, size and time caps. Registry icons are fetched only during an update and re-encoded locally; rendering never fetches.
 - **A catalog listing grants nothing.** Eligibility is decided on the server, and nothing runs before the person agrees to an install plan.
 

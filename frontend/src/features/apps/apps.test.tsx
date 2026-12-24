@@ -318,7 +318,7 @@ it('says where a local app runs: this computer here, the Row-Bot server elsewher
   );
 });
 
-it('puts your apps first, attention first, and only searches online when asked', async () => {
+it('puts your apps first, attention first, and only refreshes catalogs when asked', async () => {
   const integrationItems = vi.fn(async ({ scope }: { scope: string }) =>
     scope === 'installed'
       ? page([
@@ -368,9 +368,11 @@ it('puts your apps first, attention first, and only searches online when asked',
     ),
   );
   expect(searchIntegrationItems).not.toHaveBeenCalled();
-  fireEvent.click(
-    await screen.findByRole('button', { name: 'Search online catalogs' }),
-  );
+  const refresh = await screen.findByRole('button', {
+    name: 'Refresh catalogs',
+  });
+  expect(refresh).toHaveAccessibleDescription(/What you typed isn’t sent/);
+  fireEvent.click(refresh);
   await waitFor(() =>
     expect(searchIntegrationItems).toHaveBeenCalledWith(
       expect.objectContaining({ query: 'notes', refresh: true, kind: 'app' }),
@@ -481,6 +483,54 @@ it('a result opened while the search is settling stays open', async () => {
   }
 });
 
+it.each([
+  ['/settings/apps?q=pdf', 'Skills'],
+  ['/settings/skills?q=pdf', 'Apps'],
+])(
+  'says what leaves by what is searched, not by the page (%s, then %s)',
+  async (path, other) => {
+    const searchIntegrationItems = vi.fn(async () => page([]));
+    show(path, {
+      integrationItems: vi.fn(async () => page([])),
+      searchIntegrationItems,
+    });
+    const filters = await screen.findByRole('group', { name: 'Filters' });
+    const button = (name: string) =>
+      screen.queryAllByRole('button', { name })[0];
+    const says = () => {
+      if (button('Search online catalogs')) {
+        expect(button('Refresh catalogs')).toBeUndefined();
+        expect(button('Search online catalogs')).toHaveAccessibleDescription(
+          /may get what you typed/,
+        );
+        return 'skill';
+      }
+      expect(button('Refresh catalogs')).toHaveAccessibleDescription(
+        /What you typed isn’t sent/,
+      );
+      return 'app';
+    };
+    expect(says()).toBe(other === 'Skills' ? 'app' : 'skill');
+    fireEvent.click(within(filters).getByRole('button', { name: other }));
+    expect(says()).toBe(other === 'Skills' ? 'skill' : 'app');
+    fireEvent.click(
+      button(
+        other === 'Skills' ? 'Search online catalogs' : 'Refresh catalogs',
+      )!,
+    );
+    await waitFor(() =>
+      expect(searchIntegrationItems).toHaveBeenCalledWith(
+        expect.objectContaining({
+          kind: other === 'Skills' ? 'skill' : 'app',
+          refresh: true,
+        }),
+      ),
+    );
+    fireEvent.click(within(filters).getByRole('button', { name: 'Plugins' }));
+    expect(says()).toBe('app');
+  },
+);
+
 it('offers a way on when nothing matches', async () => {
   show('/settings/apps?q=zzz', {
     integrationItems: vi.fn(async () => page([])),
@@ -490,7 +540,7 @@ it('offers a way on when nothing matches', async () => {
   });
   const state = empty.closest('.empty-state') as HTMLElement;
   expect(
-    within(state).getByRole('button', { name: 'Search online catalogs' }),
+    within(state).getByRole('button', { name: 'Refresh catalogs' }),
   ).toBeVisible();
   expect(
     within(state).getByRole('button', { name: 'Add from link or file' }),
