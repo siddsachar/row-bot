@@ -229,6 +229,13 @@ export function useTaskEditValue<T>(
   return [value, set];
 }
 
+/**
+ * Why a workflow editor didn't open: Row-Bot isn't connected (yet, or any more),
+ * the page is closing, the request names no workflow it can open, or eight
+ * already hold unsaved changes. Logged as `task_editor_refused:<reason>`.
+ */
+export type TaskEditRefusal = 'disconnected' | 'closing' | 'invalid' | 'full';
+
 export function createTaskEditSessions(
   controller: ClientController,
   { capacity = 8 }: { capacity?: number } = {},
@@ -247,7 +254,8 @@ export function createTaskEditSessions(
   >();
   let selected: string | null = null,
     full = false,
-    disposed = false;
+    disposed = false,
+    refused: TaskEditRefusal | null = null;
   const auth = () => {
     const h = controller.getSnapshot().handshake;
     return h
@@ -270,8 +278,15 @@ export function createTaskEditSessions(
       canDiscard: boolean;
     }[];
     capacity: boolean;
+    /** Why the last request to open an editor was refused, until one opens or the editor closes. */
+    refused: TaskEditRefusal | null;
   };
-  let snapshot: View = { selected: null, drafts: [], capacity: false };
+  let snapshot: View = {
+    selected: null,
+    drafts: [],
+    capacity: false,
+    refused: null,
+  };
   function notify() {
     snapshot = {
       selected: selected ? (entries.get(selected) ?? null) : null,
@@ -292,6 +307,7 @@ export function createTaskEditSessions(
           };
         }),
       capacity: full,
+      refused,
     };
     listeners.forEach((listener) => listener());
   }
@@ -320,15 +336,22 @@ export function createTaskEditSessions(
     },
   ): TaskEditEntry | null {
     sync();
+    // A refusal says why, never silently (the click that did nothing).
+    const refuse = (reason: TaskEditRefusal) => {
+      console.warn(`task_editor_refused:${reason}`);
+      refused = reason;
+      if (!disposed) notify();
+      return null;
+    };
+    if (disposed) return refuse('closing');
+    if (!authentication) return refuse('disconnected');
     if (
-      disposed ||
-      !authentication ||
       !['task', 'settings'].includes(kind) ||
       taskId.length > 128 ||
       (kind !== 'task' && !taskId) ||
       (seed && (kind !== 'task' || taskId))
     )
-      return null;
+      return refuse('invalid');
     // A seeded new workflow is its own draft, beside any other new one.
     const key = JSON.stringify(
       seed ? [kind, taskId, seed.key] : [kind, taskId],
@@ -344,8 +367,7 @@ export function createTaskEditSessions(
       }
       if (entries.size >= capacity) {
         full = true;
-        notify();
-        return null;
+        return refuse('full');
       }
       const editOwner: TaskCommandOwner<TaskSaveResult> = { pending: null };
       const settingsOwner: TaskCommandOwner<TaskSettingsSnapshot> = {
@@ -377,6 +399,7 @@ export function createTaskEditSessions(
     }
     selected = key;
     full = false;
+    refused = null;
     notify();
     return entry;
   }
@@ -391,6 +414,7 @@ export function createTaskEditSessions(
     getSnapshot: () => snapshot,
     close() {
       selected = null;
+      refused = null;
       notify();
     },
     discard(key = selected) {
