@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import importlib
+import itertools
 import json
 import logging
 import os
@@ -12,6 +13,7 @@ import pathlib
 import shutil
 import threading
 import uuid
+from collections import Counter
 from copy import deepcopy
 from collections.abc import Callable, Iterable, Iterator
 from datetime import UTC, datetime
@@ -1087,31 +1089,71 @@ def _hash_file(path: pathlib.Path) -> str:
 class DocumentRebuildRefused(ValueError):
     """Why a rebuild stopped with search left as it was, in plain words, and what the person can do."""
 
-    def __init__(self, *, vault_on: bool, vault_found: bool):
-        if vault_on and not vault_found:
+    def __init__(self, missing: Iterable[str] = (), *, vault_found: bool = True):
+        names = sorted({_short_name(name) for name in missing}, key=str.casefold)
+        if not vault_found:
             self.detail = "Row-Bot can't find your wiki vault's folder, so search was left as it was."
             self.fix = "Connect its drive, or choose the folder again in Settings › Memory."
+        elif not names:
+            self.detail = "The wiki vault has no copies Row-Bot can read, so search was left as it was."
+            self.fix = "Put readable copies back in the vault's raw folder, then rebuild."
         else:
-            self.detail = "The wiki vault has no readable copies of your documents, so search was left as it was."
-            # Adding a document that is still in the library again is skipped as a duplicate, and copies nothing.
-            again = "remove each document and add it again, then rebuild."
-            self.fix = again.capitalize() if vault_on else f"Turn on the wiki vault in Settings › Memory, {again}"
+            shown = names[:_NAMES_SHOWN]
+            more = len(names) - len(shown)
+            said = ", ".join(f"“{name}”" for name in shown) + (f" and {more} more" if more else "")
+            self.detail = f"Row-Bot has no readable copy of {said}, so search was left as it was."
+            # Adding a document that is still in the library again is skipped as a duplicate, so removing comes first.
+            self.fix = ("Remove it in Knowledge › Documents, then rebuild. If you still have the file, add it again."
+                        if len(names) == 1 else
+                        "Remove them in Knowledge › Documents, then rebuild. If you still have the files, add them again.")
         super().__init__(f"{self.detail} {self.fix}")
 
 
+_NAMES_SHOWN = 3
+
+
+def _short_name(name: str) -> str:
+    plain = " ".join(str(name).split())
+    return plain if len(plain) <= 40 else f"{plain[:25].rstrip()}…{plain[-12:].lstrip()}"
+
+
+class _UnreadableCopy(ValueError):
+    """One copy of a document has no text Row-Bot can read; another copy may."""
+
+
+def _copy_chunks(path: pathlib.Path, metadata: dict[str, Any]) -> Iterator[Document]:
+    """A copy's chunks, with a failure to read it told apart from one of the search model."""
+    try:
+        yield from iter_document_chunks(path, metadata)
+    except Exception as exc:
+        raise _UnreadableCopy(path.name) from exc
+
+
+def _readable(path: pathlib.Path) -> bool:
+    try:
+        return next(_copy_chunks(path, {}), None) is not None
+    except _UnreadableCopy:
+        return False
+
+
 def rebuild_vector_store_from_vault() -> int:
-    """Boundedly rebuild the vault's raw copies into an atomic shard directory.
+    """Rebuild the index of every document in the library, and of the person's own files in the vault's ``raw``.
+
+    Each document is read from its copy in the vault, or from the source Row-Bot keeps of it (only while its size and
+    hash match the record). Every document in the library is in the new index, or this raises
+    ``DocumentRebuildRefused``. The new index is built aside and published in one step, so a refusal, a failure or a
+    crash leaves the old one in use.
 
     Each keeps its document's id, so removing the document finds it. The copy of a document the person removed is
-    left out: Remove all kept those in ``raw`` before 5.6, and a copy they edited stays there.
-
-    Returns 0, with an empty index, when there are no documents at all. When the library has some and the vault has
-    no copy of them, it raises ``DocumentRebuildRefused`` and leaves the index as it is."""
+    left out: Remove all kept those in ``raw`` before 5.6, and a copy they edited stays there. A document added
+    while this runs stays in search. Returns how many documents the index has: 0 when there are none at all."""
     from row_bot.document_index import (
         build_unpublished_document,
         initialize_index,
         publish_document,
+        read_corpus_manifest,
         remove_document_shard,
+        replace_corpus,
     )
 
     try:
@@ -1121,91 +1163,132 @@ def rebuild_vector_store_from_vault() -> int:
     except Exception:
         raw_dir, vault_on = DATA_DIR / "vault" / "raw", False
 
+    service = DocumentJobService(DATA_DIR)
+    removed, removed_ids = service.removed_stored_names(), service.removed_document_ids()
+    everything = service.list_document_records()
+    records = [row for row in everything if str(row["document_id"]) not in removed_ids]
+    recorded = Counter(str(row["stored_name"]) for row in everything)
+    own_files = [path for path in sorted(raw_dir.iterdir() if raw_dir.is_dir() else (),
+                                         key=lambda item: item.name.casefold())
+                 if path.is_file() and path.suffix.lower() in DocumentLoader.supported_file_types
+                 and path.name not in recorded and path.name not in removed]
+    # In search without a record: read from the vault by a rebuild on another computer, say.
+    known = {str(row["document_id"]) for row in records} | {job.id for job in service.list_jobs()}
+    unlisted = [entry for entry in read_corpus_manifest(DOCUMENT_INDEX_DIR)["documents"]
+                if entry.get("document_id") not in known and entry.get("stored_name") not in recorded.keys() | removed]
+    vault_found = raw_dir.parent.is_dir()
+
+    # Which copy of each document can be read, before the search model does any work.
+    missing: list[str] = []
+    copies: dict[str, list[pathlib.Path]] = {}
+    for row in records:
+        vault_copy = raw_dir / str(row["stored_name"])
+        # An edited copy counts as the document's, unless another document has had the same stored name: then only
+        # its bytes tell whose it is.
+        shared = recorded[vault_copy.name] > 1 or vault_copy.name in removed
+        found = [vault_copy] if (vault_copy.is_file()
+                                 and (not shared or _hash_file(vault_copy) == row["content_sha256"])
+                                 and _readable(vault_copy)) else []
+        kept = service.kept_source(row)
+        if kept is not None and (found or _readable(kept)):
+            found.append(kept)
+        copies[str(row["document_id"])] = found
+        if not found:
+            missing.append(str(row["original_name"]))
+    # Documents from before the library kept records are known only by name, and only the vault has them.
+    listed_names = {str(row["original_name"]) for row in everything}
+    in_vault = {path.name for path in own_files}
+    missing += [name for name in sorted(_strict_names(PROCESSED_FILES_PATH) - listed_names)
+                if pathlib.Path(name).name not in in_vault]
+    if (missing or unlisted) and not vault_found and (vault_on or unlisted):
+        raise DocumentRebuildRefused(missing, vault_found=False)
+    if missing:
+        raise DocumentRebuildRefused(missing)
+
     rebuild_id = uuid.uuid4().hex
     temp_root = DOCUMENT_INDEX_DIR.with_name(f"{DOCUMENT_INDEX_DIR.name}.rebuild-{rebuild_id}")
     temp_work = DATA_DIR / "document_ingestion" / "work" / f"rebuild-{rebuild_id}"
-    initialize_index(temp_root)
-    service = DocumentJobService(DATA_DIR)
-    ids = {str(row["stored_name"]): str(row["document_id"]) for row in service.list_document_records()}
-    removed = service.removed_stored_names()
-    published: dict[str, str] = {}
-    # Documents from before the library kept records are known only by these.
-    library = bool(ids) or VECTOR_STORE_DIR.exists() or bool(_strict_names(PROCESSED_FILES_PATH))
-    tried = indexed = 0
-    try:
-        copies = raw_dir.iterdir() if raw_dir.is_dir() else ()
-        for path in sorted(copies, key=lambda item: item.name.casefold()):
-            if not path.is_file() or path.suffix.lower() not in DocumentLoader.supported_file_types:
-                continue
-            if path.name in removed:
-                continue
-            tried += 1
-            content_hash = _hash_file(path)
-            document_id = ids.get(path.name) or uuid.uuid5(
-                uuid.NAMESPACE_URL, f"row-bot:{path.name}:{content_hash}").hex
-            original_name = path.name
-            metadata_path = raw_dir / ".metadata" / f"{path.name}.json"
-            metadata = {}
-            try:
-                metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
-            except (FileNotFoundError, json.JSONDecodeError, OSError, TypeError):
-                pass
-            original_name = str(metadata.get("original_name") or original_name)
-            chunks = iter_document_chunks(
-                path,
-                {
-                    "source": original_name,
-                    "original_name": original_name,
-                    "stored_name": path.name,
-                    "document_id": document_id,
-                    "content_sha256": content_hash,
-                },
+    published: dict[str, str] = {}  # Each document's stored name by its id.
+
+    def index(document_id: str, stored_name: str, original_name: str, content_hash: str, path: pathlib.Path) -> bool:
+        work_document_dir = temp_work / document_id
+        if work_document_dir.exists():
+            shutil.rmtree(work_document_dir)
+        try:
+            chunks = _copy_chunks(path, {
+                "source": original_name,
+                "original_name": original_name,
+                "stored_name": stored_name,
+                "document_id": document_id,
+                "content_sha256": content_hash,
+            })
+            first = next(chunks, None)
+            if first is None:
+                raise _UnreadableCopy(path.name)
+            manifest = build_unpublished_document(
+                document_id=document_id,
+                original_name=original_name,
+                stored_name=stored_name,
+                content_sha256=content_hash,
+                chunks=itertools.chain([first], chunks),
+                work_document_dir=work_document_dir,
+                embedding=get_embedding_model(),
+                embedding_metadata=active_embedding_metadata(),
             )
-            work_document_dir = temp_work / document_id
+        except _UnreadableCopy:
+            logger.warning("A document's copy has no text that can be read: %s", path.name)
+            return False
+        publish_document(work_document_dir, manifest, index_root=temp_root)
+        published[document_id] = stored_name
+        return True
+
+    try:
+        initialize_index(temp_root)
+        for row in records:
+            document_id, stored_name = str(row["document_id"]), str(row["stored_name"])
+            if not any(index(document_id, stored_name, str(row["original_name"]), _hash_file(path), path)
+                       for path in copies[document_id]):
+                missing.append(str(row["original_name"]))
+        for path in own_files:
+            content_hash = _hash_file(path)
             try:
-                manifest = build_unpublished_document(
-                    document_id=document_id,
-                    original_name=original_name,
-                    stored_name=path.name,
-                    content_sha256=content_hash,
-                    chunks=chunks,
-                    work_document_dir=work_document_dir,
-                    embedding=get_embedding_model(),
-                    embedding_metadata=active_embedding_metadata(),
-                )
-            except ValueError:
-                logger.warning("No valid text content found in vault copy: %s", path)
-                continue
-            publish_document(work_document_dir, manifest, index_root=temp_root)
-            published[path.name] = document_id
-            indexed += 1
-        if indexed == 0 and (tried or library):
-            raise DocumentRebuildRefused(vault_on=vault_on, vault_found=raw_dir.parent.is_dir())
+                metadata = json.loads((raw_dir / ".metadata" / f"{path.name}.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                metadata = None
+            named = metadata.get("original_name") if isinstance(metadata, dict) else None
+            document_id = uuid.uuid5(uuid.NAMESPACE_URL, f"row-bot:{path.name}:{content_hash}").hex
+            if not index(document_id, path.name, str(named or path.name), content_hash, path) and (
+                    path.name in {pathlib.Path(name).name for name in _strict_names(PROCESSED_FILES_PATH)}):
+                missing.append(path.name)
+        if missing or (not published and (own_files or VECTOR_STORE_DIR.exists())):
+            raise DocumentRebuildRefused(missing)
 
         with _removal_lock:
-            # What the person removed while this ran must not come back with it.
-            for name in service.removed_stored_names() & published.keys():
-                remove_document_shard(published[name], index_root=temp_root)
-                indexed -= 1
-            if (temp_root / "retired").exists():
-                shutil.rmtree(temp_root / "retired")
-            backup = None
-            if DOCUMENT_INDEX_DIR.exists():
-                backup = DOCUMENT_INDEX_DIR.with_name(
-                    f"{DOCUMENT_INDEX_DIR.name}.rebuild-backup-{rebuild_id}"
-                )
-                file_replace.replace(DOCUMENT_INDEX_DIR, backup)
-            try:
-                file_replace.replace(temp_root, DOCUMENT_INDEX_DIR)
-            except Exception:
-                if backup is not None and backup.exists() and not DOCUMENT_INDEX_DIR.exists():
-                    file_replace.replace(backup, DOCUMENT_INDEX_DIR)
-                raise
+            # What the person removed while this ran must not come back with it, and what they added must stay.
+            removed, removed_ids = service.removed_stored_names(), service.removed_document_ids()
+            listed = {str(row["document_id"]) for row in records}
+            for document_id in [item for item, name in published.items()
+                                if item in removed_ids or (item not in listed and name in removed)]:
+                remove_document_shard(document_id, index_root=temp_root)
+                del published[document_id]
+            current = [row for row in service.list_document_records() if str(row["document_id"]) not in removed_ids]
+            adding = {job.id for job in service.list_jobs()
+                      if job.status in {"indexing", "searchable", "extracting"} and job.id not in removed_ids}
+            added = {str(row["document_id"]): str(row["original_name"]) for row in current
+                     if str(row["document_id"]) not in published}
+            total = replace_corpus(
+                temp_root,
+                index_root=DOCUMENT_INDEX_DIR,
+                backup_root=DOCUMENT_INDEX_DIR.with_name(f"{DOCUMENT_INDEX_DIR.name}.rebuild-backup-{rebuild_id}"),
+                keep=adding | added.keys(),
+                required=added.keys(),
+                refused=lambda ids: DocumentRebuildRefused(added[item] for item in ids),
+            )
         _recoverable_retire(VECTOR_STORE_DIR, "legacy-backup")
         clear_processed_files()
         global _vector_store
         _vector_store = None
-        return indexed
+        return total
     finally:
         if temp_root.exists():
             shutil.rmtree(temp_root)

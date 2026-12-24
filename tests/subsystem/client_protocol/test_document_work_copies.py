@@ -109,6 +109,9 @@ def test_rebuilding_search_works_without_any_processing_copy(library, tmp_path, 
     wiki_vault.set_enabled(True)
     monkeypatch.setattr(wiki_vault, "is_enabled", lambda: True)  # The providers fixture keeps it off.
     client, owner = library
+    for name, value in (("DATA_DIR", owner.data_dir), ("VECTOR_STORE_DIR", owner.data_dir / "vector_store"),
+                        ("PROCESSED_FILES_PATH", owner.data_dir / "processed_files.json")):
+        monkeypatch.setattr(documents, name, value)  # An earlier test may have bound them to its own folder.
     batch = add(client, owner, ["field-guide.txt"], through=work)
     (job,) = owner.list_jobs(batch)
     assert job.status == "completed" and not (owner.work_root / job.id).exists()

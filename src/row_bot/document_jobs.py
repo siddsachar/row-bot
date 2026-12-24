@@ -1118,6 +1118,14 @@ class DocumentJobService:
             ).fetchone()
         return self.get_removal(str(row["id"])) if row else None
 
+    def removed_document_ids(self) -> set[str]:
+        """Every document the person asked to remove, however far the removal got."""
+        with contextlib.closing(self._connect()) as conn:
+            removals = conn.execute("SELECT target, snapshot FROM document_removals").fetchall()
+        return {str(target) for row in removals
+                for target in (json.loads(row["snapshot"]).get("documents") or []
+                               if row["target"] == "*" else [row["target"]])}
+
     def removed_stored_names(self) -> set[str]:
         """Row-Bot's own names (``collision_safe_stored_name``) for every document the person asked to remove,
         however far the removal got. A document added again has a new name."""
@@ -1245,6 +1253,10 @@ class DocumentJobService:
             if expected_hash and self._source_hash(retired) != expected_hash:
                 raise DocumentJobError("Retained source differs from its saved hash; preserve for review")
             return retired
+        if not present and not pending:
+            # Nothing is left to keep. Stopping here would leave a document nobody could remove or add again.
+            logger.warning("A removed document's source was already gone")
+            return None
         if len(present) != 1:
             raise DocumentJobError("Retained source is missing or ambiguous; preserve for review")
         source = present[0]
@@ -1267,6 +1279,19 @@ class DocumentJobService:
     def _saved_source(self, staged_path: object) -> pathlib.Path:
         """A saved source's path by the data folder's name now: it may have been saved by a link's."""
         return under_present_name(str(staged_path), self.root).absolute()
+
+    def kept_source(self, record: dict[str, object]) -> pathlib.Path | None:
+        """The source Row-Bot keeps of a document in the library, only while its size and hash match the record."""
+        for home in (self.completed_root, self.staging_root):
+            path = home / str(record["document_id"]) / str(record["stored_name"])
+            try:
+                self._validate_source_path(path)
+                if (path.is_file() and path.stat().st_size == record["size_bytes"]
+                        and self._source_hash(path) == record["content_sha256"]):
+                    return path
+            except (OSError, DocumentJobError):
+                logger.warning("A document's kept source couldn't be read", exc_info=True)
+        return None
 
     def _validate_source_path(self, path: pathlib.Path) -> None:
         root = self.root.absolute()

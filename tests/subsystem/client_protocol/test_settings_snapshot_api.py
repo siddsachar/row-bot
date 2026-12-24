@@ -1353,7 +1353,7 @@ def test_a_refused_rebuild_says_why_and_what_to_do(api, monkeypatch):
     client, headers, _data, _ = api
 
     def refused():
-        raise documents.DocumentRebuildRefused(vault_on=False, vault_found=False)
+        raise documents.DocumentRebuildRefused(["Lease.pdf"])
 
     monkeypatch.setattr(documents, "rebuild_vector_store_from_vault", refused)
     request = {"settings_revision": client.get(BASE, headers=headers).json()["revision"], "page": "documents",
@@ -1362,9 +1362,8 @@ def test_a_refused_rebuild_says_why_and_what_to_do(api, monkeypatch):
     assert body["status"] == "rejected"
     assert body["action_result"] == {
         "code": "failed",
-        "message": "The wiki vault has no readable copies of your documents, so search was left as it was.",
-        "remediation": "Turn on the wiki vault in Settings › Memory, remove each document and add it again, "
-                       "then rebuild."}
+        "message": "Row-Bot has no readable copy of “Lease.pdf”, so search was left as it was.",
+        "remediation": "Remove it in Knowledge › Documents, then rebuild. If you still have the file, add it again."}
 
 
 def test_system_cua_override_is_reviewed_and_redacts_its_path(api, monkeypatch):

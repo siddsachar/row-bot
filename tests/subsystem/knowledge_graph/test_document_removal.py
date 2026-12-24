@@ -441,71 +441,194 @@ def test_remove_all_leaves_a_vault_copy_the_person_edited_and_still_finishes(sta
     assert stack["docs"].rebuild_vector_store_from_vault() == 0 and search() == []
 
 
-def test_a_rebuild_never_empties_search_when_the_vault_has_no_copy_of_the_documents(stack, search):
-    """The vault was turned on after they were added, or its files were deleted by hand."""
-    doc = document(stack)
+def kept(stack, doc):
+    """The source Row-Bot keeps of a finished document."""
+    return stack["service"].completed_root / doc["job"].id / doc["job"].stored_name
+
+
+def refusal(stack):
+    """A rebuild that must refuse, with the index as it was before."""
     docs, index = stack["docs"], stack["index"]
     listed = index.read_corpus_manifest(docs.DOCUMENT_INDEX_DIR)
-    doc["raw"].unlink()
-
-    def refused():
-        with pytest.raises(docs.DocumentRebuildRefused) as error:
-            docs.rebuild_vector_store_from_vault()
-        assert index.read_corpus_manifest(docs.DOCUMENT_INDEX_DIR) == listed
-        return error.value
-
-    no_copies = "The wiki vault has no readable copies of your documents, so search was left as it was."
-    assert (refused().detail, refused().fix) == (
-        no_copies, "Remove each document and add it again, then rebuild.")
-    assert doc["live"].exists()
-    stack["wiki"].set_enabled(False)  # As it is until the person turns it on, with no folder yet.
-    vault = stack["wiki"].get_vault_path()
-    os.rename(vault, vault.with_name("elsewhere"))
-    assert (refused().detail, refused().fix) == (
-        no_copies,
-        "Turn on the wiki vault in Settings › Memory, remove each document and add it again, then rebuild.")
-    os.rename(vault.with_name("elsewhere"), vault)
-    stack["wiki"].set_enabled(True)
-    os.rename(vault, vault.with_name("unplugged"))  # Its copies may be fine: nobody is told to remove anything.
-    assert "can't find" in refused().detail and "emove" not in refused().fix
-    os.rename(vault.with_name("unplugged"), vault)
-    # The same for documents known only by name, in the old single index.
-    assert docs.clear_documents_details()["status"] == "complete"
-    listed = index.read_corpus_manifest(docs.DOCUMENT_INDEX_DIR)
-    docs.VECTOR_STORE_DIR.mkdir()
-    assert refused().detail == no_copies and docs.VECTOR_STORE_DIR.exists()
+    files = {path for path in docs.DOCUMENT_INDEX_DIR.rglob("*") if path.is_file()}
+    beside = set(docs.DOCUMENT_INDEX_DIR.parent.glob("*.rebuild-*"))
+    with pytest.raises(docs.DocumentRebuildRefused) as error:
+        docs.rebuild_vector_store_from_vault()
+    assert index.read_corpus_manifest(docs.DOCUMENT_INDEX_DIR) == listed
+    assert {path for path in docs.DOCUMENT_INDEX_DIR.rglob("*") if path.is_file()} == files
+    assert set(docs.DOCUMENT_INDEX_DIR.parent.glob("*.rebuild-*")) == beside, "nothing half built is left"
+    return error.value
 
 
-def test_removing_a_document_and_adding_it_again_puts_its_copy_in_the_vault(stack, search, monkeypatch):
-    """What the refused rebuild tells the person to do. Adding it again without removing it copies nothing."""
-    from row_bot import document_extraction
+@pytest.mark.parametrize("vault", ["one copy missing", "no copies", "damaged", "off", "unplugged"])
+def test_a_rebuild_reads_the_source_row_bot_keeps_when_the_vault_has_no_good_copy(stack, search, vault):
+    docs, first, second = stack["docs"], document(stack, "first.txt"), document(stack, "second.txt")
+    root = stack["wiki"].get_vault_path()
+    if vault in {"one copy missing", "no copies"}:
+        first["raw"].unlink()
+    if vault == "no copies":
+        second["raw"].unlink()
+    if vault == "damaged":
+        first["raw"].write_bytes(b"")
+    if vault in {"off", "unplugged"}:
+        stack["wiki"].set_enabled(vault == "unplugged")
+        os.rename(root, root.with_name("elsewhere"))
+    assert docs.rebuild_vector_store_from_vault() == 2
+    assert search() == sorted(doc["job"].stored_name for doc in (first, second))
+    # Each is still its document's own entry, so removing it finds it.
+    listed = {entry["document_id"] for entry in stack["index"].read_corpus_manifest(docs.DOCUMENT_INDEX_DIR)["documents"]}
+    assert listed == {first["job"].id, second["job"].id}
 
-    doc, service = document(stack), stack["service"]
-    content = doc["content"]
-    doc["raw"].unlink()
 
-    def add():
-        batch = service.create_batch()
-        job = service.create_staging_job(batch, 0, "notes.txt")
-        path = Path(job.staged_path)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(content)
-        job = service.complete_staging(job.id, hashlib.sha256(content).hexdigest(), len(content), path)
-        service.finish_batch_staging(batch)
-        return job
+@pytest.mark.parametrize("source", ["missing", "changed", "empty"])
+def test_a_document_with_no_good_copy_is_named_and_the_index_stays(stack, search, source):
+    docs, service = stack["docs"], stack["service"]
+    lost, other = document(stack, "lost lease.txt"), document(stack, "other.txt")
+    assert docs.rebuild_vector_store_from_vault() == 2
+    before = search()
+    lost["raw"].unlink()
+    if source == "missing":
+        kept(stack, lost).unlink()
+    else:  # Bytes that aren't the document's are never read, whatever they say.
+        kept(stack, lost).write_bytes(lost["content"][:-1] + b"!" if source == "changed" else b"")
+    error = refusal(stack)
+    assert error.detail == "Row-Bot has no readable copy of “lost lease.txt”, so search was left as it was."
+    assert error.fix == ("Remove it in Knowledge › Documents, then rebuild. If you still have the file, add it again.")
+    assert search() == before
+    if source != "missing":
+        return  # Bytes that differ are kept for review, and its removal says so.
 
-    raw = doc["raw"].parent
-    assert add().status == "skipped_duplicate" and not list(raw.glob("*.txt"))
-    assert stack["docs"].remove_document_details(doc["job"].id)["status"] == "complete"
-    again = add()
+    # The way forward the refusal gives: the removal completes, the rebuild runs, and the file can be added again.
+    assert docs.remove_document_details(lost["job"].id)["status"] == "complete"
+    assert docs.rebuild_vector_store_from_vault() == 1 and search() == [other["job"].stored_name]
+    batch = service.create_batch()
+    again = service.create_staging_job(batch, 0, "lost lease.txt")
+    path = Path(again.staged_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(lost["content"])
+    again = service.complete_staging(again.id, hashlib.sha256(lost["content"]).hexdigest(), len(lost["content"]), path)
     assert again.status == "queued"
-    with monkeypatch.context() as patched:  # The copy is made before the document is read: no model is needed.
-        patched.setattr(stack["docs"], "iter_document_pages", lambda *a, **k: iter(()))
-        document_extraction.extract_document_job(again, service)
-    assert (raw / again.stored_name).read_bytes() == content
-    service.transition_job(again.id, "indexing")
-    service.mark_searchable(again.id)
-    assert stack["docs"].rebuild_vector_store_from_vault() == 1 and search() == [again.stored_name]
+
+
+def test_a_removal_that_stopped_part_way_doesnt_hold_up_a_rebuild(stack, search):
+    lost, other = document(stack, "lost.txt"), document(stack, "other.txt")
+    lost["raw"].unlink()
+    kept(stack, lost).write_bytes(b"other bytes")
+    assert stack["docs"].remove_document_details(lost["job"].id)["status"] == "partial"
+    assert stack["docs"].rebuild_vector_store_from_vault() == 1 and search() == [other["job"].stored_name]
+
+
+def test_two_documents_whose_stored_names_are_the_same_are_told_apart(stack, search, monkeypatch):
+    """A stored name has only three random characters of an app upload's id, so this happens now and then."""
+    docs, index, service = stack["docs"], stack["index"], stack["service"]
+    monkeypatch.setattr(stack["jobs"], "collision_safe_stored_name", lambda original, job_id: "report-upload_f4a.txt")
+    gone = document(stack, "report.txt")
+    assert docs.remove_document_details(gone["job"].id)["status"] == "complete"
+    first, second = document(stack, "report.txt"), document(stack, "report.txt")
+    assert second["raw"] == first["raw"] and first["raw"].read_bytes() == second["content"]
+    assert docs.rebuild_vector_store_from_vault() == 2
+    entries = index.read_corpus_manifest(docs.DOCUMENT_INDEX_DIR)["documents"]
+    assert {entry["document_id"]: entry["content_sha256"] for entry in entries} == {
+        str(row["document_id"]): row["content_sha256"] for row in service.list_document_records()}
+
+
+def test_a_refusal_names_the_first_few_and_counts_the_rest(stack, search):
+    names = [f"{letter} report.txt" for letter in "abcde"]
+    for doc in [document(stack, name) for name in names]:
+        doc["raw"].unlink()
+        kept(stack, doc).unlink()
+    error = refusal(stack)
+    assert "“a report.txt”, “b report.txt”, “c report.txt” and 2 more" in error.detail
+    assert "Remove them" in error.fix
+    long = stack["docs"].DocumentRebuildRefused([f"{n} {'x' * 200}.pdf" for n in range(40)])
+    assert len(long.detail) < 256 and len(long.fix) < 256, "what a Settings action can say"
+
+
+def test_a_document_known_only_by_name_needs_its_copy_in_the_vault(stack, search):
+    docs = stack["docs"]
+    document(stack, "listed.txt")
+    docs.PROCESSED_FILES_PATH.write_text('["listed.txt", "from before.txt"]', encoding="utf-8")
+    assert "“from before.txt”" in refusal(stack).detail
+    (stack["wiki"].get_vault_path() / "raw" / "from before.txt").write_text("Synthetic older words", encoding="utf-8")
+    assert docs.rebuild_vector_store_from_vault() == 2 and "from before.txt" in search()
+
+
+def test_what_only_the_vault_has_is_never_dropped_while_its_folder_is_away(stack, search):
+    """After moving to another computer, say: search was rebuilt from the vault, and the library has no records."""
+    docs, vault = stack["docs"], stack["wiki"].get_vault_path()
+    (vault / "raw" / "moved here.txt").write_text("Synthetic words", encoding="utf-8")
+    assert docs.rebuild_vector_store_from_vault() == 1
+    os.rename(vault, vault.with_name("unplugged"))
+    error = refusal(stack)
+    assert "can't find" in error.detail and "emove" not in error.fix
+    assert search() == ["moved here.txt"]
+
+
+class Crash(BaseException):
+    """As the app ending there: nothing after it runs its own clean-up."""
+
+
+@pytest.mark.parametrize("error", [OSError, Crash])
+@pytest.mark.parametrize("at", ["reading", "moving in", "the commit"])
+def test_an_interrupted_rebuild_leaves_the_index_in_use_and_can_run_again(stack, search, monkeypatch, at, error):
+    docs, index = stack["docs"], stack["index"]
+    names = sorted(document(stack, name)["job"].stored_name for name in ("first.txt", "second.txt"))
+    assert docs.rebuild_vector_store_from_vault() == 2
+    listed = index.read_corpus_manifest(docs.DOCUMENT_INDEX_DIR)
+    owner, name = {"reading": (docs, "get_embedding_model"), "moving in": (index.file_replace, "replace"),
+                   "the commit": (index, "_atomic_write_json")}[at]
+    real, calls = getattr(owner, name), []
+
+    def stops(*args, **kwargs):
+        live = str(docs.DOCUMENT_INDEX_DIR) + os.sep
+        if at == "reading" or str(args[1] if at == "moving in" else args[0]).startswith(live):
+            calls.append(args)
+            if at != "moving in" or len(calls) == 2:  # One document is already in when the second stops.
+                raise error("stopped here")
+        return real(*args, **kwargs)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(owner, name, stops)
+        with pytest.raises(error):
+            docs.rebuild_vector_store_from_vault()
+    assert calls and index.read_corpus_manifest(docs.DOCUMENT_INDEX_DIR) == listed and search() == names
+    assert docs.rebuild_vector_store_from_vault() == 2 and search() == names
+
+
+def test_a_document_added_while_a_rebuild_runs_stays_in_search(stack, search, monkeypatch):
+    docs, index, service = stack["docs"], stack["index"], stack["service"]
+    first = document(stack, "first.txt")
+    late = []
+
+    def add(document_id, stored_name):
+        model = docs.get_embedding_model()
+        work = docs.DATA_DIR / "late-work"
+        manifest = index.build_unpublished_document(
+            document_id=document_id, original_name="late.txt", stored_name=stored_name, content_sha256="0" * 64,
+            chunks=[docs.Document(page_content="Synthetic late words", metadata={"stored_name": stored_name})],
+            work_document_dir=work, embedding=model, embedding_metadata=index.active_embedding_metadata())
+        index.publish_document(work, manifest, index_root=docs.DOCUMENT_INDEX_DIR)
+
+    readable = docs._readable
+
+    def meanwhile(path):
+        if not late:
+            batch = service.create_batch()
+            job = service.create_staging_job(batch, 0, "late.txt")
+            source = Path(job.staged_path)
+            source.parent.mkdir(parents=True, exist_ok=True)
+            source.write_bytes(b"Synthetic late words")
+            service.complete_staging(job.id, hashlib.sha256(b"Synthetic late words").hexdigest(), 20, source)
+            service.finish_batch_staging(batch)
+            service.transition_job(job.id, "indexing")
+            add(job.id, job.stored_name)
+            service.mark_searchable(job.id)
+            late.append(job.stored_name)
+        return readable(path)
+
+    monkeypatch.setattr(docs, "_readable", meanwhile)
+    assert docs.rebuild_vector_store_from_vault() == 2
+    assert search() == sorted([first["job"].stored_name, *late])
 
 
 def test_a_rebuild_with_no_documents_and_no_vault_leaves_an_empty_index(stack, search):

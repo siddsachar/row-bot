@@ -13,7 +13,7 @@ import pickletools
 import re
 import shutil
 import threading
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -536,6 +536,58 @@ def publish_document(
             replace=replace,
             **({"validate": validate} if validate is not None else {}),
         )
+
+
+def replace_corpus(
+    built_root: pathlib.Path,
+    *,
+    index_root: pathlib.Path,
+    backup_root: pathlib.Path,
+    keep: Collection[str] = (),
+    required: Collection[str] = (),
+    refused: Callable[[list[str]], Exception] = lambda ids: ValueError("Documents would leave search"),
+) -> int:
+    """Publish a complete corpus built aside, with one manifest commit; how many documents it has.
+
+    The new generations move in beside the published ones first, which nothing reads until the manifest names them:
+    an interruption before the commit leaves the old corpus in use, and one after it the new. Published documents
+    in *keep* that the new corpus lacks stay. One in *required* that would be in neither stops this with *refused*.
+    The replaced generations go to *backup_root* with their manifest.
+    """
+    with _manifest_lock:
+        initialize_index(index_root)
+        old = [entry for entry in read_corpus_manifest(index_root)["documents"] if isinstance(entry, dict)]
+        new = read_corpus_manifest(built_root)["documents"]
+        built = {str(entry["document_id"]) for entry in new}
+        kept = [entry for entry in old
+                if str(entry.get("document_id")) in keep and str(entry.get("document_id")) not in built]
+        have = built | {str(entry["document_id"]) for entry in kept}
+        if lost := [item for item in required if item not in have]:
+            raise refused(lost)
+        moved: list[pathlib.Path] = []
+        try:
+            for entry in new:
+                destination = _document_directory(index_root, entry)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                file_replace.replace(_document_directory(built_root, entry), destination)
+                moved.append(destination)
+            entries = sorted([*kept, *new], key=lambda item: (str(item.get("created_at", "")), str(item["document_id"])))
+            _atomic_write_json(backup_root / CORPUS_MANIFEST_NAME, {"version": MANIFEST_VERSION, "documents": old})
+            _atomic_write_json(index_root / CORPUS_MANIFEST_NAME, {"version": MANIFEST_VERSION, "documents": entries})
+        except Exception:
+            for path in moved:
+                with contextlib.suppress(OSError, ValueError):
+                    _safe_remove_tree(path, index_root / DOCUMENTS_DIR_NAME)
+            raise
+        for entry in old:
+            if entry in kept or entry.get("generation") is None:
+                continue
+            with contextlib.suppress(OSError, ValueError):  # Still open for a search: it stays, and nothing names it.
+                source, destination = _document_directory(index_root, entry), _document_directory(backup_root, entry)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                os.rename(source, destination)
+                source.parent.rmdir()
+        return len(entries)
 
 
 def _embedding_matches(stored: Any, active: dict[str, Any]) -> bool:
