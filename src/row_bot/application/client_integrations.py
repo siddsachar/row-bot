@@ -5,7 +5,7 @@ from collections.abc import Callable
 import concurrent.futures
 from itertools import islice
 from pathlib import PurePosixPath
-from typing import Any
+from typing import TYPE_CHECKING, Any
 import copy
 import threading
 import time
@@ -17,6 +17,9 @@ from row_bot.integrations import sources as catalog
 from row_bot.integrations.plans import _digest
 from row_bot.integrations.safe import TtlCache
 
+if TYPE_CHECKING:
+    from row_bot.integrations.apps import App
+
 _SEARCHES = TtlCache(1200, 64)
 _SEARCH_SLOTS = threading.BoundedSemaphore(4)
 SOURCE_DEADLINE = 8.0
@@ -27,11 +30,14 @@ _KINDS = {"all": {"skill", "mcp", "plugin", "builtin"}, "app": {"mcp", "plugin",
 
 def entry(row: dict) -> dict:
     """The typed /integrations shape of one entry."""
+    from row_bot.integrations import apps
+    claimed = apps.catalog()[0].get(row["not_made_by"]) if row.get("not_made_by") else None
     return {"id": row["id"], "kind": row["kind"], "parent_id": row["parent_id"], "name": row["name"],
             "description": row["description"], "app": copy.deepcopy(row["app"]), "icon": row["icon"], "verified": row["verified"],
             "signals": copy.deepcopy(row["signals"]), "source": row["source"], "method": catalog.method(row),
             "label": row.get("label") or catalog.label(row), "match": row.get("match"), "forks": row.get("forks", 0),
-            "publisher": row["publisher"], "version": row["version"], "installed": row["installed"], "enabled": row["enabled"],
+            "publisher": row["publisher"], "not_made_by": claimed.name if claimed else "",
+            "version": row["version"], "installed": row["installed"], "enabled": row["enabled"],
             "required": row.get("required", True), "account_label": row["account_label"], "compatibility": row["compatibility"],
             "evidence": row["evidence_stage"], "tested_with_row_bot": row["tested_with_row_bot"], "lifecycle": row["lifecycle"],
             "readiness": row["readiness"], "blockers": copy.deepcopy(row["blockers"][:64]), "next_action": dict(row["next_action"]),
@@ -296,12 +302,14 @@ def search_items(*, owner_id: str, cancelled: Callable[[], bool] = lambda: False
 
 def _added(owner_id: str, kind: str, name: str, reference: dict, *, description: str, source_url: str = "",
            unsupported: str = "", install: dict | None = None) -> dict:
-    """An entry for something the person brought themselves; it opens like a catalog entry."""
+    """An entry for something the person brought themselves; it opens like a catalog entry. An address the
+    directory lists says which app it is."""
     from row_bot.integrations import apps
+    app = facts.identity(install) if install else None
     ref = "link:" + _digest([kind, reference])[:32]
     row = facts.finish(facts.entry(kind, ref, name, installed=False, lifecycle="available", source="link",
         description=description, source_url=source_url, compatibility="unsupported" if unsupported else "not_inspected",
-        icon=apps.letter(name), canonical_identity=catalog.mcp_identity(install) if install else "",
+        app=app, icon=apps.letter(name), canonical_identity=catalog.mcp_identity(install) if install else "",
         blockers=[facts.blocker("unsupported", unsupported)] if unsupported else []))
     return _page(_remember(owner_id, _digest(["added", row["id"]]), [row], [], {row["id"]: reference}), 0, 1)
 
@@ -442,11 +450,15 @@ def _ways(row: dict) -> list[dict]:
     """Every way to connect this item's app, from local catalogs only: vendor-published first, then
     the ones Row-Bot can set up completely, hosted before local. A way already set up here is listed as
     the item it was set up as (a built-in way is the same item either way)."""
+    from row_bot.integrations import apps
+    app = apps.catalog()[0].get((row["app"] or {}).get("id", ""))
+    return [] if app is None or row["kind"] == "skill" else app_ways(app)
+
+
+def app_ways(app: App) -> list[dict]:
+    """Every way to connect one app, best first; the first is the one its card opens."""
     from row_bot.integrations import apps, index
     from row_bot.mcp_client.marketplace import CURATED_STARTER_CATALOG
-    app = apps.catalog()[0].get((row["app"] or {}).get("id", ""))
-    if app is None or row["kind"] == "skill":
-        return []
     sources = catalog.SOURCES
     rows = [sources["recommended"].row(e)[0] for e in CURATED_STARTER_CATALOG
             if apps.match(["curated:" + e.id.lower(), *apps.recipe_refs(e.install)]) is app]

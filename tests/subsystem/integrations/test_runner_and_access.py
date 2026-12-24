@@ -870,6 +870,17 @@ def test_a_pasted_link_is_recognised_locally_and_only_https_is_accepted(owner, l
             api.resolve_reference(owner_id="owner", reference=bad)
 
 
+@pytest.mark.parametrize(("link", "app"), [
+    ("https://mcp.notion.com/mcp", "Notion"),
+    ("https://api.us.elevenlabs.io/v1/mcp", "ElevenLabs"),  # A region.
+    ("https://evil.api.aws/mcp", None),
+    ("https://notion.example.com/mcp", None),
+])
+def test_a_pasted_link_names_the_directory_app_at_its_address(owner, link, app):
+    row = api.resolve_reference(owner_id="owner", reference=link)["items"][0]
+    assert (row["app"] or {}).get("name") == app and row["name"] == link.split("/")[2]
+
+
 def test_a_skill_or_package_link_keeps_only_its_address(owner):
     page = api.resolve_reference(owner_id="owner", reference="https://github.com/example/tools?tab=readme#install")
     detail, _plan = api.read_item(owner_id="owner", item_id=page["items"][0]["id"], revision=page["revision"])

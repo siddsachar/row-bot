@@ -793,8 +793,8 @@ def _run(ctx: Context, record: dict) -> dict:
             return view(record)
         record.update(state="completed", current_step=None,
                       message=record.get("_done_message") or _DONE.get(record["intent"], "Ready to use."))
+        _supersede(ctx, record)  # Before the plan reads as finished: its page reads the app again then.
         _save(record, terminal=True)
-        _supersede(ctx, record)
     except Exception as error:
         # A read that timed out (the MCP Registry, a vendor's metadata) says so instead of "could not finish".
         timed_out = isinstance(error, TimeoutError) or type(error).__name__.endswith("Timeout")

@@ -219,6 +219,8 @@ class _McpCatalog(Source):
         if canonical:  # A Registry record: its server part when it has no title, its owner as publisher.
             name = canonical.rpartition("/")[2] if name == canonical else name
             publisher = apps.publisher_of(canonical.partition("/")[0])
+        claimed = (apps.not_made_by(refs, name, canonical.rpartition("/")[2], about=entry.description)
+                   if canonical and app is None else None)
         install = entry.install or {}  # As ``facts.mcp_setup`` says of its plan: a key of the person's own still connects.
         closed = self.id != "recommended" and not install.get("headers") and apps.cannot_sign_in(install.get("url", ""))
         supported = launchable(entry.install) and not closed
@@ -227,6 +229,7 @@ class _McpCatalog(Source):
         updated = index.epoch(metadata.get("updated_at", ""))
         shipped = shipped_signals(entry.url, canonical, updated)
         row = _available("mcp", entry.source + ":" + entry.id, name, app=app, source=entry.source,
+            not_made_by=claimed.id if claimed else "",
             verified=apps.verified(app, refs), setup_tier=0 if supported and known else 1 if supported else 2,
             updated_at=updated, icon=icons.entry_icon(app, metadata.get("icon", ""), name),
             # A Registry record is also known by its server part ("reddit-mcp-buddy"), as the index matches it.

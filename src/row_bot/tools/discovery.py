@@ -453,6 +453,7 @@ def build_tool_discovery_tools(
     invokable: Sequence[ExternalToolRecord] = (),
     in_a_turn: bool = True,
     moved: Mapping[str, ExternalToolRecord] | None = None,
+    families: Callable[[list[str], str], list[dict[str, Any]]] | None = None,
 ) -> tuple[StructuredTool, StructuredTool]:
     """Build native bridges over one immutable authorized external snapshot.
 
@@ -465,6 +466,10 @@ def build_tool_discovery_tools(
     for a search answered offline, as Learning's serving shape renders one, the same whatever came before.
     *moved*: an old tool name -> the bound tool it became (not in the catalog): a search naming the old name
     finds that tool first ("youtube transcripts" finds read_url, which reads a YouTube link, tools audit WP3d).
+    *families*: what the connected apps behind some tools can do, briefly (``scope.tool_families``). A search
+    that finds nothing says it of them all, and one that names an app with no tool for what it asks says it of
+    that app (its name alone would find any of its tools), each once a turn: a model sees what there is
+    instead of guessing tool names.
     """
 
     frozen_records = tuple(records)
@@ -479,7 +484,7 @@ def build_tool_discovery_tools(
 
     # This turn's searches, by query: a model that searches again for what it found is told to call it (a
     # qwen3.8:27b run searched "row_bot_docs" 118 times, saying each time it would call it).
-    searched: dict[str, Any] = {"turn": None, "queries": set()}
+    searched: dict[str, Any] = {"turn": None, "queries": set(), "families": set()}
 
     def _search(query: str, limit: int = 3) -> str:
         query_text = str(query or "").strip()
@@ -506,7 +511,7 @@ def build_tool_discovery_tools(
         if in_a_turn:  # An offline search (in_a_turn False) keeps no state.
             turn = current_execution_budget_id()
             if searched["turn"] != turn:
-                searched.update(turn=turn, queries=set())
+                searched.update(turn=turn, queries=set(), families=set())
             key = " ".join(query_text.lower().split())
             again = key in searched["queries"]
             searched["queries"].add(key)
@@ -521,7 +526,47 @@ def build_tool_discovery_tools(
         ]}
         if found:
             reply["next"] = _call_next(found, again=again)
+        if families is not None:
+            reply.update(_what_apps_have("" if not found else query_text))
         return _json_result(reply)
+
+    def _what_apps_have(query_text: str) -> dict[str, Any]:
+        names = [record.name for record in (*external_records, *invokable)
+                 if record.source != "core" and (in_turn is None or in_turn(record))]
+        try:
+            apps = families(names, query_text) if names and families is not None else []
+        except Exception:  # What there is only helps; the search itself answered.
+            logger.debug("A tool search couldn't list the connected apps' tools", exc_info=True)
+            return {}
+        if not apps:
+            return {}
+        told = searched["families"]
+        new = [app for app in apps if app["app"] not in told]
+        # An app connected only to look things up isn't one that can't: its card offers to allow more.
+        reading = ([app["app"] for app in apps if app.get("looks_up_only")]
+                   if any(record.name == "suggest_apps" for record in invokable) else [])
+        cut = [app["app"] for app in new if app.get("cut")]
+        note = " ".join(filter(None, [
+            "connected_apps lists what these apps have here, by the first word of the tools' names." if new
+            else "An earlier search listed what these apps have here.",
+            f"The list for {', '.join(cut)} is cut short: search once more in other words before you say it has no "
+            "tool for this." if cut else "",
+            f"{', '.join(reading)}: connected only to look things up. If the user wants something made or changed there, "
+            "call suggest_apps (changes: true) so they get a card to allow it, instead of saying it can't." if reading else "",
+            ("Otherwise, if" if cut or reading else "If") + " neither the results nor this list fits, tell the user this "
+            "connection doesn't seem to have a tool for it. Never guess a tool name."]))
+        if not new:
+            return {"note": note}
+        if in_a_turn:
+            told.update(app["app"] for app in new)
+        missing = [*(f"{app['app']} documents tools for {', '.join(app['missing'])}. None of its tools here is named "
+                     "for that, so this connection may not have them." for app in new if app["missing"]),
+                   *(f"The user's sign-in to {app['app']} didn't allow: {', '.join(app['not_allowed'])}. For those, they "
+                     f"can sign in again in Settings › Apps › {app['app']} and allow them."
+                     for app in new if app["not_allowed"])]
+        return {"connected_apps": [{"app": app["app"], "tools": app["tools"]} for app in new],
+                **({"missing": missing} if missing else {}),
+                "note": note}
 
     def _prepare(name: str, arguments: dict[str, Any]) -> tuple[ExternalToolRecord | None, dict[str, Any] | None, str | None]:
         record = by_name.get(str(name or "").strip())

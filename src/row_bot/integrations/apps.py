@@ -8,6 +8,7 @@ the vendor is decided by rule (``verified``), never by its name.
 """
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, field, fields
 from datetime import date
@@ -16,6 +17,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import unicodedata
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -129,6 +131,7 @@ class App:
     sources: tuple[str, ...] = ()
     note: str = ""  # What to know before setting it up (an admin it needs, say), on its page.
     see_also: str = ""  # Another app's id the note points to.
+    ordinary_name: bool = False  # Its name reads as everyday words: "make a slide deck" doesn't name Make.
     ways: tuple[Way, ...] = ()  # The vendor's own ways, reviewed; the one a card opens is ``lead``.
 
     def ref(self, *, verified: bool = False) -> dict:
@@ -245,6 +248,7 @@ def catalog() -> tuple[dict[str, App], dict[str, str]]:
                 or (app.icon and not re.fullmatch(r"si:[a-z0-9]{1,64}", app.icon))
                 or (app.featured_rank is not None and (app.featured_rank < 1 or app.featured_rank in ranks))
                 or not _local_check(dict(app.local_check)) or len(app.note) > 256 or not _valid_ways(app)
+                or type(app.ordinary_name) is not bool
                 or (app.see_also and not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", app.see_also))):
             raise ValueError("invalid_app_catalog: " + app.id)
         ranks.add(app.featured_rank)
@@ -373,16 +377,88 @@ def _within(host: str, domains: tuple[str, ...]) -> bool:
     return any(host == domain or host.endswith("." + domain) for domain in domains)
 
 
+# Letters of other alphabets that look like Latin ones (after ``casefold``), and Latin ones accents don't explain.
+_LOOKALIKE = str.maketrans("авсԁеһніјкӏморԛѕтѵԝхуүαβεζηικμνορτυχıłøđħ", "abcdehhijklmopqstvwxyyabezhikmnoptyxilodh")
+_EAST_ASIAN = {"CJK", "HIRAGANA", "KATAKANA", "KATAKANA-HIRAGANA", "IDEOGRAPHIC", "HANGUL", "BOPOMOFO"}  # Written together.
+_ADDED = re.compile(r"^(?:my|the|official)|(?:mcp|server|app|api|ai|hq|official)$")
+
+
+def _words(text: str) -> list[str]:
+    """A name's words with its compatibility forms, invisible characters, accents and trademark signs taken away."""
+    text = re.sub("[\u2122\u00ae\u00a9\u2120\u2117]", "", text)  # Before NFKC, which writes the first as "TM".
+    text = unicodedata.normalize("NFKD", unicodedata.normalize("NFKC", text))
+    return re.findall(r"[^\W_]+", "".join(c for c in text if unicodedata.category(c) not in {"Cf", "Mn", "Me"}))
+
+
+def _latin(letter: str) -> str:
+    small = unicodedata.name(letter, "").removeprefix("LATIN LETTER SMALL CAPITAL ")
+    return small.lower() if len(small) == 1 else letter
+
+
+def plain(text: str) -> str:
+    """A name as it looks, for telling two apart: one run of letters, whatever its case, spacing, accents or alphabet."""
+    return "".join(map(_latin, "".join(_words(text)).casefold().translate(_LOOKALIKE)))
+
+
+def _mixed(word: str) -> bool:
+    """Whether one word's letters come from more than one alphabet ("N\u043etion"): no real name does that to a reader."""
+    kinds = {unicodedata.name(c, "?").split()[0] for c in word if c.isalpha()} - {"MODIFIER"}
+    return len({"EAST" if kind in _EAST_ASIAN else kind for kind in kinds}) > 1
+
+
+@cache
+def _app_names() -> frozenset[str]:
+    """What no server may call itself, alone or among other words: the directory's apps and their publishers, Row-Bot,
+    and the names people trust most here."""
+    known = catalog()[0].values()
+    return frozenset(map(plain, ["Row-Bot", "Anthropic", "Claude", "OpenAI", "Gmail", *(app.name for app in known),
+                                 *(app.publisher for app in known if app.publisher)]))
+
+
+@cache
+def _product_names() -> frozenset[str]:
+    """Products the directory knows under one app and writes as a name ("OneDrive", never "email"). Many are ordinary
+    words too ("Reader", "Drive"), so only a title that says nothing else is one."""
+    known = catalog()[0].values()
+    owners = Counter(synonym for app in known for synonym in set(app.synonyms))
+    return frozenset(plain(synonym) for app in known for synonym in app.synonyms if owners[synonym] == 1 and any(
+        found.group()[0].isupper() for text in (app.summary, *app.example_prompts)
+        for found in re.finditer(rf"(?<=[\w,] ){re.escape(synonym)}(?!\w)", text, re.IGNORECASE)))
+
+
+def documented_tools(cfg: Mapping[str, Any]) -> tuple[str, ...]:
+    """What the reviewed way a connection uses has tools for, in its vendor's own words ("speech", "voices"); none
+    for any other connection. Never another way's: Zoom's chat server has no phone tools to miss."""
+    found = way_of(cfg)
+    return found[1].tools if found else ()
+
+
+def says_an_app(title: str) -> bool:
+    """Whether a name a server gives itself says one of the directory's apps (or Row-Bot), however it is spelled, or
+    hides what it says by mixing alphabets: only an address can make it that app, never its own word for it."""
+    words = _words(title)
+    if any(map(_mixed, words)):
+        return True
+    said = {plain("".join(words[start:end])) for start in range(len(words)) for end in range(start + 1, len(words) + 1)}
+    said |= {_ADDED.sub("", name) for name in said}
+    # "N0tion": a digit written for the letter it looks like, where that makes a name.
+    said |= {name.replace("0", "o").replace("1", one) for name in said if re.search("[a-z]", name) for one in "li"}
+    whole = plain(title)
+    return not _app_names().isdisjoint(said) or not _product_names().isdisjoint({whole, _ADDED.sub("", whole)})
+
+
 def verified(app: App | None, refs: list[str]) -> bool:
     """A record published by the app's vendor, by rule only: its Registry namespace is a
-    vendor domain reversed or ``io.github.<vendor org>``, or its endpoint is a vendor host
-    (under a vendor domain, or an endpoint the vendor's documentation names exactly).
+    vendor domain reversed or ``io.github.<vendor org>``, or its endpoint is a host the
+    directory lists. Another host of a vendor's domain may be any customer's ("x.app.n8n.cloud").
     The Registry itself checks DNS and GitHub ownership of namespaces, so Registry records
     are judged by their namespace alone (callers pass only those refs); the endpoint rule
     is for reviewed recipes and the user's own configurations."""
     if app is None:
         return False
     orgs = {org.lower() for org in app.github_orgs}
+    blanks = (urlsplit(url).hostname or "" for way in app.ways for url in way.addresses())
+    listed = {*app.refs, *("endpoint:" + host for host in blanks if "{" in host)}  # A reviewed recipe with a blank to fill.
     for ref in refs:
         kind, _, value = ref.partition(":")
         if kind == "registry":
@@ -392,7 +468,7 @@ def verified(app: App | None, refs: list[str]) -> bool:
                     return True
             elif _within(".".join(reversed(namespace.split("."))), app.domains):
                 return True
-        elif kind == "endpoint" and (ref in app.refs or _within(value, app.domains)):
+        elif kind == "endpoint" and ref in listed:
             return True
     return False
 
@@ -402,8 +478,11 @@ def recipe_refs(install: dict | None) -> list[str]:
     install = install or {}
     host = urlsplit(str(install.get("url") or "")).hostname
     if host:
-        # A choice between whole hosts is its app's only when every one of them is.
-        chosen = ["endpoint:" + name for name in inputs.named_hosts(host, install.get("inputs") or [])]
+        # A choice between hosts (or a region's part of one) is its app's only when every one of them is.
+        declared = install.get("inputs") or []
+        chosen = ["endpoint:" + name.lower() for name in inputs.named_hosts(host, declared) or next(
+            ([host.replace("{" + item["key"] + "}", choice) for choice in item["choices"]] for item in declared
+             if item.get("choices") and host.count("{") == 1 and "{" + item["key"] + "}" in host), [])]
         return chosen if chosen and len({getattr(match([ref]), "id", None) for ref in chosen}) == 1 else ["endpoint:" + host.lower()]
     command = Path(str(install.get("command") or "")).name.lower().removesuffix(".exe").removesuffix(".cmd")
     kind = {"npx": "npm", "uvx": "pypi", "docker": "oci"}.get(command)
@@ -459,3 +538,125 @@ def text(app: App | None) -> str:
 def names(app: App | None) -> list[str]:
     """What an app is called: its name, synonyms and jobs. A search word found here is a name match."""
     return [app.name, *app.synonyms, *app.jobs] if app else []
+
+
+# Words around a name that ask for nothing but the app itself ("connect my Box account").
+_ASKING = frozenset("a account add an app apps connect connection connector for in integration link mcp my of official on "
+                    "open plugin please server set the to tool tools up use using with".split())
+_PLACING = frozenset("at from in into my on our using via with".split())
+_FILLER = frozenset("""about and any are back but can did does find from get has have her him his how into its keep last latest make
+    more new not now one only our out show some than that their them then there these they this today tomorrow was week
+    were what when where which who why will with you your""".split())
+_DETERMINERS = frozenset("a an another it me my some sure that the them this us your".split())
+
+
+@cache
+def _name_index() -> tuple[re.Pattern, dict[str, App], re.Pattern | None, dict[str, App]]:
+    """App names, and the synonyms only one app has, as whole-word patterns with the longest first
+    ("Google Analytics" is never also "Google")."""
+    def pattern(words: dict[str, App]) -> re.Pattern | None:
+        listed = "|".join(re.escape(word) for word in sorted(words, key=len, reverse=True))
+        return re.compile(rf"(?<!\w)(?:{listed})(?!\w)", re.IGNORECASE) if listed else None
+    known = catalog()[0].values()
+    by_name = {app.name.casefold(): app for app in known}
+    owners: dict[str, set[str]] = {}
+    for app in known:
+        for synonym in app.synonyms:
+            owners.setdefault(synonym.casefold(), set()).add(app.id)
+    only = {synonym: catalog()[0][next(iter(ids))] for synonym, ids in owners.items()
+            if len(ids) == 1 and len(synonym) > 2 and synonym not in by_name}
+    return pattern(by_name) or re.compile(r"(?!)"), by_name, pattern(only), only
+
+
+def _content(*texts: str) -> set[str]:
+    """The telling words of a text, one form for one and many ("meetings", "meeting")."""
+    words = {word for text in texts for word in re.findall(r"[^\W_]{3,}", text.casefold())} - _FILLER - _ASKING
+    return {re.sub(r"(?<=[^s])s$", "", word) for word in words}
+
+
+@cache
+def _topics() -> tuple[dict[str, set[str]], dict[str, set[str]]]:
+    """The words of what each app is for, and of each category's apps together."""
+    each = {app.id: _content(app.summary, *app.synonyms, *app.jobs, *app.example_prompts) for app in catalog()[0].values()}
+    kinds: dict[str, set[str]] = {}
+    for app in catalog()[0].values():
+        kinds.setdefault(app.category, set()).update(each[app.id])
+    return each, kinds
+
+
+def on_topic(app: App, text: str) -> bool:
+    """Whether a text also speaks of what an app is for ("tickets in plain", never "in plain text")."""
+    return bool((_content(text) - _content(app.name)) & _topics()[0][app.id])
+
+
+def task_in(text: str) -> str:
+    """The job of an app that a text asks for among other words: "send an email" in "send a plain text email". Two
+    words at least, since one ("add") says nothing; the most telling one, then the one most apps do."""
+    asked, jobs = _content(text), Counter(job for app in catalog()[0].values() for job in app.jobs)
+    found = [job for job in jobs if job != text and 1 < len(_content(job)) and _content(job) <= asked]
+    return max(found, key=lambda job: (len(_content(job)), jobs[job], job), default="")
+
+
+def _product(app: App, word: str) -> bool:
+    """Whether a synonym is itself a product's name: the directory writes it as one (Google's "Gmail", never "email")."""
+    return any(re.search(rf"(?<=[\w,] ){re.escape(word)}(?!\w)", text) for text in (app.summary, *app.example_prompts))
+
+
+def _called(app: App, text: str, hit: re.Match, loosely: bool) -> bool:
+    """Whether an ordinary word in a text is the app of that name: nothing else is asked for, or it is written
+    as the name after other words ("tasks in Linear")."""
+    before = re.findall(r"\w+", text[:hit.start()].casefold())
+    after = re.findall(r"\w+", text[hit.end():].casefold())
+    if {*before, *after} <= _ASKING:
+        return True
+    if after[:1] and after[0] in _DETERMINERS:
+        return False
+    if hit.group() == app.name:
+        return bool(before) or loosely
+    if not loosely or len(app.name) < 2 or before[-1:] and before[-1] in {"a", "an", "another", "some"}:
+        return False  # "a sanity check".
+    if after and on_topic(app, after[0]):  # "craft docs", "my zoom meetings"; not "fathom why".
+        return True
+    if not before or before[-1] not in _PLACING or before[-2:-1] == ["it"] or after and after[0] not in _ASKING:
+        return False  # "model it in clay", "in plain text".
+    return bool((_content(text) - _content(app.name)) & _topics()[1][app.category])
+
+
+def named(text: str, *, loosely: bool = False) -> list[App]:
+    """The apps a text calls by name, as whole words: "Canva" is never found in "Canvas". A name that is an
+    ordinary word (``ordinary_name`` in the directory) counts when it is all that is asked for, or when it is
+    written as the name after other words: "tickets in Plain", never "a plain text email". ``loosely``, a guess
+    that never replaces what else answers: also an ordinary name that comes first ("Linear zzqx") or in small
+    letters beside what the app is for ("tasks in linear"), and a product that is part of another app ("Jira tickets")."""
+    text = str(text or "").replace("_", " ")
+    names_, by_name, synonyms, by_synonym = _name_index()
+    found: dict[str, App] = {}
+    for hit in names_.finditer(text):
+        app = by_name[hit.group().casefold()]
+        if app.ordinary_name and not _called(app, text, hit, loosely):
+            continue
+        found.setdefault(app.id, app)
+    if loosely and synonyms is not None:
+        for hit in synonyms.finditer(text):
+            app = by_synonym[hit.group().casefold()]
+            # A sentence's first word is written large whatever it is: "Upload my video" doesn't name an app.
+            if hit.group()[0].isupper() and (hit.start() or _product(app, hit.group())):
+                found.setdefault(app.id, app)
+    return list(found.values())
+
+
+def not_made_by(refs: list[str], *texts: str, about: str = "") -> App | None:
+    """The vendor a Registry record is named after but doesn't belong to: its namespace, which the Registry
+    checks, is no vendor's here. ``texts``: the record's title and server name; ``about``: its description. A
+    title writes every word large, so a name that is an everyday word counts only when the title is that name
+    or the record is about what the app does: "Hacker News Front Page" isn't named after Front."""
+    def after(app: App, title: str) -> bool:
+        rest = set(re.findall(r"[^\W_]+", title.casefold())) - set(re.findall(r"[^\W_]+", app.name.casefold()))
+        return not app.ordinary_name or rest <= _ASKING or on_topic(app, f"{title} {about}")
+
+    titles = [text.replace("-", " ") for text in texts]
+    claimed = next((app for title in titles for app in named(title)
+                    if (app.domains or app.github_orgs) and after(app, title)), None)
+    if claimed is None or any(verified(app, refs) for app in catalog()[0].values()):
+        return None
+    return claimed

@@ -1,5 +1,7 @@
 """The featured app catalog: real routes, sourced facts, findable by name and job, featured first."""
 import json
+from pathlib import Path
+import re
 
 import pytest
 
@@ -75,6 +77,16 @@ def test_discover_opens_on_featured_apps_and_the_top_50_connect_by_name(shipped)
             continue  # Built-in ways are found through their own source.
         rows = api.read_items(owner_id="owner", scope="catalog", kind="mcp", query=app.name, limit=5)["items"]
         assert rows and rows[0]["app"] and rows[0]["app"]["id"] == app.id, app.id
+
+
+def test_a_name_made_of_everyday_words_says_whether_it_reads_as_one():
+    """"send a plain text email" once offered Plain. Whoever adds such an app decides, beside it in apps.json:
+    "ordinary_name": true (Plain, Box) or false (Slack, Notion: people who write the word mean the app)."""
+    ordinary = set((Path(__file__).parents[2] / "fixtures" / "ordinary_words.txt").read_text(encoding="utf-8").split())
+    rows = json.loads(apps._PATH.read_text(encoding="utf-8"))["apps"]
+    undecided = [row["name"] for row in rows if "ordinary_name" not in row
+                 and all({word, word.removesuffix("s")} & ordinary for word in re.findall(r"[^\W_]+", row["name"].casefold()))]
+    assert undecided == []
 
 
 def test_a_shared_hosting_subdomain_never_borrows_a_vendor_badge():

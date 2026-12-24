@@ -16,7 +16,7 @@ import { OverlayProvider } from '../../ui/overlays';
 import MemoryReviewDialog, { MemoryReview } from './MemoryReviewDialog';
 import type { MemoryReviewIO } from './memory-review-io';
 import KnowledgeHome from '../home/KnowledgeHome';
-import { populated, props } from '../home/knowledge-test-data';
+import { populated, props, windowWidth } from '../home/knowledge-test-data';
 import { wordDiff } from './memory-review-io';
 
 const RUN = 'c'.repeat(32);
@@ -479,6 +479,51 @@ describe('a review left for another Knowledge view', () => {
     rerender(knowledge(io, null));
     rerender(knowledge(io));
     expectKept(io);
+  });
+
+  it('is the same review when the window crosses the phone width', async () => {
+    const io = fakeIO();
+    const resize = windowWidth(1280);
+    const { unmount } = render(knowledge(io));
+    await editedReview();
+    // Review stays the open view, with the one clean-up in it.
+    for (const width of [390, 1280, 390]) {
+      resize(width);
+      expect(
+        screen.getAllByRole('region', { name: 'Clean-up suggestions' }),
+      ).toHaveLength(1);
+      expect(document.querySelectorAll('.memory-review-inline')).toHaveLength(
+        1,
+      );
+      expectKept(io);
+    }
+    // On the phone too it waits, hidden, behind the other views.
+    view('Memories');
+    expect(
+      screen.queryByRole('region', { name: 'Clean-up suggestions' }),
+    ).toBeNull();
+    resize(1280);
+    expect(
+      screen.queryByRole('region', { name: 'Clean-up suggestions' }),
+    ).toBeNull();
+    view('Review');
+    expectKept(io);
+    unmount();
+    expect(io.discard).toHaveBeenCalledExactlyOnceWith(RUN);
+  });
+
+  it('asks the server nothing on a phone until Review is opened', async () => {
+    const io = fakeIO();
+    const resize = windowWidth(390);
+    render(knowledge(io));
+    resize(1280);
+    resize(390);
+    expect(io.overview).not.toHaveBeenCalled();
+    // A phone counts what waits in the name: "Review (1)".
+    fireEvent.click(screen.getByRole('radio', { name: /^Review/ }));
+    await screen.findByRole('button', { name: 'Start review' });
+    resize(1280);
+    expect(io.overview).toHaveBeenCalledTimes(1);
   });
 
   it('is dropped by leaving Knowledge', async () => {

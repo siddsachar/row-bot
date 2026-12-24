@@ -5657,6 +5657,21 @@ def phone_b4_memories(state: str, x_fixture_token: str = Header(default="")) -> 
     return {"state": state, "memories": len(_PHONE_B4_MEMORIES) if state == "seeded" else 0}
 
 
+@app.post("/__phone_e1_fixture/learned/{project_id}")
+def phone_e1_learned(project_id: str, x_fixture_token: str = Header(default="")) -> dict:
+    """One memory learned in a project, for Knowledge's Scope (5.6 E1). "phone-e1-0" is replaced each time; the
+    project "none" only takes it away."""
+    predecessor._authorize(x_fixture_token)
+    from row_bot import knowledge_graph as kg
+
+    kg._skip_reindex = True
+    kg.delete_entity("phone-e1-0")
+    if project_id != "none":
+        kg.save_entity("fact", "Raised beds", "Two metres by one, facing south.", source="manual",
+                       entity_id="phone-e1-0", properties={"chat_project_id": project_id})
+    return {"project": project_id}
+
+
 # Knowledge's header and views (5.6 B2): a project, two memories its chats taught, two general ones and one
 # Row-Bot was unsure about. Every id starts "kb2-"; the project is kept (and reused) between runs.
 _KB2_MEMORIES = (

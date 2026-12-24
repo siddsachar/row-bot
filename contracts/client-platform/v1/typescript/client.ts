@@ -2509,6 +2509,7 @@ export type IntegrationEntry = {
   "method"?: "hosted_sign_in" | "api_key" | "hosted" | "local" | "built_in" | "";
   "name": string;
   "next_action": IntegrationNextAction;
+  "not_made_by"?: string;
   "parent_id": string | null;
   "publisher": string;
   "readiness": "ready" | "needs_setup" | "needs_sign_in" | "needs_key" | "needs_runtime" | "needs_app" | "working" | "attention" | null;
@@ -5477,6 +5478,11 @@ export type ScheduledPost = {
   "text"?: string;
   "username"?: string;
 };
+export type SearchHealthAction = {
+  "href": string;
+  "kind": "download" | "retry" | "rebuild" | "add_key" | "turn_on";
+  "label": string;
+};
 export type SearchHit = {
   "checkpoint_revision": string;
   "conversation_id": string;
@@ -6414,6 +6420,8 @@ export type TraceAppRef = {
   "icon": string;
   "item_id": string;
   "name": string;
+  "no_app_from"?: string;
+  "publisher"?: string;
   "tool"?: string;
   "view"?: boolean;
 };
@@ -10147,6 +10155,14 @@ export type ScheduledPostRetried = {
 };
 export type ScheduledPostRetry = {
   "without_media"?: boolean;
+};
+export type SearchHealthView = {
+  "action"?: SearchHealthAction | null;
+  "detail": string;
+  "line": string;
+  "percent"?: number | null;
+  "schema_version": 1;
+  "state": "ready" | "needs_model" | "downloading" | "loading" | "model_failed" | "needs_key" | "index_failed" | "needs_rebuild" | "memory_paused" | "catching_up";
 };
 export type SearchPage = {
   "has_more": boolean;
@@ -15433,6 +15449,7 @@ const wireDefs: Record<string, any> = {
 "method": {"default":"","enum":["","api_key","built_in","hosted","hosted_sign_in","local"],"title":"Method","type":"string"},
 "name": {"maxLength":256,"title":"Name","type":"string"},
 "next_action": {"$ref":"#/$defs/IntegrationNextAction"},
+"not_made_by": {"default":"","maxLength":128,"title":"Not Made By","type":"string"},
 "parent_id": {"anyOf":[{"maxLength":512,"type":"string"},{"type":"null"}],"title":"Parent Id"},
 "publisher": {"maxLength":160,"title":"Publisher","type":"string"},
 "readiness": {"anyOf":[{"enum":["attention","needs_app","needs_key","needs_runtime","needs_setup","needs_sign_in","ready","working"],"type":"string"},{"type":"null"}],"title":"Readiness"},
@@ -20734,6 +20751,18 @@ const wireDefs: Record<string, any> = {
 "title": "ScheduledPost",
 "type": "object",
 },
+"SearchHealthAction": {
+"additionalProperties": false,
+"description": "The setting that fixes it; a Download there still shows its size and asks.",
+"properties": {
+"href": {"maxLength":128,"title":"Href","type":"string"},
+"kind": {"enum":["add_key","download","rebuild","retry","turn_on"],"title":"Kind","type":"string"},
+"label": {"maxLength":32,"title":"Label","type":"string"},
+},
+"required": ["href","kind","label"],
+"title": "SearchHealthAction",
+"type": "object",
+},
 "SearchHit": {
 "additionalProperties": false,
 "properties": {
@@ -22388,6 +22417,8 @@ const wireDefs: Record<string, any> = {
 "icon": {"maxLength":128,"title":"Icon","type":"string"},
 "item_id": {"maxLength":512,"minLength":1,"title":"Item Id","type":"string"},
 "name": {"maxLength":128,"title":"Name","type":"string"},
+"no_app_from": {"default":"","maxLength":128,"title":"No App From","type":"string"},
+"publisher": {"default":"","maxLength":160,"title":"Publisher","type":"string"},
 "tool": {"default":"","maxLength":128,"title":"Tool","type":"string"},
 "view": {"default":false,"title":"View","type":"boolean"},
 },
@@ -29768,6 +29799,21 @@ const wireSchemas: Record<string, any> = {
 "title": "ScheduledPostRetry",
 "type": "object",
 },
+"SearchHealthView": {
+"additionalProperties": false,
+"description": "Whether memories and documents can be searched by meaning: one state, its cause first.",
+"properties": {
+"action": {"anyOf":[{"$ref":"#/$defs/SearchHealthAction"},{"type":"null"}],"default":null},
+"detail": {"maxLength":512,"title":"Detail","type":"string"},
+"line": {"maxLength":256,"title":"Line","type":"string"},
+"percent": {"anyOf":[{"maximum":100,"minimum":0,"type":"integer"},{"type":"null"}],"default":null,"title":"Percent"},
+"schema_version": {"const":1,"title":"Schema Version","type":"integer"},
+"state": {"enum":["catching_up","downloading","index_failed","loading","memory_paused","model_failed","needs_key","needs_model","needs_rebuild","ready"],"title":"State","type":"string"},
+},
+"required": ["detail","line","schema_version","state"],
+"title": "SearchHealthView",
+"type": "object",
+},
 "SearchPage": {
 "additionalProperties": false,
 "properties": {
@@ -32070,6 +32116,8 @@ export const removeLocalModelRuntime = (base: string, proof: SessionProof, body:
   jsonRequest(base, '/local-runtime/remove', 'LocalModelRuntimeView', proof, 'POST', validateWire('LocalModelRemoveRequest', body), undefined, signal);
 export const repairLocalModelRuntime = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<LocalModelRuntimeView> =>
   jsonRequest(base, '/local-runtime/repair', 'LocalModelRuntimeView', proof, 'POST', undefined, undefined, signal);
+export const getSearchHealth = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<SearchHealthView> =>
+  jsonRequest(base, '/knowledge/search-health', 'SearchHealthView', proof, 'GET', undefined, undefined, signal);
 export const getSettingsDownloads = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<SettingsDownloadsView> =>
   jsonRequest(base, '/settings/downloads', 'SettingsDownloadsView', proof, 'GET', undefined, undefined, signal);
 export const getSpeechModels = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<SpeechModelsView> =>

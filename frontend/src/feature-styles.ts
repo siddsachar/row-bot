@@ -15,6 +15,7 @@ import './ui/styles/phone-chats.css';
 import './ui/styles/phone-memory.css';
 import './ui/styles/phone-home.css';
 import './features/knowledge/memory-review.css';
+import './features/knowledge/search-health.css';
 import './features/home/memory-provenance.css';
 import './ui/styles/phone-composer.css';
 import './ui/styles/phone-conversation.css';

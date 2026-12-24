@@ -40,6 +40,7 @@ import {
   hostOf,
   InputsForm,
   PlanProgress,
+  UnconfirmedBanner,
   usePlan,
 } from './SetupFlow';
 import {
@@ -719,16 +720,23 @@ function Detail({
           .
         </p>
       )}
-      {recovering && !control.plan && (
+      {recovering && !control.plan && unconfirmed && (
+        <UnconfirmedBanner
+          name={name}
+          still={still}
+          busy={settling || control.busy}
+          onRetry={() => void settle()}
+          onSetUpAgain={
+            entry.kind === 'mcp' ? () => void control.setUpAgain() : undefined
+          }
+        />
+      )}
+      {recovering && !control.plan && !unconfirmed && (
         <div className="app-banner" role="status">
           <span>
-            {unconfirmed
-              ? still
-                ? "Row-Bot still can't confirm your last change. Try again in a minute."
-                : "Row-Bot couldn't confirm your last change."
-              : still
-                ? 'Still finishing your last change. Try again in a minute.'
-                : 'Finishing your last change…'}
+            {still
+              ? 'Still finishing your last change. Try again in a minute.'
+              : 'Finishing your last change…'}
           </span>
           <Button disabled={settling} onClick={() => void settle()}>
             Retry
