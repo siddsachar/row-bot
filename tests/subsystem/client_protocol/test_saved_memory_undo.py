@@ -47,9 +47,12 @@ def _post(service, conversation: str, action: str, message_id: str = "result"):
 
 
 def test_undo_forgets_a_new_memory_and_redo_brings_it_back_exactly(service, kg):
+    from row_bot import chat_projects, project_memory
+
+    dinner = chat_projects.create_project("Dinner party")
     general = kg.save_entity("person", "Sam", "The person's partner.")
     memory = kg.save_entity("preference", "Vegetarian", "Doesn't eat meat.",
-                            properties={"project_id": "proj-dinner", "status": "active"}, source="live")
+                            properties={project_memory.KEY: dinner["id"], "status": "active"}, source="live")
     kg.add_relation(general["id"], memory["id"], "prefers")
     kg.touch_recalled([memory["id"]])
     before = snapshot(kg.DB_PATH)
@@ -117,3 +120,23 @@ def test_redo_after_the_window_ends_brings_nothing_back(service, kg, monkeypatch
     assert kg.get_entity(memory["id"]) is None
     # Undo again finds nothing to forget, and says so.
     assert _post(service, conversation, "undo").json()["status"] == "gone"
+
+
+def test_redo_never_puts_a_memory_back_in_a_project_deleted_since(service, kg, monkeypatch):
+    from row_bot import chat_projects, project_memory, thread_cleanup
+
+    monkeypatch.setattr(thread_cleanup, "_start_purge_timer", lambda _delay: None)
+
+    dinner = chat_projects.create_project("Dinner party")
+    memory = kg.save_entity("preference", "Vegetarian", "Doesn't eat meat.",
+                            properties={project_memory.KEY: dinner["id"]})
+    conversation = _conversation(_result(memory))
+    assert _post(service, conversation, "undo").json()["status"] == "forgotten"
+
+    chat_projects.hold_deletion(dinner["id"])
+    redone = _post(service, conversation, "redo")
+
+    assert redone.status_code == 200, redone.text
+    assert redone.json() == {"status": "unavailable", "subject": "Vegetarian",
+                             "message": "'Vegetarian' can't be brought back: its project was deleted since."}
+    assert kg.get_entity(memory["id"]) is None

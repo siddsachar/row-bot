@@ -105,6 +105,25 @@ def _name(subject: str) -> str:
     return f"'{subject[:200]}'" if subject else "the memory"
 
 
+def _start(subject: str) -> str:
+    """The memory's name at the start of a sentence."""
+    name = _name(subject)
+    return name[:1].upper() + name[1:]
+
+
+def _project_gone(entity: dict) -> bool:
+    """Whether the memory was learned in a project that has been deleted since."""
+    from row_bot import chat_projects, project_memory
+
+    project_id = project_memory.memory_project(entity)
+    if not project_id:
+        return False
+    try:
+        return chat_projects.get_project(project_id) is None
+    except Exception:  # an unreadable projects store must not bring a memory back into a missing project
+        return True
+
+
 def forget_saved_memory(conversation_id: str, message_id: str) -> dict[str, str]:
     """Undo one memory a save step added; {status, message, subject}."""
     import row_bot.knowledge_graph as kg
@@ -120,7 +139,7 @@ def forget_saved_memory(conversation_id: str, message_id: str) -> dict[str, str]
         entity = kg.get_entity(saved.memory_id)
         if entity is None:
             return {"status": "gone", "subject": saved.subject[:256],
-                    "message": f"{_name(saved.subject)} isn't saved any more."[:512]}
+                    "message": f"{_start(saved.subject)} isn't saved any more."[:512]}
         subject = str(entity.get("subject") or saved.subject)[:256]
         # Each link once (a link to itself is listed both ways), every column kept for restore_entities.
         relations = {relation["id"]: dict(relation)
@@ -128,7 +147,7 @@ def forget_saved_memory(conversation_id: str, message_id: str) -> dict[str, str]
         held = _Held(dict(entity), list(relations.values()), kg.recall_stamps([saved.memory_id]),
                      time.monotonic() + HOLD_SECONDS)
         if not kg.delete_entity(saved.memory_id):
-            return {"status": "gone", "subject": subject, "message": f"{_name(subject)} isn't saved any more."[:512]}
+            return {"status": "gone", "subject": subject, "message": f"{_start(subject)} isn't saved any more."[:512]}
         _HELD[key] = held
         _sweep(time.monotonic())
     return {"status": "forgotten", "subject": subject, "message": f"Forgot {_name(subject)}."[:512]}
@@ -145,8 +164,13 @@ def restore_saved_memory(conversation_id: str, message_id: str) -> dict[str, str
         held = _HELD.pop(key, None)
         if held is None:
             return {"status": "unavailable", "subject": saved.subject[:256],
-                    "message": f"{_name(saved.subject)} can't be brought back now."[:512]}
+                    "message": f"{_start(saved.subject)} can't be brought back now."[:512]}
         subject = str(held.entity.get("subject") or saved.subject)[:256]
+        if _project_gone(held.entity):
+            # Deleting a project makes its memories general; putting this one back in it would leave a memory
+            # scoped to a project that no longer exists.
+            return {"status": "unavailable", "subject": subject,
+                    "message": f"{_start(subject)} can't be brought back: its project was deleted since."[:512]}
         if kg.get_entity(held.entity["id"]) is None:
             kg.restore_entities([held.entity], held.relations, recall=held.recall)
     return {"status": "restored", "subject": subject,
