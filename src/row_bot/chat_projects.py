@@ -407,7 +407,7 @@ def finish_held_deletions(*, now: datetime | None = None) -> int:
             conn.execute("DELETE FROM chat_project_documents WHERE project_id = ?", (project_id,))
             conn.execute("DELETE FROM chat_projects WHERE id = ?", (project_id,))
     if gone:
-        # What its chats taught Row-Bot stays, as general memory (P5).
+        # What its chats taught Row-Bot stays, as general memory (P5); its documents' memories left with their links.
         from row_bot import project_memory
 
         try:
@@ -430,6 +430,26 @@ def document_links(project_id: str) -> list[dict[str, Any]]:
                  "added_at": row["added_at"]} for row in conn.execute(
             "SELECT document_id, always_include, added_at FROM chat_project_documents WHERE project_id = ? "
             "ORDER BY rowid", (str(project_id or ""),))]
+
+
+def document_projects() -> dict[str, frozenset[str]]:
+    """The projects each linked document is in, archived ones and ones held for Undo included.
+
+    Read only, so a view may ask: it makes no database, and a profile without projects has no links.
+    """
+    from row_bot.data_paths import get_threads_db_path
+
+    path = get_threads_db_path(create_parent=False)
+    if not path.is_file():
+        return {}
+    found: dict[str, set[str]] = {}
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as conn:
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' "
+                        "AND name = 'chat_project_documents'").fetchone() is None:
+            return {}
+        for document_id, project_id in conn.execute("SELECT document_id, project_id FROM chat_project_documents"):
+            found.setdefault(str(document_id), set()).add(str(project_id))
+    return {document_id: frozenset(projects) for document_id, projects in found.items()}
 
 
 PROJECTS_SHOWN = 20

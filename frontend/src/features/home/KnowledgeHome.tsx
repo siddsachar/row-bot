@@ -38,8 +38,8 @@ export type KnowledgeGraphNode = {
   tier: KnowledgeTier;
   /** The app an imported memory came from ("ChatGPT"). */
   source_label?: string;
-  /** The project whose chats taught it; empty for general memory. */
-  project_id?: string;
+  /** The projects whose chats or documents taught it; none is general. */
+  project_ids?: string[];
 };
 
 export type KnowledgeGraphEdge = {

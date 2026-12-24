@@ -175,7 +175,7 @@ def test_a_projects_chat_updating_a_general_memory_keeps_it_general(world, reloa
     assert kept["description"] == "The user's office is in Leeds, on Park Row."
     assert "chat_project_id" not in _props(kept)
     # Still recalled from another project's chat.
-    assert not project_memory.left_out(kept, world["client"])
+    assert not project_memory.Scopes().left_out(kept, world["client"])
 
 
 def test_deleting_a_project_makes_its_memories_general_once_undo_ends(world):

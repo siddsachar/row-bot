@@ -1286,7 +1286,7 @@ describe('memories learned in a project (5.6 P5)', () => {
   const inWriting: KnowledgeGraphSnapshot = {
     ...populated,
     nodes: populated.nodes.map((node) =>
-      node.id === 'alpha' ? { ...node, project_id: 'p-writing' } : node,
+      node.id === 'alpha' ? { ...node, project_ids: ['p-writing'] } : node,
     ),
   };
   const names = { 'p-writing': 'Writing' };
@@ -1422,13 +1422,40 @@ describe('memories learned in a project (5.6 P5)', () => {
     expect(listedMemories()).toHaveLength(3);
   });
 
+  it('lists a memory from a document in two projects under both', async () => {
+    const user = userEvent.setup();
+    const shared = {
+      ...populated,
+      nodes: populated.nodes.map((node) =>
+        node.id === 'alpha'
+          ? { ...node, project_ids: ['p-writing', 'p-trip'] }
+          : node,
+      ),
+    };
+    render(
+      <KnowledgeHome
+        {...props({
+          snapshot: shared,
+          projectNames: { ...names, 'p-trip': 'Trip' },
+        })}
+      />,
+    );
+    const scope = screen.getByRole('combobox', { name: 'Scope' });
+    for (const name of ['Writing · 1 memory', 'Trip · 1 memory']) {
+      await user.selectOptions(scope, name);
+      expect(listedMemories()).toEqual(['Alpha project']);
+    }
+    await user.selectOptions(scope, 'general');
+    expect(listedMemories()).toHaveLength(2);
+  });
+
   it('says so when no memory is general', async () => {
     const user = userEvent.setup();
     const taught = {
       ...populated,
       nodes: populated.nodes.map((node) => ({
         ...node,
-        project_id: 'p-writing',
+        project_ids: ['p-writing'],
       })),
     };
     render(
@@ -1464,13 +1491,13 @@ describe('memories learned in a project (5.6 P5)', () => {
     const loadDetail = vi.fn(async (id: string) => ({
       ...detail(id),
       revision: `${id}-revision`,
-      project_id: id === 'alpha' ? 'p-writing' : '',
+      project_ids: id === 'alpha' ? ['p-writing', 'p-trip'] : [],
     }));
     render(
       <KnowledgeHome
         {...props({
           snapshot: inWriting,
-          projectNames: names,
+          projectNames: { ...names, 'p-trip': 'Trip' },
           loadDetail,
           onLifecycle,
         })}
@@ -1479,7 +1506,8 @@ describe('memories learned in a project (5.6 P5)', () => {
     const inspector = await openMemory(user, 'Alpha project');
     const learned = await within(inspector).findByText('Learned in');
     const fact = learned.parentElement as HTMLElement;
-    expect(fact).toHaveTextContent('Writing');
+    // A document in two projects teaches both.
+    expect(fact).toHaveTextContent('Writing, Trip');
     await user.click(
       within(fact).getByRole('button', { name: 'Move to general memory' }),
     );

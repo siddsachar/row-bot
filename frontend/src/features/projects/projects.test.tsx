@@ -1223,7 +1223,7 @@ it("a project page's Memory card says what stays with the project and opens its 
   );
   const card = await screen.findByRole('region', { name: 'Memory' });
   expect(card).toHaveTextContent(
-    'What Row-Bot learns in this project’s chats stays with this project. Chats outside projects can still recall it.',
+    'What Row-Bot learns from this project’s chats and documents stays with this project. Chats outside projects can still recall it.',
   );
   expect(
     within(card).getByRole('link', { name: 'See what it learned here' }),

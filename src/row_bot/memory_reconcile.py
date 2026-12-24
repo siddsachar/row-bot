@@ -98,6 +98,8 @@ def candidates_for(memory: NewMemory) -> list[dict]:
     from row_bot import project_memory
 
     doc = _is_document(memory.source)
+    scopes = project_memory.Scopes()
+    project_id = project_memory.memory_project({"properties": memory.properties})
     found: dict[str, dict] = {}
 
     def keep(entity: dict | None) -> None:
@@ -110,7 +112,7 @@ def candidates_for(memory: NewMemory) -> list[dict]:
         props = kg_props(entity)
         if str(props.get("status") or "active") in {"superseded", "archived"}:
             return
-        if project_memory.left_out(entity, project_memory.memory_project({"properties": memory.properties})):
+        if scopes.left_out(entity, project_id):
             return
         if _is_user(entity.get("subject", "")) and (
             not _is_user(memory.subject) or len(entity.get("description") or "") >= USER_PROFILE_CHARS

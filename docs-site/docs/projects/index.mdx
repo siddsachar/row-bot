@@ -32,7 +32,7 @@ To change the name, description, icon or colour later, choose **Edit project** (
 
 ## The project's page
 
-The page shows the project's chats on one side and three cards on the other: **Instructions**, **New chats start with** and **Memory**. On a phone they are one column, with **Back** at the top.
+The page shows the project's chats on one side and four cards on the other: **Instructions**, **Documents**, **New chats start with** and **Memory**. On a phone they are one column, with **Back** at the top.
 
 <Screenshot id="projects-page" alt="The fictional Community Workshop project's page with its chats, the coordinator chat first, and the Instructions, New chats start with and Memory cards." caption="A project's page: its chats on the left, and its instructions, starting settings and memory on the right." />
 
@@ -71,14 +71,27 @@ The **New chats start with** card lists the ones set: **Model**, **Agent**, **Ap
 
 Only new chats start this way; chats already in the project keep their own settings. Hands-off is never a starting setting: a project set from a Hands-off chat starts new chats at **Auto**.
 
+## Give the project documents
+
+In the **Documents** card on the project's page, choose **Add from Knowledge** to pick documents Row-Bot already has, or **Upload** to add new ones. Both keep the documents in Knowledge, so one document can be in several projects.
+
+- **Its chats search only these.** Once a project has documents, its chats search them and no others. Chats outside projects still search every document.
+- **Always include:** choose the pin beside a short document to send it in full with every message, as far as the model's window allows. The others are searched.
+- **Start reading:** a new upload says **Not read yet** until you choose **Start reading**.
+- **Remove:** the **×** beside a document takes it out of the project, with **Undo**. It stays in Knowledge.
+
+A project holds up to 100 documents.
+
 ## What a project remembers
 
-What Row-Bot learns in a project's chats stays with that project. A chat in a project recalls that project's memories and your general memory, never another project's, and puts its own project's memories first. Chats outside projects can recall everything. What Row-Bot knows about you, such as your name, is always general memory.
+What Row-Bot learns from a project's chats and documents stays with that project. A chat in a project recalls that project's memories and your general memory, never another project's, and puts its own project's memories first. Chats outside projects can recall everything. What Row-Bot knows about you, such as your name, is always general memory.
+
+What Row-Bot learned from a document follows it, including what it learned before you added the document to a project: in two projects, both recall it; moved, it moves; in no project, it's general memory again.
 
 This keeps each project focused; it isn't a lock. The Library, Knowledge and conversation search still find everything.
 
 - **See what it learned:** choose **See what it learned here** in the **Memory** card. Knowledge opens on the project's memories. In Knowledge, **Scope** on a computer, or the filter button beside the search on a phone, offers **Everything**, **General, no project** and each project.
-- **Share a memory with every chat:** open the memory in Knowledge and choose **Move to general memory** beside **Learned in**.
+- **Share a memory with every chat:** open the memory in Knowledge and choose **Move to general memory** beside **Learned in**. It stays general, even if its document joins another project.
 - **Keep a chat out of memory:** make that chat incognito. There is no separate switch for a project.
 
 Dream Cycle combines memories only within the same project, or within general memory.
@@ -112,14 +125,13 @@ A workflow can belong to a project. In the workflow's editor on a computer, choo
 
 <Screenshot id="projects-delete" alt="The Delete Community Workshop dialog offering to move the chats out and keep them, the default, or to delete the chats too." caption="Deleting a project keeps its chats unless you choose otherwise." />
 
-Deleting a project never deletes its memories: once Undo has passed, they become general memory. Agents, code folders and designs it pointed to are never part of a project and stay as they are.
+Deleting a project never deletes its memories: once Undo has passed, they become general memory. Its documents stay in Knowledge. Agents, code folders and designs it pointed to are never part of a project and stay as they are.
 
 ## Limits
 
 - A name is up to 80 characters, a description up to 200 and instructions up to 8,000.
 - The sidebar shows five recent projects.
 - A project has one coordinator. Projects don't contain other projects.
-- Project files aren't available yet: attach files in each chat.
 
 ## Troubleshooting
 

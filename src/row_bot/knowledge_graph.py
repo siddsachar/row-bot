@@ -37,7 +37,7 @@ import sqlite3
 import time
 import uuid
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from copy import deepcopy
@@ -3456,13 +3456,15 @@ def search_entities(
 def find_by_subject(
     entity_type: str | None,
     subject: str,
+    accept: Callable[[dict], bool] | None = None,
 ) -> dict | None:
     """Find an entity by normalised subject (and optionally type).
 
     Deterministic SQL lookup — no embedding similarity.  Also checks
     the ``aliases`` field for alternative name matches.
 
-    Returns the most recently updated match, or None.
+    Returns the most recently updated match (that *accept* takes, when
+    given), or None.
     """
     conn = _get_conn()
     if entity_type is not None:
@@ -3494,6 +3496,8 @@ def find_by_subject(
                     matches.append(row)
                     break
 
+    if accept is not None:
+        matches = [row for row in matches if accept(row)]
     if not matches:
         return None
     # For the canonical "User" entity, prefer person type
@@ -3910,11 +3914,13 @@ def to_mermaid(
     entity_id: str | None = None,
     hops: int = 2,
     max_nodes: int = 30,
+    leave_out: Collection[str] = (),
 ) -> str:
     """Generate a Mermaid graph diagram.
 
-    If *entity_id* is given, shows the local subgraph.  Otherwise shows
-    the full graph (capped at *max_nodes* most-connected entities).
+    If *entity_id* is given, shows the local subgraph, without the entities
+    in *leave_out*.  Otherwise shows the full graph (capped at *max_nodes*
+    most-connected entities).
 
     Returns a Mermaid string like::
 
@@ -3926,7 +3932,7 @@ def to_mermaid(
 
     if entity_id and entity_id in g:
         sub = get_subgraph(entity_id, hops=hops)
-        nodes = sub["nodes"][:max_nodes]
+        nodes = [n for n in sub["nodes"] if n["id"] not in leave_out][:max_nodes]
         node_ids = {n["id"] for n in nodes}
         for n in nodes:
             label = _mermaid_safe(f"{n.get('subject', '?')} ({n.get('entity_type', '?')})")

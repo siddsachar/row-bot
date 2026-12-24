@@ -2,13 +2,13 @@
 
 The archive holds:
 
-* ``memories/<subject>-<id>.md``: one Markdown file per memory, with front matter (type, status, project,
+* ``memories/<subject>-<id>.md``: one Markdown file per memory, with front matter (type, status, projects,
   source, dates, aliases, tags, links), then its subject as a heading and what it says;
 * ``memories.json``: the same memories as data, for another app to read;
 * ``export-report.md``: what is in it, and anything left out with the reason (Mem's pattern).
 
-It is built on this computer from ``memory.db`` alone, opened read only, in one snapshot, and read in bounded
-batches; nothing outside the data folder is read and nothing is written to the profile. The archive is held to
+It is built on this computer from ``memory.db``, opened read only, in one snapshot, and read in bounded
+batches (a document's projects come from ``threads.db``, read only too); nothing outside the data folder is read and nothing is written to the profile. The archive is held to
 :data:`MAX_EXPORT_BYTES` of content: memories past that are named in the report, never cut silently. It is then
 offered to save the one way every Export saves (``save_offers``): the desktop Save dialog or a download.
 
@@ -30,7 +30,8 @@ from typing import Any
 import zipfile
 
 from row_bot.data_paths import get_memory_db_path, get_row_bot_data_dir
-from row_bot.knowledge_views import memory_origin
+from row_bot.knowledge_views import memory_origin, memory_project_ids
+from row_bot.project_memory import Scopes
 
 logger = logging.getLogger(__name__)
 
@@ -178,7 +179,7 @@ def _source(source: str, props: dict[str, Any]) -> dict[str, str]:
     return {"kind": origin, "detail": detail[:256]}
 
 
-def _memory(row: sqlite3.Row) -> dict[str, Any]:
+def _memory(row: sqlite3.Row, scopes: Scopes) -> dict[str, Any]:
     """One memory as the export writes it; ``ValueError`` when it can't be read."""
     values = {key: row[key] for key in _COLUMNS}
     if not all(isinstance(values[key], str) for key in _COLUMNS if key != "properties") or not _ID.fullmatch(
@@ -186,14 +187,13 @@ def _memory(row: sqlite3.Row) -> dict[str, Any]:
         raise ValueError("unreadable memory")
     props = _props(values["properties"])
     status = str(props.get("status") or "active").lower()
-    project = props.get("chat_project_id")
     return {
         "id": values["id"],
         "type": values["entity_type"][:64],
         "subject": values["subject"].replace("\0", "")[:256],
         "content": values["description"].replace("\0", ""),
         "status": status if status in _STATUSES else "active",
-        "project_id": project if isinstance(project, str) and _PROJECT.fullmatch(project) else "",
+        "project_ids": list(memory_project_ids(values, scopes)),
         "source": _source(values["source"], props),
         "created_at": values["created_at"][:64],
         "updated_at": values["updated_at"][:64],
@@ -232,8 +232,8 @@ def markdown(memory: dict[str, Any]) -> str:
     lines = ["---"]
     for key in ("id", "type", "status", "subject"):
         lines.append(f"{key}: {_scalar(memory[key])}")
-    if memory["project_id"]:
-        lines.append(f"project: {_scalar(memory['project_id'])}")
+    if memory["project_ids"]:
+        lines.append(f"projects: {_scalar(memory['project_ids'])}")
     lines.append(f"source: {_scalar(memory['source']['kind'])}")
     if memory["source"]["detail"]:
         lines.append(f"source_detail: {_scalar(memory['source']['detail'])}")
@@ -316,6 +316,7 @@ def build_memory_export(*, scope: str = "", validate: Callable[[], None] = lambd
     left_out_count = 0
     unreadable_elsewhere = 0
     by_type: dict[str, int] = {}
+    scopes = Scopes()
     subjects: dict[str, str] = {}  # The memories that fit, by id: their links name them.
     buffer = io.BytesIO()
     try:
@@ -324,14 +325,14 @@ def build_memory_export(*, scope: str = "", validate: Callable[[], None] = lambd
         def chosen() -> Iterator[dict[str, Any]]:
             for row in _rows(conn, validate):
                 if row["id"] in subjects:
-                    yield _with_links(_memory(row), links, subjects)
+                    yield _with_links(_memory(row, scopes), links, subjects)
 
         if conn is not None:
             links = _links(conn, validate)
             used = 0
             for row in _rows(conn, validate):
                 try:
-                    memory = _memory(row)
+                    memory = _memory(row, scopes)
                 except ValueError:
                     if scope:
                         unreadable_elsewhere += 1
@@ -340,7 +341,7 @@ def build_memory_export(*, scope: str = "", validate: Callable[[], None] = lambd
                     identifier = row["id"] if isinstance(row["id"], str) and _ID.fullmatch(row["id"]) else "unnamed"
                     left_out.append((identifier, "it couldn't be read"))
                     continue
-                if scope and memory["project_id"] != ("" if scope == GENERAL else scope):
+                if scope and (memory["project_ids"] if scope == GENERAL else scope not in memory["project_ids"]):
                     continue
                 # Its file and its entry in memories.json, with room for its front matter and links.
                 size = 2 * len(memory["content"].encode()) + 8192

@@ -757,6 +757,20 @@ def _dedup_and_save(
     import row_bot.knowledge_graph as kg
 
     categories = _extraction_categories()  # never self_knowledge: those are Learning's lessons
+    scopes = project_memory.Scopes()
+    # The projects these facts belong to: their chat's, or their document's (P5).
+    projects = scopes.of({"source": source, "properties": {
+        project_memory.KEY: (source_context or {}).get(project_memory.KEY)}})
+
+    def apart(entity: dict) -> bool:
+        """A document's memory in other projects than this document: neither may hold the other's facts, because
+        a document's memories move with it. This document's own memories are never apart."""
+        held = str(entity.get("source") or "")
+        return held.startswith("document:") and held != source and scopes.of(entity) != projects
+
+    def reachable(entity: dict) -> bool:
+        """Whether a fact from here may link to a memory: not to one that belongs only to other projects."""
+        return not projects or not (theirs := scopes.of(entity)) or bool(theirs & projects)
 
     saved_count = 0
     strict = {"validate":validate} if validate is not None else {}
@@ -798,7 +812,7 @@ def _dedup_and_save(
 
             # Check for existing memory with same subject (any category), among documents only: a
             # document never rewrites, relabels or flags something the person said.
-            existing = find_by_subject(None, subject)
+            existing = find_by_subject(None, subject, lambda entity: not apart(entity))
             if existing and not str(existing.get("source") or "").startswith("document:"):
                 existing = None
 
@@ -807,9 +821,9 @@ def _dedup_and_save(
             # impersonal document content with personal conversation entities.
             if not existing:
                 try:
-                    _hits = kg.semantic_search(
-                        f"{subject}: {content}", top_k=1, threshold=0.80,
-                    )
+                    _hits = [hit for hit in kg.semantic_search(
+                        f"{subject}: {content}", top_k=5, threshold=0.80,
+                    ) if not apart(hit)]
                     if _hits:
                         hit = _hits[0]
                         hit_source = (hit.get("source") or "").strip()
@@ -892,7 +906,8 @@ def _dedup_and_save(
                             merged_content = old_content
                             content_changed = False
                         else:
-                            merged_content = f"{old_content}. {content}".replace(". . ", ". ")
+                            joined = " " if old_content.endswith((".", "!", "?")) else ". "
+                            merged_content = f"{old_content}{joined}{content}"
                             content_changed = True
                     except Exception as exc:
                         if validate is not None:
@@ -1002,11 +1017,11 @@ def _dedup_and_save(
 
             # Try database lookup if not in our local map
             if not src_id:
-                found = find_by_subject(None, rel.get("source_subject", "").strip())
+                found = find_by_subject(None, rel.get("source_subject", "").strip(), reachable)
                 if found:
                     src_id = found["id"]
             if not tgt_id:
-                found = find_by_subject(None, rel.get("target_subject", "").strip())
+                found = find_by_subject(None, rel.get("target_subject", "").strip(), reachable)
                 if found:
                     tgt_id = found["id"]
 
@@ -1015,10 +1030,10 @@ def _dedup_and_save(
             # (e.g. "Father" when entity stored as "Dad").
             if not src_id:
                 try:
-                    _hits = kg.semantic_search(
+                    _hits = [hit for hit in kg.semantic_search(
                         rel.get("source_subject", "").strip(),
-                        top_k=1, threshold=0.80,
-                    )
+                        top_k=5, threshold=0.80,
+                    ) if reachable(hit)]
                     if _hits:
                         src_id = _hits[0]["id"]
                 except Exception:
@@ -1027,10 +1042,10 @@ def _dedup_and_save(
                     pass
             if not tgt_id:
                 try:
-                    _hits = kg.semantic_search(
+                    _hits = [hit for hit in kg.semantic_search(
                         rel.get("target_subject", "").strip(),
-                        top_k=1, threshold=0.80,
-                    )
+                        top_k=5, threshold=0.80,
+                    ) if reachable(hit)]
                     if _hits:
                         tgt_id = _hits[0]["id"]
                 except Exception:

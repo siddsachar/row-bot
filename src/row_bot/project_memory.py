@@ -5,6 +5,11 @@ memory is first saved. A project's chats recall their own memories and general m
 and rank their own a little higher; every other chat recalls everything, as before. The person's own record is
 always general memory. Updating or replacing a memory keeps the scope it had, so a general memory never drops out
 of other chats because one project's chat said something about it. Deleting a project makes its memories general.
+
+A memory taken from a document belongs to every project the document is in now. That is read from the document's
+links (``chat_project_documents``), never copied onto the memory: adding a document to a project, moving it, taking
+it out or deleting the project moves its memories too, the ones saved long before included. The one thing kept on
+the memory is the person's own choice to make it general (``properties.chat_project_general``).
 """
 
 from __future__ import annotations
@@ -16,6 +21,9 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 KEY = "chat_project_id"
+# Set on a document's memory the person moved to general memory: its document's projects no longer hold it.
+GENERAL_KEY = "chat_project_general"
+_DOCUMENT_SOURCE = "document:"
 # How much higher a project's own memory ranks in its chats: enough to win a near tie ("the client" is this
 # project's client), never enough to lift a weak match over the threshold.
 OWN_PROJECT_BOOST = 0.05
@@ -45,41 +53,80 @@ def _props(entity: dict[str, Any]) -> dict[str, Any]:
     return props if isinstance(props, dict) else {}
 
 
+def _is_person(subject: Any) -> bool:
+    return " ".join(str(subject or "").lower().split()) in _USER_SUBJECTS
+
+
 def memory_project(entity: dict[str, Any]) -> str:
-    """The project a memory was learned in, or ``""`` for general memory."""
+    """The project whose chat a memory was learned in, or ``""``. ``Scopes.of`` also counts a document's."""
     return str(_props(entity).get(KEY) or "")
 
 
-def left_out(entity: dict[str, Any], project_id: str) -> bool:
-    """Whether a chat in *project_id* leaves this memory out: it was learned in another project."""
-    scope = memory_project(entity)
-    return bool(project_id and scope and scope != project_id)
+class Scopes:
+    """Which projects memories belong to, for one job: the documents' links are read once, when first needed."""
+
+    def __init__(self) -> None:
+        self._documents: dict[str, frozenset[str]] | None = None
+
+    def of(self, entity: dict[str, Any]) -> frozenset[str]:
+        """The projects a memory belongs to; empty for general memory."""
+        props = _props(entity)
+        learned_in = str(props.get(KEY) or "")
+        projects = frozenset({learned_in} if learned_in else ())
+        source = str(entity.get("source") or "")
+        if not source.startswith(_DOCUMENT_SOURCE) or props.get(GENERAL_KEY) or _is_person(entity.get("subject")):
+            return projects
+        if self._documents is None:
+            self._documents = _document_projects()
+        return projects | self._documents.get(source.removeprefix(_DOCUMENT_SOURCE), frozenset())
+
+    def left_out(self, entity: dict[str, Any], project_id: str) -> bool:
+        """Whether a chat in *project_id* leaves this memory out: it belongs only to other projects."""
+        projects = self.of(entity) if project_id else frozenset()
+        return bool(projects) and project_id not in projects
+
+    def own(self, entity: dict[str, Any], project_id: str) -> bool:
+        """Whether this memory belongs to *project_id*."""
+        return bool(project_id) and project_id in self.of(entity)
+
+    def same(self, first: dict[str, Any], second: dict[str, Any]) -> bool:
+        """Whether two memories share a scope: the same projects, or both general."""
+        return self.of(first) == self.of(second)
 
 
-def own(entity: dict[str, Any], project_id: str) -> bool:
-    """Whether this memory was learned in *project_id*."""
-    return bool(project_id) and memory_project(entity) == project_id
+def _document_projects() -> dict[str, frozenset[str]]:
+    try:
+        from row_bot.chat_projects import document_projects
 
-
-def same_scope(first: dict[str, Any], second: dict[str, Any]) -> bool:
-    """Whether two memories share a scope: the same project, or both general."""
-    return memory_project(first) == memory_project(second)
+        return document_projects()
+    except Exception:
+        logger.warning("Could not read the projects' documents; their memories count as general", exc_info=True)
+        return {}
 
 
 def tag(properties: dict[str, Any], project_id: str, subject: str) -> dict[str, Any]:
     """A new memory's properties carrying its project; the person's own record stays general."""
-    if project_id and " ".join(str(subject or "").lower().split()) not in _USER_SUBJECTS:
+    if project_id and not _is_person(subject):
         properties[KEY] = project_id
+    return properties
+
+
+def make_general(properties: dict[str, Any], source: str) -> dict[str, Any]:
+    """*properties* for a memory the person moves to general memory, whichever projects its document is in."""
+    properties.pop(KEY, None)
+    if str(source or "").startswith(_DOCUMENT_SOURCE):
+        properties[GENERAL_KEY] = True
     return properties
 
 
 def keep_scope(properties: dict[str, Any], target: dict[str, Any]) -> dict[str, Any]:
     """*properties* for a change to *target*, with the scope *target* already had."""
-    scope = memory_project(target)
-    if scope:
-        properties[KEY] = scope
-    else:
-        properties.pop(KEY, None)
+    kept = _props(target)
+    for key in (KEY, GENERAL_KEY):
+        if kept.get(key):
+            properties[key] = kept[key]
+        else:
+            properties.pop(key, None)
     return properties
 
 

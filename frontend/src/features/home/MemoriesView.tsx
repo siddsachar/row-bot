@@ -58,8 +58,10 @@ type SourceFilter =
 
 /** True when a memory belongs to the project chosen ('' is every memory). */
 export function inProject(node: KnowledgeGraphNode, project: string) {
+  const projects = node.project_ids ?? [];
   return (
-    !project || (node.project_id ?? '') === (project === GENERAL ? '' : project)
+    !project ||
+    (project === GENERAL ? !projects.length : projects.includes(project))
   );
 }
 
@@ -97,8 +99,8 @@ export function useProjectChoices(
   return useMemo(() => {
     const counts = new Map<string, number>();
     for (const node of nodes)
-      if (node.project_id)
-        counts.set(node.project_id, (counts.get(node.project_id) ?? 0) + 1);
+      for (const id of node.project_ids ?? [])
+        counts.set(id, (counts.get(id) ?? 0) + 1);
     const ids = new Set([...Object.keys(projectNames), ...counts.keys()]);
     if (project && project !== GENERAL) ids.add(project);
     const choices = [

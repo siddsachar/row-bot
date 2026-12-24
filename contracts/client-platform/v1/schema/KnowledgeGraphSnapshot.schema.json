@@ -73,11 +73,16 @@
           "title": "Orphan",
           "type": "boolean"
         },
-        "project_id": {
-          "default": "",
-          "pattern": "^[A-Za-z0-9_-]{0,128}$",
-          "title": "Project Id",
-          "type": "string"
+        "project_ids": {
+          "items": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9:_-]+$",
+            "type": "string"
+          },
+          "maxItems": 20,
+          "title": "Project Ids",
+          "type": "array"
         },
         "relation_count": {
           "maximum": 9007199254740991,

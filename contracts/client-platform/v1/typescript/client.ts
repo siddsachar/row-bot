@@ -2659,7 +2659,7 @@ export type KnowledgeGraphNode = {
   "id": string;
   "is_user": boolean;
   "orphan": boolean;
-  "project_id"?: string;
+  "project_ids"?: Array<string>;
   "relation_count": number;
   "revision": string;
   "source": "manual" | "extraction" | "document" | "wiki" | "import" | "other";
@@ -8741,7 +8741,7 @@ export type KnowledgeEntityDetail = {
   "last_evolved_at": string;
   "last_recalled_at": string;
   "last_user_modified_at": string;
-  "project_id"?: string;
+  "project_ids"?: Array<string>;
   "recall_count": number | null;
   "relation_count": number;
   "relations": Array<KnowledgeRelationPreview>;
@@ -8848,7 +8848,7 @@ export type KnowledgeMemoryProvenance = {
   "learned_at": string;
   "message_index": number | null;
   "origin": "chat" | "document" | "import" | "manual" | "dream_cycle" | "review" | "wiki" | "other";
-  "project_id": string;
+  "project_ids": Array<string>;
   "recall_count": number | null;
   "revision": string;
   "schema_version": 1;
@@ -15709,7 +15709,7 @@ const wireDefs: Record<string, any> = {
 "id": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Id","type":"string"},
 "is_user": {"title":"Is User","type":"boolean"},
 "orphan": {"title":"Orphan","type":"boolean"},
-"project_id": {"default":"","pattern":"^[A-Za-z0-9_-]{0,128}$","title":"Project Id","type":"string"},
+"project_ids": {"items":{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},"maxItems":20,"title":"Project Ids","type":"array"},
 "relation_count": {"maximum":9007199254740991,"minimum":0,"title":"Relation Count","type":"integer"},
 "revision": {"pattern":"^[0-9a-f]{64}$","title":"Revision","type":"string"},
 "source": {"enum":["document","extraction","import","manual","other","wiki"],"title":"Source","type":"string"},
@@ -26808,7 +26808,7 @@ const wireSchemas: Record<string, any> = {
 "last_evolved_at": {"maxLength":128,"title":"Last Evolved At","type":"string"},
 "last_recalled_at": {"maxLength":128,"title":"Last Recalled At","type":"string"},
 "last_user_modified_at": {"maxLength":128,"title":"Last User Modified At","type":"string"},
-"project_id": {"default":"","pattern":"^[A-Za-z0-9_-]{0,128}$","title":"Project Id","type":"string"},
+"project_ids": {"items":{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},"maxItems":20,"title":"Project Ids","type":"array"},
 "recall_count": {"anyOf":[{"maximum":9007199254740991,"minimum":0,"type":"integer"},{"type":"null"}],"title":"Recall Count"},
 "relation_count": {"maximum":9007199254740991,"minimum":0,"title":"Relation Count","type":"integer"},
 "relations": {"items":{"$ref":"#/$defs/KnowledgeRelationPreview"},"maxItems":5,"title":"Relations","type":"array"},
@@ -26975,14 +26975,14 @@ const wireSchemas: Record<string, any> = {
 "learned_at": {"maxLength":128,"title":"Learned At","type":"string"},
 "message_index": {"anyOf":[{"maximum":2147483647,"minimum":0,"type":"integer"},{"type":"null"}],"title":"Message Index"},
 "origin": {"enum":["chat","document","dream_cycle","import","manual","other","review","wiki"],"title":"Origin","type":"string"},
-"project_id": {"pattern":"^[A-Za-z0-9_-]{0,128}$","title":"Project Id","type":"string"},
+"project_ids": {"items":{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},"maxItems":20,"title":"Project Ids","type":"array"},
 "recall_count": {"anyOf":[{"maximum":9007199254740991,"minimum":0,"type":"integer"},{"type":"null"}],"title":"Recall Count"},
 "revision": {"maxLength":64,"title":"Revision","type":"string"},
 "schema_version": {"const":1,"title":"Schema Version","type":"integer"},
 "uses": {"items":{"$ref":"#/$defs/KnowledgeMemoryUse"},"maxItems":5,"title":"Uses","type":"array"},
 "uses_availability": {"enum":["available","corrupt","missing","unavailable"],"title":"Uses Availability","type":"string"},
 },
-"required": ["app_label","availability","changed_at","conversation","document","entity_id","last_recalled_at","learned_at","message_index","origin","project_id","recall_count","revision","schema_version","uses","uses_availability"],
+"required": ["app_label","availability","changed_at","conversation","document","entity_id","last_recalled_at","learned_at","message_index","origin","project_ids","recall_count","revision","schema_version","uses","uses_availability"],
 "title": "KnowledgeMemoryProvenance",
 "type": "object",
 },

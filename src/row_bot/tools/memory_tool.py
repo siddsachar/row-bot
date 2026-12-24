@@ -368,7 +368,8 @@ def _search_memory(query: str, category: str = "") -> str:
     results = kg.retrieve_memory_candidates(query, top_k=10, threshold=0.3, diagnostics=how)
     # In a project's chat, another project's memories stay out of the search (P5).
     project_id = _chat_project()
-    results = [m for m in results if not project_memory.left_out(m, project_id)]
+    scopes = project_memory.Scopes()
+    results = [m for m in results if not scopes.left_out(m, project_id)]
     if category:
         cat = category.lower().strip()
         results = [m for m in results
@@ -423,7 +424,11 @@ def _search_memory(query: str, category: str = "") -> str:
 def _list_memories(category: str = "") -> str:
     """List stored memories."""
     cat = category if category else None
-    results = memory_db.list_memories(category=cat)
+    project_id = _chat_project()
+    results = memory_db.list_memories(category=cat, limit=500 if project_id else 50)
+    # As in a search: another project's memories stay out of a project's chat (P5).
+    scopes = project_memory.Scopes()
+    results = [m for m in results if not scopes.left_out(m, project_id)][:50]
     if not results:
         return "No memories stored yet." if not cat else f"No memories in category '{cat}'."
     entries = []
@@ -579,6 +584,13 @@ def _explore_connections(entity_id: str, hops: int = 1) -> str:
         hops = max(1, min(hops, 3))  # cap at 3 to prevent huge traversals
         neighbors = kg.get_neighbors(resolved_id, hops=hops)
         relations = kg.get_relations(resolved_id)
+        # As in a search: another project's memories stay out of a project's chat (P5).
+        project_id, scopes = _chat_project(), project_memory.Scopes()
+        if scopes.left_out(entity, project_id):
+            return f"Entity '{entity_id}' not found. Use search_memory or list_memories to find the correct name or ID."
+        hidden = {n["id"] for n in neighbors if scopes.left_out(n, project_id)}
+        neighbors = [n for n in neighbors if n["id"] not in hidden]
+        relations = [rel for rel in relations if rel["peer_id"] not in hidden]
 
         parts = [f"**{entity.get('subject', '?')}** ({entity.get('entity_type', '?')})"]
 
@@ -607,7 +619,7 @@ def _explore_connections(entity_id: str, hops: int = 1) -> str:
             parts.append("\nNo connections found. Use link_memories to create relationships.")
 
         # Include Mermaid diagram for visual context
-        mermaid = kg.to_mermaid(resolved_id, hops=hops, max_nodes=15)
+        mermaid = kg.to_mermaid(resolved_id, hops=hops, max_nodes=15, leave_out=hidden)
         if mermaid and mermaid.count("\n") > 1:
             parts.append(f"\n```mermaid\n{mermaid}\n```")
             parts.append("\nInclude the mermaid diagram above verbatim in your response so the user can see the visual graph.")

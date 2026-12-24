@@ -410,7 +410,7 @@ describe('where a memory came from and where it was used (5.6 F1)', () => {
       message_index: 4,
       document: null,
       app_label: '',
-      project_id: '',
+      project_ids: [],
       learned_at: '2026-09-01T10:00:00Z',
       changed_at: '2026-09-19T10:00:00Z',
       recall_count: 7,

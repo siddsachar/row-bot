@@ -572,6 +572,7 @@ def build_auto_recall(
     from row_bot import project_memory
 
     project_id = project_memory.chat_project(thread_id)
+    scopes = project_memory.Scopes()
     raw_mean = retrieval_diagnostics.get("semantic_mean")
     semantic_mean = float(raw_mean) if isinstance(raw_mean, (int, float)) else None
     raw_baseline = retrieval_diagnostics.get("semantic_baseline")
@@ -582,10 +583,10 @@ def build_auto_recall(
         tier = _memory_tier(candidate, props)
         score, rank, debug = _candidate_score(candidate, query, semantic_ran=semantic_ran, semantic_mean=semantic_mean,
                                               semantic_baseline=semantic_baseline)
-        if project_memory.left_out(candidate, project_id):
+        if scopes.left_out(candidate, project_id):
             rejected.append({**debug, "reason": "other_project"})
             continue
-        if project_memory.own(candidate, project_id):
+        if scopes.own(candidate, project_id):
             rank += project_memory.OWN_PROJECT_BOOST
         if status in {"archived", "contradicted", "needs_review"}:
             rejected.append({**debug, "reason": f"status_{status}"})

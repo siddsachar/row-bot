@@ -195,7 +195,7 @@ def _review(kind, payload):
         status = _public(entity)['status']
         if (kind == 'knowledge.restore' and status != 'archived') or (kind == 'knowledge.resolve' and status != 'needs_review'):
             raise _error('knowledge_changed')
-        if kind == 'knowledge.make_general' and not project_memory.memory_project(entity):
+        if kind == 'knowledge.make_general' and not project_memory.Scopes().of(entity):
             raise _error('knowledge_changed')
     review = {'schema_version': 1, 'action': kind, 'entity_id': identifier,
               'revision': _digest(entity), 'fields_digest': _digest(fields),
@@ -289,7 +289,8 @@ def execute_knowledge_command(command: dict, *, owner_id: str, authority_id: str
             entity = kg.update_entity(original['id'], **fields, properties=props, expected_entity=original, validate=authority)
         elif kind == 'knowledge.make_general':
             entity = kg.update_entity(original['id'], original.get('description') or '',
-                                      properties=project_memory.keep_scope(json.loads(original.get('properties') or '{}'), {}),
+                                      properties=project_memory.make_general(json.loads(original.get('properties') or '{}'),
+                                                                             original.get('source') or ''),
                                       expected_entity=original, validate=authority)
         elif kind == 'knowledge.archive':
             entity = evolution.set_status(original['id'], 'archived', reason='Archived from Knowledge UI', actor='manual',

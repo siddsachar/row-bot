@@ -541,6 +541,7 @@ def _find_pair_candidates(entities: list[dict], *, limit: int = _PAIRS_PER_NIGHT
     pool = {entity["id"]: entity for entity in entities if _active(entity) and not _is_user(entity)
             and len(entity.get("description") or "") <= _PAIR_DESCRIPTION_CHARS}
     closest: dict[str, tuple[float, str, str]] = {}
+    scopes = project_memory.Scopes()
     for entity in pool.values():
         stats: dict = {}
         try:
@@ -556,7 +557,7 @@ def _find_pair_candidates(entities: list[dict], *, limit: int = _PAIRS_PER_NIGHT
             other = pool.get(str(hit.get("id") or ""))
             if other is None or other["id"] == entity["id"] or _type_family(other) != _type_family(entity):
                 continue
-            if not project_memory.same_scope(entity, other):
+            if not scopes.same(entity, other):
                 # Two projects' memories, or one project's and general memory, are never merged (P5).
                 continue
             if (_is_lesson(entity) or _is_lesson(other)) and not _near_identical(entity, other):

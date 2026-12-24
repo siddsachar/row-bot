@@ -19,8 +19,12 @@ import time
 from typing import Any, Literal
 
 from row_bot.data_paths import get_memory_db_path, get_row_bot_data_dir, get_threads_db_path
+from row_bot.project_memory import Scopes
 
 logger = logging.getLogger(__name__)
+
+# The most projects one memory names: a document can be in several, and its memories with it.
+MEMORY_PROJECTS = 20
 
 
 class KnowledgeViewError(ValueError):
@@ -116,7 +120,7 @@ class EntityDetail:
     can_restore: bool
     can_resolve: bool
     source_label: str  # The app an imported memory came from ("ChatGPT"); empty for any other source.
-    project_id: str = ""  # The project whose chats taught it; empty for general memory (5.6 P5).
+    project_ids: tuple[str, ...] = ()  # The projects whose chats or documents taught it; none for general memory.
 
 
 @dataclass(frozen=True)
@@ -219,7 +223,7 @@ class MemoryProvenance:
     message_index: int | None
     document: MemoryDocument | None
     app_label: str  # The app an import came from ("ChatGPT"); empty otherwise.
-    project_id: str
+    project_ids: tuple[str, ...]
     learned_at: str
     changed_at: str
     recall_count: int | None
@@ -243,7 +247,7 @@ class KnowledgeGraphNode:
     status: Literal["active", "needs_review", "superseded", "archived"]
     tier: Literal["core", "semantic", "episodic", "resource"]
     source_label: str  # The app an imported memory came from ("ChatGPT"); empty for any other source.
-    project_id: str = ""  # The project whose chats taught it; empty for general memory (5.6 P5).
+    project_ids: tuple[str, ...] = ()  # The projects whose chats or documents taught it; none for general memory.
 
 
 @dataclass(frozen=True)
@@ -848,9 +852,10 @@ def _source_bucket(source: str, props: dict[str, Any]) -> str:
     return "other"
 
 
-def _project_id(props: dict) -> str:
-    value = props.get("chat_project_id")
-    return value if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value) else ""
+def memory_project_ids(entity: dict[str, Any], scopes: Scopes) -> tuple[str, ...]:
+    """The projects a memory belongs to, for a client; at most :data:`MEMORY_PROJECTS`."""
+    ids = sorted(value for value in scopes.of(entity) if re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value))
+    return tuple(ids[:MEMORY_PROJECTS])
 
 
 def _source_label(source: str, bucket: str) -> str:
@@ -1126,7 +1131,7 @@ def read_saved_entity_detail(entity_id: str) -> EntityDetail:
         status == "archived",
         status == "needs_review",
         _source_label(entity["source"], bucket),
-        _project_id(props),
+        memory_project_ids(entity, Scopes()),
     )
 
 
@@ -1628,7 +1633,7 @@ def read_memory_provenance(entity_id: str) -> MemoryProvenance:
         message_index if learned_in else None,
         document,
         detail.source_label,
-        detail.project_id,
+        detail.project_ids,
         detail.created_at,
         detail.updated_at,
         detail.recall_count,
@@ -1890,6 +1895,7 @@ def read_knowledge_graph(*, limit: int = 250) -> KnowledgeGraphSnapshot:
             truncated = len(rows) > limit
             rows = rows[:limit]
             nodes: list[KnowledgeGraphNode] = []
+            scopes = Scopes()
             node_ids: list[str] = []
             entity_types: set[str] = set()
             sources: set[str] = set()
@@ -1941,7 +1947,7 @@ def read_knowledge_graph(*, limit: int = 250) -> KnowledgeGraphSnapshot:
                     status,
                     tier,
                     _source_label(raw["source"], source),
-                    _project_id(props),
+                    memory_project_ids(raw, scopes),
                 )
                 nodes.append(node)
                 node_ids.append(identifier)
