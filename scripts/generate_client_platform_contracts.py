@@ -27,7 +27,7 @@ MODELS = {name: getattr(schemas, name) for name in (
     "IntegrationResolveRequest", "IntegrationSettleRequest",
     "IntegrationAttribution", "IntegrationSourceStatus", "IntegrationSearchRequest",
     "Command", "Event", "Handshake", "Problem", "Outcome", "ResourceBinding",
-    "PreviewContract", "CommandReceipt", "AttachmentView", "SessionProof",
+    "PreviewContract", "CommandReceipt", "AttachmentView", "AttachmentFitRequest", "AttachmentCut", "AttachmentFitView", "SessionProof",
     "ConversationView", "ConversationPage", "ConversationActionSnapshot", "ConversationActionReviewRequest",
     "ConversationActionReview", "ConversationActionCommand", "ConversationActionReceipt",
     "BrowserTab", "BrowserPaneState", "BrowserFrame", "BrowserInputEvent", "BrowserInput", "BrowserInputResult",
@@ -653,6 +653,7 @@ OPERATIONS = (
     ("get", "/conversations/{conversation_id}/history", None, "TranscriptPage"),
     ("get", "/conversations/{conversation_id}/workspace", None, "ConversationWorkspace"),
     ("post", "/conversations/{conversation_id}/composer/query", "ConversationComposerQuery", "ConversationComposer"),
+    ("post", "/conversations/{conversation_id}/attachments/fit", "AttachmentFitRequest", "AttachmentFitView"),
     ("post", "/conversations/{conversation_id}/composer/command", "SlashCommandRead", "SlashCommandResult"),
     ("post", "/conversations/{conversation_id}/setting-changes/undo", "SettingChangeUndoRequest", "SettingChangeUndoResult"),
     ("post", "/conversations/{conversation_id}/saved-memories/undo", "SavedMemoryUndoRequest", "SavedMemoryUndoResult"),
@@ -1082,6 +1083,9 @@ export const getWorkspace = (base: string, proof: SessionProof, conversation: st
   jsonRequest(base, `/conversations/${id(conversation)}/workspace`, 'ConversationWorkspace', proof, 'GET', undefined, undefined, signal);
 export const queryComposer = (base: string, proof: SessionProof, conversation: string, body: ConversationComposerQuery, signal?: AbortSignal): Promise<ConversationComposer> =>
   jsonRequest(base, `/conversations/${id(conversation)}/composer/query`, 'ConversationComposer', proof, 'POST', body, undefined, signal);
+/** How much of each draft file the chat's model would see (H1): read only, nothing is sent. */
+export const fitAttachments = (base: string, proof: SessionProof, conversation: string, body: AttachmentFitRequest, signal?: AbortSignal): Promise<AttachmentFitView> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/attachments/fit`, 'AttachmentFitView', proof, 'POST', body, undefined, signal);
 export const readComposerCommand = (base: string, proof: SessionProof, conversation: string, body: SlashCommandRead, signal?: AbortSignal): Promise<SlashCommandResult> =>
   jsonRequest(base, `/conversations/${id(conversation)}/composer/command`, 'SlashCommandResult', proof, 'POST', body, undefined, signal);
 export const undoSettingChange = (base: string, proof: SessionProof, conversation: string, body: SettingChangeUndoRequest, signal?: AbortSignal): Promise<SettingChangeUndoResult> =>

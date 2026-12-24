@@ -868,6 +868,12 @@ export interface ClientTransport {
     body: Wire.ConversationComposerQuery,
     signal?: AbortSignal,
   ): Promise<Wire.ConversationComposer>;
+  /** How much of each draft file the chat's model would see (H1). */
+  attachmentFit?(
+    conversation: string,
+    body: Wire.AttachmentFitRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.AttachmentFitView>;
   composerCommand?(
     conversation: string,
     body: Wire.SlashCommandRead,
