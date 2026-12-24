@@ -1,6 +1,6 @@
 import { formatBytes } from '../shell/MediaPreview';
 import { useId, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { Check, FileUp, X } from 'lucide-react';
+import { Check, FileUp, Plus, X } from 'lucide-react';
 import { Button, ErrorState, IconButton } from '../../ui/primitives';
 import { clientError } from '../../api/errors';
 import { plural } from '../home/home-format';
@@ -283,6 +283,7 @@ export function DocumentUploads({
   modelControl,
   onAddAndProcess,
   onView,
+  compact = false,
 }: {
   session: DocumentUploadsSession;
   /** The "Read documents with" choice, shown beside the actions (F26). */
@@ -291,6 +292,8 @@ export function DocumentUploads({
   onAddAndProcess?: (batchId: string) => void;
   /** Shows the added batch in Your documents. */
   onView?: () => void;
+  /** One line to tap, for a phone whose documents are what counts. */
+  compact?: boolean;
 }) {
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const inputId = useId();
@@ -329,6 +332,7 @@ export function DocumentUploads({
     >
       <div
         className="document-dropzone"
+        data-compact={compact ? 'true' : undefined}
         data-dragging={dragging ? 'true' : undefined}
         data-disabled={disabled ? 'true' : undefined}
         onDragEnter={(event) => {
@@ -358,13 +362,18 @@ export function DocumentUploads({
         <div className="document-dropzone-text">
           <strong>{touch ? 'Add files' : 'Drop files here'}</strong>
           <small>
-            PDF, Word, text, Markdown, web pages or EPUB · up to 256 MB each.
-            Spreadsheets go in a chat.
+            {compact
+              ? 'PDF, Word, EPUB and more · up to 256 MB'
+              : 'PDF, Word, text, Markdown, web pages or EPUB · up to 256 MB each. Spreadsheets go in a chat.'}
           </small>
         </div>
-        <label htmlFor={inputId} className="button document-dropzone-choose">
-          Choose files…
-        </label>
+        {compact ? (
+          <Plus size={18} aria-hidden />
+        ) : (
+          <label htmlFor={inputId} className="button document-dropzone-choose">
+            Choose files…
+          </label>
+        )}
         <input
           id={inputId}
           aria-label="Choose documents"

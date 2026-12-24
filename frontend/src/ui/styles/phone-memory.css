@@ -25,6 +25,25 @@
   width: 100%;
   padding: 0;
 }
+/* With documents to show, adding more is one line: all of it opens the picker. */
+.phone-memory .document-dropzone[data-compact] {
+  flex-wrap: nowrap;
+  gap: 12px;
+  min-height: 56px;
+  padding: 8px 14px;
+  box-sizing: border-box;
+}
+.phone-memory .document-dropzone[data-compact] .document-dropzone-text {
+  flex: 1 1 0;
+}
+.phone-memory .document-dropzone[data-compact] .document-dropzone-input {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  clip-path: none;
+  opacity: 0;
+  cursor: pointer;
+}
 /* A document's name has its own line, whatever its length. */
 .phone-memory .settings-document-results .settings-document-name {
   flex-basis: 100%;
@@ -58,6 +77,22 @@
   width: 44px;
   height: 44px;
   border-radius: 12px;
+}
+
+/* A memory to review: its name has the line, its type and time go under it. */
+.phone-memory .knowledge-review-open {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px 8px;
+}
+.phone-memory .knowledge-review-subject {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.phone-memory .knowledge-review-meta {
+  display: block;
+  grid-column: 2;
+  margin: 0;
 }
 
 /* A long list stays light: rows off screen are laid out when they come near. */

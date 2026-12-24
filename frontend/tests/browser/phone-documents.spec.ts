@@ -129,6 +129,16 @@ for (const phone of PHONES)
         'Old lease scan.pdf',
       ])
         await expect(shown.getByText(name, { exact: true })).toBeVisible();
+      // Adding more is one line, so the documents come first.
+      const add = shown.locator('.document-dropzone');
+      expect((await add.boundingBox())!.height).toBeLessThanOrEqual(64);
+      await expect(shown.getByText('4 documents')).toBeVisible();
+      await expect(
+        shown.getByText('Seed swap minutes.docx', { exact: true }),
+      ).toBeInViewport({ ratio: 1 });
+      const picker = page.waitForEvent('filechooser');
+      await add.tap();
+      await picker;
       await bothLooks(page, info, `phone-documents-${width}`);
       await shown
         .getByRole('button', { name: 'Remove all documents…' })
@@ -165,6 +175,13 @@ for (const phone of PHONES)
 
       // Review names the one that couldn't be read, whatever the project.
       await view(page, /^Review/).tap();
+      // A memory's name has its line; its type and time are under it.
+      const unsure = page.getByRole('group', { name: 'Ana Ruiz' });
+      const name = (await unsure
+        .getByText('Ana Ruiz', { exact: true })
+        .boundingBox())!;
+      const kind = (await unsure.getByText(/^Person · /).boundingBox())!;
+      expect(kind.y).toBeGreaterThanOrEqual(name.y + name.height);
       const needs = page.getByRole('region', {
         name: 'Documents that need you',
       });
@@ -187,7 +204,7 @@ for (const phone of PHONES)
           json: {
             schema_version: 1,
             state: 'needs_model',
-            line: 'Search needs the rest of its model (640 MB in all).',
+            line: 'Search needs the rest of its model (671 MB in all).',
             detail: '',
             percent: null,
             action: {
@@ -200,7 +217,7 @@ for (const phone of PHONES)
       );
       await page.goto('/app-v2/');
       const row = page.getByRole('button', {
-        name: /^Open Knowledge: .*Search needs the rest of its model \(640 MB in all\)$/,
+        name: /^Open Knowledge: .*Search needs the rest of its model \(671 MB in all\)$/,
       });
       await row.scrollIntoViewIfNeeded();
       await bothLooks(page, info, `phone-home-search-${width}`);

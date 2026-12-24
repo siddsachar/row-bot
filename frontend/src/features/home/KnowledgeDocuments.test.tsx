@@ -464,6 +464,6 @@ it('shows only the documents in the chosen scope', async () => {
   expect(await screen.findByText('plan.pdf')).toBeVisible();
   expect(screen.queryByText('recipes.md')).toBeNull();
   expect(screen.getByText('Documents in Garden')).toBeVisible();
-  expect(screen.getByText('1 match')).toBeVisible();
+  expect(screen.getByText('1 document')).toBeVisible();
   expect(controller.savedDocuments.mock.lastCall?.[4]).toBe('garden');
 });

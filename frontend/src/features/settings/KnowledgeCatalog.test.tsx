@@ -57,6 +57,8 @@ it('does not regress the saved document search contract', async () => {
   const load = vi.fn(async () => documents());
   render(<DocumentsCatalog load={load} />);
   await screen.findByText('report.txt');
+  // Nothing is searched for yet: how many there are, not how many match.
+  expect(screen.getByText('1 document')).toBeVisible();
   await user.selectOptions(
     screen.getByLabelText('Saved document status'),
     'unknown',
@@ -68,6 +70,7 @@ it('does not regress the saved document search contract', async () => {
     undefined,
     expect.any(AbortSignal),
   );
+  expect(await screen.findByText('1 match')).toBeVisible();
   await user.type(screen.getByRole('searchbox'), 'report{Enter}');
   expect(load).toHaveBeenLastCalledWith(
     'report',
