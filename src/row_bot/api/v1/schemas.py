@@ -1297,6 +1297,24 @@ class WikiTidySummary(WireModel):
     review: list[Annotated[str, StringConstraints(max_length=512)]] = Field(default_factory=list, max_length=50)
 
 
+class WikiOlderCopy(WireModel):
+    article: str = Field(max_length=512)
+    file: str = Field(max_length=128)
+
+
+class WikiOlderCopies(WireModel):
+    """Copies from before 5.6 with a person's own text that their article no longer has."""
+
+    folder: str = Field(max_length=512)
+    count: int = Field(ge=1)
+    items: list[WikiOlderCopy] = Field(max_length=50)
+
+
+class WikiCopies(WireModel):
+    schema_version: Literal[1]
+    older: WikiOlderCopies | None = None
+
+
 class WikiSettingsSnapshot(WireModel):
     availability: Literal["available", "unavailable"]
     enabled: bool
@@ -3970,6 +3988,15 @@ class WikiImportPayload(WikiImportInput):
     folder_grant: str = Field(min_length=1, max_length=256)
 
 
+class WikiArticleLeft(WireModel):
+    """An edited article a sync left as it is, and why."""
+
+    title: str = Field(max_length=256)
+    reason: Literal[
+        "unreadable", "title", "details", "connection", "both_changed", "changed_meanwhile", "failed"
+    ]
+
+
 class WikiReceipt(WireModel):
     command_id: UUID
     status: Literal["completed", "partial"]
@@ -3977,6 +4004,7 @@ class WikiReceipt(WireModel):
     count: int = Field(ge=0, le=100000)
     conflicts: int = Field(ge=0, le=100000)
     code: Literal["wiki_conflict", "wiki_outcome_uncertain"] | None
+    left: list[WikiArticleLeft] = Field(default_factory=list, max_length=50)
 
 
 class WikiOpenFolderResult(WireModel):

@@ -64,7 +64,7 @@ MODELS = {name: getattr(schemas, name) for name in (
     "DocumentQueuePage", "DocumentControlReviewRequest", "DocumentControlReview", "DocumentControlReceipt",
     "DocumentUploadReviewRequest", "DocumentUploadReview", "DocumentUploadReceipt",
     "DocumentProcessingReviewRequest", "DocumentProcessingReview", "DocumentProcessingReceipt",
-    "WikiStatus", "WikiArticlePage", "WikiArticle", "WikiReviewRequest", "WikiReview", "WikiReceipt", "WikiOpenFolderResult",
+    "WikiStatus", "WikiArticlePage", "WikiArticle", "WikiReviewRequest", "WikiReview", "WikiReceipt", "WikiOpenFolderResult", "WikiCopies",
     "ChannelPage", "ChannelActionRequest", "ChannelActionReview", "ChannelReceipt", "ChannelLink",
     "PluginCatalogPage", "PluginDetail", "PluginReviewRequest", "PluginReview", "PluginReceipt",
     "SkillPage", "SkillDetail", "SkillProposalPage", "SkillReviewRequest", "SkillReview", "SkillReceipt",
@@ -415,6 +415,7 @@ OPERATIONS = (
     ("get", "/conversations/{conversation_id}/documents/processing/commands/{command_id}", None, "DocumentProcessingReceipt"),
     ("post", "/conversations/{conversation_id}/documents/processing/commands", "Command", "DocumentProcessingReceipt"),
     ("get", "/settings/wiki", None, "WikiStatus"),
+    ("get", "/settings/wiki/copies", None, "WikiCopies"),
     ("post", "/settings/wiki/open-folder", None, "WikiOpenFolderResult"),
     ("get", "/settings/wiki/articles", None, "WikiArticlePage"),
     ("get", "/settings/wiki/articles/{article_id}", None, "WikiArticle"),
@@ -1722,6 +1723,8 @@ export const claimFolder = (base: string, proof: SessionProof, body: FolderGrant
   jsonRequest(base, '/resources/folder-selection/claim', 'FolderGrantView', proof, 'POST', validateWire('FolderGrantClaim', body), undefined, signal);
 export const getWikiStatus = (base: string, proof: SessionProof, folder_grant?: string, signal?: AbortSignal): Promise<WikiStatus> =>
   jsonRequest(base, '/settings/wiki' + query({folder_grant}), 'WikiStatus', proof, 'GET', undefined, undefined, signal);
+export const getWikiCopies = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<WikiCopies> =>
+  jsonRequest(base, '/settings/wiki/copies', 'WikiCopies', proof, 'GET', undefined, undefined, signal);
 export const openWikiFolder = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<WikiOpenFolderResult> =>
   jsonRequest(base, '/settings/wiki/open-folder', 'WikiOpenFolderResult', proof, 'POST', undefined, undefined, signal);
 export const getWikiArticles = (base: string, proof: SessionProof, folder_grant: string, cursor?: string, signal?: AbortSignal): Promise<WikiArticlePage> =>

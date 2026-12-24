@@ -189,6 +189,29 @@ def test_a_tool_offered_on_demand_runs_when_called_by_its_own_name(plain_chat):
     assert seen == ["speak"]
 
 
+def test_the_prompt_says_row_bot_acts_on_itself_only_where_it_can(plain_chat, monkeypatch):
+    """qwen3.8:27b answered "Back up Row-Bot before I update" by looking for Row-Bot's data folder in the shell,
+    never searching for the tool that does it. A read-only Agent Profile sees that tool and is refused it."""
+    agent = plain_chat.agent
+
+    def guidance() -> str:
+        return plain_chat.run(lambda graph, on_demand: agent._agent_runtime_guidance(agent._current_tool_group_names()))
+
+    said = guidance()
+    assert "ROW-BOT ITSELF" in said and "a backup" in said and "row_bot_update_setting (tool_search finds it)" in said
+    assert guidance() == said  # turn to turn
+
+    snapshot = agent._dispatch_profile_snapshot
+    monkeypatch.setattr(agent, "_dispatch_profile_snapshot", lambda: {"tool_policy_json": {"capability": "read_only"}})
+    assert "ROW-BOT ITSELF" not in guidance()
+    monkeypatch.setattr(agent, "_dispatch_profile_snapshot", snapshot)
+    plain_chat.allowlist = ("sound", "task")
+    assert "ROW-BOT ITSELF" not in guidance()
+    plain_chat.allowlist = None
+    plain_chat.enabled = [name for name in plain_chat.enabled if name != "row_bot_status"]
+    assert "ROW-BOT ITSELF" not in guidance()
+
+
 def test_searching_again_for_a_found_tool_says_to_call_it_and_a_search_loop_ends_the_turn(plain_chat):
     """A qwen3.8:27b run searched for row_bot_docs 118 times, saying each time it would call it. The search
     says how to call what it found; searching again says so plainly; a fifth identical search ends the turn."""

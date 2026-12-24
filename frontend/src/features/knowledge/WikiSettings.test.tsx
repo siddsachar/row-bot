@@ -7,7 +7,7 @@ import {
 } from '@testing-library/react';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { clientError } from '../../api/errors';
-import type { WikiSettingsSnapshot } from '../../api/types';
+import type { WikiCopies, WikiSettingsSnapshot } from '../../api/types';
 import WikiSettings, {
   WikiSettingsSession,
   type WikiReview,
@@ -425,6 +425,55 @@ it('reports the one-time vault tidy until it is dismissed', async () => {
   );
   await screen.findByText('Reviewed article');
   expect(screen.queryByText(/Tidied 660 articles/)).toBeNull();
+});
+
+it('names each article a sync left as it is, and why', async () => {
+  const { io, session } = setup();
+  vi.mocked(io.execute).mockImplementation(
+    async (action, _payload, _review, commandId) => ({
+      command_id: commandId,
+      status: 'completed',
+      action,
+      count: 1,
+      conflicts: 1,
+      code: 'wiki_conflict',
+      left: [{ title: 'Garden plan', reason: 'connection' }],
+    }),
+  );
+  render(<WikiSettings session={session} />);
+  await screen.findByText('Reviewed article');
+  act(() => session.select(articleId, true));
+  await act(() => session.start('wiki.sync'));
+  const left = await screen.findByRole('group', {
+    name: 'Articles left as they are',
+  });
+  expect(left).toHaveTextContent('Left exactly as you wrote them');
+  expect(left).toHaveTextContent(/Garden plan: a line in Connections/);
+});
+
+it('says where older copies with the person’s own notes are', async () => {
+  const { io, session } = setup();
+  let answer = (_copies: WikiCopies) => {};
+  io.copies = vi.fn(
+    () => new Promise<WikiCopies>((resolve) => (answer = resolve)),
+  );
+  render(<WikiSettings compact session={session} />);
+  // The page doesn't wait for them: an old vault can have thousands.
+  await screen.findByText(/1 saved articles/);
+  await act(async () =>
+    answer({
+      schema_version: 1,
+      older: {
+        folder: 'wiki/.row-bot-recovery',
+        count: 1,
+        items: [{ article: 'person/Ada.md', file: 'notes.retained' }],
+      },
+    }),
+  );
+  fireEvent.click(await screen.findByText(/1 older copy has notes of yours/));
+  expect(screen.getByText('wiki/.row-bot-recovery')).toBeVisible();
+  expect(screen.getByText('person/Ada.md')).toBeVisible();
+  expect(screen.getByText('notes.retained')).toBeVisible();
 });
 
 it('shows when Check vault sync last read the vault, even when nothing changed', async () => {

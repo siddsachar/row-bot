@@ -885,7 +885,7 @@ def _setting_change_specialization(name: str, content: Any) -> TraceSpecializati
     """A setting Row-Bot changed: what its result's Undo line says, in words, with the row."""
     if name != "row_bot_update_setting" or not isinstance(content, str):
         return None
-    from row_bot.self_settings import parse_undo
+    from row_bot.self_settings import parse_undo, undo_action
 
     found = parse_undo(content)
     if found is None or not found.get("label") or not found.get("after"):
@@ -894,6 +894,9 @@ def _setting_change_specialization(name: str, content: Any) -> TraceSpecializati
     change = {"label": _clean_text(found["label"], 120), "where": _clean_text(found.get("where"), 200),
               "href": href if re.fullmatch(r"/settings/[A-Za-z0-9/?=&#._:-]{0,189}", href) else "",
               "before": _clean_text(found.get("before"), 240), "after": _clean_text(found["after"], 240)}
+    action = undo_action(content)  # An action's card says what it did ("Backed up to …"), not "Changed … to …".
+    if action is not None:
+        change["action"] = {name: _clean_text(words, limit) for (name, words), limit in zip(action.items(), (40, 160, 240))}
     return TraceSpecialization(kind="setting_change", display_name=change["label"], setting_change=change)
 
 

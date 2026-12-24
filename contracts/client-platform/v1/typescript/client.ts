@@ -6962,6 +6962,10 @@ export type WikiArticle = {
   "vault_hash": string;
   "vault_text": string;
 };
+export type WikiArticleLeft = {
+  "reason": "unreadable" | "title" | "details" | "connection" | "both_changed" | "changed_meanwhile" | "failed";
+  "title": string;
+};
 export type WikiArticleSummary = {
   "article_id": string;
   "db_revision": string | null;
@@ -7003,6 +7007,15 @@ export type WikiImportPayload = {
   "folder_grant": string;
   "review_id": string;
   "revision": string;
+};
+export type WikiOlderCopies = {
+  "count": number;
+  "folder": string;
+  "items": Array<WikiOlderCopy>;
+};
+export type WikiOlderCopy = {
+  "article": string;
+  "file": string;
 };
 export type WikiPublishCommand = {
   "client_session_id": string;
@@ -10754,6 +10767,10 @@ export type WikiArticlePage = {
   "scope_id": string;
   "total": number;
 };
+export type WikiCopies = {
+  "older"?: WikiOlderCopies | null;
+  "schema_version": 1;
+};
 export type WikiOpenFolderResult = {
   "status": "opened" | "unavailable" | "not_found" | "denied";
 };
@@ -10763,6 +10780,7 @@ export type WikiReceipt = {
   "command_id": string;
   "conflicts": number;
   "count": number;
+  "left"?: Array<WikiArticleLeft>;
   "status": "completed" | "partial";
 };
 export type WikiReview = {
@@ -23352,6 +23370,17 @@ const wireDefs: Record<string, any> = {
 "title": "WikiArticle",
 "type": "object",
 },
+"WikiArticleLeft": {
+"additionalProperties": false,
+"description": "An edited article a sync left as it is, and why.",
+"properties": {
+"reason": {"enum":["both_changed","changed_meanwhile","connection","details","failed","title","unreadable"],"title":"Reason","type":"string"},
+"title": {"maxLength":256,"title":"Title","type":"string"},
+},
+"required": ["reason","title"],
+"title": "WikiArticleLeft",
+"type": "object",
+},
 "WikiArticleSummary": {
 "additionalProperties": false,
 "properties": {
@@ -23434,6 +23463,28 @@ const wireDefs: Record<string, any> = {
 },
 "required": ["article_ids","folder_grant","review_id","revision"],
 "title": "WikiImportPayload",
+"type": "object",
+},
+"WikiOlderCopies": {
+"additionalProperties": false,
+"description": "Copies from before 5.6 with a person's own text that their article no longer has.",
+"properties": {
+"count": {"minimum":1,"title":"Count","type":"integer"},
+"folder": {"maxLength":512,"title":"Folder","type":"string"},
+"items": {"items":{"$ref":"#/$defs/WikiOlderCopy"},"maxItems":50,"title":"Items","type":"array"},
+},
+"required": ["count","folder","items"],
+"title": "WikiOlderCopies",
+"type": "object",
+},
+"WikiOlderCopy": {
+"additionalProperties": false,
+"properties": {
+"article": {"maxLength":512,"title":"Article","type":"string"},
+"file": {"maxLength":128,"title":"File","type":"string"},
+},
+"required": ["article","file"],
+"title": "WikiOlderCopy",
 "type": "object",
 },
 "WikiPublishCommand": {
@@ -31144,6 +31195,16 @@ const wireSchemas: Record<string, any> = {
 "title": "WikiArticlePage",
 "type": "object",
 },
+"WikiCopies": {
+"additionalProperties": false,
+"properties": {
+"older": {"anyOf":[{"$ref":"#/$defs/WikiOlderCopies"},{"type":"null"}],"default":null},
+"schema_version": {"const":1,"title":"Schema Version","type":"integer"},
+},
+"required": ["schema_version"],
+"title": "WikiCopies",
+"type": "object",
+},
 "WikiOpenFolderResult": {
 "additionalProperties": false,
 "properties": {
@@ -31161,6 +31222,7 @@ const wireSchemas: Record<string, any> = {
 "command_id": {"format":"uuid","title":"Command Id","type":"string"},
 "conflicts": {"maximum":100000,"minimum":0,"title":"Conflicts","type":"integer"},
 "count": {"maximum":100000,"minimum":0,"title":"Count","type":"integer"},
+"left": {"items":{"$ref":"#/$defs/WikiArticleLeft"},"maxItems":50,"title":"Left","type":"array"},
 "status": {"enum":["completed","partial"],"title":"Status","type":"string"},
 },
 "required": ["action","code","command_id","conflicts","count","status"],
@@ -32417,6 +32479,8 @@ export const claimFolder = (base: string, proof: SessionProof, body: FolderGrant
   jsonRequest(base, '/resources/folder-selection/claim', 'FolderGrantView', proof, 'POST', validateWire('FolderGrantClaim', body), undefined, signal);
 export const getWikiStatus = (base: string, proof: SessionProof, folder_grant?: string, signal?: AbortSignal): Promise<WikiStatus> =>
   jsonRequest(base, '/settings/wiki' + query({folder_grant}), 'WikiStatus', proof, 'GET', undefined, undefined, signal);
+export const getWikiCopies = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<WikiCopies> =>
+  jsonRequest(base, '/settings/wiki/copies', 'WikiCopies', proof, 'GET', undefined, undefined, signal);
 export const openWikiFolder = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<WikiOpenFolderResult> =>
   jsonRequest(base, '/settings/wiki/open-folder', 'WikiOpenFolderResult', proof, 'POST', undefined, undefined, signal);
 export const getWikiArticles = (base: string, proof: SessionProof, folder_grant: string, cursor?: string, signal?: AbortSignal): Promise<WikiArticlePage> =>
