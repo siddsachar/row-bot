@@ -30,11 +30,10 @@ def local(tmp_path, monkeypatch):
     facts.invalidate()
 
 
-def test_suggestions_come_from_the_local_catalogs_vendor_first_and_install_nothing(local):
+def test_suggestions_come_from_the_local_catalogs_the_vendor_alone_and_install_nothing(local):
     answer = json.loads(suggest_apps("Notion"))
-    assert answer["kind"] == "connect_apps" and answer["apps"][0] == "mcp:curated:makenotion-notion-mcp-server"
-    assert "mcp:official:io.github.fan/notion-helper@1.0.0" in answer["apps"]  # The community comes after.
-    assert answer["apps"].index("mcp:official:io.github.fan/notion-helper@1.0.0") > 0
+    assert answer["kind"] == "connect_apps"
+    assert answer["apps"] == ["mcp:curated:makenotion-notion-mcp-server"]  # No lookalike beside the vendor (Q1).
     assert all(scope.app_card(item) is not None for item in answer["apps"])
     assert "Nothing is installed" in answer["next"]
     assert not config.CONFIG_PATH.exists() and not [r for r in facts.inventory()[0] if r["kind"] != "skill"]
@@ -173,6 +172,16 @@ def test_an_app_with_a_channel_offers_the_channel_beside_it_named_as_one(local, 
     assert "Slack channel is for talking to Row-Bot from there." in answer["next"]
     trace = specialize_tool_result({"name": "suggest_apps", "content": json.dumps(answer)})
     assert [app["name"] for app in trace.apps] == ["Slack", "Slack channel"]
+
+
+def test_a_channel_already_set_up_doesnt_stand_in_for_the_app(local, monkeypatch):
+    """Row-Bot already answers in Slack; asked to work in Slack, Slack's own app is still offered."""
+    monkeypatch.setattr("row_bot.application.channel_controls.read_channels", lambda **_: {"items": [
+        {"channel_id": "slack", "display_name": "Slack", "configured": True, "running": True, "source": {"kind": "builtin"}}]})
+    from row_bot.integrations import builtin
+    builtin.rows()
+    answer = json.loads(suggest_apps("Slack"))
+    assert answer["kind"] == "connect_apps" and answer["apps"] == ["mcp:curated:slack-mcp"]
 
 
 def test_a_turn_names_the_apps_switched_off_in_its_chat(local, monkeypatch):

@@ -17,8 +17,8 @@ pytestmark = pytest.mark.platform
 
 @pytest.fixture
 def workspace(tmp_path, monkeypatch) -> Path:
-    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
     (tmp_path / "data").mkdir()
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
     folder = tmp_path / "Documents"
     folder.mkdir()
     from row_bot.tools import registry

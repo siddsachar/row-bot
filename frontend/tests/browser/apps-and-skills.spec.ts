@@ -510,7 +510,7 @@ test('pending and unavailable catalogs explain themselves and offer a way on', a
     page.getByRole('heading', { name: /No apps match/ }),
   ).toBeVisible();
   await expect(
-    page.getByRole('button', { name: 'Search online catalogs' }).first(),
+    page.getByRole('button', { name: 'Refresh catalogs' }).first(),
   ).toBeVisible();
   await checkLayout(page, info, 'apps-empty');
 });

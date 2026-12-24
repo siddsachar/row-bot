@@ -1431,7 +1431,8 @@ def _setup_guidance(tool_names: list[str]) -> str:
         parts.append(
             "APPS: if the work needs an app, account or channel you have no tool for (email, a calendar, "
             "Notion, a messaging channel), or a change in an app that only looks things up, call suggest_apps "
-            "(changes: true for a change) so the person gets a card to connect it or allow changes, then stop. Only the person connects "
+            "(changes: true for a change) so the person gets a card to connect it or allow changes, then stop. When the "
+            "person names an app or service, the need is its name alone (\"ElevenLabs\"), not the task. Only the person connects "
             "apps; never suggest installing anything another way."
         )
     return (" " + " ".join(parts)) if parts else ""
@@ -7593,6 +7594,7 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
             deferred_names: frozenset[str] = frozenset()  # offered only through the bridge
             if on_demand_entries or (effective_loading_mode == "auto" and (external_tools or force_external_discovery)):
                 try:
+                    from row_bot.integrations.scope import tool_families
                     from row_bot.tools.discovery import build_tool_discovery_tools
 
                     bridge_records = [
@@ -7620,6 +7622,7 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
                         in_turn=lambda record: _turn_scope_refusal(
                             record.name, source=record.source, parent=record.parent) is None,
                         moved=_moved_to_bound_tools(eager_core_entries),
+                        families=tool_families,
                     ))
                     bridges = _apply_provider_tool_schema_compatibility(
                         bridges,
