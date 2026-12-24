@@ -87,6 +87,12 @@ def effective_tool_schema(tool: Any) -> dict[str, Any]:
     return copy.deepcopy(schema)
 
 
+def _search_tags(tool: Any) -> tuple[str, ...]:
+    metadata = getattr(tool, "metadata", None)
+    tags = metadata.get("search_tags") if isinstance(metadata, Mapping) else None
+    return tuple(normalize_catalog_text(str(tag)) for tag in tags) if isinstance(tags, (list, tuple)) else ()
+
+
 @dataclass(frozen=True, slots=True)
 class ExternalToolRecord:
     """Frozen metadata plus the final wrapped LangChain target."""
@@ -99,6 +105,9 @@ class ExternalToolRecord:
     target: Any
     # The name the person sees for the tool's group ("🧮 Calculator"); search finds the tool by it too.
     label: str = ""
+    # Words a tool asks to be found by besides its own (its metadata's "search_tags"): row_bot_update_setting's
+    # offered settings. Opt-in, so no other tool's ranking moves.
+    search_tags: tuple[str, ...] = ()
 
     @classmethod
     def from_tool(
@@ -121,6 +130,7 @@ class ExternalToolRecord:
             input_schema=effective_tool_schema(tool),
             target=tool,
             label=normalize_catalog_text(label)[:80],
+            search_tags=_search_tags(tool),
         )
 
     def search_document(self) -> CapabilityDocument:
@@ -133,7 +143,8 @@ class ExternalToolRecord:
         from row_bot.tools.tool_names import RENAMED
 
         former = " ".join(old for old, new in RENAMED.items() if new == self.name) if self.source == "core" else ""
-        group = [word for word in dict.fromkeys(normalize_tokens(f"{self.parent} {self.label} {former}"))
+        asked = " ".join(self.search_tags)
+        group = [word for word in dict.fromkeys(normalize_tokens(f"{self.parent} {self.label} {former} {asked}"))
                  if word not in own]
         return CapabilityDocument(
             canonical_id=self.name,

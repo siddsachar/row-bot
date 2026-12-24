@@ -266,8 +266,45 @@ def test_skill_specialization_exposes_only_reviewed_bounded_metadata():
         "pin_id": "",
         "sandbox_id": "",
         "reply": "",
+        "memory_id": "",
+        "memory_action": "",
     }
     assert private not in repr(specialized)
+
+
+@pytest.mark.parametrize(("heading", "action"), [
+    ("Memory saved successfully.", "added"),
+    ("Approval: asked; approved by you\nMemory saved successfully.", "added"),
+    ("Memory updated (merged with an existing one).", "updated"),
+    ("Memory saved. It replaces an older memory, kept as history: Diet: eats fish", "replaced"),
+    ("Already saved: nothing changed.", "unchanged"),
+])
+def test_a_saved_memory_is_a_remembered_chip_with_what_the_save_did(heading, action):
+    """G1: the chip names the memory by its id and subject, and says whether it was new (only then Undo)."""
+    content = f"{heading}\nID: 3f2a9c1b7d4e\nCategory: preference\nSubject: Vegetarian\nContent: No meat."
+
+    specialized = specialize_tool_result({"name": "save_memory", "content": content})
+
+    assert specialized is not None
+    assert (specialized.kind, specialized.memory_id, specialized.display_name, specialized.memory_action) == (
+        "memory_saved", "3f2a9c1b7d4e", "Vegetarian", action)
+    # The memory's words stay out of the chip: it re-reads the memory by id.
+    assert "No meat" not in repr(specialized)
+
+
+@pytest.mark.parametrize("content", [
+    "Not saved: this chat is incognito, and the person chose not to save this to memory.",
+    "Error: the memory store is unavailable",
+    "Memory saved successfully.\nCategory: preference",
+])
+def test_a_save_that_saved_nothing_has_no_chip(content):
+    assert specialize_tool_result({"name": "save_memory", "content": content}) is None
+
+
+def test_save_result_lines_from_another_tool_make_no_chip():
+    content = "Memory saved successfully.\nID: 3f2a9c1b7d4e\nSubject: Vegetarian"
+
+    assert specialize_tool_result({"name": "read_url", "content": content}) is None
 
 
 def test_agent_specialization_is_deduped_bounded_and_private_field_free():

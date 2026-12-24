@@ -370,12 +370,19 @@ export class ClientController {
   getSnapshot = (): ClientState => this.state;
   getSelectionVersion = (): number => this.selectionNumber;
   dictationScope(): DictationScope | null {
-    const { handshake, selectedConversationId, loadingConversation, status } =
-      this.state;
+    return this.state.loadingConversation ? null : this.voiceControlsScope();
+  }
+  /**
+   * The scope a chat's Dictate and Talk are drawn for: also while the chat
+   * opens, so they hold their place in the composer from its first frame
+   * (drawn later, they pushed its actions aside). They act only once
+   * dictationScope() gives the same scope: every voice call checks it.
+   */
+  voiceControlsScope(): DictationScope | null {
+    const { handshake, selectedConversationId, status } = this.state;
     if (
       !handshake ||
       !selectedConversationId ||
-      loadingConversation ||
       status !== 'ready' ||
       this.disposed
     )
@@ -2373,6 +2380,24 @@ export class ClientController {
     this.query(() =>
       this.transport.undoSettingChange?.(conversation, { message_id }, signal),
     );
+  /** Undo on the Remembered chip: forget the memory its save step added (G1). */
+  forgetSavedMemory = (
+    conversation: string,
+    message_id: string,
+    signal?: AbortSignal,
+  ) =>
+    this.query(() =>
+      this.transport.forgetSavedMemory?.(conversation, { message_id }, signal),
+    );
+  /** Redo after that Undo: the memory comes back exactly as it was. */
+  restoreSavedMemory = (
+    conversation: string,
+    message_id: string,
+    signal?: AbortSignal,
+  ) =>
+    this.query(() =>
+      this.transport.restoreSavedMemory?.(conversation, { message_id }, signal),
+    );
   /** One of Row-Bot's guides, from the copy this install ships. */
   guidePage = (route: string, signal?: AbortSignal) =>
     this.query(() => this.transport.guidePage?.(route, signal));
@@ -3924,6 +3949,12 @@ export class ClientController {
       return this.transport.executeKnowledgeMaintenance(command, signal);
     });
   };
+  undoKnowledgeForget = (command: string) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.undoKnowledgeForget)
+        throw clientError({ code: 'unsupported_command' });
+      return this.transport.undoKnowledgeForget(command, signal);
+    });
   knowledgeRelations = (
     entity: string,
     cursor?: string,

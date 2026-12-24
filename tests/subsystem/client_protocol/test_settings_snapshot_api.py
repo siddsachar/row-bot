@@ -1074,6 +1074,36 @@ def test_a_failed_download_is_reported_as_failed_not_unconfirmed(api, monkeypatc
     assert receipt.status_code == 200 and receipt.json() == body
 
 
+def test_a_search_model_download_that_stopped_says_why_and_that_download_again_carries_on(api, monkeypatch):
+    """Not "couldn't be downloaded. Check your connection": the disk was full, and the files it has are kept."""
+    import errno
+
+    from row_bot import embedding_providers
+
+    client, headers, _data, _ = api
+    snapshot = client.get(BASE, headers=headers).json()
+    request = {
+        "settings_revision": snapshot["revision"],
+        "page": "documents",
+        "field": "local_model.download",
+        "value": True,
+    }
+    review = _review(client, headers, request)
+
+    def full(*_args, **_kwargs):
+        raise RuntimeError("snapshot_download failed") from OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(embedding_providers, "download_local_embedding_model", full)
+    result = _execute(client, headers, request, review, str(uuid4()))
+
+    assert result.status_code == 200, result.text
+    body = result.json()
+    assert body["status"] == "rejected" and body["code"] == "settings_action_failed"
+    assert body["action_result"]["message"] == "The search model couldn't be downloaded: the disk is full."
+    assert body["action_result"]["remediation"] == (
+        "Free some space, then press Download again: what's already downloaded is kept.")
+
+
 def test_set_up_voice_reviews_what_it_downloads_and_runs_once(api, monkeypatch):
     """Set up voice (5.5.1): one reviewed action for what Talk, Dictate and spoken replies still need."""
     from row_bot.application import settings_commands
