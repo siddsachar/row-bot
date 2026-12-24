@@ -33,6 +33,7 @@ import {
   CONNECTION_PAGES,
   connectionHref,
   legacyIntegrationHref,
+  movedSettingsRow,
   resolveSetting,
   settingsHref,
   THREAD_SETTINGS,
@@ -56,6 +57,7 @@ import DocumentsPage from './DocumentsPage';
 import ProviderConfiguration from './ProviderConfiguration';
 import ProviderSettingsPanel from './ProviderSettingsPanel';
 import ModelsPanel from './ModelsPanel';
+import SearchModelSetting from './SearchModelSetting';
 import CapabilitySettings from './CapabilitySettings';
 import SubscriptionAccounts from './SubscriptionAccounts';
 import SubscriptionOptions from './SubscriptionOptions';
@@ -99,7 +101,8 @@ import {
 
 /** Saved defaults for one page, when the server reports them. */
 function settingsDefaults(snapshot: SettingsSnapshot, page: SettingsPage) {
-  return snapshot.defaults?.[page];
+  // Models › Search model saves Documents' search fields (A1).
+  return snapshot.defaults?.[page === 'models' ? 'documents' : page];
 }
 
 /** Which saved-settings page each leaf reads and writes. */
@@ -278,6 +281,10 @@ export default function SettingRoute() {
     // Accounts and channels are apps now: their old links open the app.
     return <Navigate to={connectionHref(setting, location.hash)} replace />;
   if (!leaf) return <Navigate to="/settings/models" replace />;
+  const movedRow = movedSettingsRow(leaf.id, location.hash);
+  if (movedRow)
+    // A row that moved page (Documents' search model is in Models): its old link lands on it.
+    return <Navigate to={movedRow} replace />;
   if (leaf.id !== setting.toLowerCase()) {
     // Legacy ids and moved pages land on their new home (and row).
     if (['integrations', 'plugins', 'mcp'].includes(setting.toLowerCase()))
@@ -572,6 +579,21 @@ export default function SettingRoute() {
               controller={controller}
               session={defaultModelOwner.get()!}
               openExternal={(url) => void platform.openExternal(url)}
+              searchModel={(part) => {
+                const searchMutation = mutationFor('models');
+                return settingsSnapshot && searchMutation ? (
+                  <SearchModelSetting
+                    part={part}
+                    snapshot={settingsSnapshot.documents}
+                    memories={
+                      settingsSnapshot.knowledge.availability === 'available'
+                        ? settingsSnapshot.knowledge.entities
+                        : null
+                    }
+                    mutation={searchMutation}
+                  />
+                ) : null;
+              }}
               connections={(models) => (
                 <>
                   <ProviderStatus

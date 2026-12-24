@@ -4523,7 +4523,8 @@ a.settings-row-open:hover {
   line-height: var(--leading-13);
 }
 .settings-row-control > .settings-default-model.button,
-.settings-row-control > .input.settings-camera-select {
+.settings-row-control > .input.settings-camera-select,
+.settings-row-control > .input.settings-search-model-select {
   width: var(--settings-picker-width);
   max-width: 100%;
 }

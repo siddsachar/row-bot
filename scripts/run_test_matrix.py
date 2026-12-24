@@ -204,6 +204,8 @@ BROWSER_SMOKE_SPECS = (
     # Projects (5.6 P2): make one, its page and instructions, a chat in it, Move with Undo, drag onto it,
     # delete keeping its chats and Undo; phone chips, the page and Back. Appended likewise.
     "projects",
+    # The same on a phone: the Library and Knowledge filtered by project, a workflow put in one.
+    "phone-projects",
     # Knowledge's header and views (5.6 B2): + Add › Memory, Review beside the clean-up suggestions, Activity's
     # Dream Cycle, and Scope to a project or general memory; light and dark. Appended likewise.
     "knowledge-header",
@@ -217,7 +219,7 @@ BROWSER_NIGHTLY_SPECS = (
     "memory-guidance", "hosted-settings", "backup-model", "hermes-import", "storage", "conversation-reconnect",
     "home-overview", "learning-jobs", "learning-practice", "learning-runs-in", "library-loading", "local-model-sheet",
     "memory-import", "memory-review", "pasted-keys", "payments", "sandbox-outbox", "voice-cloud-speech",
-    "evidence-safety",
+    "evidence-safety", "copy-diagnostics",
 )
 # Apps in chat connect fake apps and run fake turns: a backend of their own, so no other spec sees them.
 BROWSER_APPS_SPECS = ("apps-in-chat", "app-views")
@@ -230,6 +232,8 @@ BROWSER_DEDICATED_PROJECTS = tuple(f"--project=chromium-{name}" for name in (
     "auth-expired", "auth-revoked", "auth-unauthorized", "compact-phone", "compact-tablet", "compact-narrow",
     "offline-reconnect", "pwa-update", "remote-resource",
 ))
+# The specs those windows run: each project picks its own (frontend/playwright.config.ts).
+BROWSER_DEDICATED_SPECS = ("auth-state", "compact", "offline-reconnect", "pwa-update", "remote-resource")
 # Nightly at phone width: the shell, settings and conversation surfaces.
 BROWSER_PHONE_SPECS = (
     "capability-surfaces", "conversation-layout", "message-content", "overlays",
@@ -242,7 +246,7 @@ BROWSER_PHONE_SPECS = (
     "learning-other-models",
     "settings-claude-plan", "install-count", "hosted-first-run", "place-words", "memory-guidance",
     "hosted-settings", "backup-model", "hermes-import", "first-run-local", "storage", "conversation-reconnect",
-    "home-overview", "learning-jobs", "learning-practice", "learning-runs-in", "pasted-keys",
+    "home-overview", "learning-jobs", "learning-practice", "learning-runs-in", "pasted-keys", "copy-diagnostics",
 )
 # Performance budgets and pixel baselines (recorded on Windows): a quiet local machine only.
 BROWSER_BUDGET_SPECS = ("unified-startup", "unified-memory", "unified-performance", "polish-snapshots", "buddy-stage-budget")
@@ -276,6 +280,14 @@ def _engine_smoke(engine: str, specs: tuple[str, ...]) -> CommandSpec:
     """The browser smoke specs on Firefox or WebKit (the Buddy overlay is Chromium only)."""
     return _browser(f"browser-{engine}", f"--project={engine}-desktop",
                     *_specs(*(spec for spec in specs if spec != "buddy-overlay")), engine=engine)
+
+
+def unlisted_specs() -> list[str]:
+    """The browser specs no set names: they would never run, and nothing would say so."""
+    listed = {*BROWSER_SMOKE_SPECS, *BROWSER_NIGHTLY_SPECS, *BROWSER_APPS_SPECS, *BROWSER_UNIFIED_SPECS,
+              *BROWSER_DEDICATED_SPECS, *BROWSER_PHONE_SPECS, *BROWSER_BUDGET_SPECS}
+    found = {path.name.removesuffix(".spec.ts") for path in (REPO_ROOT / "frontend/tests/browser").glob("*.spec.ts")}
+    return sorted(found - listed)
 
 
 def smoke_extras() -> tuple[str, ...]:
@@ -578,6 +590,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.tier.startswith("browser-") and (unlisted := unlisted_specs()):
+        print(f"No browser set runs {', '.join(unlisted)}: add each to BROWSER_SMOKE_SPECS, BROWSER_NIGHTLY_SPECS "
+              "or the set that fits, in scripts/run_test_matrix.py.", file=sys.stderr)
+        return 2
     changed_files = args.changed_file or (changed_files_from_git(args.base) if args.tier == "changed" else [])
     commands = commands_for_tier(args.tier, changed_files=changed_files)
 

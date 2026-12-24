@@ -845,6 +845,7 @@ export default function Home({
                   listMemories={listMemories}
                   loadRecalls={controller.knowledgeRecalls}
                   loadChangeLog={controller.knowledgeChangeLog}
+                  loadProvenance={controller.knowledgeEntityProvenance}
                   onOpenConversation={openConversation}
                   dream={dreamState}
                   dreamLastRun={monitor?.dream.last_run ?? null}

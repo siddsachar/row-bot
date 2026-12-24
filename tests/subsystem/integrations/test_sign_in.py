@@ -456,6 +456,90 @@ def test_looking_things_up_asks_only_for_reads_and_allowing_changes_signs_in_onc
     assert "read_only" not in saved["auth"] and api.read_item(owner_id="owner", item_id=item_id())[0]["about"]["access"]["preset"] == "ask"
 
 
+@pytest.fixture
+def linear(hosted, monkeypatch):
+    """Linear's two real addresses, answered by the fake service: everything, and looking things up only."""
+    server = hosted(dcr=True)
+    used = []  # Where the signed-in account was used.
+
+    def handle(request):
+        if request.url.host != "mcp.linear.app":
+            return server.handle(request)
+        if "oauth-protected-resource" in request.url.path:
+            return httpx.Response(200, json={"resource": "https://mcp.linear.app", "authorization_servers": [ISSUER],
+                                             "scopes_supported": ["read"]})
+        if request.url.path in ("/mcp", "/mcp/readonly"):
+            if request.headers.get("authorization") == "Bearer " + server.issued:
+                used.append(str(request.url))
+                return httpx.Response(200, json={"jsonrpc": "2.0", "id": 0, "result": {}})
+            return httpx.Response(401, headers={"www-authenticate":
+                'Bearer resource_metadata="https://mcp.linear.app/.well-known/oauth-protected-resource"'})
+        return httpx.Response(404)
+    monkeypatch.setattr(auth, "PublicTransport", lambda: httpx.MockTransport(handle))
+
+    def save(url="https://mcp.linear.app/mcp"):
+        document = json.loads(config.CONFIG_PATH.read_text())
+        document["servers"]["Notes"]["url"] = url
+        config.CONFIG_PATH.write_text(json.dumps(document), encoding="utf-8")
+        facts.invalidate()
+    save()
+    return save, used
+
+
+def notes():
+    return config.read_saved_configuration().document["servers"]["Notes"]
+
+
+def test_looking_things_up_uses_the_apps_read_only_address_until_changes_are_allowed(linear):
+    _, used = linear
+    _, plan = api.read_item(owner_id="owner", item_id=item_id())
+    first = str(uuid4())
+    api.start_plan(context(), plan_id=first, item_id=item_id(), digest=plan["digest"], preset="read_only")
+    approve(until_waiting(first))
+    assert notes()["url"] == "https://mcp.linear.app/mcp"  # Moves only with a finished sign-in.
+    assert signed_in(first)["pause"] == "resume"
+    saved = notes()
+    assert set(used) == {"https://mcp.linear.app/mcp/readonly"}
+    assert saved["url"] == "https://mcp.linear.app/mcp/readonly" and saved["auth"]["read_only"] is True
+    paused = plans.resume(context(), first)
+    access = next(s for s in paused["steps"] if s["type"] == "access")["access"]
+    assert access["limited"]
+    done = plans.resume(context(tools_digest=access["tools_digest"]), first, preset="read_only")
+    assert done["state"] == "completed", done
+
+    def allow():
+        detail, change = api.read_item(owner_id="owner", item_id=item_id(), intent="access")
+        changing = str(uuid4())
+        api.start_plan(context(tools_digest=detail["about"]["access"]["tools_digest"]), plan_id=changing, item_id=item_id(),
+                       intent="access", digest=change["digest"], preset="ask")
+        return changing, next(s for s in until_waiting(changing, "allow_changes")["steps"] if s["type"] == "allow_changes")
+    stopped, _ = allow()
+    plans.cancel(context(), stopped)  # Changing one's mind keeps the read-only sign-in as it was.
+    assert (notes()["url"], notes()["auth"]) == (saved["url"], saved["auth"])
+
+    changing, step = allow()
+    try:
+        state = parse_qs(urlsplit(step["sign_in"]["authorization_url"]).query)["state"][0]
+        client_mcp_auth.accept_callback(state=state, code="synthetic-code")
+        assert signed_in(changing)["pause"] == "resume"
+        allowed = plans.resume(context(), changing)
+        assert allowed["state"] == "completed", (allowed["pause"], allowed["message"])
+    finally:
+        plans.cancel(context(), changing)
+    assert notes()["url"] == "https://mcp.linear.app/mcp" and "read_only" not in notes()["auth"]
+
+
+def test_a_read_only_address_the_person_typed_is_never_widened(linear):
+    save, used = linear
+    save("https://mcp.linear.app/mcp/readonly")
+    _, plan = api.read_item(owner_id="owner", item_id=item_id())
+    plan_id = str(uuid4())
+    api.start_plan(context(), plan_id=plan_id, item_id=item_id(), digest=plan["digest"], preset="ask")
+    approve(until_waiting(plan_id))
+    assert signed_in(plan_id)["pause"] == "resume"
+    assert set(used) == {"https://mcp.linear.app/mcp/readonly"} == {notes()["url"]}
+
+
 def sign_in_and_allow(plan_id, **start):
     """Run a plan through its browser sign-in and the choice of access, to its end."""
     api.start_plan(context(), plan_id=plan_id, item_id=item_id(), **start)
@@ -479,7 +563,7 @@ def test_a_sign_in_the_person_allowed_in_part_says_what_is_missing_and_signing_i
     from types import SimpleNamespace
 
     from row_bot.integrations import apps
-    way = SimpleNamespace(scopes=(SimpleNamespace(name="text_to_speech", label="Make speech", reads=False),))
+    way = SimpleNamespace(scopes=(SimpleNamespace(name="text_to_speech", label="Make speech", reads=False),), read_endpoint="")
     monkeypatch.setattr(apps, "way_of", lambda cfg: (None, way) if cfg.get("url") == MCP else None, raising=False)
     server = hosted(dcr=True, scopes=["agents", "text_to_speech", "offline_access"], grants="agents")
     assert shown() is None  # Not signed in yet.
@@ -524,6 +608,29 @@ def sign_in_again():
 def missing():
     found = shown()
     return [p["name"] for p in found["not_allowed"]], found["needed"]
+
+
+@pytest.mark.parametrize(("name", "grants", "said"), [
+    ("Notes", None, ["Notes was asked for read access only.", "Allowing changes asks Notes for your OK once more."]),
+    ("The research team's shared notes and files archive", "read:jira",
+     ["The research team's shared notes and fi… allowed read access only.",
+      "Allowing changes asks the app for your OK once more."])])
+def test_access_says_both_that_a_sign_in_only_reads_and_that_the_app_offers_more_tools(hosted, owner, name, grants, said):
+    hosted(dcr=True, scopes=["read:jira", "write:jira"], **({"grants": grants} if grants else {}))
+    document = json.loads(config.CONFIG_PATH.read_text())
+    document["servers"][name] = document["servers"].pop("Notes")
+    config.CONFIG_PATH.write_text(json.dumps(document), encoding="utf-8")
+    facts.invalidate()
+    owner.tools[:] = [{"name": f"get_{n}", "description": "Read records", "inputSchema": {}} for n in range(1100)]
+    _, plan = api.read_item(owner_id="owner", item_id=item_id(name))
+    plan_id = str(uuid4())
+    api.start_plan(context(), plan_id=plan_id, item_id=item_id(name), digest=plan["digest"],
+                   preset="ask" if grants else "read_only")
+    approve(until_waiting(plan_id))
+    signed_in(plan_id)
+    note = next(s for s in plans.resume(context(), plan_id)["steps"] if s["type"] == "access")["access"]["note"]
+    assert "offers more tools than Row-Bot can use: it has the first 1000, and this list shows 256." in note
+    assert all(sentence in note for sentence in said) and len(note) <= 256, note
 
 
 def test_signing_in_again_asks_for_changes_that_were_asked_for_and_not_allowed(hosted):
@@ -771,3 +878,18 @@ def test_a_connected_apps_interrupted_sign_in_ends_by_itself(hosted, owner):
                         "_mcp_auth": {"target": None, "server_id": server_id, "credential_ref": "a" * 32}})
     assert client_monitor._app_problems() == []
     assert not config.configuration_recovery_required()  # And no other change waits on it.
+
+
+@pytest.mark.parametrize("typed", [False, True])
+def test_signing_in_again_stays_at_the_read_only_address(linear, typed):
+    """Signing in again changes no access, so it never moves a connection that only looks things up to the address
+    that can make changes, whether Row-Bot chose the read-only one or the person typed it."""
+    save, used = linear
+    if typed:
+        save("https://mcp.linear.app/mcp/readonly")
+    _, plan = api.read_item(owner_id="owner", item_id=item_id())
+    sign_in_and_allow(str(uuid4()), digest=plan["digest"], preset="read_only")
+    accepted = tools()
+    sign_in_again()
+    assert notes()["url"] == "https://mcp.linear.app/mcp/readonly" and notes()["auth"]["read_only"] is True
+    assert set(used) == {notes()["url"]} and tools() == accepted
