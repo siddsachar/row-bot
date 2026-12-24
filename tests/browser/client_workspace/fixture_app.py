@@ -1772,6 +1772,8 @@ def _s3_stream(text: str, config: dict):
         if "unlisted recording" in text:
             # A recording of this chat that's running, with no card in the transcript (its turn is out of
             # the loaded window): the foot of the chat shows it, with Stop (5.6).
+            # It starts after the new chat has read its (empty) list, so the chat has to read it again.
+            time.sleep(1.5)
             record = recordings.start(thread, "browser", max_minutes=None, turn="",
                                       begin=lambda record, path: _S3Capture(record, path))
             record.started_at -= 12
@@ -1955,7 +1957,11 @@ def _s4_patch(*, missing: bool, seconds: float = 1.0) -> None:
         ffmpeg_runtime._set(status="downloading", received=0, total=wheel.size, error="")
         received = 0
         while not _S4_RELEASE.wait(0.1):
-            check()
+            try:
+                check()
+            except ffmpeg_runtime.FfmpegStopped:
+                ffmpeg_runtime._set(status="stopped")  # as the real download does, or Storage still sees one running
+                raise
             received = min(int(wheel.size * 0.42), received + wheel.size // 40)
             ffmpeg_runtime._set(received=received)
         ffmpeg_runtime._set(status="installed", received=wheel.size)
@@ -5653,6 +5659,57 @@ def phone_b4_memories(state: str, x_fixture_token: str = Header(default="")) -> 
         for index, (kind, subject, description) in enumerate(_PHONE_B4_MEMORIES):
             kg.save_entity(kind, subject, description, source="manual", entity_id=f"phone-b4-{index}")
     return {"state": state, "memories": len(_PHONE_B4_MEMORIES) if state == "seeded" else 0}
+
+
+@app.post("/__phone_e1_fixture/learned/{project_id}")
+def phone_e1_learned(project_id: str, x_fixture_token: str = Header(default="")) -> dict:
+    """One memory learned in a project, for Knowledge's Scope (5.6 E1). "phone-e1-0" is replaced each time; the
+    project "none" only takes it away."""
+    predecessor._authorize(x_fixture_token)
+    from row_bot import knowledge_graph as kg
+
+    kg._skip_reindex = True
+    kg.delete_entity("phone-e1-0")
+    if project_id != "none":
+        kg.save_entity("fact", "Raised beds", "Two metres by one, facing south.", source="manual",
+                       entity_id="phone-e1-0", properties={"chat_project_id": project_id})
+    return {"project": project_id}
+
+
+# Knowledge's header and views (5.6 B2): a project, two memories its chats taught, two general ones and one
+# Row-Bot was unsure about. Every id starts "kb2-"; the project is kept (and reused) between runs.
+_KB2_MEMORIES = (
+    ("project", "Spring planting", "Sow the beans after the last frost.", True, False),
+    ("fact", "Tomatoes by the fence", "The sunniest bed is by the fence.", True, False),
+    ("preference", "Prefers seed catalogues", "Likes paper catalogues to plan with.", False, False),
+    ("person", "Ana Ruiz", "Runs the allotment society.", False, True),
+)
+
+
+@app.post("/__kb2_fixture/knowledge/{state}")
+def kb2_knowledge(state: str, x_fixture_token: str = Header(default="")) -> dict:
+    predecessor._authorize(x_fixture_token)
+    if state not in {"seeded", "removed"}:
+        raise HTTPException(status_code=422, detail="Unknown knowledge state")
+    from row_bot import chat_projects
+    from row_bot import knowledge_graph as kg
+    from row_bot.project_memory import KEY
+
+    kg._skip_reindex = True
+    for entity in kg.list_entities(limit=1000):
+        if str(entity.get("id", "")).startswith("kb2-") or entity.get("subject") == "Seed swap on Saturday":
+            kg.delete_entity(entity["id"])
+    if state == "removed":
+        return {"state": state}
+    project = next((item for item in chat_projects.list_projects() if item["name"] == "Garden club"), None)
+    project = project or chat_projects.create_project("Garden club", colour="green")
+    for index, (kind, subject, description, learned, unsure) in enumerate(_KB2_MEMORIES):
+        properties: dict = {KEY: project["id"]} if learned else {}
+        if unsure:
+            properties |= {"status": "needs_review", "review_reason": "Two chats named a different organiser."}
+        kg.save_entity(kind, subject, description, source="manual", entity_id=f"kb2-{index}",
+                       properties=properties)
+    return {"state": state, "project_id": project["id"]}
 
 
 _C1_PROMPTS = frozenset({"c1 commit fixture", "c1 working fixture"})
@@ -11818,6 +11875,7 @@ def r11_document_copies(state: str, x_fixture_token: str = Header(default="")) -
     """R11: ``old``: a finished document's 6 MB processing copy and a removed document's 4 MB recovery copy, as a
     5.5 install keeps them. ``clear``: none, and nothing set aside. Either way the page's sizes are summed again."""
     predecessor._authorize(x_fixture_token)
+    import hashlib
     import json
     import shutil
 
@@ -11826,6 +11884,9 @@ def r11_document_copies(state: str, x_fixture_token: str = Header(default="")) -
 
     service = DocumentJobService()
     job_id, removal_id = "a1" * 16, "b1" * 16
+    # The document's own saved source: without it, its processing copy may be the last one and stays.
+    source, content = service.root / "completed" / job_id / "field-guide.pdf", b"%PDF-1"
+    content_sha256 = hashlib.sha256(content).hexdigest()
     with service._connect() as conn:
         conn.execute("DELETE FROM document_records WHERE document_id=?", (job_id,))
         conn.execute("DELETE FROM document_jobs WHERE id=?", (job_id,))
@@ -11833,7 +11894,8 @@ def r11_document_copies(state: str, x_fixture_token: str = Header(default="")) -
         conn.execute("DELETE FROM document_removals WHERE id=?", (removal_id,))
         conn.commit()
     conn.close()
-    for folder in (service.root / "work" / job_id, service.root / "retired" / removal_id, document_copies.held_root()):
+    for folder in (service.root / "work" / job_id, service.root / "retired" / removal_id, source.parent,
+                   document_copies.held_root()):
         shutil.rmtree(folder, ignore_errors=True)
     if state == "old":
         now = "2026-12-01T00:00:00+00:00"
@@ -11843,17 +11905,20 @@ def r11_document_copies(state: str, x_fixture_token: str = Header(default="")) -
             conn.execute("INSERT INTO document_jobs (id,batch_id,sequence,original_name,stored_name,staged_path,"
                          "content_sha256,size_bytes,extension,status,stage,created_at,updated_at) "
                          "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                         (job_id, "r11-batch", 1, "field-guide.pdf", "field-guide.pdf", "staged", "0" * 64, 6, ".pdf",
-                          "completed", "finalize", now, now))
+                         (job_id, "r11-batch", 1, "field-guide.pdf", "field-guide.pdf", str(source), content_sha256,
+                          len(content), ".pdf", "completed", "finalize", now, now))
             conn.execute("INSERT INTO document_records (document_id,original_name,stored_name,staged_path,"
                          "content_sha256,size_bytes,searchable_at) VALUES (?,?,?,?,?,?,?)",
-                         (job_id, "field-guide.pdf", "field-guide.pdf", "staged", "0" * 64, 6, now))
+                         (job_id, "field-guide.pdf", "field-guide.pdf", str(source), content_sha256, len(content),
+                          now))
             conn.execute("INSERT INTO document_removals (id,target,snapshot,result,created_at,updated_at) "
                          "VALUES (?,?,?,?,?,?)", (removal_id, "c1" * 16,
                                                   json.dumps({"record": {"original_name": "old-budget.xlsx"}}),
                                                   json.dumps({"status": "complete"}), now, now))
             conn.commit()
         conn.close()
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_bytes(content)
         for folder, size in ((service.root / "work" / job_id, 6_000_000),
                              (service.root / "retired" / removal_id, 4_000_000)):
             folder.mkdir(parents=True, exist_ok=True)

@@ -5,6 +5,11 @@ import { usePlace, type PlaceWords } from '../../api/place';
 import { useSmallServer } from '../../api/server-memory';
 import type { DocumentRuntimeStatus, SettingsSnapshot } from '../../api/types';
 import { humanizeToken } from '../../ui/format';
+import {
+  SEARCH_HEALTH_TONES,
+  useSearchHealth,
+  type SearchHealthRead,
+} from '../knowledge/SearchHealth';
 import { plural } from '../home/home-format';
 import {
   SettingsAdvanced,
@@ -24,6 +29,13 @@ import {
 
 /** Where the search model is set: Settings › Models › Defaults (A1). */
 export const SEARCH_MODEL_HREF = '/settings/models#search-model';
+
+const HEALTH_ON_ROW = [
+  'needs_key',
+  'needs_rebuild',
+  'index_failed',
+  'catching_up',
+];
 
 // Every state an index or the search model reports, in words (B339); the server's ids never show.
 const INDEX_WORDS: Record<DocumentRuntimeStatus['state'], string> = {
@@ -89,7 +101,7 @@ function cloudCompany(model: string) {
 
 /**
  * What a new search model costs, asked before it's chosen: what's saved stays, but search by meaning has to be
- * rebuilt for it. Nothing saved, nothing to ask.
+ * rebuilt for it. Nothing saved, nothing to ask; a count that isn't known (null) asks without numbers.
  */
 export function searchModelChangeQuestion({
   memories,
@@ -97,18 +109,21 @@ export function searchModelChangeQuestion({
   place,
   cloud,
 }: {
-  memories: number;
-  documents: number;
+  memories: number | null;
+  documents: number | null;
   place: PlaceWords;
   /** The cloud model chosen, or none for a model on this computer. */
   cloud?: string;
 }) {
-  const saved = [
-    memories ? plural(memories, 'memory', 'memories') : '',
-    documents ? plural(documents, 'document') : '',
-  ]
-    .filter(Boolean)
-    .join(' and ');
+  const saved =
+    memories === null || documents === null
+      ? 'saved memories and documents'
+      : [
+          memories ? plural(memories, 'memory', 'memories') : '',
+          documents ? plural(documents, 'document') : '',
+        ]
+          .filter(Boolean)
+          .join(' and ');
   const sent = cloud
     ? `Your documents and memories will be sent to ${cloudCompany(cloud)} to be indexed. `
     : '';
@@ -122,6 +137,8 @@ type SearchModelProps = {
   /** How many memories are saved, for the question a new model asks; null when unknown. */
   memories: number | null;
   mutation: SettingsMutationIO;
+  /** Whether search works, as Knowledge says it. */
+  readHealth?: SearchHealthRead;
 };
 
 /**
@@ -133,6 +150,7 @@ export default function SearchModelSetting({
   memories,
   mutation,
   part,
+  readHealth,
 }: SearchModelProps & { part: 'row' | 'advanced' }) {
   const embedding = snapshot.embedding;
   const place = usePlace();
@@ -150,6 +168,10 @@ export default function SearchModelSetting({
   // Its files are on their way (Download or Repair).
   const [fetching, setFetching] = useState(false);
   const [needsModel, setNeedsModel] = useState(false);
+  const health = useSearchHealth(
+    part === 'row' ? readHealth : undefined,
+    mutation.revision,
+  );
   // It loads in the background, after a download too: the page follows it (once, from the row).
   const loading = part === 'row' && snapshot.local_runtime?.state === 'loading';
   const { refreshSnapshot, onSnapshot } = mutation;
@@ -199,8 +221,8 @@ export default function SearchModelSetting({
     setNeedsModel(true);
   const ask = (cloud?: string) =>
     searchModelChangeQuestion({
-      memories: memories ?? 0,
-      documents: snapshot.indexed_documents ?? 0,
+      memories,
+      documents: snapshot.indexed_documents ?? null,
       place,
       cloud,
     });
@@ -357,15 +379,34 @@ export default function SearchModelSetting({
     );
   }
   const icon = <Search size={16} aria-hidden />;
+  // What the model itself doesn't show: a key it needs, an index to rebuild, memories that wait.
+  const searchLine =
+    health && HEALTH_ON_ROW.includes(health.state)
+      ? {
+          status: (
+            <StatusLine tone={SEARCH_HEALTH_TONES[health.state]}>
+              {health.line}
+              {health.action && (
+                <>
+                  {' '}
+                  <Link className="settings-link" to={health.action.href}>
+                    {health.action.label}
+                  </Link>
+                </>
+              )}
+            </StatusLine>
+          ),
+        }
+      : undefined;
   const modelStatus = needsModel
     ? undefined // The files row below says it, with its button.
-    : {
+    : (searchLine ?? {
         status: (
           <StatusLine tone={healthTone(localRuntime.state)}>
             {healthWords(localRuntime.state, true)}
           </StatusLine>
         ),
-      };
+      });
   return (
     <>
       {local ? (
@@ -408,7 +449,7 @@ export default function SearchModelSetting({
                 ?.label ?? String(next)
             }`
           }
-          row={{ icon, tone: '6' }}
+          row={{ icon, tone: '6', ...searchLine }}
         />
       )}
       {local && needsModel && modelFiles}
@@ -418,7 +459,7 @@ export default function SearchModelSetting({
         label="Search runs"
         hint={
           local
-            ? `On ${place.noun}, your documents never leave it. Cloud sends the text of your documents and memories to the search model’s provider to index them.`
+            ? `Indexing and searching happen ${place.on}, and nothing is sent to do them. Cloud sends the text of your documents and memories to the search model’s provider to index them.`
             : 'In the cloud, the text of your documents and memories goes to the search model’s provider to be indexed.'
         }
         value={embedding.provider}

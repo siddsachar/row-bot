@@ -110,7 +110,7 @@ it('shows where the content goes before it starts, then starts in one click with
   ).toBeVisible();
   expect(f.controller.reviewDocumentProcessing).toHaveBeenCalledTimes(1);
   expect(f.controller.executeDocumentProcessing).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole('button', { name: 'Start processing' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Start reading' }));
   await screen.findByText(/Processing started. Documents may still/);
   expect(f.controller.reviewDocumentProcessing).toHaveBeenCalledTimes(1);
   expect(f.controller.executeDocumentProcessing).toHaveBeenCalledWith('chat', {
@@ -175,7 +175,7 @@ it('keeps uncertain original after lost response and reads only its receipt', as
   expect(() => f.owner.select('chat', 'client_other', 'new')).toThrow();
   render(<DocumentProcessingPanel owner={f.owner} />);
   expect(
-    screen.queryByRole('button', { name: 'Start processing' }),
+    screen.queryByRole('button', { name: 'Start reading' }),
   ).not.toBeInTheDocument();
   await act(() => f.owner.refresh());
   expect(f.controller.executeDocumentProcessing).toHaveBeenCalledTimes(1);
@@ -341,11 +341,13 @@ it('offers processing only for eligible paused client batches without dispatchin
   await session.load();
   const select = vi.fn();
   render(<DocumentJobs session={session} onProcess={select} />);
-  expect(screen.getAllByRole('button', { name: /^Process / })).toHaveLength(1);
-  // A batch waiting to be processed offers Process only, not Resume too (F26);
+  expect(
+    screen.getAllByRole('button', { name: /^Start reading / }),
+  ).toHaveLength(1);
+  // A batch waiting to be read offers Start reading only, not Resume too (F26);
   // the other three still offer Resume.
   expect(screen.getAllByRole('button', { name: 'Resume' })).toHaveLength(3);
-  fireEvent.click(screen.getByRole('button', { name: 'Process Upload' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Start reading Upload' }));
   expect(select).toHaveBeenCalledWith(item);
 });
 
@@ -375,7 +377,7 @@ it('processes from Settings without any conversation and says a refusal in words
   ).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
   expect(
-    await screen.findByRole('button', { name: 'Start processing' }),
+    await screen.findByRole('button', { name: 'Start reading' }),
   ).toBeVisible();
   expect(screen.getByText(/runs on this device|cloud models/)).toBeVisible();
   f.owner.dispose();
@@ -459,9 +461,7 @@ it('goes once its batch is cancelled, finished or cleared, and stays while it wa
 it('keeps a batch it started, and Check processing, when the queue lists it finished', async () => {
   const f = fixture();
   const view = render(<DocumentProcessingPanel owner={f.owner} />);
-  fireEvent.click(
-    await screen.findByRole('button', { name: 'Start processing' }),
-  );
+  fireEvent.click(await screen.findByRole('button', { name: 'Start reading' }));
   await screen.findByText(/Processing started. Documents may still/);
   act(() => f.owner.settle(queued({ status: 'completed' })));
   expect(
@@ -496,7 +496,7 @@ it('offers the model choice when none is set, and checks again once one is chose
   ).toBeVisible();
   view.rerender(panel('model:openai:synthetic'));
   expect(
-    await screen.findByRole('button', { name: 'Start processing' }),
+    await screen.findByRole('button', { name: 'Start reading' }),
   ).toBeVisible();
   expect(screen.queryByText(/needs a model/)).toBeNull();
   expect(f.controller.reviewDocumentProcessing).toHaveBeenCalledTimes(2);

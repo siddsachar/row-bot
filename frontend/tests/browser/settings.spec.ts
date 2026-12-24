@@ -725,14 +725,14 @@ test('Document processing reviews the selected conversation and runs the admitte
     ),
   });
   // Uploads are reviewed by the server and staged paused in one step; "Add
-  // and process" then opens the new batch's processing review (F26).
+  // and read" then opens the new batch's processing review (F26).
   const uploaded = page.waitForResponse(
     (response) =>
       response.url().endsWith('/api/v1/documents/uploads/commands') &&
       response.request().method() === 'POST',
   );
   await upload
-    .getByRole('button', { name: 'Add and process', exact: true })
+    .getByRole('button', { name: 'Add and read', exact: true })
     .click();
   const uploadResponse = await uploaded;
   expect(uploadResponse.ok()).toBe(true);
@@ -780,7 +780,7 @@ test('Document processing reviews the selected conversation and runs the admitte
         ) && response.request().method() === 'POST',
   );
   await processing
-    .getByRole('button', { name: 'Start processing', exact: true })
+    .getByRole('button', { name: 'Start reading', exact: true })
     .click();
   const admissionResponse = await admitted;
   expect(admissionResponse.ok()).toBe(true);
@@ -927,7 +927,7 @@ test('Document upload retains selected files and stages exact streamed bytes pau
   const receipt = await response.json();
   expect(receipt.status).toBe('completed');
   await expect(upload.getByRole('status')).toContainText(
-    '2 documents added. They wait, paused, until you process them.',
+    '2 documents added. They wait until you start reading them.',
   );
   const stored = await page.request.get(
     `/__p4_fixture/document-upload/${receipt.batch_id}`,
@@ -1153,8 +1153,9 @@ test('Knowledge adds memory, searches the library, retains editor drafts, and co
   await page.getByRole('link', { name: 'Your memories', exact: true }).click();
   // `/?tab=knowledge` under the /app-v2 base: with or without its slash.
   await expect(page).toHaveURL(/\/app-v2\/?\?tab=knowledge$/);
-  // Phase 13: Add memory opens a blank editor (closing it keeps nothing).
-  await page.getByRole('button', { name: 'Add memory', exact: true }).click();
+  // Phase 13: + Add › Memory opens a blank editor (closing it keeps nothing).
+  await page.getByRole('button', { name: 'Add', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Memory', exact: true }).click();
   const adding = page.getByRole('dialog', { name: 'Add memory', exact: true });
   await expect(adding.getByRole('textbox', { name: 'Subject' })).toHaveValue(
     '',
@@ -2284,6 +2285,7 @@ test.describe('Knowledge settings', () => {
     ).toBeVisible();
 
     // Status and memory type filters.
+    await page.getByRole('radio', { name: 'Memories', exact: true }).click();
     await page.getByRole('radio', { name: 'List', exact: true }).click();
     const list = page.getByRole('table', {
       name: 'Knowledge entities',
@@ -2393,6 +2395,7 @@ test.describe('Knowledge settings', () => {
     }
 
     // Bulk deletion stays destructive: the reviewed selection needs a confirm.
+    await page.getByRole('radio', { name: 'Memories', exact: true }).click();
     await page.getByRole('radio', { name: 'List', exact: true }).click();
     const memoryColumn = list.getByRole('button', {
       name: 'Memory',

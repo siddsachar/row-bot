@@ -3353,6 +3353,16 @@ export class ClientController {
         signal,
       );
     });
+    // The rows say so at once: until the lists are read again they would
+    // still show, and carry when dragged, the project each chat left.
+    const moved = new Set(conversationIds);
+    const place = (row: import('./types').ConversationView) =>
+      moved.has(row.id) ? { ...row, project_id: project || null } : row;
+    const typed = this.state.typedConversations;
+    this.update({
+      conversations: this.state.conversations.map(place),
+      typedConversations: typed && { ...typed, rows: typed.rows.map(place) },
+    });
     void this.loadMoreConversations(true);
     return result;
   };
@@ -3378,6 +3388,43 @@ export class ClientController {
     void this.loadMoreConversations(true);
     return result;
   };
+  /** A project's documents (5.6 P4), in the order they were added. */
+  projectDocuments = (project: string, signal?: AbortSignal) =>
+    this.query(() => this.transport.listProjectDocuments?.(project, signal));
+  /** Add documents from Knowledge to a project; the list comes back. */
+  addProjectDocuments = (project: string, documentIds: string[]) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.addProjectDocuments)
+        throw clientError({ code: 'capability_unavailable' });
+      return this.transport.addProjectDocuments(
+        project,
+        { document_ids: documentIds },
+        signal,
+      );
+    });
+  /** Always include a project document in full with every message, or only search it. */
+  updateProjectDocument = (
+    project: string,
+    document: string,
+    alwaysInclude: boolean,
+  ) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.updateProjectDocument)
+        throw clientError({ code: 'capability_unavailable' });
+      return this.transport.updateProjectDocument(
+        project,
+        document,
+        { always_include: alwaysInclude },
+        signal,
+      );
+    });
+  /** Take a document out of a project; it stays in Knowledge. */
+  removeProjectDocument = (project: string, document: string) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.removeProjectDocument)
+        throw clientError({ code: 'capability_unavailable' });
+      return this.transport.removeProjectDocument(project, document, signal);
+    });
   /** The Home Board (generative UI): the surfaces the person pinned. */
   board = (signal?: AbortSignal) =>
     this.query(() => this.transport.board?.(signal));
@@ -3882,6 +3929,9 @@ export class ClientController {
         throw clientError({ code: 'capability_unavailable' });
       return this.transport.repairLocalModelRuntime(signal);
     });
+  /** Whether memories and documents can be searched by meaning: one state, its cause first. */
+  searchHealth = (signal?: AbortSignal) =>
+    this.query(() => this.transport.searchHealth?.(signal));
   /** The downloads Settings' Install buttons start: how big each is, and how far. */
   settingsDownloads = (signal?: AbortSignal) =>
     this.query(() => this.transport.settingsDownloads?.(signal));

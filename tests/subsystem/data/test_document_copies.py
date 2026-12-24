@@ -44,6 +44,9 @@ def _job(service, status: str, *, record: bool = False, name: str = "notes.txt")
             conn.execute("INSERT INTO document_records (document_id,original_name,stored_name,staged_path,"
                          "content_sha256,size_bytes,searchable_at) VALUES (?,?,?,?,?,?,?)",
                          (job_id, name, "notes.txt", "staged", "0" * 64, 10, now))
+            saved = service.completed_root / job_id / "notes.txt"  # As every finished document has.
+            saved.parent.mkdir(parents=True)
+            saved.write_bytes(b"x" * 10)
         conn.commit()
     conn.close()
     return job_id
@@ -277,3 +280,120 @@ def test_each_held_copy_names_its_document_while_the_queue_knows_it(ingestion):
     (long,) = words[4:]
     assert long.startswith("two lines xxx") and "\n" not in long and "\x07" not in long
     assert long.endswith("… · processing copy") and len(long) <= 200
+
+
+def _listed_but_unfinished(service, end: str) -> tuple[str, Path, bytes]:
+    """A document search has, whose reading then failed or was cancelled: its only source is in staging."""
+    import hashlib
+
+    batch = service.create_batch()
+    job = service.create_staging_job(batch, 0, "lease.txt")
+    source, content = Path(job.staged_path), f"The words of the lease {job.id}".encode()
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_bytes(content)
+    service.complete_staging(job.id, hashlib.sha256(content).hexdigest(), len(content), source)
+    service.finish_batch_staging(batch)
+    for status in ("indexing", "searchable", "extracting"):
+        service.mark_searchable(job.id) if status == "searchable" else service.transition_job(job.id, status)
+    service.transition_job(job.id, end)
+    with service._connect() as conn:
+        conn.execute("UPDATE document_batches SET status='completed_with_errors' WHERE id=?", (batch,))
+        conn.commit()
+    conn.close()
+    return job.id, source, content
+
+
+def _clear_finished(service, reviewed: bool) -> None:
+    from row_bot.document_jobs import document_control_snapshot
+
+    if not reviewed:
+        service.clear_finished()
+        return
+    with service._connect() as conn:
+        batches = [row[0] for row in conn.execute("SELECT id FROM document_batches")]
+        snapshot = document_control_snapshot(conn, batches)
+    conn.close()
+    service.clear_finished(expected_snapshot=snapshot, validate=lambda: None)
+
+
+@pytest.mark.parametrize("reviewed", [True, False])
+@pytest.mark.parametrize("end", ["failed", "cancelled"])
+def test_a_document_in_the_library_never_loses_its_only_source(ingestion, end, reviewed):
+    """Clear finished took its queue row, start-up set its source aside as nobody's, and Free up deleted it."""
+    from row_bot import document_copies
+
+    service, _notes = ingestion
+    document, source, content = _listed_but_unfinished(service, end)
+    _clear_finished(service, reviewed)
+    service.recover_unfinished()
+    assert [row["document_id"] for row in service.list_document_records()] == [document]
+    assert source.read_bytes() == content
+    assert document_copies.found() == [] and document_copies.set_aside() == []
+
+
+@pytest.mark.parametrize("where", ["recovery_orphans", "held/20261220/interrupted"])
+def test_a_source_set_aside_before_goes_back_and_until_then_is_never_deleted(ingestion, where):
+    from row_bot import document_copies
+
+    service, _notes = ingestion
+    document, source, content = _listed_but_unfinished(service, "failed")
+    _clear_finished(service, True)
+    aside = service.root / where / f"staging-{document}-20261220T101500123456"
+    aside.parent.mkdir(parents=True, exist_ok=True)
+    os.rename(source.parent, aside)
+    assert document_copies.found() == []
+    assert document_copies.delete_held() == [] and document_copies.delete_held(older_than_days=30) == []
+    assert (aside / source.name).read_bytes() == content
+
+    service.recover_unfinished()
+    assert source.read_bytes() == content and not aside.exists()
+
+
+def test_only_the_documents_own_bytes_go_back_and_other_files_stay_where_they_are(ingestion):
+    from row_bot import document_copies
+
+    service, _notes = ingestion
+    document, source, content = _listed_but_unfinished(service, "failed")
+    _clear_finished(service, True)
+    aside = service.root / "recovery_orphans" / f"staging-{document}-20261220T101500123456"
+    aside.parent.mkdir(parents=True, exist_ok=True)
+    os.rename(source.parent, aside)
+    changed = content[:-1] + b"!"  # Same size, other bytes.
+    (aside / source.name).write_bytes(changed)
+    service.recover_unfinished()
+    assert not source.exists() and (aside / source.name).read_bytes() == changed
+    assert document_copies.found() == [], "it may be all that is left of the document"
+
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_bytes(content)  # Its own source is back, so the other is a leftover again.
+    service.recover_unfinished()
+    assert source.read_bytes() == content
+    assert [copy.kind for copy in document_copies.found()] == [document_copies.INTERRUPTED]
+
+
+def test_a_finished_documents_processing_copy_stays_while_its_saved_source_is_missing(ingestion):
+    from row_bot import document_copies
+
+    service, _notes = ingestion
+    document = _job(service, "completed", record=True)
+    _folder(service.root / "work" / document)
+    saved = service.completed_root / document / "notes.txt"
+    os.rename(saved, saved.with_name("elsewhere"))
+    assert document_copies.found() == []
+    os.rename(saved.with_name("elsewhere"), saved)
+    assert [copy.kind for copy in document_copies.found()] == [document_copies.FINISHED]
+
+
+def test_nothing_held_is_deleted_while_the_library_cannot_be_read(ingestion):
+    from row_bot import document_copies
+
+    service, _notes = ingestion
+    _folder(service.root / "work" / uuid.uuid4().hex)
+    assert len(document_copies.set_aside(now=NOW)) == 1
+    database = service.root / "jobs.db"
+    os.rename(database, database.with_name("real.db"))
+    database.write_bytes(b"not a database, for as long as this lasts")
+    assert document_copies.delete_held(now=NOW + 40 * DAY) == []
+    database.unlink()
+    os.rename(database.with_name("real.db"), database)
+    assert len(document_copies.delete_held(now=NOW + 40 * DAY)) == 1

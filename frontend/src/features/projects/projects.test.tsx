@@ -433,6 +433,159 @@ it('Undo puts each moved chat back in the project it came from', async () => {
   );
 });
 
+/** Drags a chat's sidebar row onto a project, as a browser carries it. */
+function dragOnto(nav: HTMLElement, chat: string, target: string) {
+  const carried = new Map<string, string>();
+  const dataTransfer = {
+    setData: (type: string, value: string) => void carried.set(type, value),
+    getData: (type: string) => carried.get(type) ?? '',
+    get types() {
+      return [...carried.keys()];
+    },
+    effectAllowed: 'none',
+    dropEffect: 'none',
+  };
+  const row = within(nav).getByRole('button', { name: chat });
+  const onto = within(nav).getByRole('link', { name: target });
+  fireEvent.dragStart(row, { dataTransfer });
+  fireEvent.dragOver(onto, { dataTransfer });
+  fireEvent.drop(onto, { dataTransfer });
+}
+
+/** One chat moved into Writing from the sidebar, in lists that can fall behind. */
+async function movedIntoWriting() {
+  const lists = { held: false };
+  const { transport, nav } = await setup((fixture) => {
+    fixture.projectsData.push(project('p-writing', 'Writing'));
+    const list = fixture.listConversations.bind(fixture);
+    fixture.listConversations = async (...args) => {
+      if (lists.held) await new Promise(() => {});
+      return structuredClone(await list(...args));
+    };
+  });
+  const chat = transport.conversations[0];
+  await within(nav).findByRole('link', { name: 'Writing' });
+  dragOnto(nav, chat.title, 'Writing');
+  const moved = `Moved '${chat.title}' to Writing.`;
+  expect(await screen.findByText(moved)).toBeVisible();
+  expect(chat.project_id).toBe('p-writing');
+  return { transport, nav, chat, moved, lists };
+}
+
+it('moves a chat dragged back onto its project right after Undo, before the lists are read again', async () => {
+  const { nav, chat, moved, lists } = await movedIntoWriting();
+  lists.held = true;
+  fireEvent.click(screen.getByRole('button', { name: 'Undo the move' }));
+  await waitFor(() => expect(chat.project_id).toBeNull());
+  await waitFor(() => expect(screen.queryByText(moved)).toBeNull());
+
+  dragOnto(nav, chat.title, 'Writing');
+
+  expect(await screen.findByText(moved)).toBeVisible();
+  expect(chat.project_id).toBe('p-writing');
+  // Its Undo knows where the chat really was.
+  fireEvent.click(screen.getByRole('button', { name: 'Undo the move' }));
+  await waitFor(() => expect(chat.project_id).toBeNull());
+});
+
+it('moves a chat dropped on its project while its Undo is still on the way', async () => {
+  const { transport, nav, chat, moved } = await movedIntoWriting();
+  let answer = () => {};
+  const waiting = new Promise<void>((resolve) => (answer = resolve));
+  const move = transport.moveToProject.bind(transport);
+  transport.moveToProject = async (body, signal) => {
+    if (!body.project_id) await waiting;
+    return move(body, signal);
+  };
+  fireEvent.click(screen.getByRole('button', { name: 'Undo the move' }));
+  await waitFor(() => expect(screen.queryByText(moved)).toBeNull());
+
+  dragOnto(nav, chat.title, 'Writing');
+  answer();
+
+  // The last thing the person did is where it ends up.
+  expect(await screen.findByText(moved)).toBeVisible();
+  expect(chat.project_id).toBe('p-writing');
+});
+
+it('says a chat is already there, or puts it back where it really was, when another window moved it first', async () => {
+  const { transport, nav, chat, moved, lists } = await movedIntoWriting();
+  fireEvent.click(screen.getByRole('button', { name: 'Undo the move' }));
+  await waitFor(() => expect(chat.project_id).toBeNull());
+  await waitFor(() => expect(screen.queryByText(moved)).toBeNull());
+  // This window's lists still show it outside.
+  lists.held = true;
+  chat.project_id = 'p-writing';
+  dragOnto(nav, chat.title, 'Writing');
+  expect(
+    await screen.findByText(`'${chat.title}' is already in Writing.`),
+  ).toBeVisible();
+  expect(screen.queryByText(moved)).toBeNull();
+
+  transport.projectsData.push(project('p-garden', 'Garden'));
+  chat.project_id = 'p-garden';
+  dragOnto(nav, chat.title, 'Writing');
+  expect(await screen.findByText(moved)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Undo the move' }));
+  await waitFor(() => expect(chat.project_id).toBe('p-garden'));
+});
+
+it('never leaves a move of several chats, or out of a project, unanswered', async () => {
+  const user = userEvent.setup();
+  const { transport } = await setup((fixture) => {
+    fixture.projectsData.push(project('p-a', 'Garden'), project('p-b', 'Home'));
+    fixture.conversations[1].project_id = 'p-a';
+  });
+  const [first, second] = transport.conversations;
+  // Both rows are behind: they show the first in Garden and the second out.
+  render(
+    <RuntimeContext.Provider
+      value={{ controller: clients[0], platform: createFakePlatform() }}
+    >
+      <OverlayProvider>
+        <MemoryRouter>
+          <MoveButton
+            chats={[
+              { id: first.id, title: first.title, project_id: 'p-a' },
+              { id: second.id, title: second.title, project_id: null },
+            ]}
+          />
+        </MemoryRouter>
+      </OverlayProvider>
+    </RuntimeContext.Provider>,
+  );
+  const choose = async (name: string) => {
+    await user.click(screen.getByRole('button', { name: 'Move these' }));
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Move 2 chats to a project',
+    });
+    await user.click(within(dialog).getByRole('button', { name }));
+  };
+
+  await choose('Garden');
+  // The one that wasn't there is the one that moved.
+  expect(
+    await screen.findByText(`Moved '${first.title}' to Garden.`),
+  ).toBeVisible();
+  await choose('Garden');
+  expect(
+    await screen.findByText('Those 2 chats are already in Garden.'),
+  ).toBeVisible();
+  await choose('Remove from project');
+  expect(
+    await screen.findByText('Moved 2 chats out of their project.'),
+  ).toBeVisible();
+  await choose('Remove from project');
+  expect(
+    await screen.findByText('Those 2 chats are not in a project.'),
+  ).toBeVisible();
+  transport.conversations.splice(0, 2);
+  await choose('Garden');
+  expect(
+    await screen.findByText('Those chats are no longer here.'),
+  ).toBeVisible();
+});
+
 it("a project's page lists only its chats and saves its instructions", async () => {
   const user = userEvent.setup();
   const { transport } = await setup(

@@ -115,25 +115,26 @@ class MemoryRecallDecision:
 def fallback_next_action(code: str) -> str:
     """How the person fixes a search by meaning that failed."""
     from row_bot.embedding_providers import search_model_fix
+    from row_bot.search_model_files import SEARCH_MODEL_PLACE
 
     if fix := search_model_fix(code):
         return fix
     if code == "memory_index_pending":
-        return ("It catches up by itself. If this keeps showing, open Settings › Documents › Advanced, "
+        return (f"It catches up by itself. If this keeps showing, open {SEARCH_MODEL_PLACE} › Search index, "
                 "then under Memory index choose Rebuild.")
     if code == "local_model_timeout":
         return "It may still be loading: try again in a minute. If this keeps showing, restart Row-Bot."
     if code == "local_runtime_import_failed":
         return ""  # Its reason says what to do: the files are fine.
     if code == "local_model_missing":
-        return "To fix it, open Settings › Documents, then under Search model files choose Download."
+        return f"To fix it, open {SEARCH_MODEL_PLACE}, then under Search model files choose Download."
     if code in {"memory_index_missing", "memory_index_stale"}:
         action = "under Memory index choose Rebuild"
     elif code in {"document_index_stale", "document_index_unreadable"}:
         action = "under Document index choose Rebuild"
     else:
-        return "To fix it, open Settings › Documents, then under Search model files choose Repair."
-    return f"To fix it, open Settings › Documents › Advanced, then {action}."
+        return f"To fix it, open {SEARCH_MODEL_PLACE}, then under Search model files choose Repair."
+    return f"To fix it, open {SEARCH_MODEL_PLACE} › Search index, then {action}."
 
 
 def _fallback_cause(code: str, detail: str) -> tuple[str, str]:
@@ -142,8 +143,10 @@ def _fallback_cause(code: str, detail: str) -> tuple[str, str]:
     if code in {"memory_index_missing", "memory_index_stale", "memory_index_pending"}:
         try:
             from row_bot.embedding_providers import get_local_embedding_status
-            if get_local_embedding_status()["state"] == "missing":
-                return "local_model_missing", "The search model isn't downloaded yet."
+            state = get_local_embedding_status()["state"]
+            if state in {"missing", "partial"}:
+                return "local_model_missing", ("The search model isn't downloaded yet." if state == "missing"
+                                               else "The search model is only partly downloaded.")
         except Exception:
             logger.debug("Could not check the local search model", exc_info=True)
     return code, detail

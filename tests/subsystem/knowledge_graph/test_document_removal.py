@@ -874,3 +874,33 @@ def test_bulk_clear_never_forgets_finished_queue_rows(stack):
     result = stack["docs"].clear_documents_details()
     assert result["status"] == "complete"
     assert stack["service"].get_job(job.id).status == "failed"
+
+
+@pytest.mark.parametrize("end", ["failed", "cancelled"])
+def test_a_document_whose_source_start_up_set_aside_in_5_5_can_be_removed(stack, end):
+    """5.5's start-up moved the source of a listed document to recovery_orphans once its queue row was cleared, and
+    removing it then ended partial. This version's start-up puts it back first."""
+    docs, service, index = stack["docs"], stack["service"], stack["index"]
+    doc = document(stack, active=True)
+    job = doc["job"]
+    service.transition_job(job.id, end)
+    with service._connect() as conn:
+        conn.execute("DELETE FROM document_batches WHERE id=?", (job.batch_id,))  # Clear finished, as reviewed.
+        conn.commit()
+    conn.close()
+    aside = service.root / "recovery_orphans" / f"staging-{job.id}-20261220T101500123456"
+    aside.parent.mkdir(parents=True, exist_ok=True)
+    os.rename(Path(job.staged_path).parent, aside)
+    assert [row["document_id"] for row in service.list_document_records()] == [job.id]
+
+    service = stack["jobs"].DocumentJobService(service.data_dir)  # The updated app starts.
+    service.recover_unfinished()
+    result = docs.remove_document_details(job.id)
+    assert result["status"] == "complete" and result["removed"]
+    assert not service.list_document_records()
+    assert not index.read_corpus_manifest(docs.DOCUMENT_INDEX_DIR)["documents"] and not doc["live"].exists()
+    assert stack["kg"].get_entity(doc["entity"]["id"]) is None and not doc["article"].exists()
+    kept = service.root / "retired" / result["removal_id"] / job.stored_name
+    assert kept.read_bytes() == doc["content"]
+    assert {"kind": "document_source", "path": str(kept)} in result["retained_copies"]
+    assert not aside.exists() and not Path(job.staged_path).exists()
