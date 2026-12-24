@@ -356,13 +356,13 @@ export function InputsForm({
                     {input.required ? 'Choose…' : 'Not set'}
                   </option>
                 )}
-                {choices.map((choice) => (
+                {choices.map((choice, at) => (
                   <option key={choice} value={choice}>
                     {input.format === 'boolean'
                       ? choice === 'true'
                         ? 'Yes'
                         : 'No'
-                      : choice}
+                      : (input.choice_labels?.[at] ?? choice)}
                   </option>
                 ))}
               </Select>
@@ -496,8 +496,7 @@ export function PlanProgress({
   if (plan.state === 'uncertain')
     return (
       <div className="app-banner" role="status">
-        <LoaderCircle size={16} aria-hidden />
-        <span>Finishing your last change…</span>
+        <span>Row-Bot couldn&apos;t confirm your last change.</span>
         <Button disabled={busy} onClick={() => void control.resume()}>
           Retry
         </Button>
@@ -659,7 +658,11 @@ function safe(place: PlaceWords) {
   ];
 }
 
+/** Where an app's requests go, in words. Until a region or a company's own address is chosen it is the
+ *  vendor's domain: "elevenlabs.io", or "datadoghq.com or datadoghq.eu" when it has more than one. */
 export function hostOf(place: string) {
+  const open = /^https?:\/\/(\*\..+)$/.exec(place);
+  if (open) return open[1].replaceAll('*.', '');
   try {
     return new URL(place).host || place;
   } catch {

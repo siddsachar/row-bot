@@ -1379,6 +1379,14 @@ def execute_settings_update(
                 _LOG.warning("Settings action %s.%s failed: %s", intent["page"], intent["field"], _why(exc))
             else:
                 _LOG.warning("Settings action %s.%s failed", intent["page"], intent["field"], exc_info=True)
+            remediation = _ACTION_REMEDIATION.get(
+                (intent["page"], intent["field"]),
+                "Check your connection and try again. Settings › System › Logs says why.")
+            if intent["page"] == "documents" and intent["field"] in {"local_model.download", "local_model.repair"}:
+                # Says why it stopped, and that pressing Download again carries on from the files it has.
+                from row_bot.search_model_files import download_failure
+
+                failure, remediation = download_failure(exc, repair=intent["field"] == "local_model.repair")
             result = {
                 "command_id": command_id,
                 "status": "rejected",
@@ -1388,9 +1396,7 @@ def execute_settings_update(
                 "action_result": {
                     "code": "failed",
                     "message": failure,
-                    "remediation": _ACTION_REMEDIATION.get(
-                        (intent["page"], intent["field"]),
-                        "Check your connection and try again. Settings › System › Logs says why."),
+                    "remediation": remediation,
                 },
             }
     return admissions.complete_command(owner_id, key, result)

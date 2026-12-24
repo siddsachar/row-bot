@@ -35,6 +35,7 @@ from typing import Any
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+from row_bot.application.live_updates import publish as _publish_live
 from row_bot.hosting import on_server, where_row_bot_runs
 from row_bot.integrations import apps, facts, inputs, presets, safe, sources
 from row_bot.integrations.safe import public_url as public_link
@@ -58,7 +59,7 @@ _MESSAGES = {
     "sign_in_expired": "The sign-in wasn't finished in time. Anything already done is kept.",
     "revision_conflict": "The settings changed while setting up. Start again.",
     "mcp_connection_failed": "The connection test failed. Check the details and try again.",
-    "change_unconfirmed": "Your last change didn't finish. Retry to check it again.",
+    "change_unconfirmed": "Row-Bot couldn't confirm your last change. Retry to check it again.",
     "mcp_configuration_recovery_required": "Another app is still being set up or signed in to. Finish or stop that, "
                                            "then try again.",
     "service_timeout": "A service this step checks didn't answer in time. Try again in a moment.",
@@ -180,7 +181,8 @@ def _mcp_steps(row: dict, cfg: dict, intent: str) -> tuple[list[dict], dict, dic
         return steps, {"destinations": [], "runs_locally": not hosted, "downloads": [], "access_preset": presets.DEFAULT,
                        "turns_on_mcp": False, "cleanup": False}, {"settings": [f["key"] for f in fields]}
     if fields:
-        done = not (setup["auth_mode"] == "api_key" and not signed_in) and not setup["inputs_missing"]
+        done = (not (setup["auth_mode"] == "api_key" and not signed_in) and not setup["inputs_missing"]
+                and (signed_in or not inputs.places(cfg)))
         steps.append(_step("inputs", "done" if done else "pending",
                            "Add your key" if all(f["secret"] for f in fields) else "Add your settings", inputs=fields,
                            plain_http=plain_http(cfg, fields)))
@@ -280,7 +282,7 @@ def _fields(cfg: dict, setup: dict, app: apps.App | None) -> list[dict]:
         label, description = _shown(item, keep)
         found.append({"key": item["key"], "label": label, "secret": item["secret"],
                       "required": item["required"], "target": item["target"], "name": item["name"], "template": "",
-                      "choices": item["choices"], "default": "" if item["secret"] else str(saved.get(item["key"]) or item["default"]),
+                      "choices": item["choices"], "choice_labels": item.get("choice_labels") or [], "default": "" if item["secret"] else str(saved.get(item["key"]) or item["default"]),
                       "help_url": item.get("help_url") or (help_url if item["secret"] else ""),
                       "description": description, "format": item.get("format", "string"),
                       "saved": item["secret"] and stored})
@@ -775,6 +777,7 @@ def _run(ctx: Context, record: dict) -> dict:
         record.update(state="completed", current_step=None,
                       message=record.get("_done_message") or _DONE.get(record["intent"], "Ready to use."))
         _save(record, terminal=True)
+        _supersede(ctx, record)
     except Exception as error:
         # A read that timed out (the MCP Registry, a vendor's metadata) says so instead of "could not finish".
         timed_out = isinstance(error, TimeoutError) or type(error).__name__.endswith("Timeout")
@@ -803,7 +806,18 @@ def _run(ctx: Context, record: dict) -> dict:
             _RUNNING.discard(plan_id)
             _CANCELLED.discard(plan_id)
         facts.invalidate()
+        _publish_live("monitor")  # What this app needs from the person may have changed: Home reads it again now.
     return view(record)
+
+
+def _supersede(ctx: Context, record: dict) -> None:
+    """The connection was set up and works: its earlier changes that never confirmed how they ended are over."""
+    if record["kind"] != "mcp" or record["intent"] in _DONE or not record.get("server_id"):
+        return
+    try:
+        facts.supersede(record["target"], record["server_id"], ctx.owner_id, ctx.mcp_owner_id, ctx.validate)
+    except Exception:  # The setup itself is done and saved; the next read checks what is left again.
+        logger.warning("An earlier unfinished change could not be settled", exc_info=True)
 
 
 # --- Observation (reads) -----------------------------------------------------
@@ -840,10 +854,10 @@ def _observe_commands(ctx: Context, record: dict, step: dict) -> str:
         if metadata["status"] in {"completed", "rejected"}:
             return "resume"
         try:
-            settled = facts.reconcile_command(owner, command_id, facts.command_kind(metadata["type"]), ctx.validate)["settled"]
+            checked = facts.reconcile_command(owner, command_id, facts.command_kind(metadata["type"]), ctx.validate)
         except Exception:
-            settled = False
-        return "resume" if settled else "uncertain"
+            return "uncertain"
+        return "resume" if checked["settled"] else "" if checked.get("running") else "uncertain"
     return "resume"  # Recorded but never admitted: nothing happened yet.
 
 
@@ -1154,6 +1168,10 @@ def _save_inputs(ctx: Context, record: dict, step: dict) -> str:
                and not any(keys.values()) and not any(given.get(i["key"], "").strip() for i in declared if i["secret"]))
     if keeping:
         declared = [dict(item, required=False) if item["secret"] else item for item in declared]
+    unmade = next((item for item in inputs.places(cfg) if not given.get(item["key"], "").strip()), None)
+    if unmade is not None:
+        step["message"] = f"Choose {_shown(unmade, ())[0][:1].lower() + _shown(unmade, ())[0][1:]} to continue."[:512]
+        return "inputs"
     try:
         plain, secret = inputs.values(declared, {**(cfg.get("input_values") or {}), **given})
     except inputs.InputError as error:
