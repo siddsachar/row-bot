@@ -203,6 +203,7 @@ import {
   cardKey,
   liveCards,
   TranscriptCards,
+  UnlistedRecordings,
   WorkingFilesRow,
   type CardActions,
 } from './TranscriptCards';
@@ -3292,6 +3293,12 @@ export default function Conversation({
     shown.working.media.length + shown.working.cards.length
       ? shown.working
       : undefined;
+  // Every card the transcript has: a recording running with none shows at
+  // its foot (5.6).
+  const transcriptCards = new Set([
+    ...settledCards,
+    ...[...shown.cards, ...shown.working.cards].map(cardKey),
+  ]);
   const cardCommands: Omit<CardActions, 'resource' | 'conversationId'> = {
     open: resourcePanel,
     rename: async (bindingId, name) => {
@@ -4678,6 +4685,9 @@ export default function Conversation({
                     </div>
                   </div>
                 )}
+              {id && !state.history && (
+                <UnlistedRecordings conversation={id} shown={transcriptCards} />
+              )}
               {unanswered && (
                 // A stop can land after queued guidance was delivered: say so
                 // instead of leaving the last message silently unanswered.

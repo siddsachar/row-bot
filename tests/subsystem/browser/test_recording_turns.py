@@ -1,0 +1,259 @@
+"""A recording Row-Bot starts ends with its turn (5.6).
+
+A turn's browser recording ran on an idle page for 20 hours after the turn failed (a provider signed out
+14 seconds after it started): nothing stopped it. Now one Row-Bot started stops, and its video is saved,
+when the turn that started it ends without stopping it, however it ends: its answer, an error, a Stop or
+a cut-off. A turn that pauses for the person keeps it until the turn goes on and ends. A recording the
+person started carries on.
+
+Real Agent turns on the real graph (``agent.stream_agent`` and ``agent.invoke_agent``); the model is
+scripted and the capture is a fake that "writes" a tiny MP4 when asked to stop.
+"""
+
+from __future__ import annotations
+
+import threading
+from pathlib import Path
+
+import pytest
+from langchain_core.tools import tool
+
+from row_bot import recordings
+from tests.helpers.learning_turns import AgentTurns, ScriptedModel, asks, call, says
+
+pytestmark = pytest.mark.subsystem
+
+_MP4 = b"\x00\x00\x00\x18ftypisom" + b"\x00" * 64
+
+
+class _Capture:
+    """Writes its 'video' when asked to stop, as a backend finalizes its file."""
+
+    def __init__(self, record: recordings.Recording, path: Path) -> None:
+        self.record, self.path = record, path
+        self.stopped: list[str] = []
+
+    def request_stop(self, reason: str) -> None:
+        self.stopped.append(reason)
+        self.path.write_bytes(_MP4)
+        recordings.finished(self.record, reason, self.path)
+
+
+captures: list[_Capture] = []
+
+
+def _begin(record: recordings.Recording, path: Path) -> _Capture:
+    captures.append(_Capture(record, path))
+    return captures[-1]
+
+
+@tool
+def record_page() -> str:
+    """Record this chat's page (as browser_record starts one: Row-Bot's, in this turn)."""
+    from row_bot.agent import get_active_runtime_context
+
+    record = recordings.start(get_active_runtime_context()["thread_id"], "browser", max_minutes=None, begin=_begin)
+    return recordings.summary(record)
+
+
+@tool
+def stop_recording() -> str:
+    """Stop this chat's recording."""
+    from row_bot.agent import get_active_runtime_context
+
+    record = recordings.active_for(get_active_runtime_context()["thread_id"], "browser")
+    recordings.stop(record.recording_id, by="agent")
+    return recordings.summary(record)
+
+
+@tool
+def delete_file(path: str) -> str:
+    """Delete one of the person's files (asks first)."""
+    from row_bot.tools import approval_gate
+
+    refusal = approval_gate.gate_action({"tool": "delete_file", "label": "Delete a file",
+                                         "description": f"Delete {path}"})
+    return refusal or f"Deleted {path}."
+
+
+class _Failing(ScriptedModel):
+    """Answers in order, then fails (as a provider that signed out) or the person presses Stop."""
+
+    failure: object = None
+    answers: int = 1
+    stop: object = None
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        if len(self.seen) >= self.answers:
+            if self.stop is not None:
+                self.stop.set()
+            if self.failure is not None:
+                raise self.failure
+        return super()._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
+
+
+@pytest.fixture
+def chat(monkeypatch, tmp_path):
+    from row_bot.application import attachments
+
+    captures.clear()
+    monkeypatch.setattr(attachments, "register_attachment", lambda conversation, name, data, **_lineage: {
+        "attachment_ref": f"{conversation}:{name}", "mime_type": "video/mp4"})
+
+    def start(*responses, tools=(record_page, stop_recording), **fields) -> AgentTurns:
+        model = _Failing(responses=list(responses), seen=[], **fields)
+        return AgentTurns(monkeypatch, model, list(tools))
+
+    yield start
+    recordings.stop_all(timeout=1)
+
+
+def _only(conversation: AgentTurns) -> recordings.Recording:
+    [record] = recordings.list_recordings(conversation.thread_id)
+    return record
+
+
+def test_a_turn_that_answers_without_stopping_its_recording_ends_it_and_the_video_is_saved(chat):
+    conversation = chat(asks(call("record_page", "c1")), says("I opened the sign-up page."))
+
+    events = conversation.send("Record the sign-up.")
+
+    assert ("done", "I opened the sign-up page.") in events
+    record = _only(conversation)
+    assert (record.status, record.stopped_by, record.started_by) == ("saved", "turn_ended", "agent")
+    assert record.turn == f"{conversation.thread_id}-turn-1"
+    assert captures[0].stopped == ["turn_ended"]
+    assert recordings.view(record)["stopped_by"] == "turn_ended"
+    told = recordings.summary(record)
+    assert told.startswith(f"Recording {record.recording_id}: stopped when the turn that started it ended. Saved ")
+    assert told.endswith(" of Row-Bot's browser (1 KB) to this chat's files: present shows it to the person."), \
+        "the next turn's model is told why it stopped"
+
+
+def test_a_turn_whose_provider_signs_out_after_the_recording_started_ends_it(chat):
+    """The incident: the recording started, then the next model call failed on a sign-out."""
+    from row_bot.providers.runtime import ProviderSignInRequired
+
+    conversation = chat(asks(call("record_page", "c1")), says("never"),
+                        failure=ProviderSignInRequired("claude", "Claude", "Claude signed you out."))
+
+    events = conversation.send("Record the sign-up.")
+
+    assert [kind for kind, _ in events][-2:] == ["provider_refusal", "error"]
+    record = _only(conversation)
+    assert (record.status, record.stopped_by) == ("saved", "turn_ended")
+    assert record.media_ref, "its video is in the chat's files, not lost"
+
+
+def test_a_turn_that_fails_with_an_error_event_ends_its_recording(chat):
+    conversation = chat(asks(call("record_page", "c1")), says("never"),
+                        failure=RuntimeError("Error code: 503 - Service Unavailable"))
+
+    events = conversation.send("Record the sign-up.")
+
+    assert any(kind == "error" for kind, _ in events)
+    assert (_only(conversation).status, _only(conversation).stopped_by) == ("saved", "turn_ended")
+
+
+def test_the_persons_stop_ends_the_turns_recording(chat):
+    stop = threading.Event()
+    conversation = chat(asks(call("record_page", "c1")), says("never"), stop=stop)
+
+    events = conversation.send("Record the sign-up.", stop_event=stop)
+
+    assert ("done", "never") not in events, "the turn stopped before its answer"
+    record = _only(conversation)
+    assert stop.is_set() and (record.status, record.stopped_by) == ("saved", "turn_ended")
+
+
+def test_a_turn_dropped_part_way_through_ends_its_recording(chat):
+    """The chat stops reading a turn it stopped (or that Row-Bot closed): the run is closed where it was."""
+    conversation = chat(asks(call("record_page", "c1")), says("never reached"))
+    config = {"configurable": {"thread_id": conversation.thread_id, "generation_id": "dropped",
+                               "runtime_surface": "normal_chat", "runtime_mode": "agent",
+                               "approval_mode": "approve", "model_override": conversation.model_ref}}
+    events = conversation.agent.stream_agent("Record the sign-up.", [], config)
+    for kind, _payload in events:
+        if kind == "tool_done":
+            break
+    assert _only(conversation).status == "recording"
+
+    events.close()
+
+    assert (_only(conversation).status, _only(conversation).stopped_by) == ("saved", "turn_ended")
+
+
+def test_a_recording_the_agent_stopped_itself_is_left_as_it_was(chat):
+    conversation = chat(asks(call("record_page", "c1")), asks(call("stop_recording", "c2")), says("Done."))
+
+    conversation.send("Record the sign-up.")
+
+    assert _only(conversation).stopped_by == "agent" and captures[0].stopped == ["agent"]
+
+
+def test_a_turn_paused_for_the_person_keeps_its_recording_until_it_goes_on_and_ends(chat):
+    conversation = chat(asks(call("record_page", "c1")), asks(call("delete_file", "c2", path="draft.txt")),
+                        says("Deleted the draft."), tools=(record_page, delete_file))
+
+    paused = conversation.send("Record deleting the draft.")
+
+    assert any(kind == "interrupt" for kind, _ in paused)
+    assert _only(conversation).status == "recording", "the turn waits for the person: it hasn't ended"
+
+    conversation.answer(True, paused)
+
+    assert (_only(conversation).status, _only(conversation).stopped_by) == ("saved", "turn_ended")
+
+
+def test_an_invoked_turn_a_workflow_or_an_agent_runs_ends_its_recording_too(chat):
+    conversation = chat(asks(call("record_page", "c1")), says("Recorded."))
+    config = {"configurable": {"thread_id": conversation.thread_id, "generation_id": "workflow-run",
+                               "runtime_surface": "workflow", "runtime_mode": "agent",
+                               "approval_mode": "approve", "model_override": conversation.model_ref}}
+
+    conversation.agent.invoke_agent("Record the sign-up.", [], config)
+
+    record = _only(conversation)
+    assert (record.turn, record.status, record.stopped_by) == ("workflow-run", "saved", "turn_ended")
+
+
+def test_a_recording_the_person_started_carries_on_after_a_turn_ends(chat):
+    conversation = chat(asks(call("record_page", "c1")), says("Recorded."))
+    mine = recordings.start(conversation.thread_id, "screen", max_minutes=5, begin=_begin, started_by="person")
+
+    conversation.send("Record the sign-up.")
+
+    assert mine.status == "recording" and (mine.started_by, mine.turn) == ("person", "")
+    [agents] = [record for record in recordings.list_recordings(conversation.thread_id) if record is not mine]
+    assert agents.stopped_by == "turn_ended"
+    assert recordings.end_turn(conversation.thread_id, "") == 0, "no turn ends a person's recording"
+    assert mine.status == "recording"
+
+
+def test_a_turn_ending_in_another_chat_leaves_this_chats_recording_alone(chat):
+    conversation = chat(says("Hello."))
+    record = recordings.start(conversation.thread_id, "browser", max_minutes=None, begin=_begin, turn="other-turn")
+
+    conversation.send("Hi.")
+
+    assert record.status == "recording"
+    assert recordings.end_turn("another-chat", "other-turn") == 0 and record.status == "recording"
+    assert recordings.end_turn(conversation.thread_id, "other-turn") == 1 and record.stopped_by == "turn_ended"
+
+
+def test_who_started_a_recording_and_in_which_turn_is_kept_and_old_records_load_as_before(chat):
+    conversation = chat(says("Hello."))
+    record = recordings.start(conversation.thread_id, "browser", max_minutes=None, begin=_begin, turn="turn-7")
+    recordings.stop(record.recording_id, by="agent")
+
+    again = recordings._load(recordings._record_path(record))
+    assert (again.started_by, again.turn, again.max_seconds) == ("agent", "turn-7", recordings.MAX_MINUTES * 60)
+
+    import json
+
+    path = recordings._record_path(record)
+    old = {key: value for key, value in json.loads(path.read_text(encoding="utf-8")).items()
+           if key not in {"started_by", "turn"}}
+    path.write_text(json.dumps(old), encoding="utf-8")
+    before = recordings._load(path)
+    assert (before.started_by, before.turn, before.status) == ("agent", "", "saved"), "a record from 5.5 loads"

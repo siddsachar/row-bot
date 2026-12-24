@@ -3,10 +3,16 @@
 Each recording belongs to the conversation that started it. Starting one goes through the
 approval gate (the tools ask); stopping one never needs approval. A recording stops when it's
 asked to, when its conversation is deleted and when Row-Bot quits; a screen recording also at its
-time limit and before its video outgrows what a chat can hold. A browser recording has no time
-limit: it carries on in parts instead, each a file a chat can hold, and the video tool joins them
-(V8). The finished video (H.264 MP4) is saved to the conversation's files as a working file
-(``present`` shows it to the person); the capture's own files go.
+time limit and before its video outgrows what a chat can hold. A browser recording carries on in
+parts, each a file a chat can hold, and the video tool joins them (V8). The finished video (H.264
+MP4) is saved to the conversation's files as a working file (``present`` shows it to the person);
+the capture's own files go.
+
+A recording Row-Bot started in a turn (``started_by`` "agent") lasts no longer than that turn: when
+the turn ends without stopping it (its answer, an error, a Stop, a cut-off), the agent's seam
+(``end_turn``) stops it and its video is saved. A turn that pauses for the person or for its agents
+goes on in the same generation, and so does its recording. Row-Bot's browser recordings also stop at
+``MAX_MINUTES`` and after ``IDLE_MINUTES`` in which the page didn't change: nobody may be watching.
 
 The backends do the capturing: ``browser.recording`` records the conversation's page in the
 managed browser, ``computer_use.recording`` records the main display through Cua Driver. A
@@ -37,14 +43,21 @@ logger = logging.getLogger(__name__)
 RECORDING_ID = re.compile(r"rec-[0-9a-f]{8}")
 Kind = Literal["browser", "screen"]
 Status = Literal["recording", "saving", "saved", "failed"]
-StoppedBy = Literal["", "you", "agent", "limit", "size", "disk", "conversation", "quit", "closed", "error"]
+StoppedBy = Literal["", "you", "agent", "limit", "size", "disk", "conversation", "quit", "closed", "error",
+                    "turn_ended", "idle"]
+_STOPPED_BY = frozenset({"you", "agent", "limit", "size", "disk", "conversation", "quit", "closed", "error",
+                         "turn_ended", "idle"})
+# Who started it: Row-Bot in a turn, or the person.
+StartedBy = Literal["agent", "person"]
 # Why a recording has no video, as the client words it.
 Problem = Literal["", "not_saved", "too_large", "nothing_recorded"]
 
 KINDS = ("browser", "screen")
-# A screen recording's time limit (a browser recording has none).
+# A screen recording's time limit; also the longest a browser recording Row-Bot started runs.
 DEFAULT_MINUTES = 5
 MAX_MINUTES = 60
+# A browser recording Row-Bot started stops after this long with no change on its page.
+IDLE_MINUTES = 10
 # A chat holds files up to MAX_ATTACHMENT_BYTES: a screen recording stops, and a browser recording starts a new
 # part, before a video reaches this.
 SIZE_LIMIT = 190 * 1024 * 1024
@@ -80,6 +93,9 @@ class Log:
     def _now(self) -> float:
         raise NotImplementedError
 
+    def _activity(self) -> None:
+        """Something was done while it records (a capture that stops when nothing happens keeps when)."""
+
     def beat(self, kind: str, note: str = "", line: str = "") -> float:
         """Mark this moment, with what happens next and the words said over it; its seconds into the recording."""
         if kind not in BEATS:
@@ -87,6 +103,7 @@ class Log:
         at = round(self._now(), 2)
         with self._lock:
             self.beats.append((at, kind, str(note or "")[:120], str(line or "")[:300]))
+        self._activity()
         return at
 
     def act(self, kind: str, box: tuple[float, float, float, float] | None = None, note: str = "") -> None:
@@ -102,6 +119,7 @@ class Log:
             self.actions.append([now, now, kind, round(x, 4), round(y, 4), round(width, 4), round(height, 4),
                                  str(note or "")[:80]])
             del self.actions[:-MAX_ACTIONS]
+        self._activity()
 
     def act_done(self) -> None:
         """The last action has finished (typing ends after its last key)."""
@@ -135,6 +153,10 @@ class Recording:
     # What Row-Bot did: [from, until, click | type | scroll | open, x, y, width, height, a note], the box 0–1 across
     # the page; a video's camera follows it.
     actions: list[list[Any]] = field(default_factory=list)
+    # Row-Bot in a turn (it ends with that turn), or the person.
+    started_by: StartedBy = "agent"
+    # The turn that started it: its generation id ("" when the person started it, or the turn had none).
+    turn: str = ""
     capture: Any = None
     done: threading.Event = field(default_factory=threading.Event)
 
@@ -194,6 +216,7 @@ def _data(record: Recording) -> dict[str, Any]:
         "stopped_by": record.stopped_by, "ended_at": record.ended_at, "duration_seconds": record.duration_seconds,
         "media_ref": record.media_ref, "later_parts": record.later_parts, "mime_type": record.mime_type,
         "size_bytes": record.size_bytes, "problem": record.problem, "beats": record.beats, "trail": record.trail, "actions": record.actions,
+        "started_by": record.started_by, "turn": record.turn,
     }
 
 
@@ -238,6 +261,9 @@ def _load(path: Path) -> Recording | None:
             actions=[[float(start), float(until), str(kind), float(x), float(y), float(w), float(h), str(note)[:80]]
                      for start, until, kind, x, y, w, h, note in data.get("actions") or []
                      if kind in {"click", "type", "scroll", "open"}][:500],
+            # Before 5.6 only Row-Bot started recordings.
+            started_by="person" if data.get("started_by") == "person" else "agent",
+            turn=str(data.get("turn") or ""),
         )
     except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError):
         return None
@@ -309,15 +335,35 @@ def minutes(value: object) -> int:
     return max(1, min(chosen, MAX_MINUTES))
 
 
+def current_turn() -> str:
+    """The turn running here: its generation id, or "" outside one."""
+    try:
+        from row_bot.agent import get_active_runtime_context
+
+        return str(get_active_runtime_context().get("generation_id") or "")
+    except Exception:
+        return ""
+
+
+def idle_seconds(record: Recording) -> int:
+    """How long a recording's page may stay unchanged before it stops (0: no idle stop)."""
+    return IDLE_MINUTES * 60 if record.started_by == "agent" and record.kind == "browser" else 0
+
+
 def start(
     conversation_id: str,
     kind: Kind,
     *,
     max_minutes: int | None,
     begin: Callable[[Recording, Path], Capture],
+    started_by: StartedBy = "agent",
+    turn: str | None = None,
 ) -> Recording:
     """Start one, with a time limit or none (``max_minutes`` None); *begin* starts the backend and returns its
-    capture (or raises RecordingError)."""
+    capture (or raises RecordingError).
+
+    One Row-Bot starts belongs to its turn (``turn``, by default the one running here) and has a time limit
+    whatever was asked: ``MAX_MINUTES`` at most."""
 
     conversation = str(conversation_id or "").strip()
     if not conversation:
@@ -337,7 +383,10 @@ def start(
             conversation_id=conversation,
             kind=kind,
             started_at=time.time(),
-            max_seconds=0 if max_minutes is None else minutes(max_minutes) * 60,
+            max_seconds=(0 if max_minutes is None and started_by == "person"
+                         else minutes(MAX_MINUTES if max_minutes is None else max_minutes) * 60),
+            started_by="person" if started_by == "person" else "agent",
+            turn="" if started_by == "person" else str(current_turn() if turn is None else turn),
         )
         _RECORDS[record.recording_id] = record
     path = working_path(record)
@@ -420,8 +469,7 @@ def _save_part(record: Recording, video: Path, number: int) -> tuple[Problem, st
 
 
 def _stopped_by(reason: str) -> StoppedBy:
-    return reason if reason in {"you", "agent", "limit", "size", "disk", "conversation", "quit", "closed",
-                                "error"} else "error"  # type: ignore[return-value]
+    return reason if reason in _STOPPED_BY else "error"  # type: ignore[return-value]
 
 
 def stop(recording_id: str, *, by: StoppedBy) -> Recording | None:
@@ -457,6 +505,22 @@ def stop_conversation(conversation_id: str, *, by: StoppedBy = "conversation", t
     deadline = time.monotonic() + timeout
     for record in records:
         wait(record, max(0.0, deadline - time.monotonic()))
+    return len(records)
+
+
+def end_turn(conversation_id: str, turn: str) -> int:
+    """A turn has ended: the recordings Row-Bot started in it and didn't stop, stop now (``turn_ended``) and their
+    videos are saved shortly after. One the person started carries on. How many stopped."""
+
+    conversation = str(conversation_id or "")
+    with _LOCK:
+        records = [record for record in _RECORDS.values() if record.status == "recording"
+                   and record.started_by == "agent" and record.conversation_id == conversation
+                   and record.turn == str(turn or "")]
+    for record in records:
+        stop(record.recording_id, by="turn_ended")
+    if records:
+        logger.info("Stopped %d recording(s) when their turn ended", len(records))
     return len(records)
 
 
@@ -580,14 +644,31 @@ def size_words(size: int) -> str:
     return f"{max(1, round(size / 1024))} KB"
 
 
+def _why_stopped(record: Recording) -> str:
+    """Why it stopped by itself, when the model can't know: "stopped when its turn ended. ", or ""."""
+    return {
+        "disk": "stopped early because the disk was full. ",
+        "turn_ended": "stopped when the turn that started it ended. ",
+        "limit": f"stopped at its {record.max_seconds // 60}-minute limit. " if record.max_seconds >= 60 else "",
+        "idle": f"stopped after {IDLE_MINUTES} minutes with no change on the page. ",
+    }.get(record.stopped_by, "")
+
+
 def summary(record: Recording) -> str:
     """The tool result's first line: ``Recording rec-…: …`` (the chat's card follows it by that id)."""
 
     what = "Row-Bot's browser" if record.kind == "browser" else "the screen"
     if record.status == "recording":
-        return (f"Recording {record.recording_id}: recording {what} in this chat "
-                + (f"(stops by itself after {record.max_seconds // 60} minutes)." if record.max_seconds
-                   else "until it's stopped. Stop it when the steps are done."))
+        limit = record.max_seconds // 60
+        if record.started_by == "agent":
+            # It ends with this turn (5.6): the model is told, so it stops it itself when the steps are done.
+            until = (f"until it's stopped, this turn ends, {limit} minutes pass or the page doesn't change for "
+                     f"{IDLE_MINUTES} minutes. Stop it when the steps are done." if idle_seconds(record)
+                     else f"until it's stopped, this turn ends or {limit} minutes pass.")
+        else:
+            until = (f"(stops by itself after {limit} minutes)." if record.max_seconds
+                     else "until it's stopped. Stop it when the steps are done.")
+        return f"Recording {record.recording_id}: recording {what} in this chat {until}"
     if record.status == "saving":
         return f"Recording {record.recording_id}: stopped; the video of {what} is being saved."
     if record.status == "saved":
@@ -597,12 +678,16 @@ def summary(record: Recording) -> str:
 
         # Its output first (W4): history masking keeps a result's first line.
         named = identity_of(record.media_ref)
-        early = "stopped early because the disk was full. " if record.stopped_by == "disk" else ""
+        early = _why_stopped(record)
+        parts = [identity_of(ref) or ref for ref in record.later_parts]
         return (f"Recording {record.recording_id}: "
                 + (f"{named}\n{early.capitalize()}Saved" if named else f"{early}{'Saved' if early else 'saved'}")
                 + f" {clock_words(record.duration_seconds)} of {what} ("
                 + (f"in {len(record.later_parts) + 1} parts, " if record.later_parts else "")
                 + f"{size_words(record.size_bytes)}) to this chat's files: present shows it to the person."
+                + ("".join(f" Part {number}: {part}." for number, part in enumerate(parts, start=2))
+                   + f" The video tool joins the parts into one video (inputs: {record.recording_id})."
+                   if parts else "")
                 + (f" Beats: {beats}. The video tool makes scenes from them (recording={record.recording_id})."
                    if beats else f" The video tool makes a scene of each burst of what was done "
                    f"(recording={record.recording_id})." if record.actions else ""))
@@ -610,6 +695,7 @@ def summary(record: Recording) -> str:
         "too_large": "the video was too large to save to the chat",
         "nothing_recorded": "nothing was recorded",
     }.get(record.problem, "the video couldn't be saved")
-    if record.stopped_by == "disk":
-        return f"Recording {record.recording_id}: stopped early because the disk was full, and {reason}."
+    early = _why_stopped(record)
+    if early:
+        return f"Recording {record.recording_id}: {early[:-2]}, and {reason}."
     return f"Recording {record.recording_id}: stopped, but {reason}."

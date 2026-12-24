@@ -257,6 +257,8 @@ const STOPPED_BY: Record<RecordingView['stopped_by'], string> = {
   quit: 'Stopped when Row-Bot closed',
   closed: 'Stopped when the browser closed',
   error: 'Stopped by a problem',
+  turn_ended: 'Stopped when the reply ended',
+  idle: 'Stopped after 10 minutes with no change on the page',
 };
 
 const PROBLEM: Record<RecordingView['problem'], string> = {

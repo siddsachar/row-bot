@@ -5156,7 +5156,7 @@ export type RecordingView = {
   "size_bytes": number | null;
   "started_at": string;
   "status": "recording" | "saving" | "saved" | "failed";
-  "stopped_by": "" | "you" | "agent" | "limit" | "size" | "disk" | "conversation" | "quit" | "closed" | "error";
+  "stopped_by": "" | "you" | "agent" | "limit" | "size" | "disk" | "conversation" | "quit" | "closed" | "error" | "turn_ended" | "idle";
 };
 export type RenamePayload = {
   "title": string;
@@ -19992,7 +19992,7 @@ const wireDefs: Record<string, any> = {
 "size_bytes": {"anyOf":[{"minimum":0,"type":"integer"},{"type":"null"}],"title":"Size Bytes"},
 "started_at": {"maxLength":80,"title":"Started At","type":"string"},
 "status": {"enum":["failed","recording","saved","saving"],"title":"Status","type":"string"},
-"stopped_by": {"enum":["","agent","closed","conversation","disk","error","limit","quit","size","you"],"title":"Stopped By","type":"string"},
+"stopped_by": {"enum":["","agent","closed","conversation","disk","error","idle","limit","quit","size","turn_ended","you"],"title":"Stopped By","type":"string"},
 },
 "required": ["conversation_id","ended_at","kind","later_parts","max_seconds","media_ref","mime_type","problem","recording_id","seconds","size_bytes","started_at","status","stopped_by"],
 "title": "RecordingView",

@@ -135,6 +135,28 @@ def test_it_asks_records_into_a_private_folder_and_saves_the_video_to_the_chat(s
     assert not Path(args["output_dir"]).exists()  # Cua's turn folders (screenshots, typed text) go too.
 
 
+def test_a_screen_recording_started_in_a_turn_ends_with_it_and_its_video_is_saved(screen, monkeypatch):
+    """5.6: one Row-Bot started stops when the turn that started it ends without stopping it (the agent's
+    seam calls ``end_turn`` for every turn that ends), within its time limit."""
+    from row_bot.application.attachments import read_attachment
+
+    monkeypatch.setattr("row_bot.agent.get_active_runtime_context",
+                        lambda: {"thread_id": screen.chat, "runtime_surface": "normal_chat", "generation_id": "turn-3"})
+    started = _computer("start_recording", minutes=30)
+    record = recordings.active_for(screen.chat, "screen")
+    assert "until it's stopped, this turn ends or 30 minutes pass." in started
+    assert "for up to 30 minutes while it works on this reply" in screen.asked[0]["description"]
+    assert (record.started_by, record.turn) == ("agent", "turn-3")
+
+    assert recordings.end_turn(screen.chat, "turn-2") == 0 and record.status == "recording", "another turn's end"
+    assert recordings.end_turn(screen.chat, "turn-3") == 1
+    assert recordings.wait(record, 10)
+
+    assert (record.status, record.stopped_by) == ("saved", "turn_ended")
+    assert "stop_recording" in [name for name, _args in screen.transport.calls]
+    assert read_attachment(record.media_ref)[1] == _MP4
+
+
 def test_without_ffmpeg_it_says_so_and_leaves_nothing_running(screen):
     screen.transport = _RecordingTransport(video_active=False, last_error="ffmpeg not found on PATH")
     result = _computer("start_recording")

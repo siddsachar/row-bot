@@ -6856,9 +6856,11 @@ class RecordingView(WireModel):
     ended_at: str | None = Field(max_length=80)
     # How long it has recorded (so far, or in all).
     seconds: float = Field(ge=0)
-    # It stops by itself after this long (0: it records until it's stopped, a browser recording).
+    # It stops by itself after this long (0: it records until it's stopped).
     max_seconds: int = Field(ge=0)
-    stopped_by: Literal["", "you", "agent", "limit", "size", "disk", "conversation", "quit", "closed", "error"]
+    # turn_ended: Row-Bot started it and the turn ended first; idle: its page didn't change for a while.
+    stopped_by: Literal["", "you", "agent", "limit", "size", "disk", "conversation", "quit", "closed", "error",
+                        "turn_ended", "idle"]
     # The saved video, shown with a preview (None until it is saved).
     media_ref: str | None = Field(max_length=512)
     # A long browser recording's later parts, in order, after its first (``media_ref``).
