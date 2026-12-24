@@ -356,13 +356,13 @@ export function InputsForm({
                     {input.required ? 'Choose…' : 'Not set'}
                   </option>
                 )}
-                {choices.map((choice) => (
+                {choices.map((choice, at) => (
                   <option key={choice} value={choice}>
                     {input.format === 'boolean'
                       ? choice === 'true'
                         ? 'Yes'
                         : 'No'
-                      : choice}
+                      : (input.choice_labels?.[at] ?? choice)}
                   </option>
                 ))}
               </Select>
