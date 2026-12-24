@@ -124,6 +124,8 @@ const EXACT: Record<string, Verb> = {
     Calculator,
   ),
   get_current_datetime: verb('Checked the time', 'Checking the time', Clock),
+  // weather reads by its days (the server names it as the tool it replaced); bare, before its arguments.
+  weather: verb('Checked the weather', 'Checking the weather', CloudSun),
   get_current_weather: verb(
     'Checked the weather',
     'Checking the weather',
@@ -143,9 +145,20 @@ const EXACT: Record<string, Verb> = {
   // row_bot_status 'docs' (the server names it so), and the guides tool before it.
   row_bot_docs: verb('Read the guides', 'Reading the guides', BookOpen),
   row_bot_update_setting: verb('Changed a setting', 'Changing a setting', Cpu),
+  // row_bot_proposal reads by its action (the server names it as the tool it replaced).
   row_bot_apply_proposal: verb(
     'Applied a proposed change',
     'Applying a proposed change',
+    Cpu,
+  ),
+  row_bot_reject_proposal: verb(
+    'Turned down a proposed change',
+    'Turning down a proposed change',
+    Cpu,
+  ),
+  row_bot_verify_proposal: verb(
+    'Confirmed a change worked',
+    'Confirming a change worked',
     Cpu,
   ),
   generate_image: verb('Generated an image', 'Generating an image', Image),
@@ -383,19 +396,21 @@ const EXACT: Record<string, Verb> = {
     GitPullRequest,
   ),
   developer_import_sandbox_changes: verb(
-    'Applied the sandbox changes',
-    'Applying the sandbox changes',
+    'Applied the container changes',
+    'Applying the container changes',
     FilePen,
   ),
   developer_prepare_sandbox: verb(
-    'Prepared the sandbox',
-    'Preparing the sandbox',
+    'Prepared the container',
+    'Preparing the container',
     PackageOpen,
   ),
   developer_read_file: verb('Read a file', 'Reading a file', FileText),
   workspace_read_file: verb('Read a file', 'Reading a file', FileText),
   developer_write_file: verb('Wrote a file', 'Writing a file', FilePen),
   developer_apply_patch: verb('Edited files', 'Editing files', FilePen),
+  // developer_apply_patch's dry run: the server names it so, as it wrote nothing.
+  developer_preview_patch: verb('Checked a patch', 'Checking a patch', FilePen),
   developer_list_files: verb('Listed files', 'Listing files', Folder),
   developer_search: verb('Searched the code', 'Searching the code', Search),
   developer_run_command: verb('Ran a command', 'Running a command', Terminal),
@@ -455,12 +470,31 @@ function describe(name: string): Verb | null {
 /** The app behind a step or approval, and the tool's readable title in it ("Delete page"). */
 type ToolApp = { name: string; tool?: string } | null | undefined;
 
+// A done step whose result says there was nothing to do reads as that, never as done ("Prepared
+// the container" when commands run on this computer). Older chats said "sandbox" (X9).
+const NOTHING_TO_DO: Record<string, [RegExp, string][]> = {
+  developer_prepare_sandbox: [
+    [
+      /^This code folder runs commands on this computer, not in (a container|the Docker sandbox)/i,
+      'No container to prepare',
+    ],
+  ],
+  developer_import_sandbox_changes: [
+    [
+      /^There are no (container|sandbox) changes waiting to import/i,
+      'No container changes to import',
+    ],
+  ],
+};
+
 /** "Searched the web", "Searching the web" or "Web search failed"; an app's tool reads as its own
- * title ("Delete page", shown after the app's name). */
+ * title ("Delete page", shown after the app's name). With the step's result, a step that had
+ * nothing to do says so ("No container to prepare"). */
 export function stepVerb(
   name: string,
   status: StepStatus,
   app?: ToolApp,
+  result?: string,
 ): string {
   const tool = app?.tool;
   if (tool) {
@@ -481,7 +515,12 @@ export function stepVerb(
     return action ? `Couldn't ${action}` : `${fallback} failed`;
   if (status === 'blocked' || status === 'cancelled')
     return action ? `Didn't ${action}` : `${fallback} skipped`;
-  return known?.done ?? fallback;
+  const nothing = result?.trim()
+    ? NOTHING_TO_DO[bareName(name).toLowerCase().replace(/\s+/g, '_')]?.find(
+        ([said]) => said.test(result.trim()),
+      )
+    : undefined;
+  return nothing?.[1] ?? known?.done ?? fallback;
 }
 
 // A denial's result leads with its approval line; older rows kept only the
@@ -557,6 +596,22 @@ export function computerPause(
   };
 }
 
+/**
+ * A video a model watched itself on the person's key or plan (5.6 W4, W8):
+ * the step's row names that model and the watch's approximate cost ("Astra ·
+ * about $0.11", "Gemini · at least $0.002", "Astra · uses your ChatGPT
+ * plan"), read from its result's first line.
+ */
+export function videoWatchCost(name: string, summary: string): string | null {
+  const key = bareName(name).toLowerCase().replace(/\s+/g, '_');
+  if (key !== 'watch_video') return null;
+  const found =
+    /^(\S+) watched .*?: \d+ reads?, ((?:about|under|at least) \$\d+\.\d+|uses your ChatGPT plan), sent to /m.exec(
+      splitApproval(summary).body,
+    );
+  return found ? `${found[1]} · ${found[2]}` : null;
+}
+
 /** "Frobnicate widget" reads "frobnicate widget" mid-sentence; "MCP" stays. */
 function midSentence(label: string) {
   return /^\p{Lu}\p{Ll}/u.test(label)
@@ -630,6 +685,7 @@ const SETTING_NAMES: Record<string, string> = {
   thread_model: "This chat's model",
   default_model: 'Main model',
   vision_model: 'Vision model',
+  video_watch_route: 'Watch videos with',
   name: 'Name',
   personality: 'Personality',
   context_size: 'Reading limit',
@@ -648,6 +704,7 @@ const SETTING_NAMES: Record<string, string> = {
   log_detail: 'Log detail',
   notification_details: 'Notification details',
   desktop_notifications: 'Desktop notifications',
+  keep_awake: 'Keep the computer awake',
 };
 
 export function keyArgument(safeInput: string | undefined): string {
@@ -837,6 +894,7 @@ const SILENT_E = new Set([
   'explor',
   'generat',
   'mov',
+  'prepar',
   'sav',
   'typ',
   'updat',

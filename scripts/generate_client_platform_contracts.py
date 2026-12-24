@@ -87,7 +87,7 @@ MODELS = {name: getattr(schemas, name) for name in (
     "InsightsSnapshot", "InsightCommand", "InsightReceipt",
     "LearningSnapshot", "LearningTraining", "LearningDownload", "LearningHardware", "LearningModelSearch", "LearningConversation", "LearningLessonPage", "LearningCommand", "LearningReceipt", "LearningVersionDetails",
     "KnowledgeEditorState", "KnowledgeReviewRequest", "KnowledgeReview", "KnowledgeReceipt",
-    "KnowledgeGraphSnapshot", "BackgroundProcessView", "BackgroundProcessPage", "BackgroundProcessOutput", "RecordingView", "RecordingPage", "VideoEditView", "VideoEditPage", "VideoScene", "VideoSceneWrite", "VideoVersionView", "VideoBrand", "AppearancePreference", "VideoExportView", "RowBotSandboxView", "RowBotSandboxPage", "WatchWorkflowDraft", "WatchView", "WaitView", "WaitPage", "WatchCreate", "WatchControl", "ProactiveAction", "ProactiveMomentView", "ProactiveMomentPage", "ProactiveEvidence", "ProactiveActivityEntry", "ProactiveMomentDetail", "ProactiveFeedback", "ProactiveActivityPage", "ProactiveLevelView", "ProactiveSourceView", "ProactiveKindView", "ProactiveRuleView", "ProactiveSettingsView", "ProactiveSettingsChange", "ProactiveRuleWrite", "ProactiveDraftView", "ProactiveDraftPage", "ProactiveBoundary", "ProactiveBoundaryNoted", "ProactiveKindCounts", "ProactiveDraftSendCard", "ProactiveDraftEdit", "ProactiveDraftSendAnswer", "ProactiveDraftSendOutcome", "ProactivePreviewItem", "ProactivePreviewLevel", "ProactivePreview", "RowBotSandboxCreate", "RowBotSandboxLink", "RowBotSandboxDiagnostics", "RowBotSandboxItem", "RowBotSandboxItems", "RowBotSandboxBring", "RowBotSandboxBrought", "RowBotSandboxKeepRequest", "RowBotSandboxKeepView", "VideoProjectExport", "VideoProjectView", "VideoProjectChange", "VideoProjectRestore", "VideoSceneApproval", "DeliveryView", "DeliveryPage", "PageDecisionView", "PageView", "PagePage", "MediaItem", "MediaPage", "MediaTagsWrite", "MediaTags", "OutputVersionView", "OutputView", "OutputCounts", "OutputPage", "PageTheme", "PageFrameRequest", "PageFrame", "AttachmentFrame", "PageStateWrite", "PageDecisionWrite", "WorkspaceFolderPage", "SandboxJobView", "SandboxJobPage", "SandboxStatusView", "SandboxStartPayload", "LocalAddressGrantView", "LocalAddressPage", "MonitorSnapshot", "MonitorLogs", "SystemDiagnosis", "SystemDiagnosisSettings", "InstallCountSnapshot", "InstallCountChoice", "InstallCountDeletion", "UpdateRelease", "UpdateEngineView", "UpdateHostRequest", "UpdateHostView", "UpdateHeldBack", "UpdateSnapshot", "UpdateCommand", "UpdateReceipt", "MigrationScanRequest", "MigrationSource", "MigrationSources", "MigrationPreviewSummary", "MigrationPreviewItem", "MigrationPreview", "MigrationApplyReviewRequest", "MigrationApplyReview", "MigrationApplyCommand", "MigrationFailedItem", "MigrationApplyReceipt", "OnboardingSnapshot", "OnboardingCommand", "OnboardingReceipt", "LocalRuntimeSnapshot", "LocalModelRuntimeView", "LocalModelInstallRequest", "LocalModelRemoveRequest", "SettingsDownloadsView", "SpeechModelsView", "SpeechModelInstallRequest", "SpeechModelRemoveRequest", "LocalServersSnapshot", "LocalServerConnectRequest", "LocalServerConnection", "ModelTestResult", "ProviderKeyCheckRequest", "ProviderKeyCheck", "DreamRunRequest", "DreamRunReview", "DreamRunCommand", "DreamRunReceipt", "PaymentsLinkView", "PaymentsAllowanceView", "PaymentsRecordView", "PaymentsView", "PaymentsSettingsChange", "PaymentsPause", "PaymentsAllowanceWrite", "PaymentsLinkSignIn",
+    "KnowledgeGraphSnapshot", "BackgroundProcessView", "BackgroundProcessPage", "BackgroundProcessOutput", "RecordingView", "RecordingPage", "VideoEditView", "VideoEditPage", "VideoScene", "VideoSceneWrite", "VideoVersionView", "VideoBrand", "AppearancePreference", "VideoExportView", "RowBotSandboxView", "RowBotSandboxPage", "WatchWorkflowDraft", "WatchView", "WaitView", "WaitPage", "WatchCreate", "WatchControl", "ProactiveAction", "ProactiveMomentView", "ProactiveMomentPage", "ProactiveEvidence", "ProactiveActivityEntry", "ProactiveMomentDetail", "ProactiveFeedback", "ProactiveActivityPage", "ProactiveLevelView", "ProactiveSourceView", "ProactiveKindView", "ProactiveRuleView", "ProactiveSettingsView", "ProactiveSettingsChange", "ProactiveRuleWrite", "ProactiveDraftView", "ProactiveDraftPage", "ProactiveBoundary", "ProactiveBoundaryNoted", "ProactiveKindCounts", "ProactiveDraftSendCard", "ProactiveDraftEdit", "ProactiveDraftSendAnswer", "ProactiveDraftSendOutcome", "ProactivePreviewItem", "ProactivePreviewLevel", "ProactivePreview", "RowBotSandboxCreate", "RowBotSandboxLink", "RowBotSandboxDiagnostics", "RowBotSandboxItem", "RowBotSandboxItems", "RowBotSandboxBring", "RowBotSandboxBrought", "RowBotSandboxKeepRequest", "RowBotSandboxKeepView", "VideoProjectExport", "VideoProjectView", "VideoProjectChange", "VideoProjectRestore", "VideoSceneApproval", "DeliveryView", "DeliveryPage", "PageDecisionView", "PageView", "PagePage", "MediaItem", "MediaPage", "MediaTagsWrite", "MediaTags", "OutputVersionView", "OutputView", "OutputCounts", "OutputPage", "PageTheme", "PageFrameRequest", "PageFrame", "AttachmentFrame", "PageStateWrite", "PageDecisionWrite", "WorkspaceFolderPage", "SandboxJobView", "SandboxJobPage", "SandboxStatusView", "SandboxStartPayload", "LocalAddressGrantView", "LocalAddressPage", "MonitorSnapshot", "MonitorLogs", "SystemDiagnosis", "SystemDiagnosisSettings", "InstallCountSnapshot", "InstallCountChoice", "InstallCountDeletion", "UpdateRelease", "UpdateEngineView", "UpdateHostRequest", "UpdateHostView", "UpdateHeldBack", "UpdateSnapshot", "UpdateCommand", "UpdateReceipt", "MigrationScanRequest", "MigrationSource", "MigrationSources", "MigrationPreviewSummary", "MigrationPreviewItem", "MigrationPreview", "MigrationApplyReviewRequest", "MigrationApplyReview", "MigrationApplyCommand", "MigrationFailedItem", "MigrationReplacedKey", "MigrationKeyRestoreRequest", "MigrationApplyReceipt", "OnboardingSnapshot", "OnboardingCommand", "OnboardingReceipt", "LocalRuntimeSnapshot", "LocalModelRuntimeView", "LocalModelInstallRequest", "LocalModelRemoveRequest", "SettingsDownloadsView", "SpeechModelsView", "SpeechModelInstallRequest", "SpeechModelRemoveRequest", "LocalServersSnapshot", "LocalServerConnectRequest", "LocalServerConnection", "ModelTestResult", "ProviderKeyCheckRequest", "ProviderKeyCheck", "DreamRunRequest", "DreamRunReview", "DreamRunCommand", "DreamRunReceipt", "PaymentsLinkView", "PaymentsAllowanceView", "PaymentsRecordView", "PaymentsView", "PaymentsSettingsChange", "PaymentsPause", "PaymentsAllowanceWrite", "PaymentsLinkSignIn",
     "KnowledgeMaintenanceRequest", "KnowledgeMaintenanceReview", "KnowledgeMaintenanceCommand", "KnowledgeMaintenanceReceipt",
     "KnowledgeRelationPage", "KnowledgeRelationReviewRequest", "KnowledgeRelationReview", "KnowledgeRelationReceipt",
     "SubscriptionAccountsSnapshot", "SubscriptionFlowSnapshot", "SubscriptionActionReview",
@@ -359,6 +359,7 @@ OPERATIONS = (
     ("post", "/system/migration/review", "MigrationApplyReviewRequest", "MigrationApplyReview"),
     ("post", "/system/migration/apply", "MigrationApplyCommand", "MigrationApplyReceipt"),
     ("get", "/system/migration/apply/{command_id}", None, "MigrationApplyReceipt"),
+    ("post", "/system/migration/apply/{command_id}/restore-key", "MigrationKeyRestoreRequest", "MigrationApplyReceipt"),
     ("get", "/setup/onboarding", None, "OnboardingSnapshot"),
     ("post", "/setup/onboarding/commands", "OnboardingCommand", "OnboardingReceipt"),
     ("get", "/setup/local-runtime", None, "LocalRuntimeSnapshot"),
@@ -786,6 +787,72 @@ def ts_type(schema: dict) -> str:
     return {"string": "string", "boolean": "boolean", "number": "number", "integer": "number", "null": "null"}.get(kind, "unknown")
 
 
+# Lists whose order the validator ignores: kept sorted, so two changes add to different lines.
+UNORDERED = {"anyOf", "enum", "oneOf", "required"}
+
+
+def _settled(schema):
+    """The schema with its unordered lists sorted, for a stable, line-by-line diffable layout."""
+    if isinstance(schema, dict):
+        return {key: (sorted((_settled(item) for item in value), key=lambda item: json.dumps(item, sort_keys=True))
+                      if key in UNORDERED and isinstance(value, list) else _settled(value))
+                for key, value in schema.items()}
+    if isinstance(schema, list):
+        return [_settled(item) for item in schema]
+    return schema
+
+
+def _ts_declaration(name: str, schema: dict) -> str:
+    """One type, one field (or union member) per line in name order: two changes rarely share a line."""
+    if "$ref" not in schema and (schema.get("type") == "object" or "properties" in schema):
+        required = schema.get("required", [])
+        fields = [f"  {json.dumps(field)}{'' if field in required else '?'}: {ts_type(value)};"
+                  for field, value in sorted(schema.get("properties", {}).items())]
+        if schema.get("additionalProperties") is not False:
+            extra = schema.get("additionalProperties")
+            fields.append(f"  [key: string]: {ts_type(extra) if isinstance(extra, dict) else 'unknown'};")
+        return "\n".join([f"export type {name} = {{", *fields, "};"])
+    members = schema.get("oneOf", schema.get("anyOf")) if "$ref" not in schema else None
+    if members:
+        return "\n".join([f"export type {name} =", *sorted(f"  | {ts_type(member)}" for member in members)]) + ";"
+    return f"export type {name} = {ts_type(schema)};"
+
+
+def _compact(value) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"))
+
+
+def _wire_map(name: str, schemas: dict) -> str:
+    """A sorted map, one schema per block: each property and each union member on its own line."""
+    lines = [f"const {name}: Record<string, any> = {{"]
+    for schema_name, schema in sorted(_settled(schemas).items()):
+        lines.append(f"{json.dumps(schema_name)}: {{")
+        for key, value in sorted(schema.items()):
+            if key == "properties" and isinstance(value, dict):
+                lines.append('"properties": {')
+                lines.extend(f"{json.dumps(field)}: {_compact(item)}," for field, item in sorted(value.items()))
+                lines.append("},")
+            elif key == "discriminator" and isinstance(value, dict):
+                lines.append('"discriminator": {')
+                for part, item in sorted(value.items()):
+                    if part == "mapping" and isinstance(item, dict):
+                        lines.append('"mapping": {')
+                        lines.extend(f"{json.dumps(tag)}: {_compact(target)}," for tag, target in sorted(item.items()))
+                        lines.append("},")
+                    else:
+                        lines.append(f"{json.dumps(part)}: {_compact(item)},")
+                lines.append("},")
+            elif key in {"oneOf", "anyOf"} and isinstance(value, list):
+                lines.append(f"{json.dumps(key)}: [")
+                lines.extend(f"{_compact(item)}," for item in value)
+                lines.append("],")
+            else:
+                lines.append(f"{json.dumps(key)}: {_compact(value)},")
+        lines.append("},")
+    lines.append("};")
+    return "\n".join(lines)
+
+
 def typescript(bundle: dict) -> str:
     definitions = {}
     for schema in bundle.values():
@@ -793,14 +860,23 @@ def typescript(bundle: dict) -> str:
             if name in definitions and definitions[name] != value:
                 raise ValueError(f"Conflicting schema definition: {name}")
             definitions[name] = value
-    lines = ["// Generated by scripts/generate_client_platform_contracts.py. Do not edit."]
+    lines = ["// Generated by scripts/generate_client_platform_contracts.py. Do not edit.",
+             "// A conflict in this file: take main's version and run the generator again."]
     for name, value in sorted(definitions.items()):
-        lines.append(f"export type {name} = {ts_type(value)};")
-    for name, schema in bundle.items():
+        lines.append(_ts_declaration(name, value))
+    for name, schema in sorted(bundle.items()):
         if name not in definitions:
-            lines.append(f"export type {name} = {ts_type(schema)};")
-    lines.append("const wireSchemas: Record<string, any> = " + json.dumps(bundle, sort_keys=True, separators=(",", ":")) + ";")
+            lines.append(_ts_declaration(name, schema))
+    # Each model once, shared by every message that uses it (the generator refuses two that differ).
+    lines.append(_wire_map("wireDefs", definitions))
+    messages = {}
+    for name, schema in bundle.items():
+        body = {key: value for key, value in schema.items() if key != "$defs"}
+        # A message that is also a shared model points at it rather than repeating it.
+        messages[name] = {"$ref": f"#/$defs/{name}"} if definitions.get(name) == body else body
+    lines.append(_wire_map("wireSchemas", messages))
     lines.append(r'''
+const wireRoot = {$defs: wireDefs};
 function matches(schema: any, value: unknown, root: any): boolean {
   if (schema.$ref) return matches(root.$defs[schema.$ref.split('/').pop()], value, root);
   if (schema.const !== undefined && value !== schema.const) return false;
@@ -840,15 +916,15 @@ function matches(schema: any, value: unknown, root: any): boolean {
   return true;
 }
 export function isEvent(value: unknown): value is Event {
-  if (!matches(wireSchemas.Event, value, wireSchemas.Event)) return false;
+  if (!matches(wireSchemas.Event, value, wireRoot)) return false;
   const event = value as Event;
   return BigInt(event.source_sequence_start) <= BigInt(event.source_sequence_end);
 }
 export function isCommand(value: unknown): value is Command {
-  return matches(wireSchemas.Command, value, wireSchemas.Command);
+  return matches(wireSchemas.Command, value, wireRoot);
 }
 export function validateWire<T>(name: string, value: unknown): T {
-  if (!wireSchemas[name] || !matches(wireSchemas[name], value, wireSchemas[name]))
+  if (!wireSchemas[name] || !matches(wireSchemas[name], value, wireRoot))
     throw new Error('protocol_incompatible');
   if (name === 'Event' && !isEvent(value)) throw new Error('protocol_incompatible');
   if (name === 'EventPage' && !(value as EventPage).events.every(record => isEvent(record.event)))
@@ -929,20 +1005,25 @@ async function pace(proof: SessionProof | undefined, path: string, method: strin
   const lane = terminal ? 'terminal' : observation ? 'observation' : media ? 'media' : viewPost ? 'view' : method === 'GET' ? (view ? 'view' : 'query') : 'mutation';
   const {rate, bucket} = refilled(proof.client_session_id, lane);
   if (bucket.waiting >= 128) throw {code:'rate_limited'};
-  // First come, first served: a request that is waiting is never overtaken by
+  // The chat the person is opening is what they wait for: it goes before the reads its panels and cards
+  // make, and may use a little of the headroom left under the server's view budget (50 of its 60), so
+  // flicking between chats never leaves the chat queued behind its own side reads.
+  const opening = method === 'GET' && /^\/conversations\/[^/?]+\/open(?:\?|$)/.test(path);
+  const floor = opening ? -4 : 1;
+  // Otherwise first come, first served: a request that is waiting is never overtaken by
   // a newer one, so a card read can't starve behind a stream of fresh reads.
   const turn = {};
-  bucket.queue.push(turn);
+  if (opening) bucket.queue.unshift(turn); else bucket.queue.push(turn);
   bucket.waiting++;
   try {
     while (true) {
       signal?.throwIfAborted();
       refilled(proof.client_session_id, lane);
       const ahead = bucket.queue.indexOf(turn);
-      if (ahead === 0 && bucket.tokens >= 1) { bucket.tokens--; return; }
+      if (ahead === 0 && bucket.tokens >= floor) { bucket.tokens--; return; }
       await new Promise<void>((resolve,reject) => {
         const abort = () => { clearTimeout(timer); reject(new DOMException('Cancelled','AbortError')); };
-        const timer = setTimeout(() => { signal?.removeEventListener('abort',abort); resolve(); }, Math.max(1, Math.ceil((ahead+1-bucket.tokens)*1000/rate)));
+        const timer = setTimeout(() => { signal?.removeEventListener('abort',abort); resolve(); }, Math.max(1, Math.ceil((ahead+floor-bucket.tokens)*1000/rate)));
         signal?.addEventListener('abort',abort,{once:true});
       });
     }
@@ -1398,6 +1479,8 @@ export const applyMigration = (base: string, proof: SessionProof, body: Migratio
   jsonRequest(base, '/system/migration/apply', 'MigrationApplyReceipt', proof, 'POST', validateWire('MigrationApplyCommand', body), body.command_id, signal);
 export const getMigrationReceipt = (base: string, proof: SessionProof, command: string, signal?: AbortSignal): Promise<MigrationApplyReceipt> =>
   jsonRequest(base, `/system/migration/apply/${id(command)}`, 'MigrationApplyReceipt', proof, 'GET', undefined, undefined, signal);
+export const restoreMigrationKey = (base: string, proof: SessionProof, command: string, body: MigrationKeyRestoreRequest, signal?: AbortSignal): Promise<MigrationApplyReceipt> =>
+  jsonRequest(base, `/system/migration/apply/${id(command)}/restore-key`, 'MigrationApplyReceipt', proof, 'POST', validateWire('MigrationKeyRestoreRequest', body), undefined, signal);
 export const getOnboarding = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<OnboardingSnapshot> =>
   jsonRequest(base, '/setup/onboarding', 'OnboardingSnapshot', proof, 'GET', undefined, undefined, signal);
 export const sendOnboardingCommand = (base: string, proof: SessionProof, command: OnboardingCommand, signal?: AbortSignal): Promise<OnboardingReceipt> =>

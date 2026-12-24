@@ -8,10 +8,11 @@ import {
 import { useOverlay } from '../../ui/overlays';
 
 /**
- * The four approval levels (A0), in the words people see everywhere: Ask
- * (the default), Auto (a reviewer approves what matches the request), Full
- * autonomy (nothing asks; chosen on purpose, one dialog the first time) and
- * Block. Never the stored values.
+ * The four approval levels (A0), in the words people see everywhere: Ask,
+ * Auto (a reviewer approves what matches the request), Hands-off (nothing
+ * asks; chosen on purpose, one dialog the first time) and Block. New chats
+ * start at the last level the person chose, Auto until they choose. Never the
+ * stored values.
  */
 export type ApprovalLevel = 'approve' | 'auto' | 'full' | 'block';
 

@@ -7,6 +7,7 @@ workspace or one the person approved a "cd" to. Nothing runs here: the shell ses
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import pytest
@@ -87,6 +88,25 @@ def test_a_read_in_the_workspace_still_runs_at_once(shell, command):
 
     assert shell.cards == []
     assert result.startswith(SAFE) and shell.ran == [command]
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="a file system where Row-Bot and row-bot are two folders")
+def test_a_folder_that_differs_from_the_workspace_only_in_case_is_elsewhere_on_linux(shell):
+    twin = shell.workspace.parent / "row-bot"
+    twin.mkdir()
+    (twin / "notes.txt").write_text("someone else's\n", encoding="utf-8")
+
+    shell.run(f"cat {twin / 'notes.txt'}")
+
+    assert len(shell.cards) == 1 and shell.ran == []
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows folders ignore case")
+def test_the_workspace_named_in_another_case_is_still_inside_on_windows(shell):
+    command = f"Get-Content {str(shell.workspace / 'README.md').lower()}"
+
+    assert shell.run(command).startswith(SAFE)
+    assert shell.cards == [] and shell.ran == [command]
 
 
 def test_the_folder_the_shell_was_approved_into_is_read_at_once_and_above_it_asks(shell):

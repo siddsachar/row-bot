@@ -10,6 +10,8 @@ company's.
 """
 from __future__ import annotations
 
+import logging
+import sqlite3
 from typing import TYPE_CHECKING, Literal
 
 from row_bot.voice import cloud_speech
@@ -28,6 +30,8 @@ if TYPE_CHECKING:
     from row_bot.tts import TTSService
     from row_bot.voice import VoiceService
 
+_LOG = logging.getLogger(__name__)
+
 LOCAL_PROVIDER = "local"
 SENSEVOICE_MODEL = "local-funasr-sensevoice"
 
@@ -39,10 +43,12 @@ class LocalWhisperProvider:
     provider_id = "local_whisper"
     display_name = "Local Whisper"
 
-    def __init__(self, voice_service: VoiceService, *, language: str | None) -> None:
+    def __init__(self, voice_service: VoiceService, *, language: str | None, prompt: str = "") -> None:
         self._voice = voice_service
         # The saved language (None detects it), for whole recordings.
         self.language = language
+        # Talk's Say to run phrases, so Whisper writes them down right ("" passes nothing).
+        self._hint = {"prompt": prompt} if prompt else {}
 
     def status(self) -> VoiceProviderStatus:
         ready = self._voice.whisper_model_available()
@@ -56,10 +62,12 @@ class LocalWhisperProvider:
         )
 
     def transcribe_bytes(self, audio_bytes: bytes) -> str:
-        return self._voice.transcribe_pcm16(audio_bytes, allow_download=False, language=self.language)
+        return self._voice.transcribe_pcm16(audio_bytes, allow_download=False, language=self.language,
+                                            **self._hint)
 
     def transcribe_heard(self, audio_bytes: bytes, *, language: str | None) -> Heard:
-        text, heard = self._voice.transcribe_pcm16_heard(audio_bytes, allow_download=False, language=language)
+        text, heard = self._voice.transcribe_pcm16_heard(audio_bytes, allow_download=False, language=language,
+                                                         **self._hint)
         return Heard(text, heard)
 
 
@@ -125,7 +133,18 @@ def speech_to_text_provider(
     voice_service.sync_saved_models()
     if model == SENSEVOICE_MODEL:
         return voice_service.sensevoice_provider(language=language)
-    return LocalWhisperProvider(voice_service, language=language)
+    return LocalWhisperProvider(voice_service, language=language, prompt=_talk_vocabulary() if mode == "talk" else "")
+
+
+def _talk_vocabulary() -> str:
+    """The Say to run phrases for Whisper's prompt in Talk; "" when they can't be read (Talk still listens)."""
+    from row_bot.voice import phrases
+
+    try:
+        return phrases.vocabulary()
+    except (sqlite3.Error, OSError, ValueError):
+        _LOG.warning("Talk could not read the Say to run phrases for its speech hint", exc_info=True)
+        return ""
 
 
 def speech_output_provider(

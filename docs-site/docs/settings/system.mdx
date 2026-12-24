@@ -28,7 +28,7 @@ Risky actions still ask first, as each conversation's **Approvals** setting deci
 - **Work with files** controls the file tools.
 - **Browser and computer use** opens their setup:
   - **Browser** turns the browser tool on and chooses its runtime: a supported installed Chrome or Edge, or Row-Bot's exact managed Playwright Chromium. **Install browser runtime** and Repair are explicit actions; normal start-up only checks readiness and never downloads a browser.
-  - **Desktop apps** sets up **Computer use**: Row-Bot works in an app on this computer with your mouse and keyboard while you watch. It stays off until you set it up, which installs a verified Cua Driver after you accept its notice. Row-Bot switches Cua's own telemetry off. See [Computer Use](/docs/computer-use/).
+  - **Desktop apps** sets up **Computer use**: Row-Bot works in an app on this computer with your mouse and keyboard while you watch. It stays off until you set it up, which installs a verified Cua Driver that Row-Bot runs with its telemetry off. See [Computer Use](/docs/computer-use/).
 
 ## Logs
 
@@ -39,7 +39,14 @@ Risky actions still ask first, as each conversation's **Approvals** setting deci
 - **Install stats** is one row: **Share install stats**, on by default, turns it on or off, and its status says when it last sent. This is the only place Row-Bot shows it. **Details** under it, closed until you open it, says exactly what goes, when, where and for how long; see [Install Stats](/docs/privacy-safety#install-stats). Where `ROW_BOT_INSTALL_COUNT=0` turned it off, the row says so instead of showing a switch.
 - **Delete what was sent…** is inside **Details** once something may have been sent. After you confirm, it asks Row-Bot's stats service to delete everything it holds for this installation, and turns install stats off.
 - **Check connections every hour**, on by default, lets Row-Bot check once an hour that it can reach the internet (Cloudflare's 1.1.1.1), Ollama, your providers and your accounts. Turned off, those checks run only when you choose **Run diagnosis** in Monitor. It used to be in Monitor, which now shows whether it is on and links here.
-- **What else Row-Bot contacts**, also closed until you open it, lists the rest and why, one line each: **update checks** (GitHub, about once a day; see [Updates](/docs/operations/updates#what-updates-contact)), **connection checks** (every hour while **Check connections every hour**, just above, is on) and **catalogs** (model lists and the Apps & Skills catalogs, when you connect, refresh or update them, or on a schedule you turn on). The models, tools, apps and channels you use contact their own services.
+- **What else Row-Bot contacts**, also closed until you open it, lists the rest, one line each:
+  - **Update checks**: GitHub, about once a day, for new versions (and their download, unless you turn that off). See [Updates](/docs/operations/updates#what-updates-contact).
+  - **Claude Code**: Anthropic, every six hours while your Claude plan is set up, for a newer version.
+  - **Connection checks**: every hour, unless you turn them off just above: the internet (1.1.1.1), Ollama and your accounts.
+  - **Model lists**: your connected providers' lists (with OpenRouter's public list and models.dev's, at most hourly), every six hours while a cloud provider is connected, and when you connect or refresh.
+  - **Catalogs**: Apps & Skills, when you update them or on the schedule you turn on.
+
+  The models, tools, apps and channels you use contact their own services. Every connection, with what it carries, is in [Every Connection At A Glance](/docs/privacy-safety/#every-connection-at-a-glance).
 
 ## Advanced System Settings
 

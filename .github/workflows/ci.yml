@@ -126,7 +126,9 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: coverage-python-${{ strategy.job-index }}
-          path: .tmp/coverage/python.xml
+          path: |
+            .tmp/coverage/python.xml
+            .tmp/coverage/python-tests.xml
           if-no-files-found: ignore
           retention-days: 14
 
@@ -167,14 +169,18 @@ jobs:
   browser-smoke:
     name: Browser smoke (${{ matrix.shard }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    # The whole set takes about 50 minutes on one runner; three shards take about 17 each (two had reached the limit).
+    # The whole set takes about 50 minutes on one runner; three shards take about 15 each (at most 19 in December),
+    # after about 3 of setup. The steps below have limits of their own inside this one.
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
         shard: ["1/3", "2/3", "3/3"]
     steps:
       - uses: actions/checkout@v7
+        with:
+          # A pull request is checked out as its merge with main: HEAD^1 is main, for the specs it may break.
+          fetch-depth: 2
 
       - name: Build local client assets
         uses: ./.github/actions/build-client
@@ -208,15 +214,35 @@ jobs:
           path: .tmp/p2-browser-cache
           key: playwright-chromium-${{ runner.os }}-${{ steps.playwright.outputs.version }}
 
+      # Chromium's system libraries and fonts come from Ubuntu's mirror, which once took 16 minutes for their
+      # 23 MB (it usually takes 10 seconds). apt keeps what it downloads here, and finds it next time.
+      - name: Restore the downloaded system packages
+        uses: actions/cache@v6
+        with:
+          path: ~/apt-archives
+          key: playwright-apt-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+
       - name: Install Chromium and its system libraries
+        timeout-minutes: 8
         working-directory: frontend
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.tmp/p2-browser-cache
-        run: node node_modules/@playwright/test/cli.js install --with-deps chromium
+        run: |
+          mkdir -p ~/apt-archives/partial
+          echo "Dir::Cache::Archives \"$HOME/apt-archives\";" | sudo tee /etc/apt/apt.conf.d/90-kept-archives
+          node node_modules/@playwright/test/cli.js install --with-deps chromium
+          # apt leaves its lock and downloads as root's; the cache is saved as the runner.
+          sudo chown -R "$(id -u):$(id -g)" ~/apt-archives
 
       - name: Browser smoke set (Chromium desktop, one shard)
+        timeout-minutes: 30
         env:
           ROW_BOT_TEST_SHARD: ${{ matrix.shard }}
+          # The run stops itself two minutes before the step's limit and says which tests were running.
+          ROW_BOT_BROWSER_TIMEOUT: "1680"
+          # The first shard also runs the nightly specs that look for words this pull request removed from the
+          # client, and says which and why (scripts/browser_affected_specs.py).
+          ROW_BOT_SMOKE_DIFF_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
         run: uv run python scripts/run_test_matrix.py browser-smoke
 
       # Fixture data only: a throwaway backend with fake providers; the runner

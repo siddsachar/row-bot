@@ -577,7 +577,7 @@ class ComputerUseProblem(WireModel):
 
     message: str = Field(max_length=240)
     fix: str = Field(max_length=240)
-    # Setup isn't finished (Cua's notice, its install, a Mac permission): the step shows the setup steps.
+    # Setup isn't finished (turning it on, Cua's install, a Mac permission): the step shows the setup steps.
     setup: bool = False
 
 
@@ -998,6 +998,18 @@ class CloudSpeechOption(WireModel):
     designed: bool = False
 
 
+class SayToRunPhrase(WireModel):
+    """A Say to run phrase the person set on a workflow or skill, and why it does nothing now ("" when it runs)."""
+
+    phrase: str = Field(max_length=256)
+    kind: Literal["workflow", "skill"]
+    item_id: OpaqueId
+    name: str = Field(max_length=256)
+    icon: str = Field(max_length=32)
+    reason: Literal["", "say_to_run_taken", "say_to_run_end_voice", "say_to_run_answer", "say_to_run_run_control",
+                    "say_to_run_filler", "say_to_run_skill_off", "say_to_run_skill_missing"] = ""
+
+
 class VoiceSettingsSnapshot(WireModel):
     availability: Literal["available", "unavailable"]
     runtime: VoiceRuntimeSettingsSnapshot
@@ -1012,6 +1024,8 @@ class VoiceSettingsSnapshot(WireModel):
     realtime_voice_options: list[SettingsChoice] = Field(max_length=16)
     tts_voice_options: list[SettingsChoice] = Field(max_length=32)
     language: VoiceLanguageSnapshot
+    # Say to run: every phrase set on a workflow or skill, read-only here (each is edited on its item).
+    say_to_run: list[SayToRunPhrase] = Field(default_factory=list, max_length=600)
 
 
 class SettingsWorkspaceSnapshot(WireModel):
@@ -1062,11 +1076,11 @@ class SettingsComputerUseSnapshot(SettingsRuntimeToggleSnapshot):
     # desktop app on this computer offers them (a capability, not a permission).
     screen_actions_available: bool
     platform: Literal["windows", "macos", "unsupported"]
-    disclosure_acknowledged: bool
     system_binary_configured: bool
     status_message: str = Field(max_length=256)
     remediation: str = Field(max_length=256)
-    disclosure_text: str = Field(max_length=2400)
+    # The one line next to Install: which Cua Driver, from where, and that its telemetry is off.
+    install_note: str = Field(max_length=400)
     # On a Mac whose permissions aren't all in effect: each one, live (CU-MAC-GRANTS).
     mac_permissions: SettingsMacPermissions | None = None
 
@@ -1586,6 +1600,8 @@ class PreferenceSettingsSnapshot(WireModel):
     window_mode: Literal["native", "browser"]
     # Desktop notifications and their sounds on the computer running Row-Bot.
     desktop_notifications: bool = True
+    # Keep the computer awake while Row-Bot keeps going and it is plugged in (5.6 K3).
+    keep_awake: bool = True
     dream_cycle: DreamCycleSettingsSnapshot
     updates: UpdateSettingsSnapshot
     migration: MigrationSettingsSnapshot
@@ -1743,6 +1759,8 @@ class TaskSummary(WireModel):
     next_run: str | None = Field(default=None, max_length=80)
     # "failures": Row-Bot switched it off after failed runs in a row (D5).
     disabled_reason: Literal["", "failures"] = ""
+    # The project its runs land in (5.6 P7), by name; "" for none.
+    project_name: str = Field(default="", max_length=256)
 
 
 class TaskSummaryPage(WireModel):
@@ -1902,8 +1920,8 @@ class DefaultModelReceipt(WireModel):
     selection: DefaultModelSnapshot
 
 
-SubscriptionProvider = Literal["codex", "xai_oauth"]
-SubscriptionOperation = Literal["start", "check", "submit", "cancel", "disconnect", "restore"]
+SubscriptionProvider = Literal["codex", "chatgpt_siwc", "xai_oauth"]
+SubscriptionOperation = Literal["start", "check", "submit", "cancel", "disconnect", "restore", "acknowledge"]
 
 
 class SubscriptionAccountSnapshot(WireModel):
@@ -1914,12 +1932,17 @@ class SubscriptionAccountSnapshot(WireModel):
     has_recovery: bool
     expires_at: str | None = Field(max_length=80)
     runtime_state: Literal["unknown"]
+    # What the official ChatGPT route (chatgpt_siwc) tells the person beside its sign-in (C1); None elsewhere.
+    # plan_notice: the one-time "You're using your ChatGPT plan", until acknowledged.
+    notice: Literal["plan_notice", "plan_usage_off", "not_eligible", "usage_limited",
+                    "sign_out_unconfirmed"] | None = None
 
 
 class SubscriptionAccountsSnapshot(WireModel):
     schema_version: Literal[1]
     revision: str = Field(pattern=r"^[0-9a-f]{64}$")
-    accounts: list[SubscriptionAccountSnapshot] = Field(min_length=2, max_length=2)
+    # ChatGPT's official route is left out on a managed host (C1): 2 there, 3 elsewhere.
+    accounts: list[SubscriptionAccountSnapshot] = Field(min_length=2, max_length=3)
 
 
 class SubscriptionFlowSnapshot(WireModel):
@@ -2521,6 +2544,8 @@ class SystemDiagnosisCheck(WireModel):
     stale: bool
     # A warning or an error carries its one fix (Phase 18).
     fix: ProblemFix | None = None
+    # Where its setting is in Settings: its row when known, else its page (None: it has none).
+    settings_href: str | None = Field(default=None, max_length=256)
 
 
 class SystemDiagnosis(WireModel):
@@ -2773,6 +2798,18 @@ class MigrationMemoryReview(WireModel):
     conversations: int = Field(default=0, ge=0)
 
 
+class MigrationReplacedKey(WireModel):
+    """A key of the person's the import replaced; its old value is kept as a backup it can be put back from."""
+
+    id: str = Field(max_length=128)
+    name: str = Field(max_length=128)
+    restored: bool = False
+
+
+class MigrationKeyRestoreRequest(WireModel):
+    item_id: str = Field(min_length=1, max_length=128)
+
+
 class MigrationApplyReceipt(WireModel):
     schema_version: Literal[1]
     command_id: UUID
@@ -2785,6 +2822,7 @@ class MigrationApplyReceipt(WireModel):
     failed_items: list[MigrationFailedItem] = Field(max_length=4096)
     # The memories brought over, waiting in Import memories for the person to review.
     memory_review: MigrationMemoryReview | None = None
+    replaced_keys: list[MigrationReplacedKey] = Field(default_factory=list, max_length=4096)
 
 
 class OnboardingStep(WireModel):
@@ -2931,6 +2969,8 @@ class LocalModelFailure(WireModel):
     needed_bytes: int | None = Field(default=None, ge=0)
     free_bytes: int | None = Field(default=None, ge=0)
     download_bytes: int | None = Field(default=None, ge=0)
+    # path_too_long_data / path_too_long_models: how long that folder's path may be for Windows to start the program.
+    fits_characters: int | None = Field(default=None, ge=0, le=32767)
 
 
 class LocalModelRuntimeView(WireModel):
@@ -4097,6 +4137,8 @@ class SkillSummary(WireModel):
     revision: KnowledgeRevision
     instructions_preview: str = Field(max_length=320)
     truncated: bool
+    # Say to run: phrases the person set in Settings that, said alone in Talk, use this skill.
+    say_to_run: list[str] = Field(default_factory=list, max_length=3)
 
 
 class SkillPage(WireModel):
@@ -4154,8 +4196,9 @@ class SkillReview(WireModel):
 class SkillPreferencePayload(WireModel):
     revision: str = Field(min_length=1, max_length=128)
     name: OpaqueId
-    preference: Literal["availability", "pin_defaults"]
-    value: bool
+    preference: Literal["availability", "pin_defaults", "say_to_run"]
+    # A switch for availability and pin_defaults; up to three phrases for say_to_run.
+    value: bool | list[Annotated[str, StringConstraints(max_length=256)]]
     review_id: str = Field(min_length=1, max_length=128)
 
 
@@ -5966,8 +6009,9 @@ class LearningTestRow(WireModel):
 class LearningChangeTest(WireModel):
     """A change's test result, in counts (aggregates only, E10)."""
 
-    # better: Ready; the others are why it isn't used ("No clear difference", "Worse on other tasks").
-    verdict: Literal["better", "no_difference", "worse", "worse_elsewhere"]
+    # better: Ready; too_few: too few chats of its kind to tell a gain from chance, so it waits for more ("Too small
+    # a test to tell"); the others are why it isn't used ("No clear difference", "Worse on other tasks").
+    verdict: Literal["better", "no_difference", "worse", "worse_elsewhere", "too_few"]
     rows: list[LearningTestRow] = Field(max_length=4)
     # "Testing used 85K tokens · Small test, so expect some variation."
     note: str = Field(max_length=300)
@@ -6008,6 +6052,8 @@ class LearningChangeView(WireModel):
     not_used: Literal["not_better", "turned_down", "undone"] | None = None
     # Ready, and the person said Not now: it isn't asked about in Needs you.
     snoozed: bool = False
+    # Its test was too small to tell: how many new chats like it were kept back since (0: Test now waits for more).
+    new_chats: int | None = Field(default=None, ge=0)
     # A lesson Row-Bot saved for itself during a chat, being tested.
     agent_saved: bool = False
     # A skill edit: the skill it changes, by the name Skills shows.
@@ -8206,6 +8252,25 @@ class ModelContextState(WireModel):
     warning: str = Field(default="", max_length=512)
 
 
+class VideoWatchRouteOption(WireModel):
+    """One "Watch videos with" choice: what it sends and its approximate price, or the key it still needs; *summary*
+    is the Settings row's one short line, the hint the whole of it."""
+
+    value: str = Field(max_length=32)
+    label: str = Field(max_length=80)
+    hint: str = Field(default="", max_length=256)
+    summary: str = Field(default="", max_length=120)
+    available: bool
+    provider: str | None = Field(default=None, max_length=64)
+
+
+class VideoWatchState(WireModel):
+    """How watch_video watches (5.6 W4): ``frames`` or a native route; no options while none is offered."""
+
+    route: str = Field(default="frames", max_length=32)
+    options: list[VideoWatchRouteOption] = Field(default_factory=list, max_length=8)
+
+
 class ModelsSettingsState(WireModel):
     schema_version: Literal[1] = 1
     brain: ModelPickerSurface
@@ -8215,6 +8280,7 @@ class ModelsSettingsState(WireModel):
     image: ModelPickerSurface
     video: ModelPickerSurface
     camera_index: int = Field(ge=0, le=64)
+    video_watch: VideoWatchState = Field(default_factory=VideoWatchState)
     context: ModelContextState
     freshness: Literal["fresh", "stale", "unavailable"]
     generated_at: float | None = None
@@ -8223,10 +8289,11 @@ class ModelsSettingsState(WireModel):
 
 class ModelSurfaceMutation(WireModel):
     surface: Literal["vision", "image", "video", "backup"]
-    action: Literal["default", "enabled", "camera"]
+    action: Literal["default", "enabled", "camera", "watch_route"]
     selection_ref: str | None = Field(default=None, max_length=647)
     enabled: bool | None = None
     camera_index: int | None = Field(default=None, ge=0, le=64)
+    route: str | None = Field(default=None, max_length=32)
 
 
 class ModelContextMutation(WireModel):
@@ -8683,6 +8750,10 @@ class TaskEditableFields(WireModel):
     channels: list[OpaqueId] | None = Field(max_length=32)
     # The IANA zone the schedule keeps its times in; None means the computer's.
     timezone: str | None = Field(default=None, max_length=64)
+    # Say to run: up to three phrases that, said alone in Talk, start it as Run now does.
+    say_to_run: list[Annotated[str, StringConstraints(max_length=256)]] = Field(default_factory=list, max_length=3)
+    # The project its runs land in (5.6 P7); "" for none.
+    chat_project_id: str = Field(default="", max_length=128)
 
     @model_validator(mode="after")
     def prompt_budget(self) -> TaskEditableFields:
@@ -9813,6 +9884,7 @@ class Command(WireModel):
         "provider.subscription.cancel",
         "provider.subscription.disconnect",
         "provider.subscription.restore",
+        "provider.subscription.acknowledge",
         "provider.subscription.import_token",
         "provider.subscription.client_id.save",
         "provider.subscription.client_id.reset",
@@ -10002,6 +10074,7 @@ COMMAND_PAYLOADS = {
     "provider.subscription.cancel": SubscriptionActionPayload,
     "provider.subscription.disconnect": SubscriptionActionPayload,
     "provider.subscription.restore": SubscriptionActionPayload,
+    "provider.subscription.acknowledge": SubscriptionActionPayload,
     "provider.subscription.import_token": SubscriptionActionPayload,
     "provider.subscription.probe": SubscriptionProbePayload,
     "document.remove": DocumentRemovalPayload,
@@ -10115,7 +10188,7 @@ class SettingChange(WireModel):
 
     label: str = Field(min_length=1, max_length=120)
     where: str = Field(default="", max_length=200)
-    # The row in the app ("/settings/preferences#dream-cycle"); "" when it has no row (a chat's own model).
+    # The row in the app ("/settings/knowledge#dream-cycle"); "" when it has no row (a chat's own model).
     href: str = Field(default="", max_length=200, pattern=r"^(/settings/[A-Za-z0-9/?=&#._:-]{0,189})?$")
     before: str = Field(default="", max_length=240)
     after: str = Field(min_length=1, max_length=240)
@@ -10731,6 +10804,16 @@ class ForkOrigin(WireModel):
     title: str = Field(max_length=256)
 
 
+class ConversationKeepGoing(WireModel):
+    """A conversation's Keep going run that hasn't ended, as lists and the project board show it (5.6 K4)."""
+
+    status: GoalStatus
+    # Resting on a wait it set: no model runs until the wait wakes the chat (5.6 K2).
+    resting: bool = False
+    started_at: str = Field(default="", max_length=64)
+    tokens_used: int = Field(default=0, ge=0)
+
+
 class ConversationView(WireModel):
     id: OpaqueId
     revision: Revision
@@ -10753,6 +10836,7 @@ class ConversationView(WireModel):
     resource_bindings: list[ResourceBinding] = Field(
         default_factory=list, max_length=200
     )
+    keep_going: ConversationKeepGoing | None = None
 
 
 class ConversationPage(WireModel):
@@ -11308,6 +11392,13 @@ class LinkedFrom(WireModel):
     kind: Literal["message", "reply"] = "message"
 
 
+class FromEditor(WireModel):
+    """The editor the person typed a message in (``row-bot mcp``, E4)."""
+
+    id: str = Field(pattern=r"^[a-z][a-z0-9-]{0,31}$")
+    name: str = Field(min_length=1, max_length=64)
+
+
 class HeldMessage(WireModel):
     """A message another conversation left for a workflow's next run, shown under that run's line."""
 
@@ -11367,6 +11458,9 @@ class TranscriptRow(WireModel):
     tool_call_ids: list[str] = Field(default_factory=list, max_length=256)
     tool_call_id: str = Field(default="", max_length=256)
     tool_calls_ref: str | None = Field(default=None, max_length=256)
+    # A saved answer that replaced a live row this session: that row's id, so a client keeps the answer in its
+    # place as it settles. Absent on a row read in afresh (and from servers before 5.6).
+    live_row_id: str | None = Field(default=None, max_length=1024)
     render_revision: Revision | None = None
     content_status: Literal["inline", "lazy", "oversized"] | None = None
     content_ref: str | None = Field(default=None, max_length=256)
@@ -11385,6 +11479,8 @@ class TranscriptRow(WireModel):
     mid_turn: bool = False
     # A message from another conversation (5.3.1 C, note "linked"): where it came from.
     linked_from: LinkedFrom | None = None
+    # The person's message typed in an editor (E4): which one ("From Claude Code").
+    from_editor: FromEditor | None = None
     # A workflow run's line (note "continuation"): the messages other conversations left for that run.
     held: list[HeldMessage] = Field(default_factory=list, max_length=10)
     # The person's message had a pasted key or sign-in code removed (V17): the chat says so under it.
@@ -12915,6 +13011,8 @@ class PlanStep(WireModel):
     review: PlanReview | None = None
     # A failed connection: what its program last wrote, secrets masked (F22).
     log: list[str] = Field(default_factory=list, max_length=40)
+    # A key typed here goes to a plain http:// address beyond this computer and its network, unencrypted.
+    plain_http: bool = False
 
 
 class PlanConsent(WireModel):
@@ -13000,6 +13098,8 @@ class IntegrationAbout(WireModel):
     ways: list[IntegrationWay] = Field(default_factory=list, max_length=24)
     # Its declared settings and keys as they are now (a key only as saved or not), changed through a `settings` plan.
     settings: list[PlanInput] = Field(default_factory=list, max_length=32)
+    # A key among its settings goes to a plain http:// address beyond this computer and its network, unencrypted.
+    plain_http: bool = False
     # An app that shows views in chat (MCP Apps): whether they show for it, and whether views are on at all.
     views: AppViewsAbout | None = None
 

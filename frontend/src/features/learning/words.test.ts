@@ -1,5 +1,11 @@
 import { expect, it } from 'vitest';
-import { nextLookWords, tradeOffWords, verdictWords, whyWords } from './words';
+import {
+  nextLookWords,
+  testDetailWords,
+  tradeOffWords,
+  verdictWords,
+  whyWords,
+} from './words';
 
 it('says tonight only for a look at night, and today or tomorrow in the day (FL10)', () => {
   const morning = new Date(2026, 10, 27, 9, 0);
@@ -77,6 +83,32 @@ it('says plainly when a test was too small to tell, not that it found no differe
   );
   expect(verdictWords({ ...test, too_small: false })).toBe(
     'No clear difference. Not used.',
+  );
+  // A gain on too few chats to tell isn't better: it isn't used yet and waits for more work like it.
+  expect(verdictWords({ ...test, verdict: 'too_few' })).toBe(
+    'Too small a test to tell: only 5 tasks like it that it hadn’t seen. Not used yet: it’s tested again as you do more work like it.',
+  );
+});
+
+it('says each task ran once to 3 times, as a test runs them (visible tasks once, all once at a tight limit)', () => {
+  const test = {
+    verdict: 'better' as const,
+    rows: [
+      {
+        label: 'Document lookups it hadn’t seen',
+        total: 12,
+        without: 7,
+        with_change: 10,
+      },
+    ],
+    note: '',
+    small: false,
+    difference: 25,
+    low: 8.3,
+    high: 41.7,
+  } as unknown as Parameters<typeof testDetailWords>[0];
+  expect(testDetailWords(test)).toBe(
+    'Better on work it hadn’t seen. On its own kind of work: +25 points (95% interval 8.3 to 41.7), with and without it on the same tasks at the same budget, each task run 1 to 3 times.',
   );
 });
 

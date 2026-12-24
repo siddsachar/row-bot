@@ -40,7 +40,7 @@ from row_bot.providers.usage_ledger import with_usage_purpose
 from row_bot import external_content as _external_content
 from row_bot import history_hygiene
 from row_bot import turn_context
-from row_bot.turn_context import is_person_message, is_turn_context_message
+from row_bot.turn_context import is_hidden_message, is_person_message, is_turn_context_message
 from row_bot.prompt_context import (
     cache_eligible_message_ids,
     section_messages,
@@ -1136,6 +1136,8 @@ def _friendly_api_error(exc_str: str, model_name: str | None = None) -> str:
         return f"⚠️ {exc_str}"
     if "grok's usage limit is reached" in s:
         return f"⚠️ {exc_str}"  # So does Grok's, with where to see when it resets.
+    if "your chatgpt plan" in s or "official chatgpt sign-in" in s or "use its plan in other apps" in s:
+        return f"⚠️ {exc_str}"  # And ChatGPT's official route (C1), with where to manage usage or what to use.
     from row_bot.providers.transports.local_silence import is_local_silence
 
     if is_local_silence(exc_str):
@@ -5031,13 +5033,97 @@ def _continues_after_empty_reply(state: Mapping[str, Any]) -> AIMessage | None:
     return last.model_copy(update={"additional_kwargs": {**(last.additional_kwargs or {}), EMPTY_REPLY_KEY: True}})
 
 
+# A computer-use turn on the person's list (numbered items, a checklist) that ends with items its replies never
+# named, and with no question to the person, goes on once (5.6 S20; the 21 Dec Studio review's I7: a reply after
+# two of four items ended the turn). Once per turn: a second final reply ends it. A refused action or a stop since
+# the last reply ends it as before. The note is request-only like PROGRESS_NOTE.
+OPEN_ITEMS_KEY = "row_bot_open_items"
+_LIST_ITEM = re.compile(r"^\s*(?:\d{1,2}[.)]|[-*\u2022]|\[ \])\s+(\S.*)$")
+_COMMON = frozenset({"that", "this", "with", "from", "into", "then", "them", "they", "there", "their", "your",
+                     "have", "will", "make", "sure", "each", "also", "just", "what", "when", "please", "about"})
+_STEP_STEMS = frozenset({"open", "clic", "type"})  # Every computer step names them: they say nothing of an item.
+
+
+def _refused_or_stopped(message: Any) -> bool:
+    """A tool result that says the action didn't run because it was refused, or that the person stopped the work:
+    every approval line ending "did not run" (declined, changed since, nobody to ask in a headless run, the
+    script changed after the review; the reviewer under Auto asks the person rather than refusing), a workflow's
+    own refusal, Block mode, and Esc or Stop. A nudge there would only make the model try again."""
+    first = _text_of(message).split("\n", 1)[0].strip()
+    return (first.startswith(("Cancelled: ", "BLOCKED:", PERSON_RULE_REFUSAL))
+            or (first.startswith("Approval: ") and "did not run" in first))
+
+
+def _list_items(text: str) -> list[str]:
+    """The items of a list in the person's message: two or more numbered, bulleted or checkbox lines."""
+    items = [match.group(1).strip() for line in str(text or "").splitlines() if (match := _LIST_ITEM.match(line))]
+    return items if len(items) >= 2 else []
+
+
+def _words(text: str) -> set[str]:
+    return {word[:4] for word in re.findall(r"[a-z0-9]{4,}", text.casefold())
+            if word not in _COMMON and word[:4] not in _STEP_STEMS}
+
+
+def _open_items(state: Mapping[str, Any]) -> list[str]:
+    """The person's list items still open when the model's final reply ends a computer-use turn, else []."""
+    messages = list(state.get("messages") or [])
+    last = messages[-1] if messages else None
+    if not isinstance(last, AIMessage) or getattr(last, "tool_calls", None):
+        return []
+    start = next((index for index in range(len(messages) - 1, -1, -1) if is_person_message(messages[index])
+                  and not is_hidden_message(messages[index])), None)  # The person's words, not Row-Bot's.
+    if start is None:
+        return []
+    items = _list_items(_text_of(messages[start]))
+    turn = messages[start + 1:]
+    results = [message for message in turn if isinstance(message, ToolMessage)]
+    if not items or not any(getattr(message, "name", "") == "computer" for message in results):
+        return []
+    if any(OPEN_ITEMS_KEY in (getattr(message, "additional_kwargs", None) or {}) for message in turn):
+        return []  # Once per turn.
+    from row_bot.application.conversation_followups import hands_over
+
+    reply = _text_of(last)
+    latest: list = []  # Every result since the model's last reply: in a parallel batch a refusal may not be last.
+    for message in reversed(messages[:-1]):
+        if not isinstance(message, ToolMessage):
+            break
+        latest.append(message)
+    if not reply or hands_over(reply) or any(_refused_or_stopped(message) for message in latest):
+        return []
+    said = _words(" ".join([*(_text_of(message) for message in turn if isinstance(message, AIMessage)),
+                            *(str(call.get("args") or "") for message in turn if isinstance(message, AIMessage)
+                              for call in getattr(message, "tool_calls", None) or [])]))
+    # An item is named when the turn's words name any word of its own: not the app or file every item names.
+    words = [_words(item) for item in items]
+    shared = {word for own in words for word in own if sum(word in other for other in words) > 1}
+    return [item for item, own in zip(items, words) if own and not ((own - shared) or own) & said]
+
+
+def _continues_with_open_items(state: Mapping[str, Any]) -> AIMessage | None:
+    """The model's final reply, marked with the list's open items, when the turn should go on once, else None."""
+    items = _open_items(state)
+    if not items:
+        return None
+    last = state["messages"][-1]
+    return last.model_copy(update={"additional_kwargs": {**(last.additional_kwargs or {}), OPEN_ITEMS_KEY: items}})
+
+
+def _open_items_note(items: list[str]) -> str:
+    listed = "; ".join(item[:120] for item in items[:8])
+    return (f"Row-Bot note, not from the person: these items of the person's list are still open: {listed}. "
+            "Carry on with them now, or say in a line what stops you.")
+
+
 # LangGraph passes the hooks their config only when it is typed RunnableConfig; typed otherwise, config was None and
 # the request was built with no thread, so the browser or computer picture never went with it.
 def _post_model_hook(state: dict, config: RunnableConfig | None = None) -> Any:
     """After each model call: charge the turn's budget, then go on after a progress line that ended the reply,
-    or after an empty reply to a tool result."""
+    after an empty reply to a tool result, or once after a computer-use reply that left the person's list open."""
     update = post_model_budget_hook(state, config)
-    line = _continues_after_progress_line(state) or _continues_after_empty_reply(state)
+    line = (_continues_after_progress_line(state) or _continues_after_empty_reply(state)
+            or _continues_with_open_items(state))
     if line is None:
         return update
     from langgraph.types import Command
@@ -5052,6 +5138,9 @@ def _with_progress_note(messages: list, conversation: list) -> list:
     if PROGRESS_LINE_KEY in marks:
         return [*messages, HumanMessage(content=PROGRESS_CONTINUE_NOTE,
                                         additional_kwargs={"ephemeral": True, "row_bot_note": "progress_continue"})]
+    if marks.get(OPEN_ITEMS_KEY):
+        return [*messages, HumanMessage(content=_open_items_note(list(marks[OPEN_ITEMS_KEY])),
+                                        additional_kwargs={"ephemeral": True, "row_bot_note": "open_items"})]
     if EMPTY_REPLY_KEY in marks:
         cut = stopped_at_output_limit(provider_stop_reason(getattr(conversation[-1], "response_metadata", None)))
         return [*messages, HumanMessage(content=EMPTY_REPLY_CUT_NOTE if cut else EMPTY_REPLY_NOTE,
@@ -6565,14 +6654,18 @@ RARELY_USED_TOOL_GROUPS = frozenset({
 })
 RARELY_USED_TOOLS = frozenset({
     "agent_profiles", "agent_profile_save", "agent_promote", "agent_retry", "board_show",
-    "row_bot_create_skill", "row_bot_patch_skill", "row_bot_send_feedback", "row_bot_apply_proposal",
-    "row_bot_reject_proposal", "row_bot_verify_proposal", "row_bot_review_skill_library", "row_bot_fix",
+    "row_bot_create_skill", "row_bot_patch_skill", "row_bot_send_feedback", "row_bot_proposal",
+    "row_bot_review_skill_library", "row_bot_fix",
     "browser_record", "browser_viewport", "browser_upload", "browser_download", "browser_select", "browser_mouse",
     "row_bot_update_setting", "agent_message", "agent_stop", "read_terminal",
     "link_memories", "explore_connections", "list_memories", "task_run_now", "task_delete", "export_to_pdf",
-    "list_conversations",
     "page_update", "page_read", "check_process", "stop_process", "waits", "wait_stop",
     "workspace_copy_file", "workspace_move_file", "agent_status", "agent_wait",
+    # A code folder's Git and sandbox steps, used when the person asks; Developer's context names them (WP7).
+    "developer_create_branch", "developer_switch_branch", "developer_fast_forward_merge",
+    "developer_push_current_branch", "developer_create_pull_request", "developer_prepare_sandbox",
+    "developer_import_sandbox_changes", "developer_import_media", "developer_list_agent_changes",
+    "developer_revert_agent_changes",
 })
 # M7: a chat that makes media keeps its media tools bound for the rest of it. Deferred, one video chat
 # reached them through 552 tool_invoke calls, and the delivery step was the one forgotten.
@@ -6658,6 +6751,11 @@ HELPER_TOOLS = frozenset({"agent_stop", "agent_status", "agent_wait"})
 PAGE_TOOLS = frozenset({"page_update", "page_read"})
 PROCESS_TOOLS = frozenset({"check_process", "stop_process"})
 WAIT_TOOLS = frozenset({"waits", "wait_stop"})
+# Keep going's steps record what they did with goal_update (5.6 K2): bound while the chat has a run going, not
+# reached through tool_search at every first step.
+GOAL_TOOLS = frozenset({"goal_update", "goal_status"})
+# A project's coordinator starts and lists its chats without searching for the tools (5.6 K2).
+COORDINATOR_TOOLS = frozenset({"conversation_start", "conversation_links"})
 
 
 def _helper_running_here() -> bool:
@@ -6673,11 +6771,11 @@ def _helper_running_here() -> bool:
 
 def _state_tools_here() -> frozenset[str]:
     """The follow-ups this chat binds because their state exists: a helper running (J6), a page, a process, a
-    wait."""
+    wait, a Keep going run."""
     thread_id = _current_thread_id_var.get("")
     if not thread_id:
         return frozenset()
-    from row_bot import background_processes, pages, waits
+    from row_bot import background_processes, goals, pages, waits
 
     bound = set(HELPER_TOOLS) if _helper_running_here() else set()
     if pages.list_pages(thread_id):
@@ -6686,6 +6784,8 @@ def _state_tools_here() -> frozenset[str]:
         bound |= PROCESS_TOOLS
     if waits.waiting(thread_id):
         bound |= WAIT_TOOLS
+    if goals.get_current_goal(thread_id):
+        bound |= GOAL_TOOLS
     return frozenset(bound)
 
 
@@ -7192,7 +7292,10 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
     # A chat whose project instructions the prompt cut reads the rest with project_info (5.6 Projects P3).
     from row_bot.chat_project_prompt import block_for as _project_block_for
 
-    project_info_bound = _project_block_for(get_current_thread_id(), context_window=effective_context).cut
+    project_block = _project_block_for(get_current_thread_id(), context_window=effective_context)
+    project_info_bound = project_block.cut
+    if defer_rarely_used and project_block.coordinator:
+        kept_bound = StickyMedia(groups=kept_bound.groups, tools=kept_bound.tools | COORDINATOR_TOOLS)
     if not has_code_folder and "developer" in enabled_tool_names:
         # Developer tools work only on a code folder (F34); one bound mid-turn is used by the turn after,
         # a configuration change like any other (one new tool list).
@@ -7497,13 +7600,14 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
                     ]
                     bridges = list(build_tool_discovery_tools(
                         bridge_records,
-                        # A media tool bound once the chat makes media still runs through tool_invoke: a
-                        # call made before it was bound (an approval's resume) or out of habit (M7).
+                        # Every tool bound this turn also runs through tool_invoke, the same wrapped tool with the
+                        # same gates: a call made out of habit, after finding it, or before a media tool was bound
+                        # (an approval's resume, M7).
                         invokable=[
                             ExternalToolRecord.from_tool(entry["tool"], source=entry["source"],
                                                          parent=entry["parent"])
-                            for entry in eager_core_entries
-                            if kept_bound.binds(str(entry["parent"]), str(getattr(entry["tool"], "name", "")))
+                            for entry in eager_core_entries + (
+                                external_entries if effective_loading_mode != "auto" else [])
                         ],
                         context_tokens=effective_context,
                         in_turn=lambda record: _turn_scope_refusal(

@@ -694,7 +694,9 @@ def _sse_event_from_lines(event_name: str, data_lines: list[str]) -> dict[str, A
         if payload.get("type") == "response.failed":
             message = _response_error_message(payload)
             failed = CodexBusyError if _SERVER_SIDE.search(message) else RuntimeError
-            raise failed(f"Codex Responses stream failed: {message}")
+            exc = failed(f"Codex Responses stream failed: {message}")
+            exc.code = _response_error_code(payload)  # type: ignore[attr-defined]  # The official route's codes.
+            raise exc
         return payload
     return None
 
@@ -705,6 +707,12 @@ def _response_error_message(payload: dict[str, Any]) -> str:
     if isinstance(error, dict):
         return str(error.get("message") or error.get("code") or "response.failed")[:300]
     return "response.failed"
+
+
+def _response_error_code(payload: dict[str, Any]) -> str:
+    response = payload.get("response") if isinstance(payload.get("response"), dict) else {}
+    error = response.get("error") if isinstance(response.get("error"), dict) else payload.get("error")
+    return str(error.get("code") or "")[:100] if isinstance(error, dict) else ""
 
 
 def _assistant_text_from_events(events: list[dict[str, Any]]) -> str:

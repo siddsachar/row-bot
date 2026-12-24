@@ -39,6 +39,8 @@ import PromptTextarea from './PromptTextarea';
 import ScheduleBuilder, { onceAt } from './ScheduleBuilder';
 import { defaultZone } from './schedule-zones';
 import { approvalLevel } from '../shell/approval-levels';
+import SayToRunField from '../voice/SayToRunField';
+import { ProjectPicker } from '../projects/ProjectPicker';
 
 export interface TaskEditorProps {
   session?: TaskEditSession;
@@ -75,6 +77,7 @@ const emptyFields = (): TaskEditableFields => ({
   notify_only: false,
   notify_label: '',
   channels: null,
+  say_to_run: [],
 });
 
 function profileLabel(id: string) {
@@ -88,7 +91,7 @@ function approvalLabel(mode: string) {
   return {
     approve: 'Ask before actions',
     block: 'Block actions',
-    auto: 'Auto, reviewed within the profile',
+    auto: 'Auto, reviewed',
     full: 'Hands-off',
   }[approvalLevel(mode)];
 }
@@ -122,6 +125,12 @@ export default function TaskEditor({
   const [loading, setLoading] = useTaskEditValue(session, 'loading', !!taskId);
   const [saving, setSaving] = useTaskEditValue(session, 'saving', false);
   const [error, setError] = useTaskEditValue(session, 'error', '');
+  // A refused Say to run phrase is shown by its field, until the field changes.
+  const [phraseError, setPhraseError] = useTaskEditValue(
+    session,
+    'phraseError',
+    '',
+  );
   const [stale, setStale] = useTaskEditValue(session, 'stale', false);
   const [reload, setReload] = useTaskEditValue(session, 'reload', 0);
   const epoch = useRef(0);
@@ -241,6 +250,7 @@ export default function TaskEditor({
     const ticket = epoch.current;
     setSaving(true);
     setError('');
+    setPhraseError('');
     try {
       const submitted = draft.notify_only
         ? {
@@ -267,6 +277,10 @@ export default function TaskEditor({
       if (!session.getMeta().active) return;
       const failure = clientError(cause);
       setStale(failure.code === 'task_revision_conflict');
+      if (failure.code.startsWith('say_to_run')) {
+        setPhraseError(failure.message);
+        return;
+      }
       setError(
         failure.code === 'task_revision_conflict'
           ? 'This task changed elsewhere. Your edits are still here. Reload the saved task before making another change.'
@@ -473,6 +487,14 @@ export default function TaskEditor({
                 <option value="reminder">Reminder</option>
               </Select>
             </Field>
+            {/* A reminder has no conversation, so no project (5.6 P7). */}
+            {!fields.notify_only && (
+              <ProjectPicker
+                value={fields.chat_project_id ?? ''}
+                onChange={(projectId) => change('chat_project_id', projectId)}
+                hint="Its runs are chats in the project and follow its instructions"
+              />
+            )}
           </div>
           {fields.notify_only ? (
             <Field label="Reminder text">
@@ -539,6 +561,15 @@ export default function TaskEditor({
                 onChange={(event) => change('enabled', event.target.checked)}
               />
             </div>
+            <SayToRunField
+              kind="workflow"
+              value={fields.say_to_run ?? []}
+              error={phraseError}
+              onChange={(phrases) => {
+                setPhraseError('');
+                change('say_to_run', phrases);
+              }}
+            />
           </section>
           <section className="task-rail-section">
             <h3>Delivery</h3>
@@ -612,8 +643,10 @@ export default function TaskEditor({
               </dl>
             ) : (
               <p className="task-rail-note">
-                New workflows use the default agent profile and model, and block
-                actions until you allow them. Change this after the first save.
+                New workflows use the default agent profile, their project’s
+                model if it has one (else the default model), and the approval
+                level new chats start at: the last one you chose, Auto until you
+                choose. Change these after the first save.
               </p>
             )}
             {snapshot && onTaskSettings && (

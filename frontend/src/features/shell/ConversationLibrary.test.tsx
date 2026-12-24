@@ -344,7 +344,7 @@ it('searches titles and messages from the one field and groups hits by conversat
         title: 'Sample conversation 2',
         message_id: 'message-2',
         row_id: 'user:message-2',
-        excerpt: 'Second needle',
+        excerpt: 'Second NEEDLE, and a Needle again',
         checkpoint_revision: '1',
       },
     ],
@@ -372,9 +372,15 @@ it('searches titles and messages from the one field and groups hits by conversat
   expect(within(results).getAllByText('Sample conversation 2')).toHaveLength(1);
   expect(
     within(results).getByRole('button', {
-      name: 'Sample conversation 2 Second needle',
+      name: 'Sample conversation 2 Second NEEDLE, and a Needle again',
     }),
   ).toBeVisible();
+  // Every place a hit matched is marked, in the text's own case.
+  expect(
+    Array.from(results.querySelectorAll('mark')).map(
+      (mark) => mark.textContent,
+    ),
+  ).toEqual(['needle', 'NEEDLE', 'Needle']);
   expect(screen.queryByRole('checkbox', { name: /^Select / })).toBeNull();
   await user.clear(field);
   expect(
@@ -666,7 +672,7 @@ it('shows retained Developer work and cleanup warnings in the deletion receipt',
     ...(await original(...args)),
     retained_developer_work: true,
     deletion_warnings: [
-      'A Developer sandbox with unimported changes was kept.',
+      'A Developer container with unimported changes was kept.',
     ],
   }));
   selectAllInFilter();
@@ -678,7 +684,7 @@ it('shows retained Developer work and cleanup warnings in the deletion receipt',
   );
   expect(
     await screen.findByText(
-      /A Developer sandbox with unimported changes was kept/,
+      /A Developer container with unimported changes was kept/,
     ),
   ).toBeVisible();
   expect(screen.getByText('Retained work and cleanup warnings:')).toBeVisible();

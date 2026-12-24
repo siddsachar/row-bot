@@ -659,7 +659,7 @@ for _provider in ("openai",):
     for _model in ("o3", "o3-mini", "o4-mini"):
         _EXACT_REASONING_CAPABILITIES[(_provider, _model)] = _caps(("low", "medium", "high"), style="openai")
 
-for _provider in ("codex",):
+for _provider in ("codex", "chatgpt_siwc"):
     for _model in (
         "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5", "gpt-5.4",
         "gpt-5.4-mini", "gpt-5.3-codex", "gpt-5.3-codex-spark", "gpt-5.2",
@@ -714,6 +714,7 @@ _CATALOGUE_REASONING: dict[str, ReasoningCapabilities] = {
     "google": _catalogue_caps(("low", "high"), style="google_level"),
     # The ChatGPT plan's models and Grok on the xAI sign-in, which models.dev knows by their API names.
     "codex": _catalogue_caps(_CODEX_EFFORTS, style="openai_responses"),
+    "chatgpt_siwc": _catalogue_caps(_CODEX_EFFORTS, style="openai_responses"),
     **{provider: _catalogue_caps(("low", "high"), style="xai", mandatory=True) for provider in ("xai", "xai_oauth")},
     # reasoning_effort, as OpenAI's chat API takes it (gpt-oss and the others these hosts run).
     **{provider: _catalogue_caps(("low", "medium", "high"), style="openai")
@@ -772,6 +773,7 @@ def _with_default_request_style(caps: ReasoningCapabilities, provider_id: str) -
         "openrouter": "openrouter",
         "openai": "openai",
         "codex": "openai_responses",
+        "chatgpt_siwc": "openai_responses",
         "xai": "xai",
         "xai_oauth": "xai_responses",
         "anthropic": "anthropic",

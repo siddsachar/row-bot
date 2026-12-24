@@ -49,6 +49,11 @@ import {
   StatusDot,
 } from '../../ui/primitives';
 import SubscriptionAccounts from '../settings/SubscriptionAccounts';
+import {
+  CHATGPT_ROUTE_TITLES,
+  ChatGptRoutePicker,
+  type ChatGptRoute,
+} from '../settings/ChatGptRoutes';
 import ClaudePlanSetup, {
   CLAUDE_PLAN_SUMMARY,
   USE_MY_CLAUDE_PLAN,
@@ -1015,6 +1020,13 @@ function KeyPanel({
 
 type Hosted = 'chatgpt' | 'claude' | 'key' | 'grok' | 'free';
 
+/**
+ * The hosted first run's ChatGPT button: the Codex sign-in, which works on
+ * every plan. OpenAI's "Sign in with ChatGPT" words belong to its official
+ * programme only, which a managed host doesn't offer (C1).
+ */
+export const USE_MY_CHATGPT_PLAN = 'Use my ChatGPT plan';
+
 /** A promise the click that starts ChatGPT's sign-in copies from (U3). */
 function deferred() {
   let resolve: (value: string) => void = () => undefined;
@@ -1041,7 +1053,7 @@ function openSignInPage(url: string | null | undefined): boolean {
 }
 
 /**
- * U3, a hosted first run: two big buttons, "Sign in with ChatGPT" and "Use my
+ * U3, a hosted first run: two big buttons, "Use my ChatGPT plan" and "Use my
  * Claude plan"; "Other ways" holds an API key, your own model server and Grok.
  * Models can't run on the server itself, so there is no local choice: one
  * quiet line says so and points to the desktop app.
@@ -1185,7 +1197,7 @@ function HostedChoices({
           onClick={() => choose('chatgpt')}
         >
           <LogIn size={20} aria-hidden />
-          <span>Sign in with ChatGPT</span>
+          <span>{USE_MY_CHATGPT_PLAN}</span>
         </button>
         <button
           type="button"
@@ -1238,7 +1250,7 @@ function HostedChoices({
             {signIn('codex')}
             <ChatGptPicturesNote />
           </div>,
-          'Sign in with ChatGPT',
+          USE_MY_CHATGPT_PLAN,
         )}
       {!listed &&
         path === 'claude' &&
@@ -1382,6 +1394,9 @@ export default function FirstRun({
   const { cards, reload } = useProviderCards();
   const [path, setPath] = useState<Path | null>(null);
   const [subscription, setSubscription] = useState<Subscription>('codex');
+  // ChatGPT's two ways in (C1), Codex first.
+  const [chatgptRoute, setChatgptRoute] = useState<ChatGptRoute>('codex');
+  const chosen = subscription === 'codex' ? chatgptRoute : subscription;
   const [keyProvider, setKeyProvider] = useState<string | null>(null);
   const [step, setStep] = useState<Step>({ kind: 'pick' });
   const [checkingClaude, setCheckingClaude] = useState(false);
@@ -1401,7 +1416,9 @@ export default function FirstRun({
     (card) => card.group === 'custom' && card.configured,
   );
   // Ollama running with models says so; then a model Row-Bot downloaded or is
-  // downloading. With no Ollama here, the model Row-Bot can download itself.
+  // downloading. With no Ollama here, the model Row-Bot can download itself,
+  // and Ollama is named only where it is installed: Row-Bot runs models itself
+  // (E1), so "Ollama isn't installed" would read as something missing.
   const inDocker = useInDocker();
   const ownStatus = inDocker ? undefined : downloadWords(local.view);
   const localStatus =
@@ -1411,7 +1428,11 @@ export default function FirstRun({
           (downloadProgressWords(local.view) ||
             runtime?.state === 'not_installed')
         ? ownStatus
-        : ollamaWords(runtime, inDocker);
+        : inDocker ||
+            runtime?.state === 'running' ||
+            runtime?.state === 'installed'
+          ? ollamaWords(runtime, inDocker)
+          : undefined;
 
   /** A refusal, not the model: a window that isn't signed in can only look. */
   function refused(label: string, cause: unknown) {
@@ -1435,7 +1456,7 @@ export default function FirstRun({
     await verify(label);
   }
 
-  /** The quick test, then Home (or the import offer). */
+  /** The quick test, then the first chat (or the import offer). */
   async function verify(label: string, connected?: string) {
     setStep({ kind: 'testing', label, connected });
     let result: { ok: boolean; detail: string } | null;
@@ -1461,8 +1482,9 @@ export default function FirstRun({
     }
     void controller.refreshChoices().catch(() => undefined);
     if (importSources.current.length) setStep({ kind: 'import' });
-    else if (host && workspace?.newChat) {
-      // Straight into a chat with one suggested first message (U3).
+    else if (workspace?.newChat) {
+      // Straight into a chat with one suggested first message (U3; on the
+      // desktop too, First run P2-2): the "it works" moment.
       markFirstChat();
       workspace.newChat();
     } else navigate('/', { replace: true });
@@ -1704,17 +1726,26 @@ export default function FirstRun({
                 onChange={setSubscription}
                 options={SUBSCRIPTIONS.map((item) => ({ ...item }))}
               />
-              {connected.has(subscription) ? (
+              {subscription === 'codex' && (
+                <ChatGptRoutePicker
+                  value={chatgptRoute}
+                  onChange={setChatgptRoute}
+                  connected={connected}
+                />
+              )}
+              {connected.has(chosen) ? (
                 <ProviderModels
-                  key={subscription}
-                  providerId={subscription}
+                  key={chosen}
+                  providerId={chosen}
                   label={
-                    SUBSCRIPTIONS.find((item) => item.value === subscription)!
-                      .label
+                    chosen === 'chatgpt_siwc'
+                      ? CHATGPT_ROUTE_TITLES.chatgpt_siwc
+                      : SUBSCRIPTIONS.find((item) => item.value === chosen)!
+                          .label
                   }
                   onPick={pick}
                 />
-              ) : subscription === 'claude_subscription' ? (
+              ) : chosen === 'claude_subscription' ? (
                 <div className="stack">
                   <p>{CLAUDE_PLAN_SUMMARY}</p>
                   <ClaudePlanSetup
@@ -1732,9 +1763,9 @@ export default function FirstRun({
                 </div>
               ) : subscriptionAccountsOwner?.get() ? (
                 <SubscriptionAccounts
-                  key={subscription}
+                  key={chosen}
                   compact
-                  initialProvider={subscription}
+                  initialProvider={chosen}
                   initialAction="connect"
                   session={subscriptionAccountsOwner.get()!}
                   load={controller.subscriptionAccounts}
@@ -1753,7 +1784,7 @@ export default function FirstRun({
                   Signing in is available once Row-Bot is connected.
                 </p>
               )}
-              {subscription === 'codex' && <ChatGptPicturesNote />}
+              {chosen === 'codex' && <ChatGptPicturesNote />}
             </div>
           )}
           {path === 'key' && keyPanel}

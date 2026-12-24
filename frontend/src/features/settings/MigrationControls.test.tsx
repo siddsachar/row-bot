@@ -97,7 +97,10 @@ function owners() {
   return { scan, review, apply, receipt };
 }
 
-beforeEach(() => sessionStorage.clear());
+beforeEach(() => {
+  sessionStorage.clear();
+  localStorage.clear();
+});
 
 it('scans only on click and applies only the exact confirmed selection', async () => {
   const owner = owners();
@@ -116,10 +119,11 @@ it('scans only on click and applies only the exact confirmed selection', async (
     target: '',
     include_secrets: false,
   });
-  expect(screen.getByLabelText(/Old sessions/)).toBeDisabled();
+  // An archive row is offered unticked; left so, it is not sent.
+  expect(screen.getByLabelText(/Old sessions/)).not.toBeChecked();
   fireEvent.click(screen.getByRole('button', { name: 'Apply selected items' }));
   expect(
-    await screen.findByRole('alertdialog', { name: 'Confirm migration' }),
+    await screen.findByRole('alertdialog', { name: 'Confirm import' }),
   ).toBeVisible();
   expect(owner.review).toHaveBeenCalledWith({
     plan_id: preview.plan_id,
@@ -129,7 +133,11 @@ it('scans only on click and applies only the exact confirmed selection', async (
   });
   expect(owner.apply).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Confirm import' }));
-  expect(await screen.findByText('Migration complete')).toBeVisible();
+  expect(await screen.findByText('Import complete')).toBeVisible();
+  // Scanning again is a labelled button, not an icon to guess at.
+  expect(screen.getByRole('button', { name: 'Scan again' })).toHaveTextContent(
+    'Scan again',
+  );
   expect(owner.apply).toHaveBeenCalledWith(
     expect.objectContaining({
       selected_ids: ['identity'],
@@ -170,7 +178,7 @@ it('recovers an original interrupted command without replaying apply', async () 
     }),
   );
   render(<MigrationControls owner={owner} />);
-  expect(await screen.findByText('Migration needs attention')).toBeVisible();
+  expect(await screen.findByText('Import needs attention')).toBeVisible();
   expect(owner.receipt).toHaveBeenCalledWith(
     '33333333-3333-4333-8333-333333333333',
   );
@@ -437,3 +445,205 @@ it.each([
     ).toBeVisible();
   },
 );
+
+it('says plainly that a key you already have is kept unless you replace it, and then kept as a backup', async () => {
+  const owner = owners();
+  const keyed: MigrationPreview = {
+    ...preview,
+    items: [
+      ...preview.items,
+      {
+        id: 'api_keys:openai_api_key',
+        category: 'api_keys',
+        action: 'update',
+        status: 'conflict',
+        label: 'API key: OPENAI_API_KEY',
+        reason:
+          'You already have this key, so Row-Bot keeps yours. To use this one instead, turn on Replace what you already have: yours is then kept as a backup.',
+        target: 'api_keys.json#OPENAI_API_KEY',
+        sensitivity: 'secret',
+        selected: false,
+        requires_confirmation: true,
+      },
+    ],
+  };
+  owner.scan.mockResolvedValue(keyed);
+  owner.review.mockImplementation(
+    async (body: MigrationApplyReviewRequest) => ({
+      schema_version: 1 as const,
+      plan_id: body.plan_id,
+      revision: body.revision,
+      review_digest: 'b'.repeat(64),
+      selected: body.selected_ids.length,
+      conflicts: 1,
+      sensitive: 1,
+      overwrite: body.overwrite ?? false,
+      backup_required: true,
+    }),
+  );
+  render(<MigrationControls owner={owner} />);
+  fireEvent.change(screen.getByLabelText('Source folder'), {
+    target: { value: 'C:\\fixture\\hermes' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Scan folders' }));
+  const key = await screen.findByLabelText(/API key: OPENAI_API_KEY/);
+  expect(key).toBeDisabled();
+  expect(key).not.toBeChecked();
+  const meta = screen.getByText(/Row-Bot keeps yours/);
+  expect(meta).toBeVisible();
+  // Its kind in plain words; where Row-Bot keeps it is a tooltip, not row text.
+  expect(meta).toHaveTextContent(/^API key · conflict · You already have/);
+  expect(meta).not.toHaveTextContent('api_keys.json');
+  expect(meta).toHaveAttribute('title', 'api_keys.json#OPENAI_API_KEY');
+  fireEvent.click(
+    screen.getByRole('switch', { name: 'Replace what you already have' }),
+  );
+  fireEvent.click(key);
+  fireEvent.click(screen.getByRole('button', { name: 'Apply selected items' }));
+  const confirm = await screen.findByRole('alertdialog', {
+    name: 'Confirm import',
+  });
+  expect(confirm).toHaveTextContent('0 conflicting files will be replaced');
+  expect(confirm).toHaveTextContent(
+    "1 API key you already have will be replaced by the imported one. Yours is kept as a backup in Row-Bot's key store.",
+  );
+});
+
+it('offers Restore my old key only on a key the import replaced, and says when it is back', async () => {
+  const owner = owners();
+  const replaced = vi.fn(
+    async (commandId: string): Promise<MigrationApplyReceipt> => ({
+      schema_version: 1,
+      command_id: commandId,
+      status: 'completed',
+      summary: { ...summary, total: 2, migrated: 2, archive_only: 0 },
+      report: 'migration-reports/fixture',
+      warnings: [],
+      failed_items: [],
+      replaced_keys: [
+        {
+          id: 'api_keys:openai_api_key',
+          name: 'OPENAI_API_KEY',
+          restored: false,
+        },
+      ],
+    }),
+  );
+  owner.apply.mockImplementation((body: MigrationApplyCommand) =>
+    replaced(body.command_id),
+  );
+  const restoreKey = vi.fn(async (commandId: string, itemId: string) => ({
+    ...(await replaced(commandId)),
+    replaced_keys: [{ id: itemId, name: 'OPENAI_API_KEY', restored: true }],
+  }));
+  render(<MigrationControls owner={{ ...owner, restoreKey }} />);
+  fireEvent.change(screen.getByLabelText('Source folder'), {
+    target: { value: 'C:\\fixture\\hermes' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Scan folders' }));
+  await screen.findByText(/2 items found/);
+  // Before the import there is nothing to restore.
+  expect(
+    screen.queryByRole('button', { name: 'Restore my old key' }),
+  ).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Apply selected items' }));
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Confirm import' }),
+  );
+  expect(await screen.findByText('Import complete')).toBeVisible();
+  expect(screen.getByText(/replaced by the imported key/)).toHaveTextContent(
+    'OPENAI_API_KEY',
+  );
+  const restore = screen.getAllByRole('button', { name: 'Restore my old key' });
+  expect(restore).toHaveLength(1);
+  const commandId = owner.apply.mock.calls[0][0].command_id;
+  fireEvent.click(restore[0]);
+  expect(
+    await screen.findByText(/your old key is back\. Its backup is kept too\./),
+  ).toBeVisible();
+  expect(restoreKey).toHaveBeenCalledWith(commandId, 'api_keys:openai_api_key');
+  expect(
+    screen.queryByRole('button', { name: 'Restore my old key' }),
+  ).toBeNull();
+});
+
+it('shows no Restore my old key after an import that replaced no key', async () => {
+  const owner = owners();
+  const restoreKey = vi.fn();
+  render(<MigrationControls owner={{ ...owner, restoreKey }} />);
+  fireEvent.change(screen.getByLabelText('Source folder'), {
+    target: { value: 'C:\\fixture\\hermes' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Scan folders' }));
+  await screen.findByText(/2 items found/);
+  fireEvent.click(screen.getByRole('button', { name: 'Apply selected items' }));
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Confirm import' }),
+  );
+  expect(await screen.findByText('Import complete')).toBeVisible();
+  expect(
+    screen.queryByRole('button', { name: 'Restore my old key' }),
+  ).toBeNull();
+  expect(restoreKey).not.toHaveBeenCalled();
+});
+
+it('brings back the Restore my old key row when the person returns to Settings › Data', async () => {
+  const owner = owners();
+  const commandId = '11111111-1111-4111-8111-111111111111';
+  localStorage.setItem('row-bot:migration:replaced:v1', commandId);
+  owner.receipt.mockResolvedValue({
+    schema_version: 1,
+    command_id: commandId,
+    status: 'completed',
+    summary: { ...summary, total: 1, migrated: 1, archive_only: 0 },
+    report: 'migration-reports/fixture',
+    warnings: [],
+    failed_items: [],
+    replaced_keys: [
+      {
+        id: 'api_keys:openai_api_key',
+        name: 'OPENAI_API_KEY',
+        restored: false,
+      },
+    ],
+  });
+  render(<MigrationControls owner={{ ...owner, restoreKey: vi.fn() }} />);
+  expect(
+    await screen.findByRole('button', { name: 'Restore my old key' }),
+  ).toBeVisible();
+  expect(owner.receipt).toHaveBeenCalledWith(commandId);
+});
+
+it('an archive row ticked is sent to be copied into the report, and the confirm step says so', async () => {
+  const owner = owners();
+  render(<MigrationControls owner={owner} />);
+  fireEvent.change(screen.getByLabelText('Source folder'), {
+    target: { value: 'C:\\fixture\\hermes' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Scan folders' }));
+  const archive = await screen.findByLabelText(/Old sessions/);
+  expect(archive).toBeEnabled();
+  expect(archive).not.toBeChecked();
+  // Where the copy goes is a path: the row's tooltip, not its words.
+  const meta = archive.closest('label')!.querySelector('small')!;
+  expect(meta).toHaveTextContent(/^Archive$/);
+  expect(meta).toHaveAttribute('title', 'migration-reports/sessions');
+  fireEvent.click(archive);
+  expect(screen.getByText(/2 selected/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Apply selected items' }));
+  const confirm = await screen.findByRole('alertdialog', {
+    name: 'Confirm import',
+  });
+  expect(owner.review).toHaveBeenCalledWith(
+    expect.objectContaining({ selected_ids: ['identity', 'history'] }),
+  );
+  expect(confirm).toHaveTextContent('1 selected items will be imported.');
+  expect(confirm).toHaveTextContent(
+    "1 archive item will be copied into the import's report for you to look at, not imported. Keys and tokens in it are hidden.",
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm import' }));
+  expect(await screen.findByText('Import complete')).toBeVisible();
+  expect(owner.apply).toHaveBeenCalledWith(
+    expect.objectContaining({ selected_ids: ['identity', 'history'] }),
+  );
+});

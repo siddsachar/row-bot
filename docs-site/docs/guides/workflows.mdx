@@ -81,11 +81,12 @@ For a quick check you don't need a workflow: a **watch** keeps an eye on somethi
   - **Only when it needs me**: a run that didn't finish, or isn't sure something went through. Approvals still reach you;
   - **In a daily digest**: one message from 6 PM, with a line for each run that day.
 - **Code folder**, in Workflow settings, gives the workflow a [code folder](/docs/developer/) of its own: its conversation works in it. **None: the conversation's folder** keeps today's behaviour. If the folder is removed, the next run stops, says why, and opens the settings at **Code folder** so you can choose another.
+- **Say to run**, in the workflow editor or a phone's workflow sheet, gives the workflow up to three phrases. Said on their own in [Row-Bot Voice](/docs/voice-and-buddy/#say-to-run), they start it as **Run now** does; its approvals still wait for you.
 - **Always ask me**, in Workflow settings, makes actions in the apps you tick wait for your own approval on every run, even on Auto or Hands-off, for up to 16 apps. The card shows exactly what will happen.
 
 ## Workflows With Apps
 
-- **Start from a template**, below the workflow list, offers workflows that use apps: **GitHub pull-request digest**, **Linear triage** and **Notion weekly summary**. Each is created switched off, with a schedule and **Ask before actions** approvals; turn it on when it suits you. A template whose app isn't connected shows **Connect** instead. Templates never add a webhook or change how Row-Bot can be reached.
+- **Start from a template**, below the workflow list, offers workflows that use apps: **GitHub pull-request digest**, **Linear triage** and **Notion weekly summary**. Each is created switched off, with a schedule, at the approval level new chats start at: **Auto** (a reviewer approves what matches the workflow's own messages and asks you about the rest), or the level you last chose. Change it in the workflow's settings, and turn the workflow on when it suits you. A template whose app isn't connected shows **Connect** instead. Templates never add a webhook or change how Row-Bot can be reached.
 - A workflow uses apps as a chat does. Mention an app in a message, such as `@notion`, to keep that message to it; otherwise Row-Bot finds what it needs. **Delivery** lists only the channels you have set up.
 - On **Auto**, a reviewer approves what matches the workflow's own messages; anything else, including an app action its access asks about that the reviewer isn't sure of, pauses the run and waits for you. On **Hands-off**, which you turn on in the workflow's settings, nothing pauses for approval.
 

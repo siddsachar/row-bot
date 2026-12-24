@@ -1083,7 +1083,12 @@ function PhoneEditorAway({
 }
 
 const noTaskSubscription = () => () => {};
-const emptyTaskSessions = { selected: null, drafts: [], capacity: false };
+const emptyTaskSessions = {
+  selected: null,
+  drafts: [],
+  capacity: false,
+  refused: null,
+};
 const noTaskSnapshot = () => emptyTaskSessions;
 
 function EditorFrame({
@@ -1223,7 +1228,9 @@ export default function TaskLibrary() {
     [taskEditSessions],
   );
   // Overview links open one workflow's runs: /?tab=workflows&workflow=<id>;
-  // with &fix=folder, its settings at the Code folder instead.
+  // with &fix=folder, its settings at the Code folder instead; with
+  // &fix=say_to_run (Settings › Voice), its editor, where Say to run is
+  // (a phone's sheet has the field).
   const requestedRuns = search.get('workflow');
   const requestedFix = search.get('fix');
   useEffect(() => {
@@ -1244,6 +1251,10 @@ export default function TaskLibrary() {
       );
       return;
     }
+    if (requestedFix === 'say_to_run' && !phone) {
+      taskEditSessions?.open('task', requestedRuns, '');
+      return;
+    }
     setRunsFor({ id: requestedRuns, name: '' });
     // The link carries only the id; name the drawer once the task is read.
     controller.taskEditor(requestedRuns).then(
@@ -1255,7 +1266,15 @@ export default function TaskLibrary() {
         ),
       () => {},
     );
-  }, [controller, requestedRuns, requestedFix, setSearch, chooseFolder]);
+  }, [
+    controller,
+    requestedRuns,
+    requestedFix,
+    setSearch,
+    chooseFolder,
+    phone,
+    taskEditSessions,
+  ]);
   // Delivery defaults and the agent list are the computer's (a phone edits neither).
   useEffect(() => {
     if (!state.handshake || phone) return;
@@ -1462,32 +1481,48 @@ export default function TaskLibrary() {
         />
       </EditorFrame>
     );
+  // An editor that couldn't open says so, on a phone too (a link to fix a workflow's folder opens one).
+  const refusal = sessions.refused && sessions.refused !== 'full' && (
+    <p
+      role="alert"
+      className={`workflow-capacity${phone ? ' phone-workflows-refusal' : ''}`}
+    >
+      {sessions.refused === 'disconnected'
+        ? 'Couldn’t open the workflow editor: Row-Bot isn’t connected. Try again in a moment.'
+        : 'Couldn’t open the workflow editor. Try again.'}
+    </p>
+  );
   if (phone)
     return (
-      <PhoneWorkflows
-        key={state.handshake?.client_session_id ?? ''}
-        refreshToken={reload}
-        load={controller.savedTasks}
-        onToggleEnabled={toggleEnabled}
-        io={{
-          loadReview: controller.taskRunReview,
-          loadHistory: controller.taskRuns,
-          loadRun: controller.taskRun,
-          run: execution.run,
-          stop: execution.stop,
-          openConversation: (id) => {
-            setRunsFor(null);
-            openConversation(id);
-          },
-        }}
-        openId={runsFor?.id ?? null}
-        openName={runsFor?.name ?? ''}
-        onOpen={(id, name) => setRunsFor({ id, name })}
-        onClose={() => setRunsFor(null)}
-      />
+      <>
+        {refusal}
+        <PhoneWorkflows
+          key={state.handshake?.client_session_id ?? ''}
+          refreshToken={reload}
+          load={controller.savedTasks}
+          onToggleEnabled={toggleEnabled}
+          io={{
+            loadReview: controller.taskRunReview,
+            loadHistory: controller.taskRuns,
+            loadRun: controller.taskRun,
+            run: execution.run,
+            stop: execution.stop,
+            openConversation: (id) => {
+              setRunsFor(null);
+              openConversation(id);
+            },
+            phrases: { load: controller.taskEditor, save: quickEdits.save },
+          }}
+          openId={runsFor?.id ?? null}
+          openName={runsFor?.name ?? ''}
+          onOpen={(id, name) => setRunsFor({ id, name })}
+          onClose={() => setRunsFor(null)}
+        />
+      </>
     );
   return (
     <div className="workflow-home">
+      {refusal}
       {sessions.capacity && (
         <p role="alert" className="workflow-capacity">
           Eight workflows already have unsaved or unresolved changes. Continue

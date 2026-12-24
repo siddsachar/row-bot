@@ -41,9 +41,26 @@ export function createBuddySessions(controller: ClientController) {
     const generation = controller.getSnapshot().projection?.generation;
     return generation && `${generation.generation_id}:${generation.status}`;
   };
+  // While it runs, Buddy's status is read at the fast pace throughout.
+  const running = () => {
+    const current = controller.getSnapshot();
+    const status = current.projection?.generation?.status;
+    return status === 'running' || status === 'stopping'
+      ? (current.selectedConversationId ?? null)
+      : null;
+  };
   let activity = controller.getSnapshot().activity;
   let generation = turn();
+  let holding: string | null = running();
+  const follow = () => {
+    const now = running();
+    if (now === holding) return;
+    if (holding) entries.get(holding)?.hold(false);
+    holding = now;
+    if (holding) entries.get(holding)?.hold(true);
+  };
   const stopFollowing = controller.subscribe(() => {
+    follow();
     const current = controller.getSnapshot();
     const now = turn();
     if (current.activity === activity && now === generation) return;
@@ -79,6 +96,7 @@ export function createBuddySessions(controller: ClientController) {
         guard,
       );
       entries.set(conversation, session);
+      if (conversation === holding) session.hold(true);
       return session;
     },
     hasRetained: () =>

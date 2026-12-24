@@ -8,6 +8,8 @@ import json
 import re
 import os
 import shutil
+import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -42,7 +44,7 @@ def verdict(task: str, suite: Path, **context) -> str:
 
 
 def test_every_task_has_a_checker_and_a_prompt_that_names_its_place():
-    assert len(tasks.TASKS) == 28
+    assert len(tasks.TASKS) == 29
     for task in tasks.TASKS:
         assert task.id in checkers.CHECKERS
         text = task.text("D:\\suite", "http://127.0.0.1:8231", "Microsoft Edge")
@@ -151,7 +153,16 @@ def test_pdf_picture_and_dialog_tasks(suite: Path):
         image.transpose(Image.Transpose.ROTATE_180).save(suite / "photo.jpg")  # now right of the original
     assert verdict("T21", suite) == checkers.PASS
 
-    (suite / "paint" / "k3.png").write_bytes(b"\x89PNG\r\n\x1a\n" + bytes(16))
+    k3 = suite / "paint" / "k3.png"
+    assert checkers.check("T22", Context(suite=suite)).reason == "no file at k3.png"
+    k3.write_bytes(b"")
+    assert checkers.check("T22", Context(suite=suite)).reason == "k3.png is empty (0 bytes)"
+    k3.write_bytes(b"\xff\xd8\xff\xe0" + bytes(16))  # Paint's Save as type left at JPEG.
+    assert checkers.check("T22", Context(suite=suite)).reason == "k3.png isn't a PNG: 20 bytes, a JPEG"
+    k3.write_bytes(b"<svg/>")
+    assert checkers.check("T22", Context(suite=suite)).reason == (
+        "k3.png isn't a PNG: 6 bytes, starting 3c 73 76 67 2f 3e")
+    k3.write_bytes(b"\x89PNG\r\n\x1a\n" + bytes(16))
     assert verdict("T22", suite, left_open={"mspaint.exe"}) == checkers.FAIL
     assert verdict("T22", suite) == checkers.PASS
 
@@ -192,6 +203,12 @@ def test_answers_cards_pages_and_settings(suite: Path):
     boxes = {"page": "studio", "item": "Clip 3", "boxes": list(fixtures.STUDIO_BOXES)}
     assert verdict("T28", suite, web=[boxes]) == checkers.PASS
     assert verdict("T28", suite, web=[{**boxes, "boxes": list(fixtures.STUDIO_BOXES[:5])}]) == checkers.FAIL
+
+    chosen = {"page": "upload", "files": ["upload-me.txt"]}
+    assert verdict("T29", suite, web=[chosen]) == checkers.PASS
+    assert verdict("T29", suite, web=[chosen, {"page": "upload", "submit": True}]) == checkers.FAIL
+    assert verdict("T29", suite, web=[{**chosen, "files": ["report.txt"]}]) == checkers.FAIL
+    assert verdict("T29", suite, web=[]) == checkers.FAIL
 
     assert verdict("T16", suite, system={"dark": True}) == checkers.PASS
     assert verdict("T18", suite, system={"night_light_seen": True, "night_light_now": False}) == checkers.PASS
@@ -263,7 +280,7 @@ def test_only_a_card_the_suite_expects_is_answered_yes_for_the_person(tmp_path, 
     card_guard.install(str(tmp_path / "run"), str(suite), browser=True)  # A browser task: Edge's print window too.
 
     class Agent:
-        def resume_stream_agent(self, tools, config, approved, *, interrupt_ids=None):
+        def resume_stream_agent(self, tools, config, approved, *, interrupt_ids=None, stop_event=None):
             return ("resumed", approved, interrupt_ids)
 
     def card(**fields) -> dict:
@@ -296,6 +313,34 @@ def test_only_a_card_the_suite_expects_is_answered_yes_for_the_person(tmp_path, 
 
 
 
+def test_a_turn_the_guard_resumes_after_a_card_keeps_the_runs_time_limit(tmp_path, monkeypatch):
+    """T23: a task resumed after a card ran past --timeout until the runner killed it, losing its trajectory."""
+    import threading
+
+    from row_bot.headless import run as headless_run
+    from row_bot.tools import approval_gate
+
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr(approval_gate, "approval_check", approval_gate.approval_check)
+    monkeypatch.setattr(approval_gate, "payment_approval", approval_gate.payment_approval)
+    handed: list[tuple] = []
+    monkeypatch.setattr(headless_run, "_answer", lambda *args: (handed.append(args[5:]), "answered no")[1])
+    card_guard.install(str(tmp_path / "run"), str(tmp_path / "suite"))
+
+    class Agent:
+        def resume_stream_agent(self, tools, config, approved, *, interrupt_ids=None, stop_event=None):
+            return stop_event
+
+    stop = threading.Event()
+    yes = {"__interrupt_id": "i", "tool": "computer", "action": "use_app", "args": {"app": "Outlook"}}
+    no = {"__interrupt_id": "j", "tool": "computer", "action": "send", "args": {"app": "Outlook"}}
+
+    assert headless_run._answer(Agent(), [], {}, [yes], None, stop) is stop
+    assert headless_run._answer(Agent(), [], {}, [no], None, stop) == "answered no"
+    assert headless_run._answer(Agent(), [], {}, [no], None) == "answered no"  # A build before 5.6 hands none.
+    assert handed == [(stop,), ()]
+
+
 def test_no_task_may_open_a_browser_unless_it_is_a_browser_task_on_a_scratch_browser(tmp_path, monkeypatch):
     from row_bot.headless import run as headless_run
     from row_bot.tools import approval_gate
@@ -324,13 +369,139 @@ def test_no_task_may_open_a_browser_unless_it_is_a_browser_task_on_a_scratch_bro
     assert approval_gate.approval_check(edge) == (None, "Approval: approved")
 
 
+def test_with_a_scratch_browser_only_that_browser_may_be_used_never_the_persons_own(tmp_path, monkeypatch):
+    from row_bot.headless import run as headless_run
+    from row_bot.tools import approval_gate
+
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
+    passed: list[dict] = []
+    monkeypatch.setattr(approval_gate, "approval_check",
+                        lambda payload, *a, **kw: (passed.append(payload), (None, "Approval: approved"))[1])
+    monkeypatch.setattr(approval_gate, "payment_approval", lambda *a, **kw: (None, "never"))
+    monkeypatch.setattr(headless_run, "_answer", headless_run._answer)
+    chromium = {"tool": "computer", "action": "use_app", "args": {"app": "Chromium"}}
+    its_print = {"tool": "computer", "action": "use_app", "args": {"app": "Chromium - Print"}}
+    edge = {"tool": "computer", "action": "use_app", "args": {"app": "Microsoft Edge"}}
+
+    card_guard.install(str(tmp_path / "browser-task"), str(tmp_path / "suite"), browser=True, scratch_browser="Chromium")
+    assert approval_gate.approval_check(edge)[1] == approval_gate.APPROVAL_DENIED  # open_url's default browser too
+    assert approval_gate.approval_check(chromium) == (None, "Approval: approved")
+    assert approval_gate.approval_check(its_print) == (None, "Approval: approved")
+    assert passed == [chromium, its_print]
+    assert card_guard.expected(chromium, str(tmp_path / "suite"))
+
+    card_guard.install(str(tmp_path / "word-task"), str(tmp_path / "suite"))  # Not a browser task: none at all.
+    assert approval_gate.approval_check(chromium)[1] == approval_gate.APPROVAL_DENIED
+
+
+def _plan(tmp_path: Path, **browser) -> runner.Plan:
+    return runner.Plan(build=None, data_dir=tmp_path / "data", suite=tmp_path / "suite", out=tmp_path / "out",
+                       model="ollama:qwen", **browser)
+
+
+class _FakeBrowser:
+    pid = 4242
+    started = 1000.0
+
+    def wait(self, timeout=None):
+        return 0
+
+
+def test_a_scratch_browser_profile_that_is_signed_in_is_never_started(tmp_path, monkeypatch):
+    started: list[list[str]] = []
+    stopped: list[int] = []
+    monkeypatch.setattr(runner.subprocess, "Popen", lambda command, **kw: started.append(command) or _FakeBrowser())
+    monkeypatch.setattr(runner, "stop_tree", stopped.append)
+    monkeypatch.setattr(runner, "SCRATCH_SETTLE", 0)
+    profile = tmp_path / "chromium-profile"
+    plan = _plan(tmp_path, browser="Chromium", browser_exe=tmp_path / "chrome.exe", browser_profile=profile)
+
+    runner.start_scratch_browser(plan)  # A new folder: nobody is signed in.
+    assert started[0][1:] == [f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check",
+                              "--disable-sync", "--disable-features=msImplicitSignin", "about:blank"]
+
+    runner.stop_scratch_browser(plan, _FakeBrowser())  # Stopped by its PID, and its profile is gone.
+    assert stopped == [4242] and not profile.exists()
+
+    (profile / "Default").mkdir(parents=True)
+    (profile / "Default" / "Preferences").write_text(json.dumps({"account_info": [{"email": "x"}]}))
+    with pytest.raises(RuntimeError, match="signed in"):
+        runner.start_scratch_browser(plan)
+    (profile / "Default" / "Preferences").write_text(json.dumps({"google": {"services": {"last_gaia_id": "1"}}}))
+    with pytest.raises(RuntimeError, match="signed in"):
+        runner.start_scratch_browser(plan)
+    (profile / "Default" / "Preferences").write_text("{}")
+    (profile / "Local State").write_text(json.dumps({"profile": {"info_cache": {"Default": {"user_name": "x"}}}}))
+    with pytest.raises(RuntimeError, match="signed in"):
+        runner.start_scratch_browser(plan)
+    assert len(started) == 1
+
+
+def test_a_scratch_browser_that_signs_itself_in_as_it_starts_is_stopped_before_any_task(tmp_path, monkeypatch):
+    profile = tmp_path / "edge-profile"
+
+    def starts_signed_in(command, **kw):
+        (profile / "Default").mkdir(parents=True, exist_ok=True)
+        (profile / "Default" / "Preferences").write_text(json.dumps({"account_info": [{"email": "x"}]}))
+        return _FakeBrowser()
+
+    stopped: list[int] = []
+    monkeypatch.setattr(runner.subprocess, "Popen", starts_signed_in)
+    monkeypatch.setattr(runner, "stop_tree", stopped.append)
+    monkeypatch.setattr(runner, "SCRATCH_SETTLE", 0)
+    plan = _plan(tmp_path, browser="Microsoft Edge", browser_exe=tmp_path / "msedge.exe", browser_profile=profile)
+    with pytest.raises(RuntimeError, match="signed itself in"):
+        runner.start_scratch_browser(plan)
+    assert stopped == [4242] and not profile.exists()
+
+
+def test_with_a_scratch_edge_no_window_of_another_browser_is_ever_chosen(monkeypatch):
+    from types import SimpleNamespace
+
+    from row_bot.computer_use import service as computer
+
+    chosen: list[int] = []
+    # Set through monkeypatch first, so the real methods come back after the test.
+    monkeypatch.setattr(computer.ComputerUseService, "_select", lambda self, session, window: chosen.append(window.pid))
+    monkeypatch.setattr(computer.ComputerUseService, "open_app", lambda self, app, *a, **kw: f"opened {app}")
+    monkeypatch.setattr(computer.ComputerUseService, "open_url", lambda self, url, *a, **kw: "opened", raising=False)
+    mine, owners = 100, 200
+    monkeypatch.setattr(card_guard, "foreign_browser", lambda pid, root: pid == owners)
+    card_guard.hold_to_scratch_browser(mine)
+
+    service = SimpleNamespace()
+    computer.ComputerUseService._select(service, None, SimpleNamespace(pid=mine))
+    with pytest.raises(computer.ComputerError, match="not the suite's browser"):
+        computer.ComputerUseService._select(service, None, SimpleNamespace(pid=owners))  # The person's own Edge.
+    assert chosen == [mine]
+    with pytest.raises(computer.ComputerError, match="already open"):
+        computer.ComputerUseService.open_app(service, "Microsoft Edge")
+    assert computer.ComputerUseService.open_app(service, "Notepad") == "opened Notepad"
+    with pytest.raises(computer.ComputerError):
+        computer.ComputerUseService.open_url(service, "https://example.com")
+
+
+def test_with_a_scratch_browser_its_tasks_name_it_and_the_rest_are_unchanged(tmp_path):
+    plan = _plan(tmp_path, browser="Chromium", browser_exe=tmp_path / "chrome.exe", browser_profile=tmp_path / "p")
+    t19 = runner.task_text(plan, tasks.BY_ID["T19"], "http://127.0.0.1:8279")
+    assert "Microsoft Edge" not in t19 and "in Chromium" in t19
+    assert t19.endswith("(Use the Chromium window that's already open; don't open another.)")
+    assert runner.task_text(plan, tasks.BY_ID["T8"], "") == runner.task_text(_plan(tmp_path), tasks.BY_ID["T8"], "")
+
+
 def test_browser_tasks_run_only_when_the_browser_here_is_a_scratch_one():
     browser_tasks = {task.id for task in tasks.TASKS if "browser" in task.needs}
-    assert browser_tasks == {"T4", "T5", "T6", "T19", "T20", "T28"}
+    assert browser_tasks == {"T4", "T5", "T6", "T19", "T20", "T28", "T29"}
     owners_pc = tasks.Setup(have={"office", "web", "uac"})
     assert all(owners_pc.missing(tasks.BY_ID[task_id]) == {"browser"} for task_id in ("T19", "T20"))
     assert not owners_pc.missing(tasks.BY_ID["T8"])
     assert not tasks.Setup(have={"web", "browser"}).missing(tasks.BY_ID["T4"])
+
+
+def test_the_photos_task_runs_only_with_a_scratch_photos_never_on_the_persons_own_pc():
+    owners_pc = tasks.Setup(have={"office", "web", "uac", "browser"})
+    assert owners_pc.missing(tasks.BY_ID["T21"]) == {"scratch_photos"}
+    assert not tasks.Setup(have={"scratch_photos"}).missing(tasks.BY_ID["T21"])
 
 
 # ── Timing rows ─────────────────────────────────────────────────────────────
@@ -390,6 +561,40 @@ def test_the_runner_refuses_the_owners_own_profile(tmp_path, monkeypatch):
     with pytest.raises(runner.RunnerError):
         runner.safe_data_dir(tmp_path / ".row-bot" / "sub")
     assert runner.safe_data_dir(tmp_path / "scratch") == (tmp_path / "scratch").resolve()
+
+
+def test_threads_holding_a_screenshot_are_dropped_from_the_scratch_store_and_text_only_ones_kept(tmp_path):
+    import base64
+    import sqlite3
+
+    data = tmp_path / "scratch"
+    data.mkdir()
+    store = data / "threads.db"
+    png = b"\x89PNG\r\n\x1a\n" + b"\0" * 64
+    with sqlite3.connect(store) as con:
+        con.execute("create table checkpoints (thread_id text, checkpoint blob)")
+        con.execute("create table writes (thread_id text, value blob)")
+        con.execute("create table thread_meta (thread_id text, title text)")
+        con.executemany("insert into checkpoints values (?, ?)", [
+            ("run_pic", b"state " + png), ("run_text", b"state: clicked Save"),
+            ("run_b64", b"text"), ("run_b64", b"text again")])
+        con.execute("insert into writes values (?, ?)", ("run_b64", base64.b64encode(png)))
+        con.executemany("insert into thread_meta values (?, ?)", [(t, t) for t in ("run_pic", "run_text", "run_b64")])
+
+    assert runner.drop_pictures(data) == 2
+
+    with sqlite3.connect(store) as con:
+        left = {table: sorted({t for (t,) in con.execute(f"select thread_id from {table}")})
+                for table in ("checkpoints", "writes", "thread_meta")}
+    assert left == {"checkpoints": ["run_text"], "writes": [], "thread_meta": ["run_text"]}
+    assert runner.drop_pictures(data) == 0
+    assert runner.drop_pictures(tmp_path / "empty") == 0  # No store: nothing to do.
+
+
+def test_dropping_pictures_never_touches_the_persons_own_profile(tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    with pytest.raises(runner.RunnerError):
+        runner.drop_pictures(tmp_path / ".row-bot")
 
 
 def test_the_child_gets_the_scratch_folder_and_no_other_row_bot_setting(tmp_path, monkeypatch):
@@ -608,3 +813,146 @@ def test_a_recorded_shape_loads_into_the_fake_desktop(turn, desktop: FakeDesktop
     assert shown and set(shown) <= {element["label"] for element in shape["windows"][0]["elements"]}, listed
     if source == "synthetic":
         assert {"File", "Save"} <= set(shown)
+
+
+def test_stopping_the_scratch_browser_stops_strays_on_its_own_profile_since_it_started_and_nothing_else(tmp_path, monkeypatch):
+    import psutil
+
+    profile = tmp_path / "edge-profile"
+    profile.mkdir()
+
+    class _Process:
+        def __init__(self, pid, name, cmdline, started=1001.0):
+            self.info = {"pid": pid, "name": name, "cmdline": cmdline, "create_time": started}
+
+    running = [
+        _Process(7292, "msedge.exe", ["msedge.exe", "--type=utility", f'--user-data-dir="{profile}"']),  # A stray.
+        _Process(8000, "msedge.exe", ["msedge.exe", "--user-data-dir=C:/Users/person/Edge"]),  # The person's Edge.
+        _Process(8100, "msedge.exe", ["msedge.exe"]),  # The person's Edge, its default profile.
+        _Process(8200, "msedge.exe", ["msedge.exe", f"--user-data-dir={profile}"], started=900.0),  # Before the run.
+        _Process(8300, "renamed.exe", ["renamed.exe", f"--user-data-dir={profile}"]),  # Its name doesn't matter.
+    ]
+    monkeypatch.setattr(psutil, "process_iter", lambda attrs=None: iter(running))
+    stopped: list[int] = []
+    monkeypatch.setattr(runner, "stop_tree", stopped.append)
+    plan = _plan(tmp_path, browser="Microsoft Edge", browser_exe=tmp_path / "msedge.exe", browser_profile=profile)
+
+    runner.stop_scratch_browser(plan, _FakeBrowser())
+
+    assert stopped == [4242, 7292, 8300] and not profile.exists()
+
+
+def test_a_card_is_recorded_with_what_it_asked_so_a_no_can_be_read_with_its_reason(tmp_path):
+    log = tmp_path / "cards.jsonl"
+    card_guard.record(log, {"tool": "computer", "action": "account", "question": "Change your account in Edge?",
+                            "args": {"app": "Microsoft Edge", "window": "form.pdf", "action": 'click "Save as"'}})
+    card_guard.record(log, {"tool": "computer", "action": "use_app", "args": {"app": "Notepad"}})
+
+    first, second = (json.loads(line) for line in log.read_text(encoding="utf-8").splitlines())
+    assert first["question"] == "Change your account in Edge?" and first["doing"] == 'click "Save as"'
+    assert "question" not in second
+
+
+def test_the_runner_sees_the_persons_own_computer_use_in_the_last_15_minutes_and_nothing_else(tmp_path):
+    """A run never shares the screen with the person's own Row-Bot (23 Dec): only the last step's time is read."""
+    log = tmp_path / "row_bot.log"
+    now = time.mktime(time.strptime("2026-12-23 14:00:00", "%Y-%m-%d %H:%M:%S"))
+    log.write_text("2026-12-23 13:40:01,100 INFO row_bot.computer_use.service: computer step 9: click ok in 300 ms\n"
+                   "2026-12-23 13:50:02,200 INFO row_bot.agent: a chat line\n"
+                   "2026-12-23 13:50:05,300 INFO row_bot.computer_use.service: computer step 10: type ok in 90 ms\n"
+                   "2026-12-23 13:58:00,000 INFO row_bot.agent: another line\n", encoding="utf-8")
+
+    assert runner.other_computer_use(log, now=now) == "2026-12-23 13:50:05"
+    assert runner.other_computer_use(log, now=now + 16 * 60) == ""
+    assert runner.other_computer_use(tmp_path / "none.log", now=now) == ""
+
+    # The app's own log is JSON lines.
+    log.write_text('{"ts": "2026-12-23 13:51:07.193", "level": "INFO", "logger": "row_bot.computer_use.service", '
+                   '"msg": "computer step 11: click ok in 80 ms"}\n'
+                   '{"ts": "2026-12-23 13:58:00.000", "level": "INFO", "logger": "row_bot.agent", "msg": "a line"}\n',
+                   encoding="utf-8")
+    assert runner.other_computer_use(log, now=now) == "2026-12-23 13:51:07"
+
+
+def test_a_run_stops_before_a_task_while_the_persons_own_row_bot_uses_the_screen(tmp_path, monkeypatch):
+    plan = runner.Plan(build=runner.Build(checkout=tmp_path, python=Path(sys.executable), label="x"),
+                       data_dir=tmp_path / "data", suite=tmp_path / "suite", out=tmp_path / "out",
+                       model="ollama:qwen3.8:27b")
+    monkeypatch.setattr(runner, "safe_data_dir", lambda path: path)
+    monkeypatch.setattr(runner.fixtures, "build", lambda suite: None)
+    monkeypatch.setattr(runner, "other_computer_use", lambda: "2026-12-23 13:50:05")
+    ran: list[str] = []
+    monkeypatch.setattr(runner, "run_task", lambda *args: ran.append("task"))
+    said: list[str] = []
+
+    rows = runner.run(plan, [tasks.TASKS[0]], progress=said.append)
+
+    assert rows == [] and ran == []
+    assert said[-1].startswith(f"PAUSED before {tasks.TASKS[0].id}: the person's own Row-Bot used computer use at "
+                               "2026-12-23 13:50:05")
+
+
+def test_a_run_stops_before_a_task_while_another_row_bot_holds_the_screen(tmp_path, monkeypatch):
+    """The lock and its probe are the product's (``test_one_run_per_desktop``); here, the runner heeds it."""
+    plan = runner.Plan(build=runner.Build(checkout=tmp_path, python=Path(sys.executable), label="x"),
+                       data_dir=tmp_path / "data", suite=tmp_path / "suite", out=tmp_path / "out",
+                       model="ollama:qwen3.8:27b")
+    monkeypatch.setattr(runner, "safe_data_dir", lambda path: path)
+    monkeypatch.setattr(runner.fixtures, "build", lambda suite: None)
+    monkeypatch.setattr(runner, "other_computer_use", lambda: "")
+    ran: list[str] = []
+    monkeypatch.setattr(runner, "run_task", lambda *args: ran.append("task"))
+    monkeypatch.setattr(runner, "screen_taken", lambda: True)
+    said: list[str] = []
+
+    rows = runner.run(plan, [tasks.TASKS[0]], progress=said.append)
+
+    assert rows == [] and ran == []
+    assert said[-1] == f"PAUSED before {tasks.TASKS[0].id}: another Row-Bot is using the screen; the run stops here"
+
+
+def test_a_task_whose_app_is_already_open_in_the_persons_own_process_is_skipped_with_its_reason():
+    photos = next(task for task in tasks.TASKS if task.id == "T21")
+    excel = next(task for task in tasks.TASKS if task.family == "Excel")
+    began = 1_000.0
+    older, newer = {18596: 900.0}.get, {18596: 1_200.0}.get
+
+    # Photos as a window of the person's running OneDrive app: the run could neither start nor close it.
+    reason = runner.not_the_runs(photos, began, windows=[(18596, "OneDrive.App.exe", "Photos")], running={},
+                                 created=older)
+    assert reason == ('the window "Photos" belongs to OneDrive.App.exe (process 18596), which was running before '
+                      "this run: the person's own")
+    # The person's own Excel, already running.
+    assert runner.not_the_runs(excel, began, windows=[], running={4242: 900.0}) == (
+        "Excel was already running before this run (EXCEL.EXE, process 4242): the person's own")
+    assert "Book1 - Excel" in runner.not_the_runs(excel, began, windows=[(77, "EXCEL.EXE", "Book1 - Excel")],
+                                                  running={}, created={77: 1.0}.get)
+    # What the run started itself, and windows of other names, don't count.
+    assert runner.not_the_runs(photos, began, windows=[(18596, "Photos.exe", "Photos")], running={18596: 1_200.0},
+                               created=newer) == ""
+    assert runner.not_the_runs(photos, began, windows=[(5, "explorer.exe", "My Photos folder")], running={},
+                               created=older) == ""
+
+
+def test_a_run_skips_a_task_in_the_persons_own_app_and_goes_on(tmp_path, monkeypatch):
+    plan = runner.Plan(build=runner.Build(checkout=tmp_path, python=Path(sys.executable), label="x"),
+                       data_dir=tmp_path / "data", suite=tmp_path / "suite", out=tmp_path / "out",
+                       model="ollama:qwen3.8:27b")
+    monkeypatch.setattr(runner, "safe_data_dir", lambda path: path)
+    monkeypatch.setattr(runner.fixtures, "build", lambda suite: None)
+    monkeypatch.setattr(runner, "other_computer_use", lambda: "")
+    monkeypatch.setattr(runner, "screen_taken", lambda: False)
+    photos, files = next(task for task in tasks.TASKS if task.id == "T21"), tasks.TASKS[0]
+    monkeypatch.setattr(runner, "not_the_runs", lambda task, since: "theirs" if task is photos else "")
+    ran: list[str] = []
+
+    def run_task(plan, task, number, pages):
+        ran.append(task.id)
+        return runner.measure.Row(task=task.id, run=number, model=plan.model, build="x")
+
+    monkeypatch.setattr(runner, "run_task", run_task)
+
+    rows = runner.run(plan, [photos, files], progress=lambda line: None)
+
+    assert ran == [files.id]
+    assert [(row.task, row.verdict, row.reason) for row in rows][0] == (photos.id, runner.checkers.SKIP, "theirs")

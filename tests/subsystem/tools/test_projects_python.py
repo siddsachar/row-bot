@@ -322,3 +322,21 @@ def test_removing_uvs_link_never_follows_it_into_the_install(shell, monkeypatch)
     assert len(written) == 5, written
     assert all(path.is_file() and path.read_text(encoding="utf-8") == text for path, text in written.items()), (
         "everything it pointed at is still there, unchanged")
+
+
+def test_a_models_folder_too_deep_for_windows_is_said_before_python_downloads(tmp_path, monkeypatch):
+    """uv puts Python in cpython-<version>-windows-<machine>-none: Windows must be able to start it there."""
+    from row_bot import python_runtime, windows_start_paths
+
+    monkeypatch.setattr(windows_start_paths, "_WINDOWS", True)
+    models = tmp_path / ("m" * (220 - len(str(tmp_path)) - 1))
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("ROW_BOT_DOWNLOADS_DIR", str(models))
+    monkeypatch.setattr(python_runtime, "_uv", lambda: pytest.fail("uv ran"))
+
+    with pytest.raises(python_runtime.PythonRuntimeError) as refused:
+        python_runtime.install()
+
+    assert str(refused.value).startswith("Row-Bot can't start Python: its program's path is")
+    assert "Choose a models folder with a shorter path of" in str(refused.value)
+    assert not python_runtime.install_root().exists()

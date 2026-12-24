@@ -114,9 +114,12 @@ export default function useNewChat() {
     setFirstPrompt(null);
     setCreatingChat(true);
     // Typed in the open chat while this one is on its way: it moves to the new
-    // chat's composer, and the open chat keeps the draft it had (F17).
+    // chat's composer, and the open chat keeps the draft it had (F17). Only
+    // what was written here moves: a draft the open chat read back from the
+    // server meanwhile (it was still loading after a page load) stays its own.
     const from = controller.getSnapshot().selectedConversationId;
     const before = from ? controller.getDraft(from) : null;
+    const editsBefore = from ? controller.draftEdits(from) : 0;
     const selection = controller.getSelectionVersion();
     const instance = state.handshake?.instance_id;
     const session = state.handshake?.client_session_id;
@@ -145,6 +148,7 @@ export default function useNewChat() {
       if (from && before && from !== conversationId && !firstMessage.trim()) {
         const now = controller.getDraft(from);
         if (
+          controller.draftEdits(from) !== editsBefore &&
           now.text !== before.text &&
           now.text.trim() &&
           !controller.getDraft(conversationId).text.trim()

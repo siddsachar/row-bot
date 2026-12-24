@@ -9,6 +9,7 @@
     "provider_id": {
       "enum": [
         "codex",
+        "chatgpt_siwc",
         "xai_oauth"
       ],
       "title": "Provider Id",

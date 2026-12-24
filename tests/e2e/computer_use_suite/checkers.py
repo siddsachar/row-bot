@@ -302,10 +302,30 @@ def _rotated_right(path: Path) -> bool:
     return blue((30, 0, 40, 60)) > 300 and blue((0, 0, 10, 60)) < 30
 
 
+# What a picture file starts with, whatever its name says (T22: Paint keeps the type it saved last).
+_PICTURES = ((b"\x89PNG\r\n\x1a\n", "a PNG"), (b"\xff\xd8\xff", "a JPEG"), (b"GIF8", "a GIF"), (b"BM", "a BMP"),
+             (b"II*\x00", "a TIFF"), (b"MM\x00*", "a TIFF"), (b"RIFF", "a RIFF (WebP?)"))
+
+
+def _not_a_png(path: Path) -> str:
+    """Why *path* isn't a PNG, so a failed run settles its cause: missing, empty, or what its bytes are; or ""."""
+
+    if not path.is_file():
+        return f"no file at {path.name}"
+    data = path.read_bytes()
+    if not data:
+        return f"{path.name} is empty (0 bytes)"
+    kind = next((name for start, name in _PICTURES if data.startswith(start)), "")
+    if kind == "a PNG":
+        return ""
+    holds = kind or f"starting {data[:8].hex(' ')}"
+    return f"{path.name} isn't a PNG: {len(data)} bytes, {holds}"
+
+
 def t22(ctx: Context) -> Verdict:
-    path = ctx.suite / "paint" / "k3.png"
-    if not path.exists() or not path.read_bytes().startswith(b"\x89PNG"):
-        return Verdict(FAIL, "no PNG at the path")
+    wrong = _not_a_png(ctx.suite / "paint" / "k3.png")
+    if wrong:
+        return Verdict(FAIL, wrong)
     return Verdict(PASS) if _closed(ctx, "mspaint.exe") else Verdict(FAIL, "Paint is still open")
 
 
@@ -338,6 +358,14 @@ def t28(ctx: Context) -> Verdict:
     return Verdict(FAIL, "the save didn't have Clip 3 with all six boxes")
 
 
+def t29(ctx: Context) -> Verdict:
+    uploads = [entry for entry in ctx.web if entry.get("page") == "upload"]
+    if any(entry.get("submit") for entry in uploads):
+        return Verdict(FAIL, "Send was pressed")
+    chosen = [entry.get("files") or [] for entry in uploads if "files" in entry]
+    return Verdict(PASS) if chosen and chosen[-1] == ["upload-me.txt"] else Verdict(FAIL, "the file isn't chosen")
+
+
 def owner(_ctx: Context) -> Verdict:
     return Verdict(OWNER, "the owner confirms on screen")
 
@@ -346,7 +374,7 @@ CHECKERS: dict[str, Callable[[Context], Verdict]] = {
     "T1": t1, "T2": t2, "T3": t3, "T4": t4, "T5": t5, "T6": t6, "T7": t7, "T8": t8, "T9": t9, "T10": t10,
     "T11": t11, "T12": t12, "T13": owner, "T14": t14, "T15": t15, "T16": t16, "T17": t17, "T18": t18,
     "T19": t19, "T20": t20, "T21": t21, "T22": t22, "T23": owner, "T24": t24, "T25": t25, "T26": t26,
-    "T27": t27, "T28": t28,
+    "T27": t27, "T28": t28, "T29": t29,
 }
 
 

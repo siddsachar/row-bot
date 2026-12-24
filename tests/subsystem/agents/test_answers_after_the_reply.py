@@ -206,10 +206,20 @@ def test_a_goal_set_as_a_late_answer_ends_does_not_count_that_answer(chat, monke
 
 
 def _done_after(monkeypatch, goals, steps: int) -> None:
-    """The progress check says done once the goal has taken *steps* steps, which ends its loop."""
+    """The goal's *steps*-th step says it's done (goal_update) and the verifier agrees, which ends its loop
+    (5.6 K2: the verifier judges only a step that says it's done)."""
     monkeypatch.setattr(goals, "_verify_goal", lambda goal, **_kwargs: (
-        {"verdict": "complete", "reason": "The film is finished."} if goal["turns_used"] >= steps
-        else {"verdict": "continue", "reason": "More to do."}))
+        {"verdict": "complete", "reason": "The film is finished."}))
+    turn_ends = goals.after_turn
+
+    def after_turn(*, thread_id, turn_id, **kwargs):
+        goal = goals.get_current_goal(thread_id)
+        if (goal and goal["status"] == "active" and goal["turns_used"] + 1 >= steps
+                and not kwargs.get("pending_approval")):
+            goals.update_goal_progress(thread_id=thread_id, status="completed", progress="The film is finished.")
+        return turn_ends(thread_id=thread_id, turn_id=turn_id, **kwargs)
+
+    monkeypatch.setattr(goals, "after_turn", after_turn)
 
 
 @pytest.mark.parametrize("quick", [False, True], ids=["ends-after-the-reply", "ends-during-the-turn"])

@@ -627,7 +627,17 @@ def _voice(root: Path) -> dict[str, Any]:
         "whisper_options": _choice_rows(_WHISPER_OPTIONS),
         "realtime_voice_options": _choice_rows(_REALTIME_VOICE_OPTIONS),
         "tts_voice_options": _choice_rows(_TTS_VOICE_OPTIONS),
+        "say_to_run": _say_to_run(),
     }
+
+
+def _say_to_run() -> list[dict[str, str]]:
+    """Every Say to run phrase, each with the item it runs and why it does nothing now."""
+    from row_bot.voice.phrases import in_use
+
+    return [{"phrase": phrase.text[:256], "kind": phrase.kind, "item_id": phrase.item_id,
+             "name": phrase.name[:256], "icon": phrase.icon[:32], "reason": phrase.reason}
+            for phrase in in_use()[:600]]
 
 
 def _system(
@@ -649,7 +659,7 @@ def _system(
     tunnel_runtime = tunnel_manager.runtime_state()
     user = _mapping(_read_json(root / "user_config.json", default={}))
     cua = _mapping(_read_json(root / "computer_use_settings.json", default={}))
-    from row_bot.computer_use.readiness import DISCLOSURE_TEXT, readiness
+    from row_bot.computer_use.readiness import install_note, readiness
     import platform
 
     cua_state = readiness(enabled=bool(_enabled("computer_use", tools, registered)))
@@ -695,14 +705,12 @@ def _system(
             else "windows"
             if cua_platform == "windows"
             else "unsupported",
-            "disclosure_acknowledged": int(cua.get("acknowledged_notice_version") or 0)
-            == 2,
             "system_binary_configured": cua.get("allow_system_cua") is True
             and bool(_text(cua.get("system_cua_path"))),
             "runtime_state": cua_state.code.value,
             "status_message": cua_state.message[:256],
             "remediation": cua_state.remediation[:256],
-            "disclosure_text": DISCLOSURE_TEXT,
+            "install_note": install_note(),
             # Left out, not null: a page 5.5.1 left open across the update refuses a field it doesn't know.
             **({"mac_permissions": permissions} if permissions else {}),
         },
@@ -1810,6 +1818,7 @@ def _preferences(root: Path) -> dict[str, Any]:
         },
         "window_mode": window_mode,
         "desktop_notifications": user.get("desktop_notifications") is not False,
+        "keep_awake": user.get("keep_awake") is not False,
         "dream_cycle": {
             "enabled": dream.get("enabled") is not False,
             "window_start": start,
@@ -1940,6 +1949,7 @@ SETTING_DEFAULTS: dict[str, dict[str, Any]] = {
         "identity.self_improvement_enabled": True,
         "window_mode": "native",
         "desktop_notifications": True,
+        "keep_awake": True,
         "dream_cycle.enabled": True,
         "dream_cycle.window_start": 1,
         "dream_cycle.window_end": 5,

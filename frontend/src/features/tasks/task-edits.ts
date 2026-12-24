@@ -45,6 +45,13 @@ export const DEFINITE_TASK_REFUSALS: ReadonlySet<string> = new Set([
   'task_settings_too_large',
   'task_time_passed',
   'task_trigger_cycle',
+  'say_to_run_invalid',
+  'say_to_run_too_long',
+  'say_to_run_filler',
+  'say_to_run_end_voice',
+  'say_to_run_answer',
+  'say_to_run_run_control',
+  'say_to_run_taken',
   'task_trigger_target_unavailable',
 ]);
 

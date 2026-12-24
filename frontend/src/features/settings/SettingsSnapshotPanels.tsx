@@ -11,7 +11,6 @@ import {
   ExternalLink,
   Calculator,
   CalendarClock,
-  Check,
   CheckCircle2,
   ChevronRight,
   Circle,
@@ -79,6 +78,7 @@ import { webPage } from '../shell/hosted-links';
 import { RuntimeContext } from '../../runtime';
 import SpeechModels, { useSpeechModels } from '../voice/SpeechModels';
 import { DeviceSettings, HotkeySetting } from '../voice/VoiceDevices';
+import SayToRunList from '../voice/SayToRunList';
 import { appPwaClient } from '../../pwa/client';
 import type { ClientPlatform } from '../../platform';
 import { writeClipboardText } from '../../platform/clipboard';
@@ -2648,6 +2648,7 @@ export function VoiceSnapshotPanel({
           />
         </SettingsGroup>
       )}
+      <SayToRunList phrases={snapshot.say_to_run ?? []} />
       <SettingsGroup
         title="Microphone and speaker"
         anchor="devices"
@@ -3489,7 +3490,7 @@ export function SystemSnapshotPanel({
           />
         </SettingsGroup>
       </SettingsAdvanced>
-      {cu.available && cu.disclosure_acknowledged && (
+      {cu.available && (
         <SettingsDangerZone>
           <DangerAction
             title="Remove Cua Driver"
@@ -3603,7 +3604,7 @@ function BrowserComputerSetup({
                 }
               />
             )}
-            {cu.available && cu.disclosure_acknowledged && (
+            {cu.available && (
               <details className="settings-divided settings-system-detail">
                 <summary>Use your own Cua Driver</summary>
                 <p className="settings-help">
@@ -3637,7 +3638,7 @@ function BrowserComputerSetup({
 type ComputerUse = SettingsSnapshot['system']['computer_use'];
 /** Where computer use's setup stands, read from the snapshot alone. */
 export type ComputerUseStep =
-  'accept' | 'turn_on' | 'install' | 'allow' | 'check' | 'ready';
+  'turn_on' | 'install' | 'allow' | 'check' | 'ready';
 const NEEDS_INSTALL = new Set([
   'not_installed',
   'version_mismatch',
@@ -3647,7 +3648,6 @@ function bothAllowed({ mac_permissions: permissions }: ComputerUse): boolean {
   return Boolean(permissions?.accessibility && permissions.screen_recording);
 }
 export function computerUseStep(computer: ComputerUse): ComputerUseStep {
-  if (!computer.disclosure_acknowledged) return 'accept';
   // Readiness says "off" before it looks for Cua, so turning on comes first.
   if (computer.enabled !== true) return 'turn_on';
   if (NEEDS_INSTALL.has(computer.runtime_state)) return 'install';
@@ -3663,7 +3663,6 @@ export function computerUseStep(computer: ComputerUse): ComputerUseStep {
   return computer.runtime_state === 'ready' ? 'ready' : 'check';
 }
 const STEP_ORDER: ComputerUseStep[] = [
-  'accept',
   'turn_on',
   'install',
   'allow',
@@ -3707,10 +3706,10 @@ function useSettingsWatch(
 }
 
 /**
- * Computer use as three steps (audit #2): accept Cua's notice, turn on and
- * install, check. Each step is the existing reviewed action, run only by the
- * person's click; the full notice is the reviewed text, word for word. Once
- * ready it is the Computer use switch and a test. Shared with the chat's
+ * Computer use as two steps (three on a Mac): turn on and install, check.
+ * Each step is the existing reviewed action, run only by the person's click;
+ * the line next to Install says which Cua Driver and that its telemetry is
+ * off (S12). Once ready it is the Computer use switch and a test. Shared with the chat's
  * setup card, so it needs nothing from the Settings page but its mutation.
  */
 export function ComputerUseSetup({
@@ -3817,34 +3816,6 @@ export function ComputerUseSetup({
       className="access-steps computer-use-steps"
       aria-label="Set up computer use"
     >
-      <li className="access-step" data-state={state('accept')}>
-        <h4>Accept Cua's notice</h4>
-        {step === 'accept' && (
-          <>
-            <p className="settings-help">
-              Computer use runs on the open-source Cua Driver. Row-Bot switches
-              off Cua's own usage reporting, so Cua sends nothing about how you
-              use it.
-            </p>
-            <Disclosure
-              summary="Read the full notice"
-              className="computer-use-notice"
-            >
-              <p className="settings-help">{computer.disclosure_text}</p>
-            </Disclosure>
-            <ReviewedSettingsAction
-              mutation={mutation}
-              field="computer_use.disclosure_acknowledged"
-              label="Accept the Cua Driver notice"
-              text="Accept"
-              icon={<Check size={16} aria-hidden />}
-              variant="primary"
-              description="Accepts the Cua Driver notice."
-              presentation="button"
-            />
-          </>
-        )}
-      </li>
       <li className="access-step" data-state={installing}>
         <h4>Turn on and install</h4>
         {step === 'turn_on' && (
@@ -3861,7 +3832,11 @@ export function ComputerUseSetup({
         )}
         {step === 'install' && (
           <>
-            <p className="settings-help">{computer.status_message}</p>
+            <p className="settings-help">
+              {computer.runtime_state === 'not_installed'
+                ? computer.install_note
+                : `${computer.status_message} ${computer.install_note}`}
+            </p>
             <ReviewedSettingsAction
               mutation={mutation}
               field="computer_use.install"
@@ -7468,8 +7443,10 @@ export function ToolOffering({
         />
       </SettingsGroup>
       <p className="settings-help">
-        Built-in tools are always offered. Offering every tool at once can slow
-        replies when many apps are connected.
+        Built-in tools are always there to use: a few that follow up on
+        something, like checking a running command, are offered once it exists.
+        Offering every tool at once can slow replies when many apps are
+        connected.
       </p>
     </SettingsAdvanced>
   );
@@ -7895,6 +7872,29 @@ function NotificationsGroup({
   );
 }
 
+/** Keep going's one setting (5.6 K3); a hosted server has no computer to keep awake. */
+function KeepGoingGroup({
+  snapshot,
+  mutation,
+}: {
+  snapshot: SettingsSnapshot['preferences'];
+  mutation: SettingsMutationIO;
+}) {
+  const place = usePlace();
+  if (place.kind === 'hosted') return null;
+  return (
+    <SettingsGroup title="Keep going" anchor="keep-going">
+      <SwitchSetting
+        mutation={mutation}
+        field="keep_awake"
+        label="Keep the computer awake"
+        hint="While Row-Bot keeps going and the computer is plugged in. The screen still turns off."
+        value={snapshot.keep_awake !== false}
+      />
+    </SettingsGroup>
+  );
+}
+
 function PreferencesPage({
   snapshot,
   mutation,
@@ -7980,6 +7980,7 @@ function PreferencesPage({
         />
       </SettingsGroup>
       <NotificationsGroup snapshot={snapshot} mutation={mutation} />
+      <KeepGoingGroup snapshot={snapshot} mutation={mutation} />
       <SettingsGroup title="Overnight tidy-up" anchor="dream-cycle">
         <NotificationsLink
           icon={<MoonStar size={16} aria-hidden />}

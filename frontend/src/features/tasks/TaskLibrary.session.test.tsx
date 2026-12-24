@@ -191,6 +191,27 @@ it('opens a new workflow in the full-page editor and resumes its draft after unm
   act(() => taskEditSessions.dispose());
 });
 
+it('says when the workflow editor could not open, and stops saying it once one opens', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const { taskEditSessions, application } = harness();
+  const view = render(application());
+  await screen.findByText('No workflows yet');
+
+  act(() => void taskEditSessions.open('settings', ''));
+
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'Couldn’t open the workflow editor. Try again.',
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'New workflow' }));
+  expect(screen.getByRole('form', { name: 'Create task' })).toBeVisible();
+  expect(
+    screen.queryByText('Couldn’t open the workflow editor. Try again.'),
+  ).toBeNull();
+  view.unmount();
+  act(() => taskEditSessions.dispose());
+  warn.mockRestore();
+});
+
 it('edits a saved workflow in the same full-page editor as New (B253)', async () => {
   const { taskEditSessions, application, taskEditor } = harness([
     {
@@ -420,6 +441,24 @@ const DIGEST: TaskSummary = {
   agent_profile_id: 'builtin:row_bot_default',
   approval_mode: 'approve',
 };
+
+it('on a phone says so when a link to fix a workflow’s folder could not open its settings', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const media = onPhone();
+  const { taskEditSessions, application } = harness();
+  const view = render(
+    application(`/?tab=workflows&workflow=${'x'.repeat(129)}&fix=folder`),
+  );
+
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Couldn’t open the workflow editor. Try again.',
+  );
+  expect(warn).toHaveBeenCalledWith('task_editor_refused:invalid');
+  view.unmount();
+  act(() => taskEditSessions.dispose());
+  media.restore();
+  warn.mockRestore();
+});
 
 it('on a phone lists workflows as rows and opens a ?workflow= link as its sheet (C2)', async () => {
   const media = onPhone();

@@ -180,6 +180,7 @@ _SEND = _rx(
 )
 _DELETE = _rx(
     r"delete(?: \w+)?|remove(?: \w+)?|erase|discard|empty (?:trash|bin)|"
+    r"move to (?:the )?(?:trash|bin|recycle bin|wastebasket)|recycle|"
     r"clear (?:all|history|data)|cancel (?:my |the |this )?(?:subscription|order|booking|appointment|plan|"
     r"membership|account|claim|policy|cover)|close (?:my |this )?account|unsubscribe|deactivate|terminate"
 )
@@ -195,6 +196,9 @@ _GENERIC_SUBMIT = _rx(r"confirm|continue|next|submit|done|ok|proceed|finish|comp
 _SEARCH = _rx(r"search|find|filter|look ?up|go to")
 _CLICKABLE_ROLES = frozenset({"button", "link", "menuitem", "menuitemcheckbox", "menuitemradio", "tab", "option",
                               "checkbox", "radio", "switch", "generic", ""})
+# Ticking a box or picking a choice sends or books nothing: the button that commits the form does. A switch may
+# still pay, delete or change an account the moment it flips (autopay, "Delete my data" on a settings page).
+_TOGGLE_ROLES = frozenset({"checkbox", "radio", "switch", "menuitemcheckbox", "menuitemradio"})
 
 
 def classify(
@@ -249,6 +253,8 @@ def _consequence(action: str, control: str, role: str, page: PageFacts, site: st
         _SAVE.search(name) and _SETTINGS_PAGE.search(_words(urlparse(page.url).path, page.title))
     ):
         return Consequence("account", site, shown)
+    if role in _TOGGLE_ROLES:
+        return None
     if _BOOK.search(name):
         return Consequence("book", site, shown) if page.shows_price else None
     if _SEND.search(name) and not page.search_form:

@@ -9,11 +9,9 @@ an approval pause, and a message the person queued goes first. Its prompt is
 stored as an internal input whose public text is a short note ("Goal · turn 3
 of 10"), so the transcript explains why the assistant continues.
 
-Pending follow-ups live in memory: a restart drops them. Goals that were
-working when Row-Bot closed come back paused with one notice, and the person
-resumes them (decision D4, ``goals.settle_interrupted_goals``). Only after a
-restart Row-Bot caused does a goal take its next turn from its last saved state
-by itself (``continue_goals_after_restart``).
+Pending follow-ups live in memory: a restart drops them. A Keep going run left
+working takes its next step from its last saved state once Row-Bot is ready,
+after any restart (5.6 K3, ``continue_goals_after_restart``).
 
 A turn stopped by a provider's rate or usage limit makes the goal wait and
 continue by itself when the provider said when the limit resets; without a
@@ -118,6 +116,11 @@ _HANDS_OVER = re.compile(
     r"|your call|say the word|up to you)\b",
     re.IGNORECASE)
 _TAIL_CHARS = 400  # Of the reply's end: where a "next I'll" that ends the turn is.
+
+
+def hands_over(reply: str) -> bool:
+    """The reply's end asks the person something or leaves the next move to them."""
+    return bool(_HANDS_OVER.search(str(reply or "").strip()[-_TAIL_CHARS:]))
 
 
 def stopped_on_next_step(reply: str) -> bool:
@@ -701,16 +704,16 @@ def _next_goal_turn(service: Any, conversation_id: str, decision: Any, *, after:
 
 
 def start_goal_turn(service: Any, conversation_id: str, goal: dict[str, Any], *,
-                    initial: bool) -> None:
+                    initial: bool, note: str = "") -> None:
     """Begin working on a goal now, or right after the running turn; a goal whose check is pending (Row-Bot
-    closed while it ran) runs its check instead (B3)."""
+    closed while it ran) runs its check instead (B3). *note* is the line the chat shows for the step."""
     from row_bot import goals
     if not initial and goal.get("check_state") == "pending":
         start_goal_check(service, conversation_id, goal)
         return
     prompt = (goals.build_initial_goal_prompt(goal) if initial
               else goals.build_continuation_prompt(goal))
-    followup = Followup(kind="goal", prompt=prompt, note=goal_note(goal),
+    followup = Followup(kind="goal", prompt=prompt, note=note or goal_note(goal),
                         goal_id=str(goal.get("id") or ""))
     if service.registry.active(conversation_id):
         schedule(conversation_id, followup)
@@ -721,22 +724,21 @@ def start_goal_turn(service: Any, conversation_id: str, goal: dict[str, Any], *,
                               verdict="paused", expected_revision=int(goal.get("revision") or 0))
 
 
-def continue_goals_after_restart(service: Any) -> int:
-    """After a restart Row-Bot caused, goals left working go on from their last saved turn.
+CARRIED_ON_NOTE = "Carried on after Row-Bot restarted"
 
-    Their next turn gets the continuation prompt with the saved progress; a goal
-    waiting for an approval keeps waiting for it. After a normal launch nothing
-    starts here: start-up paused the goals with one notice and the person
-    resumes them (decision D4, ``goals.settle_interrupted_goals``), as it
-    always pauses channel goals.
+
+def continue_goals_after_restart(service: Any) -> int:
+    """After any restart, a normal launch included, Keep going runs left working carry on from their last
+    saved step, saying so in the chat (5.6 K3).
+
+    Their next step gets the continuation prompt with the saved progress. A run resting on a wait stays
+    resting (the wait wakes it), and one waiting for an approval keeps waiting for it. Channel goals pause at
+    start-up (``goals.settle_interrupted_goals``).
     """
     from row_bot import goals
-    from row_bot.application.startup_state import last_exit_was_app_initiated
-    if not last_exit_was_app_initiated():
-        return 0
     goals_left = goals.goals_left_working()
     for goal in goals_left:
-        start_goal_turn(service, str(goal["thread_id"]), goal, initial=False)
+        start_goal_turn(service, str(goal["thread_id"]), goal, initial=False, note=CARRIED_ON_NOTE)
     return len(goals_left)
 
 
@@ -794,7 +796,7 @@ def continue_after_computer_use_setup(service: Any) -> str:
 
     Computer use is checked first, as the setup card's Check does: that is what the restart was for. The
     chat: once, and only when the person pressed Restart in setup moments ago, it is just as it was then
-    and computer use is ready now. The turn is an ordinary one: Cua's notice, Ask's approvals and every
+    and computer use is ready now. The turn is an ordinary one: Ask's approvals and every
     other ask still come first. Returns the chat ("" for none).
     """
     from row_bot import threads

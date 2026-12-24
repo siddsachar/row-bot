@@ -434,6 +434,18 @@ def _key_service(sandbox_id: str) -> str:
     return service_name_for(_folder(sandbox_id) / "data")
 
 
+def _unused_name(base: str) -> str:
+    """A name no sandbox has yet, for one the person didn't name: *base*, else "*base* 2", "*base* 3"…
+    A name the person typed is kept as typed."""
+    taken = {item.name.casefold() for item in list_sandboxes()}
+    number = 1
+    name = base
+    while name.casefold() in taken:
+        number += 1
+        name = f"{base[:60 - len(str(number)) - 1]} {number}"
+    return name
+
+
 def create(name: str, pack: str = "empty", *, approval: str = "", model: str = "",
            sign_ins: list[str] | tuple[str, ...] = ()) -> Sandbox:
     """A new sandbox, seeded with its pack; it starts with ``start``. Its new chats start at *approval*
@@ -453,8 +465,9 @@ def create(name: str, pack: str = "empty", *, approval: str = "", model: str = "
     offered = {item["provider_id"] for item in offered_sign_ins()} if chosen else set()
     if not set(chosen) <= offered:
         raise SandboxError("A sandbox can use only your sign-ins listed here.")
+    typed = re.sub(r"\s+", " ", str(name or "")).strip()[:60]
     sandbox = Sandbox(sandbox_id=f"box-{uuid.uuid4().hex[:8]}",
-                      name=re.sub(r"\s+", " ", str(name or "")).strip()[:60] or _DEFAULT_NAME.get(pack, PACKS[pack]),
+                      name=typed or _unused_name(_DEFAULT_NAME.get(pack, PACKS[pack])),
                       pack=pack,
                       created_at=time.time(), approval=_level(approval), sign_ins=tuple(chosen))
     _seed(sandbox)

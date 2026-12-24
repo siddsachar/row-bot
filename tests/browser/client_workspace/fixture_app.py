@@ -644,12 +644,17 @@ import io as _io  # noqa: E402
 from langgraph.errors import GraphBubbleUp as _GraphBubbleUp  # noqa: E402
 
 from row_bot.computer_use import readiness as _cu_readiness  # noqa: E402
+from row_bot.computer_use import screen_lock as _cu_screen_lock  # noqa: E402
 from tests.fixtures.fake_desktop import (  # noqa: E402
     FakeBar as _FakeBar,
     FakeControl as _FakeControl,
     FakeDesktop as _FakeDesktop,
     FakeWindow as _FakeWindow,
 )
+
+# The fixture's computer use runs on a fake desktop: it never takes the real desktop's lock (the person's own
+# Row-Bot may hold it), and fixtures running side by side never share one.
+_cu_screen_lock.NAME = f"RowBot-ComputerUse-fixture-{os.getpid()}"
 
 _N12B: dict = {"ready": None, "desktop": None, "before": None, "mac": None}
 _N12B_PENDING: dict[str, dict] = {}
@@ -662,9 +667,10 @@ def _n12b_readiness(*, enabled=None):
     code = _N12B["ready"]
     if code is None:
         return _original_cu_readiness(enabled=enabled)
-    messages = {"ready": "Cua Driver is ready.", "not_installed": "Cua Driver is not installed."}
+    messages = {"ready": "Cua Driver is ready.", "not_installed": "Cua Driver is not installed.",
+                "version_mismatch": "Row-Bot now uses a newer Cua Driver. Install it to carry on."}
     return _cu_readiness.CuaReadiness(_cu_readiness.ReadinessCode(code), messages.get(code, code),
-                                      version="0.20.0", executable="cua-driver")
+                                      version="0.64.4", executable="cua-driver")
 
 
 _cu_readiness.readiness = _n12b_readiness
@@ -771,8 +777,7 @@ def _n12b_reset() -> None:
 
     desktop = _N12bDesktop(windows=[_n12b_edge()], apps={2501: "Microsoft Edge"})
     if _N12B["before"] is None:  # What other specs see, put back by restore.
-        _N12B["before"] = (_cu_readiness.disclosure_acknowledged(), _original_tool_enabled("computer_use"))
-    _cu_readiness.acknowledge_disclosure()  # Computer use is set up on this (fake) desktop.
+        _N12B["before"] = _original_tool_enabled("computer_use")
     if module._SERVICE is not None:
         module._SERVICE.stop()
     service = module.ComputerUseService(
@@ -798,7 +803,7 @@ def n12b_reset(x_fixture_token: str = Header(default="")) -> dict:
 
 @app.post("/__n12b_fixture/restore")
 def n12b_restore(x_fixture_token: str = Header(default="")) -> dict:
-    """Computer use as it was before the N12-B spec: its notice, its switch and no session."""
+    """Computer use as it was before the N12-B spec: its switch and no session."""
     from row_bot.computer_use import service as module
 
     predecessor._authorize(x_fixture_token)
@@ -806,10 +811,7 @@ def n12b_restore(x_fixture_token: str = Header(default="")) -> dict:
         module._SERVICE.stop()
         module._SERVICE = None
     if _N12B["before"] is not None:
-        acknowledged, enabled = _N12B["before"]
-        if not acknowledged:
-            _cu_readiness.cancel_disclosure()
-        _tool_registry.set_enabled("computer_use", enabled)
+        _tool_registry.set_enabled("computer_use", _N12B["before"])
     if _N12B["mac"] is not None:
         _N12B["mac"].undo()
     _N12B.update(desktop=None, ready=None, before=None, mac=None)
@@ -818,12 +820,12 @@ def n12b_restore(x_fixture_token: str = Header(default="")) -> dict:
 
 
 @app.post("/__n12b_fixture/settings")
-def n12b_settings(x_fixture_token: str = Header(default="")) -> dict:
-    """Computer use set up and on, as Settings › Browser and computer use shows it."""
+def n12b_settings(x_fixture_token: str = Header(default=""), ready: str = "ready") -> dict:
+    """Computer use on, as Settings › Browser and computer use shows it: set up (READY "ready"), or an older Cua
+    Driver after an update ("version_mismatch"), waiting for Install."""
     predecessor._authorize(x_fixture_token)
-    _cu_readiness.acknowledge_disclosure()
     _tool_registry.set_enabled("computer_use", True)
-    _N12B["ready"] = "ready"
+    _N12B["ready"] = ready if ready in {"ready", "version_mismatch"} else "ready"
     return {"ready": True}
 
 
@@ -852,25 +854,21 @@ def n12b_mac_permissions(x_fixture_token: str = Header(default=""), on: str = ""
     return {"ready": True}
 
 
-_CU_SETUP: dict[str, tuple[bool, bool] | None] = {"before": None}
+_CU_SETUP: dict[str, bool | None] = {"before": None}
 
 
 @app.post("/__cu_setup_fixture/{action}")
 def cu_setup_fixture(action: str, x_fixture_token: str = Header(default="")) -> dict:
-    """'fresh': computer use not set up (its notice not accepted, off), for the chat's setup card; 'restore': as before."""
+    """'fresh': computer use not set up (off), for the chat's setup card; 'restore': as before."""
     import row_bot.tools.computer_use_tool  # noqa: F401  (registers the Computer use tool)
 
     predecessor._authorize(x_fixture_token)
     if action == "fresh":
         if _CU_SETUP["before"] is None:
-            _CU_SETUP["before"] = (_cu_readiness.disclosure_acknowledged(), _original_tool_enabled("computer_use"))
-        _cu_readiness.cancel_disclosure()
+            _CU_SETUP["before"] = _original_tool_enabled("computer_use")
         _tool_registry.set_enabled("computer_use", False)
     elif _CU_SETUP["before"] is not None:
-        acknowledged, enabled = _CU_SETUP["before"]
-        if acknowledged:
-            _cu_readiness.acknowledge_disclosure()
-        _tool_registry.set_enabled("computer_use", enabled)
+        _tool_registry.set_enabled("computer_use", _CU_SETUP["before"])
         _CU_SETUP["before"] = None
     return {"ok": True}
 
@@ -2526,7 +2524,7 @@ def _s6_fake_git() -> None:
 
 
 class _S6Docker:
-    """Docker as Prepare sandbox sees it, with an install that takes a while."""
+    """Docker as Prepare container sees it, with an install that takes a while."""
 
     def __init__(self, image_present: bool) -> None:
         import threading
@@ -2648,7 +2646,7 @@ def s6_link_out(x_fixture_token: str = Header(default="")) -> dict:
 
 @app.post("/__s6_fixture/sandbox")
 def s6_sandbox(body: dict, x_fixture_token: str = Header(default="")) -> dict:
-    """The conversation's code folder becomes a Python project in the Docker sandbox, with a fake Docker."""
+    """The conversation's code folder becomes a Python project run in a container, with a fake Docker."""
     predecessor._authorize(x_fixture_token)
     from row_bot.developer import sandbox_prepare, storage
 
@@ -2739,7 +2737,7 @@ def s6_reset(x_fixture_token: str = Header(default="")) -> dict:
 
 
 def _s6_stream(text: str, config: dict):
-    """A sandbox test run that couldn't start: pytest isn't installed there (F18)."""
+    """A container test run that couldn't start: pytest isn't installed there (F18)."""
     from row_bot.developer.runtime import CommandResult
     from row_bot.developer.sandbox import ApprovalDecision
     from row_bot.tools.developer_tool import _command_text
@@ -2751,23 +2749,34 @@ def _s6_stream(text: str, config: dict):
         result = CommandResult(command="python -m pytest", cwd="/workspace", returncode=1, stdout="",
                                stderr="/usr/local/bin/python: No module named pytest",
                                decision=ApprovalDecision("allow", "The project's detected commands run in the "
-                                                         "sandbox without asking."),
+                                                         "container without asking."),
                                execution_mode="docker", sandbox_backend="docker")
         content = _command_text(result, tool_name="developer_run_detected_test")
         steps = [("developer_run_detected_test", {"command": "pytest"}, lambda: (content, []))]
         yield from _s3_steps(thread, identity, steps)
         yield from _natural_final(call, thread, (
-            "The tests couldn't run: pytest isn't installed in the sandbox, and its network is off. "
-            "Prepare the sandbox to install the project's test tools, then I'll run them again."), "s6")
+            "The tests couldn't run: pytest isn't installed in the container, and its network is off. "
+            "Prepare the container to install the project's test tools, then I'll run them again."), "s6")
     finally:
         call["quiesced"] = True
 
 
 def _goal_verifier(goal, _context):
-    """A goal's second step completes it; the first asks for one more."""
-    if int(goal.get("turns_used") or 0) >= 2:
-        return {"verdict": "complete", "reason": "Fixture goal: both steps are done."}
-    return {"verdict": "continue", "reason": "Fixture goal: one more step."}
+    """Asked only when a step says the goal is done (5.6 K2): it agrees."""
+    return {"verdict": "complete", "reason": "Fixture goal: both steps are done."}
+
+
+def _goal_step_reports(thread_id: str) -> None:
+    """What a goal step says with goal_update: the first a step forward, the second that it's done."""
+    from row_bot import goals as goal_owner
+
+    current = goal_owner.get_current_goal(thread_id)
+    if not current or current.get("status") != "active":
+        return
+    if int(current.get("turns_used") or 0) >= 1:
+        goal_owner.update_goal_progress(thread_id=thread_id, status="completed", progress="Both steps are done.")
+    else:
+        goal_owner.update_goal_progress(thread_id=thread_id, progress="Fixture goal: the first step is done.")
 
 
 # ── N7: Several X accounts, named on every post ────────────────────────────
@@ -4469,9 +4478,10 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         yield from _s2_stream(text, config)
         return
     if (text.startswith("[Goal mode started]") or text.startswith("[Goal continuation]")) and "approval" not in text:
-        # One goal step finishes at once; the real goal owner counts it and
-        # the scripted verifier (_goal_verifier) decides what happens next.
+        # One goal step finishes at once, saying what it did; the real goal owner counts it, and the
+        # scripted verifier (_goal_verifier) judges the step that says it's done.
         call = predecessor._record("submit", config, "goal-step")
+        _goal_step_reports(call["conversation_id"])
         try:
             yield from _natural_final(call, call["conversation_id"], "Goal step done.", "goal")
         finally:
@@ -6464,6 +6474,60 @@ def sb4_chatgpt_sign_in(on: int = 1, x_fixture_token: str = Header(default="")) 
     return {"ready": True}
 
 
+
+@app.post("/__c1_fixture/chatgpt-both")
+def c1_chatgpt_both(official: int = 1, x_fixture_token: str = Header(default="")) -> dict:
+    """ChatGPT's two ways in, both signed in (C1): synthetic Codex and official sign-ins in the in-memory keychain,
+    the official one with one listed model and its plan notice still unread; ``official=0``: Codex only."""
+    sb4_chatgpt_sign_in(1, x_fixture_token)
+    from row_bot.providers import chatgpt_siwc
+    from row_bot.providers.config import update_provider_config
+    from row_bot.providers.models import ModelInfo, TransportMode
+    from row_bot import models as model_lists
+    from row_bot.providers import codex
+    from row_bot.providers.catalog import model_info_to_cache_entry
+    # Codex's list as its refresh saves it, without the network: its chat models (codex.list_codex_model_infos)
+    # and, beside them, the image model its list leaves out (models._fetch_codex_models).
+    infos = codex.list_codex_model_infos_for_status()
+    codex._save_codex_catalog_cache(infos)
+    infos = [*infos, *model_lists._documented_media_model_infos("codex", {info.model_id for info in infos})]
+    model_lists._replace_provider_cloud_cache_entries(
+        "codex", {info.selection_ref: model_info_to_cache_entry(info) for info in infos})
+    if not official:
+        update_provider_config(lambda cfg: cfg.setdefault("providers", {}).pop("chatgpt_siwc", None))
+        return {"ready": True}
+
+    chatgpt_siwc.save_chatgpt_siwc_oauth_tokens(chatgpt_siwc.SIWCTokenSet(
+        access_token="synthetic-browser-official-access", refresh_token="synthetic-browser-official-refresh",
+        id_token="synthetic-browser-official-id", expires_at="2030-01-01T00:00:00+00:00",
+        client_id="oaiapp_synthetic_browser", subject="synthetic-browser-subject", scopes=chatgpt_siwc.SIWC_SCOPES))
+    chatgpt_siwc._save_catalog_cache([ModelInfo(
+        provider_id="chatgpt_siwc", model_id="gpt-5.5", display_name="GPT-5.5", context_window=272000,
+        transport=TransportMode.OPENAI_RESPONSES, tool_calling=True, streaming=True,
+        risk_label="subscription")])
+    update_provider_config(lambda cfg: cfg["providers"]["chatgpt_siwc"].pop("notice_seen", None))
+    return {"ready": True}
+
+
+@app.post("/__c1_fixture/chatgpt-off")
+def c1_chatgpt_off(x_fixture_token: str = Header(default="")) -> dict:
+    """Undoes what ``chatgpt-both`` adds to the Codex sign-in it reuses: the official way in and the lists it saved.
+    Specs share one server, and a later one's Models catalog would otherwise open on Codex's few models first."""
+    predecessor._authorize(x_fixture_token)
+    from row_bot import models as model_lists
+    from row_bot.providers.config import CONFIG_PATH, update_provider_config
+    if not Path(CONFIG_PATH).resolve().is_relative_to(predecessor.DATA.resolve()):
+        raise HTTPException(status_code=403, detail="Synthetic data scope required")
+
+    def unlisted(cfg: dict) -> None:
+        providers = cfg.setdefault("providers", {})
+        providers.pop("chatgpt_siwc", None)
+        if isinstance(providers.get("codex"), dict):
+            providers["codex"].pop("catalog_cache", None)
+    update_provider_config(unlisted)
+    model_lists._replace_provider_cloud_cache_entries("codex", {}, allow_empty=True)
+    return {"ready": True}
+
 @app.post("/__sb4_fixture/sandboxes/clear")
 def sb4_sandboxes_clear(x_fixture_token: str = Header(default="")) -> dict:
     """No sandbox left: each sandboxes spec makes its own, and one a failed test left would show twice in the next."""
@@ -6512,6 +6576,9 @@ def p4_subscriptions(x_fixture_token: str = Header(default="")) -> dict:
         return SimpleNamespace()
     flows = SubscriptionFlows(client_factory=lambda _guard: Client(), listener=listener)
     def module(provider):
+        if provider == 'chatgpt_siwc':  # Its account actions (Got it, Sign out) run as they are; no sign-in here.
+            from row_bot.providers import chatgpt_siwc
+            return chatgpt_siwc
         real = {'codex': codex, 'xai_oauth': xai_oauth}[provider]
         synthetic = SimpleNamespace(**{name: getattr(real, name) for name in dir(real) if not name.startswith('__')})
         flow = SimpleNamespace(verification_uri='https://example.invalid/device' if provider == 'codex' else None,
@@ -7158,10 +7225,11 @@ def _e1_save_endpoint() -> None:
 
 
 @app.post("/__e1_fixture/local-runtime/{state}")
-def e1_local_runtime(state: str, done: float = 0.0, failure: str = "", found: str = "",
+def e1_local_runtime(state: str, done: float = 0.0, failure: str = "", found: str = "", fits: int | None = None,
                      x_fixture_token: str = Header(default="")) -> dict:
     """fresh: nothing downloaded; downloading (done GB); installed: Qwen3.8 27B 2-bit ready; found: only
-    ``found``; restore: unavailable and nothing found. ``found=lmstudio`` lists LM Studio as running."""
+    ``found``; restore: unavailable and nothing found. ``found=lmstudio`` lists LM Studio as running.
+    failed: ``failure`` is the reason, ``fits`` its fits_characters (a folder path too long for Windows)."""
     predecessor._authorize(x_fixture_token)
     from row_bot.providers import custom
 
@@ -7175,7 +7243,8 @@ def e1_local_runtime(state: str, done: float = 0.0, failure: str = "", found: st
         _e1_state.update(state="installed", installed=[_E1_PICK], failure=None)
         _e1_save_endpoint()
     elif state == "failed":
-        _e1_state.update(state="failed", failure={"reason": failure or "network"})
+        _e1_state.update(state="failed", failure={"reason": failure or "network",
+                                                  **({"fits_characters": fits} if fits is not None else {})})
     elif state == "restore":
         _e1_state.update(state="unavailable", done=0, installed=[], failure=None, found=[])
         if custom.get_custom_endpoint("llamacpp") is not None:
@@ -8847,7 +8916,8 @@ _L3B_CHAT = "l3b-policies"
 
 
 def _l3b_change(kind: str, title: str, work: str, text: str, *, state: str, test: dict | None = None,
-                status: str = "draft", slot: str = "", why: dict | None = None, never: bool = False) -> str:
+                status: str = "draft", slot: str = "", why: dict | None = None, never: bool = False,
+                new_chats: int | None = None) -> str:
     from row_bot import evolution
 
     learning = {"issue": f"{work}:l3b-{title[:12]}", "attempt_id": None, "kind_of_work": work, "state": state,
@@ -8856,6 +8926,8 @@ def _l3b_change(kind: str, title: str, work: str, text: str, *, state: str, test
                                "imported": 0}}
     if test is not None:
         learning["test"] = test
+    if new_chats is not None:
+        learning["new_chats"] = new_chats
     payload = {"text": text, "kind_of_work": work, "learning": learning, **({"slot": slot} if slot else {})}
     return str(evolution.create_proposal(insight_ids=[], proposal_type=kind, title=title, rationale="Fixture.",
                                          status=status, payload=payload, dedupe=False)["id"])
@@ -8956,6 +9028,38 @@ def _l3b_too_small() -> None:
                 state="not_better", status="rejected", slot="guidance", test=test,
                 why={"chats": 8, "corrections": 8, "held_back": 4, "stops": 0, "retries": 0, "denials": 0,
                      "failures": 0, "imported": 0})
+
+
+def _l3b_too_small_gain() -> None:
+    """X10: a way of working that did better on 3 tasks from 3 chats, too few to tell a gain from chance, so it
+    waits under Testing (never Ready) until new chats like it come (Test now waits for them too); one that has 2 new
+    chats like it since, so Test now runs it on them; and a lesson Row-Bot saved for itself, queued to test, never
+    used by itself because Row-Bot saved it."""
+
+    from row_bot import knowledge_graph
+    from row_bot.learning import changes
+
+    def too_small(label: str) -> dict:
+        test = _l3b_test(label, 3, 0, 3, verdict="too_few", difference=1.0)
+        test["rows"] = test["rows"][:1]
+        test["too_small"] = True
+        test["own"]["clusters"] = 3
+        test["own_chats"] = 0
+        test["note"] = "Testing used 90K tokens · Small test, so expect some variation."
+        return test
+
+    why = {"chats": 3, "corrections": 3, "held_back": 3, "stops": 0, "retries": 0, "denials": 0, "failures": 0,
+           "imported": 0}
+    _l3b_change("behaviour", "Confirm the meeting room first", "tool_workflows",
+                "Before booking a meeting, check the room is free and say which room you booked.",
+                state="waiting_to_test", slot="tool_guidance", test=too_small("Tool workflows it hadn’t seen"),
+                why=why, new_chats=0)
+    _l3b_change("lesson", "Name the rota version", "document_lookups",
+                "When answering from the rota, say which version of it you used.", state="waiting_to_test",
+                test=too_small("Document lookups it hadn’t seen"), why=why, new_chats=2)
+    memory = knowledge_graph.save_entity("self_knowledge", "Browser: wait for the login form",
+                                         "Wait for the login form to finish loading before typing.")
+    changes.draft_saved_lesson(str(memory["id"]))
 
 
 # L-c: two of the person's skills, each with a skill edit Learning drafted against what it says.
@@ -9067,6 +9171,8 @@ def l3b_learning(action: str, x_fixture_token: str = Header(default="")) -> dict
         _l3b_saved_lesson()
     elif action == "too_small":
         _l3b_too_small()
+    elif action == "too_small_gain":
+        _l3b_too_small_gain()
     elif action == "restore":
         _l3b_restore()
     else:

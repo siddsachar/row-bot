@@ -23,6 +23,7 @@ they map into the model's picture by the inverse of the same mapping.
 from __future__ import annotations
 
 import io
+import math
 import re
 import time
 from collections.abc import Callable
@@ -40,6 +41,26 @@ _FIELD_ROLES = frozenset({"edit", "textfield", "textbox", "textarea", "combobox"
 # The controls list leads with fields and ends with list items, so a long file list never hides a dialog's
 # File name box (K3); the same group goes top to bottom, left to right.
 _ORDER = {"field": 0, "search field": 0, "dropdown": 0, "number field": 0, "item": 2, "cell": 2, "option": 2}
+
+_SHOWN_VALUE_CHARS = 40
+
+
+def _shows(element: CuaElement, words: str) -> str:
+    """What a dropdown shows now (`` = "Units"``), after its place: the item chosen, which a model choosing by keys
+    can't see otherwise. Never a field's typed words, nor a password's, code's or card's. After the place, so that
+    ``"label" x,y`` reads as before."""
+
+    if words != "dropdown" or element.password or secret_field(element.role, element.label):
+        return ""
+    value = " ".join(str(element.value or "").split())[:_SHOWN_VALUE_CHARS].rstrip().replace('"', "'")
+    return f' = "{value}"' if value else ""
+
+
+def role_words(role: str) -> str:
+    """The controls list's word for a role ("button", "field"), or "control"."""
+
+    return _ROLE_WORDS.get(role_of(role), "control")
+
 
 # Plain words for the roles the controls list names.
 _ROLE_WORDS = {
@@ -72,6 +93,8 @@ class Window:
     program: str = ""
     # False: on another desktop of a Mac (an app in full screen has its own), or minimized.
     on_screen: bool = True
+    # The process that shows it, as Cua names it ("PickerHost.exe"): the system's own windows go by it.
+    process: str = ""
 
     @property
     def shown(self) -> str:
@@ -101,6 +124,16 @@ class Scaling:
     border: tuple[float, float] = (0.0, 0.0)
 
 
+@dataclass(frozen=True)
+class Hit:
+    """What a click at a point lands on (:meth:`Shot.hit`)."""
+
+    on: Control | None  # the control under the point that the controls list names
+    near: Control | None  # else the nearest such control within the slop
+    under: Control | None  # whatever is under the point: that control, or a canvas, a document
+    nearest: tuple[str, tuple[int, int]] | None  # the nearest named control anywhere, and its middle, for words
+
+
 # Two pictures show the same place when this much around it (model pixels) differs less than this on average (of
 # 255): a blinking caret or a hover passes, a scrolled page doesn't.
 _ALIKE_REACH, _ALIKE_DIFFERENCE = 40, 6.0
@@ -126,6 +159,17 @@ class Shot:
     shown: tuple[int, int] = (0, 0)
     # What a dialog or a message box in it says (its plain text), for the model to read beside the controls.
     says: str = field(default="", repr=False)
+    # What the model needs to know about this picture: that it is of the app's menu in front, not of the window asked,
+    # or that it was cut from a picture of the window behind.
+    note: str = field(default="", repr=False)
+    # The revision of Cua's read this picture came with: Cua refuses an action planned on it once a later read has
+    # seen the window change (S2).
+    revision: int | None = field(default=None, repr=False)
+    # The driver's own picture, for a closer look (zoom).
+    native: bytes = field(default=b"", repr=False)
+    # The ids of a menu's items that opened inside the window since its picture before (``opened_menu``): listed
+    # first in the controls, in their own order, while the menu stays open.
+    opened: tuple[int, ...] = field(default=(), repr=False)
     _thumb: bytes | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
@@ -188,12 +232,13 @@ class Shot:
         right, bottom = self.from_screen(x + width, y + height)
         return left, top, right, bottom
 
-    def _hits(self, x: float, y: float) -> tuple[list[CuaElement], CuaElement | None]:
+    def _hits(self, x: float, y: float,
+              elements: tuple[CuaElement, ...] | None = None) -> tuple[list[CuaElement], CuaElement | None]:
         """The controls under a point, the smallest first, and the one a click there acts on (the smallest that a
-        click acts on, else the smallest)."""
+        click acts on, else the smallest). *elements*: another window's over this one (screen coordinates)."""
 
         hits: list[tuple[int, CuaElement]] = []
-        for element in self.elements:
+        for element in self.elements if elements is None else elements:
             left, top, right, bottom = self._box(element)
             if left <= x < right and top <= y < bottom and right > left and bottom > top:
                 hits.append(((right - left) * (bottom - top), element))
@@ -216,7 +261,43 @@ class Shot:
         if chosen is None:
             return None
         label = chosen.label or next((element.label for element in found if element.label), "")
-        return Control(role=chosen.role, label=label)
+        return Control(role=chosen.role, label=label, password=chosen.password)
+
+    def hit(self, x: float, y: float, slop: float, elements: tuple[CuaElement, ...] | None = None) -> "Hit":
+        """What a click at a point of this picture lands on, as Row-Bot can tell before it clicks (T3).
+
+        The control under the point that the controls list names; else the nearest such control within *slop*
+        (model pixels), which a click there may well press: Cua's hit test counts a box's edges and whole pixels,
+        and an app's own hit region can reach past the box it reports; else whatever is under the point (a canvas,
+        a document). *elements*: those of another window over this one (a menu), in screen coordinates.
+        """
+
+        found, chosen = self._hits(x, y, elements)
+        named = [element for element in (self.elements if elements is None else elements)
+                 if role_of(element.role) in _ROLE_WORDS]
+        on = chosen if chosen is not None and role_of(chosen.role) in _ROLE_WORDS else None
+        near: tuple[float, CuaElement] | None = None
+        nearest: tuple[float, CuaElement, tuple[int, int]] | None = None
+        for element in named:
+            left, top, right, bottom = self._box(element)
+            if right <= left or bottom <= top:
+                continue
+            distance = math.hypot(max(left - x, 0.0, x - (right - 1)), max(top - y, 0.0, y - (bottom - 1)))
+            if distance <= slop and (near is None or distance < near[0]):
+                near = (distance, element)
+            centre = (left + right) // 2, (top + bottom) // 2
+            if element.label and self.contains(*centre) and (nearest is None or distance < nearest[0]):
+                nearest = (distance, element, centre)
+
+        def control(element: CuaElement | None) -> Control | None:
+            if element is None:
+                return None
+            label = element.label or next((item.label for item in found if item.label), "")
+            return Control(role=element.role, label=label, password=element.password)
+
+        return Hit(on=control(on), near=None if on is not None or near is None else control(near[1]),
+                   under=control(chosen),
+                   nearest=None if nearest is None else (" ".join(nearest[1].label.split())[:60], nearest[2]))
 
     def shift_to(self, now: "Shot", point: tuple[float, float]) -> Callable[[float, float], tuple[float, float]] | None:
         """How points around *point* move from this picture to *now*, a later one of the same window: with the
@@ -248,10 +329,12 @@ class Shot:
         return ImageStat.Stat(difference).mean[0] < _ALIKE_DIFFERENCE
 
     def controls(self, budget: int) -> str:
-        """``button "Leak" 640,412; field "Postcode" 400,220`` within *budget* characters: an open dialog's
-        first and in their own order, as the rest of the window waits for it. Of two controls with one name the first
-        is listed, never a drop-down's own arrow: Windows calls that "Open", and the Open dialog has two."""
+        """``button "Leak" 640,412; field "Postcode" 400,220`` within *budget* characters: a menu that just opened
+        inside the window first (``opened``), then an open dialog's, each in their own order, as the rest of the
+        window waits for them. Of two controls with one name the first is listed, never a drop-down's own arrow:
+        Windows calls that "Open", and the Open dialog has two."""
 
+        opened = set(self.opened)
         drops = [self._box(element) for element in self.elements if role_of(element.role) == "combobox"]
 
         def arrow(element: CuaElement) -> bool:
@@ -263,8 +346,9 @@ class Shot:
 
         seen: set[tuple[str, str]] = set()
         rows: list[tuple[int, int, int, int, str]] = []
-        for element in sorted(self.elements, key=lambda item: (not item.in_dialog, arrow(item))):
-            words = _ROLE_WORDS.get(role_of(element.role))
+        for element in sorted(self.elements,
+                              key=lambda item: (item.index not in opened, not item.in_dialog, arrow(item))):
+            words = "password field" if element.password else _ROLE_WORDS.get(role_of(element.role))
             label = " ".join(str(element.label or "").split())[:60]
             if not words or not label or element.enabled is False:
                 continue
@@ -276,9 +360,9 @@ class Shot:
                 continue
             seen.add((words, label.casefold()))
             label = label.replace('"', "'")
-            place = ((0, len(rows), 0, 0) if element.in_dialog else
+            place = ((0, len(rows), 0, 0) if element.in_dialog or element.index in opened else
                      (1 if element.in_web_content else 2, _ORDER.get(words, 1), cy // 8, cx))
-            rows.append((*place, f'{words} "{label}" {cx},{cy}'))
+            rows.append((*place, f'[{element.index}] {words} "{label}" {cx},{cy}{_shows(element, words)}'))
         rows.sort(key=lambda row: row[:4])
         out: list[str] = []
         used = 0
@@ -290,6 +374,46 @@ class Shot:
         if len(out) < len(rows):
             out.append(f"{len(rows) - len(out)} more")
         return "; ".join(out)
+
+    def element(self, index: int) -> CuaElement | None:
+        """The control with this id in the picture's read of the window."""
+
+        return next((element for element in self.elements if element.index == index), None)
+
+    def centre(self, element: CuaElement) -> tuple[int, int] | None:
+        """Where a control's middle is in the model's picture, or None when it is outside the picture."""
+
+        left, top, right, bottom = self._box(element)
+        middle = (left + right) // 2, (top + bottom) // 2
+        return middle if right > left and bottom > top and self.contains(*middle) else None
+
+    def zoom(self, x1: float, y1: float, x2: float, y2: float) -> bytes:
+        """A closer look at part of the model's picture, from the driver's full-size one (as a JPEG, at most twice
+        the size it has on the screen), with password, code and card fields covered as in the picture."""
+
+        from PIL import Image, ImageDraw
+
+        left, right = sorted((max(0.0, min(x1, x2)), min(float(self.size[0]), max(x1, x2))))
+        top, bottom = sorted((max(0.0, min(y1, y2)), min(float(self.size[1]), max(y1, y2))))
+        if right - left < 4 or bottom - top < 4 or not self.native:
+            raise ValueError("empty")
+        with Image.open(io.BytesIO(self.native)) as source:
+            picture = source.convert("RGB")
+        across = self.shown[0] * picture.width / self.cua_size[0] / self.size[0]
+        down = self.shown[1] * picture.height / self.cua_size[1] / self.size[1]
+        draw = ImageDraw.Draw(picture)
+        for element in self.elements:
+            if element.password or secret_field(element.role, element.label):
+                box_left, box_top, box_right, box_bottom = self._box(element)
+                draw.rectangle((box_left * across, box_top * down, box_right * across, box_bottom * down),
+                               fill=(96, 104, 116))
+        part = picture.crop((round(left * across), round(top * down), round(right * across), round(bottom * down)))
+        scale = min(2.0, MODEL_MAX_WIDTH / part.width, MODEL_MAX_HEIGHT / part.height)
+        if scale != 1.0:
+            part = part.resize((max(1, round(part.width * scale)), max(1, round(part.height * scale))), Image.LANCZOS)
+        out = io.BytesIO()
+        part.save(out, "JPEG", quality=85)
+        return out.getvalue()
 
     def field_at(self, label: "re.Pattern[str]") -> tuple[int, int] | None:
         """Where a text field whose label matches is in the model's picture (its centre), or None."""
@@ -337,6 +461,88 @@ class Shot:
         return data
 
 
+# A menu's items, and the menu that holds them: what a click that opens a menu inside the window's own tree adds to
+# it (Office's ribbon flyouts, which are no window of their own), wherever the app draws them.
+_MENU_ITEM_ROLES = frozenset({"menuitem", "option"})
+_MENU_ROLES = frozenset({"menu", "popupmenu"})
+# How many of a menu's items the action's line names.
+MENU_NAMED = 8
+
+
+def _key(element: CuaElement) -> tuple[str, str]:
+    """A control as two pictures of one window both know it: its role and its words, wherever it is."""
+
+    return role_of(element.role), " ".join(str(element.label or "").split()).casefold()
+
+
+def _listed(shot: Shot, element: CuaElement) -> bool:
+    """Whether the controls list can name *element*: a named, enabled control of a listed role, inside the picture."""
+
+    if not element.label.strip() or element.enabled is False or role_of(element.role) not in _ROLE_WORDS:
+        return False
+    return shot.centre(element) is not None
+
+
+def _shown(shot: Shot) -> set[tuple[str, str]]:
+    """The controls a picture shows, by role and words: an app may keep a closed menu's items in its tree, out of
+    sight."""
+
+    return {_key(element) for element in shot.elements if shot.centre(element) is not None}
+
+
+def opened_menu(before: Shot | None, now: Shot) -> tuple[int, ...]:
+    """The ids of the items of a menu open in *now* that opened inside the window since *before*, a picture of the
+    same window: menu items (or any control inside a menu) that weren't in it, by role and words whatever their
+    place, and those *before* already had as open while they stay. Nothing for a fresh window, a web page's
+    controls, or a window whose controls mostly changed (another page, another view): that is no menu opening."""
+
+    if before is None or before.window.window_id != now.window.window_id:
+        return ()
+    was = {_key(element) for element in before.elements if _listed(before, element)}
+    still = {_key(element) for element in now.elements if _listed(now, element)}
+    if not was or 2 * len(was & still) < len(was):
+        return ()
+    was_open = set(before.opened)
+    kept = {_key(element) for element in before.elements if element.index in was_open}
+    known = _shown(before)
+    menus = [now._box(element) for element in now.elements
+             if role_of(element.role) in _MENU_ROLES and _key(element) not in known]
+
+    def in_menu(element: CuaElement) -> bool:
+        if role_of(element.role) in _MENU_ITEM_ROLES:
+            return True
+        middle = now.centre(element)
+        return middle is not None and any(box[0] <= middle[0] < box[2] and box[1] <= middle[1] < box[3]
+                                          for box in menus)
+
+    return tuple(element.index for element in now.elements
+                 if not element.in_web_content and _listed(now, element)
+                 and (_key(element) in kept or (_key(element) not in known and in_menu(element))))
+
+
+def menu_change(before: Shot | None, now: Shot) -> str:
+    """The words for what *now*'s menu (``opened_menu``) is since *before*: the items that opened, named, or that
+    the menu open before closed; "" for neither."""
+
+    if before is None or before.window.window_id != now.window.window_id:
+        return ""
+    known = _shown(before)
+    opened = set(now.opened)
+    names: list[str] = []
+    for element in now.elements:
+        if element.index in opened and _key(element) not in known:
+            name = " ".join(element.label.split())[:40].rstrip().replace('"', "'")
+            if name and name not in names:
+                names.append(name)
+    if names:
+        shown = ", ".join(f'"{name}"' for name in names[:MENU_NAMED])
+        more = f" and {len(names) - MENU_NAMED} more" if len(names) > MENU_NAMED else ""
+        return f" A menu opened: {shown}{more} (listed first in the controls)."
+    if before.opened and not now.opened:
+        return " The menu closed."
+    return ""
+
+
 def drawn_part(window: Window, cua_size: tuple[int, int], scaling: Scaling) -> tuple[int, int]:
     """How much of Cua's picture (from its top-left) the window drew: all of it, unless Windows scales the
     window for its display, which draws it at its own smaller size and leaves the rest black."""
@@ -352,8 +558,47 @@ def drawn_part(window: Window, cua_size: tuple[int, int], scaling: Scaling) -> t
     return max(1, min(cua_size[0], int(right / ratio_x))), max(1, min(cua_size[1], int(bottom / ratio_y)))
 
 
+def cut(shot: Shot, frame: tuple[float, float, float, float]) -> tuple[bytes, tuple[int, int]] | None:
+    """The part of *shot* inside *frame* (a window's: left, top, width, height on screen), as Cua pictures a window
+    with that frame on Windows: one pixel inside it, the screen's pixels 1:1. What *shot* doesn't show is black.
+    A PNG and its size, or None when *shot* shows none of it."""
+
+    from PIL import Image
+
+    left, top, width, height = frame
+    size = (round(width) - 2 * _CUA_INSET, round(height) - 2 * _CUA_INSET)
+    if min(size) < 1 or min(shot.size) < 1:
+        return None
+    with Image.open(io.BytesIO(shot.native or shot.image)) as source:
+        picture = source.convert("RGB")
+    if shot.native:  # The driver's own picture: the model's, before Row-Bot cut it to the part drawn and scaled it.
+        per = (shot.shown[0] * picture.width / (shot.cua_size[0] * shot.size[0]),
+               shot.shown[1] * picture.height / (shot.cua_size[1] * shot.size[1]))
+        limit = (shot.shown[0] * picture.width / shot.cua_size[0], shot.shown[1] * picture.height / shot.cua_size[1])
+    else:
+        per, limit = (1.0, 1.0), (float(picture.width), float(picture.height))
+    (start_x, step_x), (start_y, step_y) = shot._axes()
+    if step_x <= 0 or step_y <= 0:
+        return None
+    # The frame's picture, from the screen point one pixel inside its corner, in the source picture's pixels.
+    x0, x1 = ((left + _CUA_INSET + offset - start_x) / step_x * per[0] for offset in (0, size[0]))
+    y0, y1 = ((top + _CUA_INSET + offset - start_y) / step_y * per[1] for offset in (0, size[1]))
+    shown_x0, shown_y0, shown_x1, shown_y1 = max(0.0, x0), max(0.0, y0), min(limit[0], x1), min(limit[1], y1)
+    if shown_x1 - shown_x0 < 1 or shown_y1 - shown_y0 < 1:
+        return None
+    place = (round((shown_x0 - x0) / (x1 - x0) * size[0]), round((shown_y0 - y0) / (y1 - y0) * size[1]))
+    end = (round((shown_x1 - x0) / (x1 - x0) * size[0]), round((shown_y1 - y0) / (y1 - y0) * size[1]))
+    canvas = Image.new("RGB", size, (0, 0, 0))
+    if end[0] > place[0] and end[1] > place[1]:
+        part = picture.crop((round(shown_x0), round(shown_y0), round(shown_x1), round(shown_y1)))
+        canvas.paste(part.resize((end[0] - place[0], end[1] - place[1])), place)
+    out = io.BytesIO()
+    canvas.save(out, "PNG")
+    return out.getvalue(), size
+
+
 def take(window: Window, png: bytes, cua_size: tuple[int, int], elements: tuple[CuaElement, ...],
-         scaling: Scaling | None = None, says: str = "") -> Shot:
+         scaling: Scaling | None = None, says: str = "", revision: int | None = None) -> Shot:
     """The model's picture of a window: the part of the driver's the window drew, scaled to fit 1280×800
     (never up), as a JPEG.
 
@@ -373,10 +618,11 @@ def take(window: Window, png: bytes, cua_size: tuple[int, int], elements: tuple[
         picture = picture.resize(
             (max(1, round(picture.width * scale)), max(1, round(picture.height * scale))), Image.LANCZOS,
         )
-    shot = Shot(window, cua_size, b"", picture.size, elements, scaling=scaling, shown=shown, says=says)
+    shot = Shot(window, cua_size, b"", picture.size, elements, scaling=scaling, shown=shown, says=says,
+                revision=revision, native=png)
     draw = ImageDraw.Draw(picture)
     for element in elements:
-        if secret_field(element.role, element.label):
+        if element.password or secret_field(element.role, element.label):
             left, top, right, bottom = shot._box(element)
             if right > left and bottom > top:
                 draw.rectangle((left, top, right, bottom), fill=(96, 104, 116))

@@ -254,24 +254,10 @@ const TILES: {
   },
 ];
 
-/** A check's Settings page by the page's own name (its settings_tab). */
-const SETTINGS_ROUTES: Record<string, string> = {
-  Preferences: 'preferences',
-  Buddy: 'buddy',
-  Models: 'models',
-  Voice: 'voice',
-  Memory: 'knowledge',
-  Documents: 'documents',
-  Tracker: 'tracker',
-  Tools: 'tools',
-  Skills: 'skills',
-  Apps: 'apps',
-  System: 'system',
-  'Devices & remote access': 'access',
-};
-
-function settingsLabel(route: string) {
-  return settingsLeaves.find((leaf) => leaf.id === route)?.label ?? route;
+/** The Settings page a check's link opens, by its name ("/settings/knowledge#dream-cycle" → Memory). */
+function settingsLabel(href: string) {
+  const page = href.slice('/settings/'.length).split(/[/?#]/)[0];
+  return settingsLeaves.find((leaf) => leaf.id === page)?.label ?? 'the';
 }
 
 const CHECK_STATUS: Record<
@@ -1409,15 +1395,15 @@ export default function MonitorHome({
           label="Hourly connection checks"
           description={
             health.hourly_network_checks
-              ? 'On: they contact your providers, accounts and the internet every hour. Turn them off in Settings › Privacy.'
-              : 'Off: they run only when you choose Run diagnosis. Turn them on in Settings › Privacy.'
+              ? 'On: they contact your providers, accounts and the internet every hour. Turn them off in Settings › System › Privacy.'
+              : 'Off: they run only when you choose Run diagnosis. Turn them on in Settings › System › Privacy.'
           }
           control={
-            <Hint label="Open Settings › Privacy">
+            <Hint label="Open Settings › System › Privacy">
               <Link
                 className="button ghost icon-button icon-action icon-action-md"
                 to="/settings/system#connection-checks"
-                aria-label="Open Settings › Privacy"
+                aria-label="Open Settings › System › Privacy"
               >
                 <ChevronRight size={16} aria-hidden />
               </Link>
@@ -1496,7 +1482,7 @@ export default function MonitorHome({
                 {snapshot.dream.availability !== 'available'
                   ? availabilityCopy('Dream Cycle', snapshot.dream.availability)
                   : !snapshot.dream.enabled
-                    ? 'Dream Cycle is off (Settings › Preferences).'
+                    ? 'Dream Cycle is off (Settings › Memory).'
                     : `Dream Cycle ${snapshot.dream.window} · ${snapshot.dream.last_run ? `ran ${relativeTime(snapshot.dream.last_run, now)}` : 'not run yet'}`}
                 {snapshot.voice &&
                   ` · Voice replies start in ${(snapshot.voice.first_audio_p50_ms / 1000).toFixed(1)} s (9 in 10 within ${(snapshot.voice.first_audio_p90_ms / 1000).toFixed(1)} s)`}
@@ -1570,7 +1556,7 @@ export default function MonitorHome({
               <ul className="health-checks" aria-label={`${open.label} checks`}>
                 {open.checks.map((check, index) => {
                   const view = CHECK_STATUS[check.status];
-                  const route = SETTINGS_ROUTES[check.settings_tab];
+                  const href = check.settings_href;
                   return (
                     <li key={`${check.name}-${index}`}>
                       <div className="health-check-head">
@@ -1610,12 +1596,9 @@ export default function MonitorHome({
                           onFixed={fixed}
                         />
                       ) : (
-                        route && (
-                          <Link
-                            className="overview-section-link"
-                            to={`/settings/${route}`}
-                          >
-                            Open {settingsLabel(route)} settings
+                        href && (
+                          <Link className="overview-section-link" to={href}>
+                            Open {settingsLabel(href)} settings
                           </Link>
                         )
                       )}

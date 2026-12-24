@@ -11,6 +11,7 @@ import {
   keepUnchanged,
   liveMedia,
   liveTurn,
+  messageKeys,
   tracedMedia,
   turnBegins,
   withoutSavedAbove,
@@ -926,4 +927,93 @@ it('knows when Row-Bot carried a chat on after its computer use setup card', () 
   // A note with no card, or from before the card: nothing was carried on from setup.
   expect(carriedOnAfterSetup([asked, carried])).toBe(false);
   expect(carriedOnAfterSetup([carried, card])).toBe(false);
+});
+
+describe('a saved answer keeps the key of the live row it replaced', () => {
+  const item = (row: Partial<TranscriptRow> & { id: string }) =>
+    ({
+      row: { role: 'assistant', blocks: [], tool_call_ids: [], ...row },
+    }) as unknown as TranscriptItem;
+  const LIVE = 'assistant:live:pass:one';
+
+  it('takes the live row’s key once it has settled', () => {
+    expect(
+      messageKeys([
+        item({ id: 'user:submission:asked', role: 'user' }),
+        item({ id: 'assistant:checkpoint:a', live_row_id: LIVE }),
+      ]),
+    ).toEqual(['user:submission:asked', LIVE]);
+  });
+
+  it('keeps its own id when it replaced no live row (read in afresh, or from an older server)', () => {
+    expect(
+      messageKeys([
+        item({ id: 'assistant:checkpoint:a' }),
+        item({ id: 'assistant:checkpoint:b', live_row_id: null }),
+      ]),
+    ).toEqual(['assistant:checkpoint:a', 'assistant:checkpoint:b']);
+  });
+
+  it('keeps its own id while the live row is still shown', () => {
+    expect(
+      messageKeys([
+        item({ id: 'assistant:checkpoint:a', live_row_id: LIVE }),
+        item({ id: LIVE }),
+      ]),
+    ).toEqual(['assistant:checkpoint:a', LIVE]);
+  });
+
+  it('keeps the key it had: a saved answer shown beside its live row keeps its own id once the live row goes', () => {
+    const saved = item({ id: 'assistant:checkpoint:a', live_row_id: LIVE });
+    const beside = messageKeys([saved, item({ id: LIVE })]);
+    expect(beside).toEqual(['assistant:checkpoint:a', LIVE]);
+    const had = new Map([
+      ['assistant:checkpoint:a', beside[0]],
+      [LIVE, beside[1]],
+    ]);
+    expect(messageKeys([saved], had)).toEqual(['assistant:checkpoint:a']);
+  });
+
+  it('keeps the live row’s key once a saved answer took it in its place', () => {
+    const saved = item({ id: 'assistant:checkpoint:a', live_row_id: LIVE });
+    const took = messageKeys([saved]);
+    expect(took).toEqual([LIVE]);
+    expect(
+      messageKeys([saved], new Map([['assistant:checkpoint:a', took[0]]])),
+    ).toEqual([LIVE]);
+  });
+
+  it('gives a kept key back when its own row is shown again', () => {
+    // The live row back in the list: the saved answer yields its key.
+    const saved = item({ id: 'assistant:checkpoint:a', live_row_id: LIVE });
+    expect(
+      messageKeys(
+        [saved, item({ id: LIVE })],
+        new Map([['assistant:checkpoint:a', LIVE]]),
+      ),
+    ).toEqual(['assistant:checkpoint:a', LIVE]);
+  });
+
+  it('gives a live row’s key to one saved answer only', () => {
+    // Two saved rows naming one live row: the first has it, the second its own id.
+    expect(
+      messageKeys([
+        item({ id: 'assistant:checkpoint:a', live_row_id: LIVE }),
+        item({ id: 'assistant:checkpoint:b', live_row_id: LIVE }),
+      ]),
+    ).toEqual([LIVE, 'assistant:checkpoint:b']);
+  });
+
+  it('keys two live rows saved as two answers apart', () => {
+    expect(
+      messageKeys([
+        item({ id: 'assistant:checkpoint:a', live_row_id: LIVE }),
+        item({
+          id: 'assistant:checkpoint:b',
+          live_row_id: 'assistant:live:pass:two',
+        }),
+        item({ id: 'assistant:live:pass:three' }),
+      ]),
+    ).toEqual([LIVE, 'assistant:live:pass:two', 'assistant:live:pass:three']);
+  });
 });

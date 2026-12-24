@@ -119,6 +119,10 @@ class _Conversation:
     # Live rows dropped to stay within the content bound while their turn still runs: reads recreate these
     # from their live text (``ClientPlatformService.snapshot``), and only these.
     evicted_live: set[str] = field(default_factory=set)
+    # A saved answer's live row, while this projection holds both: saved row id → the live row id it replaced
+    # (the first, when two live segments bound one message). Readers key the saved row by it, so the answer's
+    # place in the chat is kept as it settles. Only in memory: a saved row read in afresh has none.
+    live_keys: dict[str, str] = field(default_factory=dict)
     # The journal: (event, bytes, journal sequence, cuts). A run of one live row's streamed deltas shares one
     # entry: its event is the first delta, carrying the run's whole text, and *cuts* says where each delta's text
     # ends (delta k has revision first + k). Replay gives each delta back as its own event, exactly as published.
@@ -221,6 +225,7 @@ class ConversationProjection:
                 continue
             content_size -= state.content_bytes
             state.rows = []
+            state.live_keys.clear()
             state.content_bytes = 0
             state.checkpoint_revision = ""  # Rehydrate from durable storage on the next query.
         changed = set()
@@ -230,6 +235,7 @@ class ConversationProjection:
                     break
                 before = state.content_bytes
                 state.rows = []
+                state.live_keys.clear()
                 state.checkpoint_revision = ""
                 for row_id, row in state.live_rows.items():
                     row.update({"blocks": [], "content_status": "lazy",
@@ -249,6 +255,7 @@ class ConversationProjection:
                     continue
                 content_size -= state.content_bytes
                 state.rows.clear()
+                state.live_keys.clear()
                 # A message of the person's comes back from the saved chat.
                 state.evicted_live.update(row_id for row_id, row in state.live_rows.items() if row["role"] == "assistant")
                 state.live_rows.clear()
@@ -363,12 +370,13 @@ class ConversationProjection:
         self.install_rows(conversation_id, checkpoint_revision, rows)
 
     def install_rows(self, conversation_id: str, checkpoint_revision: str, rows: list[dict], *,
-                     settle: tuple[str, bool] | None = None, replace: bool = False,
+                     settle: tuple[str, bool] | None = None, settled_as: str = "", replace: bool = False,
                      saved: set[str] | frozenset[str] = frozenset()) -> None:
         """Install a bounded result from the durable checkpoint reader.
 
         With *settle* (a live row, and whether its saved message adopted it), that live row is retired in
         the same step: no read ever sees a saved answer and its live row together (a reply shown twice).
+        *settled_as* is the saved row that replaces it, keyed by it from then on (``live_keys``).
         *replace* installs the rows though the checkpoint is the one already installed. *saved* are live
         messages of the person's the checkpoint holds (``live_messages``): they live on as saved ones.
         """
@@ -395,6 +403,9 @@ class ConversationProjection:
                 while bounded and self._content_size(list(reversed(bounded)), remaining) > budget:
                     bounded.pop()
                 state.rows = list(reversed(bounded))
+                present = {row["id"] for row in state.rows}
+                state.live_keys = {saved_id: live_id for saved_id, live_id in state.live_keys.items()
+                                   if saved_id in present}
                 for row_id in saved:
                     state.live_rows.pop(row_id, None)
                 state.content_bytes = self._content_size(state.rows, state.live_rows)
@@ -402,7 +413,7 @@ class ConversationProjection:
                 events.append(self.publish(conversation_id, "transcript.checkpoint",
                                            {"checkpoint_revision": checkpoint_revision}, _notify_observers=False))
             if settle is not None:
-                event = self._settle_live_locked(state, conversation_id, *settle)
+                event = self._settle_live_locked(state, conversation_id, *settle, settled_as)
                 if event is not None:
                     events.append(event)
             if events:
@@ -413,10 +424,12 @@ class ConversationProjection:
     def snapshot(self, conversation_id: str) -> dict:
         with self._lock:
             state = self._states.setdefault(conversation_id, _Conversation())
+            rows = [{**row, "live_row_id": state.live_keys[row["id"]]} if row["id"] in state.live_keys else row
+                    for row in state.rows]
             return copy.deepcopy({"conversation_id": conversation_id, "server_epoch": self.server_epoch,
                                   "projection_revision": str(state.revision), "cursor": str(state.revision),
                                   "checkpoint_revision": state.checkpoint_revision,
-                                  "rows": [*state.rows, *state.live_rows.values()], "generation": state.generation})
+                                  "rows": [*rows, *state.live_rows.values()], "generation": state.generation})
 
     def add_message(self, conversation_id: str, row: dict) -> None:
         """Show a message of the person's that the running turn has just read, at this point of the turn.
@@ -431,6 +444,12 @@ class ConversationProjection:
                                  {"checkpoint_revision": state.checkpoint_revision}, _notify_observers=False)
         self._notify(conversation_id, event["projection_revision"])
 
+    def holds_tool_call(self, conversation_id: str, call_id: str) -> bool:
+        """Whether a saved row here made the tool call *call_id* (its step's place in the chat)."""
+        with self._lock:
+            state = self._states.get(conversation_id)
+            return bool(state) and any(call_id in (row.get("tool_call_ids") or ()) for row in state.rows)
+
     def live_messages(self, conversation_id: str) -> set[str]:
         """The rows of the person's messages that are live (``add_message``)."""
         with self._lock:
@@ -443,19 +462,22 @@ class ConversationProjection:
             state = self._states.get(conversation_id)
             return set(state.evicted_live) if state else set()
 
-    def settle_live(self, conversation_id: str, row_id: str, *, adopted: bool) -> None:
+    def settle_live(self, conversation_id: str, row_id: str, *, adopted: bool, settled_as: str = "") -> None:
         with self._lock:
             state = self._states.setdefault(conversation_id, _Conversation())
-            event = self._settle_live_locked(state, conversation_id, row_id, adopted)
+            event = self._settle_live_locked(state, conversation_id, row_id, adopted, settled_as)
         if event is not None:
             self._notify(conversation_id, event["projection_revision"])
 
     @staticmethod
-    def _saved_answers_locked(state: _Conversation) -> set[str]:
-        """The text of each plain answer the turn at work has saved."""
-        saved = {_row_text(row) for row in _turn_rows(state.rows)
-                 if row.get("role") == "assistant" and not row.get("tool_call_ids") and not row.get("tool_calls_ref")}
-        saved.discard(None)
+    def _saved_answers_locked(state: _Conversation) -> dict[str, str]:
+        """Each plain answer the turn at work has saved: its text → its row (the first, for a text said twice)."""
+        saved: dict[str, str] = {}
+        for row in _turn_rows(state.rows):
+            if row.get("role") == "assistant" and not row.get("tool_call_ids") and not row.get("tool_calls_ref"):
+                text = _row_text(row)
+                if text is not None:
+                    saved.setdefault(text, row["id"])
         return saved
 
     def _retire_saved_twins_locked(self, state: _Conversation, conversation_id: str) -> list[dict]:
@@ -469,16 +491,21 @@ class ConversationProjection:
             if live["role"] != "assistant" or _row_text(live) not in saved:
                 continue
             # Matched by text only, never adopted as exact (a saved answer may carry more than its text).
-            event = self._settle_live_locked(state, conversation_id, row_id, False)
+            event = self._settle_live_locked(state, conversation_id, row_id, False, saved[_row_text(live)])
             if event is not None:
                 events.append(event)
         return events
 
     def _settle_live_locked(self, state: _Conversation, conversation_id: str, row_id: str,
-                            adopted: bool) -> dict | None:
+                            adopted: bool, settled_as: str = "") -> dict | None:
         state.evicted_live.discard(row_id)
         if state.live_rows.pop(row_id, None) is None:
             return None
+        # The saved row takes the live row's key: the first live row to settle as it keeps it, and a live row
+        # keys one saved row at most.
+        if (settled_as and settled_as not in state.live_keys and row_id not in state.live_keys.values()
+                and any(row["id"] == settled_as for row in state.rows)):
+            state.live_keys[settled_as] = row_id
         state.content_bytes = self._content_size(state.rows, state.live_rows)
         return self.publish(conversation_id, "transcript.settled", {"row_id": row_id,
                             "adoption": "exact" if adopted else "no_adoption"}, _notify_observers=False)

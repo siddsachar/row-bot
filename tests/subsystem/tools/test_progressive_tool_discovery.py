@@ -271,10 +271,10 @@ def test_search_finds_a_tool_by_its_group_and_the_name_the_person_sees() -> None
 
 # Today's good searches, written from Row-Bot's own tools: the tool a person means stays the first result.
 TODAYS_SEARCHES = {
-    "calculate": "calculate", "math expression": "calculate", "weather forecast": "get_weather_forecast",
-    "current weather": "get_current_weather", "send file": "send_file", "log habit": "tracker_log",
+    "calculate": "calculate", "math expression": "calculate", "weather forecast": "weather",
+    "current weather": "weather", "send file": "send_file", "log habit": "tracker_log",
     "youtube transcript": "youtube_transcript", "search youtube": "youtube_search",
-    "search conversations": "search_conversations", "list conversations": "list_conversations",
+    "search conversations": "search_conversations", "list conversations": "search_conversations",
     "create chart": "create_chart", "chart": "create_chart", "generate image": "generate_image",
     "edit image": "edit_image", "edit video": "edit_video", "check for updates": "row_bot_check_for_updates",
     "install update": "row_bot_install_update", "system info": "get_system_info", "delegate work": "delegate_work",
@@ -287,12 +287,14 @@ TODAYS_SEARCHES = {
     "generate video": "generate_video", "animate image": "animate_image",
     "suggest apps": "suggest_apps", "code folder": "code_folder",
     "stop agent": "agent_stop", "wait for agent": "agent_wait", "agent profiles": "agent_profiles",
-    "apply proposal": "row_bot_apply_proposal", "reject proposal": "row_bot_reject_proposal",
+    "apply proposal": "row_bot_proposal", "reject proposal": "row_bot_proposal",
     "patch skill": "row_bot_patch_skill", "review skill library": "row_bot_review_skill_library",
     "read url": "read_url", "save memory": "save_memory", "search memory": "search_memory",
     "create task": "task_create", "list tasks": "task_list", "export pdf": "export_to_pdf",
-    "move file": "workspace_move_file", "weather": "get_current_weather", "forecast": "get_weather_forecast",
+    "move file": "workspace_move_file", "weather": "weather", "forecast": "weather",
     "habit tracker": "tracker_log", "transcript": "youtube_transcript", "papers": "arxiv",
+    # A merged tool's old name finds the tool it became (tools audit WP3d).
+    "get_weather_forecast": "weather", "row_bot_verify_proposal": "row_bot_proposal",
 }
 
 

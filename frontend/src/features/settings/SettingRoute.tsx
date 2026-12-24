@@ -75,6 +75,7 @@ import SettingsShell from './SettingsShell';
 import AccessConnect from './AccessConnect';
 import AccessDevices from './AccessDevices';
 import DeviceNotifications from './DeviceNotifications';
+import EditorConnections from './EditorConnections';
 import AccessNetwork from './AccessNetwork';
 import AccessTailscale from './AccessTailscale';
 import ConnectedPrivacy from './InstallCount';
@@ -588,6 +589,7 @@ export default function SettingRoute() {
                       })
                     }
                     onSubscriptionOption={setSelectedSubscriptionOption}
+                    chatgptAccounts={controller}
                     hideCustom={Boolean(providerConfigurationOwner?.get())}
                     hideLocal={Boolean(settingsSnapshot?.system.hosted_by)}
                     localAbove
@@ -681,7 +683,9 @@ export default function SettingRoute() {
                 title={
                   selectedSubscription.provider === 'codex'
                     ? 'ChatGPT / Codex'
-                    : 'xAI Grok'
+                    : selectedSubscription.provider === 'chatgpt_siwc'
+                      ? 'ChatGPT (official)'
+                      : 'xAI Grok'
                 }
                 description=""
                 onOpenChange={(open) => {
@@ -693,7 +697,8 @@ export default function SettingRoute() {
                     compact
                     titled
                     initialProvider={
-                      selectedSubscription.provider as 'codex' | 'xai_oauth'
+                      selectedSubscription.provider as
+                        'codex' | 'chatgpt_siwc' | 'xai_oauth'
                     }
                     initialAction={selectedSubscription.action}
                     signInExpired={selectedSubscription.expired}
@@ -884,6 +889,7 @@ export default function SettingRoute() {
                 <>
                   {!phone && accessConnect}
                   <AccessDevices reloadKey={devicesReload} />
+                  <EditorConnections writeClipboard={platform.writeClipboard} />
                   <DeviceNotifications />
                 </>
               ) : null}

@@ -37,7 +37,7 @@ Voice runs in a bar above the composer. Its round button shows the state (**List
 - **Type instead** mutes and shows the composer; press it again to go back to talking.
 - **Show details**: how quickly Row-Bot replied and the language it last heard.
 - **Full screen**, on a phone.
-- **End voice**.
+- **End voice**. Saying "End voice", "Stop listening" or "Goodbye" by itself ends it too.
 
 The bar also says which resources spoken requests can change, what to do when an action needs your OK, and when a key, a device or a language is missing.
 
@@ -62,6 +62,14 @@ Gemini Live sees what you share as well: it is shown a still about every two sec
 Turn on **Hey Row-Bot** in Settings › Voice, under **Wake word**, to start talking without a tap. It is there only on the computer running Row-Bot (in the Row-Bot app, or a browser on that computer), never on a phone or another device. While a Row-Bot window is open, the window listens for "Hey Row-Bot" and the computer running Row-Bot recognises it with a small model that ships with Row-Bot. Nothing is recorded, saved or sent anywhere. When it hears the phrase, Row-Bot Voice starts in the open chat, or in a new chat if none is open.
 
 While it listens, the navigation shows **Listening for "Hey Row-Bot"**. Click it to stop listening in that window, and click again to start again. While voice is on, the wake word waits and its microphone is closed. Closing the window stops it. If your computer stops the microphone while the window is hidden, the mark says so and listening resumes when the window is back. "Hey robot" sounds the same, so Row-Bot wakes to that too.
+
+## Say To Run
+
+Give a workflow or a skill a phrase in its editor, under **Say to run** (up to three, separated by commas), and say the phrase on its own in Row-Bot Voice to use it. A workflow's phrase starts it as **Run now** does: Row-Bot says "Starting Morning brief.", and the results go where the workflow's results always go. If the run stops for your OK, Row-Bot says so once ("Morning brief is waiting for your OK.") and you can answer it by voice as any approval, or on its card. A phrase never skips an approval. A skill's phrase uses that skill for the request, as `/skill` does when you type. Said inside a longer sentence, or while Row-Bot is speaking, a phrase is just part of what you said.
+
+Two or three distinct words work best. Row-Bot matches the words exactly, except that a plural on the last word still counts ("morning briefs" runs "morning brief"). With Whisper as Talk's speech engine, your phrases are also given to Whisper on this computer while Talk is on, so it writes them down right; they go nowhere else.
+
+Settings › Voice › **Say to run** lists every phrase, what it runs, and why one does nothing: two items share it, the skill is off, or Talk keeps the words for End voice, yes or no, or Stop and Status. Phrases are for Row-Bot Voice only: Live voice answers before Row-Bot hears you. Only you set phrases; Row-Bot's own tools and a skill's files cannot.
 
 ## Choosing A Mode
 

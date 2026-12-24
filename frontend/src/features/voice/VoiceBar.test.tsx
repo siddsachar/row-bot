@@ -253,6 +253,49 @@ it('timing reads as one plain line', () => {
   ).toBe('Replied in 0.6 s');
 });
 
+it('timing says where a spoken reply’s time went: hearing you, thinking and speaking (VF7)', () => {
+  const stages = {
+    endpointing: 274,
+    transcription: 10,
+    admission: 171,
+    first_token: 1144,
+    first_sentence: 44,
+    synthesis: 758,
+  };
+  expect(
+    latencyLine({
+      last: {
+        ...stages,
+        playback_start: 61,
+        voice_to_voice: 2401,
+        voice_to_ear: 2462,
+      },
+      summary: { turns: 3, stages: { voice_to_ear: { p50: 2300, p90: 2700 } } },
+    }),
+  ).toBe(
+    'Replied in 2.5 s: 0.5 s to hear you, 1.2 s to think, 0.8 s to speak · usually 2.3 s',
+  );
+  // The page didn't report the sound playing: speaking is timed to the first audio sent.
+  expect(
+    latencyLine({
+      last: { ...stages, voice_to_voice: 2401 },
+      summary: {
+        turns: 1,
+        stages: { voice_to_voice: { p50: 2401, p90: 2401 } },
+      },
+    }),
+  ).toBe('Replied in 2.4 s: 0.5 s to hear you, 1.2 s to think, 0.8 s to speak');
+  // A stage the host didn't time (a live call times only the whole): the one plain line.
+  const partly: Record<string, number> = { ...stages };
+  delete partly.synthesis;
+  expect(
+    latencyLine({
+      last: { ...partly, voice_to_voice: 2401 },
+      summary: { turns: 1, stages: {} },
+    }),
+  ).toBe('Replied in 2.4 s');
+});
+
 it('a progress line reads as Row-Bot working, not as its answer', () => {
   const { session, update } = fakeSession();
   bar(session);
@@ -286,6 +329,26 @@ it('a waiting approval says how it may be answered and points at its card', () =
   expect(screen.queryByText('Say yes or no, or tap the card')).toBeNull();
   update({ approval: null });
   expect(screen.queryByText('Send an email?')).toBeNull();
+});
+
+it('a card of a workflow a phrase started names it and has no card here to show', () => {
+  const { session, update } = fakeSession({ orb: 'listening' });
+  bar(session, { onShowApproval: vi.fn() });
+  update({
+    approval: {
+      id: 'wf-card',
+      title: 'Send an email?',
+      voice: false,
+      workflow: 'Morning brief',
+    },
+  });
+  expect(screen.getByText('Morning brief: Send an email?')).toBeInTheDocument();
+  expect(
+    screen.getByText('Needs a tap on Approve in its chat'),
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: 'Show the approval' }),
+  ).toBeNull();
 });
 
 it('the phone focus shows the newest result, opened with one tap, and leaves focus to show an approval', () => {

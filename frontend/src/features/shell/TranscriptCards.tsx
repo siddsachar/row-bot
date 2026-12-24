@@ -670,8 +670,8 @@ function ConnectCard({
 }
 
 /**
- * Computer use's setup in the chat: Settings' own steps (Cua's notice, turn on
- * and install, check), each the person's click on the reviewed action. Once
+ * Computer use's setup in the chat: Settings' own steps (turn on and install,
+ * check), each the person's click on the reviewed action. Once
  * they finish it here, the chat carries on; a card already set up when it
  * opens sends nothing.
  */

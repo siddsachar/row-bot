@@ -1658,6 +1658,18 @@ test('Models catalog recovers an expired page cursor only when requested', async
   page,
 }, info) => {
   await seed(page, 'populated');
+  // Its own OpenAI key: a sheet lists models only for a connected provider,
+  // and run alone this spec has no earlier one to lean on.
+  expect(
+    (
+      await page.request.post('/__p4_fixture/provider-credentials', {
+        headers: {
+          'X-Fixture-Token': process.env.ROW_BOT_BROWSER_CONTROL_TOKEN!,
+          Origin: new URL(process.env.ROW_BOT_BROWSER_BASE_URL!).origin,
+        },
+      })
+    ).ok(),
+  ).toBe(true);
   // A link to one provider opens its sheet, which lists its models.
   await page.goto('/app-v2/settings/models?provider=openai');
   const models = page.getByRole('dialog');
@@ -1707,8 +1719,11 @@ test('Models catalog recovers an expired page cursor only when requested', async
         .or(row.getByText(/^In your models · /))
         .first(),
     ).toBeVisible();
+  // One provider's sheet with nothing kept says how to load its list (C1).
   if (!kept.length)
-    await expect(models.getByText('No matching models')).toBeVisible();
+    await expect(
+      models.getByText('No models listed yet. Refresh the list to load them.'),
+    ).toBeVisible();
   await assertNoOverflow(page);
   await screenshot(page, info, 'saved-models-empty');
   await accessibility(page, info, 'saved-models-empty');

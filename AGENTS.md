@@ -31,7 +31,9 @@ Priorities, in order:
   as Row-Bot telemetry, and never allow dependency telemetry to include
   Row-Bot prompts, files, memories, secrets, screenshots, tool arguments, or
   channel content. Two reviewed, opt-in exceptions are currently approved:
-  the Cua Driver integration, and the Learning (preview) training engine,
+  the Cua Driver integration, telemetry switched off by Row-Bot
+  (`CUA_DRIVER_RS_TELEMETRY_ENABLED=false` and `DO_NOT_TRACK=1` always in its
+  environment), and the Learning (preview) training engine,
   installed only after the download ask, with every library's usage reporting
   switched off and a network guard (`docs/LEARNING_ENGINE_TELEMETRY.md`).
   Future dependencies require a separate review.
@@ -87,7 +89,7 @@ Priorities, in order:
   (`src/row_bot/learning_engine/`), downloaded only when the person agrees into the
   data folder's `runtimes/learning/`, never into Row-Bot's environment or installers.
 - `src/row_bot/local_runtime/`: Run on this computer (E1): the pinned official
-  llama.cpp builds and Qwen3.5 models, downloaded only after the person presses
+  llama.cpp builds and Qwen3.8/Qwen3.5 models, downloaded only after the person presses
   Download into the data folder's `runtimes/llamacpp/` and `local_models/`, and
   the loopback `llama-server` behind the `llamacpp` endpoint
   (`docs/LOCAL_RUNTIME.md`). It imports nothing from Learning.

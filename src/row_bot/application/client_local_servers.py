@@ -28,7 +28,11 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-PROBE_SECONDS = 0.8
+# A server listening on loopback is let in at once, so the connection's limit stays short: on Windows a
+# port with nothing on it takes about 2 s to refuse, and most of the ports asked have nothing on them.
+PROBE_CONNECT_SECONDS = 0.8
+# What answers then gets longer: a busy computer, or an Ollama loading a model, can be slow to list them.
+PROBE_SECONDS = 3.0
 MAX_MODELS = 64
 # Models a server lists that never chat: embedding and reranking models (LM Studio types them
 # "embeddings" in some versions; their names say so in every runtime).
@@ -107,7 +111,8 @@ def _probe(target: Known) -> dict[str, Any] | None:
     host = _host()
     url = f"http://{host}:{target.port}{target.path}"
     try:
-        with httpx.Client(trust_env=False, timeout=PROBE_SECONDS, follow_redirects=False) as client:
+        timeout = httpx.Timeout(PROBE_SECONDS, connect=PROBE_CONNECT_SECONDS)
+        with httpx.Client(trust_env=False, timeout=timeout, follow_redirects=False) as client:
             response = client.get(url)
         if response.status_code != 200:
             return None
