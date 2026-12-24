@@ -453,3 +453,107 @@ def test_the_next_start_after_a_restart_row_bot_made_says_so_once(tmp_path, monk
     assert switcher.RESTART_REASON_KEY not in install_layout.read_state(layout.root).extra
     monkeypatch.setattr(startup_state, "_app_initiated", None)  # the launch after that
     assert startup_state.last_exit_was_app_initiated() is False
+
+
+def test_the_launcher_verifying_and_the_app_taking_its_restart_marker_never_undo_each_other(tmp_path, monkeypatch):
+    """After Restart now the launcher clears ``pending_verification`` in the moments the app it started takes the
+    restart marker, each from the ``state.json`` it read. Neither write may undo the other: the update stays
+    verified and the marker stays taken (the background-update rehearsal waited 120 s for a lost verification)."""
+    import threading
+
+    layout = _ready(tmp_path)
+    switcher.switch_to_ready(layout, restart_reason="update")
+    running = _running(layout)
+    read = install_layout.read_state
+    launcher: list = []
+
+    def app_reads_then_launcher_verifies(root):
+        state = read(root)
+        if not launcher:  # the app has read state.json; the launcher sees /readyz answer now
+            thread = threading.Thread(target=install_layout.mark_verified, args=(running,))
+            launcher.append(thread)
+            thread.start()
+            thread.join(timeout=0.5)
+        return state
+
+    monkeypatch.setattr(install_layout, "read_state", app_reads_then_launcher_verifies)
+    assert switcher.consume_restart_reason(running) == "update"
+    launcher[0].join(timeout=15)
+    assert not launcher[0].is_alive()
+
+    state = read(layout.root)
+    assert state.active == "5.2.1" and state.pending_verification is False
+    assert switcher.RESTART_REASON_KEY not in state.extra
+
+
+def test_a_state_lock_file_left_behind_by_a_crash_holds_nothing(tmp_path, caplog):
+    """The lock is the OS's, on an open handle: the file a crashed Row-Bot leaves behind never makes a later
+    write wait (each launch would otherwise wait for nothing)."""
+    layout = make_install(tmp_path)
+    left = layout.root / install_layout.STATE_LOCK_FILE
+    left.parent.mkdir(parents=True, exist_ok=True)
+    left.write_bytes(b"\0")
+    with caplog.at_level("WARNING", logger="row_bot.install_layout"):
+        with install_layout.state_lock(layout.root, "verify", wait=0):
+            pass
+    assert "unlocked" not in caplog.text
+
+
+def test_a_writer_that_cannot_get_the_state_lock_goes_ahead_and_says_which(tmp_path, caplog):
+    import threading
+
+    layout = make_install(tmp_path)
+    held, done = threading.Event(), threading.Event()
+
+    def other_writer():
+        with install_layout.state_lock(layout.root, "switch"):
+            held.set()
+            done.wait(15)
+
+    thread = threading.Thread(target=other_writer)
+    thread.start()
+    try:
+        assert held.wait(15)
+        with caplog.at_level("WARNING", logger="row_bot.install_layout"):
+            with install_layout.state_lock(layout.root, "verify", wait=0.05):
+                pass
+    finally:
+        done.set()
+        thread.join(15)
+    warnings = [record.getMessage() for record in caplog.records if record.levelname == "WARNING"]
+    assert len(warnings) == 1 and "verify changes it unlocked" in warnings[0]
+
+
+@pytest.mark.slow
+def test_a_state_lock_held_by_a_process_that_was_killed_holds_nothing(tmp_path, caplog):
+    """A Row-Bot killed while it held the lock (a crash, Task Manager) leaves nothing for the next writer to wait on."""
+    import os
+    import subprocess
+
+    layout = make_install(tmp_path)
+    child = subprocess.Popen(
+        [sys.executable, "-I", "-c",
+         "import sys, time\n"
+         "from row_bot import install_layout\n"
+         "held = install_layout.state_lock(sys.argv[1], 'switch')\n"
+         "held.__enter__()\n"
+         "print('held', flush=True)\n"
+         "time.sleep(120)\n",
+         str(layout.root)],
+        stdout=subprocess.PIPE, text=True, env={**os.environ, "ROW_BOT_DATA_DIR": str(tmp_path / "data")},
+    )
+    try:
+        assert child.stdout.readline().strip() == "held"
+        with caplog.at_level("WARNING", logger="row_bot.install_layout"):
+            with install_layout.state_lock(layout.root, "verify", wait=0.05):
+                pass
+        assert "verify changes it unlocked" in caplog.text  # the other process really held it
+        caplog.clear()
+    finally:
+        child.kill()
+        child.wait(15)
+        child.stdout.close()
+    with caplog.at_level("WARNING", logger="row_bot.install_layout"):
+        with install_layout.state_lock(layout.root, "verify", wait=0):
+            pass
+    assert "unlocked" not in caplog.text

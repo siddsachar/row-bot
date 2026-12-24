@@ -582,4 +582,28 @@ describe('controller-lifetime Buddy commands', () => {
       vi.useRealTimers();
     }
   });
+  it('says Reconnecting with the app, before its own poll has failed, and Ready again after (R12)', async () => {
+    const api = transport();
+    const session = createBuddyPanelSession(api, () => {});
+    await session.load();
+    const panel = (reconnecting: boolean) => (
+      <BuddyPanel
+        scopeKey="auth-one"
+        session={session}
+        settingsOpen={false}
+        reconnecting={reconnecting}
+        onSettings={() => {}}
+        renderAvatar={() => <span>Canonical avatar</span>}
+      />
+    );
+    const view = render(panel(false));
+    const card = screen.getByRole('complementary', { name: 'Buddy companion' });
+    expect(card).toHaveTextContent('Ready');
+    view.rerender(panel(true));
+    expect(card).toHaveTextContent('Reconnecting…');
+    expect(card).not.toHaveTextContent('Ready');
+    view.rerender(panel(false));
+    expect(card).toHaveTextContent('Ready');
+    expect(card).not.toHaveTextContent('Reconnecting…');
+  });
 });

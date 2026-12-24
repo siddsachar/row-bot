@@ -102,6 +102,11 @@ export class LiveUpdates {
   private run: AbortController | null = null;
   private failures = 0;
   private streamFailures = 0;
+  /**
+   * Told when this window's own stream fails (R12): with no conversation's
+   * stream open, as on Home, it is the only sign Row-Bot stopped answering.
+   */
+  onDrop: ((error: unknown) => void) | null = null;
 
   constructor(
     private readonly transport: LiveTransport,
@@ -209,6 +214,7 @@ export class LiveUpdates {
         this.receiving = false;
         // The next frame is a reconnect: read everything again.
         this.resync = true;
+        this.onDrop?.(error);
         const delay = RETRY_MS[Math.min(this.failures, RETRY_MS.length) - 1];
         await this.wait(delay * (0.8 + this.random() * 0.4), signal);
       }

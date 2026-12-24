@@ -26,6 +26,7 @@ async function fixture(page: Page, path: string) {
 test.afterEach(async ({ page }) => {
   await fixture(page, '/__l31_fixture/downloads/restore');
   await fixture(page, '/__l33_fixture/leftovers/clear');
+  await fixture(page, '/__r11_fixture/document-copies/clear');
 });
 
 const phone = (info: TestInfo) =>
@@ -97,8 +98,13 @@ test('each area shows its size, and Free up shows what goes before it deletes', 
   await expect(
     list.getByRole('status', { name: 'Working out the size' }),
   ).toHaveCount(0, { timeout: 15_000 });
-  // Six areas, and the duplicate received files while there are some.
-  await expect(list.getByRole('listitem')).toHaveCount(7);
+  // Six areas, and the duplicate received files while there are some. (Document processing copies show only while
+  // there are some, which another spec's documents may leave.)
+  await expect(
+    list
+      .getByRole('listitem')
+      .filter({ hasNotText: 'Document processing copies' }),
+  ).toHaveCount(7);
   await section.scrollIntoViewIfNeeded();
   await shoot(page, info, 'storage-areas');
 
@@ -135,6 +141,64 @@ test('each area shows its size, and Free up shows what goes before it deletes', 
   await expect(tidy).toContainText('Received Files stay');
   await tidy.scrollIntoViewIfNeeded();
   await shoot(page, info, 'storage-duplicates-check');
+});
+
+// Settings › Storage › Document processing copies (R11): set aside for 30
+// days, a recovery copy only when ticked, and each can be put back.
+test('document processing copies are set aside for 30 days and can be put back', async ({
+  page,
+}, info) => {
+  await fixture(page, '/__r11_fixture/document-copies/old');
+  await page.goto('/app-v2/settings/storage');
+  const list = page
+    .locator('[data-setting-anchor="storage-areas"]')
+    .getByRole('list', { name: 'What Row-Bot keeps' });
+  const copies = list
+    .getByRole('listitem')
+    .filter({ hasText: 'Document processing copies' });
+  // Its size, once summed: another spec's finished documents may add theirs.
+  await expect(copies).toContainText(/\d+ MB/, { timeout: 15_000 });
+
+  await copies
+    .getByRole('button', { name: 'Free up document processing copies…' })
+    .click();
+  const check = copies.getByRole('group', {
+    name: 'Free up document processing copies',
+  });
+  await expect(check).toContainText(
+    /processing cop(y|ies) of (a )?finished documents?/,
+  );
+  const recovery = check.getByRole('checkbox', {
+    name: /recovery cop(y|ies) of (a )?removed documents?/,
+  });
+  await expect(recovery).not.toBeChecked();
+  await check.scrollIntoViewIfNeeded();
+  await shoot(page, info, 'storage-document-copies-check');
+
+  await check.getByRole('button', { name: /^Set aside \d+ MB$/ }).click();
+  await expect(check).toContainText(/Set aside until \d+ \w+ \d{4}/);
+  await expect(check).toContainText(
+    /Then (it’s|they’re) deleted; until then you can put (it|each one) back below\./,
+  );
+  await expect(recovery).toHaveCount(0);
+  const ours = check
+    .getByRole('group', { name: 'Set aside' })
+    .getByRole('listitem')
+    .filter({ hasText: 'field-guide.pdf · processing copy · 6 MB' });
+  await expect(ours).toHaveCount(1);
+  await expect(ours).toContainText('Deleted on');
+  await shoot(page, info, 'storage-document-copies-held');
+
+  // Delete now asks first; Keep them deletes nothing.
+  await check.getByRole('button', { name: 'Delete now' }).click();
+  await expect(check).toContainText(/(It|They) can’t be put back after this\./);
+  await shoot(page, info, 'storage-document-copies-delete-confirm');
+  await check.getByRole('button', { name: /^Keep (it|them)$/ }).click();
+  await expect(check).not.toContainText(/can’t be put back/);
+  await expect(ours).toHaveCount(1);
+
+  await ours.first().getByRole('button', { name: 'Put back' }).click();
+  await expect(ours).toHaveCount(0);
 });
 
 // Settings › Voice › Advanced › Voice models (L3-3: S10): each downloaded

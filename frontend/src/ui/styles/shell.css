@@ -3022,3 +3022,18 @@ button.nav-attention.is-compact {
   color: var(--status-danger-text);
   font-size: var(--text-12);
 }
+/* Something came to the closed details since the chat opened (5.6 K1): they
+   don't open under the person's eyes; the toggle says so instead. */
+[data-context-toggle] {
+  position: relative;
+}
+.context-toggle-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent-solid);
+  box-shadow: 0 0 0 2px var(--canvas);
+}

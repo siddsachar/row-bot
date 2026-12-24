@@ -214,6 +214,7 @@ BROWSER_NIGHTLY_SPECS = (
     "memory-guidance", "hosted-settings", "backup-model", "hermes-import", "storage", "conversation-reconnect",
     "home-overview", "learning-jobs", "learning-practice", "learning-runs-in", "library-loading", "local-model-sheet",
     "memory-import", "memory-review", "pasted-keys", "payments", "sandbox-outbox", "voice-cloud-speech",
+    "evidence-safety",
 )
 # Apps in chat connect fake apps and run fake turns: a backend of their own, so no other spec sees them.
 BROWSER_APPS_SPECS = ("apps-in-chat", "app-views")
@@ -394,9 +395,17 @@ COMMANDS: dict[str, CommandSpec] = {
     "browser-nightly-apps": _browser("browser-nightly-apps", *NIGHTLY_RETRY, "--project=chromium-desktop", *_specs(*BROWSER_APPS_SPECS)),
     "browser-nightly-dedicated": _browser("browser-nightly-dedicated", *NIGHTLY_RETRY, *BROWSER_DEDICATED_PROJECTS),
     "browser-nightly-phone": _browser("browser-nightly-phone", *NIGHTLY_RETRY, "--project=chromium-phone", *_specs(*BROWSER_PHONE_SPECS)),
+    # The phone's own path through a Deck and a chat (the target in + › Chat settings, Files, the Chats
+    # tab's New chat, Talk before words): the tests tagged @phone, not the whole specs (3.3 min on a phone).
+    "browser-nightly-phone-paths": _browser(
+        "browser-nightly-phone-paths", *NIGHTLY_RETRY, "--project=chromium-phone", "--grep", "@phone",
+        *_specs("unified-resources", "unified-lifecycle"),
+    ),
     "browser-firefox": _engine_smoke("firefox", BROWSER_SMOKE_SPECS),
     "browser-webkit": _engine_smoke("webkit", BROWSER_SMOKE_SPECS),
     "browser-budgets": _browser("browser-budgets", "--project=chromium-desktop", *_specs(*BROWSER_BUDGET_SPECS)),
+    # The phone's pixel baselines (the other budgets are desktop budgets).
+    "browser-budgets-phone": _browser("browser-budgets-phone", "--project=chromium-phone", *_specs("polish-snapshots")),
 }
 
 
@@ -418,11 +427,11 @@ TIER_COMMANDS: dict[str, tuple[str, ...]] = {
     "browser-smoke": ("browser-smoke",),
     "browser-nightly": (
         "browser-nightly-desktop", "browser-nightly-unified", "browser-nightly-apps", "browser-nightly-dedicated",
-        "browser-nightly-phone",
+        "browser-nightly-phone", "browser-nightly-phone-paths",
     ),
     "browser-firefox": ("browser-firefox",),
     "browser-webkit": ("browser-webkit",),
-    "browser-budgets": ("browser-budgets",),
+    "browser-budgets": ("browser-budgets", "browser-budgets-phone"),
     "app-smoke": ("app-smoke",),
     # What the Linux PR lane runs, in one local command.
     "pr": (*QUALITY, "client-foundation", "runtime-deps", "python", "app-smoke"),

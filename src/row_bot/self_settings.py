@@ -72,6 +72,16 @@ class Value:
 
 
 @dataclass(frozen=True)
+class Action:
+    """How an action's card reads (a change with no 'before': run, open, restart): its button and its status.
+
+    Each action says it in its own words; a change without one reads as a setting change ("Change …?")."""
+
+    verb: str  # The card's button: "Run", "Open", "Restart".
+    doing: str  # Its status once the person agrees: "Running the Dream Cycle…".
+
+
+@dataclass(frozen=True)
 class Change:
     """A checked change, ready for its approval."""
 
@@ -88,6 +98,8 @@ class Change:
     cancelled: str
     setup: dict | None = None
     question: str = ""  # A download's card asks this, as Row-Bot's other download cards do.
+    # An action's card asks "{after}?" with this verb, and shows *cancelled* when the person declines.
+    action: Action | None = None
 
 
 @dataclass(frozen=True)
@@ -127,11 +139,11 @@ def _switch(on: bool) -> Value:
 
 
 def _change(setting: Setting, before: Value | None, after: Value, apply: Callable[[], str], *,
-            title: str = "", description: str = "", cancelled: str = "") -> Change:
+            title: str = "", description: str = "", cancelled: str = "", action: Action | None = None) -> Change:
     words = f"{before.words} → {after.words}" if before is not None else after.words
     return Change(setting.id, setting.label, setting.where, setting.href, before, after, setting.tier,
                   title or f"Change {setting.label}", description or f"{setting.label}: {words}", apply,
-                  cancelled or f"{setting.label} wasn't changed.")
+                  cancelled or f"{setting.label} wasn't changed.", action=action)
 
 
 # ── Saving through the Settings service (the same validation and write as the Settings page) ────
@@ -627,9 +639,61 @@ def _prepare_run_dream(setting: Setting, value: str) -> Change:
         threading.Thread(target=run, name="manual-dream-cycle", daemon=True).start()
         return "Dream cycle started in background. It may take a few minutes to complete."
 
-    return _change(setting, None, Value("now", "Run now"), apply, title="Run the Dream Cycle now",
+    return _change(setting, None, Value("now", "Run the Dream Cycle now"), apply, title="Run the Dream Cycle now",
                    description="Tidy up memory now instead of waiting for its hours.",
-                   cancelled="Dream cycle run cancelled.")
+                   cancelled="The Dream Cycle didn't run.", action=Action("Run", "Running the Dream Cycle…"))
+
+
+def _chat_apps() -> dict[str, str]:
+    from row_bot.channels import registry
+
+    return {channel.name: str(getattr(channel, "display_name", "") or channel.name)
+            for channel in registry.all_channels()}
+
+
+def _prepare_restart_channel(setting: Setting, value: str) -> Change:
+    """Restart a chat app that's meant to be running: stopped by a fault, or stuck. Never one the person turned off,
+    and never one that isn't set up; its settings, pairing and allow-list stay, and nothing is sent."""
+    from row_bot.channels import config as channel_config, registry
+
+    apps = _chat_apps()
+    name = _pick(value, apps)
+    if name is None:
+        known = ", ".join(apps) or "none here"
+        raise SettingRefused(f"'{value}' isn't a chat app Row-Bot has. Use one of: {known}.")
+    channel, label = registry.get(name), apps[name]
+    here = f"[Apps](/settings/apps/{name})" if re.fullmatch(r"[A-Za-z0-9._:-]{1,120}", name) else "[Apps](/settings/apps)"
+    if channel is None or not channel.is_set_up():
+        raise SettingRefused(f"{label} isn't set up: the person sets it up in {here}.")
+    if not channel.is_running() and not bool(channel_config.get(name, "auto_start", False)):
+        raise SettingRefused(f"{label} is off because the person turned it off; they turn it on in {here}. Row-Bot "
+                             "restarts only a chat app that's meant to be running.")
+
+    def apply() -> str:
+        from row_bot.channels.base import ChannelStartRefused
+
+        try:
+            started = registry.restart(name)
+        except ChannelStartRefused as refused:
+            return f"{label} didn't start again: {refused}"
+        except registry.RestartUnavailable:
+            return f"{label} can't be restarted right now. The person can restart it in {here}."
+        finally:
+            try:
+                from row_bot.integrations import builtin
+
+                builtin.changed()  # Apps and Monitor show it as it is now.
+            except Exception:
+                logger.debug("Couldn't refresh the apps after restarting %s", name, exc_info=True)
+        if not started:
+            return f"{label} didn't start again. Check it in {here}."
+        # Who checks is said: a model read "Send it a message" as its own next step (qwen3.8:27b, #1852).
+        return f"Restarted {label}. Nothing was sent; to check it, the person messages it from {label}."
+
+    return _change(setting, None, Value(name, f"Restart {label}"), apply, title=f"Restart {label}",
+                   description=f"Stop {label} and start it again as it's set up. Its settings, pairing and who may "
+                               "message it stay the same, and nothing is sent.",
+                   cancelled=f"{label} wasn't restarted.")
 
 
 def _log_now() -> Value:
@@ -1179,9 +1243,10 @@ def _prepare_open_logs(setting: Setting, value: str) -> Change:
         _run_system_action("logging.open")
         return "Opened Row-Bot's log folder."
 
-    return _change(setting, None, Value("now", "Open the log folder"), apply, title="Open Row-Bot's log folder",
+    return _change(setting, None, Value("now", "Open Row-Bot's log folder"), apply,
+                   title="Open Row-Bot's log folder",
                    description="Open the folder with Row-Bot's logs on this computer.",
-                   cancelled="The log folder wasn't opened.")
+                   cancelled="The log folder wasn't opened.", action=Action("Open", "Opening the log folder…"))
 
 
 # ── Phone notifications (saved by the push store, as Settings › Devices does) ──
@@ -1677,6 +1742,10 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("search_model", "Search model", "documents", "Documents", "embedding", "download",
             "'now' downloads the local model that searches documents and memory, when it isn't there",
             _prepare_search_model),
+    Setting("restart_channel", "Restart a chat app", "apps", "Apps", "", "repair",
+            "a chat app's id or name (telegram, discord, slack, whatsapp, sms, or a package's), when it's set up and "
+            "meant to be running: it stops and starts again, keeping its settings and pairing, and sends nothing",
+            _prepare_restart_channel),
     Setting("log_detail", "Log detail", "system", "System", "logging.level", "preference",
             "debug, info, warning or error", _prepare_log_detail, _log_now),
     Setting("open_logs", "Log detail", "system", "System", "logging.level", "repair",
@@ -1785,6 +1854,9 @@ def approval_payload(change: Change) -> dict:
     payload["change"] = {"label": change.label, "where": change.where, "href": change.href,
                          "before": change.before.words if change.before else "", "after": change.after.words,
                          "tier": change.tier}
+    if change.action:  # Asked as the action it is: "{after}?", its verb, and what it says either way.
+        payload["change"]["action"] = {"verb": change.action.verb, "doing": change.action.doing,
+                                       "declined": change.cancelled}
     if change.setup:
         payload["setup"] = change.setup
     return payload

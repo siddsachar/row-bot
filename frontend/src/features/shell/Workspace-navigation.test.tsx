@@ -688,6 +688,35 @@ function renderChat(controller: ClientController) {
   );
 }
 
+it('Home, with no chat open, says Home picks up by itself while Row-Bot isn’t answering (R12)', async () => {
+  vi.stubGlobal('innerWidth', 1440);
+  vi.stubGlobal('innerHeight', 900);
+  const transport = new FixtureTransport({ conversationCount: 2 });
+  const controller = new ClientController(transport, () => 1);
+  clients.push(controller);
+  await controller.start();
+  transport.scenario = 'disconnected';
+  await act(async () => controller.reconnect());
+  render(
+    <MemoryRouter initialEntries={['/']}>
+      <RuntimeContext.Provider
+        value={{ controller, platform: createFakePlatform() }}
+      >
+        <OverlayProvider>
+          <Workspace />
+        </OverlayProvider>
+      </RuntimeContext.Provider>
+    </MemoryRouter>,
+  );
+  const notice = (await screen.findByText(/Home picks up by itself/)).closest(
+    '[role="status"]',
+  ) as HTMLElement;
+  expect(notice).toHaveTextContent(
+    'Reconnecting…Try nowRow-Bot isn’t answering yet. What you last saw is kept, and Home picks up by itself when it’s back.',
+  );
+  expect(screen.queryByText('Connection interrupted')).toBeNull();
+});
+
 it('a chat opened while Row-Bot isn’t answering shows the calm Reconnecting notice, and Try now picks it up (R12)', async () => {
   vi.stubGlobal('innerWidth', 1440);
   vi.stubGlobal('innerHeight', 900);
@@ -747,6 +776,44 @@ it('a chat that keeps loading because Row-Bot stopped answering says so after te
   } finally {
     vi.useRealTimers();
   }
+});
+
+it('a chat that is opening shows one skeleton, in its transcript, so nothing above the chat moves', async () => {
+  vi.stubGlobal('innerWidth', 1440);
+  vi.stubGlobal('innerHeight', 900);
+  const waiting: (() => void)[] = [];
+  class FrozenTransport extends FixtureTransport {
+    frozen = false;
+    override async getConversation(id: string, signal?: AbortSignal) {
+      if (this.frozen)
+        await new Promise<void>((resolve) => waiting.push(resolve));
+      return super.getConversation(id, signal);
+    }
+  }
+  const transport = new FrozenTransport({ conversationCount: 2 });
+  const controller = new ClientController(transport, () => 1);
+  clients.push(controller);
+  await controller.start();
+  transport.frozen = true;
+  void controller.selectConversation('conversation-a');
+  renderChat(controller);
+  // Drawn once the open takes longer than a moment.
+  const skeleton = await screen.findByRole('status', {
+    name: 'Opening conversation',
+  });
+  expect(
+    screen.getAllByRole('status', { name: 'Opening conversation' }),
+  ).toHaveLength(1);
+  expect(
+    screen.getByRole('log', { name: 'Conversation' }).contains(skeleton),
+  ).toBe(true);
+  transport.frozen = false;
+  await act(async () => waiting.forEach((resolve) => resolve()));
+  await waitFor(() =>
+    expect(
+      screen.queryByRole('status', { name: 'Opening conversation' }),
+    ).toBeNull(),
+  );
 });
 
 it('the Reconnecting notice clears by itself within seconds of Row-Bot answering again, with no press or reload (R12)', async () => {
