@@ -363,7 +363,7 @@ export function DocumentUploads({
           <strong>{touch ? 'Add files' : 'Drop files here'}</strong>
           <small>
             {compact
-              ? 'PDF, Word, EPUB and more · up to 256 MB'
+              ? 'PDF, Word, EPUB… up to 256 MB'
               : 'PDF, Word, text, Markdown, web pages or EPUB · up to 256 MB each. Spreadsheets go in a chat.'}
           </small>
         </div>
