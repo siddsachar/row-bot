@@ -99,6 +99,7 @@ class Change:
     cancelled: str
     setup: dict | None = None
     question: str = ""  # A download's card asks this, as Row-Bot's other download cards do.
+    undone: str = ""  # What the person's Undo says when it ran this change (else "… is back to …").
     # An action's card asks "{after}?" with this verb, and shows *cancelled* when the person declines.
     action: Action | None = None
     # False: the card shows before → after, but only the person puts it back (a chat's looser approval level).
@@ -751,6 +752,82 @@ def _prepare_restart_channel(setting: Setting, value: str) -> Change:
                    description=f"Stop {label} and start it again as it's set up. Its settings, pairing and who may "
                                "message it stay the same, and nothing is sent.",
                    cancelled=f"{label} wasn't restarted.", action=Action("Restart", f"Restarting {label}…"))
+
+
+_UNDO_BACKUP = "delete:"
+_BACKUP_TOKEN = re.compile(r"[a-f0-9]{32}")
+
+
+def _prepare_back_up_now(setting: Setting, value: str) -> Change:
+    """Back up now, asked in a chat: the same local backup as Settings › Data's, into the workspace's Backups folder
+    on this computer, never anywhere else (no value names a place). Its Undo deletes the one file it made."""
+    import uuid
+    from dataclasses import replace
+
+    from row_bot.application import client_data_backup as backups
+    from row_bot.application.client_platform import ClientPlatformError
+
+    text = value.strip()
+    if text.lower().startswith(_UNDO_BACKUP):
+        token = text[len(_UNDO_BACKUP):].strip().lower()
+        found = backups.backup_made(token) if _BACKUP_TOKEN.fullmatch(token) else None
+        if found is None:
+            raise SettingRefused("That backup isn't there as Row-Bot made it any more, so it's left alone.")
+
+        def delete() -> str:
+            if not backups.delete_backup_made(token):
+                raise SettingRefused("That backup changed or went since, so it's left alone.")
+            return f"Deleted the backup Row-Bot made, {found['name']}."
+
+        undo = _change(setting, Value(token, found["name"]), Value("deleted", "Deleted"), delete,
+                       title="Delete the backup Row-Bot made", description=f"Delete {found['name']}, which Row-Bot "
+                       "made when asked: only that file.", cancelled="The backup was kept.",
+                       action=Action("Delete", "Deleting the backup…"))
+        # A deleted file can't be brought back, so deleting it offers no Undo.
+        return replace(undo, undone=f"Undone: deleted the backup Row-Bot made, {found['name']}.", undoable=False)
+    if text.lower() not in {"", "now", "yes", "on", "back up", "backup"}:
+        raise SettingRefused("Use 'now' to back up into the Backups folder on this computer; Row-Bot backs up "
+                             "nowhere else.")
+    folder = backups._folder_words()
+    if backups._workspace() is None:  # Nothing is made before it's approved, the Backups folder included.
+        raise SettingRefused("There's no workspace folder to keep backups in. The person chooses one in "
+                             "[Workspace folder](/settings/system#workspace-folder).")
+    missing = backups.backup_room()
+    if missing is not None:
+        raise SettingRefused(f"There isn't room for a backup: {missing.words()} The person can free up space in "
+                             "[Storage](/settings/storage).")
+    token = uuid.uuid4().hex
+
+    def apply() -> str:
+        try:
+            made = backups.back_up_and_wait(token)
+        except ClientPlatformError as error:
+            if error.code == "data_job_running":
+                raise SettingRefused("A backup or restore is already running; Settings › Data shows it.") from None
+            raise
+        if not made and backups.job_code() == "backup_storage_full":
+            missing = backups.backup_room()
+            words = f" {missing.words()}" if missing is not None else ""
+            return (f"There wasn't room for the backup, so nothing was written.{words} The person can free up space "
+                    "in [Storage](/settings/storage).")
+        if not made:
+            return (f"The backup didn't finish ({backups.job_code() or 'backup_failed'}). Settings › Data says "
+                    "what happened.")
+        return (f"Backed up to {made['folder']} › {made['name']} on this computer ({_size_words(made['size'])}). "
+                "Keys and passwords are never in a backup.")
+
+    # What its step's card says: "Backed up to …", and once undone, "Undone: deleted the new backup".
+    return _change(setting, Value(_UNDO_BACKUP + token, "deleted the new backup"), Value(token, f"Backed up to {folder}"),
+                   apply, title="Back up now",
+                   description=f"Back up Row-Bot's data now into a zip in {folder} on this computer, as Settings › "
+                               "Data does. Keys and passwords are never in it.",
+                   cancelled="No backup was made.", action=Action("Back up", "Backing up…"))
+
+
+def _size_words(size: int) -> str:
+    from row_bot.disk_space import size_words
+
+    return size_words(size)
 
 
 def _log_now() -> Value:
@@ -1799,6 +1876,9 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("search_model", "Search model", "models", "Models", "search-model", "download",
             "'now' downloads the local model that searches documents and memory, when it isn't there",
             _prepare_search_model),
+    Setting("back_up_now", "Back up and restore", "data", "Data", "backup", "preference",
+            "'now' backs up Row-Bot's data into a zip in the workspace's Backups folder on this computer (never "
+            "anywhere else); its Undo deletes only the file it made", _prepare_back_up_now),
     # No Settings row to point at: Payments is a preview's page, kept out of Settings search.
     Setting("pause_payments", "Pause payments", "", "", "", "preference",
             "'now' pauses every payment at once and stops those not yet sent (the kill switch); resuming is the "
@@ -1928,9 +2008,10 @@ def approval_payload(change: Change) -> dict:
     payload["change"] = {"label": change.label, "where": change.where, "href": change.href,
                          "before": change.before.words if change.before else "", "after": change.after.words,
                          "tier": change.tier}
-    if change.action:  # Asked as the action it is: "{after}?", its verb, and what it says either way.
-        payload["change"]["action"] = {"verb": change.action.verb, "doing": change.action.doing,
-                                       "declined": change.cancelled}
+    if change.action:  # Asked as the action it is: "{title}?", its verb, and what it says either way.
+        # Never before → after: an action that can be undone (Back up now) keeps those for its step's Undo.
+        payload["change"].update(before="", after=change.title)
+        payload["change"].update(_action_words(change))
     if change.setup:
         payload["setup"] = change.setup
     return payload
@@ -1959,21 +2040,42 @@ def undo_line(change: Change) -> str:
     return UNDO_PREFIX + json.dumps({"setting": change.setting, "value": change.before.canonical,
                                      "now": change.after.canonical, "label": change.label, "where": change.where,
                                      "href": change.href, "before": change.before.words,
-                                     "after": change.after.words}, ensure_ascii=False)
+                                     "after": change.after.words, **_action_words(change)}, ensure_ascii=False)
 
 
-def parse_undo(result: str) -> dict[str, str] | None:
-    """The undo a saved change's result ends with ({setting, value, now} and its words), or None."""
+def _action_words(change: Change) -> dict[str, dict[str, str]]:
+    """An action in words, as its approval card and its step's card take them; {} for a setting change."""
+    return {} if change.action is None else {"action": {"verb": change.action.verb, "doing": change.action.doing,
+                                                        "declined": change.cancelled}}
+
+
+def _undo_of(result: str) -> dict:
+    """What a saved change's Undo line holds; {} without one."""
     for line in reversed(str(result or "").splitlines()):
         if line.startswith(UNDO_PREFIX):
             try:
                 found = json.loads(line[len(UNDO_PREFIX):])
             except ValueError:
-                return None
-            if not isinstance(found, dict) or not all(isinstance(found.get(key), str) for key in _UNDO_KEYS):
-                return None
-            return {key: str(found.get(key) or "") for key in (*_UNDO_KEYS, *_UNDO_WORDS)}
-    return None
+                return {}
+            return found if isinstance(found, dict) else {}
+    return {}
+
+
+def parse_undo(result: str) -> dict[str, str] | None:
+    """The undo a saved change's result ends with ({setting, value, now} and its words), or None."""
+    found = _undo_of(result)
+    if not all(isinstance(found.get(key), str) for key in _UNDO_KEYS):
+        return None
+    return {key: str(found.get(key) or "") for key in (*_UNDO_KEYS, *_UNDO_WORDS)}
+
+
+def undo_action(result: str) -> dict[str, str] | None:
+    """The action an undoable result took ({verb, doing, declined}); None for a setting change."""
+    action = _undo_of(result).get("action")
+    names = ("verb", "doing", "declined")
+    if not isinstance(action, dict) or not all(isinstance(action.get(name), str) and action[name] for name in names):
+        return None
+    return {name: action[name] for name in names}
 
 
 def save(change: Change) -> str:
@@ -2038,7 +2140,7 @@ def undo(setting_id: str, value: str, now: str) -> tuple[str, str]:
     except Exception as exc:
         logger.warning("Undoing %s failed", setting_id, exc_info=True)
         return "unavailable", f"Couldn't undo {proposed.label}: {exc}"
-    return "undone", f"Undone: {proposed.label} is back to {proposed.after.words}."
+    return "undone", proposed.undone or f"Undone: {proposed.label} is back to {proposed.after.words}."
 
 
 def turn_on(name: str, label: str, why: str) -> bool:
