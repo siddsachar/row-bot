@@ -4,6 +4,7 @@ takes one of the places a search, a list or a comparison has. Searches the real 
 from __future__ import annotations
 
 import json
+import sqlite3
 
 import numpy as np
 import pytest
@@ -102,15 +103,49 @@ def test_a_projects_chat_finds_its_documents_memory_behind_another_documents(cro
     assert [memory["subject"] for memory in found] == ["Irrigation pump"]
 
 
-def test_words_find_a_projects_own_memory_behind_better_matches_of_another_project(crowd):
-    """While searching by meaning isn't available, only the words of the question find memories."""
-    _add(crowd, "Orchard", "chat", [("own", "Shed", "The pump and the valve are in the shed by the gate.")])
-    _add(crowd, "Fleet", "chat", [(f"truck{n}", f"Pump valve {n}", "Pump valve.") for n in range(CROWD)])
-    crowd["monkeypatch"].setattr(crowd["kg"], "semantic_search", lambda *_a, **_k: [])
+def _search_unavailable(world) -> None:
+    kg = world["kg"]
 
-    found = json.loads(crowd["tool"]._search_memory("pump valve"))
+    def unavailable(*_args, **_kwargs):
+        raise kg.MemorySemanticUnavailable("local_model_missing", "The search model isn't downloaded yet.")
 
-    assert [memory["subject"] for memory in found] == ["Shed"]
+    world["monkeypatch"].setattr(kg, "semantic_search", unavailable)
+
+
+def test_without_the_search_by_meaning_words_find_a_projects_own_memory_and_say_so(crowd):
+    """Behind better matches of another project's; what those match alone is never hinted at."""
+    [own] = _add(crowd, "Orchard", "chat", [("own", "Shed", "The pump and the valve are in the shed by the gate.")])
+    _add(crowd, "Fleet", "chat", [(f"truck{n}", f"Pump valve {n}", "Pump valve gasket.") for n in range(CROWD)])
+    _search_unavailable(crowd)
+    search = crowd["tool"]._search_memory
+
+    rows, _, note = search("pump valve").partition("\n\n")
+    assert [memory["subject"] for memory in json.loads(rows)] == ["Shed"]
+    assert note.startswith("Found by their words only") and "The search model isn't downloaded yet." in note
+
+    # Only Fleet's memories have the word. The shed's may mean it, so that is what the answer says.
+    missed = search("gasket")
+    assert missed.startswith("Error: Row-Bot couldn't search the saved memories by meaning")
+    assert "Pump valve" not in missed
+    # With nothing of its own left, nothing it may recall was missed.
+    crowd["kg"].delete_entity(own)
+    assert search("gasket") == "No memories found matching that query."
+
+
+def test_without_the_search_by_meaning_or_a_documents_projects_both_are_said(crowd):
+    _add(crowd, "Orchard", "chat", [("own", "Shed", "The pump is in the shed.")])
+    _add(crowd, "Orchard", "document", [("read", "Pump manual", "The pump takes a 20 mm valve.")])
+    _search_unavailable(crowd)
+
+    def locked():
+        raise sqlite3.OperationalError("database is locked")
+
+    crowd["monkeypatch"].setattr("row_bot.chat_projects.document_projects", locked)
+
+    rows, _, notes = crowd["tool"]._search_memory("pump").partition("\n\n")
+
+    assert [memory["subject"] for memory in json.loads(rows)] == ["Shed"]
+    assert "Found by their words only" in notes and "some memories were left out" in notes
 
 
 def test_links_to_another_projects_memories_take_no_place(crowd):

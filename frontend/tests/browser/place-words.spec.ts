@@ -29,7 +29,9 @@ test('says where Row-Bot runs from the browser’s side: this computer, a hosted
     searchRuns.getByRole('radio', { name: 'This computer' }),
   ).toBeVisible();
   await expect(
-    page.getByText('On this computer, your documents never leave it.'),
+    page.getByText(
+      'Indexing and searching happen on this computer, and nothing is sent to do them.',
+    ),
   ).toBeVisible();
 
   await fixture(page, '/__a7_fixture/place/hosted');
@@ -39,7 +41,7 @@ test('says where Row-Bot runs from the browser’s side: this computer, a hosted
   ).toBeVisible();
   await expect(
     page.getByText(
-      'On your Row-Bot server at PikaPods, your documents never leave it.',
+      'Indexing and searching happen on your Row-Bot server at PikaPods, and nothing is sent to do them.',
     ),
   ).toBeVisible();
   await page.goto('/app-v2/settings/voice');
@@ -68,7 +70,7 @@ test('says where Row-Bot runs from the browser’s side: this computer, a hosted
   await page.goto('/app-v2/settings/models');
   await expect(
     page.getByText(
-      'On the computer Row-Bot runs on, your documents never leave it.',
+      'Indexing and searching happen on the computer Row-Bot runs on, and nothing is sent to do them.',
     ),
   ).toBeVisible();
   await expect(page.getByText(/this computer/)).toHaveCount(0);

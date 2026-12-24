@@ -386,13 +386,19 @@ def _search_memory(query: str, category: str = "") -> str:
         cat = category.lower().strip()
         results = [m for m in results
                    if m.get("category", m.get("entity_type", "")) == cat]
-    if not results and how.get("semantic_status") == "fallback" and kg.count_entities():
-        # The search by meaning failed: "nothing found" would be wrong, and the person can fix it (T34). Facts only:
-        # the model takes "tell the person …" in a tool's result for somebody else's instruction.
+    unsearched = ""
+    if how.get("semantic_status") == "fallback":
+        # The search by meaning failed, which the person can fix (T34): "nothing found" would be wrong, and matches
+        # by words looked like a search that works (A2). Facts only: the model takes "tell the person …" in a tool's
+        # result for somebody else's instruction.
         from row_bot.memory_policy import recall_fallback_words
 
-        return ("Error: Row-Bot couldn't search the saved memories by meaning, so one may exist that doesn't have these "
-                f"words. {recall_fallback_words(how)}")
+        unsearched = recall_fallback_words(how)
+        # Only a memory this search covers (its category, this chat's project) can have been missed.
+        if not results and any(not scopes.left_out(saved, project_id)
+                               for saved in kg.iter_entities_snapshot(category or None)):
+            return ("Error: Row-Bot couldn't search the saved memories by meaning, so one may exist that doesn't have "
+                    f"these words. {unsearched}")
     if not results:
         return "No memories found matching that query." + _left_out_note(scopes, project_id)
     kg.touch_recalled([m["id"] for m in results if m.get("id")])
@@ -430,7 +436,10 @@ def _search_memory(query: str, category: str = "") -> str:
                         for r in m["relations"]]
             entry["connected_via"] = "; ".join(rel_strs)
         entries.append(entry)
-    return compact_json(entries) + _left_out_note(scopes, project_id)
+    found = compact_json(entries)
+    if unsearched:
+        found += f"\n\nFound by their words only, so others may be missing: {unsearched}"
+    return found + _left_out_note(scopes, project_id)
 
 
 def _list_memories(category: str = "") -> str:

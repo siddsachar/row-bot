@@ -79,6 +79,62 @@ def test_one_downloaded_before_5_5_into_the_shared_cache_counts(caches):
     assert files_state(REPO) == "complete"
 
 
+def test_the_shared_cache_is_found_in_the_home_folder_on_every_system(monkeypatch, tmp_path):
+    """macOS and Linux have no USERPROFILE: a model downloaded there before 5.5 was called missing."""
+    from row_bot.search_model_files import cache_roots
+
+    for name in ("HF_HUB_CACHE", "HF_HOME", "XDG_CACHE_HOME"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(os.path, "expanduser", lambda path: path.replace("~", str(tmp_path / "home"), 1))
+    monkeypatch.delenv("USERPROFILE", raising=False)
+    assert cache_roots()[1:] == [tmp_path / "home" / ".cache" / "huggingface" / "hub"]
+
+
+@pytest.fixture
+def loads(caches, monkeypatch):
+    """The search model's real load, up to reading its files, with nothing remembered from before."""
+    from row_bot import embedding_providers
+
+    embedding_providers.release_embedding_resources("test", collect=False)
+    monkeypatch.setattr(embedding_providers, "ensure_embedding_runtime_available", lambda _config: None)
+    monkeypatch.setattr(embedding_providers, "_build_provider",
+                        lambda config: str(embedding_providers._require_cached_snapshot(config["local_model"])))
+    yield embedding_providers
+    embedding_providers.release_embedding_resources("test", collect=False)
+
+
+LOCAL = {"provider": "local", "local_model": "mxbai-large-v1"}
+
+
+def test_files_that_appear_another_way_are_noticed_without_a_restart(caches, loads):
+    """A restored folder, or another Row-Bot's download: "missing" was remembered until a restart."""
+    from row_bot.application.settings_snapshot import _local_embedding_status
+
+    own, _shared = caches
+    with pytest.raises(loads.LocalEmbeddingUnavailable):
+        loads.get_embedding_provider_for_recall(LOCAL)
+    assert _local_embedding_status(LOCAL)["state"] == "missing"
+    snapshot = write_snapshot(own, REPO)
+    assert _local_embedding_status(LOCAL)["state"] == "cached"
+    assert loads.get_embedding_provider_for_recall(LOCAL) == str(snapshot)  # And search uses it.
+    assert _local_embedding_status(LOCAL)["state"] == "ready"
+
+
+def test_files_that_are_here_but_cannot_be_loaded_are_not_called_missing_or_ready(caches, loads):
+    """The files are all here, but the Hub's own record of them isn't: Repair helps, a Download would do nothing."""
+    from row_bot.application.settings_snapshot import _local_embedding_status
+
+    own, _shared = caches
+    snapshot = write_snapshot(own, REPO)
+    (snapshot.parent.parent / "refs" / "main").unlink()
+    for load in (loads.get_embedding_provider_for_recall, loads.get_embedding_provider,
+                 loads.get_embedding_provider_for_recall):
+        with pytest.raises(loads.LocalEmbeddingUnavailable) as stopped:
+            load(LOCAL)
+        assert stopped.value.code == "local_model_failed"
+        assert _local_embedding_status(LOCAL)["state"] == "failed"
+
+
 def test_settings_says_partly_downloaded_and_download_finishes_it(caches, monkeypatch):
     from row_bot import embedding_providers
     from row_bot.application import settings_snapshot
@@ -228,3 +284,54 @@ def test_the_words_name_the_search_models_page_as_settings_shows_it():
 
     route, name = SEARCH_MODEL_PAGE
     assert SETTINGS_PAGES[route] == name and SEARCH_MODEL_PLACE == f"Settings › {name}"
+
+
+@pytest.mark.parametrize("code", [
+    "local_model_missing", "local_model_failed", "memory_index_pending", "memory_index_missing", "memory_index_stale",
+    "document_index_stale", "document_index_unreadable", "search_key_missing", "search_model_missing",
+])
+def test_every_fix_for_search_names_the_search_models_page(code):
+    from row_bot.memory_policy import fallback_next_action
+    from row_bot.search_model_files import SEARCH_MODEL_PLACE
+
+    said = fallback_next_action(code)
+    assert SEARCH_MODEL_PLACE in said
+    assert "Settings ›" not in said.replace(SEARCH_MODEL_PLACE, "")  # And no other page.
+
+
+@pytest.mark.parametrize(("vectors", "missing_sources", "rebuild"), [
+    ({"stale": True}, 0, True),
+    ({"partial_documents": 2}, 0, True),
+    ({"partial_documents": 2}, 1, False),  # A lost file is seen to in the library.
+    ({}, 1, False),
+])
+def test_a_check_links_to_the_page_its_words_name(tmp_path, monkeypatch, vectors, missing_sources, rebuild):
+    """After the search model moved, an index to rebuild still sent people to Documents, which has no Rebuild."""
+    from row_bot import document_jobs, documents, status_checks
+    from row_bot.application.client_diagnosis import fix_for_check, settings_href
+    from row_bot.search_model_files import SEARCH_MODEL_PAGE
+
+    class Queue:
+        def list_document_records(self):
+            return [{"original_name": "notes.md"}]
+
+        def health(self):
+            return {"db_ok": True, "missing_sources": missing_sources}
+
+        def active_summary(self):
+            return {}
+
+    monkeypatch.setattr(document_jobs, "DocumentJobService", Queue)
+    monkeypatch.setattr(documents, "load_processed_files", set)
+    monkeypatch.setattr(documents, "document_vector_status", lambda: {"exists": True, **vectors})
+    check = status_checks.check_document_store()
+    assert check.status == "warn"
+    fix = fix_for_check("documents", {"status": check.status, "name": check.name, "detail": check.detail,
+                                      "settings_tab": check.settings_tab})
+    route, name = SEARCH_MODEL_PAGE if rebuild else ("documents", "Documents")
+    assert check.settings_tab == fix["name"] == name
+    assert fix["href"].partition("#")[0] == f"/settings/{route}"
+    assert settings_href("documents", check.settings_tab) == fix["href"]
+    memory = fix_for_check("memory-index", {"status": "warn", "name": "Memory Index", "detail": "",
+                                            "settings_tab": SEARCH_MODEL_PAGE[1]})
+    assert rebuild == (fix["href"] == memory["href"])  # The memory index's Rebuild is there too.
