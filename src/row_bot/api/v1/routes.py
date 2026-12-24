@@ -770,6 +770,7 @@ _STATUS.update(
 _STATUS["knowledge_unavailable"] = 503
 _STATUS["knowledge_undo_expired"] = 410  # Undo of a forget-by-source ran out (30 days).
 _STATUS["knowledge_forget_too_many"] = 413
+_STATUS["knowledge_copy_not_deleted"] = 409  # A forget's kept copy is still there (its file is in use, say).
 _STATUS.update(
     dict.fromkeys(
         (

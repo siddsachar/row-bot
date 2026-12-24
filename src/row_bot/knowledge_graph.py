@@ -3087,7 +3087,7 @@ def bring_back_forgotten(hold_id: str, *, validate: Callable[[], None] | None = 
     except OSError:
         raise ValueError("knowledge_operation_unavailable") from None
     if held is None or held.get("hold_id") != hold_id:
-        raise ValueError("knowledge_operation_unavailable")
+        raise ValueError("knowledge_undo_expired")  # Nothing in it can come back: the copy is as good as gone.
     if held.get("status") == "restored":
         return {"status": "restored", "restored_count": int(held.get("entity_count") or 0)}
     if kept_copies.is_over(held):
@@ -3149,7 +3149,7 @@ def delete_forgotten_copy(hold_id: str) -> dict[str, Any]:
     except OSError:
         held = {}
     if not kept_copies.remove(path):
-        raise ValueError("knowledge_operation_unavailable")
+        raise ValueError("knowledge_copy_not_deleted")
     try:
         from row_bot import memory_evolution
 

@@ -331,3 +331,51 @@ it('reads what is kept only once the first screen is up', async () => {
   await act(async () => settle());
   expect(io.knowledgeForgetCopies).toHaveBeenCalledTimes(1);
 });
+
+it('says plainly that the copy is gone, and stops offering it', async () => {
+  const io = controllerFor(review(), [KEPT]);
+  show(io.controller);
+  const user = userEvent.setup();
+  const dialog = await openBringBack(user);
+  io.undoKnowledgeForget.mockRejectedValue({
+    code: 'knowledge_undo_expired',
+    status: 410,
+  });
+  io.knowledgeForgetCopies.mockResolvedValue({ schema_version: 1, copies: [] });
+  await user.click(
+    within(dialog).getByRole('button', { name: 'Bring back 7 memories' }),
+  );
+  // In the dialog itself: the app holds its notices back while one is open.
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+    'The copy is gone, so this can’t be brought back.',
+  );
+  expect(
+    within(dialog).queryByRole('button', { name: 'Bring back 7 memories' }),
+  ).toBeNull();
+});
+
+it('says in the dialog that a copy could not be deleted, and still offers it', async () => {
+  const io = controllerFor(review(), [KEPT]);
+  show(io.controller);
+  const user = userEvent.setup();
+  const dialog = await openBringBack(user);
+  io.deleteKnowledgeForgetCopy.mockRejectedValue({
+    code: 'knowledge_copy_not_deleted',
+    status: 409,
+  });
+  await user.click(
+    within(dialog).getByRole('button', { name: 'Delete the copy now' }),
+  );
+  await user.click(
+    within(await screen.findByRole('alertdialog')).getByRole('button', {
+      name: 'Delete the copy',
+    }),
+  );
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+    'The copy couldn’t be deleted just now, so it is still kept.',
+  );
+  expect(
+    within(dialog).getByRole('button', { name: 'Delete the copy now' }),
+  ).toBeEnabled();
+  expect(screen.queryByText(/^Deleted the copy/)).toBeNull();
+});

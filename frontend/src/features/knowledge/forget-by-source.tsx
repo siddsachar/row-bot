@@ -174,7 +174,6 @@ export function useForgetBySource(): (
         confirmLabel: `Forget ${what}`,
         returnFocusTo: opener ?? null,
         onConfirm: () => {
-          overlay.close();
           const commandId = crypto.randomUUID();
           void controller
             .executeKnowledgeMaintenance({
@@ -233,9 +232,11 @@ export function useForgetBySource(): (
 function KeptCopy({
   copy,
   learned,
+  onProblem,
 }: {
   copy: KnowledgeForgetCopy;
   learned: string;
+  onProblem: (message: string) => void;
 }) {
   const { controller } = useRuntime();
   const overlay = useOverlay();
@@ -251,7 +252,11 @@ function KeptCopy({
   };
   const failed = (cause: unknown) => {
     setBusy(false);
-    overlay.notify(clientError(cause).message, 'danger');
+    const error = clientError(cause);
+    // Gone since it was listed: the dialog and the menu stop offering it.
+    if (error.code === 'knowledge_undo_expired') announceCopies();
+    // Said in the dialog: a notice waits until it closes.
+    onProblem(error.message);
   };
   return (
     <li className="forget-copy">
@@ -265,6 +270,7 @@ function KeptCopy({
           disabled={busy}
           onClick={() => {
             setBusy(true);
+            onProblem('');
             void controller
               .undoKnowledgeForget(copy.command_id)
               .then(() => done(`Brought back ${what} ${learned}.`), failed);
@@ -283,8 +289,8 @@ function KeptCopy({
               confirmLabel: 'Delete the copy',
               returnFocusTo: event.currentTarget,
               onConfirm: () => {
-                overlay.close();
                 setBusy(true);
+                onProblem('');
                 void controller
                   .deleteKnowledgeForgetCopy(copy.command_id)
                   .then(
@@ -305,6 +311,7 @@ function KeptCopy({
 
 function KeptCopies({ source }: { source: KnowledgeForgetSource }) {
   const { status, copies } = useForgetCopies(source);
+  const [problem, setProblem] = useState('');
   const learned =
     source.kind === 'chat' ? 'from this chat' : 'from this document';
   if (status === 'loading') return <p>Looking for what is kept…</p>;
@@ -314,14 +321,28 @@ function KeptCopies({ source }: { source: KnowledgeForgetSource }) {
         Could not check what is kept. Close this and try again.
       </p>
     );
-  if (copies.length === 0)
+  if (copies.length === 0 && !problem)
     return <p>Nothing forgotten {learned} is kept to bring back.</p>;
   return (
-    <ul className="forget-copies" aria-label="Kept copies">
-      {copies.map((copy) => (
-        <KeptCopy key={copy.command_id} copy={copy} learned={learned} />
-      ))}
-    </ul>
+    <>
+      {copies.length > 0 && (
+        <ul className="forget-copies" aria-label="Kept copies">
+          {copies.map((copy) => (
+            <KeptCopy
+              key={copy.command_id}
+              copy={copy}
+              learned={learned}
+              onProblem={setProblem}
+            />
+          ))}
+        </ul>
+      )}
+      {problem && (
+        <p className="forget-problem" role="alert">
+          {problem}
+        </p>
+      )}
+    </>
   );
 }
 

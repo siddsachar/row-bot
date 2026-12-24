@@ -427,7 +427,7 @@ def test_a_locked_copy_is_logged_without_its_contents_and_tried_again(client, cl
         # "Delete the copy now" goes the same way, and never says a copy is deleted that is still there.
         with pytest.raises(Exception) as refused:
             api.delete_forget_copy(command_id=ours, validate=lambda: None)
-        assert getattr(refused.value, "code", "") == "knowledge_operation_unavailable"
+        assert getattr(refused.value, "code", "") == "knowledge_copy_not_deleted"
         clock[0] += 31 * DAY
         assert kept_copies.sweep() == 1  # the other one still goes
         assert copies_on_disk() == [locked]
@@ -436,18 +436,71 @@ def test_a_locked_copy_is_logged_without_its_contents_and_tried_again(client, cl
     assert kept_copies.sweep() == 1 and copies_on_disk() == []
 
 
-@pytest.mark.parametrize("content", [
-    b"", b"{not json", b"\xff\xfe\x00", b"[]", b"{}", b'{"undo_until": null}', b'{"undo_until": "soon"}',
-    b'{"undo_until": true}', b'{"undo_until": NaN}', b'{"undo_until": Infinity}', b'{"undo_until": 9e15}',
+@pytest.mark.parametrize(("content", "reason"), [
+    (b"", "readable"), (b'{"subject": "clinic', "readable"), (b"\xff\xfe\x00", "readable"), (b"[]", "readable"),
+    (b'{"subject": "clinic"}', "no usable date"), (b'{"undo_until": null}', "no usable date"),
+    (b'{"undo_until": "clinic"}', "no usable date"), (b'{"undo_until": true}', "no usable date"),
+    (b'{"undo_until": NaN}', "no usable date"), (b'{"undo_until": Infinity}', "no usable date"),
+    (b'{"undo_until": 9e15, "subject": "clinic"}', "too far ahead"),
 ])
-def test_a_copy_no_undo_could_use_is_never_kept_forever(client, clock, content):
+def test_a_copy_no_undo_could_use_is_never_kept_forever(client, clock, caplog, content, reason):
     _, kg, _ = client
     learned(kg, "Good fact", "chat-a")
     run(client, review(client, "chat", "chat-a"))
     good, = copies_on_disk()
-    (good.parent / f"{'0' * 16}-{'a' * 32}.json").write_bytes(content)
+    bad = good.parent / f"{'0' * 16}-{'a' * 32}.json"
+    bad.write_bytes(content)
 
-    assert kept_copies.sweep() == 1 and copies_on_disk() == [good]
+    with caplog.at_level("DEBUG"):
+        assert kept_copies.sweep() == 1 and copies_on_disk() == [good]
+    assert bad.name in caplog.text and reason in caplog.text  # why, and never what it held
+    assert "clinic" not in caplog.text and good.name not in caplog.text
+
+
+@pytest.mark.parametrize("content", [b"{cut short", b"{}", b'{"undo_until": 9e15}'])
+def test_undo_of_a_copy_that_cannot_be_used_says_it_is_gone(client, clock, content):
+    api, kg, _ = client
+    learned(kg, "Old fact", "chat-a")
+    command_id, _ = run(client, review(client, "chat", "chat-a"))
+    copies_on_disk()[0].write_bytes(content)
+    assert undo_code(api, command_id) == "knowledge_undo_expired"  # its words say so; never a general error
+
+
+def test_forgotten_while_the_clock_was_years_behind(client, clock):
+    """A flat clock battery, say. Until the clock is put right Undo works; after that the copy's date is long
+    past, so the copy goes early and Undo says it is gone. It is never kept longer than promised."""
+    api, kg, _ = client
+    right = clock[0]
+    clock[0] = right - 6 * 365 * DAY
+    app = RunningApp(clock)
+    app.start()
+    learned(kg, "First fact", "chat-a")
+    learned(kg, "Second fact", "chat-b")
+    first, _ = run(client, review(client, "chat", "chat-a"))
+    second, _ = run(client, review(client, "chat", "chat-b"))
+    assert api.undo_forget_source(command_id=first, validate=lambda: None)["restored_count"] == 1
+    memories = full_rows(kg)
+
+    clock[0] = right
+
+    assert undo_code(api, second) == "knowledge_undo_expired"
+    app.start()
+    assert copies_on_disk() == [] and full_rows(kg) == memories
+
+
+def test_forgotten_while_the_clock_was_years_ahead(client, clock, caplog):
+    api, kg, _ = client
+    right = clock[0]
+    clock[0] = right + 6 * 365 * DAY
+    learned(kg, "Private clinic appointment", "chat-a")
+    command_id, _ = run(client, review(client, "chat", "chat-a"))
+    clock[0] = right
+
+    assert undo_code(api, command_id) == "knowledge_undo_expired"
+    with caplog.at_level("DEBUG"):
+        RunningApp(clock).start()
+    assert copies_on_disk() == []
+    assert "too far ahead" in caplog.text and "clinic" not in caplog.text
 
 
 def test_a_copy_being_written_is_left_alone_and_one_cut_short_goes(client, clock):

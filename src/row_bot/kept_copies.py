@@ -62,14 +62,22 @@ def read(path: Path) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
-def is_over(held: dict[str, Any] | None, moment: float | None = None) -> bool:
-    """Whether a copy's time is over. One without a usable date can't be undone, so it is over too, and so is a
-    date further ahead than two keeps: no clock that was a little out explains it, and it might never come."""
-    until = held.get("undo_until") if held else None
+def _untrusted(held: dict[str, Any] | None, moment: float) -> str:
+    """Why a copy's date can't be trusted, or ``""``: a date further ahead than two keeps is no clock that was a
+    little out, and it might never come."""
+    if held is None:
+        return "its content isn't readable"
+    until = held.get("undo_until")
     if isinstance(until, bool) or not isinstance(until, (int, float)) or not math.isfinite(until):
-        return True
+        return "it has no usable date"
+    return "its date is too far ahead" if until > moment + 2 * KEEP_SECONDS else ""
+
+
+def is_over(held: dict[str, Any] | None, moment: float | None = None) -> bool:
+    """Whether a copy's time is over. One whose date can't be trusted is over too: for what the person asked to
+    be rid of, deleting is the safe side."""
     moment = now() if moment is None else moment
-    return moment >= until or until > moment + 2 * KEEP_SECONDS
+    return bool(_untrusted(held, moment)) or moment >= held["undo_until"]
 
 
 def remove(path: Path) -> bool:
@@ -86,7 +94,10 @@ def remove(path: Path) -> bool:
 def _due(path: Path, moment: float) -> bool:
     if path.name.startswith(_WRITING):
         return abs(moment - path.stat().st_mtime) > _WRITING_SECONDS
-    return is_over(read(path), moment)
+    held = read(path)
+    if reason := _untrusted(held, moment):
+        logger.warning("The kept copy %s is deleted before its time: %s", path.name, reason)
+    return is_over(held, moment)
 
 
 def sweep() -> int:
