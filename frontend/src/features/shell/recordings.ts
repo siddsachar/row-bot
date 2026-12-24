@@ -23,6 +23,13 @@ export const RecordingIoContext = createContext<RecordingIo | null>(null);
 const LIVE_POLL_MS = 1000;
 /** A card whose recording isn't listed yet asks a few more times (it may be starting). */
 const WANTED_TRIES = 5;
+/**
+ * A read that failed is tried again, waiting twice as long each time up to
+ * this, for as long as a recording may be running: one known to be live, one
+ * a card waits for, or before the first read answered (5.6). Giving up could
+ * hide a running recording.
+ */
+const RETRY_MAX_MS = 30_000;
 
 export type RecordingFeedState = {
   items: RecordingView[];
@@ -58,6 +65,9 @@ class RecordingFeed {
   private reading: AbortController | undefined;
   /** Asked to read while a read was in flight: read once more after it. */
   private again = false;
+  /** Reads failed in a row (the next waits longer), and whether one ever answered. */
+  private failures = 0;
+  private answered = false;
   private readonly onVisibility = () => {
     if (pageVisible()) this.schedule(0);
   };
@@ -139,6 +149,8 @@ class RecordingFeed {
       if (abort.signal.aborted) return;
       for (const item of page.items)
         if (!recordingLive(item)) this.wanted.delete(item.recording_id);
+      this.failures = 0;
+      this.answered = true;
       this.publish({
         items: page.items,
         loaded: true,
@@ -147,9 +159,23 @@ class RecordingFeed {
       });
     } catch {
       if (abort.signal.aborted) return;
+      this.failures += 1;
       this.publish({ ...this.state, loaded: true, error: true });
     } finally {
       if (this.reading === abort) this.reading = undefined;
+    }
+    if (this.failures) {
+      // Nothing was learnt: try again later, and never give up while a
+      // recording may be running (a card waiting on one counts no try).
+      if (
+        !this.answered ||
+        this.wanted.size ||
+        this.state.items.some(recordingLive)
+      )
+        this.schedule(
+          Math.min(RETRY_MAX_MS, LIVE_POLL_MS * 2 ** (this.failures - 1)),
+        );
+      return;
     }
     for (const [recordingId, tries] of this.wanted) {
       const listed = this.state.items.some(

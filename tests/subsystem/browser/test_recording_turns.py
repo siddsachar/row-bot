@@ -257,3 +257,54 @@ def test_who_started_a_recording_and_in_which_turn_is_kept_and_old_records_load_
     path.write_text(json.dumps(old), encoding="utf-8")
     before = recordings._load(path)
     assert (before.started_by, before.turn, before.status) == ("agent", "", "saved"), "a record from 5.5 loads"
+
+
+
+@tool
+def record_screen() -> str:
+    """Record the screen (as computer_record starts one: Row-Bot's, in this turn)."""
+    from row_bot.agent import get_active_runtime_context
+
+    record = recordings.start(get_active_runtime_context()["thread_id"], "screen", max_minutes=5, begin=_begin)
+    return recordings.summary(record)
+
+
+def _no_id(conversation: AgentTurns) -> dict:
+    """A run with no turn id, as a caller that never gave one."""
+    return {"configurable": {"thread_id": conversation.thread_id, "runtime_surface": "normal_chat",
+                             "runtime_mode": "agent", "approval_mode": "approve",
+                             "model_override": conversation.model_ref}}
+
+
+def test_a_run_with_no_turn_id_ends_only_the_recording_it_started(chat):
+    """Two runs in one chat, neither with a turn id, each start a recording: one ending stops its own only."""
+    conversation = chat(asks(call("record_page", "c1")), asks(call("record_screen", "c2")), says("Recorded."),
+                        tools=(record_page, record_screen))
+    first = conversation.agent.stream_agent("Record the sign-up.", [], _no_id(conversation))
+    for kind, _payload in first:
+        if kind == "tool_done":
+            break
+    browser = recordings.active_for(conversation.thread_id, "browser")
+
+    conversation.agent.invoke_agent("Record the screen too.", [], _no_id(conversation))
+
+    screen = next(record for record in recordings.list_recordings(conversation.thread_id) if record.kind == "screen")
+    assert (browser.turn, screen.turn) == ("", "")
+    assert (screen.status, screen.stopped_by) == ("saved", "turn_ended"), "the run that ended stopped its own"
+    assert browser.status == "recording", "and never the other run's, though it has no turn id either"
+
+    first.close()
+
+    assert (browser.status, browser.stopped_by) == ("saved", "turn_ended")
+
+
+def test_a_run_with_no_turn_id_leaves_a_turns_recording_alone(chat):
+    conversation = chat(says("Hello."))
+    record = recordings.start(conversation.thread_id, "browser", max_minutes=None, begin=_begin, turn="turn-9")
+
+    conversation.agent.invoke_agent("Hi.", [], _no_id(conversation))
+    list(conversation.agent.stream_agent("Hi again.", [], _no_id(conversation)))
+
+    assert record.status == "recording"
+    assert recordings.end_turn(conversation.thread_id, "") == 0, "an empty turn id matches nothing"
+    assert record.status == "recording"

@@ -23,6 +23,7 @@ conversation, so the chat can still show the result after a restart.
 
 from __future__ import annotations
 
+import contextvars
 import json
 import logging
 import os
@@ -172,6 +173,8 @@ class Recording:
 
 _LOCK = threading.RLock()
 _RECORDS: dict[str, Recording] = {}
+# The recordings the turn's run going on here started (``run_started``): a run with no turn id ends exactly these.
+_RUN: contextvars.ContextVar[set[str] | None] = contextvars.ContextVar("row_bot_recordings_run", default=None)
 _LOADED_ROOT: Path | None = None
 
 
@@ -398,6 +401,9 @@ def start(
             _RECORDS.pop(record.recording_id, None)
         _remove(path)
         raise
+    run = _RUN.get()
+    if run is not None and record.started_by == "agent":
+        run.add(record.recording_id)
     _save(record)
     _forget_old(conversation)
     _changed()
@@ -508,15 +514,25 @@ def stop_conversation(conversation_id: str, *, by: StoppedBy = "conversation", t
     return len(records)
 
 
-def end_turn(conversation_id: str, turn: str) -> int:
-    """A turn has ended: the recordings Row-Bot started in it and didn't stop, stop now (``turn_ended``) and their
-    videos are saved shortly after. One the person started carries on. How many stopped."""
+def run_started() -> set[str]:
+    """A turn's run begins here: the recordings its steps start are kept in the set this returns, for its
+    ``end_turn``."""
+    started: set[str] = set()
+    _RUN.set(started)
+    return started
 
-    conversation = str(conversation_id or "")
+
+def end_turn(conversation_id: str, turn: str, started: set[str] | frozenset[str] = frozenset()) -> int:
+    """A turn's run has ended: the recordings Row-Bot started in its turn and didn't stop, stop now
+    (``turn_ended``) and their videos are saved shortly after. A turn is known by its id; a run with none ends
+    only the recordings it started itself (``started``, from ``run_started``), never another in the chat. One the
+    person started carries on. How many stopped."""
+
+    conversation, turn = str(conversation_id or ""), str(turn or "")
     with _LOCK:
         records = [record for record in _RECORDS.values() if record.status == "recording"
                    and record.started_by == "agent" and record.conversation_id == conversation
-                   and record.turn == str(turn or "")]
+                   and ((turn and record.turn == turn) or record.recording_id in started)]
     for record in records:
         stop(record.recording_id, by="turn_ended")
     if records:

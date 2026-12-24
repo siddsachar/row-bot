@@ -399,3 +399,41 @@ it('reads the step that started or stopped a recording as its card', () => {
   );
   expect(stepVerb('Browser Navigate', 'succeeded')).toBe('Opened page');
 });
+
+it('never gives up reading a recording that may be running: it tries again, waiting longer, until a read answers (5.6)', async () => {
+  vi.useFakeTimers();
+  const recordings = io([view({ seconds: 3600 })]);
+  const answer = recordings.load.getMockImplementation()!;
+  let failures = 7;
+  recordings.load.mockImplementation(async (scope, signal) => {
+    if (failures > 0) {
+      failures -= 1;
+      throw new Error('Row-Bot is not answering');
+    }
+    return answer(scope, signal);
+  });
+  renderCard(recordings);
+  await act(async () => vi.advanceTimersByTimeAsync(0));
+  expect(recordings.load).toHaveBeenCalledTimes(1);
+  expect(
+    screen.getByText("Couldn't check this recording."),
+  ).toBeInTheDocument();
+
+  // 1 s, 2 s, 4 s, 8 s, 16 s, then 30 s at most between tries.
+  for (const wait of [1000, 2000, 4000, 8000, 16_000, 30_000]) {
+    const before = recordings.load.mock.calls.length;
+    await act(async () => vi.advanceTimersByTimeAsync(wait - 1));
+    expect(recordings.load).toHaveBeenCalledTimes(before);
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(recordings.load).toHaveBeenCalledTimes(before + 1);
+  }
+  expect(failures).toBe(0);
+
+  await act(async () => vi.advanceTimersByTimeAsync(30_000));
+  const card = screen.getByRole('group', {
+    name: 'Browser recording: Recording · 1:00:00',
+  });
+  expect(
+    within(card).getByRole('button', { name: 'Stop' }),
+  ).toBeInTheDocument();
+});
