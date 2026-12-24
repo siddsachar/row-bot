@@ -8220,15 +8220,55 @@ def _release_unfinished_parent_pass(config: dict) -> None:
         )
 
 
+# A run that ends with one of these goes on later in the same generation: the person answers, or its agents do.
+_PAUSED_EVENTS = frozenset({"interrupt", "orchestration_waiting"})
+
+
+def _turn_resources() -> set[str]:
+    """A turn's run begins: what it starts that must end with it is kept from here (the recordings, 5.6)."""
+    try:
+        from row_bot import recordings
+
+        return recordings.run_started()
+    except Exception:
+        logger.warning("Could not follow the recordings of a turn", exc_info=True)
+        return set()
+
+
+def _end_turn_resources(config: dict, started: set[str], *, paused: bool) -> None:
+    """A turn's run has ended, however it ended (its answer, an error, a Stop, a cut-off): what Row-Bot left
+    running for it ends too, the recordings it started and didn't stop (5.6). A run that paused for the person
+    or for its agents keeps them: its turn goes on in the same generation, and its next run ends them. A run
+    with no generation id ends only the recordings it started itself (``started``)."""
+
+    if paused:
+        return
+    configurable = (config or {}).get("configurable") or {}
+    thread_id = str(configurable.get("thread_id") or "")
+    if not thread_id:
+        return
+    try:
+        from row_bot import recordings
+
+        recordings.end_turn(thread_id, str(configurable.get("generation_id") or ""), started)
+    except Exception:
+        logger.warning("Could not stop the recordings of a turn that ended: thread=%s", thread_id, exc_info=True)
+
+
 def _releasing_unfinished_parent_pass(events: Iterator[tuple], config: dict) -> Iterator[tuple]:
-    paused = False
+    paused = waiting = False
+    started = _turn_resources()
     try:
         for event in events:
             paused = paused or event[0] == "interrupt"
+            waiting = waiting or event[0] in _PAUSED_EVENTS
             yield event
     finally:
-        if not paused:
-            _release_unfinished_parent_pass(config)
+        try:
+            if not paused:
+                _release_unfinished_parent_pass(config)
+        finally:
+            _end_turn_resources(config, started, paused=waiting)
 
 
 def _route_waiting_parent_input(user_input: str, config: dict):
@@ -8268,6 +8308,8 @@ def invoke_agent(user_input: str, enabled_tool_names: list[str], config: dict,
             "orchestration_id": str(routed.get("id") or ""),
         }
     learning_status = "failed"
+    waiting = False
+    started = _turn_resources()
     try:
         try:
             result = _invoke_agent_graph(
@@ -8282,9 +8324,14 @@ def invoke_agent(user_input: str, enabled_tool_names: list[str], config: dict,
             raise
         finally:
             _learning_end_turn(learning_status, stop_event)
-        _complete_unified_parent_pass(result, enabled_tool_names, config)
+        waiting = learning_status == "waiting" or (isinstance(result, dict) and result.get("type") in _PAUSED_EVENTS)
+        parent_pass = _complete_unified_parent_pass(result, enabled_tool_names, config)
+        waiting = waiting or bool(getattr(parent_pass, "waiting", False))
     finally:
-        _release_unfinished_parent_pass(config)
+        try:
+            _release_unfinished_parent_pass(config)
+        finally:
+            _end_turn_resources(config, started, paused=waiting)
     return result
 
 
@@ -9947,6 +9994,8 @@ def resume_invoke_agent(enabled_tool_names: list[str], config: dict, approved: b
     """Resume the shared graph and apply the durable orchestration guard."""
 
     learning_status = "failed"
+    waiting = False
+    started = _turn_resources()
     try:
         try:
             result = _resume_invoke_agent_graph(
@@ -9963,9 +10012,14 @@ def resume_invoke_agent(enabled_tool_names: list[str], config: dict, approved: b
             raise
         finally:
             _learning_end_turn(learning_status, stop_event)
-        _complete_unified_parent_pass(result, enabled_tool_names, config)
+        waiting = learning_status == "waiting" or (isinstance(result, dict) and result.get("type") in _PAUSED_EVENTS)
+        parent_pass = _complete_unified_parent_pass(result, enabled_tool_names, config)
+        waiting = waiting or bool(getattr(parent_pass, "waiting", False))
     finally:
-        _release_unfinished_parent_pass(config)
+        try:
+            _release_unfinished_parent_pass(config)
+        finally:
+            _end_turn_resources(config, started, paused=waiting)
     return result
 
 
