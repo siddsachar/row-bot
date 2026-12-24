@@ -297,6 +297,23 @@ it('says where each document is: queued, reading so far, searchable, read in ful
   expect((await row('report.pdf')).getByText('Read in full')).toBeVisible();
 });
 
+it('says a document from before 4.6.0 is one, as nothing else was kept of it', async () => {
+  const id = `legacy:${'a'.repeat(64)}`;
+  const saved = { status: 'unknown', record_state: 'record_only' } as const;
+  render(
+    <DocumentsCatalog
+      load={async () =>
+        page({ id, name: 'lease.pdf', ...saved }, { name: 'odd.pdf', ...saved })
+      }
+    />,
+  );
+  const old = (await screen.findByText('lease.pdf')).closest('li');
+  expect(old).toHaveTextContent('Added before 4.6.0');
+  expect(screen.getByText('odd.pdf').closest('li')).toHaveTextContent(
+    'Unknown',
+  );
+});
+
 it("offers Retry on a document that couldn't be read, and says one waits for the search model with the way to get it", async () => {
   const onRetry = vi.fn();
   render(

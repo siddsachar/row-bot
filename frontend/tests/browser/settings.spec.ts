@@ -2024,6 +2024,8 @@ test('A document from before 4.6.0 is removed from its row, and says where its v
   };
   await page.goto(KNOWLEDGE_DOCUMENTS);
   const row = await findDocumentRow(page, target);
+  await expect(page.getByText('1 match', { exact: true })).toBeVisible();
+  await expect(row).toContainText('Added before 4.6.0');
   await both('old-document-row');
   await page
     .getByRole('button', { name: 'Remove all documents…', exact: true })
