@@ -3533,14 +3533,15 @@ button.conversation-waiting-chip:hover {
   }
 }
 /* A table wider than its box (a phone, a narrow panel or window) scrolls
-   sideways with its first column kept in view (R30). */
+   sideways with its first column kept in view (R30), edged with a line as
+   plain as the table's own, so what scrolls under it reads as hidden. */
 .markdown-table-scroll[data-sideways] th:first-child,
 .markdown-table-scroll[data-sideways] td:first-child {
   position: sticky;
   left: 0;
   z-index: 1;
   background: var(--surface);
-  box-shadow: inset -1px 0 0 var(--border-hairline);
+  box-shadow: inset -1px 0 0 var(--border-subtle);
 }
 .markdown-table-scroll[data-sideways] tbody tr:hover td:first-child {
   background: color-mix(in srgb, var(--surface-hover) 55%, var(--surface));
@@ -3557,7 +3558,7 @@ button.conversation-waiting-chip:hover {
     left: 0;
     z-index: 1;
     background: var(--surface);
-    box-shadow: inset -1px 0 0 var(--border-hairline);
+    box-shadow: inset -1px 0 0 var(--border-subtle);
   }
   .markdown-table-scroll tbody tr:hover td:first-child {
     background: color-mix(in srgb, var(--surface-hover) 55%, var(--surface));
