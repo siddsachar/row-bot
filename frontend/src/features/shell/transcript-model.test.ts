@@ -11,6 +11,7 @@ import {
   keepUnchanged,
   liveMedia,
   liveTurn,
+  messageKeys,
   tracedMedia,
   turnBegins,
   withoutSavedAbove,
@@ -926,4 +927,62 @@ it('knows when Row-Bot carried a chat on after its computer use setup card', () 
   // A note with no card, or from before the card: nothing was carried on from setup.
   expect(carriedOnAfterSetup([asked, carried])).toBe(false);
   expect(carriedOnAfterSetup([carried, card])).toBe(false);
+});
+
+describe('a saved answer keeps the key of the live row it replaced', () => {
+  const item = (row: Partial<TranscriptRow> & { id: string }) =>
+    ({
+      row: { role: 'assistant', blocks: [], tool_call_ids: [], ...row },
+    }) as unknown as TranscriptItem;
+  const LIVE = 'assistant:live:pass:one';
+
+  it('takes the live row’s key once it has settled', () => {
+    expect(
+      messageKeys([
+        item({ id: 'user:submission:asked', role: 'user' }),
+        item({ id: 'assistant:checkpoint:a', live_row_id: LIVE }),
+      ]),
+    ).toEqual(['user:submission:asked', LIVE]);
+  });
+
+  it('keeps its own id when it replaced no live row (read in afresh, or from an older server)', () => {
+    expect(
+      messageKeys([
+        item({ id: 'assistant:checkpoint:a' }),
+        item({ id: 'assistant:checkpoint:b', live_row_id: null }),
+      ]),
+    ).toEqual(['assistant:checkpoint:a', 'assistant:checkpoint:b']);
+  });
+
+  it('keeps its own id while the live row is still shown', () => {
+    expect(
+      messageKeys([
+        item({ id: 'assistant:checkpoint:a', live_row_id: LIVE }),
+        item({ id: LIVE }),
+      ]),
+    ).toEqual(['assistant:checkpoint:a', LIVE]);
+  });
+
+  it('gives a live row’s key to one saved answer only', () => {
+    // Two saved rows naming one live row: the first has it, the second its own id.
+    expect(
+      messageKeys([
+        item({ id: 'assistant:checkpoint:a', live_row_id: LIVE }),
+        item({ id: 'assistant:checkpoint:b', live_row_id: LIVE }),
+      ]),
+    ).toEqual([LIVE, 'assistant:checkpoint:b']);
+  });
+
+  it('keys two live rows saved as two answers apart', () => {
+    expect(
+      messageKeys([
+        item({ id: 'assistant:checkpoint:a', live_row_id: LIVE }),
+        item({
+          id: 'assistant:checkpoint:b',
+          live_row_id: 'assistant:live:pass:two',
+        }),
+        item({ id: 'assistant:live:pass:three' }),
+      ]),
+    ).toEqual([LIVE, 'assistant:live:pass:two', 'assistant:live:pass:three']);
+  });
 });

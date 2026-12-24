@@ -162,3 +162,45 @@ def _stream_failure(exc: RuntimeError) -> RuntimeError:
     if not code or isinstance(exc, UnsupportedCapability):
         return exc
     return _for_code(code, 0, str(exc), "") or exc
+
+
+def responses_output(*, model: str, instructions: str, items: list[dict[str, Any]], tools: list[dict[str, Any]],
+                     session: str = "", timeout: float = 300.0, http_client: Any | None = None) -> dict[str, Any]:
+    """One request on the official route for a loop that keeps its own history (``watch_video`` on the plan, W8).
+
+    The body is the chat's own (``_request_body``), so every rule above holds; only ``input`` is the caller's *items*,
+    the whole history each time. Returns ``{"output": [...], "usage": {...}}``: the reply's finished items in the form
+    they are sent back in a later ``input`` (reasoning with its ciphertext, function calls, the assistant's words),
+    and its usage."""
+    from langchain_core.messages import SystemMessage
+
+    from row_bot.providers.transports.responses_reasoning import replayable_reasoning_item
+
+    chat = ChatGPTPlanResponses(model_name=model, session_id=session, timeout=timeout, http_client=http_client)
+    body = {**chat._request_body([SystemMessage(instructions)], tools=tools), "input": list(items)}
+    events: list[dict[str, Any]] = []
+    for event in chat._events_when_free(body, delivered=lambda: False):
+        if event.get("type") == codex_responses._RESTART:
+            events.clear()
+        else:
+            events.append(event)
+    output: list[dict[str, Any]] = []
+    for event in events:
+        item = event.get("item") if event.get("type") == "response.output_item.done" else None
+        if not isinstance(item, dict):
+            continue
+        if item.get("type") == "reasoning":
+            replayed = replayable_reasoning_item(item)
+            if replayed is not None:
+                output.append(replayed)
+        elif item.get("type") == "function_call":
+            output.append({key: item.get(key) for key in ("type", "call_id", "name", "arguments")})
+        elif item.get("type") == "message":
+            output.append({"type": "message", "role": "assistant", "content": [
+                {"type": "output_text", "text": str(part.get("text") or "")} for part in item.get("content") or []
+                if isinstance(part, dict) and part.get("type") == "output_text"]})
+    final = next((event.get("response") for event in reversed(events)
+                  if event.get("type") in codex_responses._FINAL_RESPONSE_EVENTS
+                  and isinstance(event.get("response"), dict)), {})
+    usage = final.get("usage")
+    return {"output": output, "usage": dict(usage) if isinstance(usage, dict) else {}}

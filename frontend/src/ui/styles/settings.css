@@ -4255,6 +4255,12 @@ a.settings-row-open:hover {
   background: none;
   text-decoration: underline;
 }
+/* A text action that ends a status line's words, wrapping with them ("Details"). */
+.settings-link.settings-link-inline {
+  display: inline;
+  min-height: 0;
+  padding: 0;
+}
 .settings-link.button:disabled {
   background: none;
   color: var(--text-disabled);
