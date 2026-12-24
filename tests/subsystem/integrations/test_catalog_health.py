@@ -313,6 +313,32 @@ def test_a_run_that_could_check_almost_nothing_fails_and_offers_no_patch(week, c
     assert "::error::More than half" in capsys.readouterr().out
 
 
+def test_a_registry_that_does_not_answer_costs_neither_the_report_nor_its_place(week, monkeypatch):
+    from row_bot.mcp_client import registry_snapshot
+    run, accept, _seen, asked = week
+    accept(run()[2])
+    accept_from = health.read_baseline()["registry_watermark"]
+
+    def down(*, since):
+        raise ValueError("registry_sync_timeout")
+    works = registry_snapshot.sync
+    monkeypatch.setattr(registry_snapshot, "sync", down)
+    code, report, _change = run()
+    assert code == 0 and "The MCP Registry could not be read (`registry_sync_timeout`)" in report
+    monkeypatch.setattr(registry_snapshot, "sync", works)
+    run()
+    assert asked["since"] == accept_from == "2026-12-20T00:00:00.000000000Z"  # Nothing in between is skipped.
+
+
+def test_a_check_that_is_blind_two_weeks_running_needs_someone():
+    seen, misses = {"The MCP Registry": {"error": "registry_sync_timeout"}}, {}
+    for week in range(2):
+        misses = health.count_misses(misses, seen, MONDAY + timedelta(weeks=week))
+    (found,) = health.compare_misses(misses, seen, {}, ())
+    assert found.level == "act" and "2 weeks running" in found.what
+    assert health.next_baseline({}, {"ways": {}, "packages": {}}, "", misses)["unchecked"] == []
+
+
 @pytest.mark.parametrize("damage", [
     {"extra": 1}, {"schema_version": 2}, {"registry_watermark": "yesterday"}, {"unchecked": "all"},
     {"ways": {"http://plain.test": GOOD}}, {"ways": {URL: {**GOOD, "note": "run this"}}}, {"ways": {URL: {**GOOD, "status": "401"}}},

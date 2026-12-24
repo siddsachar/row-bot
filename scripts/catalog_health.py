@@ -34,6 +34,8 @@ import re
 import sys
 from urllib.parse import quote, urljoin, urlsplit
 
+import httpx
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
 BASELINE_NAME = "catalog_health_baseline.json"
@@ -47,6 +49,8 @@ BLIND = 0.5
 ACT, CHANGE, LOOK, UNREAD = "act", "change", "look", "unread"
 #: A way that could not be checked counts once this many weekly runs in a row missed it.
 MISSES = 2
+#: Read as a whole, not per app; counted like any other miss.
+SERVICES = ("GitHub", "The MCP Registry")
 SHOWN = 100  # Rows a section of the report lists.
 MAX_BASELINE = 2 * 1024 * 1024
 _ENDED = {"deprecated", "archived"}
@@ -116,7 +120,6 @@ def packages(found: Iterable[tuple]) -> dict[str, tuple]:
 
 async def look_at(url: str) -> dict:
     """How a hosted server answers someone who is not signed in, and what it publishes about signing in."""
-    import httpx
     from mcp.client.auth import utils
     from mcp.shared.auth import OAuthMetadata, ProtectedResourceMetadata
     from row_bot.mcp_client import auth
@@ -175,7 +178,6 @@ async def look_at_all(urls: Iterable[str], look: Callable[[str], Awaitable[dict]
 
 def read_package(ref: str, get: Callable[[str], bytes]) -> dict:
     """What a package's registry says about its newest version."""
-    import httpx
     kind, _, name = ref.partition(":")
     url = (f"https://registry.npmjs.org/{quote(name, safe='@')}/latest" if kind == "npm"
            else f"https://pypi.org/pypi/{quote(name, safe='')}/json")
@@ -338,7 +340,13 @@ def compare_misses(misses: Mapping[str, dict], seen: Mapping[str, Mapping], live
     """What could not be checked. It counts from ``MISSES`` weekly runs in a row, unless someone already accepted that."""
     found, accepted = [], set(accepted)
     for key, miss in misses.items():
-        (app, way), look = live[key], seen[key]
+        look = seen[key]
+        if key in SERVICES:  # Without these the check itself is blind, whatever the vendors do.
+            late = miss["weeks"] >= MISSES
+            found.append(Finding(ACT if late else UNREAD, "This check", f"{key} could not be read"
+                                 + (f" {miss['weeks']} weeks running" if late else "") + f" ({code(look['error'], 60)})"))
+            continue
+        app, way = live[key]
         why = code(look["error"], 40) if "error" in look else f"it answered {look['status']}"
         if miss["weeks"] < MISSES or key in accepted:
             found.append(Finding(UNREAD, app.name, f"{code(key)} ({why})", app.docs_url))
@@ -373,7 +381,7 @@ def next_baseline(before: Mapping, seen: Mapping, watermark: str, misses: Mappin
                 for key, value in sorted(seen[group].items()) if not missed(value) or key in old}
     return {"schema_version": SCHEMA, "registry_watermark": watermark or before.get("registry_watermark", ""),
             "ways": kept("ways"), "packages": kept("packages"),
-            "unchecked": sorted(key for key, miss in misses.items() if miss["weeks"] >= MISSES)}
+            "unchecked": sorted(key for key, miss in misses.items() if miss["weeks"] >= MISSES and key not in SERVICES)}
 
 
 def baseline_problem(value: object) -> str:
@@ -447,6 +455,15 @@ def report(findings: list[Finding], *, day: date, counts: Mapping[str, int], new
 # ---- Running ---------------------------------------------------------------------------------------------------
 
 
+def attempt(read, nothing) -> tuple[object, dict]:
+    """What a whole service gives, or ``nothing`` and why: one bad answer never costs the week's report."""
+    try:
+        return read(), {"status": 200}
+    except (httpx.HTTPError, OSError, ValueError, KeyError, TypeError) as exc:
+        reason = str(exc) if type(exc) is ValueError else ""
+        return nothing, {"error": reason if re.fullmatch(r"[a-z_]{1,60}", reason) else type(exc).__name__}
+
+
 def read_baseline() -> dict:
     try:
         value = json.loads(BASELINE.read_text(encoding="utf-8"))
@@ -470,23 +487,26 @@ def run(token: str, misses: Mapping[str, dict], today: date) -> tuple[list[Findi
     seen_packages = {ref: read_package(ref, lambda url: fetch(
         url, hosts={"registry.npmjs.org", "pypi.org"}, max_bytes=16 * 1024 * 1024, timeout=30)) for ref in wanted}
     names = sorted({name for name in map(repository_of, seen_packages.values()) if name})
-    read = build_catalog_signals.github_repositories_now(names, token)
-    repositories = {name: {"archived": read[name].archived} if name in read else {"gone": True} for name in names}
+    services: dict[str, dict] = {}
+    read, services["GitHub"] = attempt(lambda: build_catalog_signals.github_repositories_now(names, token), None)
+    repositories = {} if read is None else {
+        name: {"archived": read[name].archived} if name in read else {"gone": True} for name in names}
     since = before.get("registry_watermark") or registry_snapshot.read_header(pack.shipped("registry_snapshot.jsonl.xz"))["watermark"]
-    changes = registry_snapshot.sync(since=since)
+    changes, services["The MCP Registry"] = attempt(
+        lambda: registry_snapshot.sync(since=since), {"entries": [], "deleted": [], "watermark": ""})
 
     findings = [found for url, (app, way) in addresses.items()
                 for found in compare_way(url, app, way, seen_ways[url], before.get("ways", {}).get(url))]
     findings += [found for ref, (app, way) in wanted.items()
                  for found in compare_package(ref, app, way, seen_packages[ref], before.get("packages", {}).get(ref), repositories)]
-    everything = {**seen_ways, **seen_packages}
+    everything = {**seen_ways, **seen_packages, **services}
     misses = count_misses(misses, everything, today)
     findings += compare_misses(misses, everything, {**addresses, **wanted}, before.get("unchecked", ()))
     findings += compare_registry(known, changes["entries"], changes["deleted"])
     failures, warnings = catalog_review.problems(catalog_review.directory(), today)
     findings += [Finding(ACT, "App directory", plain(line)) for line in failures]
     findings += [Finding(LOOK, "App directory", plain(line)) for line in warnings]
-    counts = {"ways": len(addresses), "packages": len(wanted), "repositories": len(names),
+    counts = {"ways": len(addresses), "packages": len(wanted), "repositories": len(repositories),
               "registry": len(changes["entries"]) + len(changes["deleted"])}
     baseline = next_baseline(before, {"ways": seen_ways, "packages": seen_packages}, changes["watermark"], misses)
     return findings, baseline, misses, counts, sum(map(missed, seen_ways.values())) <= BLIND * len(addresses)
