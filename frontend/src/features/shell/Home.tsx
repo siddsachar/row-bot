@@ -693,6 +693,7 @@ export default function Home({
                 <OverviewHome
                   board={<HomeBoard order={1} />}
                   conversations={usedConversations}
+                  reconnecting={state.status === 'reconnecting'}
                   setup={setup}
                   monitor={monitor}
                   loadTasks={identity ? loadTasks : undefined}

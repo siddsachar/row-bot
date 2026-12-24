@@ -427,7 +427,14 @@ function useStalled(waiting: boolean): boolean {
   }, [waiting]);
   return waiting && stalled;
 }
-function ReconnectingNotice({ onTryNow }: { onTryNow: () => void }) {
+/** `what` picks up by itself: the open chat, or Home with none open (R12). */
+function ReconnectingNotice({
+  onTryNow,
+  what = 'the chat',
+}: {
+  onTryNow: () => void;
+  what?: string;
+}) {
   return (
     <div className="reconnecting-notice" role="status">
       <div className="reconnecting-notice-head">
@@ -438,8 +445,8 @@ function ReconnectingNotice({ onTryNow }: { onTryNow: () => void }) {
         </Hint>
       </div>
       <p>
-        Row-Bot isn’t answering yet. What you last saw is kept, and the chat
-        picks up by itself when it’s back.
+        Row-Bot isn’t answering yet. What you last saw is kept, and {what} picks
+        up by itself when it’s back.
       </p>
     </div>
   );
@@ -2067,6 +2074,9 @@ export default function Workspace() {
       onNewIncognitoChat={() =>
         void creation.newChat('', undefined, { incognito: true })
       }
+      onNewProjectChat={(project) =>
+        void creation.newChat('', undefined, { project })
+      }
       onStartProfileChat={(profile) => void creation.newChat('', profile)}
       creatingChat={creation.creatingChat}
       onPanel={(panel, options) =>
@@ -2166,7 +2176,10 @@ export default function Workspace() {
           </aside>
         )}
         {homeOpen && state.error && state.status === 'reconnecting' ? (
-          <ReconnectingNotice onTryNow={() => void controller.reconnect()} />
+          <ReconnectingNotice
+            what="Home"
+            onTryNow={() => void controller.reconnect()}
+          />
         ) : homeOpen && state.error ? (
           <ErrorState
             title={connectionTitle(state.status)}
@@ -2296,7 +2309,12 @@ export default function Workspace() {
                                 onTryNow={() => void controller.reconnect()}
                               />
                             )}
-                            <Skeleton label="Opening conversation" />
+                            {/* A chat that is opening shows this in its own
+                            transcript: a second one above it would push the
+                            chat down and back up as it opens. */}
+                            {!state.loadingConversation && (
+                              <Skeleton label="Opening conversation" />
+                            )}
                           </>
                         ) : state.error && state.status === 'reconnecting' ? (
                           <ReconnectingNotice

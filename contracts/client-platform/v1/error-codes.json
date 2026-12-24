@@ -556,6 +556,7 @@
     "profile_snapshot_unavailable": 503,
     "profile_unavailable": 409,
     "project_archived": 409,
+    "project_default_hands_off": 422,
     "project_documents_full": 409,
     "project_revision_conflict": 409,
     "protocol_incompatible": 409,

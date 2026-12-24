@@ -905,6 +905,10 @@ const CATALOG: Record<string, Entry> = {
     'retry',
     RETRY,
   ],
+  project_default_hands_off: [
+    "Hands-off can't be a starting level; it's turned on in each chat.",
+    'review',
+  ],
   project_archived: [
     'This project is archived. Unarchive it to add chats.',
     'none',

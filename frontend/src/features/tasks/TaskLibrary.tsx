@@ -529,95 +529,99 @@ export function SavedTasks({
       aria-busy={loading}
     >
       <header className="home-page-header workflow-header">
-        <h1>Workflows</h1>
-        <form
-          className="home-search"
-          role="search"
-          aria-label="Filter workflows"
-          onSubmit={(event) => {
-            event.preventDefault();
-            setFilter((value) => ({ ...value, query: draft.trim() }));
-          }}
-        >
-          <Search className="home-search-icon" size={14} aria-hidden />
-          <Input
-            type="search"
-            aria-label="Search workflows"
-            placeholder="Search workflows"
-            maxLength={256}
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
+        {/* New workflow and its neighbours keep their place whatever the count, filter or font beside them. */}
+        <div className="workflow-header-main">
+          <h1>Workflows</h1>
+          <form
+            className="home-search"
+            role="search"
+            aria-label="Filter workflows"
+            onSubmit={(event) => {
+              event.preventDefault();
+              setFilter((value) => ({ ...value, query: draft.trim() }));
+            }}
+          >
+            <Search className="home-search-icon" size={14} aria-hidden />
+            <Input
+              type="search"
+              aria-label="Search workflows"
+              placeholder="Search workflows"
+              maxLength={256}
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+            />
+            <IconButton
+              size="sm"
+              type="submit"
+              label="Search workflows"
+              tooltip={false}
+              className="home-search-submit"
+            >
+              <CornerDownLeft size={13} aria-hidden />
+            </IconButton>
+          </form>
+          <Segmented
+            label="Show workflows"
+            size="sm"
+            value={filter.state}
+            onChange={(state) => setFilter((value) => ({ ...value, state }))}
+            options={FILTERS}
           />
+          {page && (
+            <p className="home-caption" role="status">
+              {caption}
+            </p>
+          )}
+        </div>
+        <div className="workflow-header-actions">
           <IconButton
             size="sm"
-            type="submit"
-            label="Search workflows"
-            tooltip={false}
-            className="home-search-submit"
+            label="Refresh workflows"
+            disabled={loading}
+            onClick={() => {
+              // A refreshed list is what the person acts on next.
+              setActionError('');
+              setReload((value) => value + 1);
+            }}
           >
-            <CornerDownLeft size={13} aria-hidden />
+            <RefreshCw size={15} aria-hidden />
           </IconButton>
-        </form>
-        <Segmented
-          label="Show workflows"
-          size="sm"
-          value={filter.state}
-          onChange={(state) => setFilter((value) => ({ ...value, state }))}
-          options={FILTERS}
-        />
-        {page && (
-          <p className="home-caption" role="status">
-            {caption}
-          </p>
-        )}
-        <span className="home-page-header-spacer" />
-        <IconButton
-          size="sm"
-          label="Refresh workflows"
-          disabled={loading}
-          onClick={() => {
-            // A refreshed list is what the person acts on next.
-            setActionError('');
-            setReload((value) => value + 1);
-          }}
-        >
-          <RefreshCw size={15} aria-hidden />
-        </IconButton>
-        {onSetDeliveryDefaults && (
-          <DeliveryDefaults
-            defaults={deliveryDefaults}
-            options={deliveryOptions}
-            busy={Boolean(action)}
-            onSave={(ids) =>
-              invoke(
-                'delivery:save',
-                () => onSetDeliveryDefaults(ids),
-                'Workflow default delivery saved.',
-              )
-            }
-          />
-        )}
-        {headerMenu.length > 0 && (
-          <Menu
-            label="More workflow actions"
-            iconOnly
-            variant="ghost"
-            className="icon-action icon-action-sm"
-            actions={headerMenu}
-          >
-            <MoreHorizontal size={16} aria-hidden />
-          </Menu>
-        )}
-        {onCreate && (
-          <Button
-            ref={createButtonRef}
-            variant="primary"
-            className="small workflow-new"
-            onClick={onCreate}
-          >
-            New workflow
-          </Button>
-        )}
+          {onSetDeliveryDefaults && (
+            <DeliveryDefaults
+              defaults={deliveryDefaults}
+              options={deliveryOptions}
+              busy={Boolean(action)}
+              onSave={(ids) =>
+                invoke(
+                  'delivery:save',
+                  () => onSetDeliveryDefaults(ids),
+                  'Workflow default delivery saved.',
+                )
+              }
+            />
+          )}
+          {headerMenu.length > 0 && (
+            <Menu
+              label="More workflow actions"
+              iconOnly
+              variant="ghost"
+              className="icon-action icon-action-sm"
+              actions={headerMenu}
+            >
+              <MoreHorizontal size={16} aria-hidden />
+            </Menu>
+          )}
+          {onCreate && (
+            <Button
+              ref={createButtonRef}
+              variant="primary"
+              className="small workflow-new"
+              onClick={onCreate}
+            >
+              New workflow
+            </Button>
+          )}
+        </div>
       </header>
       {loading && <Skeleton label="Loading saved workflows" />}
       {error && (
@@ -1083,7 +1087,12 @@ function PhoneEditorAway({
 }
 
 const noTaskSubscription = () => () => {};
-const emptyTaskSessions = { selected: null, drafts: [], capacity: false };
+const emptyTaskSessions = {
+  selected: null,
+  drafts: [],
+  capacity: false,
+  refused: null,
+};
 const noTaskSnapshot = () => emptyTaskSessions;
 
 function EditorFrame({
@@ -1454,9 +1463,14 @@ export default function TaskLibrary() {
           load={controller.taskEditor}
           create={selected.edits.create}
           save={selected.edits.save}
-          onSaved={() => {
-            // A watch made into this workflow stops once it's saved (B4).
-            if (!selected.session.taskId) selected.session.afterCreate?.();
+          onSaved={async () => {
+            // A watch made into this workflow stops once it's saved (B4),
+            // before the editor closes: a page closed or reloaded straight
+            // after Save cancelled the stop, and the watch stayed.
+            if (!selected.session.taskId)
+              await Promise.resolve(selected.session.afterCreate?.()).catch(
+                () => undefined,
+              );
             saved();
           }}
           onCancel={close}
@@ -1476,33 +1490,48 @@ export default function TaskLibrary() {
         />
       </EditorFrame>
     );
+  // An editor that couldn't open says so, on a phone too (a link to fix a workflow's folder opens one).
+  const refusal = sessions.refused && sessions.refused !== 'full' && (
+    <p
+      role="alert"
+      className={`workflow-capacity${phone ? ' phone-workflows-refusal' : ''}`}
+    >
+      {sessions.refused === 'disconnected'
+        ? 'Couldn’t open the workflow editor: Row-Bot isn’t connected. Try again in a moment.'
+        : 'Couldn’t open the workflow editor. Try again.'}
+    </p>
+  );
   if (phone)
     return (
-      <PhoneWorkflows
-        key={state.handshake?.client_session_id ?? ''}
-        refreshToken={reload}
-        load={controller.savedTasks}
-        onToggleEnabled={toggleEnabled}
-        io={{
-          loadReview: controller.taskRunReview,
-          loadHistory: controller.taskRuns,
-          loadRun: controller.taskRun,
-          run: execution.run,
-          stop: execution.stop,
-          openConversation: (id) => {
-            setRunsFor(null);
-            openConversation(id);
-          },
-          phrases: { load: controller.taskEditor, save: quickEdits.save },
-        }}
-        openId={runsFor?.id ?? null}
-        openName={runsFor?.name ?? ''}
-        onOpen={(id, name) => setRunsFor({ id, name })}
-        onClose={() => setRunsFor(null)}
-      />
+      <>
+        {refusal}
+        <PhoneWorkflows
+          key={state.handshake?.client_session_id ?? ''}
+          refreshToken={reload}
+          load={controller.savedTasks}
+          onToggleEnabled={toggleEnabled}
+          io={{
+            loadReview: controller.taskRunReview,
+            loadHistory: controller.taskRuns,
+            loadRun: controller.taskRun,
+            run: execution.run,
+            stop: execution.stop,
+            openConversation: (id) => {
+              setRunsFor(null);
+              openConversation(id);
+            },
+            phrases: { load: controller.taskEditor, save: quickEdits.save },
+          }}
+          openId={runsFor?.id ?? null}
+          openName={runsFor?.name ?? ''}
+          onOpen={(id, name) => setRunsFor({ id, name })}
+          onClose={() => setRunsFor(null)}
+        />
+      </>
     );
   return (
     <div className="workflow-home">
+      {refusal}
       {sessions.capacity && (
         <p role="alert" className="workflow-capacity">
           Eight workflows already have unsaved or unresolved changes. Continue

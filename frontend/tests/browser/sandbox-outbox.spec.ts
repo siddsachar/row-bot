@@ -51,6 +51,8 @@ test.beforeEach(async ({ context, page }) => {
   expect(seeded.ok(), await seeded.text()).toBe(true);
 });
 test.afterEach(async ({ page }) => {
+  // Leave the page first: an open run still asks for its workflow's run review, and the reset deletes it (a 404).
+  await page.goto('about:blank');
   const done = await page.request.post('/__x5_fixture/reset', {
     headers: fixtureHeaders(),
   });

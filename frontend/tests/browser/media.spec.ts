@@ -65,9 +65,12 @@ for (const width of [1280, 390])
       page.getByText('Synthetic tools and media are ready.', { exact: true }),
     ).toBeVisible();
     const log = page.getByRole('log', { name: 'Conversation', exact: true });
-    // The streamed answer's message, marked: once saved it must be the same
-    // element, or the video in it would start again (Option A, live_row_id).
-    const streamed = log.locator('article[data-row-id^="assistant:live:"]');
+    // The message with the reply's words, marked: its picture and video come
+    // into it, and once the turn is saved it must be the same element, or the
+    // video in it would start again (Option A, live_row_id).
+    const streamed = log
+      .locator('article')
+      .filter({ hasText: 'Synthetic tools and media are ready.' });
     await expect(streamed).toHaveCount(1);
     await streamed.evaluate((each) => each.setAttribute('data-streamed', ''));
     await releaseProducer(page, (await fixtureState(page)).calls.at(-1)!);
@@ -90,12 +93,125 @@ for (const width of [1280, 390])
       grid.getByRole('img', { name: 'Generated result', exact: true }),
     ).toBeVisible();
     expect(Math.abs((await height()) - waiting)).toBeLessThan(1);
+    if (width === 1280) {
+      // The chat's outputs list is read after it painted: its details stay
+      // closed, so the column and its media keep their size, and the toggle
+      // says something is new (5.6 K1).
+      await expect(
+        page.getByRole('button', { name: 'Conversation details', exact: true }),
+      ).toHaveAccessibleDescription('Something new');
+      await expect(
+        page.getByRole('complementary', { name: 'Conversation details' }),
+      ).toBeHidden();
+      expect(Math.abs((await height()) - waiting)).toBeLessThan(1);
+    }
     const saved = log.locator('article[data-streamed]');
     await expect(saved).toHaveAttribute(
       'data-row-id',
       /^assistant:checkpoint:/,
     );
     await expect(saved).toContainText('Synthetic tools and media are ready.');
+    await expect(
+      saved.getByLabel('Generated video result', { exact: true }),
+    ).toBeVisible();
+  });
+
+for (const width of [1280, 390])
+  test(`words said before a tool call stay still while its media arrive and the turn is saved (${width} wide)`, async ({
+    page,
+  }) => {
+    // One model response says a line, then calls a tool that makes a picture
+    // and a video: the line is read while they arrive below it, and the
+    // saved message that replaces the streamed one keeps it where it was.
+    await page.setViewportSize({ width, height: 900 });
+    await newConversation(page);
+    await composer(page).fill('rich fixture video');
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    const log = page.getByRole('log', { name: 'Conversation', exact: true });
+    const words = log.getByText('Synthetic tools and media are ready.', {
+      exact: true,
+    });
+    await expect(words).toBeVisible();
+    // Where the line sits in the chat, every frame, and every layout shift
+    // that touches its message, until the turn is saved.
+    await page.evaluate(() => {
+      const record = {
+        places: [] as number[],
+        shifts: [] as number[],
+        done: false,
+      };
+      Object.assign(window, { __QA_WORDS__: record });
+      const line = () =>
+        [
+          ...document.querySelectorAll('.transcript-content .message-text p'),
+        ].find(
+          (each) => each.textContent === 'Synthetic tools and media are ready.',
+        );
+      const sample = () => {
+        const element = line();
+        const content = element?.closest('.transcript > .transcript-content');
+        if (element && content)
+          record.places.push(
+            element.getBoundingClientRect().top -
+              content.getBoundingClientRect().top,
+          );
+        if (!record.done) requestAnimationFrame(sample);
+      };
+      requestAnimationFrame(sample);
+      new PerformanceObserver((list) => {
+        for (const entry of list.getEntries() as unknown as {
+          value: number;
+          sources: { node?: Node | null }[];
+        }[]) {
+          const element = line();
+          if (
+            entry.sources.some(
+              (source) =>
+                element &&
+                source.node &&
+                (source.node.contains(element) ||
+                  element.contains(source.node)),
+            )
+          )
+            record.shifts.push(entry.value);
+        }
+      }).observe({ type: 'layout-shift' });
+    });
+    await releaseProducer(page, (await fixtureState(page)).calls.at(-1)!);
+    const grid = log.locator('.message-media-grid');
+    await expect(
+      grid.getByLabel('Generated video result', { exact: true }),
+    ).toBeVisible();
+    await expect(
+      grid.getByRole('img', { name: 'Generated result', exact: true }),
+    ).toBeVisible();
+    // The media sit below the line, in its message.
+    const article = log
+      .locator('article')
+      .filter({ hasText: 'Synthetic tools and media are ready.' });
+    await expect(article.locator('.message-media-grid')).toHaveCount(1);
+    expect((await grid.boundingBox())!.y).toBeGreaterThan(
+      (await words.boundingBox())!.y,
+    );
+    await expect(article).toHaveAttribute(
+      'data-row-id',
+      /^assistant:checkpoint:/,
+    );
+    await expect(log.getByText("print('local fixture')")).toBeVisible();
+    const record = await page.evaluate(() => {
+      const value = (
+        window as unknown as {
+          __QA_WORDS__: { places: number[]; shifts: number[]; done: boolean };
+        }
+      ).__QA_WORDS__;
+      value.done = true;
+      return value;
+    });
+    expect(record.places.length).toBeGreaterThan(0);
+    expect(
+      Math.max(...record.places) - Math.min(...record.places),
+    ).toBeLessThan(0.5);
+    expect(record.shifts).toEqual([]);
   });
 
 for (const width of [1280, 390])

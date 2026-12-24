@@ -448,6 +448,101 @@ def takes_input(window_id: int) -> bool:
         return True
 
 
+def mac_waits_for(pid: int, window_id: int) -> str:
+    """macOS: what keeps a window from taking clicks, as Accessibility tells it: "modal" while another window of its
+    app is modal (an app-modal panel or alert: AXModal), "sheet" while a sheet is open on it. "" when nothing does,
+    off a Mac, and when Accessibility can't say (not allowed, the window not found): the window is taken to take
+    input, as Windows' check does when Windows doesn't say."""
+
+    if sys.platform != "darwin" or pid <= 0 or not window_id:
+        return ""
+    try:
+        return _mac_waits_for(pid, window_id)
+    except Exception:
+        logger.debug("Could not read whether a Mac window takes input", exc_info=True)
+        return ""
+
+
+def _mac_waits_for(pid: int, window_id: int) -> str:  # pragma: no cover  # needs a Mac
+    """The app's own windows (AXWindows) only, not the element scan ``_mac_window`` does: it runs before every
+    action. A window on another desktop isn't listed there, so it is taken to take input."""
+
+    import ctypes
+    import ctypes.util
+
+    pointer, number = ctypes.c_void_p, ctypes.c_uint32
+    ax = ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
+    cf = ctypes.CDLL(ctypes.util.find_library("CoreFoundation"))
+    ax.AXIsProcessTrusted.restype = ctypes.c_bool
+    if not ax.AXIsProcessTrusted():
+        return ""
+    ax.AXUIElementCreateApplication.restype, ax.AXUIElementCreateApplication.argtypes = pointer, [ctypes.c_int32]
+    ax.AXUIElementSetMessagingTimeout.restype = ctypes.c_int32
+    ax.AXUIElementSetMessagingTimeout.argtypes = [pointer, ctypes.c_float]
+    ax.AXUIElementCopyAttributeValue.restype = ctypes.c_int32
+    ax.AXUIElementCopyAttributeValue.argtypes = [pointer, pointer, ctypes.POINTER(pointer)]
+    ax._AXUIElementGetWindow.restype = ctypes.c_int32
+    ax._AXUIElementGetWindow.argtypes = [pointer, ctypes.POINTER(number)]
+    cf.CFStringCreateWithCString.restype, cf.CFStringCreateWithCString.argtypes = pointer, [pointer, ctypes.c_char_p,
+                                                                                            number]
+    cf.CFRelease.argtypes = [pointer]
+    cf.CFGetTypeID.restype, cf.CFGetTypeID.argtypes = ctypes.c_ulong, [pointer]
+    cf.CFArrayGetTypeID.restype = cf.CFBooleanGetTypeID.restype = ctypes.c_ulong
+    cf.CFArrayGetCount.restype, cf.CFArrayGetCount.argtypes = ctypes.c_long, [pointer]
+    cf.CFArrayGetValueAtIndex.restype, cf.CFArrayGetValueAtIndex.argtypes = pointer, [pointer, ctypes.c_long]
+    cf.CFBooleanGetValue.restype, cf.CFBooleanGetValue.argtypes = ctypes.c_bool, [pointer]
+    cf.CFEqual.restype, cf.CFEqual.argtypes = ctypes.c_bool, [pointer, pointer]
+    held: list[Any] = []  # Everything created or copied here, released at the end.
+
+    def text(value: str) -> Any:
+        made = cf.CFStringCreateWithCString(None, value.encode(), 0x08000100)  # UTF-8
+        held.append(made)
+        return made
+
+    def copy(element: Any, name: str) -> Any:
+        value = pointer()
+        if ax.AXUIElementCopyAttributeValue(element, text(name), ctypes.byref(value)) != 0 or not value.value:
+            return None
+        held.append(value.value)
+        return value.value
+
+    def items(array: Any) -> list[Any]:  # Borrowed from the array, which is held.
+        if array is None or cf.CFGetTypeID(array) != cf.CFArrayGetTypeID():
+            return []
+        return [cf.CFArrayGetValueAtIndex(array, index) for index in range(min(cf.CFArrayGetCount(array), 64))]
+
+    def flag(element: Any, name: str) -> bool:
+        value = copy(element, name)
+        return value is not None and cf.CFGetTypeID(value) == cf.CFBooleanGetTypeID() and cf.CFBooleanGetValue(value)
+
+    app = ax.AXUIElementCreateApplication(pid)
+    if not app:
+        return ""
+    held.append(app)
+    try:
+        ax.AXUIElementSetMessagingTimeout(app, 0.5)  # A hung app doesn't hold the action for long.
+        target, modal = None, False
+        for element in items(copy(app, "AXWindows")):
+            found = number(0)
+            if ax._AXUIElementGetWindow(element, ctypes.byref(found)) == 0 and found.value == window_id:
+                target = element
+            elif flag(element, "AXModal") and not flag(element, "AXMinimized"):
+                modal = True
+        if target is None:
+            return ""
+        if modal:
+            return "modal"
+        sheet = text("AXSheet")
+        if items(copy(target, "AXSheets")) or any(
+                cf.CFEqual(role, sheet) for role in (copy(child, "AXRole") for child in items(copy(target, "AXChildren")))
+                if role is not None):
+            return "sheet"
+        return ""
+    finally:
+        for value in reversed(held):
+            cf.CFRelease(value)
+
+
 def app_name(pid: int) -> str:
     """The name a process's own file gives its app ("Microsoft Edge" for msedge.exe), or "" when it says none
     (and off Windows)."""

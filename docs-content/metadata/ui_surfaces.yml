@@ -654,3 +654,63 @@ surfaces:
     capture_type: manual
     status: ready
     source_files: [frontend/src/features/tasks/AppTemplates.tsx, src/row_bot/integrations/workflow_templates.py]
+  projects_overview:
+    title: Projects in the window
+    app_route: /app-v2/projects/<id>
+    state: fictional projects in the sidebar, nothing waiting on the person
+    scenario: projects
+    docs_page: /docs/projects/
+    screenshot_id: projects-overview
+    capture_type: automated
+    status: ready
+    source_files: [frontend/src/features/projects/NavProjects.tsx, frontend/src/features/projects/ProjectPage.tsx]
+  project_page:
+    title: A project's page
+    app_route: /app-v2/projects/<id>
+    state: fictional Community Workshop project with a coordinator, four chats, instructions and an Auto default
+    scenario: projects
+    docs_page: /docs/projects/
+    screenshot_id: projects-page
+    capture_type: automated
+    status: ready
+    source_files: [frontend/src/features/projects/ProjectPage.tsx, frontend/src/features/projects/ProjectDefaults.tsx, src/row_bot/chat_projects.py]
+  project_move:
+    title: Move a chat to a project
+    app_route: /app-v2/projects/<id>
+    state: Move to project dialog for a chat already in the project
+    scenario: projects
+    docs_page: /docs/projects/
+    screenshot_id: projects-move
+    capture_type: automated
+    status: ready
+    source_files: [frontend/src/features/projects/project-actions.tsx, src/row_bot/application/chat_project_commands.py]
+  project_delete:
+    title: Delete a project
+    app_route: /app-v2/projects/<id>
+    state: Delete dialog for a project that holds chats
+    scenario: projects
+    docs_page: /docs/projects/
+    screenshot_id: projects-delete
+    capture_type: automated
+    status: ready
+    source_files: [frontend/src/features/projects/project-actions.tsx, src/row_bot/chat_projects.py]
+  mobile_projects_chips:
+    title: Projects on a phone
+    app_route: /app-v2/library at phone width
+    state: fictional projects as chips above the conversation list
+    scenario: mobile
+    docs_page: /docs/projects/
+    screenshot_id: mobile-projects-chips
+    capture_type: automated
+    status: ready
+    source_files: [frontend/src/features/projects/PhoneProjects.tsx, frontend/src/features/shell/LibraryPage.tsx]
+  mobile_project_page:
+    title: A project on a phone
+    app_route: /app-v2/projects/<id> at phone width
+    state: fictional Community Workshop project in one column
+    scenario: mobile
+    docs_page: /docs/projects/
+    screenshot_id: mobile-project-page
+    capture_type: automated
+    status: ready
+    source_files: [frontend/src/features/projects/ProjectPage.tsx, frontend/src/features/projects/PhoneProjects.tsx]

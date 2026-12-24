@@ -53,7 +53,9 @@ def _kind(item: Any) -> str | None:
         return f"{tool}:{action}"
     if _ALWAYS_ASK.search(tool) or _ALWAYS_ASK.search(str(item.get("label") or "")):
         return None
-    return tool
+    # A card may name a narrower kind than its tool: a file tool's new files and its changes to files there
+    # now (#1822), so allowing one never allows the other.
+    return str(item.get("grant_kind") or tool)
 
 
 def approval_kinds(interrupt: Any) -> frozenset[str] | None:

@@ -104,6 +104,8 @@ def run(options: RunOptions, *, data_dir: Path, throwaway: bool) -> RunResult:
             try:
                 model_ref = _setup(options, data_dir)
                 result.model = model_ref
+                from row_bot.application.data_stores import open_data_stores
+                open_data_stores()  # as the app's start-up does: some readers open threads.db directly
                 thread_id = _new_conversation(model_ref, options)
                 drive(thread_id, model_ref, options, result)
             except UsageError as exc:

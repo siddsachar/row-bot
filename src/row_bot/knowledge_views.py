@@ -18,7 +18,7 @@ import sqlite3
 import time
 from typing import Any, Literal
 
-from row_bot.data_paths import get_memory_db_path, get_row_bot_data_dir
+from row_bot.data_paths import get_memory_db_path, get_row_bot_data_dir, get_threads_db_path
 
 logger = logging.getLogger(__name__)
 
@@ -171,6 +171,61 @@ class DocumentSummaryPage:
     total: int | None
     next_cursor: str | None
     availability: Literal["available", "missing", "unavailable"]
+
+
+@dataclass(frozen=True)
+class MemoryConversation:
+    """A chat a memory came from or was used in, as it stands now.
+
+    ``present``: it can be opened. ``deleted``: it is gone (its old name, if the memory kept one).
+    ``private``: an incognito chat, never named or linked. ``unknown``: the chats couldn't be read.
+    """
+
+    id: str
+    name: str
+    state: Literal["present", "deleted", "private", "unknown"]
+
+
+@dataclass(frozen=True)
+class MemoryDocument:
+    """A document a memory was read from: ``present`` (its page opens), ``removed`` or ``unknown``."""
+
+    id: str
+    name: str
+    state: Literal["present", "removed", "unknown"]
+
+
+@dataclass(frozen=True)
+class MemoryUse:
+    """One recall that put this memory in front of the model."""
+
+    timestamp: str
+    surface: str
+    conversation: MemoryConversation | None
+
+
+@dataclass(frozen=True)
+class MemoryProvenance:
+    """Where one memory came from and where it was last used (F1). Read only."""
+
+    schema_version: int
+    availability: Literal["available", "missing", "unavailable"]
+    entity_id: str
+    revision: str  # The detail's revision, so a panel can tell it is about the same memory.
+    origin: Literal[
+        "chat", "document", "import", "manual", "dream_cycle", "review", "wiki", "other"
+    ]
+    conversation: MemoryConversation | None
+    message_index: int | None
+    document: MemoryDocument | None
+    app_label: str  # The app an import came from ("ChatGPT"); empty otherwise.
+    project_id: str
+    learned_at: str
+    changed_at: str
+    recall_count: int | None
+    last_recalled_at: str
+    uses_availability: Literal["available", "missing", "unavailable", "corrupt"]
+    uses: tuple[MemoryUse, ...]
 
 
 @dataclass(frozen=True)
@@ -1253,6 +1308,234 @@ def read_memory_change_log() -> MemoryChangePage:
             )
         )
     return MemoryChangePage(1, "available", tuple(items))
+
+
+_PROVENANCE_USES = 5
+_CONVERSATION_ID = re.compile(r"[A-Za-z0-9:_.-]{1,128}")
+
+
+def memory_origin(source: str, context: dict[str, Any]) -> str:
+    """Where a memory came from, by who saved it: its source first, then its context's kind and actor."""
+    lowered = source.lower()
+    kind = str(context.get("kind") or "").lower()
+    actor = str(context.get("actor") or "").lower()
+    if lowered.startswith("document:") or kind == "document":
+        return "document"
+    if lowered.startswith("import:") or kind == "import":
+        return "import"
+    if lowered.startswith("dream"):
+        return "dream_cycle"
+    if lowered == "review" or kind == "review":
+        return "review"
+    if lowered.startswith("wiki") or actor == "wiki":
+        return "wiki"
+    if lowered in {"extraction", "background_extraction"} or actor == "extraction":
+        return "chat"
+    if lowered in {"", "live", "manual", "chat"} or actor == "manual":
+        return "manual"
+    return "other"
+
+
+def _conversation_id(value: Any) -> str:
+    return value if isinstance(value, str) and _CONVERSATION_ID.fullmatch(value) else ""
+
+
+def _read_conversations(identifiers: list[str]) -> dict[str, tuple[str, bool]] | None:
+    """Each saved chat's name and whether it is incognito, by id; ``None`` when the chats can't be read."""
+    if not identifiers:
+        return {}
+
+    def select(conn, _tables):
+        columns = {row[1] for row in conn.execute('PRAGMA table_info("thread_meta")')}
+        private = "incognito<>0" if "incognito" in columns else "0"
+        marks = ",".join("?" * len(identifiers))
+        return (
+            "SELECT substr(thread_id,1,129) thread_id, substr(COALESCE(name,''),1,257) name,"
+            f" {private} private, 1 matched FROM thread_meta WHERE thread_id IN ({marks})"
+        )
+
+    page = _read(
+        get_threads_db_path(create_parent=False),
+        {"thread_meta": "thread_id name"},
+        select,
+        tuple(identifiers),
+        lambda row: _RawValue(
+            json.dumps([row["thread_id"], _bounded_text(row["name"], 256), bool(row["private"])])
+        ),
+        _RawPage,
+        "memory-conversations",
+        0,
+        None,
+        len(identifiers),
+    )
+    if page.availability == "missing":
+        return {}
+    if page.availability != "available":
+        return None
+    found: dict[str, tuple[str, bool]] = {}
+    for item in page.items:
+        identifier, name, private = json.loads(item.value)
+        found[identifier] = (name, private)
+    return found
+
+
+def _conversation(
+    identifier: str, saved: dict[str, tuple[str, bool]] | None, remembered_name: str = ""
+) -> MemoryConversation:
+    if saved is None:
+        return MemoryConversation(identifier, _bounded_text(remembered_name, 256), "unknown")
+    if identifier not in saved:
+        return MemoryConversation("", _bounded_text(remembered_name, 256), "deleted")
+    name, private = saved[identifier]
+    if private:
+        # An incognito chat is never named or linked from memory.
+        return MemoryConversation("", "", "private")
+    return MemoryConversation(identifier, name or _bounded_text(remembered_name, 256), "present")
+
+
+def _read_document(document_id: str, remembered_name: str) -> MemoryDocument:
+    """The document a memory was read from, from the document store as it stands now."""
+    name = _bounded_text(remembered_name, 256).replace("\\", "/").rsplit("/", 1)[-1]
+    if not document_id:
+        return MemoryDocument("", name, "unknown")
+
+    def select(conn, tables):
+        removed = "0"
+        if "document_removals" in tables:
+            columns = {row[1] for row in conn.execute('PRAGMA table_info("document_removals")')}
+            if {"target", "snapshot", "result"}.issubset(columns):
+                # The library's own rule: a completed removal of this very file, not of an earlier copy.
+                removed = """EXISTS(SELECT 1 FROM document_removals d
+                    WHERE d.target=j.id AND json_extract(d.result,'$.document_id')=j.id
+                    AND json_extract(d.result,'$.status')='complete'
+                    AND json_extract(d.snapshot,'$.record.content_sha256')=j.content_sha256
+                    AND json_extract(d.snapshot,'$.record.size_bytes')=j.size_bytes
+                    AND json_extract(d.snapshot,'$.record.staged_path')=j.staged_path
+                    AND json_extract(d.snapshot,'$.record.original_name')=j.original_name)"""
+        return (
+            "SELECT substr(j.original_name,-256) name,"
+            f" {removed} removed, 1 matched FROM document_jobs j WHERE j.id=?"
+        )
+
+    page = _read(
+        get_row_bot_data_dir(create=False) / "document_ingestion" / "jobs.db",
+        {"document_jobs": "id original_name content_sha256 size_bytes staged_path"},
+        select,
+        (document_id,),
+        lambda row: _RawValue(json.dumps([_text(row["name"]), bool(row["removed"])])),
+        _RawPage,
+        "memory-document:" + document_id,
+        0,
+        None,
+        1,
+    )
+    if page.availability == "missing":
+        return MemoryDocument(document_id, name, "removed")
+    if page.availability != "available":
+        return MemoryDocument(document_id, name, "unknown")
+    if not page.items:
+        return MemoryDocument(document_id, name, "removed")
+    saved_name, removed = json.loads(page.items[0].value)
+    saved_name = saved_name.replace("\\", "/").rsplit("/", 1)[-1] or name
+    return MemoryDocument(document_id, saved_name, "removed" if removed else "present")
+
+
+def _empty_provenance(availability: str, entity_id: str = "") -> MemoryProvenance:
+    return MemoryProvenance(
+        1, availability, entity_id, "", "other", None, None, None, "", "", "", "", None, "",
+        "missing", (),
+    )
+
+
+def read_memory_provenance(entity_id: str) -> MemoryProvenance:
+    """Where one memory came from (a chat and message, a document, an import, the person, the Dream Cycle or
+    Review memory) and its last five recalls, from the same recall log Knowledge › Activity reads.
+
+    Passive like every read here: it opens the stores read only and initializes nothing. A chat is linked only
+    while it exists and isn't incognito; a document only while it is in the library.
+    """
+    detail = read_saved_entity_detail(entity_id)
+    if detail.availability != "available":
+        return _empty_provenance(detail.availability)
+    page = _read(
+        get_memory_db_path(create_parent=False),
+        {"entities": "id properties source"},
+        "SELECT substr(properties,1,65537) properties, substr(source,1,4097) source, 1 matched"
+        " FROM entities WHERE id=?",
+        (detail.id,),
+        lambda row: _RawValue(json.dumps([_text(row["properties"]), _text(row["source"])])),
+        _RawPage,
+        "memory-provenance:" + detail.id,
+        0,
+        None,
+        1,
+    )
+    if page.availability != "available" or not page.items:
+        return _empty_provenance(page.availability if page.availability != "available" else "missing")
+    raw_properties, source = json.loads(page.items[0].value)
+    props = _safe_properties(raw_properties)
+    context = props.get("source_context") if isinstance(props.get("source_context"), dict) else {}
+    origin = memory_origin(source, context)
+
+    learned_in = _conversation_id(props.get("source_thread_id")) or (
+        _conversation_id(context.get("thread_id")) if origin == "chat" else ""
+    )
+    remembered_name = props.get("source_thread_name") or context.get("thread_name") or ""
+    uses_availability, rows = _audit_rows("memory_recall_trace.json")
+    recalls: list[dict[str, Any]] = []
+    for row in reversed(rows):
+        selected = row.get("selected_ids") if isinstance(row.get("selected_ids"), list) else []
+        if row.get("allowed") and detail.id in selected[:64]:
+            recalls.append(row)
+            if len(recalls) == _PROVENANCE_USES:
+                break
+    wanted = list(
+        dict.fromkeys(
+            value
+            for value in [learned_in, *(_conversation_id(row.get("thread_id")) for row in recalls)]
+            if value
+        )
+    )
+    saved = _read_conversations(wanted)
+
+    document = None
+    if origin == "document":
+        document_id = context.get("document_id")
+        suffix = source[len("document:"):] if source.lower().startswith("document:") else ""
+        if not isinstance(document_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", document_id):
+            document_id = suffix if re.fullmatch(r"[A-Za-z0-9_-]{1,128}", suffix) else ""
+        document = _read_document(
+            document_id,
+            context.get("display_name") or context.get("document_title") or (suffix if not document_id else ""),
+        )
+    message_index = props.get("source_message_index")
+    message_index = message_index if type(message_index) is int and 0 <= message_index <= 2**31 - 1 else None
+    uses = tuple(
+        MemoryUse(
+            _bounded_text(row.get("ts") or row.get("timestamp"), 128),
+            _bounded_text(row.get("runtime_surface"), 64),
+            _conversation(identifier, saved) if (identifier := _conversation_id(row.get("thread_id"))) else None,
+        )
+        for row in recalls
+    )
+    return MemoryProvenance(
+        1,
+        "available",
+        detail.id,
+        detail.revision,
+        origin,
+        _conversation(learned_in, saved, remembered_name) if learned_in else None,
+        message_index if learned_in else None,
+        document,
+        detail.source_label,
+        detail.project_id,
+        detail.created_at,
+        detail.updated_at,
+        detail.recall_count,
+        detail.last_recalled_at,
+        uses_availability,
+        uses if uses_availability == "available" else (),
+    )
 
 
 def list_saved_documents(

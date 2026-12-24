@@ -245,6 +245,14 @@ jobs:
           ROW_BOT_SMOKE_DIFF_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
         run: uv run python scripts/run_test_matrix.py browser-smoke
 
+      - name: Name the evidence by its shard
+        # "1/3" is not allowed in an artifact name; the job's index counted from 0 misled.
+        id: evidence
+        if: failure() || cancelled()
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: echo "shard=${SHARD/\//-of-}" >> "$GITHUB_OUTPUT"
+
       # Fixture data only: a throwaway backend with fake providers; the runner
       # replaces its control token and local paths in the logs.
       - name: Upload browser evidence
@@ -252,7 +260,7 @@ jobs:
         if: failure() || cancelled()
         uses: actions/upload-artifact@v7
         with:
-          name: browser-smoke-evidence-${{ strategy.job-index }}
+          name: browser-smoke-evidence-shard-${{ steps.evidence.outputs.shard }}
           path: .local/evidence/unified-client-platform/phase-3-visual-alignment/qa
           if-no-files-found: ignore
           retention-days: 7

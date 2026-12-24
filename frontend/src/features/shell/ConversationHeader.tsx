@@ -41,6 +41,7 @@ export default function ConversationHeader({
   onShare,
   onContext,
   contextPressed,
+  contextNew = false,
   contextDisabled = false,
   actions,
   leading,
@@ -68,6 +69,8 @@ export default function ConversationHeader({
   onContext?: () => void;
   /** Whether the details are on screen (desktop); undefined for a sheet. */
   contextPressed?: boolean;
+  /** Something came to the closed details since the chat opened (5.6 K1). */
+  contextNew?: boolean;
   contextDisabled?: boolean;
   /** Workspace-owned icon actions (Open panel). */
   actions?: ReactNode;
@@ -327,12 +330,18 @@ export default function ConversationHeader({
           <IconButton
             label="Conversation details"
             data-context-toggle=""
+            data-new={contextNew || undefined}
+            aria-description={contextNew ? 'Something new' : undefined}
+            hint={
+              contextNew ? 'Conversation details: something new' : undefined
+            }
             shortcut={contextPressed === undefined ? undefined : 'Mod+.'}
             pressed={contextPressed}
             disabled={contextDisabled}
             onClick={onContext}
           >
             <PanelRight size={16} aria-hidden />
+            {contextNew && <span className="context-toggle-dot" aria-hidden />}
           </IconButton>
         )}
       </div>

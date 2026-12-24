@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import concurrent.futures
 import logging
 import sys
 from dataclasses import dataclass
@@ -23,6 +25,8 @@ class ChannelSource:
 _channels: dict[str, "Channel"] = {}
 _channel_sources: dict[str, ChannelSource] = {}
 _seen_states: dict[str, tuple] | None = None
+# The server's event loop, where channels start and stop: a bot binds to the loop that started it.
+_loop: asyncio.AbstractEventLoop | None = None
 # How often a channel's own changes (a WhatsApp link dropping, a bot's polling ending) are looked for.
 STATE_CHECK_SECONDS = 10
 
@@ -193,10 +197,58 @@ def schedule_state_checks(scheduler: Any) -> None:
                       id="channel_state_changes", replace_existing=True, coalesce=True, max_instances=1)
 
 
+def remember_loop(loop: asyncio.AbstractEventLoop | None) -> None:
+    """The server's event loop, set once at start-up, so a channel can be restarted from another thread."""
+    global _loop
+
+    _loop = loop
+
+
+class RestartUnavailable(RuntimeError):
+    """No server loop to restart a channel on (Row-Bot is starting or stopping), or asked from that loop itself."""
+
+
+def restart(name: str, *, timeout: float = 60.0) -> bool:
+    """Stop *name* and start it again on the server's loop, as it is set up; True when it's running again.
+
+    Nothing else changes: its settings, its pairing and who may message it stay, whether it starts with Row-Bot
+    stays, and nothing is sent to anyone (a start sends nothing; queued notices wait for their own retry). A
+    channel's ``ChannelStartRefused`` (its service said why) is raised to the caller.
+    """
+    channel = get(name)
+    if channel is None:
+        raise KeyError(name)
+    loop = _loop
+    if loop is None or loop.is_closed() or not loop.is_running():
+        raise RestartUnavailable("Row-Bot's channels aren't running yet")
+    try:
+        on_loop = asyncio.get_running_loop() is loop
+    except RuntimeError:
+        on_loop = False
+    if on_loop:
+        raise RestartUnavailable("A channel can't be restarted from the server's own loop")
+
+    async def again() -> bool:
+        if channel.is_running():
+            await channel.stop()
+        return bool(await channel.start())
+
+    pending = asyncio.run_coroutine_threadsafe(again(), loop)
+    try:
+        started = pending.result(timeout=timeout)
+    except concurrent.futures.TimeoutError:
+        log.warning("Restarting %s is taking longer than %ss", name, timeout)
+        return False
+    finally:
+        clear_agent_cache_if_loaded()
+    return started
+
+
 def _reset() -> None:
     """Clear all channels (testing only)."""
-    global _seen_states
+    global _seen_states, _loop
 
     _channels.clear()
     _channel_sources.clear()
     _seen_states = None
+    _loop = None

@@ -533,6 +533,35 @@ describe('connection and lifecycle ownership', () => {
       ['', proof, 'terminal-subscription', undefined, true],
     ]);
   });
+  it('sends a stop kept alive only when asked, so a page closing straight after cannot cancel it', async () => {
+    const handshake = recorded<wire.HandshakeView>('F-P06', 'HandshakeView')[0];
+    vi.spyOn(wire, 'handshake').mockResolvedValue(handshake);
+    const transport = new HttpTransport();
+    await transport.connect();
+    const fetches = vi.spyOn(globalThis, 'fetch').mockImplementation(
+      async () =>
+        new Response(JSON.stringify({ schema_version: 1, items: [] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+    );
+    try {
+      await transport.stopWait('a1b2c3d4e5f6');
+      await transport.stopWait('a1b2c3d4e5f6', true);
+      expect(
+        fetches.mock.calls.map(([url, init]) => [
+          String(url),
+          init?.method,
+          init?.keepalive ?? false,
+        ]),
+      ).toEqual([
+        ['/api/v1/waits/a1b2c3d4e5f6/stop', 'POST', false],
+        ['/api/v1/waits/a1b2c3d4e5f6/stop', 'POST', true],
+      ]);
+    } finally {
+      fetches.mockRestore();
+    }
+  });
   it('keeps ordinary subscription release abortable and terminal release bounded to one keepalive request', async () => {
     const releases: { signal?: AbortSignal; keepalive: boolean }[] = [];
     class ReleaseFixture extends FixtureTransport {
@@ -1159,6 +1188,71 @@ describe('connection and lifecycle ownership', () => {
       'conversation-a',
     );
     expect(transport.counters.connects).toBe(connects);
+  });
+  it('shows Reconnecting on Home, with no conversation open, when its own stream loses Row-Bot, and picks up by itself (R12)', async () => {
+    vi.useFakeTimers();
+    class Live extends FixtureTransport {
+      opened = 0;
+      private drop: (() => void) | null = null;
+      observeLive = (signal: AbortSignal) => {
+        this.opened += 1;
+        return this.frames(signal);
+      };
+      // Holds the stream open until Row-Bot stops; it brings no frame.
+      private async *frames(signal: AbortSignal): AsyncGenerator<never> {
+        if (this.scenario === 'disconnected')
+          throw new TypeError('Fixture offline');
+        await new Promise<void>((resolve) => {
+          this.drop = resolve;
+          signal.addEventListener('abort', () => resolve(), { once: true });
+        });
+        signal.throwIfAborted();
+        // Row-Bot stopped meanwhile (`stop` set it).
+        if ((this.scenario as string) === 'disconnected')
+          throw new TypeError('Fixture offline');
+        yield* [];
+      }
+      stop(): void {
+        this.disconnect();
+        this.drop?.();
+      }
+    }
+    const transport = new Live();
+    const value = client(transport);
+    await value.start();
+    await flush();
+    expect(transport.opened).toBe(1);
+    expect(value.getSnapshot().status).toBe('ready');
+
+    transport.stop();
+    await vi.advanceTimersByTimeAsync(0);
+    await flush();
+    expect(value.getSnapshot().status).toBe('reconnecting');
+    expect(value.getSnapshot().error?.code).toBe('network_unavailable');
+
+    transport.scenario = 'normal';
+    await vi.advanceTimersByTimeAsync(30_000);
+    await flush();
+    expect(value.getSnapshot().status).toBe('ready');
+  });
+  it('keeps Home connected when its own stream only ends, with Row-Bot still answering (R12)', async () => {
+    vi.useFakeTimers();
+    class Ending extends FixtureTransport {
+      opened = 0;
+      observeLive = () => {
+        this.opened += 1;
+        return (async function* () {
+          yield* [];
+        })();
+      };
+    }
+    const transport = new Ending();
+    const value = client(transport);
+    await value.start();
+    await vi.advanceTimersByTimeAsync(5_000);
+    await flush();
+    expect(transport.opened).toBeGreaterThan(1);
+    expect(value.getSnapshot().status).toBe('ready');
   });
   it('never waits more than 30 s between stream retries (SB9)', () => {
     for (let failures = 1; failures <= 200; failures++)

@@ -79,6 +79,7 @@ import EditorConnections from './EditorConnections';
 import AccessNetwork from './AccessNetwork';
 import AccessTailscale from './AccessTailscale';
 import ConnectedPrivacy from './InstallCount';
+import ConnectedCopyDiagnostics from './CopyDiagnostics';
 import HostedByCard from './HostedByCard';
 import { pickSettingsFolder } from './settings-folder';
 import {
@@ -911,6 +912,13 @@ export default function SettingRoute() {
                 writeClipboard={platform.writeClipboard}
                 privacy={
                   leaf.id === 'system' ? <ConnectedPrivacy /> : undefined
+                }
+                diagnostics={
+                  leaf.id === 'system' ? (
+                    <ConnectedCopyDiagnostics
+                      writeClipboard={platform.writeClipboard}
+                    />
+                  ) : undefined
                 }
                 accessConnect={
                   leaf.id === 'access' && phone ? accessConnect : undefined

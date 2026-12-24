@@ -25,6 +25,8 @@ def _set_workspace(tmp_path, monkeypatch):
 
     monkeypatch.setattr(media, "_INBOX_DIR", inbox)
     registry.set_tool_config("filesystem", "workspace_root", str(workspace))
+    # Auto, a new chat's level: a new file in the workspace is saved without asking (#1822).
+    monkeypatch.setattr("row_bot.tools.approval_gate.current_approval_mode", lambda: "auto")
     return workspace
 
 

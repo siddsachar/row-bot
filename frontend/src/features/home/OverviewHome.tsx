@@ -102,6 +102,8 @@ import { voiceReasons } from '../shell/voice-reasons';
 
 export type OverviewHomeProps = {
   conversations: readonly ConversationView[];
+  /** Row-Bot isn't answering: Buddy's dot says so with the banner (R12). */
+  reconnecting?: boolean;
   setup: OnboardingSnapshot | null;
   monitor: MonitorSnapshot | null;
   /** Absent until the workspace is connected. */
@@ -601,6 +603,7 @@ function ModelStepWords() {
 
 export default function OverviewHome({
   conversations,
+  reconnecting = false,
   setup,
   monitor,
   loadTasks,
@@ -852,6 +855,13 @@ export default function OverviewHome({
     problems,
     conversations,
   });
+  // While Row-Bot isn't answering, Buddy's dot says so with the banner,
+  // never a green "all calm" (R12).
+  const buddyState = reconnecting
+    ? 'reconnecting'
+    : attention
+      ? 'waiting'
+      : 'calm';
   const conversationNeeds = conversationsWaiting(conversations, waiting).map(
     (row): Item => {
       const title = titleOf(row);
@@ -1231,15 +1241,12 @@ export default function OverviewHome({
                 className="overview-buddy"
                 to="/settings/buddy"
                 aria-label="Buddy settings"
-                data-state={attention ? 'waiting' : 'calm'}
+                data-state={buddyState}
               >
                 {buddy}
               </Link>
             ) : (
-              <span
-                className="overview-buddy"
-                data-state={attention ? 'waiting' : 'calm'}
-              >
+              <span className="overview-buddy" data-state={buddyState}>
                 {buddy}
               </span>
             ))}

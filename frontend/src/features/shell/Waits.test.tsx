@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
@@ -158,7 +158,7 @@ it('shows what this conversation waits for, and Stop ends it (5.3.1)', async () 
   expect(screen.getAllByRole('listitem')).toHaveLength(1);
 
   await userEvent.click(screen.getByRole('button', { name: 'Stop waiting' }));
-  expect(controller.stopWait).toHaveBeenCalledWith('a1b2c3d4e5f6');
+  expect(controller.stopWait).toHaveBeenCalledWith('a1b2c3d4e5f6', false);
   await waitFor(() =>
     expect(screen.queryByRole('region', { name: 'Waiting' })).toBeNull(),
   );
@@ -229,7 +229,19 @@ it('shows a watch as a card with its last check and what it used, and its contro
     action: 'pause',
   });
   await userEvent.click(screen.getByRole('button', { name: 'Stop watching' }));
-  expect(controller.stopWait).toHaveBeenCalledWith('b1b2c3d4e5f6');
+  expect(controller.stopWait).toHaveBeenCalledWith('b1b2c3d4e5f6', false);
+});
+
+it('keeps a watch whose stop failed, and says so on its card', async () => {
+  const { controller } = setup([WATCH]);
+  await screen.findByText('PR 590 is ready');
+  controller.stopWait.mockRejectedValueOnce(new Error('network'));
+  await userEvent.click(screen.getByRole('button', { name: 'Stop watching' }));
+  const card = screen.getByText('PR 590 is ready').closest('li')!;
+  expect(card).toHaveTextContent('Couldn’t stop this watch. Try again.');
+  // Trying again and succeeding puts it away.
+  await userEvent.click(screen.getByRole('button', { name: 'Stop watching' }));
+  await waitFor(() => expect(screen.queryByText('PR 590 is ready')).toBeNull());
 });
 
 it('shows a paused watch with Resume and no Check now', async () => {
@@ -325,6 +337,39 @@ it('folds more than two waits into a count on a phone, keeping a problem in sigh
   ).toBeVisible();
 });
 
+it('keeps a failed stop in sight under its line on a phone, folded or not', async () => {
+  const { controller } = setup([CI, WATCH, STUCK], undefined, undefined, true);
+  await userEvent.click(await screen.findByRole('button', { name: 'Show' }));
+  const ready = screen.getByRole('button', {
+    name: /PR 590 is ready\s*Watching/,
+  });
+  await userEvent.click(ready);
+  controller.stopWait.mockRejectedValueOnce(new Error('network'));
+  await userEvent.click(screen.getByRole('button', { name: 'Stop watching' }));
+  expect(ready.closest('li')).toHaveTextContent(
+    'Couldn’t stop this watch. Try again.',
+  );
+  // Closed, and the strip folded again: the line and its problem stay.
+  await userEvent.click(ready);
+  await userEvent.click(screen.getByRole('button', { name: 'Hide' }));
+  const line = screen
+    .getByRole('button', { name: /PR 590 is ready\s*Watching/ })
+    .closest('li')!;
+  expect(line).toHaveTextContent('Couldn’t stop this watch. Try again.');
+  expect(screen.queryByText('CI on PR 590 is green')).toBeNull();
+
+  // Trying again and succeeding puts it away.
+  await userEvent.click(
+    screen.getByRole('button', { name: /PR 590 is ready\s*Watching/ }),
+  );
+  await userEvent.click(screen.getByRole('button', { name: 'Stop watching' }));
+  await waitFor(() =>
+    expect(
+      screen.queryByRole('button', { name: /PR 590 is ready/ }),
+    ).toBeNull(),
+  );
+});
+
 it('offers to make a watch a workflow when extending would pass 7 days', async () => {
   const limit = Object.assign(new Error('limit'), {
     code: 'watch_lifetime_max',
@@ -370,6 +415,39 @@ it('opens the workflow editor filled from an ended watch; saving it puts the wat
   );
   // Nothing is made, and the watch is kept, until the person saves.
   expect(controller.stopWait).not.toHaveBeenCalled();
-  opened.session.afterCreate?.();
-  expect(controller.stopWait).toHaveBeenCalledWith('b1b2c3d4e5f6');
+  // Kept alive, so the page closing straight after Save doesn't cancel it;
+  // the editor waits for it.
+  controller.stopWait.mockRejectedValueOnce(new Error('network'));
+  let stopped: unknown;
+  await act(async () => {
+    stopped = await opened.session.afterCreate?.();
+  });
+  expect(controller.stopWait).toHaveBeenCalledWith('b1b2c3d4e5f6', true);
+  expect(stopped).toBe(false);
+  expect(card).toHaveTextContent('Couldn’t put this watch away. Try again.');
+});
+
+it('says so on the card when the workflow editor could not open, and stays here', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const ended: WaitView = {
+    ...WATCH,
+    status: 'ended',
+    watch: { ...WATCH.watch!, ended: 'capped', changes: 20 },
+  };
+  const { taskEditSessions } = setup([ended]);
+  const card = (await screen.findByText('PR 590 is ready')).closest('li')!;
+  // The page is closing: the editor can't open.
+  act(() => taskEditSessions.dispose());
+
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Make this a workflow' }),
+  );
+
+  expect(card).toHaveTextContent(
+    'Couldn’t open the workflow editor. Try again.',
+  );
+  expect(screen.getByLabelText('location')).not.toHaveTextContent(
+    '?tab=workflows',
+  );
+  warn.mockRestore();
 });
