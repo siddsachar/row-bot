@@ -7,13 +7,13 @@ import json
 import re
 import urllib.parse
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
 
+from row_bot.integrations import pack
 from row_bot.mcp_client.conflicts import conflicts_for_entry
 from row_bot.mcp_client.logging import log_event
 
-CATALOG_PATH = Path(__file__).with_name("recommended_servers.json")
+CATALOG_PATH = pack.part("recommended_servers.json")
 DEFAULT_TIMEOUT = 3
 
 

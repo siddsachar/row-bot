@@ -7,12 +7,18 @@ Rewrites every file that carries the release version. The Linux and macOS build
 scripts, the generated docs reference pages and the release gate read the
 version from src/row_bot/version.py, so they need no edit here. RELEASE_NOTES.md
 gets the version's section, ending in a "For Hosts" section, when it has none.
+
+It also refreshes what the release bundles: the app catalog (the MCP Registry snapshot and its
+quality signals, then the directory checks), the published docs and the model capabilities.
+Signing the catalog pack is the owner's own step afterwards (scripts/catalog_pack.py).
 """
 
 from __future__ import annotations
 
 import argparse
+import os
 import re
+import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -141,6 +147,27 @@ def bump(root: Path, version: str) -> None:
     add_release_notes_section(root / "RELEASE_NOTES.md", version)
 
 
+def github_token() -> str:
+    """The token the signals are read with: GITHUB_TOKEN, or the GitHub CLI's. It only reads public repositories."""
+    if token := os.environ.get("GITHUB_TOKEN", "").strip():
+        return token
+    try:
+        found = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, check=False)  # noqa: S603, S607
+    except OSError:
+        return ""
+    return found.stdout.strip() if found.returncode == 0 else ""
+
+
+def refresh_catalog(root: Path, token: str) -> None:
+    """The catalog this release ships: today's Registry, the signals for exactly those records, then the checks."""
+    steps = (["build_mcp_registry_snapshot.py", "--sync", "--no-capture"], ["build_catalog_signals.py"],
+             ["catalog_pack.py", "develop"], ["catalog_pack.py", "check"])
+    for name, *arguments in steps:
+        env = {**os.environ, "GITHUB_TOKEN": token} if name == "build_catalog_signals.py" else None
+        subprocess.run([sys.executable, str(root / "scripts" / name), *arguments],  # noqa: S603
+                       cwd=root, check=True, env=env)
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Bump Row-Bot release version files.")
     parser.add_argument("version", help="New version, e.g. 5.0.0")
@@ -148,14 +175,21 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--no-docs", action="store_true",
                         help="Don't publish the docs site or refresh the bundled model capabilities now (run "
                              "scripts/docs/publish.py and scripts/refresh_model_capabilities.py before the release-prep PR)")
+    parser.add_argument("--no-catalog", action="store_true",
+                        help="Don't refresh the app catalog now (docs/RELEASING.md has the commands; the release "
+                             "refuses a catalog that isn't refreshed and signed)")
     args = parser.parse_args(argv)
     version = args.version
+    token = "" if args.no_catalog else github_token()
+    if not token and not args.no_catalog:  # Before any file changes.
+        raise SystemExit("The catalog's quality signals need GITHUB_TOKEN or `gh auth login`. To refresh the catalog "
+                         "another way, pass --no-catalog and follow docs/RELEASING.md.")
     bump(args.root, version)
+    if token:
+        refresh_catalog(args.root, token)
     if not args.no_docs:
         # The docs site is published once per release, with the version it documents; the landing page isn't
         # touched (it changes by hand, after the release).
-        import subprocess
-
         subprocess.run([sys.executable, str(args.root / "scripts" / "docs" / "publish.py")],  # noqa: S603
                        cwd=args.root, check=True)
         # The release ships the latest models.dev catalogue, for when the live fetch fails.
@@ -167,9 +201,11 @@ def main(argv: list[str] | None = None) -> None:
     print(f"1. Write v{version}'s notes in RELEASE_NOTES.md, with its For Hosts section"
           + ("" if not args.no_docs else ", and run `python scripts/docs/publish.py` to publish the docs and "
                                           "`python scripts/refresh_model_capabilities.py` to refresh the model capabilities"))
-    print("2. Run `uv run python scripts/run_test_matrix.py pr` and open the release-prep PR (with the docs and "
-          "src/row_bot/providers/model_capabilities.json)")
-    print(f"3. After it merges and CI / ci-ok is green on the merge commit, tag it v{version},")
+    print("2. " + ("Refresh the catalog (docs/RELEASING.md), then sign" if args.no_catalog else "Sign")
+          + " it on the signing machine: `uv run python scripts/catalog_pack.py sign --key <the catalog key file>`")
+    print("3. Run `uv run python scripts/run_test_matrix.py pr` and open the release-prep PR (with the docs, the "
+          "catalog files and src/row_bot/providers/model_capabilities.json)")
+    print(f"4. After it merges and CI / ci-ok is green on the merge commit, tag it v{version},")
     print(f"   push the tag and run release.yml with version {version}")
 
 

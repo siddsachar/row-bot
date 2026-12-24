@@ -11,10 +11,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from functools import cache
 import hashlib
-import json
 from pathlib import Path
 import re
 from urllib.parse import urlsplit
+
+from row_bot.integrations import pack
 
 CATEGORIES = ("productivity", "developer", "data", "design", "communication", "finance", "local_tools")
 VARIANTS = ("hosted_mcp", "local_mcp", "package", "account", "channel", "api_key_tool", "broker")
@@ -22,7 +23,6 @@ AUTH = ("", "oauth", "api_key", "none", "account", "mixed")
 _DOCKER_FLAGS = {"-i", "-t", "-it", "-d", "--rm", "--interactive", "--tty", "--detach", "--init", "--privileged", "--read-only"}
 _REF = re.compile(r"(curated|registry|endpoint|npm|pypi|oci|repo|hermes|bundled|account|channel|tool):[a-z0-9@._/+-]{1,200}")
 _DOMAIN = re.compile(r"(?=.{3,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}")
-_PATH = Path(__file__).with_name("apps.json")
 # Hosting domains whose subdomains belong to anyone; never a vendor domain for the badge.
 SHARED_HOSTING = ("netlify.app", "vercel.app", "github.io", "herokuapp.com", "pages.dev", "workers.dev", "web.app",
                   "firebaseapp.com", "appspot.com", "run.app", "azurewebsites.net", "cloudfront.net", "amazonaws.com",
@@ -94,7 +94,7 @@ def _app(row: dict) -> App:
 @cache
 def catalog() -> tuple[dict[str, App], dict[str, str]]:
     """Every app by id, and the reviewed reference index (reference -> app id)."""
-    raw = json.loads(_PATH.read_text(encoding="utf-8"))
+    raw = pack.load("apps.json", {"schema_version": 2, "apps": []})
     if raw.get("schema_version") != 2:
         raise ValueError("invalid_app_catalog")
     apps, index, ranks = {}, {}, set()
@@ -125,7 +125,10 @@ def catalog() -> tuple[dict[str, App], dict[str, str]]:
 @cache
 def digest() -> str:
     """Changes whenever attachment or verification rules change, so derived indexes rebuild."""
-    return hashlib.sha256(_PATH.read_bytes()).hexdigest()[:16]
+    try:
+        return hashlib.sha256(pack.part("apps.json").read_bytes()).hexdigest()[:16]
+    except FileNotFoundError:  # The catalog pack was refused: no app rules at all.
+        return ""
 
 
 def match(refs: list[str]) -> App | None:

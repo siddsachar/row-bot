@@ -12,13 +12,12 @@ from functools import cache
 import hashlib
 import json
 import math
-from pathlib import Path
 import re
 import time
 from urllib.parse import parse_qsl, urlsplit
 
 from row_bot.hosting import on_server
-from row_bot.integrations import apps, facts, icons, index
+from row_bot.integrations import apps, facts, icons, index, pack
 from row_bot.integrations.safe import public_url
 
 
@@ -262,7 +261,8 @@ class Curated(_McpCatalog):
 
     def search(self, search: Search) -> Found:
         found = super().search(search)
-        found.statuses.append(self.status(status="cached"))
+        refused = pack.message()
+        found.statuses.append(self.status(status="unavailable", message=refused) if refused else self.status(status="cached"))
         return found
 
 
@@ -287,6 +287,8 @@ class Registry(_McpCatalog):
                 shipped = read_header()
             except (OSError, ValueError, EOFError, lzma.LZMAError):
                 shipped = {}
+            if refused := pack.message():
+                return Found(statuses=[self.status(status="unavailable", message=refused)])
             return Found(statuses=[self.status(status="pending", message=f"Preparing the Registry {on_server()}.",
                 fetched_at=shipped.get("captured_at"), snapshot_version="v0.1" if shipped else "",
                 snapshot_digest=shipped.get("digest", ""))])
@@ -593,7 +595,7 @@ class Skills(Source):
 def featured_skills() -> dict[str, dict]:
     """The featured library: references to pinned folders in official and maintainer repositories,
     each with the licence checked at that commit. Nothing third-party is bundled."""
-    raw = json.loads(Path(__file__).with_name("skills.json").read_text(encoding="utf-8"))
+    raw = pack.load("skills.json", {"schema_version": 1, "skills": []})
     if raw.get("schema_version") != 1:
         raise ValueError("invalid_skill_catalog")
     found = {}

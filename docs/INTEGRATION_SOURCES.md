@@ -77,6 +77,31 @@ and no recipe, so they can never be imported. SVG icons are dropped at
 normalization. Registry metadata is CC0; that does not license packages or imply
 endorsement.
 
+## The signed catalog pack
+
+A release ships its catalog files as one pack: `apps.json`,
+`recommended_servers.json`, `broker_apps.json`, `icons.json`, `skills.json`,
+the Registry snapshot and its signals. `integrations/catalog_pack.json` names
+the pack's version, the Row-Bot version it was made for, and each file's size,
+schema and SHA-256, with an Ed25519 signature over all of it
+(`integrations/pack.py`). Each process checks the signature and every file once,
+before it reads any of them, and never contacts a network to do it.
+
+- A good pack is copied to `catalogs/pack/` in the data folder at start-up.
+- A shipped pack that is unsigned, changed, incomplete, made for another version
+  of Row-Bot or signed by another key is refused whole. The kept copy is used if
+  it still verifies. With none, the catalogs are empty and say so; installed
+  apps are untouched.
+- Between releases the file is `{"development": true}`: catalog files change
+  freely, and the release gate refuses that build. The marker counts only in the
+  application folder, never in the data folder.
+- The signature covers what Row-Bot ships. Records from an explicit Registry
+  update aren't signed; they are read from the Registry and labelled by the
+  same rules as before.
+
+The key is made and used only on the owner's signing machine; see
+[Sign the app catalog](RELEASING.md#sign-the-app-catalog).
+
 ## Updating catalogs and measuring coverage
 
 `POST /api/v1/integrations/sources/{id}/update` starts one background update of a
