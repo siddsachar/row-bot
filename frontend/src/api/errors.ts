@@ -913,6 +913,10 @@ const CATALOG: Record<string, Entry> = {
     'This project is archived. Unarchive it to add chats.',
     'none',
   ],
+  project_documents_full: [
+    'This project has 100 documents, the most it can hold. Remove one first.',
+    'none',
+  ],
   generation_active: [
     'Row-Bot is still answering. Wait for it to finish, or stop it first.',
     'review',

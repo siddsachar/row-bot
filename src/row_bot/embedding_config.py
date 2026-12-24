@@ -36,7 +36,8 @@ LOCAL_MODELS: dict[str, dict[str, Any]] = {
         "download_bytes": 547_959_597,
         "dimension": 768,
         "context": 8192,
-        "trust_remote_code": True,
+        # transformers has it built in. Its own code is in a second repository Download doesn't fetch.
+        "trust_remote_code": False,
         "required_packages": ["einops"],
     },
     "mxbai-large-v1": {

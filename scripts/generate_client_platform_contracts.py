@@ -120,7 +120,7 @@ MODELS = {name: getattr(schemas, name) for name in (
     "DictationCapability", "DictationStart", "DictationIdentity", "DictationHandle", "DictationSnapshot", "DictationResult",
     "TalkStart", "TalkSnapshot", "TalkStarted", "VoiceTicket", "ReadAloudRequest", "RealtimeSnapshot", "RealtimeStart", "DefaultModelSnapshot",
     "FolderGrantClaim", "FolderGrantView", "DeckSetupOptions", "ArtifactSetupOptions", "ArtifactPreview", "ArtifactEditingState", "ArtifactLifecycleState", "WorkspaceInspector", "WorkspaceChanges",
-    "WorkspaceDirectory", "WorkspaceFile", "WorkspaceDiff", "WorkspaceChangeSetPage", "WorkspaceChangeSetFiles", "DraftView", "DraftSave", "AnswerStateView", "AnswerStateChange", "SkillOfferPage", "SkillDraftRequest", "SkillDemoDraftRequest", "SkillTryResult", "VisualPageRequest", "VisualFrameRequest", "VisualFrame", "SurfaceDataRequest", "SurfaceData", "ProductView", "BoardPinRequest", "BoardView", "ProjectDefaults", "ProjectView", "ProjectList", "ProjectCreateRequest", "ProjectUpdateRequest", "ProjectMoveRequest", "ProjectMoveResult", "ProjectDeleteRequest", "ProjectDeleteResult", "ProjectRestoreResult", "ParentSteeringView", "ClientQueueView",
+    "WorkspaceDirectory", "WorkspaceFile", "WorkspaceDiff", "WorkspaceChangeSetPage", "WorkspaceChangeSetFiles", "DraftView", "DraftSave", "AnswerStateView", "AnswerStateChange", "SkillOfferPage", "SkillDraftRequest", "SkillDemoDraftRequest", "SkillTryResult", "VisualPageRequest", "VisualFrameRequest", "VisualFrame", "SurfaceDataRequest", "SurfaceData", "ProductView", "BoardPinRequest", "BoardView", "ProjectDefaults", "ProjectView", "ProjectList", "ProjectCreateRequest", "ProjectUpdateRequest", "ProjectMoveRequest", "ProjectMoveResult", "ProjectDeleteRequest", "ProjectDeleteResult", "ProjectRestoreResult", "ProjectDocument", "ProjectDocumentList", "ProjectDocumentsAddRequest", "ProjectDocumentUpdateRequest", "ParentSteeringView", "ClientQueueView",
     "ConversationLinkPage", "Notice", "NoticePage", "NoticeFrame", "LiveFrame")}
 
 # The protocol's WebSockets: path and what it carries. OpenAPI has no WebSocket
@@ -694,6 +694,10 @@ OPERATIONS = (
     ("post", "/projects/{project_id}", "ProjectUpdateRequest", "ProjectView"),
     ("post", "/projects/{project_id}/delete", "ProjectDeleteRequest", "ProjectDeleteResult"),
     ("post", "/projects/{project_id}/restore", None, "ProjectRestoreResult"),
+    ("get", "/projects/{project_id}/documents", None, "ProjectDocumentList"),
+    ("post", "/projects/{project_id}/documents", "ProjectDocumentsAddRequest", "ProjectDocumentList"),
+    ("post", "/projects/{project_id}/documents/{document_id}", "ProjectDocumentUpdateRequest", "ProjectDocumentList"),
+    ("delete", "/projects/{project_id}/documents/{document_id}", None, "ProjectDocumentList"),
     ("post", "/conversations/{conversation_id}/visual-frame", "VisualFrameRequest", "VisualFrame"),
     ("post", "/resources/commands", "Command", "CommandReceipt"),
     ("post", "/resources/folder-selection", None, "FolderGrantView"),
@@ -1170,6 +1174,15 @@ export const deleteProject = (base: string, proof: SessionProof, project: string
   jsonRequest(base, `/projects/${id(project)}/delete`, 'ProjectDeleteResult', proof, 'POST', body, undefined, signal);
 export const restoreProject = (base: string, proof: SessionProof, project: string, signal?: AbortSignal): Promise<ProjectRestoreResult> =>
   jsonRequest(base, `/projects/${id(project)}/restore`, 'ProjectRestoreResult', proof, 'POST', undefined, undefined, signal);
+/** A project's documents (5.6 P4): list, add from Knowledge, Always include on or off, take one out. */
+export const listProjectDocuments = (base: string, proof: SessionProof, project: string, signal?: AbortSignal): Promise<ProjectDocumentList> =>
+  jsonRequest(base, `/projects/${id(project)}/documents`, 'ProjectDocumentList', proof, 'GET', undefined, undefined, signal);
+export const addProjectDocuments = (base: string, proof: SessionProof, project: string, body: ProjectDocumentsAddRequest, signal?: AbortSignal): Promise<ProjectDocumentList> =>
+  jsonRequest(base, `/projects/${id(project)}/documents`, 'ProjectDocumentList', proof, 'POST', body, undefined, signal);
+export const updateProjectDocument = (base: string, proof: SessionProof, project: string, document: string, body: ProjectDocumentUpdateRequest, signal?: AbortSignal): Promise<ProjectDocumentList> =>
+  jsonRequest(base, `/projects/${id(project)}/documents/${id(document)}`, 'ProjectDocumentList', proof, 'POST', body, undefined, signal);
+export const removeProjectDocument = (base: string, proof: SessionProof, project: string, document: string, signal?: AbortSignal): Promise<ProjectDocumentList> =>
+  jsonRequest(base, `/projects/${id(project)}/documents/${id(document)}`, 'ProjectDocumentList', proof, 'DELETE', undefined, undefined, signal);
 /** One frame address for a visual in a reply (F3): served once, sandboxed, no network. */
 export const createVisualFrame = (base: string, proof: SessionProof, conversation: string, body: VisualFrameRequest, signal?: AbortSignal): Promise<VisualFrame> =>
   jsonRequest(base, `/conversations/${id(conversation)}/visual-frame`, 'VisualFrame', proof, 'POST', body, undefined, signal);

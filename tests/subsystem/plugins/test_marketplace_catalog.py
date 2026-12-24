@@ -38,7 +38,7 @@ def test_a_new_profile_lists_the_marketplaces_plugins_once_catalogs_are_updated(
     assert plugin_names("RSS") == ["RSS Reader"]
 
 
-def test_search_online_catalogs_reads_the_marketplace_again(plugin_modules, monkeypatch):
+def test_refresh_catalogs_reads_the_marketplace_again(plugin_modules, monkeypatch):
     from row_bot.plugins import hermes_catalog
 
     marketplace = plugin_modules["marketplace"]

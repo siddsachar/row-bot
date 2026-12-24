@@ -7,7 +7,7 @@ import {
   test,
 } from './evidence';
 
-// Knowledge › Review memory, end to end on the fixture app: synthetic
+// Knowledge › Review's clean-up suggestions, end to end on the fixture app: synthetic
 // memories shaped like a long-used profile's are reviewed, the suggestions
 // are approved in a list, memory is backed up, and the review is undone. The
 // default chat model is the Python tests' fake; no provider is called.
@@ -58,28 +58,30 @@ for (const appearance of ['light', 'dark'] as const) {
     await entry.scrollIntoViewIfNeeded();
     await expect(entry).toBeVisible();
     await shoot(page, info, 'p-dream-cycle-entry', appearance);
+    // Knowledge › Review holds the same clean-up inline (5.6 plan 3.3).
     await page.goto('/app-v2/?tab=knowledge');
     await page
-      .getByRole('button', { name: 'Review memory', exact: true })
+      .getByRole('radiogroup', { name: 'Knowledge view' })
+      .getByRole('radio', { name: 'Review' })
       .click();
-    const dialog = page.getByRole('dialog', { name: 'Review memory' });
-    await expect(dialog).toBeVisible();
+    const review = page.getByRole('region', { name: 'Clean-up suggestions' });
+    await expect(review).toBeVisible();
 
     // (a) What a review does, with which model; nothing has run yet.
     await expect(
-      dialog.getByRole('heading', { name: 'Tidy up your memory' }),
+      review.getByRole('heading', { name: 'Tidy up your memory' }),
     ).toBeVisible();
     await expect(
-      dialog.getByText('Nothing changes until you approve it in a list.'),
+      review.getByText('Nothing changes until you approve it in a list.'),
     ).toBeVisible();
     await expect(
-      dialog.getByText(/Uses qwen3:8b on this computer/),
+      review.getByText(/Uses qwen3:8b on this computer/),
     ).toBeVisible();
     await shoot(page, info, 'a-intro', appearance);
 
     // (c) The suggestions, grouped, each with its reason.
-    await dialog.getByRole('button', { name: 'Start review' }).click();
-    const removals = dialog.getByRole('list', { name: 'Remove suggestions' });
+    await review.getByRole('button', { name: 'Start review' }).click();
+    const removals = review.getByRole('list', { name: 'Remove suggestions' });
     await expect(removals).toBeVisible();
     await expect(
       removals.getByText('Test data from development'),
@@ -87,15 +89,15 @@ for (const appearance of ['light', 'dark'] as const) {
     await expect(
       removals.getByText('Replaced by a newer memory: “Recording theme now”'),
     ).toBeVisible();
-    const rewrites = dialog.getByRole('list', { name: 'Rewrite suggestions' });
+    const rewrites = review.getByRole('list', { name: 'Rewrite suggestions' });
     await expect(
       rewrites.getByText(/Says “next week” without a date/),
     ).toBeVisible();
     await expect(
-      dialog.getByRole('list', { name: 'Merge suggestions' }),
+      review.getByRole('list', { name: 'Merge suggestions' }),
     ).toContainText('Same as “Coffee order”');
     await expect(
-      dialog.getByRole('list', { name: 'Split your own record suggestions' }),
+      review.getByRole('list', { name: 'Split your own record suggestions' }),
     ).toContainText('Contact details stay on it');
     await removals
       .getByRole('checkbox', { name: 'Weather in Leeds' })
@@ -103,39 +105,51 @@ for (const appearance of ['light', 'dark'] as const) {
     await shoot(page, info, 'c-suggestions', appearance);
     await accessibility(page, info, `memory-review-list-${appearance}`);
 
+    // Looking at the memories and coming back keeps the review and its ticks.
+    const views = page.getByRole('radiogroup', { name: 'Knowledge view' });
+    await views.getByRole('radio', { name: 'Memories' }).click();
+    await expect(review).toHaveCount(0);
+    await views.getByRole('radio', { name: 'Review' }).click();
+    await expect(
+      removals.getByRole('checkbox', { name: 'Weather in Leeds' }),
+    ).not.toBeChecked();
+
     // Long records and lessons are kept and marked; none is chosen.
-    await dialog
+    await review
       .getByRole('combobox', { name: 'Show' })
       .selectOption({ label: 'Long records and lessons' });
-    const kept = dialog.getByRole('list', { name: 'Keep suggestions' });
+    const kept = review.getByRole('list', { name: 'Keep suggestions' });
     await expect(
       kept.getByText(/Kept — long record, check it yourself/),
     ).toBeVisible();
     await expect(kept.getByText('Lesson', { exact: true })).toBeVisible();
     await expect(kept.getByRole('checkbox')).toHaveCount(0);
     await shoot(page, info, 'c-kept', appearance);
-    await dialog
+    await review
       .getByRole('combobox', { name: 'Show' })
       .selectOption({ label: 'Everything' });
 
     // (d) Confirm, then (e) done with Undo.
-    await dialog.getByRole('button', { name: /^Review \d+ changes$/ }).click();
+    await review.getByRole('button', { name: /^Review \d+ changes$/ }).click();
     await expect(
-      dialog.getByText(/^\d+ changes; memory is backed up first$/),
+      review.getByText(/^\d+ changes; memory is backed up first$/),
     ).toBeVisible();
-    await dialog.getByRole('button', { name: /^Make \d+ changes$/ }).click();
+    await review.getByRole('button', { name: /^Make \d+ changes$/ }).click();
     await expect(
-      dialog.getByRole('heading', { name: 'Memory tidied up' }),
+      review.getByRole('heading', { name: 'Memory tidied up' }),
     ).toBeVisible();
     await expect(
-      dialog.getByText(/You can undo this review until/),
+      review.getByText(/You can undo this review until/),
     ).toBeVisible();
     await shoot(page, info, 'e-done', appearance);
-    await dialog.getByRole('button', { name: 'Undo review' }).click();
+    await review.getByRole('button', { name: 'Undo review' }).click();
     await expect(
-      dialog.getByRole('heading', { name: 'Review undone' }),
+      review.getByRole('heading', { name: 'Review undone' }),
     ).toBeVisible();
-    await dialog.getByRole('button', { name: 'Done' }).click();
-    await expect(dialog).toBeHidden();
+    // Done starts afresh, ready for the next review.
+    await review.getByRole('button', { name: 'Done' }).click();
+    await expect(
+      review.getByRole('button', { name: 'Start review' }),
+    ).toBeVisible();
   });
 }

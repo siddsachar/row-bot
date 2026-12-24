@@ -1,0 +1,23 @@
+{
+  "additionalProperties": false,
+  "description": "Add documents from Knowledge (or just uploaded) to a project; ones already in it are kept as they are.",
+  "properties": {
+    "document_ids": {
+      "items": {
+        "maxLength": 128,
+        "minLength": 1,
+        "pattern": "^[A-Za-z0-9:_-]+$",
+        "type": "string"
+      },
+      "maxItems": 100,
+      "minItems": 1,
+      "title": "Document Ids",
+      "type": "array"
+    }
+  },
+  "required": [
+    "document_ids"
+  ],
+  "title": "ProjectDocumentsAddRequest",
+  "type": "object"
+}

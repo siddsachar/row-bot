@@ -1,0 +1,159 @@
+import type { Page, TestInfo } from '@playwright/test';
+import {
+  accessibility,
+  assertNoOverflow,
+  expect,
+  screenshot,
+  test,
+} from './evidence';
+
+// Home › Knowledge's header and views (5.6 B2), end to end on the fixture
+// app: + Add › Memory saves a memory, Review settles one Row-Bot was unsure
+// about beside the clean-up suggestions, and Scope narrows Knowledge to one
+// project's memories or to general memory. Synthetic memories only.
+
+async function knowledge(page: Page, state: 'seeded' | 'removed') {
+  const token = process.env.ROW_BOT_BROWSER_CONTROL_TOKEN;
+  const base = process.env.ROW_BOT_BROWSER_BASE_URL;
+  if (!token || !base) throw new Error('Use the isolated browser runner');
+  const response = await page.request.post(
+    `/__kb2_fixture/knowledge/${state}`,
+    {
+      headers: { 'X-Fixture-Token': token, Origin: new URL(base).origin },
+    },
+  );
+  expect(response.ok(), await response.text()).toBe(true);
+}
+
+const phone = (info: TestInfo) =>
+  (info.project.use.viewport?.width ?? 1440) < 700;
+
+const rows = (page: Page) =>
+  page
+    .getByRole('table', { name: 'Knowledge entities' })
+    .getByRole('rowgroup')
+    .nth(1)
+    .getByRole('button');
+
+test.afterEach(async ({ page }) => {
+  await knowledge(page, 'removed');
+});
+
+for (const appearance of ['light', 'dark'] as const) {
+  test(`Knowledge adds a memory, reviews one and switches scope (${appearance})`, async ({
+    page,
+  }, info) => {
+    await knowledge(page, 'seeded');
+    await page.emulateMedia({ colorScheme: appearance });
+    await page.goto('/app-v2/?tab=knowledge');
+    if (phone(info)) {
+      // The phone keeps its memory list (B4); its Knowledge is track E's.
+      await expect(
+        page.getByRole('list', { name: 'Memories' }).getByRole('button', {
+          name: /^Spring planting/,
+        }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole('button', { name: 'Add', exact: true }),
+      ).toHaveCount(0);
+      await assertNoOverflow(page);
+      await screenshot(page, info, `knowledge-header-phone-${appearance}`);
+      return;
+    }
+
+    // One header: scope, search, + Add and ⋯, over the labelled views.
+    const views = page.getByRole('radiogroup', { name: 'Knowledge view' });
+    await expect(views.getByRole('radio', { name: 'Memories' })).toBeChecked();
+    for (const name of ['Add', 'More Knowledge actions', 'Filters'])
+      await expect(
+        page.getByRole('button', { name, exact: true }),
+      ).toBeVisible();
+    await expect(page.getByRole('combobox', { name: 'Scope' })).toBeVisible();
+    await page
+      .getByRole('radiogroup', { name: 'Show memories as' })
+      .getByRole('radio', { name: 'List' })
+      .click();
+    await expect(rows(page).first()).toBeVisible();
+    await assertNoOverflow(page);
+    await screenshot(page, info, `knowledge-header-list-${appearance}`);
+    await accessibility(page, info, `knowledge-header-${appearance}`);
+
+    // + Add › Memory opens a blank editor; the saved memory joins the list.
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
+    const menu = page.getByRole('menu');
+    await expect(
+      menu.getByRole('menuitem', { name: 'Import from another assistant' }),
+    ).toBeVisible();
+    await screenshot(page, info, `knowledge-header-add-${appearance}`);
+    await menu.getByRole('menuitem', { name: 'Memory', exact: true }).click();
+    const adding = page.getByRole('dialog', { name: 'Add memory' });
+    await adding
+      .getByRole('textbox', { name: 'Subject' })
+      .fill('Seed swap on Saturday');
+    await adding
+      .getByRole('textbox', { name: 'Description' })
+      .fill('Bring the spare runner bean seeds.');
+    await adding
+      .getByRole('button', { name: 'Save knowledge', exact: true })
+      .click();
+    await expect(
+      rows(page).filter({ hasText: 'Seed swap on Saturday' }),
+    ).toBeVisible({ timeout: 15_000 });
+    // Saving a new memory closes the editor.
+    await expect(adding).toHaveCount(0);
+
+    // Review: the memory Row-Bot was unsure about, beside the clean-up.
+    const review = views.getByRole('radio', { name: 'Review' });
+    await expect(review).toHaveAccessibleDescription(/needs? review$/);
+    await review.click();
+    const unsure = page.getByRole('group', { name: 'Ana Ruiz' });
+    await expect(unsure).toBeVisible();
+    const cleanUp = page.getByRole('region', { name: 'Clean-up suggestions' });
+    await expect(
+      cleanUp.getByRole('button', { name: 'Start review' }),
+    ).toBeVisible();
+    await assertNoOverflow(page);
+    await screenshot(page, info, `knowledge-header-review-${appearance}`);
+    await unsure.getByRole('button', { name: 'Mark as reviewed' }).click();
+    await expect(unsure).toHaveCount(0);
+
+    // Activity holds Dream Cycle with its runs.
+    await views.getByRole('radio', { name: 'Activity' }).click();
+    await expect(
+      page.getByRole('region', { name: 'Dream Cycle' }),
+    ).toBeVisible();
+    await screenshot(page, info, `knowledge-header-activity-${appearance}`);
+
+    // Scope: one project's memories, general memory, then everything.
+    await views.getByRole('radio', { name: 'Memories' }).click();
+    const scope = page.getByRole('combobox', { name: 'Scope' });
+    await scope.selectOption({ label: 'Garden club · 2 memories' });
+    await expect(rows(page)).toHaveText([
+      /Spring planting|Tomatoes by the fence/,
+      /Spring planting|Tomatoes by the fence/,
+    ]);
+    await expect(page.getByLabel('Knowledge statistics')).toContainText(
+      'learned in Garden club',
+    );
+    await screenshot(page, info, `knowledge-header-scope-${appearance}`);
+    await scope.selectOption({ label: 'General, no project' });
+    await expect(
+      rows(page).filter({ hasText: 'Prefers seed catalogues' }),
+    ).toBeVisible();
+    await expect(rows(page).filter({ hasText: 'Spring planting' })).toHaveCount(
+      0,
+    );
+    await scope.selectOption({ label: 'Everything' });
+    await expect(
+      rows(page).filter({ hasText: 'Spring planting' }),
+    ).toBeVisible();
+
+    // The view chosen last opens next time.
+    await page.reload();
+    await expect(
+      page
+        .getByRole('radiogroup', { name: 'Show memories as' })
+        .getByRole('radio', { name: 'List' }),
+    ).toBeChecked();
+  });
+}

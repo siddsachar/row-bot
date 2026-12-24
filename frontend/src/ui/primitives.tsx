@@ -924,6 +924,8 @@ export type SegmentedOption<T extends string> = {
   /** Icon-only option: the label stays as its accessible name and tooltip. */
   hideLabel?: boolean;
   disabled?: boolean;
+  /** A count beside the label ("Review 3"); `label` describes it in words. */
+  badge?: { text: string; label: string };
 };
 
 /** A single-choice radio group styled as a compact segmented control. */
@@ -998,6 +1000,7 @@ export function Segmented<T extends string>({
             aria-checked={checked}
             // Named on the radio itself, so every assistive tool reads it (U15).
             aria-label={option.label}
+            aria-description={option.badge?.label}
             tabIndex={index === tabbable ? 0 : -1}
             disabled={option.disabled}
             onClick={() => onChange(option.value)}
@@ -1005,6 +1008,11 @@ export function Segmented<T extends string>({
           >
             {option.icon}
             {!option.hideLabel && <span>{option.label}</span>}
+            {option.badge && (
+              <span className="segmented-badge" aria-hidden>
+                {option.badge.text}
+              </span>
+            )}
           </button>
         );
         return option.hideLabel ? (
