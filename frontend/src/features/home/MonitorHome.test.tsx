@@ -929,39 +929,36 @@ it('renders populated summaries and bounded journal details', () => {
 });
 
 it('keeps what a cycle did to memories deleted since, without their names', () => {
-  render(
-    <MonitorHome
-      snapshot={{
-        ...snapshot,
-        dream_journal: [
-          {
-            ...dreamEntry,
-            merges: [
-              { duplicate_subject: '', survivor_subject: '', score: 0.94 },
-            ],
-            enrichments: [
-              {
-                subject: '',
-                old_length: 20,
-                new_length: 45,
-                new_description: '',
-              },
-            ],
-            inferred_relations: [
-              {
-                source_subject: '',
-                target_subject: '',
-                relation_type: '',
-                confidence: 0.91,
-                evidence: '',
-              },
-            ],
-          },
-        ],
-      }}
-      refresh={async () => {}}
-    />,
-  );
+  renderMonitor({
+    snapshot: {
+      ...snapshot,
+      dream_journal: [
+        {
+          ...dreamEntry,
+          merges: [
+            { duplicate_subject: '', survivor_subject: '', score: 0.94 },
+          ],
+          enrichments: [
+            {
+              subject: '',
+              old_length: 20,
+              new_length: 45,
+              new_description: '',
+            },
+          ],
+          inferred_relations: [
+            {
+              source_subject: '',
+              target_subject: '',
+              relation_type: '',
+              confidence: 0.91,
+              evidence: '',
+            },
+          ],
+        },
+      ],
+    },
+  });
   const history = screen.getByRole('table', { name: 'Dream Cycle history' });
   fireEvent.click(within(history).getByRole('button'));
   expect(

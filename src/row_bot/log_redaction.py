@@ -9,6 +9,7 @@ fields named for card data are hidden whatever they hold.
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 import re
 import traceback
 
@@ -69,6 +70,14 @@ def what_failed(error: BaseException) -> str:
     codes = (getattr(error, name, None) for name in ("code", "sqlite_errorname", "status_code", "winerror", "errno"))
     code = next((value for value in codes if isinstance(value, (str, int)) and value), None)
     return type(error).__name__ if code is None else f"{type(error).__name__} {code}"
+
+
+def where_failed(error: BaseException) -> str:
+    """An error for a record that is kept: its kind, its code and the line of Row-Bot's it came through last."""
+
+    lines = [(Path(frame.filename), frame.lineno) for frame in traceback.extract_tb(error.__traceback__)]
+    ours = [f"{path.name}:{line}" for path, line in lines if path.is_relative_to(Path(__file__).parent)]
+    return f"{what_failed(error)} at {ours[-1]}" if ours else what_failed(error)
 
 
 def _where_it_failed(error: BaseException) -> str:

@@ -10,6 +10,7 @@ from functools import partial
 import json
 import logging
 from pathlib import Path
+import re
 import sqlite3
 
 from langchain_core.messages import AIMessage, HumanMessage
@@ -390,3 +391,42 @@ def test_an_error_is_logged_by_its_kind_and_place(store):
     assert "RuntimeError" in second["exc"] and "PermissionError 13" in second["exc"]
     assert "test_an_error_is_logged_by_its_kind_and_place" in second["exc"]  # Where it failed is still there.
     assert word not in first["msg"] + second["msg"] + second["exc"]
+
+
+def test_a_run_keeps_what_went_wrong_and_never_the_words_it_was_working_on(store, monkeypatch):
+    kg, _evolution, dream, _model = store
+    marina = learned(kg, "place", "Zanzibarquux marina", "Zanzibarquux marina by the lake.", 1)
+    _memory(kg, "person", "Bob", "Bob, a neighbour.", 2)
+
+    def broken(*_args, **_options):
+        raise RuntimeError("zanzibarquux marina")
+
+    monkeypatch.setattr(dream, "_prepare_enrichment_inputs", lambda entities, _least: (entities, {}))
+    said = dream._Conversations()
+    said.mentions = {marina["id"]: ["one", "two"]}
+    monkeypatch.setattr(dream, "_read_conversations", lambda *_args: said)
+    monkeypatch.setattr(dream, "_enrich_entity", broken)
+    errors = dream.run_dream_cycle()["errors"]
+
+    [enrich] = [error for error in errors if error.startswith("Enrich error")]
+    assert re.fullmatch(r"Enrich error: RuntimeError at dream_cycle\.py:\d+", enrich)
+    kept = (data() / memory_traces.DREAMS).read_bytes()
+    assert NEEDLE not in kept.lower() and enrich.encode() in kept
+    assert memory_traces.clean_up() and (data() / memory_traces.DREAMS).read_bytes() == kept
+
+
+def test_errors_an_earlier_version_kept_lose_their_message(store):
+    dreamt()
+    [run] = rows(memory_traces.DREAMS)
+    run["errors"] = ["Compare error: zanzibarquux marina", "Enrich error: [Errno 13] in use:\n'Zanzibarquux.md'",
+                     "Insights LLM call failed: no reply about zanzibarquux", "Infer error: Zanzibarquux",
+                     "Decay error: OperationalError SQLITE_BUSY at knowledge_graph.py:12",
+                     "Saved knowledge has pending projection repair"]
+    (data() / memory_traces.DREAMS).write_text(json.dumps([run]), encoding="utf-8")
+
+    kept_copies.sweep()
+
+    assert rows(memory_traces.DREAMS)[0]["errors"] == [
+        "Compare error", "Enrich error", "Insights LLM call failed", "Infer error",
+        "Decay error: OperationalError SQLITE_BUSY at knowledge_graph.py:12",
+        "Saved knowledge has pending projection repair"]

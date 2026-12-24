@@ -17,6 +17,7 @@ from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
+import re
 import tempfile
 import threading
 from typing import Any
@@ -170,10 +171,22 @@ def _gone(identifier: Any, there: set[str], merged: dict[str, str]) -> bool:
     return False
 
 
+# What went wrong in a run, as it is kept: the step and where_failed()'s words. Earlier versions kept the error's own
+# message there, which could quote a memory or name its article.
+_ERROR = re.compile(r"((?:Compare|Enrich|Decay|Infer|Insights|Insight store|JSON parse) error"
+                    r"|(?:Snapshot collection|Insights LLM call) failed): (?!\w+(?: \w+)? at \w+\.py:\d+\Z).*", re.DOTALL)
+
+
 def _blank_dream(run: dict[str, Any], there: set[str], merged: dict[str, str]) -> bool:
     """One run: every word of an entry about a memory that is gone, the other memory it names too (they were
-    written about together). The entry stays, with its ids, lengths and scores."""
+    written about together). The entry stays, with its ids, lengths and scores. An error's old message goes whatever
+    it is about: nothing tells which memory it quotes."""
     changed = False
+    errors = run.get("errors") if isinstance(run.get("errors"), list) else []
+    for index, error in enumerate(errors):
+        if isinstance(error, str) and (old := _ERROR.fullmatch(error)):
+            errors[index] = old[1]
+            changed = True
     for entries in run.values():
         for entry in entries if isinstance(entries, list) else ():
             if not isinstance(entry, dict):

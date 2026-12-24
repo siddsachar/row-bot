@@ -42,7 +42,7 @@ from datetime import datetime, timedelta, timezone
 
 from row_bot.data_paths import get_row_bot_data_dir
 from row_bot import memory_traces, project_memory
-from row_bot.log_redaction import memory_logger
+from row_bot.log_redaction import memory_logger, where_failed
 
 logger = memory_logger(__name__)
 
@@ -658,7 +658,7 @@ def _settle_pairs(pairs: list[tuple[dict, dict, float]], summary: dict, status) 
                 # "different" — or "replaces" for a lesson, which is never superseded.
                 _record_rejection("merge", _pair_key(older["id"], newer["id"]), _pair_evidence(older, newer))
         except Exception as exc:
-            summary["errors"].append(f"Compare error: {exc}")
+            summary["errors"].append(f"Compare error: {where_failed(exc)}")
 
 
 def _merge_prompt(entity_a: dict, entity_b: dict) -> tuple[str, dict, dict]:
@@ -1640,7 +1640,7 @@ def _run_insights_phase(cycle_id: str, on_status=None) -> dict:
     try:
         snapshot = _collect_system_snapshot()
     except Exception as exc:
-        result["errors"].append(f"Snapshot collection failed: {exc}")
+        result["errors"].append(f"Snapshot collection failed: {where_failed(exc)}")
         return result
 
     # Get assistant name for prompt
@@ -1668,7 +1668,7 @@ def _run_insights_phase(cycle_id: str, on_status=None) -> dict:
     try:
         raw = _llm_call(prompt, answer=_insights_answer(), max_tokens=_INSIGHTS_MAX_TOKENS)
     except Exception as exc:
-        result["errors"].append(f"Insights LLM call failed: {exc}")
+        result["errors"].append(f"Insights LLM call failed: {where_failed(exc)}")
         return result
 
     # Parse JSON array
@@ -1688,7 +1688,7 @@ def _run_insights_phase(cycle_id: str, on_status=None) -> dict:
             items = []
     except (json.JSONDecodeError, TypeError) as exc:
         logger.warning("Dream insights: failed to parse LLM response: %s", exc)
-        result["errors"].append(f"JSON parse error: {exc}")
+        result["errors"].append(f"JSON parse error: {where_failed(exc)}")
         return result
 
     # Store each insight, with the model in use: it may stop applying (B124).
@@ -1717,7 +1717,7 @@ def _run_insights_phase(cycle_id: str, on_status=None) -> dict:
                     result["insights_added"] += 1
                 _status(f"Insight: [{added['category']}] {added['title']}")
         except Exception as exc:
-            result["errors"].append(f"Insight store error: {exc}")
+            result["errors"].append(f"Insight store error: {where_failed(exc)}")
 
     _remember_insights_evidence(evidence)
     _prune_insights(insights, _status)
@@ -1844,7 +1844,7 @@ def _prepare_tomorrow(summary: dict, status) -> None:
         prepared = overnight.prepare_tomorrow(should_stop=_person_back)
     except Exception as exc:
         logger.warning("Overnight preparation failed", exc_info=True)
-        summary["errors"].append(f"Preparing tomorrow: {type(exc).__name__}")
+        summary["errors"].append(f"Preparing tomorrow: {where_failed(exc)}")
         return
     summary["prepared"] = prepared
     if prepared:
@@ -1987,7 +1987,7 @@ def _run_dream_cycle(on_status=None) -> dict:
                         f"({result['old_length']} → {result['new_length']} chars)"
                     )
             except Exception as exc:
-                summary["errors"].append(f"Enrich error: {exc}")
+                summary["errors"].append(f"Enrich error: {where_failed(exc)}")
 
         # ── OP3: Confidence decay on stale inferences ────────────────
         _status("Phase 3: Decaying stale inferences…")
@@ -2001,7 +2001,7 @@ def _run_dream_cycle(on_status=None) -> dict:
                     f"pruned {len(summary['pruned'])}"
                 )
         except Exception as exc:
-            summary["errors"].append(f"Decay error: {exc}")
+            summary["errors"].append(f"Decay error: {where_failed(exc)}")
 
         # ── OP4: Relationship inference ──────────────────────────────
         _status("Phase 4: Inferring relationships…")
@@ -2024,7 +2024,7 @@ def _run_dream_cycle(on_status=None) -> dict:
                     )
                 # A pair the model turned down is remembered with its evidence (_infer_relation).
             except Exception as exc:
-                summary["errors"].append(f"Infer error: {exc}")
+                summary["errors"].append(f"Infer error: {where_failed(exc)}")
 
         # ── OP5: Insights analysis ───────────────────────────────────
         try:
@@ -2033,7 +2033,7 @@ def _run_dream_cycle(on_status=None) -> dict:
             if insights_result.get("errors"):
                 summary["errors"].extend(insights_result["errors"])
         except Exception as exc:
-            summary["errors"].append(f"Insights error: {exc}")
+            summary["errors"].append(f"Insights error: {where_failed(exc)}")
 
     try:
         projection = kg.repair_projections(max_entities=1000, cancelled=_dream_stop.is_set)
