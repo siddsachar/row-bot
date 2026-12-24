@@ -1,0 +1,83 @@
+name: Catalog health
+
+# Once a week, what vendors publish today is compared with the app directory: the address and sign-in of every
+# hosted way, deprecated packages, archived repositories and the MCP Registry's changes (scripts/catalog_health.py).
+# It sends unauthenticated requests only, uses no secrets, and holds a token that can only read: the patch it
+# leaves is made from what strangers publish, so it never reaches a job that can write. A person reads the report,
+# and scripts/apply_catalog_drift.py puts the patch on a branch (docs/INTEGRATION_SOURCES.md, "Catalog review").
+#
+# The run fails only when an Official way or a review needs a person soon; small changes stay green.
+on:
+  schedule:
+    - cron: "41 6 * * 1"  # weekly (Monday): the check
+    - cron: "41 6 * * 4"  # Thursday: only keeps the check's memory of what it could not reach
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: catalog-health
+  cancel-in-progress: false
+
+jobs:
+  report:
+    if: github.event.schedule != '41 6 * * 4'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install uv
+        run: python -m pip install "uv>=0.7,<1.0"
+
+      - name: Install locked dependencies
+        run: uv sync --locked --extra mcp
+
+      # What last week's run could not reach: an address counts only when two weekly runs in a row missed it.
+      - uses: actions/cache/restore@v6
+        with:
+          path: .catalog-health
+          key: catalog-health-misses-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: catalog-health-misses-
+
+      - name: Compare the directory with what vendors publish
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: >-
+          uv run --locked --extra mcp python scripts/catalog_health.py --output "$RUNNER_TEMP/catalog-health"
+          --misses .catalog-health/misses.json
+
+      - uses: actions/cache/save@v6
+        if: ${{ !cancelled() && hashFiles('.catalog-health/misses.json') != '' }}
+        with:
+          path: .catalog-health
+          key: catalog-health-misses-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: catalog-health
+          path: ${{ runner.temp }}/catalog-health
+          if-no-files-found: warn
+          retention-days: 60
+
+  # GitHub drops a cache nothing read for 7 days, which is as long as a week; reading it midweek keeps it.
+  remember:
+    if: github.event.schedule == '41 6 * * 4'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - uses: actions/cache/restore@v6
+        with:
+          path: .catalog-health
+          key: catalog-health-misses-none
+          restore-keys: catalog-health-misses-
