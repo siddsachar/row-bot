@@ -295,6 +295,8 @@ def test_a_refused_catalog_leaves_a_connected_app_working_with_the_same_access(i
         after = start()
         assert after.pop("app") is None and before.pop("app")  # It loses its name and icon, nothing else.
         assert after == before
+        page, _plan = api.read_item(owner_id="owner", item_id=item)  # Its own page still opens, with its access.
+        assert page["entry"]["lifecycle"] == before["lifecycle"] and page["about"]["access"]
         owner.tools.append({"name": "list_everything", "description": "Read more synthetic data", "inputSchema": {}})
         assert "mcp_synthetic_list_everything" not in start()["offered"]
     finally:
