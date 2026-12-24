@@ -45,7 +45,7 @@ supported by this implementation; no shared desktop secret is shipped.
 ## Registry mirror: snapshot, index and updates
 
 `registry_snapshot.jsonl.xz` is packaged with the application: every latest
-Registry record (40,103 captured on 6 October 2026), normalized and sorted by name,
+Registry record (104,616 captured on 24 December 2026), normalized and sorted by name,
 as xz-compressed JSON lines. A header records the source, capture time, the newest
 `updatedAt` (the update watermark), the record count and the SHA-256 of the
 records; the loader refuses a changed digest, schema or oversized file. The same
