@@ -192,6 +192,13 @@ def test_the_home_status_check_points_at_the_download_when_the_model_is_gone(tmp
     check = status_checks.check_memory_index()
     assert (check.status, check.detail, check.settings_tab) == ("warn", settings_snapshot.MODEL_GONE, "Documents")
 
+    # Its fix opens the search model's Search group, where the words send the person, not Memory.
+    from row_bot.application.client_diagnosis import fix_for_check
+
+    fix = fix_for_check("memory-index", {"status": check.status, "name": check.name, "detail": check.detail,
+                                         "settings_tab": check.settings_tab})
+    assert (fix["kind"], fix["href"], fix["name"]) == ("open", "/settings/documents#embedding", "Documents")
+
 
 def test_a_5_5_2_memory_db_whose_save_waited_reads_waiting_not_failed(tmp_path):
     """The owner's case: 5.5.2 recorded a bare ``upsert_incomplete`` and Settings said "Building it failed"."""
