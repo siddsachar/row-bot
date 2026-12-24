@@ -36,6 +36,33 @@ class _Tracked:
             self.done.set()
 
 
+class _Time:
+    """check_process's clock and its wait for a process: waiting moves the clock on, and what was set to happen
+    by then (new output, the end, a Stop) happens. Nothing sleeps."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+        self.events: list[tuple[float, object]] = []
+
+    def __call__(self) -> float:
+        return self.now
+
+    def at(self, when: float, action) -> None:
+        self.events.append((when, action))
+
+    def wait(self, record, timeout):
+        tracked = record.tracked
+        if tracked is None:
+            return not record.running
+        if tracked.done.is_set():
+            return True
+        self.now += float(timeout or 0)
+        for event in sorted((event for event in self.events if event[0] <= self.now), key=lambda item: item[0]):
+            self.events.remove(event)
+            event[1]()
+        return tracked.done.is_set()
+
+
 @pytest.fixture
 def tools(tmp_path, monkeypatch, reload_for_data_dir):
     approval_gate, shell_tool = reload_for_data_dir(
@@ -59,7 +86,10 @@ def tools(tmp_path, monkeypatch, reload_for_data_dir):
     monkeypatch.setattr(runtime, "stop_tracked_process", stop)
     monkeypatch.setattr(runtime, "retire_tracked_process", lambda _state: True)
     monkeypatch.setattr(shell_tool, "START_WATCH_SECONDS", 0.0)
-    yield SimpleNamespace(gate=approval_gate, shell=shell_tool, started=started, tmp=tmp_path)
+    clock = _Time()
+    monkeypatch.setattr(shell_tool, "_monotonic", clock, raising=False)
+    monkeypatch.setattr(background_processes, "wait", clock.wait)
+    yield SimpleNamespace(gate=approval_gate, shell=shell_tool, started=started, tmp=tmp_path, clock=clock)
     background_processes.stop_all(timeout=1)
 
 
@@ -206,6 +236,82 @@ def test_check_and_stop_need_no_approval_and_see_only_this_conversation(tools, m
 
     assert stopped.startswith(f"Background process {process_id}: stopped by you after")
     assert tools.started[0]["tracked"].stop_requested
+
+
+def _started(tools, monkeypatch):
+    _level(tools, monkeypatch, "full")
+    started = _start(tools)
+    return started.split("Background process ", 1)[1].split(":", 1)[0], tools.started[-1]["tracked"]
+
+
+def test_checking_a_process_with_nothing_new_waits_at_most_a_minute(tools, monkeypatch):
+    process_id, _tracked = _started(tools, monkeypatch)
+
+    status = tools.shell.ShellTool().check_process(process_id, runtime_config=CONFIG)
+
+    assert tools.clock.now == pytest.approx(60.0)
+    assert status.startswith(f"Background process {process_id}: running for")
+
+
+def test_checking_a_process_returns_as_soon_as_it_prints(tools, monkeypatch):
+    process_id, tracked = _started(tools, monkeypatch)
+    tools.clock.at(3.0, lambda: tracked.on_output("stdout", "Installing 2 of 9\n"))
+
+    status = tools.shell.ShellTool().check_process(process_id, runtime_config=CONFIG)
+
+    assert tools.clock.now == pytest.approx(3.0)
+    assert "Installing 2 of 9" in status
+
+
+def test_checking_a_process_returns_as_soon_as_it_ends(tools, monkeypatch):
+    process_id, tracked = _started(tools, monkeypatch)
+    tools.clock.at(2.0, lambda: tracked.exit(0))
+
+    status = tools.shell.ShellTool().check_process(process_id, runtime_config=CONFIG)
+
+    assert tools.clock.now == pytest.approx(2.0)
+    assert "running for" not in status.splitlines()[0]
+
+
+def test_checking_a_process_that_printed_since_the_last_look_returns_at_once(tools, monkeypatch):
+    process_id, tracked = _started(tools, monkeypatch)
+    tracked.on_output("stdout", "Built in 4s\n")
+
+    status = tools.shell.ShellTool().check_process(process_id, runtime_config=CONFIG)
+
+    assert tools.clock.now == 0.0
+    assert "Built in 4s" in status
+
+
+def test_the_turns_stop_ends_the_wait_at_once(tools, monkeypatch):
+    from row_bot.cancellation import CancellationScope, use_cancellation_scope
+
+    process_id, _tracked = _started(tools, monkeypatch)
+    scope = CancellationScope()
+    tools.clock.at(1.0, lambda: scope.cancel("user"))
+
+    with use_cancellation_scope(scope):
+        status = tools.shell.ShellTool().check_process(process_id, runtime_config=CONFIG)
+
+    assert tools.clock.now <= 1.0 + tools.shell.CHECK_PROCESS_WAIT_STEP
+    assert status.startswith(f"Background process {process_id}: running for")
+
+
+def test_a_turn_already_stopped_does_not_wait(tools, monkeypatch):
+    from row_bot import background_processes
+    from row_bot.cancellation import CancellationScope, use_cancellation_scope
+
+    process_id, _tracked = _started(tools, monkeypatch)
+    waited: list[float] = []
+    monkeypatch.setattr(background_processes, "wait",
+                        lambda record, timeout: waited.append(timeout) or tools.clock.wait(record, timeout))
+    scope = CancellationScope()
+    scope.cancel("user")
+
+    with use_cancellation_scope(scope):
+        tools.shell.ShellTool().check_process(process_id, runtime_config=CONFIG)
+
+    assert waited == []
 
 
 def test_its_result_leaves_a_live_card_in_the_conversation(tools, monkeypatch):

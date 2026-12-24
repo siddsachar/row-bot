@@ -1698,6 +1698,7 @@ class ShellTool(BaseTool):
         while time.monotonic() < deadline and not record.urls:
             if processes.wait(record, 0.1):
                 break
+        _saw_output(record)
         return with_approval(approval, process_text(record, lines=40, conversation_id=thread_id))
 
     def check_process(
@@ -1717,6 +1718,8 @@ class ShellTool(BaseTool):
         if record is None or record.conversation_id != thread_id:
             return (f"No background process {process_id!r} in this conversation. "
                     "Call check_process without a process_id to list them.")
+        _wait_for_news(record)
+        _saw_output(record)
         return process_text(record, lines=lines, conversation_id=thread_id, spill_full=True)
 
     def stop_process(self, process_id: str, runtime_config: RunnableConfig | None = None) -> str:
@@ -1852,7 +1855,8 @@ class ShellTool(BaseTool):
                 args_schema=_CheckProcessInput,
                 description=(
                     "A background process of this conversation: running or not, exit code, run time, local "
-                    "address and last output lines. Without a process_id, all of them."
+                    "address and last output lines; waits up to 60 s for new output or its end. Without a "
+                    "process_id, all of them."
                 ),
             ),
             StructuredTool.from_function(
@@ -1887,6 +1891,42 @@ _BACKGROUND_RISK = "keeps running in the background after this reply, until it e
 # start_process watches a new process this long for an early failure or its local address.
 START_WATCH_SECONDS = 5.0
 _TAIL_CHARS = 6_000
+# check_process on a running process with no new output since the last look waits for news, as agent_wait waits
+# for its helper: at most agent_wait's own wait a call (its timeout_seconds, 60 s), and at once on new output, the
+# end, or the turn's Stop, which it looks at every CHECK_PROCESS_WAIT_STEP seconds.
+CHECK_PROCESS_WAIT_SECONDS = 60.0
+CHECK_PROCESS_WAIT_STEP = 0.1
+_monotonic = time.monotonic
+# Where each process's output stood when the agent last saw it (start_process or check_process), in memory only.
+_SEEN_OUTPUT: dict[str, int] = {}
+_SEEN_LOCK = threading.Lock()
+
+
+def _saw_output(record) -> None:
+    with _SEEN_LOCK:
+        if record.running:
+            _SEEN_OUTPUT[record.process_id] = record.log.written
+        else:
+            _SEEN_OUTPUT.pop(record.process_id, None)
+
+
+def _wait_for_news(record) -> None:
+    """Wait while *record* runs with nothing new since the agent last saw it: up to CHECK_PROCESS_WAIT_SECONDS."""
+    from row_bot import background_processes as processes
+    from row_bot.cancellation import current_cancellation_scope
+
+    with _SEEN_LOCK:
+        seen = _SEEN_OUTPUT.get(record.process_id)
+    if seen is None:
+        return
+    scope = current_cancellation_scope()
+    deadline = _monotonic() + CHECK_PROCESS_WAIT_SECONDS
+    while record.running and record.log.written == seen:
+        remaining = deadline - _monotonic()
+        if remaining <= 0 or (scope is not None and scope.is_cancelled()):
+            return
+        if processes.wait(record, min(CHECK_PROCESS_WAIT_STEP, remaining)):
+            return
 
 
 class _StartProcessInput(BaseModel):
