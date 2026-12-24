@@ -91,6 +91,11 @@ def _with_word_forms(tokens: tuple[str, ...]) -> tuple[str, ...]:
     return (*tokens, *(_STEM + _stem(token) for token in tokens))
 
 
+def words_and_stems(text: str) -> set[str]:
+    """The stems of a text's words, so "images" and "image" are one."""
+    return {_stem(token) for token in normalize_tokens(text)}
+
+
 def _document_tokens(document: CapabilityDocument) -> tuple[str, ...]:
     fields: Iterable[str] = (
         document.canonical_id,

@@ -42,6 +42,7 @@ def machine(monkeypatch, tmp_path, key_file):
     write_parts(package)
     release.develop(pack.shipped_manifest())
     monkeypatch.setattr(pack, "current", pack.resolve)
+    monkeypatch.setattr(apps, "_PATH", pack.shipped("apps.json"))
     monkeypatch.setattr(registry_snapshot, "SHIPPED", pack.shipped("registry_snapshot.jsonl.xz"))
     monkeypatch.setattr(registry_signals, "SHIPPED", pack.shipped("registry_signals.json.xz"))
     monkeypatch.setattr(marketplace, "CURATED_STARTER_CATALOG", ["fixture"])
@@ -186,6 +187,12 @@ def test_ci_can_neither_make_nor_use_a_key(key_file, monkeypatch, capsys, name):
     with pytest.raises(release.Refused, match="never used in CI"):
         release.read_key(key_file, PASSPHRASE)
     assert not key_file.with_name("other.pem").exists()
+
+
+def test_a_missing_folder_is_said_before_a_passphrase_is_asked_for(key_file, monkeypatch, capsys):
+    monkeypatch.setattr(release.getpass, "getpass", lambda prompt: pytest.fail("asked for a passphrase"))
+    assert release.main(["new-key", "--out", str(key_file.parent / "nowhere" / "catalog.pem")]) == 1
+    assert "make it first" in capsys.readouterr().err
 
 
 def test_a_key_inside_a_checkout_is_refused(tmp_path, outside_ci):

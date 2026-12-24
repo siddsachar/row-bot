@@ -250,7 +250,7 @@ it("shows a project chat's instructions as their own part (5.6)", () => {
     "Row-Bot's instructions7006%",
     'Tools (85)6,00050%',
     'Skills and guides8007%',
-    'Project instructions5004%',
+    'Project5004%',
     'Conversation4,00033%',
   ]);
 });

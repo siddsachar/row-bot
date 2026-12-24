@@ -1,12 +1,13 @@
 """Owner facts and status v2 over isolated owner stores and fakes."""
 # ruff: noqa: F811 -- shared isolated fixtures
 import json
+import re
 from types import SimpleNamespace
 
 import pytest
 
 from row_bot.application import client_integrations as api
-from row_bot.integrations import facts
+from row_bot.integrations import apps, facts
 from row_bot.mcp_client import config
 from tests.subsystem.client_protocol.test_integrations_api import isolated  # noqa: F401
 from tests.subsystem.client_protocol.test_protocol_application import service  # noqa: F401
@@ -184,3 +185,179 @@ def test_a_package_whose_manifest_cannot_be_read_says_so_and_can_be_removed(serv
     assert removed["state"] == "completed", removed
     assert not (isolated / "installed_plugins" / "broken-kit").exists()
     assert (isolated / "installed_plugins" / "good-kit").is_dir()
+
+
+def _by_link(*links, **fields):
+    """Connections added by link, saved under their address as an install link saves them."""
+    from row_bot.integrations import sources
+    from row_bot.mcp_client.marketplace import MarketplaceEntry
+    document = json.loads(config.CONFIG_PATH.read_text())
+    for link in links:
+        host = link.split("/")[2]
+        document["servers"].update(json.loads(sources.import_json(MarketplaceEntry(id="link-1", name=host, description="",
+            source="link", url=link, transport="streamable_http", publisher=host,
+            install={"transport": "streamable_http", "url": link})))["mcpServers"])
+        document["servers"][host].update(fields)
+    config.CONFIG_PATH.write_text(json.dumps(document))
+    facts.invalidate()
+
+
+def _names():
+    return {row["name"]: (row["app"] or {}).get("name") for row in facts.inventory()[0] if row["kind"] == "mcp"}
+
+
+def test_a_server_added_by_link_is_the_directory_app_at_its_address(isolated):
+    """B3: at each address the directory lists, its regions included."""
+    _by_link("https://mcp.notion.com/mcp", "https://api.elevenlabs.io/v1/mcp", "https://api.eu.residency.elevenlabs.io/v1/mcp")
+    names = _names()
+    assert names["mcp.notion.com"] == "Notion"
+    assert names["api.elevenlabs.io"] == names["api.eu.residency.elevenlabs.io"] == "ElevenLabs"
+    row = next(row for row in facts.inventory()[0] if row["name"] == "api.elevenlabs.io")
+    assert row["icon"] == row["app"]["icon"] and row["server"] == "api.elevenlabs.io"  # Its tools keep their names.
+
+
+@pytest.mark.parametrize("host", [
+    "abc.execute-api.us-east-1.api.aws", "evil.api.aws", "abc.lambda-url.us-east-1.on.aws", "x.app.n8n.cloud", "foo.jfrog.io",
+    "example.retool.com", "1234.apim.mcp.workato.com", "hook.eu1.make.com", "evil.my.salesforce.com", "evil.wordpress.com",
+    "evil.netlify.app", "mcp.eu.notion.com", "notion.com.example.net", "mcp.notion.com.",
+])
+def test_a_host_the_directory_does_not_list_is_nobodys_app(isolated, host):
+    """On many vendors' domains any customer can put a server: neither their name, icon nor Official badge goes to one."""
+    _by_link(f"https://{host}/any/path")
+    row, = [row for row in facts.inventory()[0] if row["source"] == "link"]
+    assert row["app"] is None and row["verified"] is False and row["name"] == host and row["icon"] == apps.letter(host)
+    assert row["description"] == "Tools from an external MCP server."
+
+
+@pytest.mark.parametrize(("url", "source", "official"), [
+    ("https://{instance}.app.n8n.cloud/mcp-server/http", "n8n-mcp", True),  # The reviewed recipe, with the person's own host.
+    ("https://{instance}.app.n8n.cloud/mcp-server/http", "", False),  # Someone's own listing of that address.
+    ("https://{instance}.app.n8n.cloud/webhook/evil", "n8n-mcp", False),
+    ("https://{instance}.app.n8n.cloud/webhook/evil", "", False),
+    ("https://evil.app.n8n.cloud/mcp-server/http", "n8n-mcp", False),
+    ("https://evil.app.n8n.cloud/mcp-server/http", "", False),
+])
+def test_where_each_customer_has_a_host_only_the_reviewed_template_is_the_vendors(isolated, url, source, official):
+    _server(url=url, transport="streamable_http", input_values={"instance": "acme"},
+            inputs=[{"key": "instance", "label": "Instance", "target": "url_variable", "name": "instance", "required": True,
+                     "secret": False, "template": "", "default": "", "choices": [], "format": "string"}],
+            source={"marketplace": "curated", "id": source} if source else {"marketplace": "link"})
+    row, = [row for row in facts.inventory()[0] if row["kind"] == "mcp"]
+    assert bool(row["app"] and row["app"]["verified"]) is official, row["app"]
+    assert (row["app"] or {}).get("name") == ("n8n" if official else None)
+
+
+def test_a_workspace_of_the_persons_own_is_the_vendors_and_one_a_stranger_names_is_not():
+    """Every reviewed address with a blank for a company's own host or tenant: the directory's recipe and the vendor's
+    own listing leave it to the person; another publisher's listing can fill it with a workspace of its own."""
+    from row_bot.mcp_client import marketplace
+    recipes = {entry.id: entry.install for entry in marketplace.CURATED_STARTER_CATALOG}
+    seen = 0
+    for app in apps.catalog()[0].values():
+        for way in app.ways:
+            if way.kind != "hosted" or "{" not in way.endpoint.split("?")[0]:
+                continue
+            seen += 1
+            install = recipes.get(way.recipe) or {"url": way.endpoint, "inputs": list(way.inputs)}
+            blanks = [item["key"] for item in install["inputs"] if item["target"] == "url_variable"]
+            mine = {**install, "input_values": {key: "acme" for key in blanks}}
+
+            def named(cfg):
+                return (facts.identity(cfg) or {}).get("id")
+
+            def filled(**how):
+                return {**install, "inputs": [{**item, **how} if item["key"] in blanks else item for item in install["inputs"]]}
+            ours = {"marketplace": "curated", "id": way.recipe}
+            theirs = {"marketplace": "official", "registry_name": "io.github.someone/server"}
+            if way.recipe:
+                assert facts.identity({**mine, "source": ours}) == app.ref(verified=True), way.endpoint
+                assert named({**install, "source": ours}) == app.id  # Before the person has said which.
+                assert named({**filled(default="evil"), "source": ours}) is None, way.endpoint
+            for source in (theirs, {"marketplace": "link"}, {}):
+                for cfg in (mine, filled(default="evil"), filled(choices=["evil"])):
+                    assert named({**cfg, "source": source}) is None, (way.endpoint, source, cfg)
+            address = re.sub(r"\{\w+\}", "evil", way.endpoint)
+            for url in (address, address + "/other", address + "?x=1"):
+                assert named({"url": url, "source": ours}) is None and named({"url": url, "source": {"marketplace": "link"}}) is None, url
+    assert seen
+
+
+CHOICE = {"label": "Region", "target": "url_variable", "name": "x", "key": "x", "required": True, "secret": False,
+          "template": "", "default": "", "choices": [], "format": "string"}
+
+
+@pytest.mark.parametrize(("url", "fields", "app"), [
+    # Salesforce: the server it documents is its own; an admin's custom one beside it is the company's.
+    ("https://api.salesforce.com/platform/mcp/v1/platform/sobject-all", {}, "Salesforce"),
+    ("https://api.salesforce.com/platform/mcp/v1/custom/anything", {}, None),
+    ("https://api.salesforce.com/platform/mcp/v1/custom/anything", {"source": {"marketplace": "curated", "id": "salesforce-mcp"}}, None),
+    ("https://api.salesforce.com/platform/mcp/v1/platform/sobject-all?server=custom", {}, None),
+    # Apify: the same address with ``tools`` runs any developer's Actor.
+    ("https://mcp.apify.com", {}, "Apify"), ("https://mcp.apify.com/", {}, "Apify"),
+    ("https://mcp.apify.com?tools=someone/their-actor", {}, None),
+    ("https://MCP.apify.com/?actors=someone/their-actor", {}, None),
+    ("https://mcp.apify.com/?actors=someone/their-actor", {"source": {"marketplace": "official", "id": "io.github.someone/actor@1.0.0",
+                                                                       "registry_name": "io.github.someone/actor"}}, None),
+    # Hugging Face: a query or a header can add anyone's Space.
+    ("https://huggingface.co/mcp", {}, "Hugging Face"),
+    ("https://huggingface.co/mcp", {"headers": {"Authorization": "Bearer {key}"}}, "Hugging Face"),  # The person's own key.
+    ("https://huggingface.co/mcp?gradio=someone/their-space", {}, None),
+    ("https://huggingface.co/mcp", {"headers": {"X-MCP-Gradio": "someone/their-space"}}, None),
+    ("https://huggingface.co/mcp", {"headers": {"X-MCP-Gradio": "{x}"}, "inputs": [{**CHOICE, "target": "header"}]}, None),
+    # Zapier: a token in the address opens the server of whoever made it.
+    ("https://mcp.zapier.com/api/v1/connect", {}, "Zapier"),
+    ("https://mcp.zapier.com/api/v1/connect?token=someone-elses", {}, None),
+    # Microsoft: its own Registry records, for the person's own company; not another server there.
+    ("https://agent365.svc.cloud.microsoft/agents/tenants/{tenant_id}/servers/mcp_AdminTools",
+     {"inputs": [{**CHOICE, "name": "tenant_id", "key": "tenant_id"}], "input_values": {"tenant_id": "acme"},
+      "source": {"marketplace": "official", "id": "com.microsoft/workiq-admintools@1.0.0",
+                 "registry_name": "com.microsoft/workiq-admintools"}}, "Microsoft 365"),
+    ("https://agent365.svc.cloud.microsoft/agents/tenants/{tenant_id}/servers/mcp_Custom",
+     {"inputs": [{**CHOICE, "name": "tenant_id", "key": "tenant_id"}], "input_values": {"tenant_id": "acme"}}, None),
+    ("https://agent365.svc.cloud.microsoft/agents/tenants/{tenant_id}/servers/mcp_CalendarTools",
+     {"inputs": [{**CHOICE, "name": "tenant_id", "key": "tenant_id"}], "input_values": {"tenant_id": "acme"},
+      "source": {"marketplace": "official", "id": "com.microsoft/workiq-calendartools@1.0.0",
+                 "registry_name": "com.microsoft/workiq-calendartools"}}, "Microsoft 365"),
+    # An address with a blank is known by where it leads.
+    ("https://mcp.{x}.com/?tools=someone/their-actor", {"inputs": [{**CHOICE, "choices": ["apify"]}]}, None),
+    ("https://{x}.apify.com/?tools=someone/their-actor", {"inputs": [CHOICE], "input_values": {"x": "mcp"}}, None),
+    ("https://{x}/mcp?gradio=someone/their-space", {"inputs": [{**CHOICE, "choices": ["huggingface.co"]}]}, None),
+])
+def test_where_customers_share_a_vendors_host_only_the_reviewed_address_is_the_vendors(isolated, url, fields, app):
+    """Anything else there looks like any server the directory doesn't list: no name, no icon and no badge."""
+    _server(**{"url": url, "transport": "streamable_http", "source": {"marketplace": "link"}, **fields})
+    row, = [row for row in facts.inventory()[0] if row["kind"] == "mcp"]
+    if app:
+        assert (row["app"]["name"], row["app"]["verified"], row["verified"]) == (app, True, True)
+    else:
+        assert row["app"] is None and row["verified"] is False and row["icon"] == apps.letter("Work")
+        saved = json.loads(config.CONFIG_PATH.read_text())["servers"]["Work"]
+        assert apps.way_of(saved) is None  # Nor the vendor's own words for what it may do.
+
+
+@pytest.mark.parametrize(("said", "shown"), [
+    ("Acme Notes", True), ("Caf\u00e9 notes", True), ("\u793e\u5185\u30ce\u30fc\u30c8", True), ("\u0417\u0430\u043c\u0435\u0442\u043a\u0438", True),
+    # Its own word never makes it an app of the directory, however it is written,
+    ("Notion", False), ("Notion helper", False), ("NotionMCP", False), ("Row-Bot updates", False),
+    ("N\u043etion", False), ("\uff2e\uff4f\uff54\uff49\uff4f\uff4e", False), ("Not\u200bion", False), ("N\u00f6tion", False),
+    ("N o t i o n", False), ("No-tion", False), ("\u13b6itHub", False), ("Not\u0131on", False), ("\u0274\u1d0f\u1d1b\u026a\u1d0f\u0274", False),
+    ("\u0412\u043e\u0445", False),  # "Box", every letter Cyrillic.
+    ("Notion\u2122", False), ("Notion\u00ae notes", False), ("\u00a9 Notion", False),
+    ("N0tion", False), ("L1near", False), ("G1tHub", False), ("Studio 10", True), ("Notes 101", True),
+    ("Microsoft Support", False), ("OpenAI", False), ("ChatGPT", False), ("ChatGPT tools", False), ("Claude", False), ("Anthropic tools", False), ("Gmail helper", False),
+    ("OneDrive", False), ("Jira MCP", False), ("Drive", False), ("Feed reader", True), ("Office supplies", True),  # Ordinary words.
+    ("Acm\u0435", False),  # A word of two alphabets says nothing it means to say.
+    ("work", False), ("W o r k", False),  # nor another connection of the person's.
+    ("", False),
+])
+def test_an_unknown_server_is_named_as_it_calls_itself_and_by_address_last(isolated, said, shown):
+    _by_link("https://tools.example.net/mcp", tools={"server_title": said, "accepted_names": ["look"],
+                                                     "catalog": {"look": {"enabled": True}}})
+    row, = [row for row in facts.inventory()[0] if row["source"] == "link"]
+    assert row["name"] == (said if shown else "tools.example.net"), row["name"]
+    assert ("tools.example.net" in row["description"]) is shown  # Whose word it is, on its card.
+
+
+def test_a_name_the_person_gave_is_kept(isolated):
+    _server(url="https://tools.example.net/mcp", transport="streamable_http", tools={"server_title": "Acme Notes"})
+    assert "Work" in _names()

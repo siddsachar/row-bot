@@ -262,6 +262,8 @@ def _record_completion(server_id: str, runtime_owner) -> None:
         if operation == "test":
             from row_bot.application.capability_catalog_controls import capture_tested_catalog
             completed["tested_catalog"] = capture_tested_catalog(tested)
+            if runtime_owner.title:
+                completed["server_title"] = runtime_owner.title
         _persist_progress(row["owner_id"], row["key"],
             {"command_id": row["command_id"], "_mcp_runtime": completed})
 

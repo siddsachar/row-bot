@@ -400,6 +400,97 @@
   line-height: var(--leading-13);
 }
 
+/* Documents (5.6 P4): one row a document, Always include and Remove on the right. */
+.project-documents {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.project-documents > li {
+  display: flex;
+  gap: var(--space-2);
+  align-items: flex-start;
+  min-height: 32px;
+  padding-left: var(--space-1);
+  border-radius: var(--radius-control);
+  color: var(--text-muted);
+}
+.project-documents > li:hover,
+.project-documents > li:focus-within {
+  background: var(--surface-hover);
+}
+/* The icon and actions line up with the name, also when a state line follows it. */
+.project-documents > li > svg {
+  flex: none;
+  margin-top: 9px;
+}
+.project-documents > li > .icon-action {
+  margin-top: 2px;
+}
+.project-document-text {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  padding: 6px 0;
+}
+.project-document-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: var(--text-13);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.project-document-state {
+  color: var(--text-muted);
+  font-size: var(--type-size-metadata);
+}
+.project-documents .icon-action {
+  color: var(--text-muted);
+}
+.project-documents .project-document-always.is-on {
+  background: var(--accent-subtle);
+  color: var(--accent-solid);
+}
+.project-document-state.is-always {
+  color: var(--accent-solid);
+}
+.project-document-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+/* A long name is cut, so "In this project" stays in view on a phone. */
+.project-document-picker ul {
+  grid-template-columns: minmax(0, 1fr);
+}
+.project-document-picker .project-document-name {
+  flex: 1 1 auto;
+}
+.project-document-picker .project-move-current {
+  flex: none;
+  white-space: nowrap;
+}
+.project-document-picker .project-move-option input {
+  flex: none;
+  margin: 0;
+}
+.project-document-picker .project-move-option.is-held {
+  color: var(--text-muted);
+  cursor: default;
+}
+.project-document-picker .project-move-option.is-held .project-document-name {
+  color: var(--text-muted);
+}
+/* Where the box would be, so the names line up. */
+.project-document-picker .project-move-spacer {
+  flex: none;
+  width: 13px;
+}
+
 /* New chats start with (5.6 P3): one row a default, its clear button on the right. */
 .project-defaults {
   display: grid;

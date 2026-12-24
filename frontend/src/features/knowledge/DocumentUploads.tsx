@@ -285,7 +285,7 @@ export function DocumentUploads({
   session: DocumentUploadsSession;
   /** The "Read documents with" choice, shown beside the actions (F26). */
   modelControl?: ReactNode;
-  /** Opens processing for the batch just added: "Add and process" (F26). */
+  /** Opens processing for the batch just added: "Add and read" (F26). */
   onAddAndProcess?: (batchId: string) => void;
   /** Shows the added batch in Your documents. */
   onView?: () => void;
@@ -407,7 +407,7 @@ export function DocumentUploads({
                 disabled={disabled}
                 onClick={() => add(true)}
               >
-                Add and process
+                Add and read
               </Button>
             )}
             <Button
@@ -438,8 +438,8 @@ export function DocumentUploads({
             {processing
               ? '. Check the details and start processing in Your documents.'
               : added.files?.length === 1
-                ? '. It waits, paused, until you process it.'
-                : '. They wait, paused, until you process them.'}
+                ? '. It waits until you start reading it.'
+                : '. They wait until you start reading them.'}
           </span>
           {onView && (
             <Button variant="ghost" className="settings-link" onClick={onView}>
