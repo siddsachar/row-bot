@@ -231,15 +231,28 @@ test('on a phone the Waiting strip covers nothing: an empty chat scrolls on unde
 }, info) => {
   await page.setViewportSize(PHONE);
   const conversation = await newConversation(page);
-  // Two watches: the strip takes a third of the phone.
+  // Two watches: a compact line each.
   await seed(page, conversation, 'capped', 'command');
   await seed(page, conversation, 'trouble');
-  await expect(card(page)).toHaveCount(2);
+  const strip = page.getByRole('region', { name: 'Waiting', exact: true });
+  const rows = strip.locator('.waits-compact-row');
+  await expect(rows).toHaveCount(2);
   await dismissNotices(page);
   const transcript = page.getByRole('log', { name: 'Conversation' });
   const more = page.getByRole('button', { name: 'More ideas' });
-  // The suggestions run on under the strip: the cut edge fades, and nothing
-  // sits on them.
+  const hides = () =>
+    transcript.evaluate(
+      (element) => element.scrollHeight > element.clientHeight + 1,
+    );
+  // The fade shows only where something is hidden: with all of it in sight,
+  // none.
+  if (await hides())
+    await expect(transcript).toHaveAttribute('data-clipped', 'end');
+  else await expect(transcript).not.toHaveAttribute('data-clipped');
+  // On a short phone the suggestions run on under the strip: the cut edge
+  // fades, and nothing sits on them.
+  await page.setViewportSize({ width: 375, height: 667 });
+  await expect.poll(hides).toBe(true);
   await expect(transcript).toHaveAttribute('data-clipped', 'end');
   for (const appearance of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: appearance });
@@ -275,7 +288,7 @@ test('on a phone the Waiting strip covers nothing: an empty chat scrolls on unde
   await seed(page, 'b1-workshop-chat', 'trouble');
   await page.setViewportSize({ width: 375, height: 667 });
   await page.goto('/app-v2/conversations/b1-workshop-chat');
-  await expect(card(page)).toHaveCount(2);
+  await expect(rows).toHaveCount(2);
   const last = page
     .getByRole('article', { name: 'Row-Bot message' })
     .last()
