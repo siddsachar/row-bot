@@ -1367,6 +1367,15 @@ def execute_settings_update(
                 "action_result": {"code": "failed", "message": search_model.detail,
                                   "remediation": fallback_next_action(search_model.code)},
             }
+        elif (refused := _rebuild_refused(exc)) is not None:
+            result = {
+                "command_id": command_id,
+                "status": "rejected",
+                "code": "settings_action_failed",
+                "settings_revision": None,
+                "snapshot": None,
+                "action_result": {"code": "failed", "message": refused.detail, "remediation": refused.fix},
+            }
         elif failure is None:
             result = {
                 "command_id": command_id,
@@ -1401,6 +1410,12 @@ def execute_settings_update(
                 },
             }
     return admissions.complete_command(owner_id, key, result)
+
+
+def _rebuild_refused(exc: BaseException):
+    """The document rebuild's own refusal, or None. It changed nothing, so nothing is unconfirmed."""
+    documents = sys.modules.get("row_bot.documents")
+    return exc if documents is not None and isinstance(exc, documents.DocumentRebuildRefused) else None
 
 
 def _why(exc: BaseException) -> str:

@@ -1084,6 +1084,21 @@ def _hash_file(path: pathlib.Path) -> str:
     return digest.hexdigest()
 
 
+class DocumentRebuildRefused(ValueError):
+    """Why a rebuild stopped with search left as it was, in plain words, and what the person can do."""
+
+    def __init__(self, *, vault_on: bool, vault_found: bool):
+        if vault_on and not vault_found:
+            self.detail = "Row-Bot can't find your wiki vault's folder, so search was left as it was."
+            self.fix = "Connect its drive, or choose the folder again in Settings › Memory."
+        else:
+            self.detail = "The wiki vault has no readable copies of your documents, so search was left as it was."
+            # Adding a document that is still in the library again is skipped as a duplicate, and copies nothing.
+            again = "remove each document and add it again, then rebuild."
+            self.fix = again.capitalize() if vault_on else f"Turn on the wiki vault in Settings › Memory, {again}"
+        super().__init__(f"{self.detail} {self.fix}")
+
+
 def rebuild_vector_store_from_vault() -> int:
     """Boundedly rebuild the vault's raw copies into an atomic shard directory.
 
@@ -1091,7 +1106,7 @@ def rebuild_vector_store_from_vault() -> int:
     left out: Remove all kept those in ``raw`` before 5.6, and a copy they edited stays there.
 
     Returns 0, with an empty index, when there are no documents at all. When the library has some and the vault has
-    no copy of them, it raises instead and leaves the index as it is."""
+    no copy of them, it raises ``DocumentRebuildRefused`` and leaves the index as it is."""
     from row_bot.document_index import (
         build_unpublished_document,
         initialize_index,
@@ -1102,11 +1117,9 @@ def rebuild_vector_store_from_vault() -> int:
     try:
         import row_bot.wiki_vault as wiki_vault
 
-        raw_dir = wiki_vault.get_vault_path() / "raw"
+        raw_dir, vault_on = wiki_vault.get_vault_path() / "raw", wiki_vault.is_enabled()
     except Exception:
-        raw_dir = DATA_DIR / "vault" / "raw"
-    if not raw_dir.exists():
-        raise FileNotFoundError("No vault/raw document copies were found to rebuild from.")
+        raw_dir, vault_on = DATA_DIR / "vault" / "raw", False
 
     rebuild_id = uuid.uuid4().hex
     temp_root = DOCUMENT_INDEX_DIR.with_name(f"{DOCUMENT_INDEX_DIR.name}.rebuild-{rebuild_id}")
@@ -1120,7 +1133,8 @@ def rebuild_vector_store_from_vault() -> int:
     library = bool(ids) or VECTOR_STORE_DIR.exists() or bool(_strict_names(PROCESSED_FILES_PATH))
     tried = indexed = 0
     try:
-        for path in sorted(raw_dir.iterdir(), key=lambda item: item.name.casefold()):
+        copies = raw_dir.iterdir() if raw_dir.is_dir() else ()
+        for path in sorted(copies, key=lambda item: item.name.casefold()):
             if not path.is_file() or path.suffix.lower() not in DocumentLoader.supported_file_types:
                 continue
             if path.name in removed:
@@ -1166,7 +1180,7 @@ def rebuild_vector_store_from_vault() -> int:
             published[path.name] = document_id
             indexed += 1
         if indexed == 0 and (tried or library):
-            raise ValueError("No valid text content was found in vault/raw documents.")
+            raise DocumentRebuildRefused(vault_on=vault_on, vault_found=raw_dir.parent.is_dir())
 
         with _removal_lock:
             # What the person removed while this ran must not come back with it.

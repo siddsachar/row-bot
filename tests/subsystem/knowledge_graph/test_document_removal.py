@@ -447,15 +447,75 @@ def test_a_rebuild_never_empties_search_when_the_vault_has_no_copy_of_the_docume
     docs, index = stack["docs"], stack["index"]
     listed = index.read_corpus_manifest(docs.DOCUMENT_INDEX_DIR)
     doc["raw"].unlink()
-    with pytest.raises(ValueError, match="No valid text"):
-        docs.rebuild_vector_store_from_vault()
-    assert index.read_corpus_manifest(docs.DOCUMENT_INDEX_DIR) == listed and doc["live"].exists()
+
+    def refused():
+        with pytest.raises(docs.DocumentRebuildRefused) as error:
+            docs.rebuild_vector_store_from_vault()
+        assert index.read_corpus_manifest(docs.DOCUMENT_INDEX_DIR) == listed
+        return error.value
+
+    no_copies = "The wiki vault has no readable copies of your documents, so search was left as it was."
+    assert (refused().detail, refused().fix) == (
+        no_copies, "Remove each document and add it again, then rebuild.")
+    assert doc["live"].exists()
+    stack["wiki"].set_enabled(False)  # As it is until the person turns it on, with no folder yet.
+    vault = stack["wiki"].get_vault_path()
+    os.rename(vault, vault.with_name("elsewhere"))
+    assert (refused().detail, refused().fix) == (
+        no_copies,
+        "Turn on the wiki vault in Settings › Memory, remove each document and add it again, then rebuild.")
+    os.rename(vault.with_name("elsewhere"), vault)
+    stack["wiki"].set_enabled(True)
+    os.rename(vault, vault.with_name("unplugged"))  # Its copies may be fine: nobody is told to remove anything.
+    assert "can't find" in refused().detail and "emove" not in refused().fix
+    os.rename(vault.with_name("unplugged"), vault)
     # The same for documents known only by name, in the old single index.
     assert docs.clear_documents_details()["status"] == "complete"
+    listed = index.read_corpus_manifest(docs.DOCUMENT_INDEX_DIR)
     docs.VECTOR_STORE_DIR.mkdir()
-    with pytest.raises(ValueError, match="No valid text"):
-        docs.rebuild_vector_store_from_vault()
-    assert docs.VECTOR_STORE_DIR.exists()
+    assert refused().detail == no_copies and docs.VECTOR_STORE_DIR.exists()
+
+
+def test_removing_a_document_and_adding_it_again_puts_its_copy_in_the_vault(stack, search, monkeypatch):
+    """What the refused rebuild tells the person to do. Adding it again without removing it copies nothing."""
+    from row_bot import document_extraction
+
+    doc, service = document(stack), stack["service"]
+    content = doc["content"]
+    doc["raw"].unlink()
+
+    def add():
+        batch = service.create_batch()
+        job = service.create_staging_job(batch, 0, "notes.txt")
+        path = Path(job.staged_path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+        job = service.complete_staging(job.id, hashlib.sha256(content).hexdigest(), len(content), path)
+        service.finish_batch_staging(batch)
+        return job
+
+    raw = doc["raw"].parent
+    assert add().status == "skipped_duplicate" and not list(raw.glob("*.txt"))
+    assert stack["docs"].remove_document_details(doc["job"].id)["status"] == "complete"
+    again = add()
+    assert again.status == "queued"
+    with monkeypatch.context() as patched:  # The copy is made before the document is read: no model is needed.
+        patched.setattr(stack["docs"], "iter_document_pages", lambda *a, **k: iter(()))
+        document_extraction.extract_document_job(again, service)
+    assert (raw / again.stored_name).read_bytes() == content
+    service.transition_job(again.id, "indexing")
+    service.mark_searchable(again.id)
+    assert stack["docs"].rebuild_vector_store_from_vault() == 1 and search() == [again.stored_name]
+
+
+def test_a_rebuild_with_no_documents_and_no_vault_leaves_an_empty_index(stack, search):
+    import shutil
+
+    stack["wiki"].set_enabled(False)
+    if stack["wiki"].get_vault_path().exists():
+        shutil.rmtree(stack["wiki"].get_vault_path())
+    assert stack["docs"].rebuild_vector_store_from_vault() == 0 and search() == []
+
 
 
 def test_remove_all_carries_on_after_a_vault_file_was_in_use(stack, monkeypatch):

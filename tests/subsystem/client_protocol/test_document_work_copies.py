@@ -140,7 +140,7 @@ def any_type(monkeypatch):
 
     for extension in list(DocumentLoader.supported_file_types):
         monkeypatch.setitem(DocumentLoader.supported_file_types, extension, _StandInLoader)
-    return sorted(DocumentLoader.supported_file_types)
+    return sorted(set(DocumentLoader.supported_file_types) - {".doc"})  # Refused at upload (H1).
 
 
 @pytest.mark.slow  # Each type the whole way, with the vault off and on.
