@@ -212,7 +212,9 @@ def test_knowledge_and_the_export_show_a_documents_memory_under_each_project(wor
     graph = {node.id: list(node.project_ids) for node in knowledge_views.read_knowledge_graph().nodes}
     assert graph[memory] == both
     assert list(knowledge_views.read_saved_entity_detail(memory).project_ids) == both
-    assert [item["project_ids"] for item in exported(world["Fleet"])] == [both]
+    assert [item["project_ids"] for item in exported("")] == [both]
+    # One project's export doesn't name the other.
+    assert [item["project_ids"] for item in exported(world["Fleet"])] == [[world["Fleet"]]]
     assert exported("general") == exported(world["Writing"]) == []
 
 

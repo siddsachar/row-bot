@@ -179,21 +179,23 @@ def _source(source: str, props: dict[str, Any]) -> dict[str, str]:
     return {"kind": origin, "detail": detail[:256]}
 
 
-def _memory(row: sqlite3.Row, scopes: Scopes) -> dict[str, Any]:
-    """One memory as the export writes it; ``ValueError`` when it can't be read."""
+def _memory(row: sqlite3.Row, scopes: Scopes, scope: str = "") -> dict[str, Any]:
+    """One memory as the export writes it; ``ValueError`` when it can't be read. One project's export (*scope*)
+    names no other project the memory is in."""
     values = {key: row[key] for key in _COLUMNS}
     if not all(isinstance(values[key], str) for key in _COLUMNS if key != "properties") or not _ID.fullmatch(
             values["id"]):
         raise ValueError("unreadable memory")
     props = _props(values["properties"])
     status = str(props.get("status") or "active").lower()
+    projects = memory_project_ids(values, scopes)
     return {
         "id": values["id"],
         "type": values["entity_type"][:64],
         "subject": values["subject"].replace("\0", "")[:256],
         "content": values["description"].replace("\0", ""),
         "status": status if status in _STATUSES else "active",
-        "project_ids": list(memory_project_ids(values, scopes)),
+        "project_ids": [scope] if scope in projects else list(projects),
         "source": _source(values["source"], props),
         "created_at": values["created_at"][:64],
         "updated_at": values["updated_at"][:64],
@@ -325,14 +327,14 @@ def build_memory_export(*, scope: str = "", validate: Callable[[], None] = lambd
         def chosen() -> Iterator[dict[str, Any]]:
             for row in _rows(conn, validate):
                 if row["id"] in subjects:
-                    yield _with_links(_memory(row, scopes), links, subjects)
+                    yield _with_links(_memory(row, scopes, scope), links, subjects)
 
         if conn is not None:
             links = _links(conn, validate)
             used = 0
             for row in _rows(conn, validate):
                 try:
-                    memory = _memory(row, scopes)
+                    memory = _memory(row, scopes, scope)
                 except ValueError:
                     if scope:
                         unreadable_elsewhere += 1
