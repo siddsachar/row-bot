@@ -19,12 +19,12 @@ def stack(tmp_path, monkeypatch, reload_for_data_dir):
     kg._skip_reindex = True
     close: dict[str, float] = {}
 
-    def semantic_search(query, top_k=5, threshold=0.5, *, for_auto_recall=False, stats=None):
+    def semantic_search(query, top_k=5, threshold=0.5, *, for_auto_recall=False, stats=None, accept=None, calibrated_min=0.0):
         if stats is not None:
             stats["mean"] = 0.40
         hits = [{**kg.get_entity(entity_id), "score": score}
                 for entity_id, score in sorted(close.items(), key=lambda item: -item[1])]
-        return [hit for hit in hits if hit["score"] >= threshold][:top_k]
+        return [hit for hit in filter(accept, hits) if hit["score"] >= threshold][:top_k]
 
     monkeypatch.setattr(kg, "semantic_search", semantic_search)
     return kg, reconcile, close

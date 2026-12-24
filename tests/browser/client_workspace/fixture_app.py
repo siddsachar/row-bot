@@ -11367,7 +11367,7 @@ def mi_seed(x_fixture_token: str = Header(default="")) -> dict:
     def words(text: str) -> set[str]:
         return {word for word in re.findall(r"[a-z]{4,}", text.lower())} - {"with", "from", "that", "made"}
 
-    def semantic_search(query, top_k=5, threshold=0.5, *, for_auto_recall=False, stats=None):
+    def semantic_search(query, top_k=5, threshold=0.5, *, for_auto_recall=False, stats=None, accept=None, calibrated_min=0.0):
         if stats is not None:
             stats["mean"] = 0.40
         asked = words(query)
@@ -11376,7 +11376,7 @@ def mi_seed(x_fixture_token: str = Header(default="")) -> dict:
             shared = len(asked & words(f"{entity['subject']} {entity['description']}"))
             if shared >= 2:
                 hits.append({**entity, "score": min(0.95, 0.70 + 0.05 * shared)})
-        return sorted(hits, key=lambda hit: -hit["score"])[:top_k]
+        return sorted(filter(accept, hits), key=lambda hit: -hit["score"])[:top_k]
 
     fake = FakeModel()
     original = _memory_import_fixture.setdefault("invoke", background.invoke_background)
@@ -11482,7 +11482,7 @@ def mr_seed(x_fixture_token: str = Header(default="")) -> dict:
 
     alike = {frozenset(("mr-entity-08", "mr-entity-09"))}
 
-    def semantic_search(query, top_k=5, threshold=0.5, *, for_auto_recall=False, stats=None):
+    def semantic_search(query, top_k=5, threshold=0.5, *, for_auto_recall=False, stats=None, accept=None, calibrated_min=0.0):
         if stats is not None:
             stats["mean"] = 0.40
         asking = [entity["id"] for entity in kg.list_entities(limit=1000) if kg._entity_text(entity) == query]
@@ -11494,7 +11494,7 @@ def mr_seed(x_fixture_token: str = Header(default="")) -> dict:
                     found = kg.get_entity(other)
                     if found is not None:
                         hits.append({**found, "score": 0.92})
-        return hits[:top_k]
+        return list(filter(accept, hits))[:top_k]
 
     fake = FakeReviewModel()
     original = _memory_review_fixture.setdefault("invoke", background.invoke_background)

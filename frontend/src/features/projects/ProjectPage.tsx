@@ -201,7 +201,7 @@ function Project({ project }: { project: ProjectView }) {
 }
 
 /**
- * Memory: what this project's chats teach Row-Bot stays with the project
+ * Memory: what its chats and documents teach Row-Bot stays with the project
  * (P5), and the way to see it, filtered, in Knowledge.
  */
 function ProjectMemory({ project }: { project: ProjectView }) {
@@ -212,8 +212,8 @@ function ProjectMemory({ project }: { project: ProjectView }) {
         <h2 id={headingId}>Memory</h2>
       </div>
       <p className="project-empty">
-        What Row-Bot learns in this project&rsquo;s chats stays with this
-        project. Chats outside projects can still recall it.
+        What Row-Bot learns from this project&rsquo;s chats and documents stays
+        with this project. Chats outside projects can still recall it.
       </p>
       <Link
         className="project-text-action"

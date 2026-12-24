@@ -8450,10 +8450,13 @@ def create_router(
         project: str = "",
     ) -> JSONResponse:
         await session(request)
-        from row_bot.chat_projects import documents_in_projects
+        from row_bot.chat_projects import document_projects
         from row_bot.knowledge_views import GENERAL, list_saved_documents
 
-        linked = await call(documents_in_projects, "" if project == GENERAL else project) if project else ()
+        # As the memories learned from them: an archived project keeps its documents, so they aren't general. When
+        # the projects can't be read, the list can't be read either, rather than say a document is in none.
+        belongs = await call(document_projects) if project else {}
+        linked = [item for item, projects in belongs.items() if project == GENERAL or project in projects]
         page = asdict(
             await call(
                 list_saved_documents,
