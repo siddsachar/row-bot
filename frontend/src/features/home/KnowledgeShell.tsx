@@ -543,7 +543,7 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
             <MoreHorizontal size={16} aria-hidden />
           </Menu>
         </div>
-        {snapshot && (
+        {(snapshot || documentsShown) && (
           <div className="knowledge-header-row">
             <Segmented
               label="Knowledge view"

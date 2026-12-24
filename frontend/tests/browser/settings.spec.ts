@@ -701,7 +701,7 @@ test('Document processing reviews the selected conversation and runs the admitte
   const setup = await page.request.post('/__p4_fixture/document-processing', {
     headers,
   });
-  expect(setup.ok()).toBe(true);
+  expect(setup.ok(), await setup.text()).toBe(true);
   const { conversation_id, pending_knowledge_embeddings, person_saved } =
     await setup.json();
   expect(Number.isSafeInteger(pending_knowledge_embeddings)).toBe(true);
@@ -2299,6 +2299,7 @@ test.describe('Knowledge settings', () => {
     ).toBeVisible();
 
     // Status and memory type filters.
+    await page.getByRole('radio', { name: 'Memories', exact: true }).click();
     await page.getByRole('radio', { name: 'List', exact: true }).click();
     const list = page.getByRole('table', {
       name: 'Knowledge entities',
@@ -2411,6 +2412,7 @@ test.describe('Knowledge settings', () => {
     }
 
     // Bulk deletion stays destructive: the reviewed selection needs a confirm.
+    await page.getByRole('radio', { name: 'Memories', exact: true }).click();
     await page.getByRole('radio', { name: 'List', exact: true }).click();
     const memoryColumn = list.getByRole('button', {
       name: 'Memory',

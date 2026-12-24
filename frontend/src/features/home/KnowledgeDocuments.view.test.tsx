@@ -22,6 +22,8 @@ it.each([
 ])('shows documents alone %s', (_, state) => {
   render(<KnowledgeHome {...props({ ...state, initialView: 'documents' })} />);
   expect(screen.getByText('The document list')).toBeVisible();
+  // The way to the other views stays, whatever the memories are doing.
+  expect(screen.getByRole('radio', { name: 'Memories' })).toBeVisible();
   for (const words of [
     'Loading knowledge graph',
     'Knowledge could not be refreshed',
