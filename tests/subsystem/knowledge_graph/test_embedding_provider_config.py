@@ -277,7 +277,8 @@ def test_embedding_resource_release_keeps_stable_local_execution_lane(monkeypatc
     assert len(set(worker_ids)) == 1
 
 
-def test_local_embedding_provider_is_strictly_cache_only(monkeypatch, tmp_path):
+@pytest.mark.parametrize("model", ["qwen3-0.6b", "nomic-v1.5", "mxbai-large-v1"])
+def test_local_embedding_provider_is_strictly_cache_only(monkeypatch, tmp_path, model):
     import langchain_huggingface
     import row_bot.embedding_providers as embedding_providers
 
@@ -306,7 +307,7 @@ def test_local_embedding_provider_is_strictly_cache_only(monkeypatch, tmp_path):
     provider = embedding_providers._build_local_provider(
         {
             "provider": "local",
-            "local_model": "mxbai-large-v1",
+            "local_model": model,
             "cloud_model": "openai:text-embedding-3-small",
             "dimension": None,
             "batch_size": 16,
@@ -314,11 +315,37 @@ def test_local_embedding_provider_is_strictly_cache_only(monkeypatch, tmp_path):
     )
 
     assert captured["model_kwargs"]["local_files_only"] is True
+    assert not captured["model_kwargs"].get("trust_remote_code")  # never runs code a model repository names
     assert captured["model_kwargs"]["device"] == "cpu"
     assert captured["encode_kwargs"]["batch_size"] == 16
     assert captured["model_name"] == str(tmp_path)
     assert isinstance(provider, embedding_providers._SerializedLocalEmbeddings)
     assert isinstance(provider.inner, FakeHuggingFaceEmbeddings)
+
+
+@pytest.mark.slow
+def test_nomic_loads_from_what_download_fetches(monkeypatch, tmp_path):
+    """Nomic's config names a second repository for its own code. Download fetches only the model's, so the search
+    model has to load without the other one (a tiny model here, with the config's shape)."""
+    from transformers import BertTokenizer, NomicBertConfig, NomicBertModel
+
+    import row_bot.embedding_providers as embedding_providers
+
+    words = ["[PAD]", "[UNK]", "[CLS]", "[SEP]", "[MASK]", "pear", "tree"]
+    (tmp_path / "vocab.txt").write_text("\n".join(words), encoding="utf-8")
+    BertTokenizer(str(tmp_path / "vocab.txt")).save_pretrained(tmp_path)
+    NomicBertModel(NomicBertConfig(vocab_size=len(words), hidden_size=16, num_hidden_layers=1, num_attention_heads=2,
+                                   intermediate_size=16, head_dim=8)).save_pretrained(tmp_path)
+    config = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
+    config["auto_map"] = {"AutoConfig": "nomic-ai/nomic-bert-2048--configuration_hf_nomic_bert.NomicBertConfig",
+                          "AutoModel": "nomic-ai/nomic-bert-2048--modeling_hf_nomic_bert.NomicBertModel"}
+    (tmp_path / "config.json").write_text(json.dumps(config), encoding="utf-8")
+    monkeypatch.setattr(embedding_providers, "_require_cached_snapshot", lambda _model_key: tmp_path)
+
+    provider = embedding_providers._build_local_provider(
+        {"provider": "local", "local_model": "nomic-v1.5", "dimension": None, "batch_size": 2})
+
+    assert len(provider.embed_query("pear tree")) == 16
 
 
 def test_concurrent_recall_callers_share_one_normal_load(monkeypatch):
