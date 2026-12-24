@@ -296,6 +296,8 @@ test('On this computer: what is running first, every way to run models as an equ
     );
   }
   await expect(setup.getByText(/Every area is optional\./)).toBeVisible();
+  // The shots show the page at rest, not the last tile still under the pointer.
+  await page.mouse.move(0, 0);
   await expect(setup.getByRole('progressbar')).toHaveCount(0);
   await expect(setup.getByText('To do', { exact: true })).toHaveCount(0);
   await shootBothSchemes(page, testInfo, 'setup-center-after-first-run');
