@@ -117,6 +117,8 @@ REQUESTS = [
     ("make a video clip from this script", "runway", ""),
     ("draft a blog post about dogs", "ghost wordpress-com", ""),
     ("add a page to my website", "framer", ""),
+    ("look up a customer's invoices", "chargebee", ""),
+    ("check campaign performance", "meta-ads", "strava"),
     # Told by name, however it is typed
     ("connect my box account", "box", ""),
     ("trello cards", "trello", ""),
@@ -147,6 +149,8 @@ EVERYDAY_WORDS = [
 ]
 # Nothing fits: no app does it, it is Row-Bot's own work, or an everyday word only looks like one.
 NOTHING = [
+    "check the time", "check my performance", "check my backups", "find my profile", "trace my lineage",
+    "summarize this training", "check my credits", "find candidates in the election",
     "write a product description", "add a page to my report",
     "create a chart of my weight", "look up an author I like", "summarize this case", "a dbt worksheet for therapy",
     "send money to my mum", "connect my bank account", "text my brother", "play some jazz", "book a table for two",
