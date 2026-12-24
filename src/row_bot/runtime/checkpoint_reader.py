@@ -69,6 +69,9 @@ class BlobReader:
         self.blob = blob
         self.revision = revision
         self.chat = chat
+        # A map read here named one key twice: never what Row-Bot writes. fields() takes the first value, so
+        # this save's message starts are neither used nor kept (records() walks from the first message).
+        self.duplicate_keys = False
         self._nodes = 0
         blob.seek(0, 2)
         self._budget = max(self.MAX_NODES, self.NODES_PER_BYTE * blob.tell())
@@ -139,12 +142,16 @@ class BlobReader:
         if node.kind != "map":
             return {}
         found = {}
+        seen: set[str] = set()
         position = node.body
         for _ in range(node.size):
             key = self.text(position)
+            if key in seen:
+                self.duplicate_keys = True
+            seen.add(key)
             position = self.end(position)
             if key in wanted:
-                found[key] = position
+                found.setdefault(key, position)
                 # Every wanted key found: the rest is never walked (a chat's messages, when the save's
                 # map has them before other keys, are not walked just to step past them).
                 if len(found) == len(wanted):
@@ -366,7 +373,8 @@ class BlobReader:
         if messages.kind != "array":
             raise ValueError("checkpoint_format_invalid")
         first = max(0, messages.size + start) if start < 0 else start
-        known, digest = self._known_starts(messages) if first and self.chat else ((0,), None)
+        remembering = bool(self.chat) and not self.duplicate_keys
+        known, digest = self._known_starts(messages) if first and remembering else ((0,), None)
         resume = min(first, len(known) - 1)
         starts = list(known[:resume + 1])
         position = messages.body + starts[-1]
@@ -384,7 +392,7 @@ class BlobReader:
                         self._recalled_lesson = False
                     yield index, record
             position = end
-        if self.chat:
+        if remembering and not self.duplicate_keys:
             self._keep_starts(messages, starts, known, digest)
 
     def _known_starts(self, messages: Node) -> tuple[Sequence[int], Any]:

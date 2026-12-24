@@ -144,3 +144,38 @@ def test_a_page_from_further_up_reads_the_same_messages(platform, monkeypatch):
     page, _ = _read(monkeypatch, start=150)
 
     assert page == _whole(monkeypatch, start=150)
+
+
+def _blob(count: int, *, duplicate: bool) -> bytes:
+    """A save of *count* stand-in messages; with *duplicate*, its top map names a key twice."""
+    import msgpack
+
+    pack = msgpack.packb
+    head = [pack("v"), pack(1)] + ([pack("v"), pack(2)] if duplicate else [])
+    pairs = len(head) // 2 + 1
+    return bytes([0x80 | pairs]) + b"".join(head) + pack("channel_values") + pack({"messages": list(range(count))})
+
+
+@pytest.mark.parametrize("duplicate", [False, True])
+def test_a_save_naming_a_key_twice_is_walked_from_its_first_message(duplicate):
+    """Row-Bot never writes a map with one key twice; a save that has one never uses or keeps remembered places."""
+    import io
+
+    from row_bot.runtime.checkpoint_reader import BlobReader
+
+    def walk(blob: bytes) -> int:
+        walked = [0]
+        reader = BlobReader(io.BytesIO(blob), "r", f"duplicates-{duplicate}")
+        node = reader.node
+
+        def counted(position):
+            walked[0] += 1
+            return node(position)
+
+        reader.node = counted
+        assert list(reader.records(start=-5)) == []  # Stand-ins: no message to show.
+        return walked[0]
+
+    cold = walk(_blob(2000, duplicate=duplicate))
+    warm = walk(_blob(2003, duplicate=duplicate))
+    assert (warm * 4 >= cold) == duplicate
