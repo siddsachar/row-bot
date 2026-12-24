@@ -6,6 +6,8 @@ Payments and approvals: these stay in the pull-request lane.
 """
 from __future__ import annotations
 
+from decimal import Decimal
+
 import pytest
 
 import row_bot.payments as payments
@@ -105,3 +107,78 @@ def test_without_the_preview_row_bot_neither_offers_nor_pauses_payments(tmp_path
 def test_with_the_preview_row_bot_offers_the_pause_and_says_resuming_is_the_persons(on):
     line = next(line for line in self_settings.describe().splitlines() if line.startswith("- pause_payments"))
     assert "resuming is the person's own" in line
+
+
+def _update_tool():
+    """row_bot_update_setting as a turn binds it."""
+    from row_bot.tools.row_bot_status_tool import RowBotStatusTool
+
+    return next(tool for tool in RowBotStatusTool().as_langchain_tools() if tool.name == "row_bot_update_setting")
+
+
+def _schema(tool) -> str:
+    import json
+
+    from row_bot.providers.tool_schema import provider_tool
+
+    return json.dumps(provider_tool(tool), ensure_ascii=False, sort_keys=True)
+
+
+def test_the_tool_names_the_pause_only_while_payments_are_on(data):
+    assert "pause_payments" not in _schema(_update_tool())  # The preview, but the person's switch is off.
+    payments.save_settings(payments.Settings(enabled=True, monthly_limit=Decimal("200"), currency="GBP"))
+    assert "pause_payments" in _schema(_update_tool())
+
+
+def test_without_the_preview_the_tool_says_nothing_of_payments(tmp_path, monkeypatch):
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv(payments.PREVIEW_ENV, raising=False)
+
+    assert "payment" not in _schema(_update_tool()).lower()
+
+
+@pytest.mark.parametrize("switched_on", [False, True])
+def test_the_schema_is_byte_identical_while_nothing_changes(data, switched_on):
+    if switched_on:
+        payments.save_settings(payments.Settings(enabled=True, monthly_limit=Decimal("200"), currency="GBP"))
+    # The provider's prompt cache holds while the offered settings hold.
+    assert len({_schema(_update_tool()) for _ in range(3)}) == 1
+
+
+def test_the_switch_changes_the_next_turns_tools_never_the_running_ones(data, level, person, monkeypatch):  # noqa: F811
+    from row_bot.application import client_payments
+    from row_bot.channels import registry
+
+    rebuilt = []
+    monkeypatch.setattr(registry, "clear_agent_cache_if_loaded", lambda: rebuilt.append(True))
+    running = _update_tool()  # A turn already under way with Payments off.
+    before = _schema(running)
+
+    client_payments.update_settings({"enabled": True, "monthly_limit": "200", "currency": "GBP"})
+
+    assert rebuilt == [True], "the next turn binds its tools again"
+    assert _schema(running) == before and "pause_payments" not in before, "the running turn's tools stay as given"
+    assert "pause_payments" in _schema(_update_tool())
+
+    client_payments.update_settings({"monthly_limit": "150"})  # Not the switch: the tools stay.
+    assert rebuilt == [True]
+
+    client_payments.update_settings({"enabled": False})
+    assert rebuilt == [True, True] and "pause_payments" not in _schema(_update_tool())
+
+
+@pytest.mark.parametrize("preview", [False, True])
+def test_a_call_naming_a_pause_not_offered_is_refused_before_any_card(tmp_path, monkeypatch, level, person,  # noqa: F811
+                                                                      preview):
+    # From an old transcript or a guessing model, whatever the schema said.
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
+    if preview:
+        monkeypatch.setenv(payments.PREVIEW_ENV, "1")  # The switch is off.
+    else:
+        monkeypatch.delenv(payments.PREVIEW_ENV, raising=False)
+    from row_bot.tools.row_bot_status_tool import _update_setting
+
+    answer = _update_setting("pause_payments", "now")
+
+    assert answer.startswith("Payments are off" if preview else "Payments aren't part of this Row-Bot")
+    assert person["cards"] == []

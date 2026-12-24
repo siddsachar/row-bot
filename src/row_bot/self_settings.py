@@ -638,9 +638,11 @@ _RESUME = {"off", "resume", "unpause", "start", "no", "false", "0"}
 
 
 def _payments_offered() -> bool:
+    """Offered with the preview and the person's own switch on: with Payments off there's nothing to pause. Turning
+    the switch on or off rebuilds the tools for the next turn (client_payments.update_settings)."""
     import row_bot.payments as payments
 
-    return payments.preview()
+    return payments.preview() and payments.settings().enabled
 
 
 def _prepare_pause_payments(setting: Setting, value: str) -> Change:
@@ -1803,6 +1805,12 @@ _CARDS: dict[str, Callable[[str], str]] = {"connect_provider": connect_card}
 
 BY_ID = {setting.id: setting for setting in SETTINGS}
 IDS = (*BY_ID, *_CARDS)
+
+
+def offered_ids() -> tuple[str, ...]:
+    """The ids the model may name now. A setting offered only to some installations (Payments' preview) is left out
+    elsewhere, so its name never reaches the model's tool schema."""
+    return tuple(key for key in IDS if key not in BY_ID or BY_ID[key].offered is None or BY_ID[key].offered())
 # Names the settings had before (U2), still understood.
 ALIASES = {"context_size": "local_model_context", "cloud_context_size": "cloud_reading_limit"}
 
