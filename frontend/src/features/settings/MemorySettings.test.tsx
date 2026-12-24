@@ -262,7 +262,7 @@ function onPhoneWidth() {
   });
 }
 
-it('on a phone opens Your memories with their count; import, clean-up and the graph numbers stay on the computer', () => {
+it('on a phone opens Your memories with their count, where import and clean-up are; the graph stays on the computer', () => {
   onPhoneWidth();
   render(
     <MemorySettings
@@ -281,9 +281,7 @@ it('on a phone opens Your memories with their count; import, clean-up and the gr
   expect(
     screen.queryByRole('region', { name: 'How your memories link' }),
   ).toBeNull();
-  expect(
-    screen.getByText('The graph, import and clean-up are on your computer.'),
-  ).toBeVisible();
+  expect(screen.getByText('The graph is on your computer.')).toBeVisible();
 });
 
 it('on a phone a link to the graph numbers says to open them on the computer', () => {

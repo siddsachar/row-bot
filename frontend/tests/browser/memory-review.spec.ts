@@ -47,9 +47,9 @@ for (const appearance of ['light', 'dark'] as const) {
       exact: true,
     });
     if (phone(info)) {
-      // Clean-up is on the computer (B4): a phone says so and offers no review.
+      // A phone cleans up in Knowledge › Review (5.6 E1), not from here.
       await expect(
-        page.getByText('The graph, import and clean-up are on your computer.'),
+        page.getByText('The graph is on your computer.'),
       ).toBeVisible();
       await expect(entry).toHaveCount(0);
       return;
@@ -110,6 +110,21 @@ for (const appearance of ['light', 'dark'] as const) {
     await views.getByRole('radio', { name: 'Memories' }).click();
     await expect(review).toHaveCount(0);
     await views.getByRole('radio', { name: 'Review' }).click();
+    await expect(
+      removals.getByRole('checkbox', { name: 'Weather in Leeds' }),
+    ).not.toBeChecked();
+
+    // So does a window that narrows to a phone's width and widens again.
+    const wide = page.viewportSize()!;
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.locator('.phone-memory')).toBeVisible();
+    await expect(
+      removals.getByRole('checkbox', { name: 'Weather in Leeds' }),
+    ).not.toBeChecked();
+    await assertNoOverflow(page);
+    await screenshot(page, info, `c-suggestions-narrow-${appearance}`);
+    await page.setViewportSize(wide);
+    await expect(page.locator('.phone-memory')).toHaveCount(0);
     await expect(
       removals.getByRole('checkbox', { name: 'Weather in Leeds' }),
     ).not.toBeChecked();
