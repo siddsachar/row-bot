@@ -3672,7 +3672,16 @@ export default function Conversation({
   // Which part a message stands in goes by its place, not its own ID: one
   // whose ID changes (a live one once saved) keeps its place in the chat.
   const earlierEnd = lastOf(shown.items, earlierIds);
-  const keys = useMemo(() => messageKeys(shown.items), [shown.items]);
+  // Each message keeps its key from one draw to the next (a key that changed
+  // would draw it, and its visual, anew).
+  const keyMemory = useRef<ReadonlyMap<string, string>>(new Map());
+  const keys = useMemo(() => {
+    const next = messageKeys(shown.items, keyMemory.current);
+    keyMemory.current = new Map(
+      shown.items.map((item, index) => [item.row.id, next[index]]),
+    );
+    return next;
+  }, [shown.items]);
   const olderEnd = Math.max(earlierEnd, lastOf(shown.items, olderIds));
   const earlierMessages = useMemo(
     () =>
