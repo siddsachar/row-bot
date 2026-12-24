@@ -4396,18 +4396,22 @@ button.attachment-tile-face:hover {
   right: 8px;
   transform: translateY(-50%);
 }
-/* Keep in Knowledge (H2): in view on a file the model sees only part of, else on hover. */
+/* Keep in Knowledge (H2): in view on a file the model sees only part of, else on hover. It stands
+   clear of ×, whose target reaches further into the tile than it looks. */
+.attachment-tile[data-keep] {
+  --tile-keep-room: 54px;
+}
 .attachment-tile[data-keep] .attachment-tile-face {
-  max-width: 252px;
-  padding-inline-end: 42px;
+  max-width: calc(210px + var(--tile-keep-room));
+  padding-inline-end: var(--tile-keep-room);
 }
 .attachment-tile[data-keep][data-cut] .attachment-tile-face {
-  max-width: 312px;
+  max-width: calc(270px + var(--tile-keep-room));
 }
 .attachment-tile-keep.button.icon-action {
   position: absolute;
   top: 50%;
-  right: 8px;
+  right: calc(var(--icon-action-size) - var(--tile-remove-overhang));
   opacity: 0;
   transform: translateY(-50%);
   transition: opacity var(--motion-popover) var(--ease-out);
@@ -4465,6 +4469,9 @@ button.attachment-tile-face:hover {
 @media (pointer: coarse) {
   .composer-attachments {
     --tile-remove-overhang: 14px;
+  }
+  .attachment-tile[data-keep] {
+    --tile-keep-room: 66px;
   }
 }
 @media (hover: none), (pointer: coarse) {

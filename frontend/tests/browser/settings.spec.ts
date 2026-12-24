@@ -723,6 +723,14 @@ test('A chat file is kept in Knowledge from its tile, only searchable, and its p
     name: `Keep ${name} in Knowledge`,
     exact: true,
   });
+  // A press meant for Keep never lands on Remove, which overhangs the corner.
+  const [keepBox, removeBox] = await Promise.all([
+    keep.boundingBox(),
+    tile
+      .getByRole('button', { name: `Remove ${name}`, exact: true })
+      .boundingBox(),
+  ]);
+  expect(keepBox!.x + keepBox!.width).toBeLessThanOrEqual(removeBox!.x + 0.5);
   await keep.click();
   const dialog = page.getByRole('dialog', {
     name: `Keep ${name} in Knowledge?`,
