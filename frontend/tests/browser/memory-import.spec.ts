@@ -7,7 +7,7 @@ import {
   test,
 } from './evidence';
 
-// Knowledge › Import memories, end to end on the fixture app: a synthetic
+// Knowledge › + Add › Import from another assistant, end to end on the fixture app: a synthetic
 // ChatGPT export and a pasted answer are scanned, the person's own messages
 // are read for more, a preview says what each memory does, and the import is
 // applied and undone. The default chat model is the Python tests' fake; no
@@ -99,8 +99,9 @@ for (const appearance of ['light', 'dark'] as const) {
     await fixture(page, '/__mi_fixture/seed');
     await page.emulateMedia({ colorScheme: appearance });
     await page.goto('/app-v2/?tab=knowledge');
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
     await page
-      .getByRole('button', { name: 'Import memories', exact: true })
+      .getByRole('menuitem', { name: 'Import from another assistant' })
       .click();
     const dialog = page.getByRole('dialog', { name: 'Import memories' });
     await expect(dialog).toBeVisible();
