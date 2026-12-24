@@ -11429,6 +11429,9 @@ class TraceAppRef(WireModel):
     # A Connect card's app offered to allow changes: the work changes something in an app that only looks
     # things up. Any other ready app's card continues the request.
     allow_changes: bool = False
+    # A Connect card's app: who publishes it, and the service it is named after when that one has no app of its own.
+    publisher: str = Field(default="", max_length=160)
+    no_app_from: str = Field(default="", max_length=128)
 
 
 class AppViewRenderRequest(WireModel):
@@ -13155,6 +13158,8 @@ class IntegrationEntry(WireModel):
     # Forks of it folded into this result (a fork with more stars than its parent stays apart).
     forks: int = Field(default=0, ge=0)
     publisher: str = Field(max_length=160)
+    # A community listing named after a vendor it doesn't belong to: that vendor's name ("Not made by Spotify").
+    not_made_by: str = Field(default="", max_length=128)
     version: str = Field(max_length=128)
     installed: bool
     enabled: bool
