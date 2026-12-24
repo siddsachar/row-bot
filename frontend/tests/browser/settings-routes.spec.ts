@@ -1045,3 +1045,47 @@ test('the search model is a Models default, and an old Documents link lands on i
     page.getByRole('button', { name: 'Rebuild document index' }),
   ).toBeVisible();
 });
+
+test('the search model’s row says what stops search, and its fix opens the index (A2)', async ({
+  page,
+}, info) => {
+  await page.route('**/api/v1/settings/snapshot', async (route) => {
+    const response = await route.fetch();
+    const snapshot = await response.json();
+    snapshot.documents.local_runtime = { state: 'ready', detail: 'Loaded.' };
+    await route.fulfill({ response, json: snapshot });
+  });
+  const line =
+    'Search model changed: rebuild 312 memories and 4 documents to search by meaning.';
+  await page.route('**/api/v1/knowledge/search-health', (route) =>
+    route.fulfill({
+      json: {
+        schema_version: 1,
+        state: 'needs_rebuild',
+        line,
+        detail:
+          'Built with a different search model. Rebuild to search with the current one.',
+        percent: null,
+        action: {
+          kind: 'rebuild',
+          label: 'Rebuild',
+          href: '/settings/models#search-index',
+        },
+      },
+    }),
+  );
+  await page.goto('/app-v2/settings/models#search-model');
+  const row = page.locator('[data-setting-anchor="search-model"]');
+  await expect(row).toContainText(line);
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await row.scrollIntoViewIfNeeded();
+    await screenshot(page, info, `models-search-health-${appearance}`);
+  }
+  await assertNoOverflow(page);
+  await row.getByRole('link', { name: 'Rebuild', exact: true }).click();
+  await expect(page).toHaveURL(/\/app-v2\/settings\/models#search-index$/);
+  await expect(
+    page.getByRole('button', { name: 'Rebuild memory index' }),
+  ).toBeVisible();
+});
