@@ -17,6 +17,7 @@ import { clientError } from '../../api/errors';
 import type { RowBotSandboxView } from '../../api/types';
 import { copyText } from '../../platform/clipboard';
 import { useRuntime } from '../../runtime';
+import { AppLink } from '../../ui/app-link';
 import { useNotify } from '../../ui/overlays';
 import { Button, Hint, IconButton, Menu, StatusDot } from '../../ui/primitives';
 import { SandboxItems } from './SandboxItems';
@@ -357,6 +358,24 @@ export function SandboxRow({
             can answer.
           </small>
         )}
+      {(sandbox.sign_in_again ?? []).map((item) => (
+        <small
+          className="sandbox-hint"
+          data-tone="warning"
+          key={item.provider_id}
+        >
+          <TriangleAlert size={14} aria-hidden />
+          <span>
+            {item.name} needs signing in again before this sandbox can use it.{' '}
+            <AppLink
+              className="sandbox-hint-link"
+              to={`/settings/models?provider=${encodeURIComponent(item.provider_id)}`}
+            >
+              Sign in again
+            </AppLink>
+          </span>
+        </small>
+      ))}
       <SandboxItems
         sandbox={sandbox}
         mode={sandbox.status === 'running' ? items : ''}

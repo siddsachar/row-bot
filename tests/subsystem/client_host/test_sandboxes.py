@@ -924,6 +924,20 @@ def test_a_sandbox_made_through_the_api_without_naming_sign_ins_is_lent_none(ser
 # ── SB4: ChatGPT and Grok are lent while a sandbox runs, never copied ────────
 
 
+def _signed_in_to_chatgpt(home, monkeypatch, fingerprint: str = "first") -> None:
+    """This Row-Bot's provider settings say it's signed in to ChatGPT, with the sign-in *fingerprint* names."""
+    from row_bot import sandbox_lending
+    from row_bot.providers import config
+
+    path = home / "data" / "providers.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(config, "CONFIG_PATH", path)
+    monkeypatch.setattr(sandbox_lending, "_TROUBLE", {}) if fingerprint == "first" else None
+    config.save_provider_config({"providers": {"codex": {
+        "provider_id": "codex", "configured": True, "source": "oauth_device", "auth_method": "oauth_device",
+        "fingerprint": fingerprint}}})
+
+
 @pytest.fixture
 def chatgpt(home, monkeypatch):
     """This Row-Bot is signed in to ChatGPT. Each read of its sign-in records whether it may renew; the loader a
@@ -940,6 +954,7 @@ def chatgpt(home, monkeypatch):
                                    account_id="acct-host", plan_type="plus")
 
     monkeypatch.setattr(codex, "codex_runtime_credentials", host)
+    _signed_in_to_chatgpt(home, monkeypatch)
     return renewals, inside
 
 
@@ -1027,6 +1042,169 @@ def test_a_stopped_or_deleted_sandboxs_lending_token_is_refused(fake_process, ch
     assert lender(again).status_code == 403, "nor a deleted one"
     with pytest.raises(lent_sign_ins.SignInUnavailable):
         inside(refresh_if_needed=True)
+
+
+_CHATGPT_LENT = {"provider_id": "codex", "name": "ChatGPT / Codex", "how": "lent"}
+
+
+def _lending_lines(caplog) -> list:
+    return [record for record in caplog.records if record.name == "row_bot.sandbox_lending"]
+
+
+def test_showing_what_could_be_lent_opens_no_saved_sign_in(fake_process, chatgpt, caplog):
+    """Found in a real log: every read of the sandboxes (Settings, the menu, a chat's sandbox card) opened both saved
+    sign-ins, with nothing lent, and a keychain that couldn't be read logged a traceback each time."""
+    reads, _inside_loader = chatgpt
+    sandboxes.create("Demo", "shop")
+    for _ in range(3):
+        assert "codex" in {item["provider_id"] for item in sandboxes.offered_sign_ins()}
+        [sandboxes.view(item) for item in sandboxes.list_sandboxes()]
+    assert reads == [] and _lending_lines(caplog) == []
+
+
+def test_an_ended_sign_in_is_asked_for_once_said_once_and_shown_where_it_was_lent(
+        home, fake_process, chatgpt, lender, monkeypatch, caplog):
+    from row_bot.providers import codex, lent_sign_ins
+
+    caplog.set_level("INFO")
+    renewals: list[bool] = []
+
+    def ended(*, refresh_if_needed=True, **_kwargs):
+        renewals.append(refresh_if_needed)
+        raise codex.CodexRenewalError("Codex token refresh failed with HTTP 401: for acct-host", ended=True)
+
+    box = sandboxes.create("Demo", "shop", sign_ins=["codex"])
+    sandboxes.start(box.sandbox_id)
+    assert sandboxes.view(box)["sign_in_again"] == []
+    signed_in = codex.codex_runtime_credentials
+    monkeypatch.setattr(codex, "codex_runtime_credentials", ended)
+    token = json.loads(fake_process[-1].env[lent_sign_ins.LENT_ENV])["token"]
+    answers = [lender(token) for _ in range(4)]
+
+    assert {(answer.status_code, answer.json()["error"]) for answer in answers} == {(409, "sign_in_ended")}
+    assert renewals == [True], "OpenAI isn't asked again about a sign-in it refused"
+    [line] = _lending_lines(caplog)
+    assert line.levelname == "INFO" and not line.exc_info
+    assert "ChatGPT" in line.getMessage() and "acct-host" not in line.getMessage()
+    assert sandboxes.view(box)["sign_in_again"] == [_CHATGPT_LENT]
+    assert "codex" not in {item["provider_id"] for item in sandboxes.offered_sign_ins()}
+
+    # Signed in again: lent at once, with nothing to clear.
+    _signed_in_to_chatgpt(home, monkeypatch, "second")
+    monkeypatch.setattr(codex, "codex_runtime_credentials", signed_in)
+    assert sandboxes.view(box)["sign_in_again"] == []
+    assert lender(token).status_code == 200
+
+
+def test_a_sandbox_is_told_to_have_the_sign_in_renewed_not_to_start_again(fake_process, chatgpt, lender, monkeypatch):
+    from row_bot.providers import codex, lent_sign_ins
+
+    def ended(**_kwargs):
+        raise codex.CodexRenewalError("refused", ended=True)
+
+    _reads, inside = chatgpt
+    box = sandboxes.create("Demo", "shop", sign_ins=["codex"])
+    sandboxes.start(box.sandbox_id)
+    monkeypatch.setattr(codex, "codex_runtime_credentials", ended)
+    _inside(monkeypatch, box, fake_process[-1].env)
+    with pytest.raises(lent_sign_ins.SignInUnavailable, match="needs signing in again"):
+        inside(refresh_if_needed=True)
+
+
+@pytest.mark.parametrize(("status", "error", "says"), [
+    (409, "sign_in_ended", "needs signing in again"), (409, "sign_in_unavailable", "Start the sandbox again"),
+    (403, "forbidden", "Start the sandbox again")])
+def test_a_sandbox_reads_why_from_the_lenders_answer(monkeypatch, status, error, says):
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from threading import Thread
+
+    from row_bot.providers import lent_sign_ins
+
+    class Lender(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            body = json.dumps({"ok": False, "error": error}).encode()
+            self.send_response(status)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Lender)
+    Thread(target=server.handle_request, daemon=True).start()
+    try:
+        monkeypatch.setattr(lent_sign_ins, "_BORROWED", {})
+        monkeypatch.setenv(lent_sign_ins.LENT_ENV, json.dumps(
+            {"url": f"http://127.0.0.1:{server.server_port}/", "token": "t", "providers": ["codex"]}))
+        with pytest.raises(lent_sign_ins.SignInUnavailable, match=says):
+            lent_sign_ins.borrow("codex")
+    finally:
+        server.server_close()
+
+
+def test_being_offline_is_not_an_ended_sign_in(fake_process, chatgpt, lender, monkeypatch, caplog):
+    import httpx
+
+    from row_bot.providers import codex, lent_sign_ins
+
+    caplog.set_level("INFO")
+
+    def offline(**_kwargs):
+        raise httpx.ConnectError("no network")
+
+    box = sandboxes.create("Demo", "shop", sign_ins=["codex"])
+    sandboxes.start(box.sandbox_id)
+    token = json.loads(fake_process[-1].env[lent_sign_ins.LENT_ENV])["token"]
+    signed_in = codex.codex_runtime_credentials
+    monkeypatch.setattr(codex, "codex_runtime_credentials", offline)
+    assert [lender(token).json()["error"] for _ in range(3)] == ["sign_in_unavailable"] * 3
+    [line] = _lending_lines(caplog)
+    assert line.levelname == "INFO" and not line.exc_info
+    assert sandboxes.view(box)["sign_in_again"] == []
+    monkeypatch.setattr(codex, "codex_runtime_credentials", signed_in)
+    assert lender(token).status_code == 200, "the next ask tries again"
+
+
+def test_secret_storage_that_cant_be_read_is_logged_in_full_once_for_each_cause(
+        fake_process, chatgpt, lender, monkeypatch, caplog):
+    from row_bot.providers import codex, lent_sign_ins
+    from row_bot.secret_store import SecretStoreError
+
+    causes = iter(["The keychain is locked"] * 3 + ["A saved part is missing"] * 2)
+
+    def broken(**_kwargs):
+        raise SecretStoreError(next(causes))
+
+    box = sandboxes.create("Demo", "shop", sign_ins=["codex"])
+    sandboxes.start(box.sandbox_id)
+    token = json.loads(fake_process[-1].env[lent_sign_ins.LENT_ENV])["token"]
+    signed_in = codex.codex_runtime_credentials
+    monkeypatch.setattr(codex, "codex_runtime_credentials", broken)
+    assert {lender(token).status_code for _ in range(5)} == {409}
+
+    lines = _lending_lines(caplog)
+    assert [(line.levelname, str(line.exc_info[1])) for line in lines] == [
+        ("WARNING", "The keychain is locked"), ("WARNING", "A saved part is missing")]
+    assert sandboxes.view(box)["sign_in_again"] == [_CHATGPT_LENT]
+    monkeypatch.setattr(codex, "codex_runtime_credentials", signed_in)
+    assert lender(token).status_code == 200, "a fault that passed clears itself"
+    assert sandboxes.view(box)["sign_in_again"] == []
+
+
+def test_a_sandbox_saying_what_it_is_connected_to_borrows_nothing(fake_process, chatgpt, monkeypatch):
+    """Its Row-Bot asks it that before using it: each ask used to borrow the sign-in, and log a traceback when it
+    wasn't lent."""
+    from row_bot import sandbox_use
+    from row_bot.providers import lent_sign_ins
+
+    box = sandboxes.create("Demo", "shop", sign_ins=["codex"])
+    sandboxes.start(box.sandbox_id)
+    _inside(monkeypatch, box, fake_process[-1].env)
+    monkeypatch.setattr(lent_sign_ins, "_fetch", lambda *_args: pytest.fail("the sign-in was borrowed"))
+    monkeypatch.setattr(sandbox_use, "_models", None)
+    assert ("model:codex", "ChatGPT / Codex") in sandbox_use._model_sign_ins()
 
 
 def test_a_sandbox_step_shows_that_sandboxs_card_and_a_list_or_another_tool_shows_none():

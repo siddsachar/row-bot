@@ -5327,6 +5327,7 @@ export type RowBotSandboxView = {
   "row_bot_use"?: boolean;
   "sandbox_id": string;
   "saved_at"?: number | null;
+  "sign_in_again"?: Array<RowBotSignInView>;
   "sign_ins": Array<string>;
   "status": "stopped" | "starting" | "running" | "failed";
   "url": string;
@@ -20424,6 +20425,7 @@ const wireDefs: Record<string, any> = {
 "row_bot_use": {"default":false,"title":"Row Bot Use","type":"boolean"},
 "sandbox_id": {"pattern":"^box-[0-9a-f]{8}$","title":"Sandbox Id","type":"string"},
 "saved_at": {"anyOf":[{"type":"null"},{"type":"number"}],"default":null,"title":"Saved At"},
+"sign_in_again": {"items":{"$ref":"#/$defs/RowBotSignInView"},"maxItems":64,"title":"Sign In Again","type":"array"},
 "sign_ins": {"items":{"type":"string"},"maxItems":64,"title":"Sign Ins","type":"array"},
 "status": {"enum":["failed","running","starting","stopped"],"title":"Status","type":"string"},
 "url": {"maxLength":200,"title":"Url","type":"string"},

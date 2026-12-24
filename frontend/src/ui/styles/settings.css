@@ -6121,6 +6121,9 @@ button.settings-mcp-server-name:hover {
   flex: none;
   margin-top: 2px;
 }
+.sandbox-hint-link {
+  white-space: nowrap;
+}
 .sandbox-actions {
   display: inline-flex;
   align-items: center;

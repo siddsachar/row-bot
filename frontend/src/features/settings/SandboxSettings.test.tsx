@@ -57,6 +57,35 @@ function setup(page: RowBotSandboxPage, row?: { at: string }) {
   return { controller, platform };
 }
 
+it('says a lent sign-in needs signing in again, with the way to do it', async () => {
+  setup({
+    items: [
+      box({
+        sign_ins: ['ChatGPT / Codex (lent)'],
+        sign_in_again: [
+          { provider_id: 'codex', name: 'ChatGPT / Codex', how: 'lent' },
+        ],
+      }),
+      box({
+        sandbox_id: 'box-1a1b1c1d',
+        name: 'Fine',
+        sign_ins: ['ChatGPT / Codex (lent)'],
+      }),
+    ],
+    available: true,
+    sign_ins: [],
+  });
+
+  const [ended, fine] = await screen.findAllByRole('listitem');
+  expect(ended).toHaveTextContent(
+    'ChatGPT / Codex needs signing in again before this sandbox can use it.',
+  );
+  expect(
+    within(ended!).getByRole('link', { name: 'Sign in again' }),
+  ).toHaveAttribute('href', '/app-v2/settings/models?provider=codex');
+  expect(within(fine!).queryByRole('link')).toBeNull();
+});
+
 it('lists sandboxes with their state, opens a running one signed in, and confirms before deleting', async () => {
   const { controller, platform } = setup({
     items: [box()],
