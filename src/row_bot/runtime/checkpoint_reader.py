@@ -10,6 +10,8 @@ import hashlib
 import json
 import re
 import struct
+import threading
+from collections import OrderedDict
 from contextlib import contextmanager
 from dataclasses import dataclass
 from collections.abc import Iterator
@@ -27,6 +29,27 @@ HELD_TEXT_CHARS = 4_000
 
 
 @dataclass(frozen=True)
+class _Starts:
+    """Where each message of a read save starts, from its messages' first byte, and the end of the last one;
+    with a digest of those bytes. A later save whose messages begin with the same bytes holds the same
+    messages in the same places, so its last ones are found without walking the ones before them."""
+    starts: tuple[int, ...]
+    digest: bytes
+
+
+# The newest save read of each recent chat. An entry never decides what a read shows: it is used only when the
+# save's bytes match it exactly, so a save rewritten, compacted, restored or changed in any way walks again.
+_STARTS: OrderedDict[str, _Starts] = OrderedDict()
+_STARTS_LOCK = threading.Lock()
+_STARTS_CHATS = 64
+_DIGEST_CHUNK = 1 << 20
+
+
+def _digest_start():
+    return hashlib.blake2b(digest_size=16)
+
+
+@dataclass(frozen=True)
 class Node:
     kind: str
     body: int
@@ -41,9 +64,10 @@ class BlobReader:
     # read still can't run on without end.
     NODES_PER_BYTE = 8
 
-    def __init__(self, blob: Any, revision: str) -> None:
+    def __init__(self, blob: Any, revision: str, chat: str = "") -> None:
         self.blob = blob
         self.revision = revision
+        self.chat = chat
         self._nodes = 0
         blob.seek(0, 2)
         self._budget = max(self.MAX_NODES, self.NODES_PER_BYTE * blob.tell())
@@ -120,6 +144,10 @@ class BlobReader:
             position = self.end(position)
             if key in wanted:
                 found[key] = position
+                # Every wanted key found: the rest is never walked (a chat's messages, when the save's
+                # map has them before other keys, are not walked just to step past them).
+                if len(found) == len(wanted):
+                    break
             position = self.end(position)
         return found
 
@@ -336,10 +364,14 @@ class BlobReader:
         messages = self.node(channel["messages"])
         if messages.kind != "array":
             raise ValueError("checkpoint_format_invalid")
-        position = messages.body
         first = max(0, messages.size + start) if start < 0 else start
-        for index in range(messages.size):
+        known, digest = self._known_starts(messages) if first and self.chat else ((0,), None)
+        resume = min(first, len(known) - 1)
+        starts = list(known[:resume + 1])
+        position = messages.body + starts[-1]
+        for index in range(resume, messages.size):
             end = self.end(position)
+            starts.append(end - messages.body)
             if index >= first:
                 record = self.message(position)
                 if record:
@@ -351,6 +383,47 @@ class BlobReader:
                         self._recalled_lesson = False
                     yield index, record
             position = end
+        if self.chat:
+            self._keep_starts(messages, starts, known, digest)
+
+    def _known_starts(self, messages: Node) -> tuple[tuple[int, ...], Any]:
+        """The message starts this chat's last read save holds, when this save's messages begin with exactly
+        its bytes (with the digest of them, to go on from); else only the first message's."""
+        with _STARTS_LOCK:
+            kept = _STARTS.get(self.chat)
+        if kept is None or len(kept.starts) - 1 > messages.size:
+            return (0,), None
+        digest, remaining = _digest_start(), kept.starts[-1]
+        self.blob.seek(messages.body)
+        while remaining:
+            chunk = self.blob.read(min(remaining, _DIGEST_CHUNK))
+            if not chunk:
+                return (0,), None
+            digest.update(chunk)
+            remaining -= len(chunk)
+        if digest.digest() != kept.digest:
+            return (0,), None
+        return kept.starts, digest
+
+    def _keep_starts(self, messages: Node, starts: list[int], known: tuple[int, ...], digest: Any) -> None:
+        """Remember where every message of this save starts (read to its end), for the chat's next read."""
+        if len(starts) != messages.size + 1:
+            return
+        if digest is None or len(known) > len(starts):
+            digest, known = _digest_start(), (0,)
+        position, remaining = known[-1], starts[-1] - known[-1]
+        self.blob.seek(messages.body + position)
+        while remaining:
+            chunk = self.blob.read(min(remaining, _DIGEST_CHUNK))
+            if not chunk:
+                return
+            digest.update(chunk)
+            remaining -= len(chunk)
+        with _STARTS_LOCK:
+            _STARTS[self.chat] = _Starts(tuple(starts), digest.digest())
+            _STARTS.move_to_end(self.chat)
+            while len(_STARTS) > _STARTS_CHATS:
+                _STARTS.popitem(last=False)
 
     def lesson_memories(self) -> frozenset[str]:
         if self._lessons is None:
@@ -782,4 +855,4 @@ def open_checkpoint(conversation_id: str, revision: str = "") -> Iterator[BlobRe
         if row[2] != "msgpack":
             raise ValueError("checkpoint_format_unsupported")
         with saver.conn.blobopen("checkpoints", "checkpoint", int(row[0]), readonly=True) as blob:
-            yield BlobReader(blob, str(row[1]))
+            yield BlobReader(blob, str(row[1]), conversation_id)
