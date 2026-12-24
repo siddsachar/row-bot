@@ -309,6 +309,7 @@ export default function Navigation({
   onOpenConversation,
   onNewChat,
   onNewIncognitoChat,
+  onNewProjectChat,
   onStartProfileChat,
   onPanel,
   creatingChat = false,
@@ -319,6 +320,8 @@ export default function Navigation({
   onNewChat?: () => void;
   /** New chat ▾ › New incognito chat (N11). */
   onNewIncognitoChat?: () => void;
+  /** New chat in a project (5.6 P10): New chat ▾ and each project's row. */
+  onNewProjectChat?: (projectId: string) => void;
   onStartProfileChat?: (profile: ProfileSummary) => void;
   /** Show a resource's panel: the Designs filter's New design opens there. */
   onPanel?: (panel: PanelDescriptor, options?: { wide?: boolean }) => void;
@@ -954,7 +957,9 @@ export default function Navigation({
             <Kbd keys={NEW_CHAT_SHORTCUT} />
           </span>
         </Button>
-        {(profileSession || onNewIncognitoChat) && (
+        {(profileSession ||
+          onNewIncognitoChat ||
+          (onNewProjectChat && projects.projects.length > 0)) && (
           <Menu
             label="New chat options"
             hint="New chat options"
@@ -973,6 +978,20 @@ export default function Navigation({
                       onSelect: () => {
                         overlay.close();
                         onNewIncognitoChat();
+                      },
+                    },
+                  ]
+                : []),
+              ...(onNewProjectChat && projects.projects.length
+                ? [
+                    {
+                      label: 'New chat in a project…',
+                      description: 'With its instructions and settings',
+                      icon: <FolderInput size={16} />,
+                      disabled: newChatDisabled,
+                      onSelect: (opener: HTMLButtonElement | null) => {
+                        overlay.close();
+                        projectActions.newChatIn(onNewProjectChat, opener);
                       },
                     },
                   ]
@@ -1044,7 +1063,10 @@ export default function Navigation({
         conversations={state.conversations}
         onNavigate={openRoute}
       />
-      <NavProjects onOpen={() => overlay.close()} />
+      <NavProjects
+        onOpen={() => overlay.close()}
+        onNewChat={creatingChat ? undefined : onNewProjectChat}
+      />
       <div className="nav-section-header">
         <Button
           id={sectionHeadingId}

@@ -67,13 +67,26 @@ def test_a_chat_started_in_a_project_joins_it_and_keeps_its_starters_model_and_s
 @pytest.mark.parametrize(("starter", "project_default", "started"), [
     ("auto", "approve", "approve"),   # The project's default is stricter: it holds.
     ("approve", "auto", "approve"),   # The starter's is stricter: it holds.
-    ("full", "full", "auto"),         # Hands-off is the person's, per chat, even when the project says so.
+    # Hands-off is the person's, per chat: a project can't default to it, and one an earlier build stored
+    # starts the chat at Auto.
+    ("full", "full", "auto"),
     ("full", "", "auto"),
 ])
 def test_a_started_chat_in_a_project_is_never_looser_than_its_starter_or_the_projects_default(
         linked, platform, starter, project_default, started):  # noqa: F811
+    from row_bot import chat_projects, threads
+
     _level(HERE, starter)
-    _project(HERE, defaults={"approval_mode": project_default} if project_default else {})
+    if project_default == "full":
+        with pytest.raises(chat_projects.ChatProjectError, match="project_default_hands_off"):
+            _project(HERE, defaults={"approval_mode": "full"})
+        project = _project(HERE)
+        with sqlite3.connect(threads.DB_PATH) as connection:
+            connection.execute("UPDATE chat_projects SET defaults_json=? WHERE id=?",
+                               ('{"approval_mode": "full"}', project["id"]))
+        assert chat_projects.get_project(project["id"])["defaults"]["approval_mode"] == "full", "it still loads"
+    else:
+        _project(HERE, defaults={"approval_mode": project_default} if project_default else {})
 
     proposal = linked.start("Post it", "Post the thread.", propose=True)
 

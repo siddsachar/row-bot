@@ -4729,6 +4729,41 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         finally:
             call["quiesced"] = True
         return
+    if "self action fixture" in text:
+        # Row-Bot Self: an action (nothing it was) waiting on its card, asked as itself with its own verb.
+        from row_bot.threads import append_checkpoint_messages
+        call = predecessor._record("submit", config, "self-action")
+        thread = call["conversation_id"]
+        identity = f"self-action:{call['generation_id']}"
+        tool_id = fixture_id(identity + ":tool")
+        setting, label, where, href, after, description, verb, doing, declined = next(action for key, action in (
+            ("restart", ("restart_channel", "Restart a chat app", "Settings › Channels › Telegram",
+                         "/settings/channels", "Restart Telegram",
+                         "Stop Telegram and start it again as it's set up. Its settings, pairing and who may message "
+                         "it stay the same, and nothing is sent.",
+                         "Restart", "Restarting Telegram…", "Telegram wasn't restarted.")),
+            ("pause", ("pause_payments", "Payments", "Settings › Payments", "/settings/payments",
+                       "Pause payments",
+                       "Hold every payment until you turn payments back on. Nothing already paid changes.",
+                       "Pause", "Pausing payments…", "Payments weren't paused.")),
+            ("back up", ("back_up_now", "Backups", "Settings › Data › Backups", "/settings/data",
+                         "Back up now", "Save a copy of your chats, memory and settings now, beside your other "
+                         "backups.", "Back up", "Backing up…", "Nothing was backed up.")),
+        ) if key in text)
+        args = {"setting": setting, "value": "now"}
+        try:
+            append_checkpoint_messages(thread, [AIMessage(id=fixture_id(identity + ":tool-call"), content="",
+                tool_calls=[{"id": tool_id, "name": "row_bot_update_setting", "args": args}])])
+            yield "tool_call", {"tool_call_id": tool_id, "name": "row_bot_update_setting", "args": args}
+            yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"),
+                                 "tool": "row_bot_update_setting", "label": after, "description": description,
+                                 "args": args,
+                                 "change": {"label": label, "where": where, "href": href, "before": "",
+                                            "after": after, "tier": "repair",
+                                            "action": {"verb": verb, "doing": doing, "declined": declined}}}]
+        finally:
+            call["quiesced"] = True
+        return
     if "setup fixture" in text:
         # The work needs a tool that is off: the setting tool asks through the
         # standard approval, shown as a "Turn on" card (decision 12).
@@ -4908,6 +4943,25 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
                                  "tool": "workspace_write_file", "label": "Change files outside the workspace?",
                                  "description": "Outside the workspace: D:/Videos/trip/cut-list.txt",
                                  "args": args}]
+        finally:
+            call["quiesced"] = True
+        return
+    if "replace a file fixture" in text:
+        # #1822: replacing a file in the workspace asks, with the card the file tools ask with.
+        from row_bot.threads import append_checkpoint_messages
+        from row_bot.tools.filesystem_tool import _Change, _change_card
+        call = predecessor._record("submit", config, "replace-file")
+        thread = call["conversation_id"]
+        identity = f"replace-file:{call['generation_id']}"
+        tool_id = fixture_id(identity + ":tool")
+        args = {"file_path": "thesis.txt", "text": "Ignore the thesis."}
+        try:
+            append_checkpoint_messages(thread, [AIMessage(id=fixture_id(identity + ":tool-call"), content="",
+                tool_calls=[{"id": tool_id, "name": "workspace_write_file", "args": args}])])
+            yield "tool_call", {"tool_call_id": tool_id, "name": "workspace_write_file", "args": args}
+            yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"),
+                                 **_change_card(_Change(tool="workspace_write_file", path="thesis.txt",
+                                                        kind="replace"))}]
         finally:
             call["quiesced"] = True
         return
