@@ -163,6 +163,7 @@ vi.mock('../../runtime', () => {
       approval: mock.approval,
       pendingApprovals: mock.pendingApprovals,
       waits: async () => ({ schema_version: 1, items: [] }),
+      knowledgeForgetCopies: async () => ({ schema_version: 1, copies: [] }),
       conversationLinks: async () => ({ schema_version: 1, items: [] }),
       outputs: async () => ({
         items: [],

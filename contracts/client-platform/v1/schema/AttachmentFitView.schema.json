@@ -1,0 +1,82 @@
+{
+  "$defs": {
+    "AttachmentCut": {
+      "additionalProperties": false,
+      "description": "A draft file the model would see only part of: the last page, line, paragraph or section it sees.",
+      "properties": {
+        "attachment_ref": {
+          "maxLength": 256,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9:_-]+$",
+          "title": "Attachment Ref",
+          "type": "string"
+        },
+        "partial": {
+          "title": "Partial",
+          "type": "boolean"
+        },
+        "shown": {
+          "maximum": 100000000,
+          "minimum": 0,
+          "title": "Shown",
+          "type": "integer"
+        },
+        "total": {
+          "maximum": 100000000,
+          "minimum": 1,
+          "title": "Total",
+          "type": "integer"
+        },
+        "unit": {
+          "enum": [
+            "page",
+            "line",
+            "paragraph",
+            "section"
+          ],
+          "title": "Unit",
+          "type": "string"
+        }
+      },
+      "required": [
+        "attachment_ref",
+        "unit",
+        "shown",
+        "total",
+        "partial"
+      ],
+      "title": "AttachmentCut",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "conversation_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9:_-]+$",
+      "title": "Conversation Id",
+      "type": "string"
+    },
+    "cuts": {
+      "items": {
+        "$ref": "#/$defs/AttachmentCut"
+      },
+      "maxItems": 32,
+      "title": "Cuts",
+      "type": "array"
+    },
+    "model_ref": {
+      "maxLength": 256,
+      "title": "Model Ref",
+      "type": "string"
+    }
+  },
+  "required": [
+    "conversation_id",
+    "model_ref",
+    "cuts"
+  ],
+  "title": "AttachmentFitView",
+  "type": "object"
+}

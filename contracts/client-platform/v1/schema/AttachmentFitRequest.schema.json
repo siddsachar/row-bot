@@ -1,0 +1,28 @@
+{
+  "additionalProperties": false,
+  "description": "The draft's files, and the model the chat would send them to (H1).",
+  "properties": {
+    "attachment_refs": {
+      "items": {
+        "maxLength": 256,
+        "minLength": 1,
+        "pattern": "^[A-Za-z0-9:_-]+$",
+        "type": "string"
+      },
+      "maxItems": 32,
+      "title": "Attachment Refs",
+      "type": "array"
+    },
+    "model_ref": {
+      "default": "",
+      "maxLength": 256,
+      "title": "Model Ref",
+      "type": "string"
+    }
+  },
+  "required": [
+    "attachment_refs"
+  ],
+  "title": "AttachmentFitRequest",
+  "type": "object"
+}

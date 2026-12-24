@@ -186,7 +186,8 @@ test('a recording shows live with Stop, then as a working file in the chat', asy
   });
   await expect(live).toBeVisible();
   await expect(live).toContainText("Recording Row-Bot's browser");
-  await expect(live).not.toContainText('Stops by itself');
+  // One Row-Bot started stops with its reply, and after an hour at most (5.6).
+  await expect(live).toContainText('Stops by itself at 1:00:00');
   // Buddy shows the recording as work while it lasts (when Buddy has loaded).
   await expect
     .poll(() => buddyStatus(page), { timeout: 20_000 })
@@ -265,4 +266,104 @@ test('recording the screen without Computer use says what it needs', async ({
   await everywhere(page, info, 'screen-recording-needs-computer-use', () =>
     reply.scrollIntoViewIfNeeded(),
   );
+});
+
+for (const [fixture, why, name] of [
+  [
+    's3 recording ends with the reply fixture',
+    'Stopped when the reply ended',
+    'recording-turn-ended',
+  ],
+  [
+    's3 recording no change fixture',
+    'Stopped after 10 minutes with no change on the page',
+    'recording-idle',
+  ],
+] as const) {
+  test(`a recording Row-Bot started says why it stopped: ${why} (5.6)`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize(DESKTOP);
+    await newConversation(page);
+    await send(page, fixture);
+
+    const transcript = page.getByRole('log', { name: 'Conversation' });
+    const fold = transcript.getByText('1 working file', { exact: true });
+    await expect(fold).toBeVisible();
+    await fold.click();
+    const saved = transcript.getByRole('group', {
+      name: /^Browser recording: 0:\d\d · \d+ KB$/,
+    });
+    await expect(saved).toBeVisible();
+    await expect(saved).toContainText(why);
+    await expect(saved.getByRole('button', { name: 'Stop' })).toHaveCount(0);
+    await closeBrowserPane(page);
+    await everywhere(page, info, name, () => saved.scrollIntoViewIfNeeded());
+  });
+}
+
+test('asking to record says it lasts while Row-Bot works on the reply (5.6)', async ({
+  page,
+}, info) => {
+  await page.setViewportSize(DESKTOP);
+  for (const [fixture, question, words, name] of [
+    [
+      's3 browser recording approval fixture',
+      "Record Row-Bot's browser in this chat?",
+      'while it works on this reply (an hour at most)',
+      'recording-approval-browser',
+    ],
+    [
+      's3 screen recording approval fixture',
+      'Record your screen?',
+      'for up to 15 minutes while it works on this reply',
+      'recording-approval-screen',
+    ],
+  ] as const) {
+    await newConversation(page);
+    await send(page, fixture);
+    const card = page.getByRole('complementary', {
+      name: `Approval required: ${question}`,
+    });
+    await expect(card).toContainText(words);
+    await expect(card).toContainText('You can stop it at any time.');
+    await closeBrowserPane(page);
+    await everywhere(page, info, name, () => card.scrollIntoViewIfNeeded());
+
+    // Not allowed: nothing is recorded, and no approval is left waiting.
+    await card.getByRole('button', { name: 'Deny', exact: true }).click();
+    await expect(
+      page
+        .getByRole('log', { name: 'Conversation' })
+        .getByText('You said no, so Row-Bot stopped there.'),
+    ).toBeVisible();
+    await expect(card).toHaveCount(0);
+  }
+});
+
+test('a running recording with no card in the chat shows at its foot, with Stop (5.6)', async ({
+  page,
+}, info) => {
+  await page.setViewportSize(DESKTOP);
+  await newConversation(page);
+  await send(page, 's3 unlisted recording fixture');
+
+  await expect(
+    page.getByText("Row-Bot's browser is still being recorded."),
+  ).toBeVisible();
+  const row = page.locator('[data-kind="unlisted-recordings"]');
+  const live = row.getByRole('group', {
+    name: /^Browser recording: Recording · 0:\d\d$/,
+  });
+  await expect(live).toBeVisible();
+  const stop = live.getByRole('button', { name: 'Stop', exact: true });
+  await expect(stop).toBeVisible();
+  await closeBrowserPane(page);
+  await everywhere(page, info, 'recording-unlisted', () =>
+    live.scrollIntoViewIfNeeded(),
+  );
+
+  // Stopped, it is saved to the chat's files and leaves the foot of the chat.
+  await stop.click();
+  await expect(row).toHaveCount(0);
 });

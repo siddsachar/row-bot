@@ -38,6 +38,7 @@ export function MemorySavedCard({
   const [current, setCurrent] = useState<{
     exists: boolean;
     subject: string;
+    revision: string;
   } | null>(null);
   const [state, setState] = useState<'idle' | 'busy' | 'forgotten'>('idle');
   const [note, setNote] = useState('');
@@ -50,9 +51,13 @@ export function MemorySavedCard({
       (detail) => {
         if (abort.signal.aborted || !detail) return;
         if (detail.availability === 'missing')
-          setCurrent({ exists: false, subject: '' });
+          setCurrent({ exists: false, subject: '', revision: '' });
         else if (detail.availability === 'available')
-          setCurrent({ exists: true, subject: detail.subject });
+          setCurrent({
+            exists: true,
+            subject: detail.subject,
+            revision: detail.revision,
+          });
       },
       () => undefined,
     );
@@ -62,7 +67,8 @@ export function MemorySavedCard({
   const gone = state === 'forgotten' || current?.exists === false;
   const canUndo =
     action === 'added' &&
-    Boolean(controller && conversation && messageId) &&
+    // Undo forgets the memory this chip shows, so it waits until that is read.
+    Boolean(controller && conversation && messageId && current?.revision) &&
     !gone;
 
   async function redo() {
@@ -80,7 +86,10 @@ export function MemorySavedCard({
         notify(result.message);
         return;
       }
-      setState('forgotten');
+      // Its copy is gone, so Redo is too; read again what is saved now.
+      setState('idle');
+      setCurrent({ exists: false, subject: '', revision: '' });
+      setReload((value) => value + 1);
       setNote(result?.message ?? '');
     } catch (cause) {
       setState('forgotten');
@@ -88,13 +97,14 @@ export function MemorySavedCard({
     }
   }
   async function undo() {
-    if (!controller || !conversation || state === 'busy') return;
+    if (!controller || !conversation || !current || state === 'busy') return;
     setState('busy');
     setNote('');
     try {
       const result = await controller.forgetSavedMemory(
         conversation,
         messageId,
+        current.revision,
       );
       if (result?.status === 'forgotten') {
         setState('forgotten');
@@ -106,7 +116,9 @@ export function MemorySavedCard({
         return;
       }
       setState('idle');
-      if (result?.status === 'gone') setCurrent({ exists: false, subject: '' });
+      if (result?.status === 'gone')
+        setCurrent({ exists: false, subject: '', revision: '' });
+      if (result?.status === 'changed') setReload((value) => value + 1);
       setNote(result?.message ?? "This memory can't be undone.");
     } catch (cause) {
       setState('idle');
@@ -178,7 +190,7 @@ export function MemorySavedCard({
         </p>
       )}
       {editing && owner && (
-        <ChipEditor
+        <MemoryEditor
           owner={owner}
           onClosed={() => setEditing(false)}
           onMutation={() => setReload((value) => value + 1)}
@@ -188,8 +200,8 @@ export function MemorySavedCard({
   );
 }
 
-/** The editor this chip opened: one dialog, gone again once it closes. */
-function ChipEditor({
+/** The editor a chip or a used memory opened: one dialog, gone again once it closes. */
+export function MemoryEditor({
   owner,
   onClosed,
   onMutation,
