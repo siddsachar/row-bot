@@ -266,6 +266,23 @@ it('starts a new workflow from a seed and saves it through the same create (B4)'
   );
 });
 
+it('keeps saying Saving… until what follows the save has finished', async () => {
+  const after = deferred<void>();
+  const callbacks = props({ onSaved: vi.fn(() => after.promise) });
+  render(<TaskEditor {...callbacks} />);
+  fillNew();
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: 'Save workflow' })),
+  );
+  expect(callbacks.onSaved).toHaveBeenCalledOnce();
+  expect(screen.getByRole('button', { name: 'Saving…' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+  await act(async () => after.resolve());
+  expect(
+    screen.getByRole('button', { name: 'Save workflow' }),
+  ).not.toBeDisabled();
+});
+
 it('saves [] for in-app only once the defaults are unticked', async () => {
   const callbacks = props({ deliveryChannels: channels });
   render(<TaskEditor {...callbacks} />);

@@ -81,7 +81,7 @@ def test_each_area_has_its_size_summed_in_the_background_and_nothing_counted_twi
 
     # The chats and memory the app keeps count as chats; the backup and the copy before a change, as backups.
     assert sizes == {"chats": 150 + databases, "models": 4096, "learning": 220, "sandboxes": 0, "videos": 0, "backups": 37,
-                     "logs": 10, "duplicates": 0}
+                     "logs": 10, "documents": 0, "duplicates": 0}
 
 
 def test_free_up_shows_what_goes_then_deletes_only_that(folders):
@@ -171,3 +171,53 @@ def test_open_folder_opens_only_the_areas_own_folder_in_the_file_manager(folders
         missing = client.post(f"{STORAGE}/areas/videos/open", headers={**headers, "Idempotency-Key": str(uuid4())})
         assert missing.json() == {"status": "not_found"}
     assert opened == [workspace]
+
+
+def test_document_processing_copies_are_set_aside_then_put_back_or_deleted(folders):
+    """R11: Free up sets the copies aside for 30 days and lists them; a recovery copy goes only when ticked; each can
+    be put back, and Delete now deletes what is held."""
+    from tests.subsystem.data.test_document_copies import _folder, _job, _removal
+
+    from row_bot.document_jobs import DocumentJobService
+
+    data, _workspace = folders
+    service = DocumentJobService(data)
+    finished = _folder(service.root / "work" / _job(service, "completed", record=True), 300)
+    recovery = _folder(service.root / "retired" / _removal(service, uuid4().hex, "complete"), 50)
+    client, _service, _active = client_app()
+    with client:
+        _proof, headers = _native_proof(client)
+        client.get(STORAGE, headers=headers)
+        sizes = {area["area_id"]: area["size_bytes"] for area in client.get(STORAGE, headers=headers).json()["areas"]}
+        assert sizes["documents"] == 350
+        plan = client.get(f"{STORAGE}/areas/documents/free-up", headers=headers).json()
+        assert plan["sets_aside"] is True and plan["held"] == []
+        assert [(item["kind"], item["words"], item["size_bytes"], item["optional"]) for item in plan["goes"]] == [
+            ("finished", "1 processing copy of a finished document", 300, False),
+            ("recovery", "1 recovery copy of a removed document", 50, True)]
+
+        mutation = {**headers, "Idempotency-Key": str(uuid4())}
+        done = client.post(f"{STORAGE}/areas/documents/free-up", headers=mutation, json={"include": []})
+        assert done.status_code == 200, done.text
+        assert [item["kind"] for item in done.json()["goes"]] == ["finished"]
+        assert not finished.exists() and recovery.is_dir()
+        (held,) = done.json()["held"]
+        assert held["size_bytes"] == 300 and held["deleted_on"] == done.json()["deleted_on"]
+
+        back = client.post(f"{STORAGE}/areas/documents/held/put-back", json={"hold_id": held["hold_id"]},
+                           headers={**headers, "Idempotency-Key": str(uuid4())})
+        assert back.status_code == 200, back.text
+        assert back.json()["outcome"] == "restored" and back.json()["held"] == [] and finished.is_dir()
+
+        client.post(f"{STORAGE}/areas/documents/free-up", json={"include": ["recovery"]},
+                    headers={**headers, "Idempotency-Key": str(uuid4())})
+        deleted = client.post(f"{STORAGE}/areas/documents/held/delete",
+                              headers={**headers, "Idempotency-Key": str(uuid4())})
+        assert deleted.json()["outcome"] == "deleted" and deleted.json()["held"] == []
+        assert not finished.exists() and not recovery.exists()
+
+        refused = client.post(f"{STORAGE}/areas/logs/held/delete", headers={**headers, "Idempotency-Key": str(uuid4())})
+        assert refused.status_code == 404
+        bad = client.post(f"{STORAGE}/areas/documents/held/put-back", json={"hold_id": "../../x"},
+                          headers={**headers, "Idempotency-Key": str(uuid4())})
+        assert bad.status_code == 422

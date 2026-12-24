@@ -5,6 +5,7 @@ import {
   type AppearancePreference,
   type ProjectCreateRequest,
   type ProjectUpdateRequest,
+  type StorageFreeUpRequest,
 } from '../../../contracts/client-platform/v1/typescript/client';
 import { aborted, clientError, failureStatus } from './errors';
 import { LiveUpdates } from './live-updates';
@@ -3448,8 +3449,9 @@ export class ClientController {
   /** What conversations wait for (5.3.1); a stopped one starts nothing. */
   waits = (signal?: AbortSignal) =>
     this.query(() => this.transport.waits?.(signal));
-  stopWait = (waitId: string) =>
-    this.query(() => this.transport.stopWait?.(waitId));
+  /** *keepalive*: it still reaches the server if the page goes away meanwhile. */
+  stopWait = (waitId: string, keepalive = false) =>
+    this.query(() => this.transport.stopWait?.(waitId, keepalive));
   /** A watch's Pause, Resume, Check now and Extend; /watch with no model call (B4). */
   controlWatch = (waitId: string, body: import('./types').WatchControl) =>
     this.query(() => this.transport.controlWatch?.(waitId, body));
@@ -3563,8 +3565,12 @@ export class ClientController {
     this.query(() => this.transport.storage?.(signal));
   planStorageFreeUp = (area: string, signal?: AbortSignal) =>
     this.query(() => this.transport.planStorageFreeUp?.(area, signal));
-  freeUpStorage = (area: string) =>
-    this.query(() => this.transport.freeUpStorage?.(area));
+  freeUpStorage = (area: string, include?: StorageFreeUpRequest['include']) =>
+    this.query(() => this.transport.freeUpStorage?.(area, include));
+  putBackStorageHeld = (area: string, holdId: string) =>
+    this.query(() => this.transport.putBackStorageHeld?.(area, holdId));
+  deleteStorageHeld = (area: string) =>
+    this.query(() => this.transport.deleteStorageHeld?.(area));
   openStorageFolder = (area: string) =>
     this.query(() => this.transport.openStorageFolder?.(area));
   /** The Python installed for the person's code (L3-5). */
@@ -3645,6 +3651,9 @@ export class ClientController {
       return this.transport.setHourlyConnectionChecks(enabled, signal);
     });
   /** Install stats (N6): Settings › System › Privacy, the only place they show. */
+  /** Copy diagnostics (P2-10): shown first, then only ever copied. */
+  diagnosticsCopy = (signal?: AbortSignal) =>
+    this.query(() => this.transport.diagnosticsCopy?.(signal));
   installCount = (signal?: AbortSignal) =>
     this.query(() => this.transport.installCount?.(signal));
   chooseInstallCount = (enabled: boolean) =>

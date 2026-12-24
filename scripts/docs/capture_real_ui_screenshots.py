@@ -386,7 +386,7 @@ def _validate_image(path: Path, shot: dict[str, Any]) -> list[str]:
             dimension_policy = str(shot.get("dimension_policy") or "viewport")
             minimum = MINIMUM_VIEWPORTS.get(viewport_name, MINIMUM_VIEWPORTS["desktop"])
             minimum_size = (int(minimum["width"]), int(minimum["height"]))
-            if dimension_policy == "flexible":
+            if dimension_policy in {"flexible", "cropped"}:
                 if width < minimum_size[0] or height < minimum_size[1]:
                     errors.append(
                         f"image dimensions {width}x{height} are below the {viewport_name} "
@@ -517,6 +517,25 @@ def _run_action(page, action: dict[str, Any], base_url: str) -> None:
         raise ValueError(f"Unsupported screenshot action: {action}")
 
 
+def _crop_clip(page, shot: dict[str, Any], width: int, height: int) -> dict[str, float] | None:
+    """The part of the window a shot shows: every ``crop_selector`` match, with ``crop_margin`` around them.
+
+    The text it illustrates stays readable at docs width; such a shot needs ``dimension_policy: cropped``.
+    """
+    selector = str(shot.get("crop_selector") or "")
+    if not selector:
+        return None
+    boxes = [box for box in (item.bounding_box() for item in page.locator(selector).all()) if box]
+    if not boxes:
+        raise RuntimeError(f"crop_selector {selector!r} matched nothing visible")
+    margin = float(shot.get("crop_margin") or 32)
+    left = max(0.0, min(box["x"] for box in boxes) - margin)
+    top = max(0.0, min(box["y"] for box in boxes) - margin)
+    right = min(float(width), max(box["x"] + box["width"] for box in boxes) + margin)
+    bottom = min(float(height), max(box["y"] + box["height"] for box in boxes) + margin)
+    return {"x": left, "y": top, "width": right - left, "height": bottom - top}
+
+
 def _capture_one(
     browser,
     port: int,
@@ -582,11 +601,13 @@ def _capture_one(
             except Exception:
                 pass
         raw_output.parent.mkdir(parents=True, exist_ok=True)
+        clip = _crop_clip(page, shot, frame["width"] // scale, frame["height"] // scale)
         page.screenshot(
             path=str(raw_output),
             animations="disabled",
             full_page=False,
             mask=masks,
+            **({"clip": clip} if clip else {}),
             # A mask hides a value no capture may publish (a local path); its
             # colour can match the field it covers.
             **({"mask_color": str(shot["mask_color"])} if shot.get("mask_color") else {}),
@@ -918,8 +939,9 @@ def capture(
 def _seed_profile(shot: dict[str, Any], scenario: str) -> str:
     """The demo profile a screenshot is captured against."""
 
-    if str(shot.get("scenario") or "") == "first-run":
-        return "first-run"
+    own = str(shot.get("scenario") or "")
+    if own in {"first-run", "projects"}:  # Their own world: a first start, or the quiet Projects world.
+        return own
     normalized = str(scenario or "full").strip().lower()
     return "full" if normalized in {"all", "full", "first-run"} else normalized
 

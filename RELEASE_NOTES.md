@@ -2,6 +2,33 @@
 
 ---
 
+## v5.6.0 - Projects
+
+Row-Bot 5.6 adds projects: related chats share instructions, the settings new chats start with and memory, and
+one chat can run a whole project.
+
+### Projects
+
+- **Projects in the sidebar** - group related chats in **Projects**. Make one with **New project**, then start chats
+  in it from its page, or move chats in with **Move to project…** in a chat's menu, by dragging, or several at once
+  from the Library. On a phone, projects are chips above the chats.
+- **Instructions for every chat** - a project's instructions reach every chat in it, and new chats start with its
+  model, agent, approval level and code folder. Chats already in it keep their own settings.
+- **Memory that stays with the project** - what Row-Bot learns in a project's chats is recalled there, never in
+  another project's chats. What it knows about you stays general memory, and chats outside projects recall
+  everything as before. Knowledge filters memories by project, and **Move to general memory** shares one with every
+  chat. To keep a chat out of memory, make it incognito, in a project or not.
+- **Run a project from one chat** - **Run from one chat** makes a coordinator chat that plans the work and starts
+  the other chats, with a board on the project's page showing each chat's state, time and tokens.
+- **Find and organise** - search a project's chats and messages from its page, filter the Library by project, give
+  a workflow a project so its runs land there, and use `/project` in a chat app to show or change a conversation's
+  project. Archive a project to set it aside; delete it with **Undo**, keeping its chats unless you choose otherwise.
+- **Going back to 5.5.2 keeps everything** - if Row-Bot goes back to 5.5.2, every chat, memory, document and
+  workflow is still there, but 5.5.2 doesn't show projects and recalls every memory in every chat, as 5.5 always
+  did. Back on 5.6, each chat is in its project again and project memories stay with their project.
+
+---
+
 ## v5.5.2 - Buddy Shows Where Row-Bot Works, Computer Use That Really Types, And Easier Connections
 
 Row-Bot 5.5.2 lets you see what it does on your computer. When it uses an app, Buddy shows where it will click before

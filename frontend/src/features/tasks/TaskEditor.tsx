@@ -52,7 +52,8 @@ export interface TaskEditorProps {
     expectedRevision: string,
     fields: TaskEditableFields,
   ) => Promise<TaskSaveResult>;
-  onSaved: (task: TaskEditorSnapshot) => void;
+  /** Saving… shows until what it returns settles. */
+  onSaved: (task: TaskEditorSnapshot) => void | Promise<unknown>;
   onCancel: () => void;
   /** The configured channels; `selected` marks the workflow defaults. */
   deliveryChannels?: ReadonlyArray<{
@@ -270,7 +271,7 @@ export default function TaskEditor({
       setFields(next.task.fields);
       session.clean('Saved task. No workflow was run.');
       if (epoch.current === ticket) {
-        onSaved(next.task);
+        await onSaved(next.task);
         after?.();
       }
     } catch (cause) {

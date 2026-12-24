@@ -397,6 +397,8 @@ COMMANDS: dict[str, CommandSpec] = {
     "browser-firefox": _engine_smoke("firefox", BROWSER_SMOKE_SPECS),
     "browser-webkit": _engine_smoke("webkit", BROWSER_SMOKE_SPECS),
     "browser-budgets": _browser("browser-budgets", "--project=chromium-desktop", *_specs(*BROWSER_BUDGET_SPECS)),
+    # The phone's pixel baselines (the other budgets are desktop budgets).
+    "browser-budgets-phone": _browser("browser-budgets-phone", "--project=chromium-phone", *_specs("polish-snapshots")),
 }
 
 
@@ -422,7 +424,7 @@ TIER_COMMANDS: dict[str, tuple[str, ...]] = {
     ),
     "browser-firefox": ("browser-firefox",),
     "browser-webkit": ("browser-webkit",),
-    "browser-budgets": ("browser-budgets",),
+    "browser-budgets": ("browser-budgets", "browser-budgets-phone"),
     "app-smoke": ("app-smoke",),
     # What the Linux PR lane runs, in one local command.
     "pr": (*QUALITY, "client-foundation", "runtime-deps", "python", "app-smoke"),

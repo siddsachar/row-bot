@@ -1,0 +1,22 @@
+{
+  "additionalProperties": false,
+  "description": "Free up: the optional kinds the person ticked (the recovery copies of removed documents).",
+  "properties": {
+    "include": {
+      "items": {
+        "enum": [
+          "finished",
+          "removed",
+          "interrupted",
+          "recovery"
+        ],
+        "type": "string"
+      },
+      "maxItems": 4,
+      "title": "Include",
+      "type": "array"
+    }
+  },
+  "title": "StorageFreeUpRequest",
+  "type": "object"
+}
