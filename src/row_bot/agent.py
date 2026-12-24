@@ -9955,6 +9955,7 @@ def _resume_invoke_agent_graph(enabled_tool_names: list[str], config: dict, appr
     enter_graph_run(agent, Command(resume=resume_val), config)  # the checkpointed turn's budget
 
     _learning_begin_turn(config.get("configurable"), resumed=True)  # closed by resume_invoke_agent
+    _current_stop_event_var.set(stop_event)
     try:
         for _event in agent.stream(
             Command(resume=resume_val),

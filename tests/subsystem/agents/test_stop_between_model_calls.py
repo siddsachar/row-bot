@@ -70,6 +70,35 @@ def test_a_stop_just_before_a_model_call_ends_the_turn_without_it(monkeypatch):
     assert [kind for kind, _ in events if kind == "error"] == [] and _words(events) == []
 
 
+def test_a_step_resumed_after_a_card_checks_the_stop_before_its_model_call_too(monkeypatch):
+    """A workflow step or a sub-agent, which goes on through ``resume_invoke_agent``."""
+    from row_bot.tools import approval_gate
+
+    @tool
+    def delete_file(path: str) -> str:
+        """Delete one of the person's files (asks first)."""
+        return approval_gate.gate_action({"tool": "delete_file", "label": "Delete a file",
+                                          "description": f"Delete {path}"}) or f"Deleted {path}."
+
+    stop = threading.Event()
+    model = ScriptedModel(responses=[asks(call("delete_file", "d1", path="old.txt")), says("after the stop")], seen=[])
+    turns = AgentTurns(monkeypatch, model, [delete_file])
+    [asked] = [payload for kind, payload in turns.send("Delete old.txt.") if kind == "interrupt"]
+    hand_over = agent_module._AgentModelCall.__call__
+
+    def stopped_as_it_starts(self, state, runtime=None):
+        stop.set()
+        return hand_over(self, state, runtime)
+
+    monkeypatch.setattr(agent_module._AgentModelCall, "__call__", stopped_as_it_starts)
+
+    with pytest.raises(agent_module.TaskStoppedError):
+        turns.agent.resume_invoke_agent([], turns.config, True, interrupt_ids=[item["__interrupt_id"] for item in asked],
+                                        stop_event=stop)
+
+    assert len(model.seen) == 1
+
+
 def test_a_tool_call_that_couldnt_be_parsed_isnt_asked_for_again_after_a_stop(monkeypatch):
     stop = threading.Event()
     model = _StoppedDuring(responses=[says("after the stop")], seen=[], stop=stop, during=1,
