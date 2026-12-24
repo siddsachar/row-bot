@@ -355,6 +355,31 @@ def test_running_the_dream_cycle_needs_it_on(profile, level, person):
     assert person["cards"] == []
 
 
+@pytest.mark.parametrize(("setting", "after", "verb", "doing", "declined"), [
+    ("run_dream_cycle", "Run the Dream Cycle now", "Run", "Running the Dream Cycle…", "The Dream Cycle didn't run."),
+    ("open_logs", "Open Row-Bot's log folder", "Open", "Opening the log folder…", "The log folder wasn't opened."),
+])
+def test_an_action_is_asked_as_itself_and_says_in_its_words_when_declined(profile, level, person, setting, after,
+                                                                         verb, doing, declined):
+    person["answer"] = False
+
+    answer = self_settings.change(setting, "now")
+
+    [card] = person["cards"]
+    assert card["change"]["before"] == "" and card["change"]["after"] == after
+    assert card["change"]["action"] == {"verb": verb, "doing": doing, "declined": declined}
+    assert answer == declined  # What the card says is what Row-Bot hears: nothing ran.
+
+
+def test_a_setting_change_carries_no_action(profile, level, person):
+    person["answer"] = False
+
+    self_settings.change("dream_window", "2-6")
+    self_settings.change("dream_cycle", "off")
+
+    assert [card["change"].get("action") for card in person["cards"]] == [None, None]
+
+
 def test_settings_lists_what_row_bot_can_change_and_what_it_never_does(profile):
     text = self_settings.describe()
 

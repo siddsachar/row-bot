@@ -5423,7 +5423,13 @@ export type SearchHit = {
   "row_id"?: string | null;
   "title": string;
 };
+export type SettingAction = {
+  "declined": string;
+  "doing": string;
+  "verb": string;
+};
 export type SettingChange = {
+  "action"?: SettingAction | null;
   "after": string;
   "before"?: string;
   "href"?: string;
@@ -20447,10 +20453,23 @@ const wireDefs: Record<string, any> = {
 "title": "SearchHit",
 "type": "object",
 },
+"SettingAction": {
+"additionalProperties": false,
+"description": "An action Row-Bot would take (no 'before'): its card asks \"{after}?\" with this verb, and says these.",
+"properties": {
+"declined": {"maxLength":240,"minLength":1,"title":"Declined","type":"string"},
+"doing": {"maxLength":160,"minLength":1,"title":"Doing","type":"string"},
+"verb": {"maxLength":40,"minLength":1,"title":"Verb","type":"string"},
+},
+"required": ["declined","doing","verb"],
+"title": "SettingAction",
+"type": "object",
+},
 "SettingChange": {
 "additionalProperties": false,
 "description": "A change to one of Row-Bot's settings, in words: the row's name, where it is, what it was and becomes.",
 "properties": {
+"action": {"anyOf":[{"$ref":"#/$defs/SettingAction"},{"type":"null"}],"default":null},
 "after": {"maxLength":240,"minLength":1,"title":"After","type":"string"},
 "before": {"default":"","maxLength":240,"title":"Before","type":"string"},
 "href": {"default":"","maxLength":200,"pattern":"^(/settings/[A-Za-z0-9/?=&#._:-]{0,189})?$","title":"Href","type":"string"},

@@ -72,6 +72,16 @@ class Value:
 
 
 @dataclass(frozen=True)
+class Action:
+    """How an action's card reads (a change with no 'before': run, open, restart): its button and its status.
+
+    Each action says it in its own words; a change without one reads as a setting change ("Change …?")."""
+
+    verb: str  # The card's button: "Run", "Open", "Restart".
+    doing: str  # Its status once the person agrees: "Running the Dream Cycle…".
+
+
+@dataclass(frozen=True)
 class Change:
     """A checked change, ready for its approval."""
 
@@ -88,6 +98,8 @@ class Change:
     cancelled: str
     setup: dict | None = None
     question: str = ""  # A download's card asks this, as Row-Bot's other download cards do.
+    # An action's card asks "{after}?" with this verb, and shows *cancelled* when the person declines.
+    action: Action | None = None
 
 
 @dataclass(frozen=True)
@@ -127,11 +139,11 @@ def _switch(on: bool) -> Value:
 
 
 def _change(setting: Setting, before: Value | None, after: Value, apply: Callable[[], str], *,
-            title: str = "", description: str = "", cancelled: str = "") -> Change:
+            title: str = "", description: str = "", cancelled: str = "", action: Action | None = None) -> Change:
     words = f"{before.words} → {after.words}" if before is not None else after.words
     return Change(setting.id, setting.label, setting.where, setting.href, before, after, setting.tier,
                   title or f"Change {setting.label}", description or f"{setting.label}: {words}", apply,
-                  cancelled or f"{setting.label} wasn't changed.")
+                  cancelled or f"{setting.label} wasn't changed.", action=action)
 
 
 # ── Saving through the Settings service (the same validation and write as the Settings page) ────
@@ -627,9 +639,9 @@ def _prepare_run_dream(setting: Setting, value: str) -> Change:
         threading.Thread(target=run, name="manual-dream-cycle", daemon=True).start()
         return "Dream cycle started in background. It may take a few minutes to complete."
 
-    return _change(setting, None, Value("now", "Run now"), apply, title="Run the Dream Cycle now",
+    return _change(setting, None, Value("now", "Run the Dream Cycle now"), apply, title="Run the Dream Cycle now",
                    description="Tidy up memory now instead of waiting for its hours.",
-                   cancelled="Dream cycle run cancelled.")
+                   cancelled="The Dream Cycle didn't run.", action=Action("Run", "Running the Dream Cycle…"))
 
 
 def _log_now() -> Value:
@@ -1179,9 +1191,10 @@ def _prepare_open_logs(setting: Setting, value: str) -> Change:
         _run_system_action("logging.open")
         return "Opened Row-Bot's log folder."
 
-    return _change(setting, None, Value("now", "Open the log folder"), apply, title="Open Row-Bot's log folder",
+    return _change(setting, None, Value("now", "Open Row-Bot's log folder"), apply,
+                   title="Open Row-Bot's log folder",
                    description="Open the folder with Row-Bot's logs on this computer.",
-                   cancelled="The log folder wasn't opened.")
+                   cancelled="The log folder wasn't opened.", action=Action("Open", "Opening the log folder…"))
 
 
 # ── Phone notifications (saved by the push store, as Settings › Devices does) ──
@@ -1785,6 +1798,9 @@ def approval_payload(change: Change) -> dict:
     payload["change"] = {"label": change.label, "where": change.where, "href": change.href,
                          "before": change.before.words if change.before else "", "after": change.after.words,
                          "tier": change.tier}
+    if change.action:  # Asked as the action it is: "{after}?", its verb, and what it says either way.
+        payload["change"]["action"] = {"verb": change.action.verb, "doing": change.action.doing,
+                                       "declined": change.cancelled}
     if change.setup:
         payload["setup"] = change.setup
     return payload
