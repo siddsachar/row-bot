@@ -392,8 +392,7 @@ for (const phone of PHONES)
         ).toBeVisible({ timeout: 30_000 });
         test.skip(await noWebgl.isVisible(), 'No WebGL in this browser');
         await expect(page.getByText(/^Showing 150 of 3\d\d mem/)).toBeVisible();
-        await assertNoOverflow(page);
-        await screenshot(page, info, `phone-memory-graph-${width}`);
+        await bothLooks(page, info, `phone-memory-graph-${width}`);
 
         // The pointer turns to a hand over a memory: tap there.
         const canvas = page.locator('.knowledge-network-canvas');
@@ -422,8 +421,7 @@ for (const phone of PHONES)
         await expect(
           sheet.getByRole('region', { name: 'Where it was used' }),
         ).toBeVisible();
-        await assertNoOverflow(page);
-        await screenshot(page, info, `phone-memory-graph-sheet-${width}`);
+        await bothLooks(page, info, `phone-memory-graph-sheet-${width}`);
         const last = sheet.getByRole('button', { name: 'Delete', exact: true });
         await last.scrollIntoViewIfNeeded();
         for (const name of ['Edit', 'Links and replacement', 'Archive'])
@@ -431,7 +429,7 @@ for (const phone of PHONES)
             sheet.getByRole('button', { name, exact: true }),
           ).toBeInViewport({ ratio: 1 });
         await expect(last).toBeInViewport({ ratio: 1 });
-        await screenshot(page, info, `phone-memory-graph-sheet-end-${width}`);
+        await bothLooks(page, info, `phone-memory-graph-sheet-end-${width}`);
         await page.goBack();
         await expect(sheet).toBeHidden();
 
