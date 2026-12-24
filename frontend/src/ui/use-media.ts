@@ -53,3 +53,21 @@ export function fitField(
   field.style.height = 'auto';
   field.style.height = `${Math.min(max, Math.max(min, field.scrollHeight))}px`;
 }
+
+/**
+ * The width a stable scrollbar gutter (`scrollbar-gutter: stable`) reserves
+ * here: 0 where scrollbars overlay the content (macOS by default, phones).
+ * Read from a probe of its own, for such a scroller that is hidden and so
+ * measures 0. A gutter, not a scrollbar: a browser that hides scrollbars
+ * still reserves the gutter.
+ */
+export function stableGutterWidth(): number {
+  if (typeof document === 'undefined' || !document.body) return 0;
+  const probe = document.createElement('div');
+  probe.style.cssText =
+    'position:absolute;top:-200px;width:100px;height:100px;overflow-y:auto;scrollbar-gutter:stable;visibility:hidden';
+  document.body.append(probe);
+  const width = probe.offsetWidth - probe.clientWidth;
+  probe.remove();
+  return width;
+}

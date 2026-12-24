@@ -287,6 +287,14 @@ export class HttpTransport implements ClientTransport {
   knowledgeEntityDetail(entity: string, signal?: AbortSignal) {
     return wire.getSavedEntityDetail(this.base, this.session(), entity, signal);
   }
+  knowledgeEntityProvenance(entity: string, signal?: AbortSignal) {
+    return wire.getSavedEntityProvenance(
+      this.base,
+      this.session(),
+      entity,
+      signal,
+    );
+  }
   knowledgeRecalls(signal?: AbortSignal) {
     return wire.getKnowledgeRecalls(this.base, this.session(), signal);
   }
@@ -2458,6 +2466,32 @@ export class HttpTransport implements ClientTransport {
     signal?: AbortSignal,
   ) {
     return wire.undoSettingChange(
+      this.base,
+      this.session(),
+      conversation,
+      body,
+      signal,
+    );
+  }
+  forgetSavedMemory(
+    conversation: string,
+    body: wire.SavedMemoryUndoRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.forgetSavedMemory(
+      this.base,
+      this.session(),
+      conversation,
+      body,
+      signal,
+    );
+  }
+  restoreSavedMemory(
+    conversation: string,
+    body: wire.SavedMemoryUndoRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.restoreSavedMemory(
       this.base,
       this.session(),
       conversation,

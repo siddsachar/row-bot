@@ -1006,4 +1006,87 @@ describe('on a phone (D10)', () => {
     fireEvent.click(within(toolbar).getByRole('button', { name: 'Done' }));
     expect(onSelectingChange).toHaveBeenCalledWith(false);
   });
+
+  it('filters by project from a button beside the search, archived ones marked, and one tap shows every chat (P11)', async () => {
+    onPhone();
+    const user = userEvent.setup();
+    const transport = new FixtureTransport({ conversationCount: 4 });
+    const project = (id: string, name: string, archived = false) => ({
+      id,
+      name,
+      icon: 'pen',
+      colour: 'green' as const,
+      description: '',
+      instructions: '',
+      defaults: {},
+      revision: '1',
+      created_at: '2026-12-01T09:00:00',
+      updated_at: '2026-12-01T09:00:00',
+      archived,
+      chat_count: 1,
+      last_used_at: '2026-12-01T09:00:00',
+    });
+    transport.projectsData.push(
+      project('p-garden', 'Garden'),
+      project('p-old', 'Old notes', true),
+    );
+    // Not conversation-3: an earlier test leaves it waiting out its Undo.
+    const [first, second, , third] = transport.conversations;
+    first.project_id = 'p-garden';
+    second.project_id = 'p-old';
+    const controller = new ClientController(transport, () => 1);
+    clients.push(controller);
+    await controller.start();
+    render(
+      <MemoryRouter initialEntries={['/library']}>
+        <RuntimeContext.Provider
+          value={{ controller, platform: createFakePlatform() }}
+        >
+          <OverlayProvider>
+            <ConversationLibrary />
+          </OverlayProvider>
+        </RuntimeContext.Provider>
+      </MemoryRouter>,
+    );
+    const titles = [first.title, second.title, third.title];
+    const chats = () =>
+      screen
+        .getAllByRole('link', {
+          name: (name) => titles.some((title) => name.startsWith(title)),
+        })
+        .map((link) =>
+          titles.find((title) => link.textContent?.startsWith(title)),
+        );
+    await waitFor(() => expect(chats()).toHaveLength(3));
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Project: All projects' }),
+    );
+    expect(
+      screen.getAllByRole('menuitem').map((entry) => entry.textContent),
+    ).toEqual(['All projects', 'No project', 'Garden', 'Old notes (archived)']);
+    await user.click(screen.getByRole('menuitem', { name: 'Garden' }));
+    await waitFor(() => expect(chats()).toEqual([first.title]));
+    expect(screen.getByText('In Garden')).toBeVisible();
+    expect(
+      screen.getByRole('button', { name: 'Project: Garden' }),
+    ).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: 'Project: Garden' }));
+    await user.click(
+      screen.getByRole('menuitem', { name: 'Old notes (archived)' }),
+    );
+    await waitFor(() => expect(chats()).toEqual([second.title]));
+    await user.click(
+      screen.getByRole('button', { name: 'Project: Old notes' }),
+    );
+    await user.click(screen.getByRole('menuitem', { name: 'No project' }));
+    await waitFor(() => expect(chats()).toEqual([third.title]));
+
+    await user.click(screen.getByRole('button', { name: 'Show every chat' }));
+    await waitFor(() => expect(chats()).toHaveLength(3));
+    expect(
+      screen.getByRole('button', { name: 'Project: All projects' }),
+    ).toBeVisible();
+  });
 });

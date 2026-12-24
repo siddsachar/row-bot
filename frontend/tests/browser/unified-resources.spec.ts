@@ -369,97 +369,130 @@ test('a deck request gets a design from the assistant, drafted in the next step'
   ).toHaveCount(1);
 });
 
-test('two Decks require an explicit captured write target independent of panel focus', async ({
-  page,
-}, info) => {
-  const conversation = await newConversation(page);
-  for (const [index, name] of [
-    'First target Deck',
-    'Second target Deck',
-  ].entries()) {
-    await openAddResource(page);
-    const setup = page.getByRole('dialog', {
-      name: 'Add resource',
-      exact: true,
-    });
-    if (index)
+test(
+  'two Decks require an explicit captured write target independent of panel focus',
+  { tag: '@phone' },
+  async ({ page }, info) => {
+    const conversation = await newConversation(page);
+    for (const [index, name] of [
+      'First target Deck',
+      'Second target Deck',
+    ].entries()) {
+      await openAddResource(page);
+      const setup = page.getByRole('dialog', {
+        name: 'Add resource',
+        exact: true,
+      });
+      if (index)
+        await setup
+          .getByRole('button', { name: 'Create another', exact: true })
+          .click();
       await setup
-        .getByRole('button', { name: 'Create another', exact: true })
+        .getByRole('textbox', { name: 'Name (optional)', exact: true })
+        .fill(name);
+      await setup
+        .getByRole('button', { name: 'Create Deck', exact: true })
         .click();
-    await setup
-      .getByRole('textbox', { name: 'Name (optional)', exact: true })
-      .fill(name);
-    await setup
-      .getByRole('button', { name: 'Create Deck', exact: true })
-      .click();
-    await expect
-      .poll(
-        async () =>
-          (await conversationState(page, conversation)).conversation
-            .resource_bindings.length,
-      )
-      .toBe(index + 1);
+      await expect
+        .poll(
+          async () =>
+            (await conversationState(page, conversation)).conversation
+              .resource_bindings.length,
+        )
+        .toBe(index + 1);
+      await expect(
+        setup.getByText(/^(Design ready|Code folder ready)$/),
+      ).toBeVisible();
+      await page.keyboard.press('Escape');
+      await leavePanels(page);
+    }
+    const targets = (await conversationState(page, conversation)).conversation
+      .resource_bindings;
+    const first = targets[0].binding_id;
+    if (page.viewportSize()!.width < 768) {
+      // A phone chooses it in + › Chat settings › Work in a folder or design.
+      await page
+        .getByRole('button', { name: 'Add files and more', exact: true })
+        .click();
+      await page.getByRole('menuitem', { name: /^Chat settings/ }).click();
+      const where = page.getByRole('menuitem', {
+        name: /^Work in a folder or design/,
+      });
+      await expect(where).toContainText('Not writing to one');
+      await where.click();
+      await page
+        .getByRole('group', { name: 'Design target', exact: true })
+        .getByRole('menuitemradio', { name: 'First target Deck', exact: true })
+        .click();
+      await expect(page.getByRole('menu')).toHaveCount(0);
+    } else {
+      await expect(
+        page.getByRole('button', { name: 'Design target', exact: true }),
+      ).toContainText('Design · None');
+      await page
+        .getByRole('button', { name: 'Design target', exact: true })
+        .click();
+      await page
+        .getByRole('menuitem', { name: 'First target Deck', exact: true })
+        .click();
+    }
+    await composer(page).fill('target fixture');
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
     await expect(
-      setup.getByText(/^(Design ready|Code folder ready)$/),
+      page.getByText('Captured target is active.', { exact: true }),
     ).toBeVisible();
-    await page.keyboard.press('Escape');
-    await leavePanels(page);
-  }
-  const targets = (await conversationState(page, conversation)).conversation
-    .resource_bindings;
-  const first = targets[0].binding_id;
-  await expect(
-    page.getByRole('button', { name: 'Design target', exact: true }),
-  ).toContainText('Design · None');
-  await page
-    .getByRole('button', { name: 'Design target', exact: true })
-    .click();
-  await page
-    .getByRole('menuitem', { name: 'First target Deck', exact: true })
-    .click();
-  await composer(page).fill('target fixture');
-  await page.getByRole('button', { name: 'Send', exact: true }).click();
-  await expect(
-    page.getByText('Captured target is active.', { exact: true }),
-  ).toBeVisible();
-  const call = (await fixtureState(page)).calls
-    .filter((item) => item.conversation_id === conversation)
-    .at(-1)!;
-  try {
-    expect(call.accepted_binding_ids).toEqual([first]);
-    await (
-      await revealContext(page)
-    )
-      .getByRole('button', { name: 'Second target Deck Design' })
-      .click();
-    await expect(
-      page.getByRole('region', { name: 'Design preview', exact: true }),
-    ).toBeVisible();
-    await releaseProducer(page, call);
-    await expect
-      .poll(
-        async () =>
-          (await fixtureState(page)).calls.find(
-            (item) => item.generation_id === call.generation_id,
-          )?.final_binding_ids,
+    const call = (await fixtureState(page)).calls
+      .filter((item) => item.conversation_id === conversation)
+      .at(-1)!;
+    try {
+      expect(call.accepted_binding_ids).toEqual([first]);
+      await (
+        await revealContext(page)
       )
-      .toEqual([first]);
-    await leavePanels(page);
-    await expect(
-      page.getByRole('button', { name: 'Design target', exact: true }),
-    ).toContainText('First target Deck');
-    await writeEvidence(info, 'two-deck-target-capture', {
-      conversation,
-      targets,
-      acceptedBinding: first,
-      focusedResource: targets[1].resource_id,
-      finalBindings: [first],
-    });
-    await screenshot(page, info, 'explicit-target-after-other-panel-focus');
-  } finally {
-    await releaseProducer(page, call).catch(() => undefined);
-  }
-});
+        .getByRole('button', { name: 'Second target Deck Design' })
+        .click();
+      await expect(
+        page.getByRole('region', { name: 'Design preview', exact: true }),
+      ).toBeVisible();
+      await releaseProducer(page, call);
+      await expect
+        .poll(
+          async () =>
+            (await fixtureState(page)).calls.find(
+              (item) => item.generation_id === call.generation_id,
+            )?.final_binding_ids,
+        )
+        .toEqual([first]);
+      await leavePanels(page);
+      if (page.viewportSize()!.width < 768) {
+        await page
+          .getByRole('button', { name: 'Add files and more', exact: true })
+          .click();
+        await page.getByRole('menuitem', { name: /^Chat settings/ }).click();
+        await expect(
+          page.getByRole('menuitem', { name: /^Work in a folder or design/ }),
+        ).toContainText('First target Deck');
+        await page.keyboard.press('Escape');
+        await page.keyboard.press('Escape');
+        await expect(page.getByRole('menu')).toHaveCount(0);
+      } else {
+        await expect(
+          page.getByRole('button', { name: 'Design target', exact: true }),
+        ).toContainText('First target Deck');
+      }
+      await writeEvidence(info, 'two-deck-target-capture', {
+        conversation,
+        targets,
+        acceptedBinding: first,
+        focusedResource: targets[1].resource_id,
+        finalBindings: [first],
+      });
+      await screenshot(page, info, 'explicit-target-after-other-panel-focus');
+    } finally {
+      await releaseProducer(page, call).catch(() => undefined);
+    }
+  },
+);
 
 test('optional first-draft provider failure preserves the confirmed Deck and never automatically resubmits', async ({
   page,
@@ -736,154 +769,213 @@ test('explicit saved-folder selection reuses its real identity without editing f
   expect(await fixtureResources(page)).toEqual(before);
 });
 
-test('adding a real Deck and saved workspace preserves the live conversation, settings and attachment draft', async ({
-  page,
-}, testInfo) => {
-  const conversation = await newConversation(page);
-  const initial = await conversationState(page, conversation);
-  await composer(page).fill('Keep working while I add resources');
-  await page.getByRole('button', { name: 'Send', exact: true }).click();
-  await expect(
-    page.getByText('Synthetic stream is active.', { exact: true }),
-  ).toBeVisible();
-  const call = (await fixtureState(page)).calls.at(-1)!;
-  try {
-    await composer(page).fill('Unsent multi-resource draft');
-    // Attaching a file lives in the composer's + menu.
-    await page
-      .getByRole('button', { name: 'Add files and more', exact: true })
-      .click();
-    const chooser = page.waitForEvent('filechooser');
-    await page
-      .getByRole('menuitem', { name: 'Attach file', exact: true })
-      .click();
-    await (
-      await chooser
-    ).setFiles({
-      name: 'synthetic-note.txt',
-      mimeType: 'text/plain',
-      buffer: Buffer.from('Synthetic attachment content'),
-    });
+test(
+  'adding a real Deck and saved workspace preserves the live conversation, settings and attachment draft',
+  { tag: '@phone' },
+  async ({ page }, testInfo) => {
+    const conversation = await newConversation(page);
+    const initial = await conversationState(page, conversation);
+    await composer(page).fill('Keep working while I add resources');
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
     await expect(
-      page.getByRole('button', {
-        name: 'Remove synthetic-note.txt',
-        exact: true,
-      }),
+      page.getByText('Synthetic stream is active.', { exact: true }),
     ).toBeVisible();
-    await expect
-      .poll(
-        async () =>
-          (await conversationState(page, conversation)).draft.attachments
-            .length,
-      )
-      .toBe(1);
-    await markWorkspaceIdentity(page);
-    await openAddResource(page);
-    let dialog = page.getByRole('dialog', {
-      name: 'Add resource',
-      exact: true,
-    });
-    await dialog
-      .getByRole('textbox', { name: 'Name (optional)', exact: true })
-      .fill('Phase 3 review Deck');
-    await dialog
-      .getByRole('button', { name: 'Create Deck', exact: true })
-      .click();
-    await expect
-      .poll(
-        async () =>
-          (await conversationState(page, conversation)).conversation
-            .resource_bindings.length,
-      )
-      .toBe(1);
-    await expect(
-      dialog.getByText(/^(Design ready|Code folder ready)$/),
-    ).toBeVisible();
-    await page.keyboard.press('Escape');
-    if (page.viewportSize()!.width < 1024)
+    const call = (await fixtureState(page)).calls.at(-1)!;
+    try {
+      await composer(page).fill('Unsent multi-resource draft');
+      // Attaching a file lives in the composer's + menu: Files on a phone's
+      // sheet, beside Camera and Photos.
       await page
-        .getByRole('button', { name: 'Back to conversation', exact: true })
+        .getByRole('button', { name: 'Add files and more', exact: true })
         .click();
-    await assertWorkspaceIdentity(page);
-    await expect(composer(page)).toHaveValue('Unsent multi-resource draft');
-
-    await openAddResource(page);
-    dialog = page.getByRole('dialog', { name: 'Add resource', exact: true });
-    await dialog
-      .getByRole('button', { name: 'Create another', exact: true })
-      .click();
-    await dialog
-      .getByRole('radio', { name: 'Code folder', exact: true })
-      .click();
-    await dialog
-      .getByRole('radio', { name: 'Open saved', exact: true })
-      .click();
-    await dialog
-      .getByRole('button', {
-        name: `Phase 1 workspace Resource ID: ${(await fixtureResources(page)).workspace_id}`,
-        exact: true,
-      })
-      .click();
-    await dialog
-      .getByRole('button', { name: 'Add to this conversation', exact: true })
-      .click();
-    await expect
-      .poll(
-        async () =>
-          (await conversationState(page, conversation)).conversation
-            .resource_bindings.length,
-      )
-      .toBe(2);
-    await expect(
-      dialog.getByText(/^(Design ready|Code folder ready)$/),
-    ).toBeVisible();
-    await page.keyboard.press('Escape');
-    if (page.viewportSize()!.width < 1024)
+      const chooser = page.waitForEvent('filechooser');
       await page
-        .getByRole('button', { name: 'Back to conversation', exact: true })
+        .getByRole('menuitem', {
+          name: page.viewportSize()!.width < 768 ? 'Files' : 'Attach file',
+          exact: true,
+        })
         .click();
-    await assertWorkspaceIdentity(page);
-    await expect(page).toHaveURL(
-      new RegExp(`/app-v2/conversations/${conversation}$`),
-    );
-    await expect(composer(page)).toHaveValue('Unsent multi-resource draft');
-    await expect(
-      page.getByRole('button', {
-        name: 'Remove synthetic-note.txt',
-        exact: true,
-      }),
-    ).toBeVisible();
-    const bound = await conversationState(page, conversation);
-    expect(bound.workspace.controls).toEqual(initial.workspace.controls);
-    expect(
-      bound.conversation.resource_bindings.map((item) => item.kind).sort(),
-    ).toEqual(['artifact', 'workspace']);
-    expect((await fixtureState(page)).calls.at(-1)?.generation_id).toBe(
-      call.generation_id,
-    );
-    const originalViewport = page.viewportSize()!;
-    const registered = (await readLayout(page)).panels;
-    for (const viewport of [
-      originalViewport.width >= 1024
-        ? { width: 390, height: 844 }
-        : { width: 1440, height: 900 },
-      originalViewport,
-    ]) {
-      const activeBeforeResize = (await readLayout(page)).activePanelId;
-      await page.setViewportSize(viewport);
-      const back = page.getByRole('button', {
-        name: 'Back to conversation',
+      await (
+        await chooser
+      ).setFiles({
+        name: 'synthetic-note.txt',
+        mimeType: 'text/plain',
+        buffer: Buffer.from('Synthetic attachment content'),
+      });
+      await expect(
+        page.getByRole('button', {
+          name: 'Remove synthetic-note.txt',
+          exact: true,
+        }),
+      ).toBeVisible();
+      await expect
+        .poll(
+          async () =>
+            (await conversationState(page, conversation)).draft.attachments
+              .length,
+        )
+        .toBe(1);
+      await markWorkspaceIdentity(page);
+      await openAddResource(page);
+      let dialog = page.getByRole('dialog', {
+        name: 'Add resource',
         exact: true,
       });
-      if (viewport.width < 1024 && activeBeforeResize !== null) {
+      await dialog
+        .getByRole('textbox', { name: 'Name (optional)', exact: true })
+        .fill('Phase 3 review Deck');
+      await dialog
+        .getByRole('button', { name: 'Create Deck', exact: true })
+        .click();
+      await expect
+        .poll(
+          async () =>
+            (await conversationState(page, conversation)).conversation
+              .resource_bindings.length,
+        )
+        .toBe(1);
+      await expect(
+        dialog.getByText(/^(Design ready|Code folder ready)$/),
+      ).toBeVisible();
+      await page.keyboard.press('Escape');
+      if (page.viewportSize()!.width < 1024)
+        await page
+          .getByRole('button', { name: 'Back to conversation', exact: true })
+          .click();
+      await assertWorkspaceIdentity(page);
+      await expect(composer(page)).toHaveValue('Unsent multi-resource draft');
+
+      await openAddResource(page);
+      dialog = page.getByRole('dialog', { name: 'Add resource', exact: true });
+      await dialog
+        .getByRole('button', { name: 'Create another', exact: true })
+        .click();
+      await dialog
+        .getByRole('radio', { name: 'Code folder', exact: true })
+        .click();
+      await dialog
+        .getByRole('radio', { name: 'Open saved', exact: true })
+        .click();
+      await dialog
+        .getByRole('button', {
+          name: `Phase 1 workspace Resource ID: ${(await fixtureResources(page)).workspace_id}`,
+          exact: true,
+        })
+        .click();
+      await dialog
+        .getByRole('button', { name: 'Add to this conversation', exact: true })
+        .click();
+      await expect
+        .poll(
+          async () =>
+            (await conversationState(page, conversation)).conversation
+              .resource_bindings.length,
+        )
+        .toBe(2);
+      await expect(
+        dialog.getByText(/^(Design ready|Code folder ready)$/),
+      ).toBeVisible();
+      await page.keyboard.press('Escape');
+      if (page.viewportSize()!.width < 1024)
+        await page
+          .getByRole('button', { name: 'Back to conversation', exact: true })
+          .click();
+      await assertWorkspaceIdentity(page);
+      await expect(page).toHaveURL(
+        new RegExp(`/app-v2/conversations/${conversation}$`),
+      );
+      await expect(composer(page)).toHaveValue('Unsent multi-resource draft');
+      await expect(
+        page.getByRole('button', {
+          name: 'Remove synthetic-note.txt',
+          exact: true,
+        }),
+      ).toBeVisible();
+      const bound = await conversationState(page, conversation);
+      expect(bound.workspace.controls).toEqual(initial.workspace.controls);
+      expect(
+        bound.conversation.resource_bindings.map((item) => item.kind).sort(),
+      ).toEqual(['artifact', 'workspace']);
+      expect((await fixtureState(page)).calls.at(-1)?.generation_id).toBe(
+        call.generation_id,
+      );
+      const originalViewport = page.viewportSize()!;
+      const registered = (await readLayout(page)).panels;
+      for (const viewport of [
+        originalViewport.width >= 1024
+          ? { width: 390, height: 844 }
+          : { width: 1440, height: 900 },
+        originalViewport,
+      ]) {
+        const activeBeforeResize = (await readLayout(page)).activePanelId;
+        await page.setViewportSize(viewport);
+        const back = page.getByRole('button', {
+          name: 'Back to conversation',
+          exact: true,
+        });
+        if (viewport.width < 1024 && activeBeforeResize !== null) {
+          await expect(
+            page.getByRole('region', { name: 'Compact panel', exact: true }),
+          ).toBeVisible();
+          await back.click();
+        }
         await expect(
           page.getByRole('region', { name: 'Compact panel', exact: true }),
+        ).toHaveCount(0);
+        await assertWorkspaceIdentity(page);
+        await expect(composer(page)).toHaveValue('Unsent multi-resource draft');
+        await expect(
+          page.getByRole('button', {
+            name: 'Remove synthetic-note.txt',
+            exact: true,
+          }),
         ).toBeVisible();
-        await back.click();
+        expect(
+          (await readLayout(page)).panels.map((p) => p.instance_id),
+        ).toEqual(registered.map((p) => p.instance_id));
+        expect(
+          (await conversationState(page, conversation)).conversation
+            .resource_bindings,
+        ).toEqual(bound.conversation.resource_bindings);
       }
-      await expect(
-        page.getByRole('region', { name: 'Compact panel', exact: true }),
-      ).toHaveCount(0);
+      const persisted = await readLayout(page);
+      await reloadDocument(page);
+      await expect(composer(page)).toHaveValue('Unsent multi-resource draft');
+      expect((await readLayout(page)).panels).toEqual(persisted.panels);
+      await page.evaluate(() => {
+        const size =
+          innerWidth >= 1024
+            ? 'desktop'
+            : innerWidth >= 768
+              ? 'tablet'
+              : 'phone';
+        const id = decodeURIComponent(
+          location.pathname.split('/conversations/')[1],
+        );
+        const key = Object.keys(localStorage).find(
+          (value) =>
+            value.startsWith('row-bot:layout:v2:') &&
+            value.endsWith(`:${encodeURIComponent(id)}:${size}`),
+        )!;
+        const layout = JSON.parse(localStorage.getItem(key)!);
+        localStorage.setItem(
+          key,
+          JSON.stringify({
+            ...layout,
+            version: 0,
+            navigation: 278,
+            side: 99999,
+            bottom: 1,
+            activePanelId: null,
+          }),
+        );
+      });
+      await reloadDocument(page);
+      await expect(composer(page)).toHaveValue('Unsent multi-resource draft');
+      const migrated = await readLayout(page);
+      expect(migrated.version).toBe(2);
+      expect(migrated.panels).toEqual(persisted.panels);
+      await markWorkspaceIdentity(page);
       await assertWorkspaceIdentity(page);
       await expect(composer(page)).toHaveValue('Unsent multi-resource draft');
       await expect(
@@ -892,117 +984,71 @@ test('adding a real Deck and saved workspace preserves the live conversation, se
           exact: true,
         }),
       ).toBeVisible();
-      expect((await readLayout(page)).panels.map((p) => p.instance_id)).toEqual(
-        registered.map((p) => p.instance_id),
+      const afterLayout = await conversationState(page, conversation);
+      expect(afterLayout.conversation.resource_bindings).toEqual(
+        bound.conversation.resource_bindings,
       );
+      expect(afterLayout.workspace.controls).toEqual(bound.workspace.controls);
+      expect(
+        (await fixtureState(page)).calls.find(
+          (item) => item.generation_id === call.generation_id,
+        )?.quiesced,
+      ).toBe(false);
+      await writeEvidence(testInfo, 'real-resource-layout-lifecycle', {
+        persisted,
+        migrated,
+        generation: call.generation_id,
+        reloads: 2,
+        draft: 'retained',
+        attachment: 'retained',
+        bindings: 'unchanged',
+      });
+      await releaseProducer(page, call);
+      await expect(
+        page.getByText(
+          'Synthetic stream is active. Synthetic stream settled.',
+          {
+            exact: true,
+          },
+        ),
+      ).toHaveCount(1);
+      await captureActualResourcePanels(
+        page,
+        testInfo,
+        'Phase 3 review Deck',
+        'live-multi-resource',
+      );
+      await assertConversationSummaries(page);
+      await assertNoOverflow(page);
+      await screenshot(page, testInfo, 'conversation-with-real-resources');
+      await accessibility(page, testInfo, 'multi-resource-workspace-axe', {
+        opaquePreview: true,
+      });
+      await reloadDocument(page);
+      await expect(composer(page)).toHaveValue('Unsent multi-resource draft');
+      await expect(
+        page.getByRole('button', {
+          name: 'Remove synthetic-note.txt',
+          exact: true,
+        }),
+      ).toBeVisible();
       expect(
         (await conversationState(page, conversation)).conversation
           .resource_bindings,
       ).toEqual(bound.conversation.resource_bindings);
+      await writeEvidence(testInfo, 'additive-resource-identities', {
+        conversation,
+        generation: call.generation_id,
+        bindings: bound.conversation.resource_bindings,
+        draft: 'retained',
+        attachment: 'retained',
+        controls: 'unchanged',
+      });
+    } finally {
+      await releaseProducer(page, call).catch(() => undefined);
     }
-    const persisted = await readLayout(page);
-    await reloadDocument(page);
-    await expect(composer(page)).toHaveValue('Unsent multi-resource draft');
-    expect((await readLayout(page)).panels).toEqual(persisted.panels);
-    await page.evaluate(() => {
-      const size =
-        innerWidth >= 1024 ? 'desktop' : innerWidth >= 768 ? 'tablet' : 'phone';
-      const id = decodeURIComponent(
-        location.pathname.split('/conversations/')[1],
-      );
-      const key = Object.keys(localStorage).find(
-        (value) =>
-          value.startsWith('row-bot:layout:v2:') &&
-          value.endsWith(`:${encodeURIComponent(id)}:${size}`),
-      )!;
-      const layout = JSON.parse(localStorage.getItem(key)!);
-      localStorage.setItem(
-        key,
-        JSON.stringify({
-          ...layout,
-          version: 0,
-          navigation: 278,
-          side: 99999,
-          bottom: 1,
-          activePanelId: null,
-        }),
-      );
-    });
-    await reloadDocument(page);
-    await expect(composer(page)).toHaveValue('Unsent multi-resource draft');
-    const migrated = await readLayout(page);
-    expect(migrated.version).toBe(2);
-    expect(migrated.panels).toEqual(persisted.panels);
-    await markWorkspaceIdentity(page);
-    await assertWorkspaceIdentity(page);
-    await expect(composer(page)).toHaveValue('Unsent multi-resource draft');
-    await expect(
-      page.getByRole('button', {
-        name: 'Remove synthetic-note.txt',
-        exact: true,
-      }),
-    ).toBeVisible();
-    const afterLayout = await conversationState(page, conversation);
-    expect(afterLayout.conversation.resource_bindings).toEqual(
-      bound.conversation.resource_bindings,
-    );
-    expect(afterLayout.workspace.controls).toEqual(bound.workspace.controls);
-    expect(
-      (await fixtureState(page)).calls.find(
-        (item) => item.generation_id === call.generation_id,
-      )?.quiesced,
-    ).toBe(false);
-    await writeEvidence(testInfo, 'real-resource-layout-lifecycle', {
-      persisted,
-      migrated,
-      generation: call.generation_id,
-      reloads: 2,
-      draft: 'retained',
-      attachment: 'retained',
-      bindings: 'unchanged',
-    });
-    await releaseProducer(page, call);
-    await expect(
-      page.getByText('Synthetic stream is active. Synthetic stream settled.', {
-        exact: true,
-      }),
-    ).toHaveCount(1);
-    await captureActualResourcePanels(
-      page,
-      testInfo,
-      'Phase 3 review Deck',
-      'live-multi-resource',
-    );
-    await assertConversationSummaries(page);
-    await assertNoOverflow(page);
-    await screenshot(page, testInfo, 'conversation-with-real-resources');
-    await accessibility(page, testInfo, 'multi-resource-workspace-axe', {
-      opaquePreview: true,
-    });
-    await reloadDocument(page);
-    await expect(composer(page)).toHaveValue('Unsent multi-resource draft');
-    await expect(
-      page.getByRole('button', {
-        name: 'Remove synthetic-note.txt',
-        exact: true,
-      }),
-    ).toBeVisible();
-    expect(
-      (await conversationState(page, conversation)).conversation
-        .resource_bindings,
-    ).toEqual(bound.conversation.resource_bindings);
-    await writeEvidence(testInfo, 'additive-resource-identities', {
-      conversation,
-      generation: call.generation_id,
-      bindings: bound.conversation.resource_bindings,
-      draft: 'retained',
-      attachment: 'retained',
-      controls: 'unchanged',
-    });
-  } finally {
-    await releaseProducer(page, call).catch(() => undefined);
-  }
-});
+  },
+);
 
 test('cancel before creating a resource keeps the chat draft and creates no binding', async ({
   page,
@@ -1042,122 +1088,133 @@ test('cancel before creating a resource keeps the chat draft and creates no bind
   await screenshot(page, testInfo, 'cancelled-setup-draft');
 });
 
-test('a late resource setup receipt retains its original A binding after navigation through B to C', async ({
-  page,
-}, testInfo) => {
-  const createThroughNavigation = async () => {
-    const navigation = page.getByRole('navigation', {
-      name: 'Workspace navigation',
-      exact: true,
-    });
-    if (!(await navigation.isVisible()))
-      await page
-        .getByRole('button', { name: 'Toggle navigation', exact: true })
+test(
+  'a late resource setup receipt retains its original A binding after navigation through B to C',
+  { tag: '@phone' },
+  async ({ page }, testInfo) => {
+    const createThroughNavigation = async () => {
+      if (page.viewportSize()!.width < 768) {
+        // A phone has no drawer: a chat's header has New chat.
+        await page
+          .locator('header.conversation-heading')
+          .getByRole('button', { name: 'New chat', exact: true })
+          .click();
+        return;
+      }
+      const navigation = page.getByRole('navigation', {
+        name: 'Workspace navigation',
+        exact: true,
+      });
+      if (!(await navigation.isVisible()))
+        await page
+          .getByRole('button', { name: 'Toggle navigation', exact: true })
+          .click();
+      await navigation
+        .getByRole('button', { name: 'New chat', exact: true })
         .click();
-    await navigation
-      .getByRole('button', { name: 'New chat', exact: true })
-      .click();
-  };
-  const a = await newConversation(page);
-  await composer(page).fill('Conversation A retained draft');
-  let resolveEntered!: () => void;
-  const entered = new Promise<void>((resolve) => {
-    resolveEntered = resolve;
-  });
-  let release!: () => void;
-  const barrier = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  let releaseOpen = () => {};
-  const endpoint = `/api/v1/conversations/${a}/commands`;
-  await page.route(`**${endpoint}`, async (route) => {
-    const response = await route.fetch();
-    resolveEntered();
-    await barrier;
-    await route.fulfill({ response });
-  });
-  await openAddResource(page);
-  const dialog = page.getByRole('dialog', {
-    name: 'Add resource',
-    exact: true,
-  });
-  await dialog
-    .getByRole('textbox', { name: 'Name (optional)', exact: true })
-    .fill('Late A Deck');
-  await dialog
-    .getByRole('button', { name: 'Create Deck', exact: true })
-    .click();
-  try {
-    await entered;
-    await page.keyboard.press('Escape');
-    await createThroughNavigation();
-    await expect(page).not.toHaveURL(new RegExp(`/conversations/${a}$`));
-    const b = new URL(page.url()).pathname.split('/').at(-1)!;
-    await composer(page).fill('Conversation B retained draft');
-    let openEntered!: () => void;
-    const enteredOpen = new Promise<void>((resolve) => {
-      openEntered = resolve;
+    };
+    const a = await newConversation(page);
+    await composer(page).fill('Conversation A retained draft');
+    let resolveEntered!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      resolveEntered = resolve;
     });
-    const heldOpen = new Promise<void>((resolve) => {
-      releaseOpen = resolve;
+    let release!: () => void;
+    const barrier = new Promise<void>((resolve) => {
+      release = resolve;
     });
-    const openPattern = '**/api/v1/conversations/*/open';
-    await page.route(openPattern, async (route) => {
+    let releaseOpen = () => {};
+    const endpoint = `/api/v1/conversations/${a}/commands`;
+    await page.route(`**${endpoint}`, async (route) => {
       const response = await route.fetch();
-      openEntered();
-      await heldOpen;
+      resolveEntered();
+      await barrier;
       await route.fulfill({ response });
     });
-    await createThroughNavigation();
-    await expect(page).not.toHaveURL(new RegExp(`/conversations/${b}$`));
-    const c = new URL(page.url()).pathname.split('/').at(-1)!;
-    await enteredOpen;
-    await composer(page).fill('Conversation C stays in focus');
-    await expect(composer(page)).toHaveValue('Conversation C stays in focus');
-    const openedC = page.waitForResponse(
-      (response) =>
-        new URL(response.url()).pathname === `/api/v1/conversations/${c}/open`,
-    );
-    releaseOpen();
-    await openedC;
-    await page.unroute(openPattern);
-    await expect(
-      page.getByRole('status').filter({ hasText: /^Draft saved$/ }),
-    ).toBeVisible();
-    const arrived = page.waitForResponse(
-      (response) => new URL(response.url()).pathname === endpoint,
-    );
-    release();
-    await arrived;
-    await expect(page).toHaveURL(new RegExp(`/conversations/${c}$`));
-    await expect(composer(page)).toHaveValue('Conversation C stays in focus');
-    expect(
-      (await conversationState(page, a)).conversation.resource_bindings,
-    ).toHaveLength(1);
-    expect(
-      (await conversationState(page, b)).conversation.resource_bindings,
-    ).toHaveLength(0);
-    expect(
-      (await conversationState(page, c)).conversation.resource_bindings,
-    ).toHaveLength(0);
-    await expect(
-      page.getByRole('tab', { name: 'Late A Deck', exact: true }),
-    ).toHaveCount(0);
-    await openConversation(page, b);
-    await expect(composer(page)).toHaveValue('Conversation B retained draft');
-    await openConversation(page, c);
-    await expect(composer(page)).toHaveValue('Conversation C stays in focus');
-    await writeEvidence(testInfo, 'late-setup-original-owner', {
-      a,
-      b,
-      c,
-      finalFocus: c,
-      bindingOwner: a,
-      earlyTypedCWhileOpenPending: true,
-      distinctBDraftAndCDraftPersisted: true,
+    await openAddResource(page);
+    const dialog = page.getByRole('dialog', {
+      name: 'Add resource',
+      exact: true,
     });
-  } finally {
-    releaseOpen();
-    release();
-  }
-});
+    await dialog
+      .getByRole('textbox', { name: 'Name (optional)', exact: true })
+      .fill('Late A Deck');
+    await dialog
+      .getByRole('button', { name: 'Create Deck', exact: true })
+      .click();
+    try {
+      await entered;
+      await page.keyboard.press('Escape');
+      await createThroughNavigation();
+      await expect(page).not.toHaveURL(new RegExp(`/conversations/${a}$`));
+      const b = new URL(page.url()).pathname.split('/').at(-1)!;
+      await composer(page).fill('Conversation B retained draft');
+      let openEntered!: () => void;
+      const enteredOpen = new Promise<void>((resolve) => {
+        openEntered = resolve;
+      });
+      const heldOpen = new Promise<void>((resolve) => {
+        releaseOpen = resolve;
+      });
+      const openPattern = '**/api/v1/conversations/*/open';
+      await page.route(openPattern, async (route) => {
+        const response = await route.fetch();
+        openEntered();
+        await heldOpen;
+        await route.fulfill({ response });
+      });
+      await createThroughNavigation();
+      await expect(page).not.toHaveURL(new RegExp(`/conversations/${b}$`));
+      const c = new URL(page.url()).pathname.split('/').at(-1)!;
+      await enteredOpen;
+      await composer(page).fill('Conversation C stays in focus');
+      await expect(composer(page)).toHaveValue('Conversation C stays in focus');
+      const openedC = page.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname ===
+          `/api/v1/conversations/${c}/open`,
+      );
+      releaseOpen();
+      await openedC;
+      await page.unroute(openPattern);
+      await expect(
+        page.getByRole('status').filter({ hasText: /^Draft saved$/ }),
+      ).toBeVisible();
+      const arrived = page.waitForResponse(
+        (response) => new URL(response.url()).pathname === endpoint,
+      );
+      release();
+      await arrived;
+      await expect(page).toHaveURL(new RegExp(`/conversations/${c}$`));
+      await expect(composer(page)).toHaveValue('Conversation C stays in focus');
+      expect(
+        (await conversationState(page, a)).conversation.resource_bindings,
+      ).toHaveLength(1);
+      expect(
+        (await conversationState(page, b)).conversation.resource_bindings,
+      ).toHaveLength(0);
+      expect(
+        (await conversationState(page, c)).conversation.resource_bindings,
+      ).toHaveLength(0);
+      await expect(
+        page.getByRole('tab', { name: 'Late A Deck', exact: true }),
+      ).toHaveCount(0);
+      await openConversation(page, b);
+      await expect(composer(page)).toHaveValue('Conversation B retained draft');
+      await openConversation(page, c);
+      await expect(composer(page)).toHaveValue('Conversation C stays in focus');
+      await writeEvidence(testInfo, 'late-setup-original-owner', {
+        a,
+        b,
+        c,
+        finalFocus: c,
+        bindingOwner: a,
+        earlyTypedCWhileOpenPending: true,
+        distinctBDraftAndCDraftPersisted: true,
+      });
+    } finally {
+      releaseOpen();
+      release();
+    }
+  },
+);

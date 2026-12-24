@@ -1020,10 +1020,35 @@ def _has_edit_xattrs(path: pathlib.Path | int) -> bool:
             raise FileEditError("file_metadata_unavailable")
         listed = {os.fsdecode(name) for name in names.raw[:size].split(b"\0") if name}
         return bool(listed - _SYSTEM_EDIT_XATTRS)
+    return bool(set(_listed_xattrs(path)) - _LABEL_EDIT_XATTRS)
+
+
+# On Linux, SELinux labels every file, and a new file gets its folder's default
+# label, so a replacement keeps the label only when that default matches. The
+# label is compared as part of the metadata: the edit goes through when the
+# replacement ends up with the original's label, and is refused if it would
+# change. Every other attribute still refuses the edit, as it would be lost.
+_LABEL_EDIT_XATTRS = frozenset({"security.selinux"})
+
+
+def _listed_xattrs(path: pathlib.Path | int) -> list[str]:
     if not hasattr(os, "listxattr"):
         raise FileEditError("file_metadata_unavailable")
-    return bool(os.listxattr(path) if isinstance(path, int)
-                else os.listxattr(path, follow_symlinks=False))
+    return os.listxattr(path) if isinstance(path, int) else os.listxattr(path, follow_symlinks=False)
+
+
+def _edit_xattr_labels(path: pathlib.Path | int) -> bytes:
+    """The labels a replacement must carry too, to compare; refuses any attribute a replacement would lose."""
+    if _has_edit_xattrs(path):
+        raise FileEditError("file_metadata_unavailable")
+    if sys.platform == "darwin":
+        return b""
+    labels = b""
+    for name in sorted(set(_listed_xattrs(path)) & _LABEL_EDIT_XATTRS):
+        value = (os.getxattr(path, name) if isinstance(path, int)
+                 else os.getxattr(path, name, follow_symlinks=False))
+        labels += b"\0" + name.encode("ascii") + b"=" + bytes(value)
+    return labels
 
 
 def file_edit_metadata_digest(path: pathlib.Path | int) -> str:
@@ -1040,9 +1065,8 @@ def file_edit_metadata_digest(path: pathlib.Path | int) -> str:
         if os.name == "nt":
             value = _windows_edit_metadata(path)
         else:
-            if _has_edit_xattrs(path):
-                raise FileEditError("file_metadata_unavailable")
-            value = f"{before.st_uid}:{before.st_gid}:{stat.S_IMODE(before.st_mode)}".encode("ascii")
+            labels = _edit_xattr_labels(path)
+            value = f"{before.st_uid}:{before.st_gid}:{stat.S_IMODE(before.st_mode)}".encode("ascii") + labels
         after = os.fstat(path) if isinstance(path, int) else path.lstat()
         if _edit_identity(before) != _edit_identity(after):
             raise FileEditError("file_revision_conflict")

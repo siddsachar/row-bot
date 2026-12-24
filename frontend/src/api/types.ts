@@ -878,6 +878,16 @@ export interface ClientTransport {
     body: Wire.SettingChangeUndoRequest,
     signal?: AbortSignal,
   ): Promise<Wire.SettingChangeUndoResult>;
+  forgetSavedMemory?(
+    conversation: string,
+    body: Wire.SavedMemoryUndoRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.SavedMemoryUndoResult>;
+  restoreSavedMemory?(
+    conversation: string,
+    body: Wire.SavedMemoryUndoRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.SavedMemoryUndoResult>;
   guidePage?(route: string, signal?: AbortSignal): Promise<Wire.GuidePageView>;
   library?(
     kind: 'artifact' | 'workspace',
@@ -1021,6 +1031,10 @@ export interface ClientTransport {
     entity: string,
     signal?: AbortSignal,
   ): Promise<Wire.KnowledgeEntityDetail>;
+  knowledgeEntityProvenance?(
+    entity: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.KnowledgeMemoryProvenance>;
   knowledgeRecalls?(signal?: AbortSignal): Promise<Wire.KnowledgeRecallPage>;
   knowledgeChangeLog?(
     signal?: AbortSignal,
