@@ -309,7 +309,11 @@ def test_a_new_chat_in_a_project_starts_with_its_defaults(service, tmp_path, mon
         assert plain["model"] == "" and plain["profile"] == "" and plain["folders"] == []
 
         hands_off = _project(client, headers, "Chores", defaults={
-            "approval_mode": "full", "agent_profile_id": "gone-profile", "workspace_id": "gone-folder"})
+            "agent_profile_id": "gone-profile", "workspace_id": "gone-folder"})
+        # Hands-off stored by a build before the write refused it.
+        with closing(sqlite3.connect(threads.DB_PATH)) as conn, conn:
+            conn.execute("UPDATE chat_projects SET defaults_json = json_set(defaults_json, '$.approval_mode', "
+                         "'full') WHERE id = ?", (hands_off["id"],))
         chat = started(client, headers, hands_off["id"])
         assert chat["approval"] == "auto" and chat["profile"] == "" and chat["folders"] == []
 
@@ -373,14 +377,19 @@ def test_settings_chosen_in_the_projects_card_are_checked_as_a_chats_own_choice_
         writing = _project(client, headers, "Writing")
         saved = chose(client, headers, writing, {
             "provider_id": "someone-else", "model_ref": "model:ollama:qwen3.8:27b",
-            "agent_profile_id": profile["id"], "approval_mode": "full", "workspace_id": folder.id})
+            "agent_profile_id": profile["id"], "approval_mode": "approve", "workspace_id": folder.id})
         assert saved.status_code == 200, saved.text
         writing = saved.json()
         assert writing["defaults"] == {"provider_id": "ollama", "model_ref": "model:ollama:qwen3.8:27b",
-                                       "agent_profile_id": profile["id"], "approval_mode": "auto",
+                                       "agent_profile_id": profile["id"], "approval_mode": "approve",
                                        "workspace_id": folder.id}
+        # Hands-off is refused with its reason, when a project is made too: no caller thinks it was kept.
+        made = client.post("/api/v1/projects", headers=headers, json={"name": "Chores",
+                                                                       "defaults": {"approval_mode": "full"}})
+        assert (made.status_code, made.json()["code"]) == (422, "project_default_hands_off")
 
         for refused, status, code in (
+            ({"approval_mode": "full"}, 422, "project_default_hands_off"),
             ({"agent_profile_id": "no-such-agent"}, 409, "profile_unavailable"),
             ({"workspace_id": "no-such-folder"}, 404, "resource_unavailable"),
             ({"model_ref": "qwen3.8:27b"}, 422, "invalid_command"),
@@ -400,7 +409,7 @@ def test_settings_chosen_in_the_projects_card_are_checked_as_a_chats_own_choice_
         created = _command(client, headers, "conversation.create", {"title": "Next", "project_id": writing["id"]})
         chat = created.json()["conversation_id"]
         assert threads._get_thread_model_override(chat) == "model:anthropic:claude-opus-5-5"
-        assert threads._get_thread_approval_mode_raw(chat) == "auto"
+        assert threads._get_thread_approval_mode_raw(chat) == "approve"
 
 
 # What 5.5.x reads, copied from the v5.5.1 tag (src/row_bot/conversation_resources.py and

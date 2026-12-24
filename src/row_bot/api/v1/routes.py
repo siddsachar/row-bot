@@ -127,6 +127,7 @@ _STATUS = {
     "rules_unavailable": 503,
     "cursor_expired": 410,
     "invalid_command": 422,
+    "project_default_hands_off": 422,
     "invalid_task_query": 422,
     "task_metadata_unavailable": 503,
     "invalid_knowledge_query": 422,
