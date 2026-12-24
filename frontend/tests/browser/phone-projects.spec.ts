@@ -42,6 +42,9 @@ test.afterAll(async () => {
   await fixture.post('/__phone_c2_fixture/reset', {
     headers: fixtureHeaders(),
   });
+  await fixture.post('/__phone_b4_fixture/memories/removed', {
+    headers: fixtureHeaders(),
+  });
   await fixture.dispose();
 });
 
@@ -58,6 +61,12 @@ for (const phone of PHONES)
         headers: fixtureHeaders(),
       });
       expect(seeded.ok(), await seeded.text()).toBe(true);
+      // General memories, so Knowledge has a list to filter.
+      const remembered = await page.request.post(
+        '/__phone_b4_fixture/memories/seeded',
+        { headers: fixtureHeaders() },
+      );
+      expect(remembered.ok(), await remembered.text()).toBe(true);
       await page.emulateMedia({ reducedMotion: 'reduce' });
       const name = `Allotment ${width}`;
 
@@ -66,7 +75,7 @@ for (const phone of PHONES)
       await page
         .getByRole('button', { name: 'More for Chats', exact: true })
         .tap();
-      await page.getByRole('menuitem', { name: /^New project…/ }).tap();
+      await page.getByRole('menuitem', { name: /^New project/ }).tap();
       const made = page.getByRole('dialog', { name: 'New project' });
       await made.getByRole('textbox', { name: 'Name' }).fill(name);
       await made
@@ -144,10 +153,18 @@ for (const phone of PHONES)
       // Knowledge from the project's Memory card: filtered to it, and the
       // button beside the search chooses another.
       await page.goto('/app-v2/projects');
-      await page.getByRole('link', { name, exact: true }).first().tap();
+      // A row is named with its chats and when it was last used.
+      await page
+        .getByRole('link', { name: new RegExp(`^${name}\\b`) })
+        .first()
+        .tap();
       await page
         .getByRole('link', { name: 'See what it learned here', exact: true })
         .tap();
+      // It taught nothing yet, but other memories exist: it says so.
+      await expect(
+        page.getByText(`Nothing learned in ${name} yet.`, { exact: true }),
+      ).toBeVisible();
       const memories = page.getByRole('button', {
         name: `Project: ${name}`,
         exact: true,
@@ -164,11 +181,12 @@ for (const phone of PHONES)
       await choices
         .getByRole('menuitem', { name: 'All memories', exact: true })
         .tap();
+      // Every memory again, and the line naming the project is gone.
       await expect(
-        page.getByRole('button', {
-          name: 'Project: All memories',
-          exact: true,
-        }),
-      ).toBeVisible();
+        page.getByText(`Learned in ${name}`, { exact: true }),
+      ).toHaveCount(0);
+      await expect(
+        page.getByRole('list', { name: 'Memories' }).getByRole('listitem'),
+      ).not.toHaveCount(0);
     });
   });
