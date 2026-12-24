@@ -7286,8 +7286,9 @@ def create_router(
         body = await _body(request, dto.ProjectMoveRequest, 160 * 1024)
         from row_bot.chat_projects import move_conversations
 
-        moved = await call(move_conversations, body.conversation_ids, body.project_id)
-        return await respond(request, dto.ProjectMoveResult, {"moved": moved})
+        was = await call(move_conversations, body.conversation_ids, body.project_id)
+        moved = sum(before != body.project_id for before in was.values())
+        return await respond(request, dto.ProjectMoveResult, {"moved": moved, "was": was})
 
     @router.post("/projects/{project_id}")
     async def project_update(project_id: str, request: Request) -> JSONResponse:
