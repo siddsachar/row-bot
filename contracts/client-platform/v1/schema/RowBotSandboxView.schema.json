@@ -1,4 +1,39 @@
 {
+  "$defs": {
+    "RowBotSignInProblem": {
+      "additionalProperties": false,
+      "description": "A sign-in lent to a sandbox that it can't use: it ``ended``, so the person signs in again, or it was ``unread``\njust now, when this computer's secret storage couldn't be read.",
+      "properties": {
+        "name": {
+          "maxLength": 80,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "provider_id": {
+          "maxLength": 80,
+          "minLength": 1,
+          "title": "Provider Id",
+          "type": "string"
+        },
+        "why": {
+          "enum": [
+            "ended",
+            "unread"
+          ],
+          "title": "Why",
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider_id",
+        "name",
+        "why"
+      ],
+      "title": "RowBotSignInProblem",
+      "type": "object"
+    }
+  },
   "additionalProperties": false,
   "description": "A sandbox (5.3.1 B4): a second Row-Bot on its own data folder, port and workspace, on made-up data.",
   "properties": {
@@ -67,6 +102,14 @@
       ],
       "default": null,
       "title": "Saved At"
+    },
+    "sign_in_problems": {
+      "items": {
+        "$ref": "#/$defs/RowBotSignInProblem"
+      },
+      "maxItems": 64,
+      "title": "Sign In Problems",
+      "type": "array"
     },
     "sign_ins": {
       "items": {

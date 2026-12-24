@@ -20,6 +20,8 @@ from typing import Any
 LENT_ENV = "ROW_BOT_LENT_SIGN_INS"
 UNAVAILABLE = ("Sign-in unavailable: this sandbox borrows it from your Row-Bot, which isn't lending it now. "
                "Start the sandbox again from your Row-Bot, or sign in inside it.")
+ENDED = ("Sign-in ended: this sandbox borrows it from your Row-Bot, where it needs signing in again. Do that there, "
+         "in Settings › Models, or sign in inside this sandbox.")
 # A borrowed token is asked for again after this long: well inside the minutes the lender renews it before it ends.
 _KEEP_SECONDS = 30.0
 _VALUES = ("access_token", "user_id", "account")
@@ -51,8 +53,14 @@ def _fetch(url: str, token: str, provider_id: str) -> dict[str, Any]:
                                      method="POST", headers={"Authorization": f"Bearer {token}",
                                                              "Content-Type": "application/json"})
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    with opener.open(request, timeout=10) as response:
-        answer = json.loads(response.read(65536).decode("utf-8"))
+    try:
+        with opener.open(request, timeout=10) as response:
+            answer = json.loads(response.read(65536).decode("utf-8"))
+    except urllib.error.HTTPError as error:
+        if error.code != 409:
+            raise
+        with error:  # Not lent now, and why.
+            answer = json.loads(error.read(65536).decode("utf-8"))
     return answer if isinstance(answer, dict) else {}
 
 
@@ -77,7 +85,7 @@ def borrow(provider_id: str) -> tuple[dict[str, str], dict[str, Any]]:
             or not values.get("access_token"):
         with _LOCK:
             _BORROWED.pop(provider_id, None)
-        raise SignInUnavailable(UNAVAILABLE)
+        raise SignInUnavailable(ENDED if answer.get("error") == "sign_in_ended" else UNAVAILABLE)
     clean = {name: str(values.get(name) or "") for name in _VALUES}
     about = {name: metadata[name] for name in _METADATA if name in metadata}
     with _LOCK:
