@@ -14,7 +14,7 @@ from row_bot import diagnostics_copy
 from row_bot.version import __version__
 from tests.subsystem.client_protocol.test_protocol_security import bootstrap, client_app
 
-pytestmark = pytest.mark.subsystem
+pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
 
 KEY = "sk-live" + "Q7w9e2r4t6y8u0i1o3p5a7s9d1f3g5h7"
 TOKEN_LINE = "api_key=" + "hunter2hunter2hunter2"
