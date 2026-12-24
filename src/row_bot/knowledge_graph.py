@@ -2998,10 +2998,12 @@ def _held_path(hold_id: str) -> pathlib.Path | None:
     folder = _forget_folder()
     if not folder.is_dir():
         return None
-    for entry in folder.glob(f"*-{hold_id}.json"):
+    # The first builds with a forget named a copy by its id alone.
+    for entry in (*folder.glob(f"*-{hold_id}.json"), folder / f"{hold_id}.json"):
         if entry.is_symlink():
             raise ValueError("knowledge_operation_unavailable")
-        return entry
+        if entry.is_file():
+            return entry
     return None
 
 
@@ -3033,6 +3035,13 @@ def sweep_forget_copies(now: float | None = None) -> None:
                 entry.unlink()
         except OSError:
             logger.debug("A kept forget copy couldn't be swept", exc_info=True)
+
+
+def schedule_forget_sweep(scheduler: Any) -> None:
+    """Delete kept copies once their 30 days are over, as the person was told: at start-up, then every 6 hours,
+    whether or not anything else is ever forgotten."""
+    scheduler.add_job(sweep_forget_copies, trigger="interval", hours=6, id="forget_copy_sweep",
+                      replace_existing=True, coalesce=True, max_instances=1, next_run_time=datetime.now())
 
 
 def forget_reviewed_source(kind: str, source_id: str, *, selection_revision: str, hold_id: str,
@@ -3147,7 +3156,8 @@ def forgotten_copies(kind: str, source_id: str, *, now: float | None = None) -> 
         return []
     moment = time.time() if now is None else now
     found = []
-    for entry in folder.glob(f"{_source_key(kind, source_id)}-*.json"):
+    first_builds = (entry for entry in folder.glob("*.json") if _FORGET_ID.fullmatch(entry.stem))
+    for entry in (*folder.glob(f"{_source_key(kind, source_id)}-*.json"), *first_builds):
         try:
             if entry.is_symlink() or not _FORGET_ID.fullmatch(entry.stem.rpartition("-")[2]):
                 continue

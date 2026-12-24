@@ -88,6 +88,7 @@ function controllerFor(
   const controller = {
     subscribe: () => () => {},
     getSnapshot: () => ({}),
+    firstScreenSettled: true,
     reviewKnowledgeMaintenance,
     executeKnowledgeMaintenance,
     undoKnowledgeForget,
@@ -99,6 +100,7 @@ function controllerFor(
     reviewKnowledgeMaintenance,
     executeKnowledgeMaintenance,
     undoKnowledgeForget,
+    knowledgeForgetCopies,
     deleteKnowledgeForgetCopy,
   };
 }
@@ -291,8 +293,41 @@ it('deletes the kept copy now only after asking, so it is gone today', async () 
   expect(io.deleteKnowledgeForgetCopy).toHaveBeenCalledWith(KEPT.command_id);
   expect(
     await screen.findByText(
-      'Deleted the copy. The 7 memories are gone for good.',
+      'Deleted the copy of 7 memories forgotten from this chat.',
     ),
   ).toBeVisible();
   expect(io.undoKnowledgeForget).not.toHaveBeenCalled();
+});
+
+it('a read that fails never says that nothing is kept', async () => {
+  const io = controllerFor(review(), [KEPT]);
+  show(io.controller);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('button', { name: 'Chat menu' }));
+  const item = await screen.findByRole('menuitem', {
+    name: 'Bring back what Row-Bot forgot from this chat…',
+  });
+  io.knowledgeForgetCopies.mockRejectedValue(new Error('offline'));
+  await user.click(item);
+  const dialog = await screen.findByRole('dialog');
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+    'Could not check what is kept.',
+  );
+  expect(dialog).not.toHaveTextContent('Nothing forgotten');
+});
+
+it('reads what is kept only once the first screen is up', async () => {
+  const io = controllerFor(review(), [KEPT]);
+  let settle = () => {};
+  Object.assign(io.controller, {
+    firstScreenSettled: false,
+    afterFirstScreen: () =>
+      new Promise<void>((resolve) => {
+        settle = resolve;
+      }),
+  });
+  show(io.controller);
+  expect(io.knowledgeForgetCopies).not.toHaveBeenCalled();
+  await act(async () => settle());
+  expect(io.knowledgeForgetCopies).toHaveBeenCalledTimes(1);
 });

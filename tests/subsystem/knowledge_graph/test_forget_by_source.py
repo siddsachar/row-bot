@@ -310,6 +310,49 @@ def test_a_copy_past_its_thirty_days_is_not_offered(client):
     assert kg.forgotten_copies("chat", "chat-a", now=later) == []
 
 
+def test_the_copy_is_deleted_after_thirty_days_even_when_nothing_else_is_ever_forgotten(client):
+    """The dialog promises it, so it can't depend on another forget: start-up and a timer sweep too."""
+    from datetime import datetime
+
+    _, kg, _ = client
+    learned(kg, "Old fact", "chat-a")
+    learned(kg, "New fact", "chat-b")
+    run(client, review(client, "chat", "chat-a"))
+    old = next(kg._forget_folder().iterdir())
+    run(client, review(client, "chat", "chat-b"))
+    past = time.time() - kg.FORGET_KEEP_SECONDS - 60
+    os.utime(old, (past, past))
+    jobs = []
+
+    class Scheduler:
+        def add_job(self, job, **options):
+            jobs.append((job, options))
+
+    kg.schedule_forget_sweep(Scheduler())
+
+    (job, options), = jobs
+    assert options["trigger"] == "interval" and options["hours"] <= 24
+    assert options["next_run_time"] <= datetime.now()  # at start-up, not only after the first interval
+    job()
+    assert not old.exists() and len(list(kg._forget_folder().iterdir())) == 1
+
+
+def test_a_copy_named_by_the_first_builds_is_still_listed_brought_back_and_deleted(client):
+    api, kg, _ = client
+    for chat in ("chat-a", "chat-b"):
+        learned(kg, f"Fact of {chat}", chat)
+    ids = [run(client, review(client, "chat", chat))[0] for chat in ("chat-a", "chat-b")]
+    for copy in list(kg._forget_folder().iterdir()):
+        copy.rename(copy.with_name(copy.name.rpartition("-")[2]))
+
+    for chat, command_id in zip(("chat-a", "chat-b"), ids):
+        listed = api.read_forget_copies(kind="chat", source_id=chat, validate=lambda: None)["copies"]
+        assert [copy["command_id"] for copy in listed] == [command_id]
+    assert api.undo_forget_source(command_id=ids[0], validate=lambda: None)["restored_count"] == 1
+    api.delete_forget_copy(command_id=ids[1], validate=lambda: None)
+    assert api.read_forget_copies(kind="chat", source_id="chat-b", validate=lambda: None)["copies"] == []
+
+
 def test_a_bad_source_is_refused_before_any_read(client):
     api, _, _ = client
     for source in ({"kind": "chat", "id": "../x"}, {"kind": "folder", "id": "x"}, {"kind": "chat"}):

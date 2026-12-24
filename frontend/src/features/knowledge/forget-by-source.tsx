@@ -9,6 +9,7 @@ import type {
 import { Button, type MenuAction } from '../../ui/primitives';
 import { useOverlay } from '../../ui/overlays';
 import { useRuntime } from '../../runtime';
+import { useBackgroundReady } from '../../shell-settled';
 import './forget-by-source.css';
 
 const memories = (count: number) =>
@@ -25,28 +26,43 @@ const COPIES_KEY = 'forget-copies';
 const copiesChanged = new Set<() => void>();
 const announceCopies = () => copiesChanged.forEach((read) => read());
 
-/** The kept copies of a source's forgets that can still be brought back. */
-function useForgetCopies(
-  source: KnowledgeForgetSource | null,
-): KnowledgeForgetCopy[] {
+type Kept = {
+  status: 'loading' | 'ready' | 'failed';
+  copies: KnowledgeForgetCopy[];
+};
+const LOADING: Kept = { status: 'loading', copies: [] };
+
+/**
+ * The kept copies of a source's forgets that can still be brought back. A read
+ * that failed says so: it never passes for "nothing is kept".
+ */
+function useForgetCopies(source: KnowledgeForgetSource | null): Kept {
   const { controller } = useRuntime();
   const kind = source?.kind;
   const id = source?.id;
   const key = kind && id ? `${kind}:${id}` : '';
-  const [found, setFound] = useState<{
-    key: string;
-    copies: KnowledgeForgetCopy[];
-  }>({ key: '', copies: [] });
+  const [found, setFound] = useState<{ key: string; kept: Kept }>({
+    key: '',
+    kept: LOADING,
+  });
   useEffect(() => {
     if (!kind || !id) return;
     let live = true;
     const read = () =>
       void controller.knowledgeForgetCopies({ kind, id }).then(
         (page) => {
-          if (live) setFound({ key: `${kind}:${id}`, copies: page.copies });
+          if (live)
+            setFound({
+              key: `${kind}:${id}`,
+              kept: { status: 'ready', copies: page.copies },
+            });
         },
         () => {
-          if (live) setFound({ key: `${kind}:${id}`, copies: [] });
+          if (live)
+            setFound({
+              key: `${kind}:${id}`,
+              kept: { status: 'failed', copies: [] },
+            });
         },
       );
     read();
@@ -56,7 +72,7 @@ function useForgetCopies(
       copiesChanged.delete(read);
     };
   }, [controller, kind, id]);
-  return found.key === key ? found.copies : [];
+  return found.key === key ? found.kept : LOADING;
 }
 
 /** What the review found, in the dialog under its question (5.6 F2). */
@@ -273,9 +289,7 @@ function KeptCopy({
                   .deleteKnowledgeForgetCopy(copy.command_id)
                   .then(
                     () =>
-                      done(
-                        `Deleted the copy. The ${what} ${copy.forgotten_count === 1 || (copy.forgotten_count === 0 && copy.link_count === 1) ? 'is' : 'are'} gone for good.`,
-                      ),
+                      done(`Deleted the copy of ${what} forgotten ${learned}.`),
                     failed,
                   );
               },
@@ -290,9 +304,16 @@ function KeptCopy({
 }
 
 function KeptCopies({ source }: { source: KnowledgeForgetSource }) {
-  const copies = useForgetCopies(source);
+  const { status, copies } = useForgetCopies(source);
   const learned =
     source.kind === 'chat' ? 'from this chat' : 'from this document';
+  if (status === 'loading') return <p>Looking for what is kept…</p>;
+  if (status === 'failed')
+    return (
+      <p role="alert">
+        Could not check what is kept. Close this and try again.
+      </p>
+    );
   if (copies.length === 0)
     return <p>Nothing forgotten {learned} is kept to bring back.</p>;
   return (
@@ -338,8 +359,10 @@ export function useForgetChatMenu(
 ): (conversation: { id: string; incognito?: boolean }) => MenuAction[] {
   const forget = useForgetBySource();
   const bringBack = useBringBackForgotten();
-  const copies = useForgetCopies(
-    conversationId ? { kind: 'chat', id: conversationId } : null,
+  // The menu is closed on the first screen, so its read never competes with it.
+  const ready = useBackgroundReady();
+  const { copies } = useForgetCopies(
+    ready && conversationId ? { kind: 'chat', id: conversationId } : null,
   );
   const kept = copies.length > 0;
   return useCallback(

@@ -590,6 +590,6 @@ def delete_forget_copy(*, command_id: str, validate: Callable[[], None]) -> dict
 
     try:
         result = kg.delete_forgotten_copy(UUID(command_id).hex)
-    except ValueError:
+    except (OSError, ValueError):  # Still there (a file held open, say): never reported as deleted.
         raise _error('knowledge_operation_unavailable') from None
     return {'command_id': command_id, **result}
