@@ -5240,16 +5240,24 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         return
     from row_bot.application.attachment_context import current_caches
     from row_bot.application.generated_media import capture_generated_media
+    from row_bot.runtime import admissions
     from row_bot.threads import append_checkpoint_messages, get_latest_checkpoint_revision
 
     call = predecessor._record("submit", config, "tools-media")
     thread_id = call["conversation_id"]
+    pass_id = str(config["configurable"].get("platform_pass_id") or "")
     identity = f"phase3:{thread_id}:{call['sequence']}"
     tool_id, tool_message = fixture_id(identity + ":tool"), fixture_id(identity + ":result")
+    # As the agent runs it: one model response says a line and calls the tool, saved as one message with its
+    # words; the answer after the tool is the next model step, in its own segment.
+    words = "Synthetic tools and media are ready."
+    call_message = fixture_id(identity + ":tool-call")
     try:
         yield "thinking", None
-        yield "token", "Synthetic tools and media are ready."
-        append_checkpoint_messages(thread_id, [AIMessage(id=fixture_id(identity + ":tool-call"), content="",
+        segment = admissions.start_segment(pass_id)
+        yield "platform_segment", {"segment_id": segment}
+        yield "token", words
+        append_checkpoint_messages(thread_id, [AIMessage(id=call_message, content=words,
             tool_calls=[{"id": tool_id, "name": "fixture_image", "args": {}}])])
         yield "tool_call", {
             "tool_call_id": tool_id,
@@ -5280,12 +5288,16 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
             "name": "fixture_image",
             "media": media,
         }
-        final = "Synthetic tools and media are ready.\n\n```python\nprint('local fixture')\n```"
-        yield "token", "\n\n```python\nprint('local fixture')\n```"
+        final = "```python\nprint('local fixture')\n```"
+        final_segment = admissions.start_segment(pass_id)
+        yield "platform_segment", {"segment_id": final_segment}
         native_id = fixture_id(identity + ":final")
         append_checkpoint_messages(thread_id, [AIMessage(content=final, id=native_id)])
-        yield "output_binding", {"native_message_id": native_id,
-                                 "checkpoint_revision": get_latest_checkpoint_revision(thread_id)}
+        yield "token", final
+        # Each model step's words bind to their saved message at the turn's end, as the agent binds them.
+        for message_id, step in ((call_message, segment), (native_id, final_segment)):
+            yield "output_binding", {"native_message_id": message_id, "segment_id": step,
+                                     "checkpoint_revision": get_latest_checkpoint_revision(thread_id)}
         yield "done", final
     finally:
         call["quiesced"] = True
