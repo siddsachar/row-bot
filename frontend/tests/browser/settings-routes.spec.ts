@@ -1035,10 +1035,11 @@ test('the search model is a Models default, and an old Documents link lands on i
   await ask.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(model).toHaveValue(saved);
 
-  // Index health waits under Search index, with a Rebuild for each index.
+  // Index health waits under Search index. The model isn't downloaded here, so the memory index offers
+  // Download (a rebuild couldn't work without it); the document index offers Rebuild.
   await page.locator('[data-setting-anchor="search-index"] summary').click();
   await expect(
-    page.getByRole('button', { name: 'Rebuild memory index' }),
+    page.getByRole('button', { name: 'download search model for memories' }),
   ).toBeVisible();
   await expect(
     page.getByRole('button', { name: 'Rebuild document index' }),
