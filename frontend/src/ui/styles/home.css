@@ -4242,6 +4242,11 @@
   max-width: 760px;
   margin: 0 auto;
 }
+/* The clean-up's place and its host take no room: its panel is the page's. */
+.knowledge-clean-up,
+.knowledge-clean-up > div {
+  display: contents;
+}
 .memory-review-inline {
   display: grid;
   gap: 12px;

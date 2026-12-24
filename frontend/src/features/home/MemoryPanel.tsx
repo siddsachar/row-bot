@@ -418,7 +418,7 @@ export default function MemoryPanel({
 }
 
 /** The conversation or document a memory was learned from. */
-function SourceLink({
+export function SourceLink({
   context,
   onOpenConversation,
 }: {

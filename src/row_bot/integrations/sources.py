@@ -219,12 +219,15 @@ class _McpCatalog(Source):
         if canonical:  # A Registry record: its server part when it has no title, its owner as publisher.
             name = canonical.rpartition("/")[2] if name == canonical else name
             publisher = apps.publisher_of(canonical.partition("/")[0])
+        claimed = (apps.not_made_by(refs, name, canonical.rpartition("/")[2], about=entry.description)
+                   if canonical and app is None else None)
         supported = launchable(entry.install)
         known = metadata.get("auth_mode") in {"oauth", "api_key", "none"} or not (entry.install or {}).get("url") or bool(
             app and app.auth in {"oauth", "api_key", "none"})
         updated = index.epoch(metadata.get("updated_at", ""))
         shipped = shipped_signals(entry.url, canonical, updated)
         row = _available("mcp", entry.source + ":" + entry.id, name, app=app, source=entry.source,
+            not_made_by=claimed.id if claimed else "",
             verified=apps.verified(app, refs), setup_tier=0 if supported and known else 1 if supported else 2,
             updated_at=updated, icon=icons.entry_icon(app, metadata.get("icon", ""), name),
             # A Registry record is also known by its server part ("reddit-mcp-buddy"), as the index matches it.
@@ -516,7 +519,7 @@ class Native(Source):
 
     def search(self, search: Search) -> Found:
         from row_bot.application import plugin_commands
-        if search.refresh:  # Search online catalogs: the index is read again (no words of the search are sent).
+        if search.refresh:  # Refresh catalogs: the index is read again (no words of the search are sent).
             from row_bot.plugins import marketplace
             marketplace.fetch_index(force_refresh=True)
         found, cursor = Found(), None
