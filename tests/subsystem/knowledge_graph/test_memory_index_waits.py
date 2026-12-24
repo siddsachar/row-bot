@@ -105,7 +105,7 @@ def test_without_its_search_model_the_index_says_to_download_it(projection_stack
     kg.rebuild_index()
     # Built with it, then its files went: download it again, not Rebuild.
     assert status(kg, {"state": "missing"}) == {"state": "missing", "detail": MODEL_GONE}
-    assert "Download it again in Settings › Documents" in MODEL_GONE
+    assert "Download it again in Settings › Models" in MODEL_GONE
     assert status(kg, {"state": "partial"}) == {"state": "missing", "detail": MODEL_PARTLY_DOWNLOADED}
     # A cloud search model has no files here.
     assert status(kg, None)["state"] == "not_checked"
@@ -190,15 +190,14 @@ def test_the_home_status_check_points_at_the_download_when_the_model_is_gone(tmp
                         lambda _path, *, model=None: {"state": "missing", "detail": settings_snapshot.MODEL_GONE}
                         if model else {"state": "not_checked", "detail": "Up to date."})
     check = status_checks.check_memory_index()
-    assert (check.status, check.detail, check.settings_tab) == ("warn", settings_snapshot.MODEL_GONE, "Documents")
+    assert (check.status, check.detail, check.settings_tab) == ("warn", settings_snapshot.MODEL_GONE, "Models")
 
-    # Its fix opens the page the words send the person to, not Memory: Documents, whose Search model row opens
-    # Models (A1).
+    # Its fix opens the search model's Search index, on the page its words name, not Memory.
     from row_bot.application.client_diagnosis import fix_for_check
 
     fix = fix_for_check("memory-index", {"status": check.status, "name": check.name, "detail": check.detail,
                                          "settings_tab": check.settings_tab})
-    assert (fix["kind"], fix["href"], fix["name"]) == ("open", "/settings/documents", "Documents")
+    assert (fix["kind"], fix["href"], fix["name"]) == ("open", "/settings/models#search-index", "Models")
 
 
 def test_a_5_5_2_memory_db_whose_save_waited_reads_waiting_not_failed(tmp_path):

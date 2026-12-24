@@ -5457,6 +5457,11 @@ export type ScheduledPost = {
   "text"?: string;
   "username"?: string;
 };
+export type SearchHealthAction = {
+  "href": string;
+  "kind": "download" | "retry" | "rebuild" | "add_key" | "turn_on";
+  "label": string;
+};
 export type SearchHit = {
   "checkpoint_revision": string;
   "conversation_id": string;
@@ -10105,6 +10110,14 @@ export type ScheduledPostRetried = {
 };
 export type ScheduledPostRetry = {
   "without_media"?: boolean;
+};
+export type SearchHealthView = {
+  "action"?: SearchHealthAction | null;
+  "detail": string;
+  "line": string;
+  "percent"?: number | null;
+  "schema_version": 1;
+  "state": "ready" | "needs_model" | "downloading" | "loading" | "model_failed" | "needs_key" | "index_failed" | "needs_rebuild" | "memory_paused" | "catching_up";
 };
 export type SearchPage = {
   "has_more": boolean;
@@ -20652,6 +20665,18 @@ const wireDefs: Record<string, any> = {
 "title": "ScheduledPost",
 "type": "object",
 },
+"SearchHealthAction": {
+"additionalProperties": false,
+"description": "The setting that fixes it; a Download there still shows its size and asks.",
+"properties": {
+"href": {"maxLength":128,"title":"Href","type":"string"},
+"kind": {"enum":["add_key","download","rebuild","retry","turn_on"],"title":"Kind","type":"string"},
+"label": {"maxLength":32,"title":"Label","type":"string"},
+},
+"required": ["href","kind","label"],
+"title": "SearchHealthAction",
+"type": "object",
+},
 "SearchHit": {
 "additionalProperties": false,
 "properties": {
@@ -29629,6 +29654,21 @@ const wireSchemas: Record<string, any> = {
 "title": "ScheduledPostRetry",
 "type": "object",
 },
+"SearchHealthView": {
+"additionalProperties": false,
+"description": "Whether memories and documents can be searched by meaning: one state, its cause first.",
+"properties": {
+"action": {"anyOf":[{"$ref":"#/$defs/SearchHealthAction"},{"type":"null"}],"default":null},
+"detail": {"maxLength":512,"title":"Detail","type":"string"},
+"line": {"maxLength":256,"title":"Line","type":"string"},
+"percent": {"anyOf":[{"maximum":100,"minimum":0,"type":"integer"},{"type":"null"}],"default":null,"title":"Percent"},
+"schema_version": {"const":1,"title":"Schema Version","type":"integer"},
+"state": {"enum":["catching_up","downloading","index_failed","loading","memory_paused","model_failed","needs_key","needs_model","needs_rebuild","ready"],"title":"State","type":"string"},
+},
+"required": ["detail","line","schema_version","state"],
+"title": "SearchHealthView",
+"type": "object",
+},
 "SearchPage": {
 "additionalProperties": false,
 "properties": {
@@ -31922,6 +31962,8 @@ export const removeLocalModelRuntime = (base: string, proof: SessionProof, body:
   jsonRequest(base, '/local-runtime/remove', 'LocalModelRuntimeView', proof, 'POST', validateWire('LocalModelRemoveRequest', body), undefined, signal);
 export const repairLocalModelRuntime = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<LocalModelRuntimeView> =>
   jsonRequest(base, '/local-runtime/repair', 'LocalModelRuntimeView', proof, 'POST', undefined, undefined, signal);
+export const getSearchHealth = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<SearchHealthView> =>
+  jsonRequest(base, '/knowledge/search-health', 'SearchHealthView', proof, 'GET', undefined, undefined, signal);
 export const getSettingsDownloads = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<SettingsDownloadsView> =>
   jsonRequest(base, '/settings/downloads', 'SettingsDownloadsView', proof, 'GET', undefined, undefined, signal);
 export const getSpeechModels = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<SpeechModelsView> =>

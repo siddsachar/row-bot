@@ -104,7 +104,7 @@ class LocalEmbeddingUnavailable(RuntimeError):
 _SEARCH_MODEL_WORDS = {
     "search_key_missing": (
         "{name} needs an API key for the search model, and none is saved in Row-Bot.",
-        "Save one in Settings › Models, or choose another search model in Settings › Documents › Advanced."),
+        "Save one in Settings › Models, or choose another there under Search model."),
     "search_key_refused": (
         "{name} refused the API key saved in Row-Bot.",
         "Check it in Settings › Models, or save a new one."),
@@ -119,7 +119,7 @@ _SEARCH_MODEL_WORDS = {
         "Check your internet connection, then try again."),
     "search_model_missing": (
         "{name} doesn't offer this search model to your API key.",
-        "Choose another search model in Settings › Documents › Advanced, then try again."),
+        "Choose another in Settings › Models › Search model, then try again."),
     "search_service_failed": (
         "{name} couldn't run the search model just now.",
         "Wait a few minutes, then try again."),

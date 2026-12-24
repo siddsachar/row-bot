@@ -512,22 +512,24 @@ def check_threads_db() -> CheckResult:
 
 
 def check_memory_index() -> CheckResult:
-    """Whether the index memories are searched with is built and up to date, as Settings › Memory says it."""
-    from row_bot.application.settings_snapshot import (
-        MODEL_GONE,
-        MODEL_NOT_YET,
-        MODEL_PARTLY_DOWNLOADED,
-        SEARCH_MODEL_PAGE,
-        memory_index_for,
-    )
+    """Whether memories can be searched by meaning, as Knowledge and Settings › Models say it: the cause first."""
+    from row_bot.application.search_health import read_search_health
+    from row_bot.application.settings_snapshot import MODEL_GONE, MODEL_NOT_YET, MODEL_PARTLY_DOWNLOADED
+    from row_bot.search_model_files import SEARCH_MODEL_PAGE
 
-    index = memory_index_for(_DATA_DIR)
-    status = {"failed": "error", "unavailable": "error"}.get(index["state"], "ok")
-    # Memories wait (and are found by their words) until the search model is downloaded.
-    if index["detail"] in {MODEL_GONE, MODEL_NOT_YET, MODEL_PARTLY_DOWNLOADED}:
-        status = "warn"
+    health = read_search_health(_DATA_DIR, with_documents=False)
+    state, detail = health["state"], health["line"]
+    if state in {"index_failed", "catching_up"}:
+        detail = health["detail"]  # The whole sentence: why, and what to do.
+    elif state in {"model_failed", "needs_key"}:
+        detail = f"{detail} {health['detail']}".strip()
+    status = {"index_failed": "error", "model_failed": "error", "needs_key": "warn",
+              "needs_rebuild": "warn"}.get(state, "ok")
+    # Memories wait (and are found by their words) until the search model is downloaded; with none, nothing waits.
+    if state == "needs_model" and health["detail"] in {MODEL_GONE, MODEL_NOT_YET, MODEL_PARTLY_DOWNLOADED}:
+        status, detail = "warn", health["detail"]
     # Its row, Rebuild and the Download are beside the search model; Memory has no index row.
-    return CheckResult("Memory Index", status, index["detail"], settings_tab=SEARCH_MODEL_PAGE[1])
+    return CheckResult("Memory Index", status, detail, settings_tab=SEARCH_MODEL_PAGE[1])
 
 
 def check_dream_cycle() -> CheckResult:

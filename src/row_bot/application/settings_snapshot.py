@@ -1254,7 +1254,8 @@ def _documents(root: Path) -> dict[str, Any]:
     }
     document_vectors = _document_vector_status(root, normalized_config)
     local_runtime = _local_embedding_status(normalized_config)
-    memory_index = memory_index_status(root / "memory.db", model=local_runtime if provider == "local" else None)
+    memory_index = _with_changed_model(root, normalized_config, memory_index_status(
+        root / "memory.db", model=local_runtime if provider == "local" else None))
     return {
         "availability": "available",
         # "" follows the conversation's model (the picker's first choice).
@@ -1488,14 +1489,17 @@ def _in_place(documents: dict[str, Any]) -> dict[str, Any]:
 
 def memory_index_for(root: Path) -> dict[str, str]:
     """The memory index as Settings says it, with the selected local search model's files taken into account."""
-    config = _mapping(_read_json(root / "embedding_config.json", default={}))
-    model = None
-    if (config.get("provider") or "local") == "local":
-        local_model = str(config.get("local_model") or "mxbai-large-v1")
-        if local_model not in _LOCAL_EMBEDDING_METADATA:
-            local_model = "mxbai-large-v1"
-        model = _local_embedding_status({"provider": "local", "local_model": local_model})
-    return memory_index_status(root / "memory.db", model=model)
+    return _documents(root)["memory_index"]
+
+
+def _with_changed_model(root: Path, config: Mapping[str, Any], index: dict[str, str]) -> dict[str, str]:
+    """*index*, unless it was built with another search model: then nothing in it can be searched."""
+    from .search_health import CHANGED_MODEL, built_with_another_model
+
+    if index["state"] in {"not_checked", "pending"} and built_with_another_model(
+            root, _active_embedding_metadata(config)):
+        return dict(CHANGED_MODEL)
+    return index
 
 
 def memory_index_status(path: Path, *, model: Mapping[str, str] | None = None) -> dict[str, str]:

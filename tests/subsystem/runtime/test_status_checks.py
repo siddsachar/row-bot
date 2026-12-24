@@ -50,7 +50,8 @@ def test_monitor_says_how_the_memory_index_really_is(tmp_path, monkeypatch):
     import sqlite3
 
     from row_bot import status_checks
-    from tests.fixtures.search_5_5_1 import unpack
+    from row_bot.application import settings_snapshot
+    from tests.fixtures.search_5_5_1 import MODEL, unpack
 
     from tests.helpers.fake_hugging_face import write_snapshot
 
@@ -61,10 +62,13 @@ def test_monitor_says_how_the_memory_index_really_is(tmp_path, monkeypatch):
     write_snapshot(tmp_path / "models" / "cache" / "embeddings")
     empty = status_checks.check_memory_index()
     assert (empty.name, empty.status, empty.detail) == (
-        "Memory Index", "ok", "Nothing to index yet: no memories are saved.")
+        "Memory Index", "ok", "Search ready · on this computer")
     unpack(tmp_path)
+    changed = status_checks.check_memory_index()  # The search model chosen now isn't the one it was built with.
+    assert changed.status == "warn" and changed.detail.startswith("Search model changed: rebuild ")
+    monkeypatch.setattr(settings_snapshot, "_active_embedding_metadata", lambda _config: dict(MODEL))
     ready = status_checks.check_memory_index()
-    assert ready.status == "ok" and ready.detail.startswith("Its records are up to date.")
+    assert (ready.status, ready.detail) == ("ok", "Search ready · on this computer")
     with sqlite3.connect(tmp_path / "memory.db") as saved:
         saved.execute("UPDATE knowledge_projection_state SET vector_error='failed'")
     saved.close()
