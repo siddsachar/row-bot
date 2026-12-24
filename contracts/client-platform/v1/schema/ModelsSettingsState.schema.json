@@ -220,7 +220,7 @@
     },
     "VideoWatchRouteOption": {
       "additionalProperties": false,
-      "description": "One \"Watch videos with\" choice: what it sends and its approximate price, or the key it still needs.",
+      "description": "One \"Watch videos with\" choice: what it sends and its approximate price, or the key it still needs; *summary*\nis the Settings row's one short line, the hint the whole of it.",
       "properties": {
         "available": {
           "title": "Available",
@@ -249,6 +249,12 @@
           ],
           "default": null,
           "title": "Provider"
+        },
+        "summary": {
+          "default": "",
+          "maxLength": 120,
+          "title": "Summary",
+          "type": "string"
         },
         "value": {
           "maxLength": 32,

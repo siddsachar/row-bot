@@ -8253,11 +8253,13 @@ class ModelContextState(WireModel):
 
 
 class VideoWatchRouteOption(WireModel):
-    """One "Watch videos with" choice: what it sends and its approximate price, or the key it still needs."""
+    """One "Watch videos with" choice: what it sends and its approximate price, or the key it still needs; *summary*
+    is the Settings row's one short line, the hint the whole of it."""
 
     value: str = Field(max_length=32)
     label: str = Field(max_length=80)
     hint: str = Field(default="", max_length=256)
+    summary: str = Field(default="", max_length=120)
     available: bool
     provider: str | None = Field(default=None, max_length=64)
 

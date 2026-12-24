@@ -9,7 +9,8 @@ resolution, through the Interactions API with ``store: false``.
 Prices (Google, from 1 Jan 2027): $1.50 per 1M input tokens, $7.50 per 1M output (thinking included). At low
 resolution a frame is 66 tokens and sound 32 tokens a second: about 100 tokens a second at 1 fps. The cost is read
 from the answer's usage when Google gives it, else estimated from what was sent (``estimate`` counts the same way).
-On a free-tier key nothing is charged, but Google may use what is sent to improve its products.
+A link's length isn't known here, so without usage its cost is only a floor: "at least $X".
+On the free tier nothing is charged, but Google may use what is sent to improve its products.
 """
 
 from __future__ import annotations
@@ -158,11 +159,13 @@ class _Watch:
             part = self._clip(start, end, sound)
             what = f"{clock(start)}–{clock(end)}"
         part.update({"resolution": "low", "processing": processing})
-        answer, cost = self._ask(_prompt(watching, start, end), part, (end - start) if end else 0.0, fps or 1.0,
-                                 sound)
+        answer, cost, reported = self._ask(_prompt(watching, start, end), part, (end - start) if end else 0.0,
+                                           fps or 1.0, sound)
         heard = "picture and sound" if sound else "picture"
+        at_least = bool(watching.link) and not reported
         return Watched(answer=answer or "Gemini gave no answer.",
-                       reads=[f"Watched {what} ({heard}) · {dollars(cost)}"], cost=cost)
+                       reads=[f"Watched {what} ({heard}) · {dollars(cost, at_least=at_least)}"], cost=cost,
+                       at_least=at_least)
 
     def _clip(self, start: float, end: float, sound: bool) -> dict[str, Any]:
         """The stretch cut on this computer: inline when small, else uploaded (and deleted by ``run``)."""
@@ -224,7 +227,9 @@ class _Watch:
         except Exception:
             logger.warning("Couldn't delete a watched video from Google's Files API", exc_info=True)
 
-    def _ask(self, prompt: str, part: dict[str, Any], seconds: float, fps: float, sound: bool) -> tuple[str, float]:
+    def _ask(self, prompt: str, part: dict[str, Any], seconds: float, fps: float,
+             sound: bool) -> tuple[str, float, bool]:
+        """The answer, its cost and whether Google reported it (else it is estimated from what was sent)."""
         try:
             response = self.client.interactions.create(model=MODEL, store=False,
                                                        input=[{"type": "text", "text": prompt}, part])
@@ -237,9 +242,9 @@ class _Watch:
             used_out = sum(value for value in (getattr(usage, "total_output_tokens", None),
                                                getattr(usage, "total_thought_tokens", None))
                            if isinstance(value, int))
-            return answer, request_cost(used_in, used_out)
+            return answer, request_cost(used_in, used_out), True
         # No usage: what was sent and a short answer, as ``estimate`` counts it.
-        return answer, request_cost(PROMPT_TOKENS + video_tokens(seconds, fps, sound), ANSWER_TOKENS)
+        return answer, request_cost(PROMPT_TOKENS + video_tokens(seconds, fps, sound), ANSWER_TOKENS), False
 
 
 def watch(watching: Watching, client: Any = None) -> Watched:

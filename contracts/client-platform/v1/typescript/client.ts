@@ -6721,6 +6721,7 @@ export type VideoWatchRouteOption = {
   "hint"?: string;
   "label": string;
   "provider"?: string | null;
+  "summary"?: string;
   "value": string;
 };
 export type VideoWatchState = {
@@ -22653,12 +22654,13 @@ const wireDefs: Record<string, any> = {
 },
 "VideoWatchRouteOption": {
 "additionalProperties": false,
-"description": "One \"Watch videos with\" choice: what it sends and its approximate price, or the key it still needs.",
+"description": "One \"Watch videos with\" choice: what it sends and its approximate price, or the key it still needs; *summary*\nis the Settings row's one short line, the hint the whole of it.",
 "properties": {
 "available": {"title":"Available","type":"boolean"},
 "hint": {"default":"","maxLength":256,"title":"Hint","type":"string"},
 "label": {"maxLength":80,"title":"Label","type":"string"},
 "provider": {"anyOf":[{"maxLength":64,"type":"string"},{"type":"null"}],"default":null,"title":"Provider"},
+"summary": {"default":"","maxLength":120,"title":"Summary","type":"string"},
 "value": {"maxLength":32,"title":"Value","type":"string"},
 },
 "required": ["available","label","value"],
