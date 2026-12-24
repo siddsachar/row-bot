@@ -197,6 +197,10 @@ export default function KnowledgeDocuments({
   const notify = useNotify();
   const overlay = useOptionalOverlay();
   const settings = useDocumentSettings();
+  // The wiki vault has copies of its own, which Settings › Storage never clears.
+  const vaultKeeps = settings.vault
+    ? ' Your wiki vault keeps its own copy.'
+    : '';
   const session = state.handshake?.client_session_id ?? '';
   const removals = documentRemovalsOwner?.get();
   const queue = documentQueueOwner?.get();
@@ -268,8 +272,9 @@ export default function KnowledgeDocuments({
       kind: 'alert',
       title: `Remove ${label}?`,
       description: listOnly
-        ? 'It never reached search, so it only leaves this list. Row-Bot keeps any copy it made.'
-        : 'It leaves search, and the memories Row-Bot took from it are deleted. Row-Bot keeps a recovery copy.',
+        ? 'It never reached search, so it only leaves this list. If Row-Bot has a copy of the file, it stays until you clear it in Settings › Storage.'
+        : 'It leaves search, and the memories Row-Bot took from it are deleted. Row-Bot keeps a copy of the file until you clear it in Settings › Storage.' +
+          vaultKeeps,
       confirmLabel: 'Remove',
       onConfirm: () => void removals?.remove(id, label),
     });
@@ -309,7 +314,7 @@ export default function KnowledgeDocuments({
     overlay?.open({
       kind: 'alert',
       title: `Remove ${label}?`,
-      description: `${changed ? 'Your documents changed, so nothing was removed yet. ' : ''}${count === 1 ? 'It leaves search, and the memories Row-Bot took from it are deleted. Row-Bot keeps a recovery copy.' : 'They leave search, and the memories Row-Bot took from them are deleted. Row-Bot keeps recovery copies.'}`,
+      description: `${changed ? 'Your documents changed, so nothing was removed yet. ' : ''}${count === 1 ? 'It leaves search, and the memories Row-Bot took from it are deleted. Row-Bot keeps a copy of the file until you clear it in Settings › Storage.' : 'They leave search, and the memories Row-Bot took from them are deleted. Row-Bot keeps copies of the files until you clear them in Settings › Storage.'}${vaultKeeps}`,
       confirmLabel: 'Remove all',
       onConfirm: () =>
         void removals.remove(null, label, count).then((again) => {

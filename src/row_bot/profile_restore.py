@@ -58,6 +58,8 @@ LOCAL_ENTRIES = frozenset({
 })
 LOCAL_NAMES = re.compile(
     r"(.*_cache\.json|.*\.log|.*\.log\.prev|.*\.lock|launcher-.*|tmp.*|.*-wal|.*-shm"
+    # A search index set aside when documents were removed or the index was rebuilt: it holds their text.
+    r"|(vector_store|document_index)\.retired-.*"
     r"|mobile\.db\..*|memory\.db\.pre-review-.*|.*-backup-\d{8}-\d{6}\.json|\.skills_activation\..+\.json|"
     + re.escape(ASIDE_PREFIX) + r".*|" + re.escape(PARKED_PREFIX) + r".*)",
     re.IGNORECASE,

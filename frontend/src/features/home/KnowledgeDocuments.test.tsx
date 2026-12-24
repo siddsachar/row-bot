@@ -20,7 +20,7 @@ import KnowledgeDocuments from './KnowledgeDocuments';
 const owner = <T,>(value: T) => ({ get: () => value });
 
 /** The view over a small synthetic library whose removals really remove. */
-function open(empty = false) {
+function open(empty = false, vault = false) {
   const removed = new Set<string>();
   const batches = { status: 'running' };
   const state = {
@@ -40,6 +40,7 @@ function open(empty = false) {
     settingsSnapshot: vi.fn(async () => {
       throw new Error('offline');
     }),
+    wikiStatus: vi.fn(async () => ({ enabled: vault })),
     savedDocuments: vi.fn(
       async () =>
         ({
@@ -161,6 +162,21 @@ it('removes a document where it is listed, then shows it as Removed without a re
   expect(
     await screen.findByText('Removed report.pdf and 2 memories from it.'),
   ).toBeVisible();
+});
+
+it.each([
+  [false, 'Settings › Storage.'],
+  [true, 'Settings › Storage. Your wiki vault keeps its own copy.'],
+])('says where a removed file stays (vault on: %s)', async (vault, end) => {
+  open(false, vault);
+  await screen.findByRole('button', { name: 'Remove report.pdf' });
+  await act(async () => {});
+  fireEvent.click(screen.getByRole('button', { name: 'Remove report.pdf' }));
+  const one = screen.getByRole('alertdialog', { name: 'Remove report.pdf?' });
+  expect(one.textContent).toContain(
+    `Row-Bot keeps a copy of the file until you clear it in ${end}`,
+  );
+  if (!vault) expect(one).not.toHaveTextContent('vault');
 });
 
 it('keeps the document when the person changes their mind', async () => {
@@ -301,6 +317,7 @@ it('shows only the documents in the chosen scope', async () => {
     settingsSnapshot: vi.fn(async () => {
       throw new Error('offline');
     }),
+    wikiStatus: vi.fn(async () => ({ enabled: false })),
     savedDocuments: vi.fn(
       async () =>
         ({
