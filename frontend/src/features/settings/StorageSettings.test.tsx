@@ -10,6 +10,13 @@ import type {
 import { RuntimeContext } from '../../runtime';
 import { StorageAreas } from './StorageSettings';
 
+// 2027-01-23, the fixtures' deleted_on, in the person's own locale and on that calendar day wherever they are.
+const DELETED_ON = new Date(2027, 0, 23).toLocaleDateString(undefined, {
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+});
+
 afterEach(() => {
   vi.useRealTimers();
 });
@@ -296,7 +303,7 @@ it('sets document processing copies aside for 30 days, a recovery copy only when
     'recovery',
   ]);
   expect(
-    await within(check).findByText('Set aside until 23 Jan 2027'),
+    await within(check).findByText(`Set aside until ${DELETED_ON}`),
   ).toBeInTheDocument();
   expect(check).toHaveTextContent(
     /Then they’re deleted; until then you can put each one back below\./,
@@ -305,8 +312,55 @@ it('sets document processing copies aside for 30 days, a recovery copy only when
   expect(held).toHaveTextContent(
     'Launch checklist.md · processing copy · 45 MB',
   );
-  expect(held).toHaveTextContent('Deleted on 23 Jan 2027');
+  expect(held).toHaveTextContent(`Deleted on ${DELETED_ON}`);
 });
+
+it.each([
+  ['en-US', 'Jan 23, 2027'],
+  ['en-GB', '23 Jan 2027'],
+])(
+  'says the day set-aside copies go in the person’s own locale (%s)',
+  async (locale, words) => {
+    // Node on Windows ignores LANG, so the locale is pinned here; the day is the same in every time zone.
+    const format = Date.prototype.toLocaleDateString;
+    const pinned = vi
+      .spyOn(Date.prototype, 'toLocaleDateString')
+      .mockImplementation(function (
+        this: Date,
+        locales?: Intl.LocalesArgument,
+        options?: Intl.DateTimeFormatOptions,
+      ) {
+        return format.call(this, locales ?? locale, options);
+      });
+    try {
+      const user = userEvent.setup();
+      setupCopies();
+      const row = (
+        await screen.findByText('Document processing copies')
+      ).closest('li')!;
+      await user.click(
+        within(row).getByRole('button', {
+          name: 'Free up document processing copies…',
+        }),
+      );
+      const check = await within(row).findByRole('group', {
+        name: 'Free up document processing copies',
+      });
+      await user.click(
+        within(check).getByRole('button', { name: 'Set aside 540 MB' }),
+      );
+
+      expect(
+        await within(check).findByText(`Set aside until ${words}`),
+      ).toBeInTheDocument();
+      expect(
+        within(check).getByRole('group', { name: 'Set aside' }),
+      ).toHaveTextContent(`Deleted on ${words}`);
+    } finally {
+      pinned.mockRestore();
+    }
+  },
+);
 
 it('puts a set-aside copy back, and deletes them all only after asking', async () => {
   const user = userEvent.setup();
