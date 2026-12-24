@@ -169,6 +169,10 @@ test('a file is deleted from the chat or the phone’s Files after asking, and U
   await expect(film).toHaveCount(0);
   // The notice goes; the line stays for the ten minutes, a reload included.
   await page.reload();
+  await expect(composer(page)).toBeVisible();
+  await expect(
+    page.getByText('Here are the launch card', { exact: false }),
+  ).toBeVisible();
   await showConversationDetails(page, context);
   const line = outputs.getByRole('list', { name: 'Deleted files' });
   await expect(line).toContainText(/This frees .+ in (10|9) minutes\./);
@@ -182,11 +186,7 @@ test('a file is deleted from the chat or the phone’s Files after asking, and U
   const files = page.getByRole('list', { name: 'Files' });
   const row = files.getByRole('link', { name: /^Launch card.*Launch assets/ });
   await expect(row).toHaveCount(1);
-  await files
-    .getByRole('listitem')
-    .filter({ has: row })
-    .getByRole('button', { name: 'Actions for Launch card' })
-    .click();
+  await files.getByRole('button', { name: 'Actions for Launch card' }).click();
   await page.getByRole('menuitem', { name: 'Delete…' }).click();
   await page
     .getByRole('alertdialog', { name: 'Delete “Launch card”?' })

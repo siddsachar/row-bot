@@ -3300,8 +3300,11 @@ button.conversation-waiting-chip:hover {
 }
 /* A long recording's parts in the viewer: which one, and the way to the next. */
 .media-parts {
-  display: grid;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
   gap: 8px;
+  min-width: 0;
   min-height: 0;
 }
 .media-parts-steps {
