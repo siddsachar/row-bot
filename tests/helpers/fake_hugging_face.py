@@ -6,8 +6,8 @@
 Serves the repository (``/api/models/<repo>/revision/<rev>``), its file list (``.../tree/<rev>``) and each file
 (``/<repo>/resolve/<commit>/<file>``, HEAD and GET, with the headers the real Hub sends). ``fail`` names files
 whose download is cut off part way through, as a dropped connection does, that many times each; ``gets`` counts the GETs
-of each file, so a test can see which files a second download fetched again, and ``agents`` keeps each request's
-User-Agent.
+of each file, so a test can see which files a second download fetched again. ``agents`` keeps each request's
+User-Agent and ``paths`` its path: like the real Hub it serves the list of AI coding agents its library asks for.
 """
 
 from __future__ import annotations
@@ -33,6 +33,7 @@ class FakeHub:
     fail: Counter = field(default_factory=Counter)
     gets: Counter = field(default_factory=Counter)
     agents: list[str] = field(default_factory=list)
+    paths: list[str] = field(default_factory=list)
     lock: threading.Lock = field(default_factory=threading.Lock)
 
 
@@ -96,13 +97,21 @@ def fake_hub(*, files: dict[str, bytes], repo_id: str = "fake-org/fake-search-mo
                 return
             self.wfile.write(part)
 
-        def do_HEAD(self) -> None:
+        def _keep(self) -> None:
             state.agents.append(self.headers.get("User-Agent", ""))
+            state.paths.append(unquote(urlsplit(self.path).path))
+
+        def do_HEAD(self) -> None:
+            self._keep()
             self._file(head=True)
 
         def do_GET(self) -> None:
-            state.agents.append(self.headers.get("User-Agent", ""))
+            self._keep()
             path = unquote(urlsplit(self.path).path)
+            if path == "/api/agent-harnesses":
+                self._send(200, b'{"standardEnvVars": ["AI_AGENT"], "harnesses": {}}',
+                           {"Content-Type": "application/json"})
+                return
             if path.startswith(f"/api/models/{state.repo_id}/tree/"):
                 body = json.dumps([
                     {"type": "file", "path": name, "size": len(data), "oid": hashlib.sha1(data).hexdigest()}

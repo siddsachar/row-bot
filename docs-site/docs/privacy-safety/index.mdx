@@ -71,6 +71,8 @@ Computer use is a distinct opt-in boundary: Row-Bot works in an app with your re
 
 Speech on this computer (Kokoro, the voice filter, turn detection and the **Hey Row-Bot** wake word) runs on Microsoft's ONNX Runtime. On Windows, ONNX Runtime has its own usage events (process information, model metadata, errors and timings) that Windows' diagnostic data service may collect. Row-Bot switches them off before any voice model loads, so they are never sent; on macOS and Linux ONNX Runtime has no telemetry. The faster speech models (Moonshine and Nemotron) run on sherpa-onnx's own copy of ONNX Runtime, which is built without Microsoft's telemetry, so Windows' diagnostic data service doesn't collect its events. This is a library's telemetry, not Row-Bot's.
 
+Downloads from Hugging Face (the search model and Whisper) use Hugging Face's own library, which would report usage: the version of PyTorch, an AI coding agent it detects, and each transfer's size and speed with your system and processor count. Row-Bot switches that off when it starts, before the library loads. What still goes with each request is the library's and Python's version, and any site you download from sees your IP address. SenseVoice downloads through ModelScope's library, which also sends your system's version and processor. It would add an ID that stays the same on this computer; Row-Bot gives it a new one for each request instead.
+
 ## Learning
 
 [Learning](/docs/learning/) is on from the start, for learning from your corrections, and Home says so once. Reading your past chats, experimental learning and a personal model stay off until you turn them on, and turning Learning off in Settings › Learning stops all of it. While it's on:
