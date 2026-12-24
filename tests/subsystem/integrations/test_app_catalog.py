@@ -48,6 +48,11 @@ def test_the_top_50_apps_are_findable_by_name_and_by_job(app):
     assert app.id in [found["id"] for found in api.list_apps(app.jobs[0])["items"]]
 
 
+def test_every_app_answers_first_for_its_own_name():
+    wrong = {app.id: found for app in apps.catalog()[0].values() if (found := api.list_apps(app.name)["items"][0]["id"]) != app.id}
+    assert not wrong
+
+
 @pytest.fixture
 def shipped(tmp_path, monkeypatch):
     """The real release snapshot (tens of thousands of records), indexed as start-up does."""
@@ -84,7 +89,7 @@ def test_each_way_opens_its_own_reviewed_recipe_at_the_addresses_the_vendor_docu
     for app in apps.catalog()[0].values():
         for way in app.ways:
             assert app.sources and apps.match(list(way.refs())) is app
-            assert way.kind != "hosted" or apps.verified(app, list(way.refs())), (app.id, way.endpoint)
+            assert way.kind != "hosted" or apps.verified(app, [*way.refs(), *apps.recipe_refs({"url": way.endpoint})]), (app.id, way.endpoint)
             if not way.recipe:
                 continue
             install = recipes[way.recipe].install
