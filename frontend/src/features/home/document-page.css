@@ -10,6 +10,8 @@
 .document-page-back {
   justify-self: start;
   gap: var(--space-1, 4px);
+  /* Its words line up with the title under them. */
+  margin-inline-start: calc(-1 * var(--space-3, 12px));
 }
 
 .document-page-head {
@@ -40,6 +42,7 @@
 .document-page-actions {
   display: flex;
   flex: none;
+  align-items: center;
   gap: var(--space-1, 4px);
 }
 
@@ -78,7 +81,8 @@
 .document-page-facts {
   display: grid;
   gap: var(--space-1, 4px);
-  margin: 0;
+  /* A fact's words line up with its heading. */
+  margin: 0 calc(-1 * var(--space-2, 8px));
   padding: 0;
   list-style: none;
 }
