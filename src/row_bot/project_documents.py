@@ -28,8 +28,8 @@ _READING = {"staging", "queued", "indexing", "searchable", "extracting"}
 _FAILED = {"failed", "cancelled"}
 SMALL_WINDOW_SHARE = 0.10
 LARGE_WINDOW_SHARE = 0.20
-# Row-Bot's rough characters per token, as the context bar counts them.
-CHARS_PER_TOKEN = 3.5
+# Characters per token: the low end of Row-Bot's 3–4, so a small local window is never overfilled (plan §5).
+CHARS_PER_TOKEN = 3
 
 
 @dataclass(frozen=True)
