@@ -20,6 +20,12 @@
   min-width: 0;
 }
 
+/* The page is the scroller here, so Documents lines up with what is above it. */
+.phone-memory > .knowledge-documents.settings-page-content {
+  width: 100%;
+  padding: 0;
+}
+
 .phone-knowledge-review:not([hidden]) {
   display: grid;
   gap: 12px;

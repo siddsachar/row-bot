@@ -130,7 +130,6 @@ for (const phone of PHONES)
       ])
         await expect(shown.getByText(name, { exact: true })).toBeVisible();
       await bothLooks(page, info, `phone-documents-${width}`);
-      await accessibility(page, info, `phone-documents-${width}`);
       await shown
         .getByRole('button', { name: 'Remove all documents…' })
         .scrollIntoViewIfNeeded();
@@ -161,7 +160,10 @@ for (const phone of PHONES)
       await bothLooks(page, info, `phone-documents-review-${width}`);
       await needs.getByRole('button', { name: 'Open Documents' }).tap();
       await expect(view(page, 'Documents')).toBeChecked();
-      await expect(shown).toBeVisible();
+      await expect(
+        shown.getByText('Seed swap minutes.docx', { exact: true }),
+      ).toBeVisible();
+      await accessibility(page, info, `phone-documents-${width}`);
     });
 
     test('Home’s Knowledge row says when search needs its model, in full, and still opens Knowledge', async ({
