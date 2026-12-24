@@ -7,6 +7,7 @@
 import './features/settings/activity.css';
 import './features/settings/payments.css';
 import './features/settings/editors.css';
+import './features/home/knowledge-documents.css';
 import './ui/styles/phone-settings.css';
 import '@xterm/xterm/css/xterm.css';
 import './features/panels/NativeTerminal.css';
