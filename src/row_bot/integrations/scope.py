@@ -206,6 +206,68 @@ def app_for_tool(tool_name: str) -> dict | None:
             "view": views.has_view(tool_name, item)}
 
 
+MAX_FAMILIES = 12
+# Words of a tool search that say nothing about what is wanted: "ElevenLabs list voices" asks for voices.
+_ANY_TOOL = frozenset("""a all an and any app available by call create do find for from get id in is it list lookup make mcp
+    my of on or read run search server show tool tools the this to update use using what with""".split())
+
+
+def _without_name(query: tuple[str, ...], name: str) -> tuple[str, ...] | None:
+    """A search's words without an app's name, however it is spelled ("ElevenLabs", "eleven labs"); None when
+    the search doesn't name the app."""
+    from row_bot.capability_search import normalize_tokens
+    joined = "".join(normalize_tokens(name))
+    for start in range(len(query)):
+        for end in range(start + 1, min(len(query), start + 6) + 1):
+            if joined and "".join(query[start:end]) == joined:
+                return (*query[:start], *query[end:])
+    return None
+
+
+def tool_families(tool_names: list[str], query: str = "") -> list[dict]:
+    """What the connected apps behind these chat tools can do, briefly, for a tool search they have no answer to:
+    each app's tools by the first word of their names, with counts ("agents_* (72)"), what its vendor documents
+    tools for that none here is named for, what the person's sign-in wasn't allowed, whether the list is cut
+    short, and whether the app is set to only look things up. With *query*, only the
+    apps it names none of whose tools is named for what it asks. Reads what is known here; never connects."""
+    from row_bot.capability_search import normalize_tokens, words_and_stems
+    from row_bot.integrations import apps, permissions
+    from row_bot.mcp_client import config, runtime
+    from row_bot.mcp_client.safety import sanitize_name_component
+    tools: dict[str, list[str]] = {}
+    for issued in filter(None, map(runtime.issued_tool, tool_names)):
+        tools.setdefault(issued[0], []).append(issued[1])
+    items = {item["server"]: item for item in _mcp_items()} if tools else {}
+    saved = config.get_servers() if items else {}
+    asked, found = normalize_tokens(query), []
+    for server, names in tools.items():
+        item = items.get(server)
+        if item is None:
+            continue
+        known = words_and_stems(" ".join(names))
+        if asked:
+            rest = next((rest for name in (_name(item), server)
+                         if (rest := _without_name(asked, name)) is not None), None)
+            if rest is None or words_and_stems(" ".join(word for word in rest if word not in _ANY_TOOL)) & known:
+                continue
+        own, groups = set(normalize_tokens(_name(item) + " " + server)), {}
+        for name in names:
+            words = normalize_tokens(name) or ("other",)  # "notion-search": the app's own name says nothing.
+            groups.setdefault("_".join(words[:2 if words[0] in own else 1])[:40], []).append(name)
+        families = [f"{first}_* ({len(group)})" if len(group) > 1 else sanitize_name_component(group[0])[:64]
+                    for first, group in sorted(groups.items(), key=lambda pair: (-len(pair[1]), pair[0]))]
+        cut = len(families) > MAX_FAMILIES
+        if cut:
+            families = [*families[:MAX_FAMILIES], f"and {len(families) - MAX_FAMILIES} more kinds"]
+        cfg = saved.get(server) or {}
+        refused = (permissions.view(cfg) or {}).get("not_allowed", [])
+        found.append({"app": _name(item)[:64], "tools": families, "cut": cut,
+                      "looks_up_only": out_of_turn(item["id"], "") == "changes_off",
+                      "missing": [topic for topic in apps.documented_tools(cfg) if not words_and_stems(topic) <= known][:MAX_FAMILIES],
+                      "not_allowed": [scope["label"] for scope in refused][:MAX_FAMILIES]})
+    return sorted(found, key=lambda app: app["app"].casefold())[:8]
+
+
 def app_named_by_tool(tool_name: str) -> dict | None:
     """For an approval's words only (B388): the one set-up app whose connection an ``mcp_<server>_`` runtime
     name starts with, when this runtime never issued that name (an approval still waiting from before a

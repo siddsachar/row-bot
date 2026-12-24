@@ -381,6 +381,13 @@ def _app_names() -> frozenset[str]:
     return frozenset(map(plain, ["Row-Bot", *(app.name for app in catalog()[0].values())]))
 
 
+def documented_tools(cfg: Mapping[str, Any]) -> tuple[str, ...]:
+    """What the reviewed way a connection uses has tools for, in its vendor's own words ("speech", "voices"); none
+    for any other connection. Never another way's: Zoom's chat server has no phone tools to miss."""
+    found = way_of(cfg)
+    return found[1].tools if found else ()
+
+
 def says_an_app(title: str) -> bool:
     """Whether a name a server gives itself says one of the directory's apps (or Row-Bot), however it is spelled, or
     hides what it says by mixing alphabets: only an address can make it that app, never its own word for it."""
