@@ -848,7 +848,7 @@
   {
     "id": "box-mcp",
     "name": "Box MCP",
-    "description": "Search, read, upload and organise Box files and folders, manage metadata and ask Box AI about content.",
+    "description": "Search, read, upload and organize Box files and folders, manage metadata and ask Box AI about content.",
     "source": "curated",
     "url": "https://developer.box.com/guides/box-mcp/remote/",
     "publisher": "Box",
@@ -1393,7 +1393,7 @@
   {
     "id": "ramp-mcp",
     "name": "Ramp MCP",
-    "description": "Search and analyse Ramp spend, edit transaction details and act on reimbursement approvals.",
+    "description": "Search and analyze Ramp spend, edit transaction details and act on reimbursement approvals.",
     "source": "curated",
     "url": "https://support.ramp.com/ramp-mcp",
     "publisher": "Ramp",
@@ -1654,7 +1654,7 @@
     "overlaps_native": [],
     "last_reviewed": "2026-11-05",
     "notes": [
-      "Made by the community (karanb192, MIT licence), not by Reddit. Reviewed by Row-Bot and pinned to 1.1.14, which only reads.",
+      "Made by the community (karanb192, MIT license), not by Reddit. Reviewed by Row-Bot and pinned to 1.1.14, which only reads.",
       "Without an approved Reddit API app it browses subreddits from Reddit's public feeds, which Reddit may slow down or block."
     ],
     "metadata": {

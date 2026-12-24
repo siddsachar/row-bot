@@ -551,3 +551,17 @@ def test_two_vendors_whose_regions_are_whole_hosts_stay_two_apps():
     one, two = install("mcp.one.example.com", "mcp.one.example.org"), install("mcp.two.example.com", "mcp.two.example.org")
     assert sources.mcp_identity(one) != sources.mcp_identity(two)
     assert sources.mcp_identity(one) == sources.mcp_identity({"transport": "streamable_http", "url": "https://mcp.one.example.com/mcp"})
+
+
+def test_chargebees_three_data_centers_are_the_only_addresses_it_can_reach(owner):
+    facts.invalidate()
+    _, plan = api.read_item(owner_id="owner", item_id="mcp:curated:chargebee-mcp")
+    asked = {i["key"]: i for s in plan["steps"] if s["type"] == "inputs" for i in s["inputs"]}
+    install = next(e.install for e in marketplace.CURATED_STARTER_CATALOG if e.id == "chargebee-mcp")
+    built = {label: inputs.resolve({**install, "input_values": {"site": "acme", "region": choice}}, {}, partial=True)["url"]
+             for label, choice in zip(asked["region"]["choice_labels"], asked["region"]["choices"], strict=True)}
+    assert built == {"US": "https://acme.mcp.chargebee.com/data_lookup_agent", "EU": "https://acme.mcp.eu.chargebee.com/data_lookup_agent",
+                     "AU": "https://acme.mcp.au.chargebee.com/data_lookup_agent"}
+    for typed in ("mcp.us", "", "evil", "mcp.eu.evil"):  # A choice, never free text.
+        with pytest.raises(inputs.InputError):
+            inputs.values(inputs.check(install["inputs"]), {"site": "acme", "region": typed or "MCP"})
