@@ -30,7 +30,7 @@ import logging
 import os
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 logger = logging.getLogger(__name__)
@@ -691,10 +691,12 @@ def _prepare_pause_payments(setting: Setting, value: str) -> Change:
                 f"resumes them, in {_PAYMENTS}.")
 
     # No Undo (no 'before'): resuming is the person's own, in Settings › Payments.
-    return _change(setting, None, Value("paused", "Pause payments"), apply, title="Pause payments",
-                   description="Pause every payment at once: nothing pays, and every payment not yet sent stops. "
-                               "Only you resume them, in Settings › Payments.",
-                   cancelled="Payments weren't paused.", action=Action("Pause", "Pausing payments…"))
+    change = _change(setting, None, Value("paused", "Pause payments"), apply, title="Pause payments",
+                     description="Pause every payment at once: nothing pays, and every payment not yet sent stops. "
+                                 "Only you resume them, in Settings › Payments.",
+                     cancelled="Payments weren't paused.", action=Action("Pause", "Pausing payments…"))
+    # Its card opens Payments, where resuming is: a page of its own while the preview is on, with no searchable row.
+    return replace(change, where="Settings › Payments", href="/settings/payments")
 
 
 def _chat_apps() -> dict[str, str]:

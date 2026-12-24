@@ -87,6 +87,7 @@ def test_the_pause_is_asked_as_itself(on, level, person):  # noqa: F811
     assert self_settings.change("pause_payments", "now") == "Payments weren't paused."
     [card] = person["cards"]
     assert card["change"]["after"] == "Pause payments" and card["change"]["before"] == ""
+    assert card["change"]["href"] == "/settings/payments"  # Where resuming is the person's own.
     assert card["change"]["action"] == {"verb": "Pause", "doing": "Pausing payments…",
                                         "declined": "Payments weren't paused."}
 

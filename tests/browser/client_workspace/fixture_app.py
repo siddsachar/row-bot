@@ -4742,7 +4742,8 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
                          "Stop Telegram and start it again as it's set up. Its settings, pairing and who may message "
                          "it stay the same, and nothing is sent.",
                          "Restart", "Restarting Telegram…", "Telegram wasn't restarted.")),
-            ("pause", ("pause_payments", "Pause payments", "", "", "Pause payments",  # As self_settings sends it.
+            ("pause", ("pause_payments", "Pause payments", "Settings › Payments",  # As self_settings sends it.
+                       "/settings/payments", "Pause payments",
                        "Pause every payment at once: nothing pays, and every payment not yet sent stops. Only you "
                        "resume them, in Settings › Payments.",
                        "Pause", "Pausing payments…", "Payments weren't paused.")),
