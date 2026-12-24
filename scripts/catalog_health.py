@@ -107,6 +107,12 @@ def official(app, way) -> bool:
     return way in app.ways or bool(host) and directory.verified(app, ["endpoint:" + host])
 
 
+def broken_level(app, way, key: str) -> str:
+    """How much it matters that this address or package stopped working: soon, when it is one people are sent to and
+    the vendor's own. An address Row-Bot only recognises (``also``) leaves the way itself working."""
+    return ACT if official(app, way) and key not in way.also else CHANGE
+
+
 def hosted(found: Iterable[tuple]) -> dict[str, tuple]:
     """Every address the hosted ways answer at -> (app, way); one with a part the person fills in has none to check."""
     return {url: (app, way) for app, way in found if way.kind == "hosted" for url in way.addresses() if "{" not in url}
@@ -236,7 +242,7 @@ def repository_of(package: Mapping) -> str:
 
 def compare_way(url: str, app, way, seen: Mapping, before: Mapping | None) -> list[Finding]:
     """One hosted address against its reviewed way, then against the last accepted run."""
-    at, broken = f"{code(url)} ", ACT if official(app, way) else CHANGE
+    at, broken = f"{code(url)} ", broken_level(app, way, url)
     link = app.docs_url
 
     def say(level: str, what: str) -> Finding:
@@ -253,7 +259,8 @@ def compare_way(url: str, app, way, seen: Mapping, before: Mapping | None) -> li
         # The MCP client follows only a redirect that keeps the message and the origin (next_request_within_origin).
         return [say(CHANGE if same else broken, f"now redirects to {code(target)}")]
     if status in {404, 405, 410}:
-        return [say(broken, f"answered {status}: the address has moved or closed")]
+        return [say(broken, f"answered {status}: the address has moved or closed"
+                    + (" (Row-Bot only recognises it; the app connects at another)" if url in way.also else ""))]
     needs = way.auth in {"oauth", "api_key"}
     settled = before if before and "error" not in before else {}  # Accepted once, so not told again every week.
     if status == 401 and way.auth == "none":
@@ -274,7 +281,8 @@ def compare_way(url: str, app, way, seen: Mapping, before: Mapping | None) -> li
                                  + (", but still allows registration" if seen["dcr"] else "")))
             elif way.client == "dcr" and not seen["dcr"]:
                 found.append(say(broken, "no longer lets a client register itself" + (", but accepts CIMD" if seen["cimd"] else "")))
-            missing = [scope.name for scope in way.scopes if scope.name not in seen["scopes"]]
+            wanted = [scope for scope in way.scopes if url != way.read_endpoint or scope.reads]
+            missing = [scope.name for scope in wanted if scope.name not in seen["scopes"]]
             if seen["scopes"] and missing:
                 found.append(say(CHANGE, "no longer offers " + ", ".join(code(name) for name in missing[:20])))
     if settled:
@@ -292,7 +300,7 @@ def compare_way(url: str, app, way, seen: Mapping, before: Mapping | None) -> li
 
 def compare_package(ref: str, app, way, seen: Mapping, before: Mapping | None, repositories: Mapping[str, dict]) -> list[Finding]:
     kind, _, name = ref.partition(":")
-    broken = ACT if official(app, way) else CHANGE
+    broken = broken_level(app, way, ref)
     link = f"https://www.npmjs.com/package/{quote(name, safe='@/')}" if kind == "npm" else f"https://pypi.org/project/{quote(name, safe='')}/"
     at = f"{code(ref)} "
     if missed(seen):
@@ -378,7 +386,7 @@ def compare_misses(misses: Mapping[str, dict], seen: Mapping[str, Mapping], live
         if miss["weeks"] < MISSES or key in accepted:
             found.append(Finding(UNREAD, app.name, f"{code(key)} ({why})", app.docs_url))
             continue
-        level = LOOK if turned_away(look) else ACT if official(app, way) else CHANGE
+        level = LOOK if turned_away(look) else broken_level(app, way, key)
         found.append(Finding(level, app.name, f"{code(key)} could not be checked {miss['weeks']} weeks running ({why}): "
                                               "try it by hand", app.docs_url))
     return found

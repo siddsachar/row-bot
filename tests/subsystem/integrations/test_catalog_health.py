@@ -75,6 +75,19 @@ def test_only_an_official_way_turns_the_run_red():
     assert drift({**GOOD, "issuer": "https://elsewhere.test/"}, GOOD, way=COMMUNITY)[0][0] == "change"
 
 
+def test_an_address_nobody_is_sent_to_never_turns_the_run_red():
+    recognised = apps.Way(**{**WAY.__dict__, "endpoint": "https://mcp.example.com/new", "also": (URL,)})
+    (level, what), = drift({**GOOD, "status": 404}, way=recognised)
+    assert level == "change" and "only recognises it" in what
+    assert unanswered({"error": "ConnectError"}, weeks=2, way=recognised)[0][0] == "change"
+
+
+def test_a_read_only_address_is_only_expected_to_offer_what_reads():
+    reading = apps.Way(**{**WAY.__dict__, "endpoint": "https://mcp.example.com/all", "read_endpoint": URL})
+    assert drift({**GOOD, "scopes": ["read"]}, way=reading) == []
+    assert drift({**GOOD, "scopes": ["write"]}, way=reading) == [("change", "no longer offers `read`")]
+
+
 @pytest.mark.parametrize("seen", [
     {"error": "ConnectTimeout"}, {"error": "ConnectError"},
     {"status": 503, "issuer": "", "cimd": False, "dcr": False, "scopes": []},

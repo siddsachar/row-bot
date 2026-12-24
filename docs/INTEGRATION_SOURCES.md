@@ -123,10 +123,11 @@ a tool or installs anything, and it changes nothing: ending a way, with a
 successor or a note, is a person's edit.
 
 The run is red only when something needs a person soon: an Official way whose
-address or package is gone, moved, deprecated or archived, or that Row-Bot can no
-longer sign in to; a review past its age gate; or the check itself could not see:
-most addresses in one run, or the Registry or GitHub two weeks running. A server
-that times out or turns the check away is "could not be checked", never gone. It counts once two
+address (one people are sent to, not one Row-Bot only recognises) or package is
+gone, moved, deprecated or archived, or that Row-Bot can no longer sign in to; a
+review past its age gate; or the check itself could not see: most addresses in
+one run, or the Registry or GitHub two weeks running. A server that times out or
+turns the check away is "could not be checked", never gone. It counts once two
 weekly runs in a row missed it, and one that only refuses the runner (403, 429)
 never turns the run red. Small changes stay green.
 
