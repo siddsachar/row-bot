@@ -33,9 +33,11 @@ def owner(tmp_path, monkeypatch):
     calls, tools = [], [{"name": "get_record", "description": "Read synthetic data", "inputSchema": {"type": "object"}},
         {"name": "delete_record", "description": "Delete synthetic data", "inputSchema": {}},
         {"name": "unrecognized", "description": "Unknown operation", "inputSchema": {}}]
-    async def list_tools():
+    async def list_tools(params=None):  # One page of up to *page* tools a call, as a server that pages its tools.
         calls.append("list_tools")
-        return SimpleNamespace(tools=tools)
+        start = int(params.cursor) if params is not None else 0
+        end = start + found.page
+        return SimpleNamespace(tools=tools[start:end], nextCursor=str(end) if end < len(tools) else None)
     async def connect(server):
         calls.append("connect")
         server.session = SimpleNamespace(list_tools=list_tools)
@@ -44,7 +46,8 @@ def owner(tmp_path, monkeypatch):
         "enabled": False, "command": "synthetic", "env": {"PRIVATE": "synthetic-secret"}, "future": [1],
         "tools": {"future": {"keep": 2}}}}}
     config.CONFIG_PATH.write_text(json.dumps(document), encoding="utf-8")
-    yield SimpleNamespace(runtime=runtime, calls=calls, tools=tools, document=document)
+    found = SimpleNamespace(runtime=runtime, calls=calls, tools=tools, document=document, page=10_000)
+    yield found
     runtime.shutdown()
 
 
@@ -152,12 +155,10 @@ def test_other_owner_and_unknown_original_cannot_accept_tested_metadata(owner):
         tools(unknown)
 
 
-@pytest.mark.parametrize("kind", ["count", "bytes", "duplicate-runtime-name"])
+@pytest.mark.parametrize("kind", ["long-description", "duplicate-runtime-name"])
 def test_unavailable_catalog_never_blocks_actual_test_transport_cleanup(owner, kind):
-    if kind == "count":
-        owner.tools[:] = [{"name": f"get_{index}"} for index in range(1001)]
-    elif kind == "bytes":
-        owner.tools[:] = [{"name": f"get_{index}", "description": "x" * 16384} for index in range(12)]
+    if kind == "long-description":
+        owner.tools[:] = [{"name": "get_one", "description": "x" * 16385}]
     else:
         owner.tools[:] = [{"name": "get-a"}, {"name": "get_a"}]
     tested = run_test()
@@ -361,6 +362,38 @@ def test_tools_with_very_large_schemas_can_be_accepted_and_only_their_digests_ar
     assert execute(command(tested))["status"] == "completed"
     saved = config.read_saved_configuration().document["servers"]["Synthetic"]["tools"]["catalog"]
     assert all(row["input_schema_digest"] == schema_digest(big) and "input_schema" not in row for row in saved.values())
+
+
+def _many(count, description):
+    return [{"name": f"get_agent_{n}", "description": description, "inputSchema": {"type": "object"}} for n in range(count)]
+
+
+def test_every_page_of_an_apps_tools_is_checked_and_accepted_and_a_later_pages_risky_tool_still_asks(owner):
+    """ElevenLabs pages its tools: only page 1 (72 agents tools) was ever read, so its speech tools were missing."""
+    owner.page = 72
+    owner.tools[:] = _many(144, "d" * 1000) + [
+        {"name": "text_to_speech", "description": "Convert text to speech", "inputSchema": {}},
+        {"name": "delete_voice", "description": "Delete a voice", "inputSchema": {}}]
+    tested = run_test()
+    rows = tools(tested)
+    assert len(rows) == 146 and "text_to_speech" in rows and owner.calls.count("list_tools") == 3
+    assert rows["delete_voice"]["destructive"] and rows["delete_voice"]["requires_approval"]
+    assert not rows["get_agent_143"]["requires_approval"]
+    assert execute(command(tested))["status"] == "completed"
+    saved = config.read_saved_configuration().document["servers"]["Synthetic"]["tools"]
+    assert len(saved["accepted_names"]) == 146 and saved["enabled"]["delete_voice"] is False
+    assert "delete_voice" in saved["require_approval"] and _policy_rows(tested)["delete_voice"].approval_locked is True
+
+
+@pytest.mark.parametrize(("count", "description"), [(1200, "Read records"), (1000, 'é"\n' * 200)])
+def test_more_tools_than_row_bot_takes_are_still_accepted_as_far_as_they_go_and_that_is_said(owner, count, description):
+    owner.page = 100
+    owner.tools[:] = _many(count, description)
+    tested = run_test()
+    taken = len(tools(tested))
+    assert 100 < taken <= 1000 and taken < count
+    assert owner.runtime.get_passive_server_statuses(("Synthetic",))["Synthetic"]["tools_more"] == taken
+    assert execute(command(tested))["status"] == "completed"
 
 
 def test_tools_with_views_can_be_accepted_after_their_record_is_read_back(owner):

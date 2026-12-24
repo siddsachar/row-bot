@@ -29,7 +29,9 @@ class CountingEmbedding:
 
 @pytest.fixture
 def projection_stack(tmp_path, monkeypatch, reload_for_data_dir):
-    from row_bot import embedding_config, wiki_vault
+    # embedding_providers copies the settings functions when it is imported: first here, with the real ones, or it
+    # would keep this test's for the rest of the process.
+    from row_bot import embedding_config, embedding_providers, wiki_vault  # noqa: F401
 
     (kg,) = reload_for_data_dir(tmp_path / "data", "row_bot.knowledge_graph")
     kg._get_conn().close()  # set up on first use, as the app's start-up does (the import opens nothing)

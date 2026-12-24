@@ -9,6 +9,7 @@ PUBLIC_GUIDE = Path("docs-site/docs/operations/docker.mdx")
 REMOTE_GUIDE = Path("docs-site/docs/operations/remote-access.mdx")
 FIRST_LAUNCH_GUIDE = Path("docs-site/docs/getting-started/first-launch.mdx")
 DOCUMENTS_GUIDE = Path("docs-site/docs/settings/documents.mdx")
+MODELS_GUIDE = Path("docs-site/docs/settings/models.mdx")
 OPERATOR_GUIDE = Path("deploy/docker/README.md")
 ROOT_README = Path("README.md")
 SIDEBAR = Path("docs-site/sidebars.ts")
@@ -124,8 +125,8 @@ def test_public_guide_covers_embedding_setup_and_multiple_instances() -> None:
     for phrase in (
         "Mixedbread Embed Large v1",
         "671 MB download",
-        "Settings → Documents",
-        'Screenshot id="settings-documents"',
+        "Settings → Models",
+        'Screenshot id="settings-models"',
         "## Multiple Isolated Instances",
         "--project-name row-bot-main",
         "ROW_BOT_HOST_PORT=8081",
@@ -137,24 +138,32 @@ def test_public_guide_covers_embedding_setup_and_multiple_instances() -> None:
 def test_embedding_download_is_documented_for_every_install_type() -> None:
     first_launch = _read(FIRST_LAUNCH_GUIDE)
     documents = _read(DOCUMENTS_GUIDE)
+    models = _read(MODELS_GUIDE)
 
     for phrase in (
         "desktop, source, and official Docker install",
         "Mixedbread Embed Large v1",
         "671 MB download",
-        "Settings › Documents",
+        "Settings › Models",
         "**Search model files** offers **Download**",
         "**Retry**",
         "**Repair**",
         "bounded lexical and graph fallback",
-        'Screenshot id="settings-documents"',
+        'Screenshot id="settings-models"',
     ):
         assert phrase in first_launch
+    # The search model serves memories and documents, so it is set in Models (A1).
     for phrase in (
         "separate from the chat model",
-        "**Search model files** offers **Download**",
+        "**Search model files** appears under the row",
+        "**Download**",
         "**Retry**",
         "**Repair**",
+    ):
+        assert phrase in models
+    for phrase in (
+        "separate from the chat model",
+        "Settings › Models",
         "cloud embedding provider is opt-in",
     ):
         assert phrase in documents

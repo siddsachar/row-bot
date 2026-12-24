@@ -2,9 +2,10 @@
 .knowledge-documents {
   display: grid;
   gap: var(--space-4, 16px);
-  width: min(100%, 760px);
+  width: min(100%, 768px);
   margin: 0 auto;
-  padding: var(--space-4, 16px) 0 var(--space-6, 32px);
+  /* The sides leave room for a focus ring: this box scrolls, so it clips. */
+  padding: var(--space-4, 16px) 4px var(--space-6, 32px);
 }
 
 .knowledge-documents-intro {

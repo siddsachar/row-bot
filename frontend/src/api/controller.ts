@@ -2389,14 +2389,56 @@ export class ClientController {
     this.query(() =>
       this.transport.undoSettingChange?.(conversation, { message_id }, signal),
     );
-  /** Undo on the Remembered chip: forget the memory its save step added (G1). */
-  forgetSavedMemory = (
+  /** The memories one reply used ("Recalled N memories this turn", G2). */
+  usedMemories = (
     conversation: string,
     message_id: string,
     signal?: AbortSignal,
   ) =>
     this.query(() =>
-      this.transport.forgetSavedMemory?.(conversation, { message_id }, signal),
+      this.transport.usedMemories?.(conversation, message_id, signal),
+    );
+  /** Hold for review on a memory a reply used: it waits in Knowledge's Review (G2). */
+  holdUsedMemoryForReview = (
+    conversation: string,
+    message_id: string,
+    memory_id: string,
+    signal?: AbortSignal,
+  ) =>
+    this.query(() =>
+      this.transport.holdUsedMemoryForReview?.(
+        conversation,
+        { message_id, memory_id },
+        signal,
+      ),
+    );
+  /** Undo Hold for review: the memory comes back as it was, unless changed since. */
+  undoHoldUsedMemory = (
+    conversation: string,
+    message_id: string,
+    memory_id: string,
+    signal?: AbortSignal,
+  ) =>
+    this.query(() =>
+      this.transport.undoHoldUsedMemory?.(
+        conversation,
+        { message_id, memory_id },
+        signal,
+      ),
+    );
+  /** Undo on the Remembered chip: forget the memory its save step added (G1). */
+  forgetSavedMemory = (
+    conversation: string,
+    message_id: string,
+    revision: string,
+    signal?: AbortSignal,
+  ) =>
+    this.query(() =>
+      this.transport.forgetSavedMemory?.(
+        conversation,
+        { message_id, revision },
+        signal,
+      ),
     );
   /** Redo after that Undo: the memory comes back exactly as it was. */
   restoreSavedMemory = (
@@ -3311,6 +3353,16 @@ export class ClientController {
         signal,
       );
     });
+    // The rows say so at once: until the lists are read again they would
+    // still show, and carry when dragged, the project each chat left.
+    const moved = new Set(conversationIds);
+    const place = (row: import('./types').ConversationView) =>
+      moved.has(row.id) ? { ...row, project_id: project || null } : row;
+    const typed = this.state.typedConversations;
+    this.update({
+      conversations: this.state.conversations.map(place),
+      typedConversations: typed && { ...typed, rows: typed.rows.map(place) },
+    });
     void this.loadMoreConversations(true);
     return result;
   };
@@ -4000,6 +4052,18 @@ export class ClientController {
       if (!this.transport.undoKnowledgeForget)
         throw clientError({ code: 'unsupported_command' });
       return this.transport.undoKnowledgeForget(command, signal);
+    });
+  knowledgeForgetCopies = (source: import('./types').KnowledgeForgetSource) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.knowledgeForgetCopies)
+        throw clientError({ code: 'unsupported_command' });
+      return this.transport.knowledgeForgetCopies(source, signal);
+    });
+  deleteKnowledgeForgetCopy = (command: string) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.deleteKnowledgeForgetCopy)
+        throw clientError({ code: 'unsupported_command' });
+      return this.transport.deleteKnowledgeForgetCopy(command, signal);
     });
   knowledgeRelations = (
     entity: string,

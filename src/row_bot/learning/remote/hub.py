@@ -8,8 +8,8 @@ of a private repository (a short-lived signed address on Hugging Face's own stor
 resumable downloader, ``training/fetch.py``).
 
 ``huggingface_hub`` (Hugging Face's own library, already part of Row-Bot's full install) does the uploads and the
-Jobs API; its usage reporting is off (:data:`SWITCHES`, set before it is imported, and documented in
-``docs/LEARNING_ENGINE_TELEMETRY.md``). Tests replace :class:`Hub` with a fake (``tests/fixtures/hugging_face.py``):
+Jobs API; its usage reporting is off from process start (``row_bot/__init__.py``) and again here, for a library loaded
+before the switch (:data:`SWITCHES`, documented in ``docs/LEARNING_ENGINE_TELEMETRY.md``). Tests replace :class:`Hub` with a fake (``tests/fixtures/hugging_face.py``):
 no deterministic test reaches the network.
 """
 
@@ -146,11 +146,12 @@ class HfHub:
         self._namespace = namespace
 
     def _api(self) -> Any:
-        from row_bot.hugging_face import keep_logs_in_data_folder
+        from row_bot.hugging_face import keep_logs_in_data_folder, no_hub_telemetry
 
         keep_logs_in_data_folder()
         for key, value in SWITCHES.items():
             os.environ.setdefault(key, value)
+        no_hub_telemetry()  # memory search usually loaded the library long before
         try:
             from huggingface_hub import HfApi
         except ImportError as error:

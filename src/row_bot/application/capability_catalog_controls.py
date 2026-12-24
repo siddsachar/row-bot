@@ -16,7 +16,7 @@ from row_bot.mcp_client.safety import is_destructive_tool, saved_hints, schema_d
 from row_bot.runtime import admissions
 
 Error = configuration.CapabilityConfigurationError
-_SNAPSHOT_BYTES = 128 * 1024  # Leaves the existing 256 KiB receipt budget intact.
+_SNAPSHOT_BYTES = 768 * 1024  # Every tool runtime._list_pages keeps; within admissions._RECEIPT_BYTES.
 _TOOL_LIMIT = 1000
 
 

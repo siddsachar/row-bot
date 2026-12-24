@@ -68,6 +68,8 @@ export function documentState(item: DocumentSummary) {
   // A reviewed upload waits until the person starts reading it (5.6 P4).
   if (item.waiting) return 'Not read yet';
   if (waitsForSearchModel(item)) return 'Waiting for the search model';
+  // Its name is all those versions kept, so there is no reading state to show.
+  if (item.id.startsWith('legacy:')) return 'Added before 4.6.0';
   const counted = (
     label: string,
     current: number | null,

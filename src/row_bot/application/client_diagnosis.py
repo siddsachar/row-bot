@@ -70,13 +70,15 @@ _PLACES: dict[str, tuple[str, str]] = {
     "github": ("/settings/apps/github", "GitHub"),
     "workflows": ("/?tab=workflows", "Workflows"),
     "knowledge": ("/settings/knowledge#memory-graph", "Memory"),
-    # The Memory index row is in the search model's Search group, on the page one constant names.
-    "memory-index": (f"/settings/{SEARCH_MODEL_PAGE[0]}#embedding", SEARCH_MODEL_PAGE[1]),
+    # The page the words name, one constant. Documents' Search model row opens Models, where the Memory index row
+    # is (A1); A2 moves the constant to Models and adds the row's anchor.
+    "memory-index": (f"/settings/{SEARCH_MODEL_PAGE[0]}", SEARCH_MODEL_PAGE[1]),
     "dream-cycle": ("/settings/knowledge#dream-cycle", "Dream Cycle"),
     "tts": ("/settings/voice#read-aloud", "Read aloud"),
     "wiki-vault": ("/settings/knowledge#wiki-vault", "Wiki vault"),
     "logging": ("/settings/system#logging.level", "Logging"),
-    "documents": ("/settings/documents#embedding", "Documents"),
+    # The library and its queue; the search model and its index are in Models (A1).
+    "documents": ("/settings/documents", "Documents"),
     "search": ("/settings/tools#search-tools", "Search tools"),
     "skills": ("/settings/skills", "Skills"),
     "tracker": ("/settings/tracker#tracker.enabled", "Tracking"),

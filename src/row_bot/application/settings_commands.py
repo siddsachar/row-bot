@@ -43,6 +43,20 @@ _PAGES = {
     "preferences",
     "learning",
 }
+# The search model serves memories and documents, so it is set in Settings › Models (A1). Its fields keep
+# their Documents names and files, and either page may send them: an older client still sends "documents".
+_SEARCH_MODEL_FIELDS = {
+    "embedding.provider",
+    "embedding.local_model",
+    "embedding.cloud_model",
+    "embedding.dimension",
+    "embedding.auto_unload",
+    "vectors.rebuild",
+    "memory_index.rebuild",
+    "local_model.retry",
+    "local_model.download",
+    "local_model.repair",
+}
 _TOOL_IDS = {
     "web_search",
     "duckduckgo",
@@ -301,7 +315,13 @@ def _uuid(value: Any) -> str:
     return value
 
 
+def _owner_page(page: Any, field: Any) -> Any:
+    """The page that saves a field: Models sends the search model's, which Documents saves."""
+    return "documents" if page == "models" and field in _SEARCH_MODEL_FIELDS else page
+
+
 def _normal_value(page: Any, field: Any, value: Any) -> tuple[str, str, Any, bool]:
+    page = _owner_page(page, field)
     if page not in _PAGES or type(field) is not str or not 1 <= len(field) <= 128:
         raise SettingsCommandError("invalid_settings_command")
     key = (page, field)
@@ -469,6 +489,8 @@ def review_settings_update(
 ) -> dict[str, Any]:
     validate()
     intent = _intent(settings_revision, page, field, value)
+    # The review names the page that asked; the change is the saving page's, on either page.
+    requested_page, page = page, intent["page"]
     current = read_settings_snapshot(validate=validate)
     if current["revision"] != settings_revision:
         raise SettingsCommandError("settings_changed", current["revision"])
@@ -615,7 +637,7 @@ def review_settings_update(
         "schema_version": 1,
         "operation": "settings.update",
         "settings_revision": settings_revision,
-        "page": page,
+        "page": requested_page,
         "field": field,
         "value_summary": summary,
         "secret": intent["secret"],
@@ -1309,7 +1331,7 @@ def execute_settings_update(
         return replay
     review = review_settings_update(
         intent["settings_revision"],
-        intent["page"],
+        payload["page"],
         intent["field"],
         intent["value"],
         validate=validate,

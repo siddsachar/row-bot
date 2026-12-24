@@ -93,7 +93,8 @@ delivery, combined-search fields and catalog updates.
   be repaired by an explicit refresh.
   Optional-MCP manifests are fetched individually from a captured repository pin.
   Recipes with install/bootstrap or foreign OAuth-client requirements are unavailable.
-- Vendor recommendations: `recommended_servers.json` recipes carry dated evidence.
+- Vendor recommendations: the recipes of `recommended_servers.json`, and those written
+  from the reviewed ways of `apps.json`, carry dated evidence.
   GitHub's two hosted ways, Notion, Linear, Sentry, Supabase, Stripe and Context7
   were validated live with Row-Bot on Windows and are marked tested; the others
   rest on vendor documentation. Local text tools 1.0.0 (shipped under

@@ -9,7 +9,7 @@ import pytest
 from row_bot import secret_store
 from row_bot.application import client_integrations as api
 from row_bot.integrations import facts, inputs, plans
-from row_bot.mcp_client import auth, config
+from row_bot.mcp_client import auth, config, marketplace
 from row_bot.runtime import admissions
 from tests.subsystem.mcp.test_capability_catalog_controls import owner  # noqa: F401
 from tests.subsystem.plugins.conftest import MemoryKeyring
@@ -431,6 +431,44 @@ def test_a_region_is_chosen_by_name_and_only_that_address_is_signed_in_to(owner,
         secret_store._set_backend_for_tests(None)
 
 
+def test_regions_on_different_domains_are_a_choice_between_the_hosts_the_vendor_names(owner):
+    facts.invalidate()
+    _, plan = api.read_item(owner_id="owner", item_id="mcp:curated:datadog-mcp")
+    assert plan["consent"]["destinations"] == ["https://*.datadoghq.com or *.datadoghq.eu"]  # Both, before one is chosen.
+    region = next(i for s in plan["steps"] if s["type"] == "inputs" for i in s["inputs"] if i["target"] == "url_variable")
+    assert region["choices"][0] == region["default"] == "mcp.datadoghq.com"
+    install = next(e.install for e in marketplace.CURATED_STARTER_CATALOG if e.id == "datadog-mcp")
+    chosen = {**install, "input_values": {"region": "mcp.datadoghq.eu"}}
+    assert inputs.resolve(chosen, {}, partial=True)["url"].startswith("https://mcp.datadoghq.eu/")
+    with pytest.raises(inputs.InputError):
+        inputs.values(inputs.check(install["inputs"]), {"region": "mcp.example.test"})
+
+
+@pytest.mark.parametrize("choices", [[], ["mcp.example.com", "com"], ["mcp.example.com", "co.uk"], ["mcp.example.com", "evil.test/x"],
+                                     ["mcp.example.com", "user@evil.example.com"], ["mcp.example.com", "127.0.0.1"]])
+def test_a_whole_host_is_never_left_open(choices):
+    declared = [{"key": "site", "target": "url_variable", "name": "site", "label": "Site", "description": "", "required": True,
+                 "secret": False, "default": "", "choices": choices}]
+    with pytest.raises(inputs.InputError):
+        inputs.check_url("https://{site}/mcp", declared)
+
+
+def test_a_password_an_app_can_do_without_is_offered_once_and_never_waited_for(owner, monkeypatch):
+    secret_store._set_backend_for_tests(MemoryKeyring())
+    try:
+        facts.invalidate()
+        _, plan = api.read_item(owner_id="owner", item_id="mcp:curated:redis-mcp")
+        step = next(s for s in plan["steps"] if s["type"] == "inputs")
+        assert step["state"] == "pending"
+        assert {i["key"]: (i["secret"], i["required"], i["default"]) for i in step["inputs"]} == {
+            "host": (False, True, "127.0.0.1"), "port": (False, True, "6379"), "password": (True, False, "")}
+        install = next(e.install for e in marketplace.CURATED_STARTER_CATALOG if e.id == "redis-mcp")
+        assert facts.mcp_setup({}, install)["auth_mode"] != "api_key"
+        assert "REDIS_PWD" not in inputs.resolve({**install, "input_values": {}}, {})["env"]
+    finally:
+        secret_store._set_backend_for_tests(None)
+
+
 ELEVENLABS_RECORD = {"server": {"name": "io.elevenlabs/mcp", "title": "ElevenLabs", "version": "1.0.0",
                                 "description": "Manage ElevenLabs voice agents and generate speech, music, sound effects, images, and video.",
                                 "remotes": [{"type": "streamable-http", "url": "https://api.us.elevenlabs.io/v1/mcp"}]},
@@ -458,3 +496,29 @@ def test_an_app_connected_from_the_registry_is_one_card_and_never_asked_for_its_
     assert detail["entry"]["installed"] and detail["entry"]["id"] != "mcp:curated:elevenlabs-mcp"
     assert not plan or not any(step["type"] == "inputs" for step in plan["steps"])
     assert [way["id"] for way in detail["about"]["ways"]] == [detail["entry"]["id"]]  # Yours, not a second one to set up.
+
+
+def test_an_account_name_and_its_region_are_asked_for_together():
+    declared = inputs.check([
+        inputs.declaration("site", target="url_variable", name="site", label="Site", description="", required=True),
+        inputs.declaration("region", target="url_variable", name="region", label="Region", description="", required=True,
+                           default="mcp", choices=["mcp", "mcp.eu"], choice_labels=["US", "EU"])])
+    install = {"transport": "streamable_http", "url": "https://{site}.{region}.example.com/mcp", "inputs": declared}
+    inputs.check_url(install["url"], declared)
+    assert declared[1]["choice_labels"] == ["US", "EU"]
+    filled = inputs.resolve({**install, "input_values": {"site": "acme", "region": "mcp.eu"}}, {}, partial=True)
+    assert filled["url"] == "https://acme.mcp.eu.example.com/mcp"
+    with pytest.raises(inputs.InputError):
+        inputs.values(declared, {"site": "acme", "region": "evil"})
+
+
+def test_two_vendors_whose_regions_are_whole_hosts_stay_two_apps():
+    """Both addresses are ``https://{region}/mcp``: a choice between each vendor's own hosts."""
+    from row_bot.integrations import sources
+
+    def install(*hosts):
+        return {"transport": "streamable_http", "url": "https://{region}/mcp", "inputs": [inputs.declaration(
+            "region", target="url_variable", name="region", label="Region", description="", required=True, default=hosts[0], choices=list(hosts))]}
+    one, two = install("mcp.one.example.com", "mcp.one.example.org"), install("mcp.two.example.com", "mcp.two.example.org")
+    assert sources.mcp_identity(one) != sources.mcp_identity(two)
+    assert sources.mcp_identity(one) == sources.mcp_identity({"transport": "streamable_http", "url": "https://mcp.one.example.com/mcp"})

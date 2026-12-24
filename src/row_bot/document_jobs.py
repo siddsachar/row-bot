@@ -1150,6 +1150,45 @@ class DocumentJobService:
                 for target in (json.loads(row["snapshot"]).get("documents") or []
                                if row["target"] == "*" else [row["target"]])}
 
+    def recorded_names(self) -> set[str]:
+        """The names of every document that has a record, or had one when the person removed it."""
+        with contextlib.closing(self._connect()) as conn:
+            snapshots = conn.execute("SELECT snapshot FROM document_removals WHERE target!='*'").fetchall()
+        records = [json.loads(row["snapshot"]).get("record") for row in snapshots]
+        return {str(row["original_name"]) for row in [*self.list_document_records(), *records] if row}
+
+    def removed_names(self) -> tuple[set[str], dict[str, tuple[float, str | None, bool]]]:
+        """For documents known only by name: the targets whose removal hasn't finished, and the vault copies that
+        removals left where they were, by file name in lower case. Each has when that was, its hash if one was saved,
+        and whether the copy may be another document's."""
+        with contextlib.closing(self._connect()) as conn:
+            removals = conn.execute("SELECT target, snapshot, result, created_at FROM document_removals "
+                                    "ORDER BY created_at, rowid").fetchall()
+        recorded = self.recorded_names()
+        unfinished: set[str] = set()
+        left: dict[str, tuple[float, str | None, bool]] = {}
+        for row in removals:
+            snapshot, result = json.loads(row["snapshot"]), json.loads(row["result"])
+            everything = row["target"] == "*"
+            targets = snapshot.get("documents") or [] if everything else [row["target"]]
+            complete = result.get("status") == "complete"
+            if complete:
+                unfinished.difference_update(targets)
+            else:
+                unfinished.update(targets)
+            copies = {item.get("kind"): item.get("sha256") for item in result.get("retained_copies") or []}
+            # Without the index from before 4.6.0 there were no old documents: a file with a newer document's name is
+            # the person's own.
+            old = snapshot.get("legacy_revision") is not None if everything else "legacy_index" in copies
+            for target in targets:
+                name = pathlib.PureWindowsPath(target).name.casefold()
+                if complete and not everything and "unverified_raw_copy" in copies:
+                    left.pop(name, None)  # It was moved aside.
+                elif old or target not in recorded:
+                    left[name] = (datetime.fromisoformat(row["created_at"]).timestamp(), copies.get("shared_raw_copy"),
+                                  bool(snapshot.get("by_name") and not snapshot.get("vault_name")))
+        return unfinished, left
+
     def removed_stored_names(self) -> set[str]:
         """Row-Bot's own names (``collision_safe_stored_name``) for every document the person asked to remove,
         however far the removal got. A document added again has a new name."""

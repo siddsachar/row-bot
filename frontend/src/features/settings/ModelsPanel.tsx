@@ -203,9 +203,12 @@ export default function ModelsPanel({
   session,
   connections,
   openExternal,
+  searchModel,
 }: {
   controller: ClientController;
   session: DefaultModelSession;
+  /** Defaults › Search model (A1): its rows, then its index health under them. */
+  searchModel?: (part: 'row' | 'advanced') => ReactNode;
   /** The connected providers; `models` lists one provider's models in its sheet. */
   connections?: (models: (card: ProviderLiveCard) => ReactNode) => ReactNode;
   /** Opens a web page outside Row-Bot (the Ollama download). */
@@ -884,7 +887,9 @@ export default function ModelsPanel({
             ),
           ];
         })}
+        {searchModel?.('row')}
       </SettingsGroup>
+      {searchModel?.('advanced')}
       <LocalModelsSettings controller={controller} />
       {sheetModel && (
         <LocalModelSheet
