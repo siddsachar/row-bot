@@ -72,6 +72,39 @@ def defaults_of_conversation(conversation_id: str) -> dict[str, str]:
     return {key: value for key, value in defaults.items() if value}
 
 
+def chosen_defaults(project_id: str, defaults: dict[str, Any]) -> dict[str, Any]:
+    """Starting settings chosen in the project's card, checked as a chat's own choice is: an agent that is on,
+    a code folder that is there and a model reference. A setting left as it was is never checked again, so a
+    default that has since gone (shown as such) doesn't stop the others changing. The model's provider is read
+    from the model, never taken from the caller."""
+    from row_bot.agent_profiles import AgentProfileError, require_agent_profile
+    from row_bot.providers.selection import parse_model_ref
+
+    if not isinstance(defaults, dict):
+        raise chat_projects.ChatProjectError("invalid_command")
+    project = chat_projects.get_project(project_id)
+    if project is None:
+        raise chat_projects.ChatProjectError("not_found")
+    before = project.get("defaults") or {}
+    chosen = {key: str(value or "").strip() for key, value in defaults.items() if key != "provider_id"}
+    changed = {key for key, value in chosen.items() if value and value != str(before.get(key) or "")}
+    if "model_ref" in changed and parse_model_ref(chosen["model_ref"]) is None:
+        raise chat_projects.ChatProjectError("invalid_command")
+    if "agent_profile_id" in changed:
+        try:
+            require_agent_profile(chosen["agent_profile_id"], enabled_only=True)
+        except AgentProfileError as exc:
+            raise chat_projects.ChatProjectError("profile_unavailable") from exc
+    if "workspace_id" in changed:
+        from row_bot.developer.storage import get_workspace
+
+        if get_workspace(chosen["workspace_id"]) is None:
+            raise chat_projects.ChatProjectError("resource_unavailable")
+    model = parse_model_ref(chosen.get("model_ref", ""))
+    chosen["provider_id"] = model[0] if model else ""
+    return chosen
+
+
 def bind_default_folder(conversation_id: str, workspace_id: str) -> None:
     """Bind the project's default code folder to a new chat, as choosing one does; a folder that is gone is
     left out."""
