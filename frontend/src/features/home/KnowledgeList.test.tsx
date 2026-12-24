@@ -308,7 +308,8 @@ describe('KnowledgeList', () => {
 
 describe('sourceWords', () => {
   it('names the graph source buckets in words people use', () => {
-    expect(sourceWords('manual')).toBe('Saved by you');
+    // Never "by you" alone: Row-Bot's own saves carry the same source.
+    expect(sourceWords('manual')).toBe('Saved by you or by Row-Bot');
     expect(sourceWords('extraction')).toBe('From conversations');
     expect(sourceWords('document')).toBe('From documents');
     expect(sourceWords('wiki')).toBe('Wiki and Dream Cycle');

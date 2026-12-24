@@ -2525,6 +2525,17 @@
   padding: 4px 8px;
   font-size: var(--text-13);
 }
+.knowledge-filter-types {
+  display: grid;
+  gap: 1px;
+  margin: 0 -8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-hairline);
+}
+.knowledge-filter-types-title {
+  padding: 0 8px 4px;
+  font-size: var(--text-13);
+}
 .knowledge-dream-status {
   position: absolute;
   top: 12px;
@@ -2658,6 +2669,10 @@
 .knowledge-home[data-view='list'] .knowledge-list-frame {
   inset: 12px 184px 52px 0;
 }
+/* No room for the legend beside a narrow list: Filters has its switches. */
+.knowledge-home[data-types-in-filters] .knowledge-list-frame {
+  inset: 12px 0 52px;
+}
 .knowledge-list-note {
   margin: 0;
   color: var(--text-muted);
@@ -2690,6 +2705,18 @@
 }
 .knowledge-list thead th[data-numeric='true'] {
   width: 70px;
+}
+/* Source: its longest words fit two short lines, inside a row's fixed height. */
+.knowledge-list thead th:nth-child(3) {
+  width: 136px;
+}
+.knowledge-list-source {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-height: 16px;
+  white-space: normal;
 }
 .knowledge-list thead th button {
   display: inline-flex;
@@ -2925,9 +2952,6 @@
   }
   .knowledge-legend-item {
     min-width: max-content;
-  }
-  .knowledge-home[data-view='list'] .knowledge-list-frame {
-    inset: 12px 0 132px;
   }
   .knowledge-search-input {
     width: 150px;
