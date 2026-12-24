@@ -830,6 +830,7 @@ export default function Home({
                   cleanUp={
                     <MemoryReview
                       io={reviewIO}
+                      refreshKey={knowledge?.revision}
                       onChanged={() => setKnowledgeReload((value) => value + 1)}
                     />
                   }

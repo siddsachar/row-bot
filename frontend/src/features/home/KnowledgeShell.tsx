@@ -448,6 +448,14 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
       onSelect: onSearchSettings,
     });
 
+  const available = snapshot?.availability === 'available';
+  // The clean-up is mounted when Review is first opened and stays, hidden,
+  // behind the other views and a failed read: leaving Review for a moment
+  // must not throw a review's suggestions and edits away.
+  const reviewShown = available && shownView === 'review';
+  const [reviewOpened, setReviewOpened] = useState(false);
+  if (reviewShown && !reviewOpened) setReviewOpened(true);
+
   if (phone)
     return (
       <PhoneKnowledge
@@ -458,7 +466,6 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
       />
     );
 
-  const available = snapshot?.availability === 'available';
   const hasGraph = available && snapshot.total_entities > 0;
   const scopedOut =
     hasGraph && !filters.filtered && filters.visibleNodes.length === 0;
@@ -586,10 +593,10 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
             onDocuments={addDocuments}
           />
         )}
-        {available && shownView === 'review' && (
-          <div className="knowledge-view-frame">
+        {(reviewShown || reviewOpened) && (
+          <div className="knowledge-view-frame" hidden={!reviewShown}>
             <div className="knowledge-review-page">
-              {loadReview && onLifecycle && (
+              {reviewShown && loadReview && onLifecycle && (
                 <KnowledgeReview
                   load={loadReview}
                   loadRevision={async (id) =>
@@ -603,7 +610,12 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
               )}
               {cleanUp}
               {/* Review is never scoped: a project hides nothing that waits. */}
-              <KnowledgeDocumentsReview scope="" projectNames={projectNames} />
+              {reviewShown && (
+                <KnowledgeDocumentsReview
+                  scope=""
+                  projectNames={projectNames}
+                />
+              )}
             </div>
           </div>
         )}

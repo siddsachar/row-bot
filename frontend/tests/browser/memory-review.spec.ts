@@ -105,6 +105,15 @@ for (const appearance of ['light', 'dark'] as const) {
     await shoot(page, info, 'c-suggestions', appearance);
     await accessibility(page, info, `memory-review-list-${appearance}`);
 
+    // Looking at the memories and coming back keeps the review and its ticks.
+    const views = page.getByRole('radiogroup', { name: 'Knowledge view' });
+    await views.getByRole('radio', { name: 'Memories' }).click();
+    await expect(review).toHaveCount(0);
+    await views.getByRole('radio', { name: 'Review' }).click();
+    await expect(
+      removals.getByRole('checkbox', { name: 'Weather in Leeds' }),
+    ).not.toBeChecked();
+
     // Long records and lessons are kept and marked; none is chosen.
     await review
       .getByRole('combobox', { name: 'Show' })

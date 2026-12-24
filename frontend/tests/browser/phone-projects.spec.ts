@@ -68,7 +68,8 @@ for (const phone of PHONES)
       );
       expect(remembered.ok(), await remembered.text()).toBe(true);
       await page.emulateMedia({ reducedMotion: 'reduce' });
-      const name = `Allotment ${width}`;
+      // Its own name in each screen project, so both can run on one server.
+      const name = `Allotment ${width} ${info.project.name}`;
 
       // A project, made on the phone from Chats ⋯.
       await page.goto('/app-v2/library');
