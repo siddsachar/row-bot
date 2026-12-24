@@ -143,6 +143,15 @@ export type AppIconData = {
   "id": string;
   "mono"?: boolean;
 };
+export type AppPermission = {
+  "label": string;
+  "name": string;
+};
+export type AppPermissions = {
+  "allowed": Array<AppPermission>;
+  "needed"?: boolean;
+  "not_allowed": Array<AppPermission>;
+};
 export type AppRef = {
   "category": "productivity" | "developer" | "data" | "design" | "communication" | "finance" | "local_tools";
   "featured_rank"?: number | null;
@@ -2416,7 +2425,7 @@ export type InstallPlan = {
   "current_step": string | null;
   "digest": string;
   "installed_id"?: string;
-  "intent": "connect" | "add" | "turn_on" | "fix" | "access" | "settings" | "turn_off" | "remove" | "update";
+  "intent": "connect" | "add" | "turn_on" | "fix" | "access" | "settings" | "sign_in" | "turn_off" | "remove" | "update";
   "item_id": string;
   "kind": "skill" | "mcp" | "plugin" | "builtin";
   "message": string;
@@ -2438,6 +2447,7 @@ export type IntegrationAbout = {
   "identifier": string;
   "license": string;
   "package": string;
+  "permissions"?: AppPermissions | null;
   "pin": string;
   "plain_http"?: boolean;
   "profiles": Array<string>;
@@ -2612,6 +2622,10 @@ export type KnowledgeFields = {
   "subject": string;
   "tags": string;
 };
+export type KnowledgeForgetSource = {
+  "id": string;
+  "kind": "chat" | "document";
+};
 export type KnowledgeGraphEdge = {
   "id": string;
   "relation_type": string;
@@ -2644,6 +2658,7 @@ export type KnowledgeMaintenancePayload = {
   "action_digest": string;
   "catalog_revision": string;
   "review_id": string;
+  "source"?: KnowledgeForgetSource | null;
   "targets": Array<KnowledgeDeleteTarget>;
 };
 export type KnowledgeMakeGeneralCommand = {
@@ -8701,6 +8716,11 @@ export type KnowledgeEntityDetail = {
   "tier": "core" | "semantic" | "episodic" | "resource";
   "updated_at": string;
 };
+export type KnowledgeForgetUndoReceipt = {
+  "command_id": string;
+  "restored_count": number;
+  "status": "restored";
+};
 export type KnowledgeGraphSnapshot = {
   "availability": "available" | "missing" | "unavailable" | "corrupt";
   "center_id": string | null;
@@ -8721,35 +8741,43 @@ export type KnowledgeMaintenanceCommand = {
   "client_session_id": string;
   "command_id": string;
   "payload": KnowledgeMaintenancePayload;
-  "type": "knowledge.delete" | "knowledge.delete.bulk" | "knowledge.delete_all";
+  "type": "knowledge.delete" | "knowledge.delete.bulk" | "knowledge.delete_all" | "knowledge.forget_source";
 };
 export type KnowledgeMaintenanceReceipt = {
-  "action": "knowledge.delete" | "knowledge.delete.bulk" | "knowledge.delete_all";
+  "action": "knowledge.delete" | "knowledge.delete.bulk" | "knowledge.delete_all" | "knowledge.forget_source";
   "cleanup": KnowledgeCleanupResult;
   "code"?: "knowledge_changed" | "knowledge_cleanup_partial" | "knowledge_outcome_uncertain" | null;
   "command_id": string;
   "deleted": Array<string>;
   "deleted_count"?: number;
+  "links_deleted_count"?: number;
   "missing": Array<string>;
   "missing_count"?: number;
   "stale": Array<string>;
   "stale_count"?: number;
   "status": "completed" | "partial" | "rejected";
+  "undo_until"?: string | null;
 };
 export type KnowledgeMaintenanceRequest = {
-  "action": "knowledge.delete" | "knowledge.delete.bulk" | "knowledge.delete_all";
+  "action": "knowledge.delete" | "knowledge.delete.bulk" | "knowledge.delete_all" | "knowledge.forget_source";
   "catalog_revision": string;
+  "source"?: KnowledgeForgetSource | null;
   "targets": Array<KnowledgeDeleteTarget>;
 };
 export type KnowledgeMaintenanceReview = {
-  "action": "knowledge.delete" | "knowledge.delete.bulk" | "knowledge.delete_all";
+  "action": "knowledge.delete" | "knowledge.delete.bulk" | "knowledge.delete_all" | "knowledge.forget_source";
   "action_digest": string;
   "catalog_revision": string;
   "entity_count": number;
+  "kept_elsewhere_count"?: number;
+  "link_count"?: number;
   "review_id": string;
   "schema_version": 1;
   "side_effects": Array<"entities" | "relations" | "lexical_index" | "vector_index" | "managed_wiki_files">;
+  "source"?: KnowledgeForgetSource | null;
+  "subjects"?: Array<string>;
   "targets": Array<KnowledgeDeleteTarget>;
+  "unrecorded_count"?: number;
 };
 export type KnowledgeMemoryChangePage = {
   "availability": "available" | "missing" | "unavailable" | "corrupt";
@@ -9530,7 +9558,7 @@ export type PlanContinueRequest = {
 };
 export type PlanReviewRequest = {
   "cleanup"?: boolean;
-  "intent"?: "connect" | "add" | "turn_on" | "fix" | "access" | "settings" | "turn_off" | "remove" | "update" | "";
+  "intent"?: "connect" | "add" | "turn_on" | "fix" | "access" | "settings" | "sign_in" | "turn_off" | "remove" | "update" | "";
   "item_id": string;
   "revision"?: string;
 };
@@ -9542,7 +9570,7 @@ export type PlanStartRequest = {
   "consent_token": string;
   "digest": string;
   "inputs"?: { [key: string]: string };
-  "intent"?: "connect" | "add" | "turn_on" | "fix" | "access" | "settings" | "turn_off" | "remove" | "update" | "";
+  "intent"?: "connect" | "add" | "turn_on" | "fix" | "access" | "settings" | "sign_in" | "turn_off" | "remove" | "update" | "";
   "item_id": string;
   "overrides"?: { [key: string]: "use" | "ask" | "off" };
   "plan_id": string;
@@ -11082,6 +11110,28 @@ const wireDefs: Record<string, any> = {
 },
 "required": ["data","id"],
 "title": "AppIconData",
+"type": "object",
+},
+"AppPermission": {
+"additionalProperties": false,
+"properties": {
+"label": {"maxLength":128,"title":"Label","type":"string"},
+"name": {"maxLength":256,"title":"Name","type":"string"},
+},
+"required": ["label","name"],
+"title": "AppPermission",
+"type": "object",
+},
+"AppPermissions": {
+"additionalProperties": false,
+"description": "What its sign-in was given, and what it asked for and wasn't: scope names and their words, never a token.",
+"properties": {
+"allowed": {"items":{"$ref":"#/$defs/AppPermission"},"maxItems":200,"title":"Allowed","type":"array"},
+"needed": {"default":true,"title":"Needed","type":"boolean"},
+"not_allowed": {"items":{"$ref":"#/$defs/AppPermission"},"maxItems":200,"title":"Not Allowed","type":"array"},
+},
+"required": ["allowed","not_allowed"],
+"title": "AppPermissions",
 "type": "object",
 },
 "AppRef": {
@@ -15176,7 +15226,7 @@ const wireDefs: Record<string, any> = {
 "current_step": {"anyOf":[{"maxLength":32,"type":"string"},{"type":"null"}],"title":"Current Step"},
 "digest": {"pattern":"^[0-9a-f]{64}$","title":"Digest","type":"string"},
 "installed_id": {"default":"","maxLength":512,"title":"Installed Id","type":"string"},
-"intent": {"enum":["access","add","connect","fix","remove","settings","turn_off","turn_on","update"],"title":"Intent","type":"string"},
+"intent": {"enum":["access","add","connect","fix","remove","settings","sign_in","turn_off","turn_on","update"],"title":"Intent","type":"string"},
 "item_id": {"maxLength":512,"title":"Item Id","type":"string"},
 "kind": {"enum":["builtin","mcp","plugin","skill"],"title":"Kind","type":"string"},
 "message": {"maxLength":512,"title":"Message","type":"string"},
@@ -15205,6 +15255,7 @@ const wireDefs: Record<string, any> = {
 "identifier": {"maxLength":512,"title":"Identifier","type":"string"},
 "license": {"maxLength":256,"title":"License","type":"string"},
 "package": {"maxLength":256,"title":"Package","type":"string"},
+"permissions": {"anyOf":[{"$ref":"#/$defs/AppPermissions"},{"type":"null"}],"default":null},
 "pin": {"maxLength":128,"title":"Pin","type":"string"},
 "plain_http": {"default":false,"title":"Plain Http","type":"boolean"},
 "profiles": {"items":{"maxLength":80,"type":"string"},"maxItems":32,"title":"Profiles","type":"array"},
@@ -15501,6 +15552,17 @@ const wireDefs: Record<string, any> = {
 "title": "KnowledgeFields",
 "type": "object",
 },
+"KnowledgeForgetSource": {
+"additionalProperties": false,
+"description": "One chat or one document whose memories are forgotten (5.6 F2).",
+"properties": {
+"id": {"pattern":"^[A-Za-z0-9:_.-]{1,128}$","title":"Id","type":"string"},
+"kind": {"enum":["chat","document"],"title":"Kind","type":"string"},
+},
+"required": ["id","kind"],
+"title": "KnowledgeForgetSource",
+"type": "object",
+},
 "KnowledgeGraphEdge": {
 "additionalProperties": false,
 "properties": {
@@ -15553,6 +15615,7 @@ const wireDefs: Record<string, any> = {
 "action_digest": {"pattern":"^[0-9a-f]{64}$","title":"Action Digest","type":"string"},
 "catalog_revision": {"pattern":"^[0-9a-f]{64}$","title":"Catalog Revision","type":"string"},
 "review_id": {"maxLength":256,"minLength":1,"title":"Review Id","type":"string"},
+"source": {"anyOf":[{"$ref":"#/$defs/KnowledgeForgetSource"},{"type":"null"}],"default":null},
 "targets": {"items":{"$ref":"#/$defs/KnowledgeDeleteTarget"},"maxItems":100,"title":"Targets","type":"array"},
 },
 "required": ["action_digest","catalog_revision","review_id","targets"],
@@ -26590,6 +26653,17 @@ const wireSchemas: Record<string, any> = {
 "title": "KnowledgeEntityDetail",
 "type": "object",
 },
+"KnowledgeForgetUndoReceipt": {
+"additionalProperties": false,
+"properties": {
+"command_id": {"format":"uuid","title":"Command Id","type":"string"},
+"restored_count": {"maximum":9007199254740991,"minimum":0,"title":"Restored Count","type":"integer"},
+"status": {"const":"restored","title":"Status","type":"string"},
+},
+"required": ["command_id","restored_count","status"],
+"title": "KnowledgeForgetUndoReceipt",
+"type": "object",
+},
 "KnowledgeGraphSnapshot": {
 "additionalProperties": false,
 "properties": {
@@ -26618,7 +26692,7 @@ const wireSchemas: Record<string, any> = {
 "client_session_id": {"format":"uuid","title":"Client Session Id","type":"string"},
 "command_id": {"format":"uuid","title":"Command Id","type":"string"},
 "payload": {"$ref":"#/$defs/KnowledgeMaintenancePayload"},
-"type": {"enum":["knowledge.delete","knowledge.delete.bulk","knowledge.delete_all"],"title":"Type","type":"string"},
+"type": {"enum":["knowledge.delete","knowledge.delete.bulk","knowledge.delete_all","knowledge.forget_source"],"title":"Type","type":"string"},
 },
 "required": ["client_session_id","command_id","payload","type"],
 "title": "KnowledgeMaintenanceCommand",
@@ -26627,17 +26701,19 @@ const wireSchemas: Record<string, any> = {
 "KnowledgeMaintenanceReceipt": {
 "additionalProperties": false,
 "properties": {
-"action": {"enum":["knowledge.delete","knowledge.delete.bulk","knowledge.delete_all"],"title":"Action","type":"string"},
+"action": {"enum":["knowledge.delete","knowledge.delete.bulk","knowledge.delete_all","knowledge.forget_source"],"title":"Action","type":"string"},
 "cleanup": {"$ref":"#/$defs/KnowledgeCleanupResult"},
 "code": {"anyOf":[{"enum":["knowledge_changed","knowledge_cleanup_partial","knowledge_outcome_uncertain"],"type":"string"},{"type":"null"}],"default":null,"title":"Code"},
 "command_id": {"format":"uuid","title":"Command Id","type":"string"},
 "deleted": {"items":{"pattern":"^[A-Za-z0-9_-]{1,128}$","type":"string"},"maxItems":100,"title":"Deleted","type":"array"},
 "deleted_count": {"default":0,"minimum":0,"title":"Deleted Count","type":"integer"},
+"links_deleted_count": {"default":0,"minimum":0,"title":"Links Deleted Count","type":"integer"},
 "missing": {"items":{"pattern":"^[A-Za-z0-9_-]{1,128}$","type":"string"},"maxItems":100,"title":"Missing","type":"array"},
 "missing_count": {"default":0,"minimum":0,"title":"Missing Count","type":"integer"},
 "stale": {"items":{"pattern":"^[A-Za-z0-9_-]{1,128}$","type":"string"},"maxItems":100,"title":"Stale","type":"array"},
 "stale_count": {"default":0,"minimum":0,"title":"Stale Count","type":"integer"},
 "status": {"enum":["completed","partial","rejected"],"title":"Status","type":"string"},
+"undo_until": {"anyOf":[{"maxLength":64,"type":"string"},{"type":"null"}],"default":null,"title":"Undo Until"},
 },
 "required": ["action","cleanup","command_id","deleted","missing","stale","status"],
 "title": "KnowledgeMaintenanceReceipt",
@@ -26646,8 +26722,9 @@ const wireSchemas: Record<string, any> = {
 "KnowledgeMaintenanceRequest": {
 "additionalProperties": false,
 "properties": {
-"action": {"enum":["knowledge.delete","knowledge.delete.bulk","knowledge.delete_all"],"title":"Action","type":"string"},
+"action": {"enum":["knowledge.delete","knowledge.delete.bulk","knowledge.delete_all","knowledge.forget_source"],"title":"Action","type":"string"},
 "catalog_revision": {"pattern":"^[0-9a-f]{64}$","title":"Catalog Revision","type":"string"},
+"source": {"anyOf":[{"$ref":"#/$defs/KnowledgeForgetSource"},{"type":"null"}],"default":null},
 "targets": {"items":{"$ref":"#/$defs/KnowledgeDeleteTarget"},"maxItems":100,"title":"Targets","type":"array"},
 },
 "required": ["action","catalog_revision","targets"],
@@ -26657,14 +26734,19 @@ const wireSchemas: Record<string, any> = {
 "KnowledgeMaintenanceReview": {
 "additionalProperties": false,
 "properties": {
-"action": {"enum":["knowledge.delete","knowledge.delete.bulk","knowledge.delete_all"],"title":"Action","type":"string"},
+"action": {"enum":["knowledge.delete","knowledge.delete.bulk","knowledge.delete_all","knowledge.forget_source"],"title":"Action","type":"string"},
 "action_digest": {"pattern":"^[0-9a-f]{64}$","title":"Action Digest","type":"string"},
 "catalog_revision": {"pattern":"^[0-9a-f]{64}$","title":"Catalog Revision","type":"string"},
 "entity_count": {"maximum":9007199254740991,"minimum":0,"title":"Entity Count","type":"integer"},
+"kept_elsewhere_count": {"default":0,"maximum":9007199254740991,"minimum":0,"title":"Kept Elsewhere Count","type":"integer"},
+"link_count": {"default":0,"maximum":9007199254740991,"minimum":0,"title":"Link Count","type":"integer"},
 "review_id": {"maxLength":256,"minLength":1,"title":"Review Id","type":"string"},
 "schema_version": {"const":1,"title":"Schema Version","type":"integer"},
 "side_effects": {"items":{"enum":["entities","lexical_index","managed_wiki_files","relations","vector_index"],"type":"string"},"maxItems":5,"title":"Side Effects","type":"array"},
+"source": {"anyOf":[{"$ref":"#/$defs/KnowledgeForgetSource"},{"type":"null"}],"default":null},
+"subjects": {"items":{"maxLength":256,"type":"string"},"maxItems":5,"title":"Subjects","type":"array"},
 "targets": {"items":{"$ref":"#/$defs/KnowledgeDeleteTarget"},"maxItems":100,"title":"Targets","type":"array"},
+"unrecorded_count": {"default":0,"maximum":9007199254740991,"minimum":0,"title":"Unrecorded Count","type":"integer"},
 },
 "required": ["action","action_digest","catalog_revision","entity_count","review_id","schema_version","side_effects","targets"],
 "title": "KnowledgeMaintenanceReview",
@@ -28303,7 +28385,7 @@ const wireSchemas: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "cleanup": {"default":false,"title":"Cleanup","type":"boolean"},
-"intent": {"anyOf":[{"const":"","type":"string"},{"enum":["access","add","connect","fix","remove","settings","turn_off","turn_on","update"],"type":"string"}],"default":"","title":"Intent"},
+"intent": {"anyOf":[{"const":"","type":"string"},{"enum":["access","add","connect","fix","remove","settings","sign_in","turn_off","turn_on","update"],"type":"string"}],"default":"","title":"Intent"},
 "item_id": {"maxLength":512,"minLength":1,"title":"Item Id","type":"string"},
 "revision": {"default":"","maxLength":64,"title":"Revision","type":"string"},
 },
@@ -28334,7 +28416,7 @@ const wireSchemas: Record<string, any> = {
 "consent_token": {"maxLength":256,"minLength":1,"title":"Consent Token","type":"string"},
 "digest": {"pattern":"^[0-9a-f]{64}$","title":"Digest","type":"string"},
 "inputs": {"additionalProperties":{"maxLength":16384,"type":"string"},"maxProperties":16,"propertyNames":{"maxLength":128},"title":"Inputs","type":"object"},
-"intent": {"anyOf":[{"const":"","type":"string"},{"enum":["access","add","connect","fix","remove","settings","turn_off","turn_on","update"],"type":"string"}],"default":"","title":"Intent"},
+"intent": {"anyOf":[{"const":"","type":"string"},{"enum":["access","add","connect","fix","remove","settings","sign_in","turn_off","turn_on","update"],"type":"string"}],"default":"","title":"Intent"},
 "item_id": {"maxLength":512,"minLength":1,"title":"Item Id","type":"string"},
 "overrides": {"additionalProperties":{"enum":["ask","off","use"],"type":"string"},"maxProperties":256,"propertyNames":{"maxLength":512,"minLength":1},"title":"Overrides","type":"object"},
 "plan_id": {"format":"uuid","title":"Plan Id","type":"string"},
@@ -32264,6 +32346,8 @@ export const getKnowledgeMaintenanceReceipt = (base: string, proof: SessionProof
   jsonRequest(base, `/knowledge/maintenance/commands/${id(command)}`, 'KnowledgeMaintenanceReceipt', proof, 'GET', undefined, undefined, signal);
 export const sendKnowledgeMaintenance = (base: string, proof: SessionProof, command: KnowledgeMaintenanceCommand, signal?: AbortSignal): Promise<KnowledgeMaintenanceReceipt> =>
   jsonRequest(base, '/knowledge/maintenance/commands', 'KnowledgeMaintenanceReceipt', proof, 'POST', validateWire('KnowledgeMaintenanceCommand', command), command.command_id, signal);
+export const undoKnowledgeForget = (base: string, proof: SessionProof, command: string, signal?: AbortSignal): Promise<KnowledgeForgetUndoReceipt> =>
+  jsonRequest(base, `/knowledge/maintenance/commands/${id(command)}/undo`, 'KnowledgeForgetUndoReceipt', proof, 'POST', undefined, undefined, signal);
 export const getKnowledgeRelations = (base: string, proof: SessionProof, entity: string, cursor?: string, signal?: AbortSignal): Promise<KnowledgeRelationPage> =>
   jsonRequest(base, '/knowledge/relations' + query({entity_id:entity, cursor}), 'KnowledgeRelationPage', proof, 'GET', undefined, undefined, signal);
 export const reviewKnowledgeRelation = (base: string, proof: SessionProof, body: KnowledgeRelationReviewRequest, signal?: AbortSignal): Promise<KnowledgeRelationReview> =>

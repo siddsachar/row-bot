@@ -8,11 +8,12 @@ no redirect is followed, and nothing the person types or pastes is ever contacte
 from __future__ import annotations
 
 import base64
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 import json
 import re
 import time
+from types import MappingProxyType
 from urllib.parse import quote
 
 import httpx
@@ -125,9 +126,10 @@ async def _documents(http: httpx.AsyncClient, url: str):
 
 
 async def start(http: httpx.AsyncClient, url: str, storage: auth.TokenStorage, *, callback_uri: str,
-                scope: str = "", read_only: bool = False) -> DeviceStart:
+                scope: str = "", read_only: bool = False,
+                declared: Mapping[str, bool] = MappingProxyType({})) -> DeviceStart:
     """Ask the service for a code for this connection's sign-in. With no client yet (``storage`` carries the
-    person's own), Row-Bot registers one that may use the device grant. ``scope`` and ``read_only`` work as in
+    person's own), Row-Bot registers one that may use the device grant. ``scope``, ``read_only`` and ``declared`` work as in
     the browser sign-in. Raises ``DeviceUnavailable`` when no code comes, so the browser sign-in is used."""
     from mcp.client.auth import utils
     from mcp.shared.auth import OAuthClientInformationFull, OAuthClientMetadata
@@ -137,7 +139,7 @@ async def start(http: httpx.AsyncClient, url: str, storage: auth.TokenStorage, *
         raise DeviceUnavailable
     storage.data["issuer"], storage.data["metadata"] = issuer, metadata.model_dump(mode="json")
     storage.listed = utils.get_client_metadata_scopes(named, protected, metadata) or ""
-    storage.asked = scope or (read_only and auth.read_scope(storage.listed)) or storage.listed
+    storage.asked = scope or (read_only and auth.read_scope(storage.listed, declared)) or storage.listed
     client = await storage.get_client_info()
     if client is None:
         if not metadata.registration_endpoint:

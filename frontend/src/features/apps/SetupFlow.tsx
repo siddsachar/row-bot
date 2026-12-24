@@ -44,6 +44,7 @@ const VERBS: Record<string, string> = {
   remove: 'Remove',
   access: 'Save',
   settings: 'Save',
+  sign_in: 'Sign in',
 };
 
 type Target = { itemId: string; revision: string; name: string };
@@ -696,6 +697,11 @@ function facts(plan: InstallPlan, name: string, place: PlaceWords) {
     lines.push(
       `Downloads the newest version from ${consent.downloads[0] ?? 'its source'} and checks it first.`,
     );
+  if (plan.intent === 'sign_in')
+    lines.push(
+      `You sign in to ${name} in your browser, and choose what to allow.`,
+      'What you chose for its tools stays as it is.',
+    );
   if (['connect', 'add', 'fix', 'turn_on'].includes(plan.intent)) {
     for (const destination of consent.destinations)
       lines.push(`What you ask goes to ${hostOf(destination)}.`);
@@ -744,7 +750,7 @@ export function ConsentSheet({
   const remove = consent?.intent === 'remove';
   const title = consent
     ? VERBS[consent.intent]
-      ? `${verb} ${name}`
+      ? `${verb} ${consent.intent === 'sign_in' ? 'to ' : ''}${name}`
       : verb
     : '';
   return (

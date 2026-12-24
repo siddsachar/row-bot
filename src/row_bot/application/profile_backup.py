@@ -101,6 +101,10 @@ def _files(data_dir: Path, outside: dict) -> list[Path]:
                 continue  # the workspace and this backup's own folder, when they sit in the data folder
             if any(part.endswith(("-wal", "-shm")) for part in relative.parts):
                 continue
+            # What the person forgot (knowledge_graph.FORGET_FOLDER, 5.6 F2): its 30-day copy is only for Undo,
+            # and a backup that kept it would outlive the 30 days.
+            if relative.parts[0] == "knowledge_forget":
+                continue
             if relative.parts[0] == "media" and (_UPLOAD_STAGING.fullmatch(path.name)
                                                  or _LIVE_PIECE.fullmatch(path.name)):
                 continue
