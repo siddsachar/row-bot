@@ -204,6 +204,9 @@ BROWSER_SMOKE_SPECS = (
     # Projects (5.6 P2): make one, its page and instructions, a chat in it, Move with Undo, drag onto it,
     # delete keeping its chats and Undo; phone chips, the page and Back. Appended likewise.
     "projects",
+    # Knowledge's header and views (5.6 B2): + Add › Memory, Review beside the clean-up suggestions, Activity's
+    # Dream Cycle, and Scope to a project or general memory; light and dark. Appended likewise.
+    "knowledge-header",
 )
 # Nightly at desktop width, in four fixture runs (each run starts a fresh backend).
 BROWSER_NIGHTLY_SPECS = (

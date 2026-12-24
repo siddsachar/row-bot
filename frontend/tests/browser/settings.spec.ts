@@ -1153,8 +1153,9 @@ test('Knowledge adds memory, searches the library, retains editor drafts, and co
   await page.getByRole('link', { name: 'Your memories', exact: true }).click();
   // `/?tab=knowledge` under the /app-v2 base: with or without its slash.
   await expect(page).toHaveURL(/\/app-v2\/?\?tab=knowledge$/);
-  // Phase 13: Add memory opens a blank editor (closing it keeps nothing).
-  await page.getByRole('button', { name: 'Add memory', exact: true }).click();
+  // Phase 13: + Add › Memory opens a blank editor (closing it keeps nothing).
+  await page.getByRole('button', { name: 'Add', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Memory', exact: true }).click();
   const adding = page.getByRole('dialog', { name: 'Add memory', exact: true });
   await expect(adding.getByRole('textbox', { name: 'Subject' })).toHaveValue(
     '',

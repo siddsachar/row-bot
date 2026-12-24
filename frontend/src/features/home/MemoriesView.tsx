@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode, type RefObject } from 'react';
+import { useMemo, useState, type RefObject } from 'react';
 import * as Popover from '@radix-ui/react-popover';
 import {
   ListFilter,
@@ -74,7 +74,7 @@ export function scopeWords(
 }
 
 /**
- * The project filter's choices, the same on a computer and a phone (P11):
+ * The project filter's choices on a phone (P11; the desktop has Scope):
  * every memory, general memory, each project that taught a loaded one (with
  * its count), and a project opened from its page that has none loaded. A
  * deleted project's memories are general once its Undo ends, so every id
@@ -136,13 +136,12 @@ export function TypeDot({ type }: { type: string }) {
 }
 
 /**
- * Which memories the map and the list show. The project is the shell's (the
- * phone shares it); the rest are the memories view's own.
+ * Which memories the map and the list show. The scope is the shell's (it
+ * scopes documents and the search too); the filters are the memories view's.
  */
 export function useMemoryFilters(
   nodes: readonly KnowledgeGraphNode[],
   project: string,
-  setProject: (project: string) => void,
   announce: (words: string) => void,
 ) {
   const [hiddenTypes, setHiddenTypes] = useState<ReadonlySet<string>>(
@@ -198,18 +197,20 @@ export function useMemoryFilters(
     () => new Set(visibleNodes.map((node) => node.id)),
     [visibleNodes],
   );
-  const filtered =
-    hiddenTypes.size > 0 ||
-    Boolean(source || status || tier || project) ||
-    !showUserHub ||
-    hideOrphans;
+  const active =
+    Number(hiddenTypes.size > 0) +
+    Number(Boolean(source)) +
+    Number(Boolean(status)) +
+    Number(Boolean(tier)) +
+    Number(!showUserHub) +
+    Number(hideOrphans);
+  const filtered = active > 0;
 
   function clearFilters() {
     setHiddenTypes(new Set());
     setSource('');
     setStatus('');
     setTier('');
-    setProject('');
     setShowUserHub(true);
     setHideOrphans(false);
     announce('All memories and connections are shown.');
@@ -226,7 +227,7 @@ export function useMemoryFilters(
 
   return {
     project,
-    setProject,
+    active,
     hiddenTypes,
     toggleType,
     showAllTypes: () => setHiddenTypes(new Set()),
@@ -251,31 +252,35 @@ export function useMemoryFilters(
 
 export type MemoryFilterState = ReturnType<typeof useMemoryFilters>;
 
-/** The Filters button and its popover: you, orphans, source, project, status, type. */
+/** The Filters button and its popover: you, orphans, source, status, type. */
 export function MemoryFilters({
   filters,
-  nodes,
   sources,
-  projectNames,
 }: {
   filters: MemoryFilterState;
-  nodes: readonly KnowledgeGraphNode[];
   sources: readonly string[];
-  projectNames: Readonly<Record<string, string>>;
 }) {
-  const { project, setProject, filtered, loadedCounts } = filters;
-  const projects = useProjectChoices(nodes, project, projectNames);
+  const { filtered, loadedCounts, active } = filters;
   return (
     <Popover.Root>
       <Popover.Trigger asChild>
-        <IconButton
-          size="sm"
-          label="Filters"
-          pressed={filtered}
-          className="knowledge-filter-trigger"
+        <Button
+          variant="ghost"
+          className="small knowledge-filter-trigger"
+          aria-label="Filters"
+          aria-pressed={filtered}
+          aria-description={
+            filtered ? plural(active, 'filter on', 'filters on') : undefined
+          }
         >
           <ListFilter size={15} aria-hidden />
-        </IconButton>
+          Filters
+          {filtered && (
+            <span className="knowledge-filter-count" aria-hidden>
+              {active}
+            </span>
+          )}
+        </Button>
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content
@@ -322,22 +327,6 @@ export function MemoryFilters({
               ))}
             </Select>
           </label>
-          {projects.offered && (
-            <label className="knowledge-filter-row">
-              <span>Project</span>
-              <Select
-                aria-label="Project"
-                value={project}
-                onChange={(event) => setProject(event.currentTarget.value)}
-              >
-                {projects.choices.map((choice) => (
-                  <option key={choice.value} value={choice.value}>
-                    {choice.label}
-                  </option>
-                ))}
-              </Select>
-            </label>
-          )}
           <label className="knowledge-filter-row">
             <span>Status</span>
             <Select
@@ -408,7 +397,8 @@ export default function MemoriesView({
   showingAll,
   onShowAll,
   announce,
-  controls,
+  scopedOut,
+  onShowEverything,
 }: {
   snapshot: KnowledgeGraphSnapshot;
   view: 'graph' | 'list';
@@ -429,8 +419,10 @@ export default function MemoriesView({
   showingAll: boolean;
   onShowAll?: () => void;
   announce: (words: string) => void;
-  /** The shell's toolbar, kept between the map and its legend. */
-  controls: ReactNode;
+  /** Nothing is filtered, but nothing in the scope either. */
+  scopedOut: boolean;
+  /** Leave the scope: show every memory. */
+  onShowEverything: () => void;
 }) {
   const { visibleNodes, visibleIds, typeCounts, hiddenTypes, filtered } =
     filters;
@@ -477,15 +469,22 @@ export default function MemoriesView({
           />
         </div>
       )}
-      {visibleNodes.length === 0 && (
-        <div className="knowledge-stage-message">
-          <strong>No memories match these filters</strong>
-          <Button className="small" onClick={filters.clearFilters}>
-            Show everything
-          </Button>
-        </div>
-      )}
-      {controls}
+      {visibleNodes.length === 0 &&
+        (scopedOut ? (
+          <div className="knowledge-stage-message">
+            <strong>Nothing {scopeWords(project, projectNames)} yet</strong>
+            <Button className="small" onClick={onShowEverything}>
+              Show every memory
+            </Button>
+          </div>
+        ) : (
+          <div className="knowledge-stage-message">
+            <strong>No memories match these filters</strong>
+            <Button className="small" onClick={filters.clearFilters}>
+              Show everything
+            </Button>
+          </div>
+        ))}
       {typeCounts.length > 0 && (
         <div
           className="knowledge-legend"
@@ -606,12 +605,14 @@ export default function MemoriesView({
               </button>
             </>
           )}
-          {(snapshot.truncated || filtered) && (
+          {(snapshot.truncated || filtered || project) && (
             <>
               <span aria-hidden>·</span>
               <span>
                 showing {visibleNodes.length.toLocaleString()}
-                {filtered ? ` of ${allNodes.length.toLocaleString()}` : ''}
+                {filtered || project
+                  ? ` of ${allNodes.length.toLocaleString()}`
+                  : ''}
                 {project ? `, ${scopeWords(project, projectNames)}` : ''}
               </span>
             </>

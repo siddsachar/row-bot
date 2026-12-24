@@ -5613,6 +5613,42 @@ def phone_b4_memories(state: str, x_fixture_token: str = Header(default="")) -> 
     return {"state": state, "memories": len(_PHONE_B4_MEMORIES) if state == "seeded" else 0}
 
 
+# Knowledge's header and views (5.6 B2): a project, two memories its chats taught, two general ones and one
+# Row-Bot was unsure about. Every id starts "kb2-"; the project is kept (and reused) between runs.
+_KB2_MEMORIES = (
+    ("project", "Spring planting", "Sow the beans after the last frost.", True, False),
+    ("fact", "Tomatoes by the fence", "The sunniest bed is by the fence.", True, False),
+    ("preference", "Prefers seed catalogues", "Likes paper catalogues to plan with.", False, False),
+    ("person", "Ana Ruiz", "Runs the allotment society.", False, True),
+)
+
+
+@app.post("/__kb2_fixture/knowledge/{state}")
+def kb2_knowledge(state: str, x_fixture_token: str = Header(default="")) -> dict:
+    predecessor._authorize(x_fixture_token)
+    if state not in {"seeded", "removed"}:
+        raise HTTPException(status_code=422, detail="Unknown knowledge state")
+    from row_bot import chat_projects
+    from row_bot import knowledge_graph as kg
+    from row_bot.project_memory import KEY
+
+    kg._skip_reindex = True
+    for entity in kg.list_entities(limit=1000):
+        if str(entity.get("id", "")).startswith("kb2-") or entity.get("subject") == "Seed swap on Saturday":
+            kg.delete_entity(entity["id"])
+    if state == "removed":
+        return {"state": state}
+    project = next((item for item in chat_projects.list_projects() if item["name"] == "Garden club"), None)
+    project = project or chat_projects.create_project("Garden club", colour="green")
+    for index, (kind, subject, description, learned, unsure) in enumerate(_KB2_MEMORIES):
+        properties: dict = {KEY: project["id"]} if learned else {}
+        if unsure:
+            properties |= {"status": "needs_review", "review_reason": "Two chats named a different organiser."}
+        kg.save_entity(kind, subject, description, source="manual", entity_id=f"kb2-{index}",
+                       properties=properties)
+    return {"state": state, "project_id": project["id"]}
+
+
 _C1_PROMPTS = frozenset({"c1 commit fixture", "c1 working fixture"})
 # A "c1 working fixture" turn keeps working until its conversation is released here (or stopped).
 _C1_WORKING: dict[str, threading.Event] = {}

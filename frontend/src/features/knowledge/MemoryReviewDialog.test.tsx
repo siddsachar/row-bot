@@ -13,7 +13,7 @@ import type {
   MemoryReviewRun,
 } from '../../api/types';
 import { OverlayProvider } from '../../ui/overlays';
-import MemoryReviewDialog from './MemoryReviewDialog';
+import MemoryReviewDialog, { MemoryReview } from './MemoryReviewDialog';
 import type { MemoryReviewIO } from './memory-review-io';
 import { wordDiff } from './memory-review-io';
 
@@ -340,6 +340,37 @@ describe('MemoryReviewDialog', () => {
       await screen.findByText(/Your chat model didn't answer/),
     ).toBeVisible();
     expect(io.begin).toHaveBeenCalledWith('ab'.repeat(16));
+  });
+});
+
+// Knowledge › Review holds the same flow inline (5.6 plan 3.3).
+describe('MemoryReview in Knowledge › Review', () => {
+  it('runs the clean-up inline and starts afresh after Done', async () => {
+    const io = fakeIO();
+    const onChanged = vi.fn();
+    render(
+      <OverlayProvider>
+        <MemoryReview io={io} onChanged={onChanged} />
+      </OverlayProvider>,
+    );
+    const region = screen.getByRole('region', { name: 'Clean-up suggestions' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(
+      await within(region).findByText(/Nothing changes until you approve it/),
+    ).toBeVisible();
+    await startReview();
+    fireEvent.click(screen.getByRole('button', { name: 'Review 3 changes' }));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Make 3 changes' }),
+    );
+    expect(
+      await screen.findByRole('heading', { name: 'Memory tidied up' }),
+    ).toBeVisible();
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(
+      await screen.findByRole('button', { name: 'Start review' }),
+    ).toBeVisible();
   });
 });
 

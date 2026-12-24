@@ -207,6 +207,8 @@ beforeEach(() => {
   // Home opens Setup until a model is chosen; these tests are about Home, so
   // they open it the way "Set up later" does (the gate has its own tests).
   sessionStorage.setItem('row-bot:setup-later:v1', '1');
+  // Knowledge reopens the view chosen last; each test starts afresh.
+  localStorage.removeItem('row-bot.knowledge-view.v1');
   mock.overlayOpen.mockReset();
   mock.overlayNotify.mockReset();
   mock.taskEditSessions.open.mockReset();
@@ -486,6 +488,8 @@ it('checks Dream Cycle from one click and opens the irreversible-change confirma
   });
   show();
   chooseTab('Knowledge');
+  // Dream Cycle lives in Knowledge › Activity.
+  fireEvent.click(await screen.findByRole('radio', { name: 'Activity' }));
   fireEvent.click(
     await screen.findByRole('button', { name: 'Run Dream Cycle' }),
   );
@@ -514,7 +518,7 @@ it('runs the reviewed Dream Cycle only on confirmation and then re-reads knowled
     status: 'completed',
     summary: 'Merged 2 duplicates.',
   });
-  show('/?tab=knowledge');
+  show('/?tab=knowledge&view=activity');
   fireEvent.click(
     await screen.findByRole('button', { name: 'Run Dream Cycle' }),
   );
@@ -561,7 +565,7 @@ it('keeps a Dream Cycle outcome visible after the refresh it triggers', async ()
     status: 'failed',
     summary: '',
   });
-  show('/?tab=knowledge');
+  show('/?tab=knowledge&view=activity');
   fireEvent.click(
     await screen.findByRole('button', { name: 'Run Dream Cycle' }),
   );
@@ -618,12 +622,12 @@ it('reuses monitor, knowledge, and workflow reads across tab switches for 20 sec
     2000,
     expect.any(AbortSignal),
   );
-  await screen.findByRole('button', { name: 'Run Dream Cycle' });
+  await screen.findByRole('radio', { name: 'Activity' });
   chooseTab('Monitor');
   await screen.findByRole('region', { name: 'System Monitor' });
   chooseTab('Overview');
   chooseTab('Knowledge');
-  await screen.findByRole('button', { name: 'Run Dream Cycle' });
+  await screen.findByRole('radio', { name: 'Activity' });
   expect(mock.controller.monitorSnapshot).toHaveBeenCalledTimes(1);
   expect(graphReads(2000)).toBe(1);
   expect(mock.controller.knowledgeGraph).toHaveBeenCalledTimes(1);

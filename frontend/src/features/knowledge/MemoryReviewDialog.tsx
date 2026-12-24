@@ -118,6 +118,32 @@ export default function MemoryReviewDialog({
   );
 }
 
+/**
+ * Knowledge › Review's clean-up suggestions: the same review, in the page
+ * instead of a dialog. Done starts it over, ready for the next review.
+ */
+export function MemoryReview({
+  io,
+  onChanged,
+}: {
+  io: MemoryReviewIO;
+  onChanged?: () => void;
+}) {
+  const phone = useMedia(PHONE_LAYOUT);
+  const [round, setRound] = useState(0);
+  return (
+    <section className="memory-review-inline" aria-label="Clean-up suggestions">
+      <ReviewFlow
+        key={round}
+        io={io}
+        phone={phone}
+        onClose={() => setRound((value) => value + 1)}
+        onChanged={onChanged}
+      />
+    </section>
+  );
+}
+
 type Choice = { text?: string; remove?: boolean };
 
 function ReviewFlow({
