@@ -6,6 +6,7 @@ import {
   GENERAL,
   availabilityCopy,
   inProject,
+  nothingInScope,
   useProjectChoices,
 } from './MemoriesView';
 
@@ -102,24 +103,16 @@ export default function PhoneKnowledge({
           // Memories elsewhere but none here: say so, and keep the filter.
           none={
             project && snapshot.total_entities > 0
-              ? project === GENERAL
-                ? 'No general memories yet.'
-                : `Nothing learned in ${projectNames[project] ?? 'this project'} yet.`
+              ? nothingInScope(project, projectNames)
               : undefined
           }
           filter={
-            // Filters › Project on a phone (P11): the same choices, from a
+            // Scope on a phone (P11): the desktop's own choices, from a
             // button beside the search; the line above says what it shows.
             projects.offered && (
               <Menu
-                label={`Project: ${
-                  project === GENERAL
-                    ? 'General memory'
-                    : project
-                      ? (projectNames[project] ?? 'This project')
-                      : 'All memories'
-                }`}
-                hint="Show the memories one project taught"
+                label={`Scope: ${projects.current}`}
+                hint="Show everything, general memory or one project"
                 iconOnly
                 variant="secondary"
                 className="icon-action icon-action-md phone-memory-add"

@@ -676,6 +676,11 @@ class EntitySummary(WireModel):
     semantic_state: Literal["unknown"]
 
 
+class DocumentProject(WireModel):
+    id: OpaqueId
+    name: str = Field(max_length=256)
+
+
 class DocumentSummary(WireModel):
     id: OpaqueId
     name: str = Field(max_length=256)
@@ -690,6 +695,10 @@ class DocumentSummary(WireModel):
     truncated: bool
     searchability: Literal["unknown"]
     error_code: str | None = Field(default=None, max_length=64, pattern=r"^[a-z0-9_]+$")
+    # The open projects that use it (5.6 Projects P4), at most 20.
+    projects: list[DocumentProject] = Field(default_factory=list, max_length=20)
+    # A reviewed upload waiting, paused, for the person to start reading it (5.6 Projects P4).
+    waiting: bool = False
 
 
 class EntitySummaryPage(WireModel):
@@ -11339,6 +11348,32 @@ class ProjectDeleteResult(WireModel):
 class ProjectRestoreResult(WireModel):
     project_id: OpaqueId
     restored_chats: int = Field(ge=0)
+
+
+class ProjectDocument(WireModel):
+    """A document from Knowledge in a project (5.6 P4): searched by its chats, or sent in full (Always include)."""
+    id: OpaqueId
+    name: str = Field(max_length=256)
+    state: Literal["ready", "reading", "waiting", "failed"]
+    always_include: bool
+    added_at: str = Field(max_length=64)
+
+
+class ProjectDocumentList(WireModel):
+    schema_version: Literal[1]
+    project_id: OpaqueId
+    revision: str = Field(min_length=64, max_length=64)
+    items: list[ProjectDocument] = Field(max_length=100)
+    limit: int = Field(ge=1, le=100)
+
+
+class ProjectDocumentsAddRequest(WireModel):
+    """Add documents from Knowledge (or just uploaded) to a project; ones already in it are kept as they are."""
+    document_ids: list[OpaqueId] = Field(min_length=1, max_length=100)
+
+
+class ProjectDocumentUpdateRequest(WireModel):
+    always_include: bool
 
 
 class YouTubeBlock(WireModel):

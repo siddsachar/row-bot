@@ -52,6 +52,7 @@ import {
 } from '../shell/KeepGoing';
 import { useWorkspaceActions } from '../shell/workspace-actions';
 import { ProjectDefaults } from './ProjectDefaults';
+import { ProjectDocuments } from './ProjectDocuments';
 import { ProjectMark } from './ProjectMark';
 import { useProjectActions } from './project-actions';
 import { PhoneBack } from './PhoneProjects';
@@ -60,7 +61,7 @@ import { useProjects } from './projects-store';
 /**
  * A project's page (5.6): its chats, newest first with its coordinator at the
  * top, what each is doing and Stop (the board, P10), a box that starts a new
- * chat in it, and its instructions. Documents and memory join it later.
+ * chat in it, its instructions, its documents (P4) and its memory.
  */
 export default function ProjectPage() {
   const { projectId = '' } = useParams();
@@ -190,6 +191,7 @@ function Project({ project }: { project: ProjectView }) {
         <ProjectChats project={project} chats={chats} />
         <aside className="project-cards" aria-label="About this project">
           <Instructions project={project} />
+          <ProjectDocuments project={project} />
           <ProjectDefaults project={project} />
           <ProjectMemory project={project} />
         </aside>
