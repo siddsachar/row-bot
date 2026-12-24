@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -65,6 +65,7 @@ type PhoneFilter = string;
  * chip per kind (and Imported, when there are imported memories), and one
  * row per memory: a tap opens it in the editor, the bin deletes it after the
  * usual confirmation. The graph, import and clean-up stay on the computer.
+ * `filter` sits beside the search (Knowledge's Project, P11).
  */
 export function PhoneMemoryList({
   nodes,
@@ -75,6 +76,8 @@ export function PhoneMemoryList({
   onAdd,
   onDocuments,
   onShowAll,
+  filter: extraFilter,
+  none,
 }: {
   nodes: readonly KnowledgeGraphNode[];
   /** Every saved memory, also those not loaded. */
@@ -88,6 +91,13 @@ export function PhoneMemoryList({
   onDocuments?: () => void;
   /** Load the memories not loaded yet (only some are). */
   onShowAll?: () => void;
+  /** A filter's button beside the search: which project's memories show. */
+  filter?: ReactNode;
+  /**
+   * What to say when that filter matches none while other memories exist: the
+   * search and filter stay, so another choice is one tap away.
+   */
+  none?: string;
 }) {
   const [query, setQuery] = useState('');
   const [chosen, setChosen] = useState<PhoneFilter>('');
@@ -147,7 +157,7 @@ export function PhoneMemoryList({
         ),
     [filter, needle, nodes],
   );
-  if (!total)
+  if (!total && !none)
     return (
       <div className="phone-memory-empty">
         <strong>No memories yet</strong>
@@ -176,12 +186,17 @@ export function PhoneMemoryList({
           <Input
             type="search"
             aria-label="Search memories"
-            placeholder={`Search ${plural(total, 'memory', 'memories')}`}
+            placeholder={
+              total
+                ? `Search ${plural(total, 'memory', 'memories')}`
+                : 'Search memories'
+            }
             value={query}
             maxLength={200}
             onChange={(event) => setQuery(event.target.value)}
           />
         </form>
+        {extraFilter}
         {onAdd && (
           <IconButton
             label="Add memory"
@@ -258,7 +273,9 @@ export function PhoneMemoryList({
         <p className="phone-memory-none">
           {needle
             ? `No memory matches “${query.trim()}”.`
-            : 'No memories of this kind.'}
+            : !total && none
+              ? none
+              : 'No memories of this kind.'}
         </p>
       )}
       {onShowAll && nodes.length < total && (

@@ -46,6 +46,7 @@ import { PageCard } from '../pages/PageCard';
 import { PinnedSurfaceCard } from './surfaces/HomeBoard';
 import { VideoProjectCard } from '../video/VideoProjectCard';
 import { LinkedConversationCard } from './LinkedConversationCard';
+import { MemorySavedCard, type MemorySaveAction } from './MemorySavedCard';
 import { MediaPreview } from './MediaPreview';
 import type { GeneratedMedia } from './TranscriptMessage';
 
@@ -120,6 +121,15 @@ export type TranscriptCard =
       messageId: string;
       change: SettingChange;
     }
+  /** A memory a save step saved: Remembered, with Edit and (for a new one) Undo (G1). */
+  | {
+      kind: 'memory';
+      callId: string;
+      messageId: string;
+      memoryId: string;
+      subject: string;
+      action: MemorySaveAction;
+    }
   /** Row-Bot's question, answered (or skipped), collapsed to what was chosen (N4). */
   | {
       kind: 'answer';
@@ -138,6 +148,15 @@ export function cardOf(
   messageId = '',
 ) {
   if (!value) return null;
+  if (value.kind === 'memory_saved' && value.memory_id && value.memory_action)
+    return {
+      kind: 'memory',
+      callId,
+      messageId,
+      memoryId: value.memory_id,
+      subject: value.display_name ?? '',
+      action: value.memory_action,
+    } satisfies TranscriptCard;
   if (value.kind === 'setting_change' && value.setting_change)
     return {
       kind: 'setting',
@@ -252,6 +271,7 @@ export function cardOf(
 
 export function cardKey(card: TranscriptCard) {
   if (card.kind === 'setting') return `setting:${card.callId}`;
+  if (card.kind === 'memory') return `memory:${card.callId}`;
   if (card.kind === 'computer_use') return `computer_use:${card.callId}`;
   return card.kind === 'resource'
     ? `resource:${card.bindingId}`
@@ -319,6 +339,10 @@ export function liveCards(
     const card = cardOf(
       record.event.payload.specialization,
       record.event.payload.tool_call_id,
+      // A finished step names its result message: Undo on a memory it saved reads it again (G1).
+      record.event.payload.state === 'tool_done'
+        ? record.event.payload.message_id
+        : '',
     );
     if (!card) continue;
     const key = cardKey(card);
@@ -944,6 +968,14 @@ function CardView({
     <AnsweredCard card={card} />
   ) : card.kind === 'setting' ? (
     <SettingCard card={card} conversation={conversation} />
+  ) : card.kind === 'memory' ? (
+    <MemorySavedCard
+      memoryId={card.memoryId}
+      subject={card.subject}
+      action={card.action}
+      messageId={card.messageId}
+      conversation={conversation}
+    />
   ) : card.kind === 'page' ? (
     <PageCard pageId={card.pageId} conversationId={conversation} />
   ) : card.kind === 'pinned_surface' ? (

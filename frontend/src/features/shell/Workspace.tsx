@@ -2074,6 +2074,9 @@ export default function Workspace() {
       onNewIncognitoChat={() =>
         void creation.newChat('', undefined, { incognito: true })
       }
+      onNewProjectChat={(project) =>
+        void creation.newChat('', undefined, { project })
+      }
       onStartProfileChat={(profile) => void creation.newChat('', profile)}
       creatingChat={creation.creatingChat}
       onPanel={(panel, options) =>

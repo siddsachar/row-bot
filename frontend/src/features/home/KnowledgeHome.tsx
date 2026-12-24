@@ -15,10 +15,13 @@ import {
   ArrowRight,
   BrushCleaning,
   FileText,
+  Folder,
+  FolderMinus,
   FolderOutput,
   GitMerge,
   History,
   Import,
+  Layers,
   ListChecks,
   ListFilter,
   Maximize2,
@@ -44,6 +47,7 @@ import {
   Button,
   Disclosure,
   IconButton,
+  Menu,
   Segmented,
   Select,
   Toggle,
@@ -572,8 +576,9 @@ export default function KnowledgeHome({
   dreamLastRun,
   onDream,
 }: KnowledgeHomeProps) {
-  // A phone lists memories to search, open, edit and delete (D12 A); the
-  // graph, filters, import, clean-up and Dream Cycle stay on the computer.
+  // A phone lists memories to search, open, edit and delete (D12 A), and
+  // filters them by project (P11); the graph, the other filters, import,
+  // clean-up and Dream Cycle stay on the computer.
   // The desktop's choices are kept for when the window widens again.
   const phone = usePhone();
   const [view, setView] = useState<KnowledgeView>('graph');
@@ -678,6 +683,26 @@ export default function KnowledgeHome({
       }))
       .sort((left, right) => left.name.localeCompare(right.name));
   }, [allNodes, projectNames]);
+  // The project filter's choices, the same on a computer and a phone: every
+  // memory, general memory, each project that taught one (with its count),
+  // and a project opened from its page that has none loaded.
+  const projectOptions = useMemo(
+    () => [
+      { value: '', label: 'All memories' },
+      { value: GENERAL, label: 'General memory' },
+      ...memoryProjects.map((item) => ({
+        value: item.id,
+        label: `${item.name} · ${item.count.toLocaleString()}`,
+      })),
+      ...(project &&
+      project !== GENERAL &&
+      !memoryProjects.some((item) => item.id === project)
+        ? [{ value: project, label: projectNames[project] ?? 'This project' }]
+        : []),
+    ],
+    [memoryProjects, project, projectNames],
+  );
+  const offerProjects = memoryProjects.length > 0 || Boolean(project);
   const inProject = useCallback(
     (node: KnowledgeGraphNode) =>
       !project ||
@@ -954,6 +979,49 @@ export default function KnowledgeHome({
             onShowAll={
               snapshot.truncated && !showingAll ? onShowAll : undefined
             }
+            // Memories elsewhere but none here: say so, and keep the filter.
+            none={
+              project && snapshot.total_entities > 0
+                ? project === GENERAL
+                  ? 'No general memories yet.'
+                  : `Nothing learned in ${projectNames[project] ?? 'this project'} yet.`
+                : undefined
+            }
+            filter={
+              // Filters › Project on a phone (P11): the same choices, from a
+              // button beside the search; the line above says what it shows.
+              offerProjects && (
+                <Menu
+                  label={`Project: ${
+                    project === GENERAL
+                      ? 'General memory'
+                      : project
+                        ? (projectNames[project] ?? 'This project')
+                        : 'All memories'
+                  }`}
+                  hint="Show the memories one project taught"
+                  iconOnly
+                  variant="secondary"
+                  className="icon-action icon-action-md phone-memory-add"
+                  actions={projectOptions.map((option, index) => ({
+                    label: option.label,
+                    icon:
+                      option.value === '' ? (
+                        <Layers size={16} />
+                      ) : option.value === GENERAL ? (
+                        <FolderMinus size={16} />
+                      ) : (
+                        <Folder size={16} />
+                      ),
+                    selected: option.value === project,
+                    separatorBefore: index === 2,
+                    onSelect: () => setProject(option.value),
+                  }))}
+                >
+                  <ListFilter size={20} aria-hidden />
+                </Menu>
+              )
+            }
           />
         )}
       </section>
@@ -1174,7 +1242,7 @@ export default function KnowledgeHome({
                           ))}
                         </Select>
                       </label>
-                      {(memoryProjects.length > 0 || project) && (
+                      {offerProjects && (
                         <label className="knowledge-filter-row">
                           <span>Project</span>
                           <Select
@@ -1184,22 +1252,11 @@ export default function KnowledgeHome({
                               setProject(event.currentTarget.value)
                             }
                           >
-                            <option value="">All memories</option>
-                            <option value={GENERAL}>General memory</option>
-                            {memoryProjects.map((item) => (
-                              <option key={item.id} value={item.id}>
-                                {`${item.name} · ${item.count.toLocaleString()}`}
+                            {projectOptions.map((option) => (
+                              <option key={option.value} value={option.value}>
+                                {option.label}
                               </option>
                             ))}
-                            {project &&
-                              project !== GENERAL &&
-                              !memoryProjects.some(
-                                (item) => item.id === project,
-                              ) && (
-                                <option value={project}>
-                                  {projectNames[project] ?? 'This project'}
-                                </option>
-                              )}
                           </Select>
                         </label>
                       )}

@@ -172,6 +172,42 @@ def test_a_setting_change_card_comes_only_from_the_setting_tool_and_only_with_an
     assert "setting_change" not in other
 
 
+ACTION = {"verb": "Restart", "doing": "Restarting Telegram…", "declined": "Telegram wasn't restarted."}
+RESTART = {"label": "Restart a chat app", "where": "Settings › Channels › Telegram",
+           "href": "/settings/channels#telegram", "before": "", "after": "Restart Telegram"}
+
+
+def test_an_action_card_carries_its_own_words_only_when_the_action_says_them_all():
+    from row_bot.api.v1.schemas import SettingChange
+    from row_bot.application.approval_projection import project_approval_context
+
+    def card(change: dict) -> dict:
+        return project_approval_context({"tool": "row_bot_update_setting", "change": change})["setting_change"]
+
+    action = card({**RESTART, "action": ACTION})
+    half = card({**RESTART, "action": {**ACTION, "doing": ""}})
+    with_before = card({**CHANGE, "action": ACTION})
+
+    assert action == {**RESTART, "action": ACTION}
+    SettingChange.model_validate(action)  # What the client is sent.
+    # Anything less is asked as the setting change it would be: "Change …?", never a verb guessed from words.
+    assert "action" not in half and "action" not in with_before
+    assert "action" not in card(CHANGE)
+
+
+def test_an_action_row_bot_takes_reaches_its_card_as_one():
+    from row_bot import self_settings
+    from row_bot.application.approval_projection import project_approval_context
+
+    setting = self_settings.BY_ID["open_logs"]
+    card = project_approval_context(self_settings.approval_payload(setting.prepare(setting, "now")))
+
+    assert card["setting_change"]["after"] == "Open Row-Bot's log folder"
+    assert card["setting_change"]["action"] == {"verb": "Open", "doing": "Opening the log folder…",
+                                                "declined": "The log folder wasn't opened."}
+    assert card["reason"] == "Open the folder with Row-Bot's logs on this computer."
+
+
 def test_a_download_row_bot_offers_reads_as_a_download_card_not_a_setting_change(monkeypatch):
     """Set up voice from a chat (5.5.1) asks what it downloads, how big and from where, like the other downloads."""
     from row_bot import self_settings

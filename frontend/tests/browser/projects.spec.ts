@@ -345,6 +345,101 @@ test('a project is made from the sidebar, holds its chats and instructions, and 
   ).toBeVisible();
 });
 
+test('a project’s starting settings are set in its card, and a chat starts in it from the sidebar or New chat ▾ (P10)', async ({
+  page,
+}, info) => {
+  await resize(page, DESKTOP);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/app-v2/');
+  const nav = await showNavigation(page);
+  const dialog = await newProject(page, nav, 'Garden');
+  await dialog
+    .getByRole('button', { name: 'Create project', exact: true })
+    .click();
+  await expect(
+    page.getByRole('heading', { level: 1, name: 'Garden', exact: true }),
+  ).toBeVisible();
+  const projectUrl = page.url();
+
+  // Set in the card, with the lists a chat picks from.
+  const starts = page.getByRole('region', { name: 'New chats start with' });
+  await starts.getByRole('button', { name: 'Change', exact: true }).click();
+  const form = starts.getByRole('form', { name: 'New chats start with' });
+  await expect(form.getByRole('button', { name: 'Model' })).toBeFocused();
+  // Its lists load, so every setting can be picked.
+  for (const name of ['Model', 'Agent', 'Approval', 'Code folder'])
+    await expect(form.getByRole('button', { name, exact: true })).toBeEnabled();
+  // All four are the app's picker; Hands-off is never a starting level.
+  await form.getByRole('button', { name: 'Approval', exact: true }).click();
+  const levels = page.getByRole('listbox', { name: 'Approval' });
+  await expect(levels.getByRole('option')).toHaveText([
+    'Your usual level',
+    /^Ask/,
+    /^Auto/,
+    /^Block/,
+  ]);
+  await levels.getByRole('option', { name: /^Ask/ }).click();
+  await expect(
+    form.getByRole('button', { name: 'Approval', exact: true }),
+  ).toContainText('Ask');
+  await views(page, info, 'project-defaults-form');
+  await form.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(form).toHaveCount(0);
+  await expect(starts.getByRole('term')).toHaveText(['Approval']);
+  await expect(starts.getByRole('definition')).toHaveText(['Ask']);
+  await expect(
+    starts.getByRole('button', { name: 'Change', exact: true }),
+  ).toBeFocused();
+
+  // Each sidebar project starts a chat in it, on hover or focus.
+  const row = nav.getByRole('link', { name: 'Garden', exact: true });
+  await row.hover();
+  const here = nav.getByRole('button', {
+    name: 'New chat in Garden',
+    exact: true,
+  });
+  await expect(here).toBeVisible();
+  await views(page, info, 'project-sidebar-new-chat');
+  await here.click();
+  await expect(composer(page)).toBeVisible();
+  const crumb = page.getByRole('link', {
+    name: 'Project: Garden',
+    exact: true,
+  });
+  await expect(crumb).toBeVisible();
+  // It starts at the project's level.
+  await expect(
+    page.getByRole('button', { name: /^Approvals: Ask/ }),
+  ).toBeVisible();
+
+  // New chat ▾ asks which project.
+  await nav
+    .getByRole('button', { name: 'New chat options', exact: true })
+    .click();
+  await page.getByRole('menuitem', { name: /^New chat in a project…/ }).click();
+  const choose = page.getByRole('dialog', { name: 'New chat in a project' });
+  await expect(choose.getByRole('button', { name: 'Garden' })).toBeFocused();
+  await views(page, info, 'project-new-chat-choose');
+  // A new project from the chooser, and the chat starts in it (an unused chat in
+  // Garden would open again instead of a second one).
+  await choose.getByRole('button', { name: 'New project…' }).click();
+  const made = page.getByRole('dialog', { name: 'New project' });
+  await made.getByRole('textbox', { name: 'Name' }).fill('Shed');
+  await made
+    .getByRole('button', { name: 'Create project', exact: true })
+    .click();
+  await expect(made).toHaveCount(0);
+  await expect(
+    page.getByRole('link', { name: 'Project: Shed', exact: true }),
+  ).toBeVisible();
+  await expect(composer(page)).toBeVisible();
+
+  await page.goto(projectUrl);
+  await expect(
+    page.getByRole('region', { name: 'Chats' }).getByRole('listitem'),
+  ).toHaveCount(1);
+});
+
 test('a phone shows projects as chips on Chats, a project page with Back, and Move in a chat’s ⋯ menu (P2)', async ({
   page,
 }, info) => {
@@ -397,6 +492,30 @@ test('a phone shows projects as chips on Chats, a project page with Back, and Mo
   await views(page, info, 'project-page-phone');
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(page).toHaveURL(/\/app-v2\/library$/);
+
+  // Chats ⋯ starts a chat in a project too (P10).
+  await page
+    .getByRole('button', { name: 'More for Chats', exact: true })
+    .click();
+  await page
+    .getByRole('menuitem', { name: 'New chat in a project…', exact: true })
+    .click();
+  const choose = page.getByRole('dialog', { name: 'New chat in a project' });
+  // Each project is a full-width row a thumb can hit, as in the phone's other sheets.
+  const dialogBox = await choose.boundingBox();
+  for (const row of await choose
+    .getByRole('button', { name: /Travel|New project/ })
+    .all()) {
+    const box = await row.boundingBox();
+    expect(box?.height).toBeGreaterThanOrEqual(44);
+    expect(box?.width).toBeGreaterThan((dialogBox?.width ?? 0) * 0.8);
+  }
+  await views(page, info, 'project-new-chat-choose-phone');
+  await choose.getByRole('button', { name: 'Travel' }).click();
+  await expect(composer(page)).toBeVisible();
+  await expect(
+    page.getByRole('link', { name: 'Project: Travel', exact: true }),
+  ).toBeVisible();
 });
 
 test('a workflow is put in a project from its editor’s Project menu, and stays there (P7)', async ({
