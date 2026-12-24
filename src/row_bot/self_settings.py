@@ -102,6 +102,8 @@ class Change:
     undone: str = ""  # What the person's Undo says when it ran this change (else "… is back to …").
     # An action's card asks "{after}?" with this verb, and shows *cancelled* when the person declines.
     action: Action | None = None
+    # False: the card shows before → after, but only the person puts it back (a chat's looser approval level).
+    undoable: bool = True
 
 
 @dataclass(frozen=True)
@@ -781,7 +783,8 @@ def _prepare_back_up_now(setting: Setting, value: str) -> Change:
                        title="Delete the backup Row-Bot made", description=f"Delete {found['name']}, which Row-Bot "
                        "made when asked: only that file.", cancelled="The backup was kept.",
                        action=Action("Delete", "Deleting the backup…"))
-        return replace(undo, undone=f"Undone: deleted the backup Row-Bot made, {found['name']}.")
+        # A deleted file can't be brought back, so deleting it offers no Undo.
+        return replace(undo, undone=f"Undone: deleted the backup Row-Bot made, {found['name']}.", undoable=False)
     if text.lower() not in {"", "now", "yes", "on", "back up", "backup"}:
         raise SettingRefused("Use 'now' to back up into the Backups folder on this computer; Row-Bot backs up "
                              "nowhere else.")
@@ -813,7 +816,8 @@ def _prepare_back_up_now(setting: Setting, value: str) -> Change:
         return (f"Backed up to {made['folder']} › {made['name']} on this computer ({_size_words(made['size'])}). "
                 "Keys and passwords are never in a backup.")
 
-    return _change(setting, Value(_UNDO_BACKUP + token, "No new backup"), Value(token, f"A new backup in {folder}"),
+    # What its step's card says: "Backed up to …", and once undone, "Undone: deleted the new backup".
+    return _change(setting, Value(_UNDO_BACKUP + token, "deleted the new backup"), Value(token, f"Backed up to {folder}"),
                    apply, title="Back up now",
                    description=f"Back up Row-Bot's data now into a zip in {folder} on this computer, as Settings › "
                                "Data does. Keys and passwords are never in it.",
@@ -2007,8 +2011,7 @@ def approval_payload(change: Change) -> dict:
     if change.action:  # Asked as the action it is: "{title}?", its verb, and what it says either way.
         # Never before → after: an action that can be undone (Back up now) keeps those for its step's Undo.
         payload["change"].update(before="", after=change.title)
-        payload["change"]["action"] = {"verb": change.action.verb, "doing": change.action.doing,
-                                       "declined": change.cancelled}
+        payload["change"].update(_action_words(change))
     if change.setup:
         payload["setup"] = change.setup
     return payload
@@ -2032,26 +2035,47 @@ _UNDO_WORDS = ("label", "where", "href", "before", "after")
 def undo_line(change: Change) -> str:
     """The call that puts the setting back, with the change in words: for Row-Bot, and for the step's card
     and its Undo button."""
-    if change.before is None:
+    if change.before is None or not change.undoable:
         return ""
     return UNDO_PREFIX + json.dumps({"setting": change.setting, "value": change.before.canonical,
                                      "now": change.after.canonical, "label": change.label, "where": change.where,
                                      "href": change.href, "before": change.before.words,
-                                     "after": change.after.words}, ensure_ascii=False)
+                                     "after": change.after.words, **_action_words(change)}, ensure_ascii=False)
 
 
-def parse_undo(result: str) -> dict[str, str] | None:
-    """The undo a saved change's result ends with ({setting, value, now} and its words), or None."""
+def _action_words(change: Change) -> dict[str, dict[str, str]]:
+    """An action in words, as its approval card and its step's card take them; {} for a setting change."""
+    return {} if change.action is None else {"action": {"verb": change.action.verb, "doing": change.action.doing,
+                                                        "declined": change.cancelled}}
+
+
+def _undo_of(result: str) -> dict:
+    """What a saved change's Undo line holds; {} without one."""
     for line in reversed(str(result or "").splitlines()):
         if line.startswith(UNDO_PREFIX):
             try:
                 found = json.loads(line[len(UNDO_PREFIX):])
             except ValueError:
-                return None
-            if not isinstance(found, dict) or not all(isinstance(found.get(key), str) for key in _UNDO_KEYS):
-                return None
-            return {key: str(found.get(key) or "") for key in (*_UNDO_KEYS, *_UNDO_WORDS)}
-    return None
+                return {}
+            return found if isinstance(found, dict) else {}
+    return {}
+
+
+def parse_undo(result: str) -> dict[str, str] | None:
+    """The undo a saved change's result ends with ({setting, value, now} and its words), or None."""
+    found = _undo_of(result)
+    if not all(isinstance(found.get(key), str) for key in _UNDO_KEYS):
+        return None
+    return {key: str(found.get(key) or "") for key in (*_UNDO_KEYS, *_UNDO_WORDS)}
+
+
+def undo_action(result: str) -> dict[str, str] | None:
+    """The action an undoable result took ({verb, doing, declined}); None for a setting change."""
+    action = _undo_of(result).get("action")
+    names = ("verb", "doing", "declined")
+    if not isinstance(action, dict) or not all(isinstance(action.get(name), str) and action[name] for name in names):
+        return None
+    return {name: action[name] for name in names}
 
 
 def save(change: Change) -> str:

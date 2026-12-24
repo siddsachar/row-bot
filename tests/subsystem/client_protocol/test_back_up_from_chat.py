@@ -12,6 +12,7 @@ import pytest
 from row_bot import self_settings
 from row_bot.application import client_data_backup as data
 from row_bot.application import profile_backup
+from row_bot.application.conversation_traces import _setting_change_specialization
 from tests.subsystem.tools.test_row_bot_update_setting import level, person  # noqa: F401
 
 pytestmark = pytest.mark.subsystem
@@ -72,6 +73,8 @@ def test_its_undo_deletes_only_the_file_it_made(places, level, person):  # noqa:
 
     assert status == "undone" and words.startswith("Undone: deleted the backup Row-Bot made")
     assert not made[0].exists()
+    card = _setting_change_specialization("row_bot_update_setting", answer).setting_change
+    assert card["after"].startswith("Backed up to ") and card["action"]["verb"] == "Back up"  # What its step's card says.
     assert sorted(path.name for path in backups.iterdir()) == sorted(["notes.txt", Path(earlier).name])
     assert data.read_state()["last_backup_name"] is None, "the page no longer offers a backup that's gone"
 
@@ -90,6 +93,19 @@ def test_row_bot_asked_to_undo_it_asks_to_delete_that_file_by_name(places, level
     assert card["change"]["action"] == {"verb": "Delete", "doing": "Deleting the backup…",
                                         "declined": "The backup was kept."}
     assert made.exists()
+
+
+def test_deleting_it_offers_no_undo_because_the_file_is_gone(places, level, person):  # noqa: F811
+    """Found live: after "Undo that", the step said "Changed Back up and restore to Deleted", with an Undo that
+    could never bring the file back."""
+    _profile, backups = places
+    found = self_settings.parse_undo(self_settings.change("back_up_now", "now"))
+
+    answer = self_settings.change("back_up_now", found["value"])
+
+    assert "Deleted the backup Row-Bot made" in answer and not list(backups.iterdir())
+    assert self_settings.parse_undo(answer) is None
+    assert _setting_change_specialization("row_bot_update_setting", answer) is None
 
 
 def test_its_undo_leaves_a_file_that_changed_since(places, level, person):  # noqa: F811
