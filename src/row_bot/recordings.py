@@ -232,7 +232,11 @@ def _keep_only_videos(record: Recording) -> None:
         if path in videos:
             continue
         if videos and path.is_dir():
-            for child in list(path.iterdir()):
+            try:
+                children = list(path.iterdir())
+            except OSError:  # Removed just now, with its chat.
+                continue
+            for child in children:
                 if child not in videos:
                     _remove(child)
         else:
@@ -931,7 +935,7 @@ def summary(record: Recording) -> str:
     kept = kept_words(record)
     where = (f" It is {kept}. Tell the person where it is"
              + (" (the chat's card opens its folder)." if record.problem == "too_large"
-                else "; Try saving again on the chat's card saves it to this chat.") if kept else "")
+                else "; the 'Try saving again' button on the chat's card saves it to this chat.") if kept else "")
     if early:
         return f"Recording {record.recording_id}: {early[:-2]}, and {reason}.{where}"
     return f"Recording {record.recording_id}: stopped, but {reason}.{where}"
