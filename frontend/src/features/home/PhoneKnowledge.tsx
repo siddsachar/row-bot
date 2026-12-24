@@ -8,11 +8,14 @@ import {
   Import,
   Layers,
   MoreVertical,
+  Network,
+  Rows3,
   Settings,
   Sparkles,
 } from 'lucide-react';
 import {
   Button,
+  IconButton,
   Menu,
   Segmented,
   type MenuAction,
@@ -40,6 +43,7 @@ import {
   nothingInScope,
   useProjectChoices,
 } from './MemoriesView';
+import PhoneMemoryGraph from './PhoneMemoryGraph';
 import PhoneMemorySheet from './PhoneMemorySheet';
 
 const NO_NAMES: Readonly<Record<string, string>> = {};
@@ -117,6 +121,8 @@ export default function PhoneKnowledge(
   const [dreamError, setDreamError] = useState('');
   // A run that ended is Activity's first row: its words are said, not repeated.
   const says = dreamSays(dream, dreamRuns);
+  // Memories open as a list; the graph is one tap away.
+  const [graph, setGraph] = useState(false);
   const [opened, setOpened] = useState<MemorySummary | null>(null);
   const available = snapshot?.availability === 'available';
   const nodes = snapshot?.nodes ?? NO_NODES;
@@ -151,6 +157,8 @@ export default function PhoneKnowledge(
       : []),
   ];
   const reviewShown = available && view === 'review';
+  const open = (id: string) =>
+    setOpened(nodes.find((node) => node.id === id) ?? null);
   const more: MenuAction[] = [
     ...(onImport
       ? [
@@ -250,6 +258,18 @@ export default function PhoneKnowledge(
             <span>{projects.current}</span>
           </Menu>
         )}
+        {available && view === 'memories' && shown.length > 0 && (
+          <IconButton
+            label={graph ? 'Show as a list' : 'Show as a graph'}
+            onClick={() => setGraph(!graph)}
+          >
+            {graph ? (
+              <Rows3 size={20} aria-hidden />
+            ) : (
+              <Network size={20} aria-hidden />
+            )}
+          </IconButton>
+        )}
         {available && more.length > 0 && (
           <Menu label="More" iconOnly variant="ghost" actions={more}>
             <MoreVertical size={20} aria-hidden />
@@ -292,7 +312,18 @@ export default function PhoneKnowledge(
       {available && view === 'memories' && leftOut && shown.length > 0 && (
         <p className="phone-memory-note">{leftOut}</p>
       )}
-      {available && view === 'memories' && (
+      {available && view === 'memories' && graph && shown.length > 0 && (
+        <PhoneMemoryGraph
+          // Another scope starts again from its own middle.
+          key={project}
+          nodes={shown}
+          edges={snapshot.edges}
+          selectedId={opened?.id ?? null}
+          onOpen={open}
+          onList={() => setGraph(false)}
+        />
+      )}
+      {available && view === 'memories' && !(graph && shown.length > 0) && (
         <PhoneMemoryList
           nodes={shown}
           total={project ? shown.length : snapshot.total_entities}
@@ -303,9 +334,7 @@ export default function PhoneKnowledge(
               : undefined
           }
           sources={snapshot.sources}
-          onOpen={(id) =>
-            setOpened(nodes.find((node) => node.id === id) ?? null)
-          }
+          onOpen={open}
           onAdd={onAdd}
           onImport={onImport}
           onDocuments={onDocuments}

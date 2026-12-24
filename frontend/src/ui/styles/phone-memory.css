@@ -271,3 +271,40 @@
 .phone-knowledge-review .memory-review-inline .memory-import-footer {
   padding-top: 12px;
 }
+
+/* The graph fills what the header leaves; pinch and drag stay inside it. */
+.phone-memory-graph {
+  display: flex;
+  flex: 1 0 auto !important;
+  flex-direction: column;
+  gap: 8px;
+}
+.phone-memory-graph > .knowledge-stage {
+  flex: 1;
+  height: auto;
+  min-height: 320px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 14px;
+  touch-action: none;
+}
+.phone-memory-fit.icon-action {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+}
+.phone-memory-graph-count {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-13);
+}
+.phone-memory-graph-count .button {
+  min-height: 44px;
+}

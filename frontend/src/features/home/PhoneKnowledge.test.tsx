@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { EntitySummaryPage } from '../../api/types';
 import KnowledgeHome from './KnowledgeHome';
+import type { KnowledgeGraphNode } from './KnowledgeHome';
 import {
   detail,
   empty,
@@ -15,6 +16,107 @@ import {
 } from './knowledge-test-data';
 
 vi.mock('./KnowledgeDocuments', () => import('./knowledge-documents-standin'));
+const canvas = vi.hoisted(() => ({ fails: false }));
+
+// The canvas needs WebGL; what it draws and a tap on a memory are what count here.
+vi.mock('./KnowledgeGraphCanvas', async () => {
+  const { forwardRef, useEffect } = await import('react');
+  return {
+    default: forwardRef<
+      unknown,
+      {
+        nodes: KnowledgeGraphNode[];
+        onSelect: (id: string | null) => void;
+        onStatus?: (status: 'ready' | 'failed') => void;
+      }
+    >(function Canvas({ nodes, onSelect, onStatus }, _ref) {
+      useEffect(() => {
+        onStatus?.(canvas.fails ? 'failed' : 'ready');
+        // Once, as the canvas reports it.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, []);
+      return (
+        <ul aria-label="Drawn">
+          {nodes.map((node) => (
+            <li key={node.id}>
+              <button type="button" onClick={() => onSelect(node.id)}>
+                {node.subject}
+              </button>
+            </li>
+          ))}
+        </ul>
+      );
+    }),
+  };
+});
+
+/** The memories the graph draws. */
+const drawn = () =>
+  within(screen.getByRole('list', { name: 'Drawn' }))
+    .getAllByRole('button')
+    .map((button) => button.textContent);
+
+describe('the graph on a phone', () => {
+  // User - Alpha - Beta; Quiet preference has no links.
+  const chained = {
+    ...populated,
+    nodes: [
+      ...populated.nodes,
+      { ...populated.nodes[1], id: 'beta', subject: 'Beta release' },
+    ],
+    edges: [
+      ...populated.edges,
+      {
+        ...populated.edges[0],
+        id: 'e9',
+        source_id: 'alpha',
+        target_id: 'beta',
+      },
+    ],
+    total_entities: 4,
+  };
+
+  it('starts at the person’s links; a tap opens a memory and brings its links in; Show more takes the rest', async () => {
+    windowWidth(390);
+    const user = userEvent.setup();
+    render(<KnowledgeHome {...props({ snapshot: chained })} />);
+    // The list comes first.
+    expect(phoneRows()).toHaveLength(4);
+    await user.click(screen.getByRole('button', { name: 'Show as a graph' }));
+    await screen.findByRole('list', { name: 'Drawn' });
+    expect(drawn()).toEqual(['User', 'Alpha project']);
+    expect(screen.getByText('Showing 2 of 4 memories')).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: 'Alpha project' }));
+    await screen.findByRole('dialog', { name: 'Alpha project' });
+    await user.click(screen.getByRole('button', { name: 'Close dialog' }));
+    expect(drawn()).toEqual(['User', 'Alpha project', 'Beta release']);
+
+    await user.click(screen.getByRole('button', { name: 'Show more' }));
+    await user.click(screen.getByRole('button', { name: 'Show more' }));
+    expect(drawn()).toHaveLength(4);
+    expect(screen.getByText('All 4 memories')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Show as a list' }));
+    expect(phoneRows()).toHaveLength(4);
+  });
+
+  it('offers the list when the phone can’t draw it', async () => {
+    windowWidth(390);
+    canvas.fails = true;
+    onTestFinished(() => {
+      canvas.fails = false;
+    });
+    const user = userEvent.setup();
+    render(<KnowledgeHome {...props({ snapshot: chained })} />);
+    await user.click(screen.getByRole('button', { name: 'Show as a graph' }));
+    await user.click(
+      await screen.findByRole('button', { name: 'Show the list' }),
+    );
+    expect(phoneRows()).toHaveLength(4);
+  });
+});
 
 describe('on a phone', () => {
   it('opens Documents beside Memories, and asks for them from its empty state', async () => {
