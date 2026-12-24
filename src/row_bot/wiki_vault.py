@@ -263,7 +263,7 @@ def _settle_deletions() -> None:
                     if identifier not in _saved_ids()]
             for entity in gone:
                 _retire_deleted(_read_manifest(), str(entity["id"]))
-        drop_from_indexes(gone)
+        drop_from_indexes()
         with provider_config_transaction(_CONFIG_PATH):
             cfg = _load_config()
             left = dict(cfg.get("owed_deletions") or {})
@@ -606,8 +606,10 @@ def _retain_existing(path: pathlib.Path, entry: dict, *, validate: Callable[[], 
     return False
 
 
-def _publish(manifest: dict, staged: dict[str, dict], *, validate: Callable[[], None] | None = None) -> tuple[int, list[str]]:
-    """Publish a prepared batch; retain both versions on conflicts or interruption."""
+def _publish(manifest: dict, staged: dict[str, dict], *, validate: Callable[[], None] | None = None,
+             aside: list[pathlib.Path] | None = None) -> tuple[int, list[str]]:
+    """Publish a prepared batch; retain both versions on conflicts or interruption. *aside* collects the copies made
+    of what was replaced."""
     strict = {"validate":validate} if validate is not None else {}
     manifest["pending"] = staged
     _write_manifest(manifest, **strict)
@@ -626,7 +628,7 @@ def _publish(manifest: dict, staged: dict[str, dict], *, validate: Callable[[], 
                 published += 1
                 continue
             if old is None or old.get("managed") is False or not _retain_existing(
-                    target, old, carried=old.get("entity_id") == entry.get("entity_id"), **strict):
+                    target, old, carried=old.get("entity_id") == entry.get("entity_id"), aside=aside, **strict):
                 conflicts.append(relative)
                 continue
         # link is atomic no-replace; an external creator wins the name.
@@ -877,20 +879,24 @@ def _render_type_index(entity_type: str, entities: list[dict], names: dict[str, 
             sparse_entities.append(e)
 
     if full_entities:
-        for e in full_entities:
-            lines.append(f"- {_wiki_link(e['id'], e.get('subject', '?'), names)}")
+        lines += [_list_item(e, names) for e in full_entities]
         lines.append("")
 
     if sparse_entities:
         lines.append("## Quick Notes")
         lines.append("")
-        for e in sparse_entities:
-            subj = e.get("subject", "?")
-            desc = (e.get("description", "") or "").strip()
-            lines.append(f"- **{subj}**: {desc}" if desc else f"- **{subj}**")
+        lines += [_list_item(e, names) for e in sparse_entities]
         lines.append("")
 
     return "\n".join(lines) + "\n"
+
+
+def _list_item(entity: dict, names: dict[str, str]) -> str:
+    """A memory in its kind's list: a link to its article, or a short one's whole text."""
+    subject, description = entity.get("subject", "?"), entity.get("description", "") or ""
+    if len(description) >= _MIN_CONTENT_LENGTH:
+        return f"- {_wiki_link(entity['id'], subject, names)}"
+    return f"- **{subject}**: {description.strip()}" if description.strip() else f"- **{subject}**"
 
 
 def _render_master_index(all_entities: list[dict]) -> str:
@@ -1028,7 +1034,9 @@ def export_entity_projection(entity: dict) -> WikiProjectionOutcome:
             current = conn.execute("SELECT * FROM entities WHERE id=?", (entity.get("id"),)).fetchone()
             if current is None or dict(current) != entity:
                 return WikiProjectionOutcome(False, "stale", None, revision)
-            return _export_entity_projection(entity)
+            outcome = _export_entity_projection(entity)
+            _refresh_stale_lists()
+            return outcome
         finally:
             conn.close()
 
@@ -1075,6 +1083,8 @@ def export_entities_projection(entities: Iterable[dict], *,
                 else:
                     outcome = _export_entity_projection(entity, rollups=rollups, **({"validate":validate} if validate is not None else {}))
                 outcomes.append(outcome)
+            if enabled and outcomes:
+                _refresh_stale_lists(**({"validate": validate} if validate is not None else {}))
             return outcomes
         finally:
             conn.close()
@@ -1085,7 +1095,9 @@ def export_entity(entity: dict) -> pathlib.Path | None:
     if not is_enabled():
         return None
     with _export_lock:
-        return _export_entity_projection(entity).path
+        path = _export_entity_projection(entity).path
+        _refresh_stale_lists()
+        return path
 
 
 def delete_entity_md(entity: dict, *, only_if_entity_absent: bool = False,
@@ -1138,23 +1150,99 @@ def _retire_deleted(manifest: dict, identifier: str, **strict: Any) -> None:
         _write_manifest(manifest, **strict)
 
 
-def drop_from_indexes(entities: Iterable[dict], *, validate: Callable[[], None] | None = None) -> None:
-    """Refresh the lists that still name deleted memories: a short one's whole text is in its kind's list."""
+def drop_from_indexes(*, validate: Callable[[], None] | None = None) -> None:
+    """Take what deleted memories left out of every folder's lists. Raises OSError when a list couldn't be written."""
     strict = {"validate": validate} if validate is not None else {}
-    kinds: dict[str, list[str | None]] = {}
-    for entity in entities:
-        kinds.setdefault(_entity_type(entity), []).append(entity.get("subject"))
+    failed: list[str] = []
     with _export_lock:
         for folder in _vaults_written():
             with _in_vault(folder):
-                for kind, subjects in kinds.items():
-                    relative = f"{kind}/_index.md"
-                    entry, path = _read_manifest()["files"].get(relative), _wiki_path(relative)
-                    if entry is None or entry.get("managed") is False or not path.is_file():
-                        continue
-                    text = path.read_text(encoding="utf-8")
-                    if any(subject is None or str(subject) in text for subject in subjects):
-                        _refresh_type_index(kind, **strict)
+                failed += _refresh_stale_lists(**strict)
+    if failed:
+        raise OSError("A wiki list couldn't be written")
+
+
+def _refresh_stale_lists(*, validate: Callable[[], None] | None = None) -> list[str]:
+    """Rewrite each list in the folder worked in that has a line no saved memory has now: a short memory's whole
+    text is in its kind's list, under the name and the kind it had then. Called with the export lock held; returns
+    the names of the lists that couldn't be written.
+
+    A list the person edited stays as it is. In a folder that isn't exported to now, lines only go.
+    """
+    strict = {"validate": validate} if validate is not None else {}
+    exported = _working_in.get() is None and is_enabled()
+    if not _manifest_path().is_file():
+        return []
+    # Every export asks, and nearly always nothing is stale: look first without checking each article's path.
+    manifest = json.loads(_manifest_path().read_text(encoding="utf-8"))
+    lists = [relative for relative in {**manifest["files"], **(manifest.get("conflicts") or {})}
+             if _list_kind(relative) not in {"", "all"}]
+    if not lists:
+        return []
+    by_kind: dict[str, list[dict]] = {}
+    for entity in saved_entities_read_only(
+            f"id, entity_type, subject, substr(description, 1, {_MIN_CONTENT_LENGTH}) AS description"):
+        by_kind.setdefault(str(entity["entity_type"]), []).append(entity)
+
+    def look(relative: str) -> tuple[str | None, bool]:
+        return _stale_list(manifest, relative, by_kind.get(_list_kind(relative), []), only_drop=not exported)
+
+    stale, failed = [], []
+    for relative in lists:
+        try:
+            if look(relative) != (None, False):
+                stale.append(relative)
+        except OSError:
+            stale.append(relative)
+    if stale:
+        manifest = _manifest_for_write(**strict) if exported else _read_manifest()
+    for relative in stale:
+        try:
+            content, unnamed = look(relative)
+            if unnamed:
+                del manifest["files"][relative]["candidate"]
+                _write_manifest(manifest, **strict)
+            if content is not None:
+                aside: list[pathlib.Path] = []
+                _publish(manifest, {relative: _stage(content, **strict)}, aside=aside, **strict)
+                for replaced in aside:  # An Undo writes the list anew, so its old text isn't kept for one.
+                    _Copy.of(replaced).delete()
+        except OSError as error:
+            logger.warning("The wiki list %s couldn't be written (%s)", relative, type(error).__name__)
+            failed.append(_list_name(_list_kind(relative)))
+    return failed
+
+
+def _stale_list(manifest: dict, relative: str, entities: list[dict], *, only_drop: bool) -> tuple[str | None, bool]:
+    """What a list, or the version of it that waits for a review, should say instead, or None when every line of it
+    still holds; and whether Row-Bot's own copy of it does not, when the person changed or deleted the list: that
+    copy then goes with the clean-up. With *only_drop* nothing new is added."""
+    names = _article_names(manifest)
+
+    def fresh(data: bytes) -> str | None:
+        old = _lines(data)
+        listed = [entity for entity in entities if not only_drop
+                  or _lines(_list_item(entity, names).encode("utf-8")) <= old]
+        content = _render_type_index(_list_kind(relative), listed, names)
+        return None if old <= _lines(content.encode("utf-8")) else content
+
+    def fresh_copy(entry: dict | None) -> str | None:
+        copy = _wiki_path(str(entry["candidate"])) if entry and entry.get("candidate") else None
+        return fresh(copy.read_bytes()) if copy is not None and copy.is_file() else None
+
+    path, entry = _wiki_path(relative), manifest["files"].get(relative)
+    content, unnamed = None, False
+    if entry is not None and entry.get("managed") is not False:
+        data = path.read_bytes() if path.is_file() else None
+        if data is not None and _digest(data) == entry["hash"]:
+            content = fresh(data)
+        else:
+            unnamed = fresh_copy(entry) is not None
+    return content or fresh_copy((manifest.get("conflicts") or {}).get(relative)), unnamed
+
+
+def _lines(data: bytes) -> set[str]:
+    return {line.strip() for line in wiki_notes.normal(data.decode("utf-8", errors="replace")).split("\n")}
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -1570,6 +1658,7 @@ def clean_up_vaults() -> None:
                     copy.path.read_bytes()
         with _export_lock, _in_vault(folder):
             try:
+                _refresh_stale_lists()  # Older versions left lines of memories renamed or deleted since.
                 prune_recovery_copies()
             except Exception as error:  # A folder that can't be read now is tried again at the next sweep.
                 logger.warning("The vault's old copies couldn't be cleaned up (%s)", type(error).__name__)
@@ -1675,9 +1764,11 @@ def _delete_copies_in(folder: pathlib.Path, wanted: Collection[str]
         manifest = _read_manifest()
         for identifier in gone & {str(entry.get("entity_id")) for entry in manifest["files"].values()}:
             _retire_deleted(manifest, identifier)
+        unwritten = _refresh_stale_lists()
         prune_recovery_copies(only=gone)
         subjects = {str(entity["subject"]) for entity in saved_entities_read_only("subject")}
-        return _where_left(gone, subjects, _read_manifest(), after=True)
+        stay, edited, failed = _where_left(gone, subjects, _read_manifest(), after=True)
+        return stay, edited, {**failed, **dict.fromkeys(unwritten)}
 
 
 def deletion_leaves(entities: Iterable[dict]) -> dict[str, list[str]]:
@@ -1711,7 +1802,9 @@ def deletion_leaves(entities: Iterable[dict]) -> dict[str, list[str]]:
                 if _digest(data) != entry["hash"]:
                     if not listed:
                         unsynced[path.stem] = None
-                    elif _names_in_list(data) & names:  # A short memory's whole text, in a list edited by hand.
+                    # A short memory's whole text, in a list edited by hand; it may be under an earlier name.
+                    elif (listing := _names_in_list(data)) & names or listing - {
+                            str(entity["subject"]) for entity in saved_entities_read_only("subject")}:
                         unsynced[_list_name(listed)] = None
                     continue
                 if listed:
@@ -2794,6 +2887,9 @@ def sync_article(
         if baseline is None:
             return left("changed_meanwhile")
         current_revision = _source_revision(existing)
+        if (imported_hash == baseline.get("hash") and baseline.get("managed") is not False
+                and (expected_db_revision is None or current_revision == baseline.get("source_revision"))):
+            return None  # Nobody changed the article: there is nothing to take.
         if expected_db_revision is not None and expected_db_revision != current_revision:
             return left("both_changed")
         try:

@@ -153,6 +153,139 @@ def test_a_short_memorys_text_leaves_the_list_of_its_kind(ada):
     assert _holding(ada["vault"], ["kippers", TEXT]) == []
 
 
+def test_syncing_an_article_nobody_changed_does_nothing(ada):
+    wiki = ada["wiki_vault"]
+    before, saved = wiki._read_manifest(), ada["kg"].get_entity(ada["id"])
+
+    assert _sync(ada) is None
+
+    assert wiki._read_manifest() == before and ada["kg"].get_entity(ada["id"]) == saved
+    assert _review(ada)["vault"] is None, "not taken for an edited one"
+
+
+def _short(ada, text="Likes kippers."):
+    ada["kg"].update_entity(ada["id"], text)
+    index = ada["vault"] / "wiki" / "person" / "_index.md"
+    assert text in index.read_text(encoding="utf-8")
+    return index
+
+
+@pytest.mark.parametrize("change", [
+    {"description": LATER}, {"description": LATER, "subject": "Ada Lovelace"},
+    {"description": "Likes kippers.", "subject": "Ada Lovelace"},
+    {"description": "Likes kippers.", "entity_type": "fact"}, {"description": LATER, "entity_type": "fact"},
+], ids=["longer", "longer and renamed", "renamed", "another kind", "longer and another kind"])
+@pytest.mark.parametrize("together", [False, True], ids=["one save", "a batch"])
+def test_a_list_drops_a_short_text_when_its_memory_changes(ada, change, together):
+    kg, wiki = ada["kg"], ada["wiki_vault"]
+    index = _short(ada)
+
+    kg._skip_reindex = together
+    kg.update_entity(ada["id"], **change)
+    if together:
+        assert wiki.export_entities_projection([kg.get_entity(ada["id"])])[0].complete
+        kg._skip_reindex = False
+
+    listed = index.read_text(encoding="utf-8")
+    assert "- **Ada**" not in listed and "[[Bob]]" in listed
+    _forget(ada)
+    _thirty_days_later(ada["vault"])
+    assert _holding(ada["vault"], ["kippers", TEXT, LATER]) == []
+
+
+def test_a_list_drops_the_text_when_the_article_was_edited_too(ada):
+    index = _short(ada)
+    (index.parent / "Ada.md").write_text("Somebody else's file\n", encoding="utf-8")
+
+    ada["kg"].update_entity(ada["id"], LATER)
+
+    assert "kippers" not in index.read_text(encoding="utf-8")
+
+
+def _stale(ada, line="- **Ada before**: Likes kippers."):
+    """A list an older version left: it still has a memory under the name it had once."""
+    wiki = ada["wiki_vault"]
+    with wiki._export_lock:
+        manifest = wiki._read_manifest()
+        text = wiki._render_type_index("person", list(ada["kg"].iter_entities_snapshot("person")),
+                                       wiki._article_names(manifest)) + line + "\n"
+        wiki._publish(manifest, {"person/_index.md": wiki._stage(text)})
+    path = ada["vault"] / "wiki" / "person" / "_index.md"
+    assert "kippers" in path.read_text(encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("enabled", [True, False], ids=["vault on", "vault off"])
+def test_a_forget_and_the_clean_up_put_an_older_versions_list_right(ada, enabled):
+    from row_bot import kept_copies
+    index = _stale(ada)
+    ada["wiki_vault"].set_enabled(enabled)
+    kept_copies.sweep()
+    assert "kippers" not in index.read_text(encoding="utf-8") and "[[Bob]]" in index.read_text(encoding="utf-8")
+
+    index = _stale(ada)
+    _forget(ada)
+    assert "kippers" not in index.read_text(encoding="utf-8") and "[[Bob]]" in index.read_text(encoding="utf-8")
+    _thirty_days_later(ada["vault"])
+    assert _holding(ada["vault"], ["kippers", TEXT]) == []
+
+
+def test_a_list_in_a_vault_that_is_off_gets_nothing_new(ada):
+    from row_bot import kept_copies
+    index = _stale(ada)
+    ada["wiki_vault"].set_enabled(False)
+    ada["kg"].save_entity("person", "Carol", "Likes herring.")
+    kept_copies.sweep()
+
+    listed = index.read_text(encoding="utf-8")
+    assert "kippers" not in listed and "Carol" not in listed and "[[Bob]]" in listed
+
+
+@pytest.mark.parametrize("person", ["edits", "replaces", "deletes"])
+def test_a_list_the_person_changed_stays_and_row_bots_own_copy_of_it_goes(ada, person):
+    index = _stale(ada)
+    mine = index.read_text(encoding="utf-8").replace("- **Ada before**: Likes kippers.", NOTE)
+    if person == "edits":
+        with index.open("r+", encoding="utf-8", newline="") as handle:
+            handle.write(mine)
+            handle.truncate()
+    else:
+        index.unlink()
+        if person == "replaces":
+            index.write_text(mine, encoding="utf-8")
+    _forget(ada)
+    _thirty_days_later(ada["vault"])
+
+    assert _holding(ada["vault"], ["kippers", TEXT]) == []
+    if person != "deletes":
+        assert NOTE in index.read_text(encoding="utf-8")
+
+
+def test_an_edited_list_with_an_earlier_name_is_said_to_stay(ada):
+    index = _stale(ada)
+    index.write_text(index.read_text(encoding="utf-8") + f"\n{NOTE}\n", encoding="utf-8")
+
+    assert _review(ada)["vault"]["unsynced"] == ["the list of kind “person”"]
+
+
+def test_a_list_that_cannot_be_written_is_not_called_deleted(ada, monkeypatch):
+    _stale(ada)
+    wiki, rename = ada["wiki_vault"], os.rename
+
+    def in_use(source, target):
+        if str(source).endswith("_index.md"):
+            raise PermissionError("in use")
+        return rename(source, target)
+
+    monkeypatch.setattr(os, "rename", in_use)
+    with pytest.raises(AssertionError, match="partial"):
+        _forget(ada)
+    assert wiki.delete_copies_now([ada["id"]]).failed == ["the list of kind “person”"]
+    monkeypatch.setattr(os, "rename", rename)
+    assert wiki.delete_copies_now([ada["id"]]).failed == []
+    assert _holding(ada["vault"], ["kippers", TEXT]) == []
+
+
 @pytest.mark.parametrize("where", OWN_TEXT)
 def test_undo_puts_the_notes_back_in_the_article(ada, where):
     _with_note(ada, where)

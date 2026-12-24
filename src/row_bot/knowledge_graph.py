@@ -376,10 +376,10 @@ def _wiki_delete_entity(entity: dict) -> None:
         _ack_wiki_work(entity["id"], item[0])
 
 
-def _wiki_drop_from_indexes(entities: list[dict]) -> None:
+def _wiki_drop_from_indexes() -> None:
     from row_bot import wiki_vault
 
-    wiki_vault.drop_from_indexes(entities)
+    wiki_vault.drop_from_indexes()
 
 
 def retire_deleted_articles() -> None:
@@ -393,7 +393,7 @@ def retire_deleted_articles() -> None:
     gone = [{"id": item["entity_id"], "entity_type": item["deleted_type"]} for item in work]
     for entity in gone:
         _wiki_delete_entity(entity)
-    _wiki_drop_from_indexes(gone)
+    _wiki_drop_from_indexes()
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -1935,8 +1935,7 @@ def _repair_wiki_work(*, max_entities: int, cancelled=None, validate=None) -> tu
         _ack_wiki_work(item["entity_id"], item["revision"], **strict)
         completed += 1
     if deleted:
-        wiki_vault.drop_from_indexes([{"id": item["entity_id"], "entity_type": item["deleted_type"] or "fact"}
-                                      for item in deleted], **strict)
+        wiki_vault.drop_from_indexes(**strict)
     return completed, all(outcome.complete for outcome in outcomes)
 
 
@@ -2815,7 +2814,7 @@ def delete_entity(entity_id: str) -> bool:
             _learning_memories_deleted([entity_data])
             try:
                 _wiki_delete_entity(entity_data)
-                _wiki_drop_from_indexes([entity_data])
+                _wiki_drop_from_indexes()
             except Exception as exc:
                 logger.warning("The wiki article of a deleted memory was not retired yet (%s)", type(exc).__name__)
     return deleted
@@ -3006,7 +3005,7 @@ def _cleanup_deleted(captured: list[dict[str, Any]]) -> dict[str, str]:
         except Exception:
             cleanup["wiki"] = "failed"
     try:
-        _wiki_drop_from_indexes(captured)
+        _wiki_drop_from_indexes()
     except Exception:
         cleanup["wiki"] = "failed"
     return cleanup
@@ -3287,8 +3286,7 @@ def delete_entities_by_source(source: str, *, retry_entities: list[dict] | None 
             wiki_vault.delete_entity_md(entity, only_if_entity_absent=True,
                                        **({"validate": validate} if validate is not None else {}))
     if cleanup_entities:
-        wiki_vault.drop_from_indexes(cleanup_entities.values(),
-                                     **({"validate": validate} if validate is not None else {}))
+        wiki_vault.drop_from_indexes(**({"validate": validate} if validate is not None else {}))
 
     return len(current_ids)
 
