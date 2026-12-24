@@ -60,6 +60,16 @@ def test_what_changed_decides_who_must_act(seen, level, says):
     assert found == level and says in what
 
 
+@pytest.mark.parametrize("seen", [{**GOOD, "issuer": "", "metadata": False},
+                                  {"status": 200, "issuer": "", "cimd": False, "dcr": False, "scopes": []}])
+def test_a_vendors_known_habit_is_not_told_again_every_week(seen):
+    assert len(drift(seen)) == 1 and drift(seen, seen) == []
+
+
+def test_metadata_that_goes_away_is_still_told():
+    assert drift({**GOOD, "issuer": "", "metadata": False}, GOOD) == [("change", "publishes no sign-in metadata any more")]
+
+
 def test_only_an_official_way_turns_the_run_red():
     assert drift({**GOOD, "status": 404}, way=COMMUNITY)[0][0] == "change"
     assert drift({**GOOD, "issuer": "https://elsewhere.test/"}, GOOD, way=COMMUNITY)[0][0] == "change"
@@ -187,7 +197,7 @@ def test_the_worst_comes_first_and_a_long_list_is_cut():
     text = health.report(rows, day=MONDAY, counts={"ways": 1, "packages": 0, "repositories": 0, "registry": 0}, new_baseline=False)
     titles = [line for line in text.splitlines() if line.startswith("## ")]
     assert titles == ["## Needs someone soon (150)", "## The directory is out of date (150)", "## Worth a look (150)",
-                      "## Could not be checked (150)"]
+                      "## Could not be checked (150)", "## Check by hand (0)"]
     assert text.count("| Example |") == 4 * health.SHOWN and text.count("And 50 more") == 4
     assert "**150 need someone soon.** 300 smaller changes" in text
 
@@ -207,6 +217,34 @@ def test_every_recipe_is_checked_once_and_ended_ways_never():
     addresses, packages = health.hosted(found), health.packages(found)
     assert URL in addresses and "https://old.example.com/mcp" not in addresses
     assert len(addresses) > 30 and packages and all(url.startswith("https://") for url in addresses)
+
+
+CLOSED = {**GOOD, "status": 404, "issuer": "", "metadata": False}
+PRIVATE = {**GOOD, "issuer": "", "metadata": False}
+REFUSED = {**CLOSED, "status": 403}
+DOWN = {"error": "ConnectTimeout"}
+
+
+@pytest.mark.parametrize(("answers", "kept"), [
+    ([GOOD], GOOD), ([REFUSED], REFUSED),  # Settled at once: asked only once.
+    ([DOWN, GOOD], GOOD), ([CLOSED, GOOD], GOOD), ([PRIVATE, GOOD], GOOD), ([{**CLOSED, "status": 429}, GOOD], GOOD),
+    ([DOWN, DOWN], DOWN), ([CLOSED, CLOSED], CLOSED), ([PRIVATE, PRIVATE], PRIVATE),
+    ([CLOSED, DOWN], DOWN),  # Not sure it closed: a miss, not a finding.
+    ([PRIVATE, DOWN], PRIVATE),
+])
+def test_a_doubtful_answer_is_asked_for_once_more_before_it_counts(answers, kept):
+    left, waits = list(answers), []
+
+    async def look(_url):
+        answer = left.pop(0)
+        if "error" in answer:
+            raise {"ConnectTimeout": httpx.ConnectTimeout}[answer["error"]]("no answer")
+        return answer
+
+    async def wait(seconds):
+        waits.append(seconds)
+    assert asyncio.run(health.look_at_all([URL], look, wait)) == {URL: kept}
+    assert not left and waits == [health.AGAIN_SECONDS] * (len(answers) - 1)
 
 
 def test_one_probe_sends_no_credentials_and_reads_only_published_metadata(monkeypatch):
@@ -295,6 +333,17 @@ def test_a_change_is_reported_until_its_patch_is_accepted(week):
     assert asked["since"] == "2026-12-20T00:00:00.000000000Z"  # The Registry is read from the accepted run on.
     accept(change)
     assert "Worth a look (0)" in run()[1]
+
+
+def test_an_address_the_person_fills_in_is_listed_for_a_person_and_never_probed_or_a_finding(week, monkeypatch):
+    run, accept, _seen, _asked = week
+    own = apps.Way(kind="hosted", endpoint="https://{your-site}.example.com/mcp", auth="oauth")
+    monkeypatch.setattr(apps, "catalog", lambda: ({"example": apps.App(**{**APP.__dict__, "ways": (WAY, own)})}, {}))
+    code, report, change = run()  # Its look fails for any address but the fixed one.
+    assert code == 0 and "Checked 1 hosted addresses" in report and "Check by hand (1)" in report
+    assert "`https://{your-site}.example.com/mcp`" in report and "{your-site}" not in change
+    accept(change)
+    assert run()[2] == ""  # Listed every week, but nothing to settle.
 
 
 def test_a_way_people_can_no_longer_use_turns_the_run_red(week, capsys):

@@ -42,11 +42,13 @@ BASELINE_NAME = "catalog_health_baseline.json"
 BASELINE = Path(__file__).with_name(BASELINE_NAME)
 SCHEMA = 1
 AT_ONCE = 8
-WAY_SECONDS = 60
+WAY_SECONDS = 40
+#: How long to wait before the second look at an address whose first answer may have been a passing fault.
+AGAIN_SECONDS = 30
 #: More than this share of the hosted ways unread means the run saw too little to trust.
 BLIND = 0.5
 #: Worst first. ACT alone fails the run.
-ACT, CHANGE, LOOK, UNREAD = "act", "change", "look", "unread"
+ACT, CHANGE, LOOK, UNREAD, BY_HAND = "act", "change", "look", "unread", "by_hand"
 #: A way that could not be checked counts once this many weekly runs in a row missed it.
 MISSES = 2
 #: Read as a whole, not per app; counted like any other miss.
@@ -110,6 +112,12 @@ def hosted(found: Iterable[tuple]) -> dict[str, tuple]:
     return {url: (app, way) for app, way in found if way.kind == "hosted" for url in way.addresses() if "{" not in url}
 
 
+def by_hand(found: Iterable[tuple]) -> list[Finding]:
+    """The addresses with a part the person fills in: nobody's own can be guessed, so a person checks them."""
+    return [Finding(BY_HAND, app.name, code(url), app.docs_url)
+            for app, way in found if way.kind == "hosted" for url in way.addresses() if "{" in url]
+
+
 def packages(found: Iterable[tuple]) -> dict[str, tuple]:
     """Every npm and PyPI package a way runs -> (app, way)."""
     return {way.package: (app, way) for app, way in found if way.package.startswith(("npm:", "pypi:"))}
@@ -162,8 +170,17 @@ async def look_at(url: str) -> dict:
         return seen
 
 
-async def look_at_all(urls: Iterable[str], look: Callable[[str], Awaitable[dict]] = look_at) -> dict[str, dict]:
-    """Every address, a few at a time; ``{"error": ...}`` for one that could not be read."""
+def doubtful(seen: Mapping) -> bool:
+    """Whether an answer may be a passing fault: no answer, a closed address, or a sign-in with nothing published.
+    A server that refuses strangers says the same twice, so it isn't asked again."""
+    if missed(seen):
+        return seen.get("status") != 403
+    return seen["status"] in {404, 405, 410} or seen["status"] == 401 and not seen.get("metadata")
+
+
+async def look_at_all(urls: Iterable[str], look: Callable[[str], Awaitable[dict]] = look_at,
+                      wait: Callable[[float], Awaitable[None]] = asyncio.sleep) -> dict[str, dict]:
+    """Every address, a few at a time, and the doubtful ones once more; ``{"error": ...}`` for one that could not be read."""
     gate = asyncio.Semaphore(AT_ONCE)
 
     async def one(url: str) -> dict:
@@ -172,8 +189,15 @@ async def look_at_all(urls: Iterable[str], look: Callable[[str], Awaitable[dict]
                 return await asyncio.wait_for(look(url), WAY_SECONDS)
             except Exception as exc:  # One vendor's trouble never ends the run.
                 return {"error": type(exc).__name__}
-    urls = list(urls)
-    return dict(zip(urls, await asyncio.gather(*map(one, urls)), strict=True))
+    async def every(some: list[str]) -> dict[str, dict]:
+        return dict(zip(some, await asyncio.gather(*map(one, some)), strict=True))
+    seen = await every(list(urls))
+    if again := [url for url, answer in seen.items() if doubtful(answer)]:
+        await wait(AGAIN_SECONDS)
+        for url, answer in (await every(again)).items():
+            if not missed(answer) or seen[url].get("status") != 401:  # A sign-in seen once stays seen.
+                seen[url] = answer
+    return seen
 
 
 def read_package(ref: str, get: Callable[[str], bytes]) -> dict:
@@ -231,14 +255,17 @@ def compare_way(url: str, app, way, seen: Mapping, before: Mapping | None) -> li
     if status in {404, 405, 410}:
         return [say(broken, f"answered {status}: the address has moved or closed")]
     needs = way.auth in {"oauth", "api_key"}
+    settled = before if before and "error" not in before else {}  # Accepted once, so not told again every week.
     if status == 401 and way.auth == "none":
         found.append(say(CHANGE, "now asks for a sign-in; the directory says it needs none"))
-    elif needs and status not in {400, 401, 403}:
+    elif needs and status not in {400, 401, 403} and settled.get("status") != status:
         found.append(say(LOOK, f"answered {status} without a sign-in"))
     if way.auth == "oauth" and status in {401, 403}:
         if not seen["issuer"]:
-            found.append(say(CHANGE, "publishes no sign-in metadata any more" if (before or {}).get("issuer")
-                             else "publishes no sign-in metadata"))
+            if settled.get("issuer"):
+                found.append(say(CHANGE, "publishes no sign-in metadata any more"))
+            elif settled.get("status") not in {401, 403}:
+                found.append(say(CHANGE, "publishes no sign-in metadata"))
         elif not seen.get("metadata"):
             found.append(say(UNREAD, "has a sign-in server whose metadata could not be read"))
         else:
@@ -250,7 +277,7 @@ def compare_way(url: str, app, way, seen: Mapping, before: Mapping | None) -> li
             missing = [scope.name for scope in way.scopes if scope.name not in seen["scopes"]]
             if seen["scopes"] and missing:
                 found.append(say(CHANGE, "no longer offers " + ", ".join(code(name) for name in missing[:20])))
-    if before and "error" not in before:
+    if settled:
         if before.get("issuer") and seen["issuer"] and before["issuer"] != seen["issuer"]:
             found.append(say(broken, f"signs in at {code(seen['issuer'])}, not {code(before['issuer'])}"))
         for key, name in (("cimd", "CIMD"), ("dcr", "client registration")):
@@ -426,7 +453,8 @@ def report(findings: list[Finding], *, day: date, counts: Mapping[str, int], new
     sections = ((ACT, "Needs someone soon", "People can't connect one of these, or its review is too old. This is why the run failed."),
                 (CHANGE, "The directory is out of date", "It says something that is no longer true, but the app can still be connected."),
                 (LOOK, "Worth a look", "New since the last accepted run."),
-                (UNREAD, "Could not be checked", f"Not a finding: a server that was busy, private or down. It counts after {MISSES} weeks running."))
+                (UNREAD, "Could not be checked", f"Not a finding: a server that was busy, private or down. It counts after {MISSES} weeks running."),
+                (BY_HAND, "Check by hand", "A person fills in part of these addresses, so this check can't ask them. Not a finding."))
     soon, small = (sum(f.level in levels for f in findings) for levels in ((ACT,), (CHANGE, LOOK)))
     lines = [f"# Catalog health, {day.isoformat()}", "",
              (f"**{soon} need{'s' if soon == 1 else ''} someone soon.**" if soon else "**Nothing needs someone soon.**")
@@ -496,7 +524,7 @@ def run(token: str, misses: Mapping[str, dict], today: date) -> tuple[list[Findi
         lambda: registry_snapshot.sync(since=since), {"entries": [], "deleted": [], "watermark": ""})
 
     findings = [found for url, (app, way) in addresses.items()
-                for found in compare_way(url, app, way, seen_ways[url], before.get("ways", {}).get(url))]
+                for found in compare_way(url, app, way, seen_ways[url], before.get("ways", {}).get(url))] + by_hand(live)
     findings += [found for ref, (app, way) in wanted.items()
                  for found in compare_package(ref, app, way, seen_packages[ref], before.get("packages", {}).get(ref), repositories)]
     everything = {**seen_ways, **seen_packages, **services}
@@ -532,7 +560,7 @@ def main(argv: list[str] | None = None) -> int:
     text = report(findings, day=today, counts=counts, new_baseline=committed is None)
     files = {"report.md": text, "findings.json": json.dumps([asdict(f) for f in findings], indent=2) + "\n"}
     old = json.loads(committed) if committed else {}
-    if enough and (any(f.level != UNREAD for f in findings) or any(old.get(key) != baseline[key] for key in ("ways", "packages"))):
+    if enough and (any(f.level not in {UNREAD, BY_HAND} for f in findings) or any(old.get(key) != baseline[key] for key in ("ways", "packages"))):
         files["catalog-drift.patch"] = patch(committed, written(baseline))  # Not for the Registry's clock alone.
     for name, value in files.items():
         (args.output / name).write_text(value, encoding="utf-8", newline="\n")
@@ -544,7 +572,7 @@ def main(argv: list[str] | None = None) -> int:
             stream.write(text)
     act = sum(f.level == ACT for f in findings)
     print(f"{act} need someone soon, {sum(f.level in {CHANGE, LOOK} for f in findings)} smaller changes, "
-          f"{sum(f.level == UNREAD for f in findings)} not checked")
+          f"{sum(f.level == UNREAD for f in findings)} not checked, {sum(f.level == BY_HAND for f in findings)} to check by hand")
     if not enough:
         print("::error::More than half of the hosted addresses could not be checked; this run says little")
         return 1
