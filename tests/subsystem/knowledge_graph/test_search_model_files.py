@@ -11,7 +11,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.helpers.fake_hugging_face import SNAPSHOT_FILES, fake_hub, write_snapshot
+from tests.helpers.fake_hugging_face import COMMIT, SNAPSHOT_FILES, fake_hub, write_snapshot
 
 pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
 
@@ -20,11 +20,29 @@ REPO = "mixedbread-ai/mxbai-embed-large-v1"
 
 @pytest.fixture
 def caches(tmp_path, monkeypatch):
-    """Row-Bot's models folder and the shared Hugging Face cache, both in the test's folder."""
+    """Row-Bot's models folder and the shared Hugging Face cache, both in the test's folder, and a hub that reads
+    nothing of this computer's own: its home, its offline switch and its list of agents are the test's."""
+    from huggingface_hub import constants
+    from huggingface_hub.utils import _detect_agent
+
     monkeypatch.setenv("ROW_BOT_DOWNLOADS_DIR", str(tmp_path / "models"))
+    monkeypatch.setenv("HF_HOME", str(tmp_path / "hf-home"))
     monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "shared-cache"))
     monkeypatch.setenv("HF_XET_CACHE", str(tmp_path / "xet"))
+    for name in ("HF_HUB_OFFLINE", "HF_HUB_DISABLE_TELEMETRY", "DO_NOT_TRACK"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(constants, "HF_HUB_OFFLINE", False)
+    monkeypatch.setattr(constants, "HF_HUB_DISABLE_TELEMETRY", False)
+    monkeypatch.setattr(constants, "AGENT_HARNESSES_PATH", str(tmp_path / "hf-home" / ".agent_harnesses.json"))
+    monkeypatch.setattr(_detect_agent, "_registry", None)
     return tmp_path / "models" / "cache" / "embeddings", tmp_path / "shared-cache"
+
+
+def _windows_error(code: int, message: str) -> OSError:
+    """The OSError Windows raises with *code*: only Windows reads ``OSError``'s fourth argument as ``winerror``."""
+    error = OSError(None, message)
+    error.winerror = code
+    return error
 
 
 @pytest.mark.parametrize(("leave_out", "state"), [
@@ -107,7 +125,7 @@ def test_without_permission_to_make_links_several_workers_still_download_every_f
             another.wait(2)
         else:
             another.set()
-        raise OSError(None, "A required privilege is not held by the client", None, 1314)
+        raise _windows_error(1314, "A required privilege is not held by the client")
 
     monkeypatch.setattr(os, "symlink", no_privilege)
     monkeypatch.setattr(file_download, "_are_symlinks_supported_in_dir", {})
@@ -139,19 +157,43 @@ def test_download_again_carries_on_from_the_files_it_has(caches):
         assert files_state(REPO) == "partial"
         fetched = dict(hub.gets)
 
+        # Which other files finished before the download stopped depends on the four workers.
+        snapshot = own / ("models--" + REPO.replace("/", "--")) / "snapshots" / COMMIT
+        kept = {name for name in SNAPSHOT_FILES if (snapshot / name).is_file()}
+        assert kept and "model.safetensors" not in kept
+
         hub.fail.clear()
         hugging_face.download(repo_id=REPO, endpoint=hub.url, cache_dir=str(own), max_workers=4,
                               local_files_only=False)
     assert files_state(REPO) == "complete"
-    # The files it had are kept: only the one that stopped was fetched again.
-    assert {name: count - fetched.get(name, 0) for name, count in hub.gets.items()} == {
-        **{name: 0 for name in SNAPSHOT_FILES if name != "model.safetensors"}, "model.safetensors": 1}
+    for name, body in SNAPSHOT_FILES.items():
+        assert (snapshot / name).read_bytes() == body
+    # The files it had are kept: only the ones it didn't have were fetched, each once.
+    again = {name: hub.gets[name] - fetched.get(name, 0) for name in SNAPSHOT_FILES}
+    assert again == {name: 0 if name in kept else 1 for name in SNAPSHOT_FILES}
+
+
+def test_a_download_asks_hugging_face_for_the_model_and_nothing_else(caches, monkeypatch, tmp_path):
+    """Hub 2.x would add the torch version and a detected AI agent to its User-Agent and fetch its list of agents
+    from huggingface.co (the network guard fails a test that looks that name up), whatever the endpoint."""
+    from huggingface_hub import constants
+
+    from row_bot import hugging_face
+
+    own, _shared = caches
+    monkeypatch.setenv("AI_AGENT", "some-agent")
+    with fake_hub(files=SNAPSHOT_FILES, repo_id=REPO) as hub:
+        hugging_face.download(repo_id=REPO, endpoint=hub.url, cache_dir=str(own), max_workers=4,
+                              local_files_only=False)
+    assert hub.agents and not [agent for agent in hub.agents if "agent/" in agent or "torch/" in agent]
+    assert not (tmp_path / "hf-home" / ".agent_harnesses.json").exists()
+    assert constants.HF_HUB_DISABLE_TELEMETRY is True
 
 
 @pytest.mark.parametrize(("error", "says", "then"), [
     (OSError(errno.ENOSPC, "No space left on device"), "the disk is full.", "Free some space"),
-    (OSError(None, "Not enough space on the disk", None, 112), "the disk is full.", "Free some space"),
-    (OSError(None, "A required privilege is not held by the client", None, 1314),
+    (_windows_error(112, "Not enough space on the disk"), "the disk is full.", "Free some space"),
+    (_windows_error(1314, "A required privilege is not held by the client"),
      "Windows didn't let Row-Bot make links in its models folder.", "Developer Mode"),
     (PermissionError(errno.EACCES, "Access is denied"), "Row-Bot wasn't allowed to write to its models folder.",
      "Settings › Storage"),

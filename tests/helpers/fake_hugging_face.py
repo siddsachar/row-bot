@@ -6,7 +6,8 @@
 Serves the repository (``/api/models/<repo>/revision/<rev>``), its file list (``.../tree/<rev>``) and each file
 (``/<repo>/resolve/<commit>/<file>``, HEAD and GET, with the headers the real Hub sends). ``fail`` names files
 whose download is cut off part way through, as a dropped connection does, that many times each; ``gets`` counts the GETs
-of each file, so a test can see which files a second download fetched again.
+of each file, so a test can see which files a second download fetched again, and ``agents`` keeps each request's
+User-Agent.
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ class FakeHub:
     files: dict[str, bytes]
     fail: Counter = field(default_factory=Counter)
     gets: Counter = field(default_factory=Counter)
+    agents: list[str] = field(default_factory=list)
     lock: threading.Lock = field(default_factory=threading.Lock)
 
 
@@ -95,9 +97,11 @@ def fake_hub(*, files: dict[str, bytes], repo_id: str = "fake-org/fake-search-mo
             self.wfile.write(part)
 
         def do_HEAD(self) -> None:
+            state.agents.append(self.headers.get("User-Agent", ""))
             self._file(head=True)
 
         def do_GET(self) -> None:
+            state.agents.append(self.headers.get("User-Agent", ""))
             path = unquote(urlsplit(self.path).path)
             if path.startswith(f"/api/models/{state.repo_id}/tree/"):
                 body = json.dumps([
@@ -128,15 +132,16 @@ def fake_hub(*, files: dict[str, bytes], repo_id: str = "fake-org/fake-search-mo
         thread.join(5)
 
 
+# Each file's bytes differ: the hub keeps one copy per content, so two files alike would share one GET.
 SNAPSHOT_FILES = {
-    "config.json": b"{}",
+    "config.json": b'{"model_type": "bert"}',
     "model.safetensors": b"weights",
-    "tokenizer.json": b"{}",
+    "tokenizer.json": b'{"version": "1.0"}',
     "modules.json": json.dumps([
         {"idx": 0, "name": "0", "path": "", "type": "sentence_transformers.models.Transformer"},
         {"idx": 1, "name": "1", "path": "1_Pooling", "type": "sentence_transformers.models.Pooling"},
     ]).encode(),
-    "1_Pooling/config.json": b"{}",
+    "1_Pooling/config.json": b'{"pooling_mode_cls_token": true}',
 }
 
 
