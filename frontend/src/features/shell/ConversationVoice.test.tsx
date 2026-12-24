@@ -564,3 +564,18 @@ it('the Talk menu says what Talk needs, and Live voice still starts', async () =
     screen.getByRole('menuitem', { name: /Gemini Live/ }),
   ).not.toHaveAttribute('aria-disabled');
 });
+
+it('is drawn disabled while its chat opens, with no reason it does not have yet', async () => {
+  const { controller } = setup({ opening: true, context: undefined });
+  const talk = screen.getByRole('button', { name: 'Talk' });
+  expect(talk).toBeDisabled();
+  expect(talk).not.toHaveAttribute('title');
+  expect(talk).not.toHaveAttribute('aria-disabled');
+  fireEvent.click(talk);
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(controller.startTalk).not.toHaveBeenCalled();
+  cleanup();
+  // With Live voices too: the menu does not open meanwhile.
+  setup({ liveProviders, opening: true, context: undefined });
+  expect(screen.getByRole('button', { name: 'Talk' })).toBeDisabled();
+});
