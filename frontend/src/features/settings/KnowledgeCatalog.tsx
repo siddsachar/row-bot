@@ -274,7 +274,7 @@ export function SavedCatalog<P extends SavedPage>({
                 ? 'Matching count unknown'
                 : initialPageSize
                   ? `Showing ${Math.min(page.items.length, visibleLimit).toLocaleString()} of ${page.total.toLocaleString()}`
-                  : `${page.total.toLocaleString()} matching saved entries`}
+                  : `${page.total.toLocaleString()} ${page.total === 1 ? 'match' : 'matches'}`}
             </p>
           )}
           {earlierCount > 0 && (
