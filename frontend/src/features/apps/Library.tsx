@@ -174,6 +174,10 @@ export default function Library({
     return () => abort.abort();
   }, [controller, kind, retry]);
   const preparing = page?.sources.some((source) => source.status === 'pending');
+  // The catalog Row-Bot ships didn't pass its check: say so, never "No apps here yet".
+  const refused = page?.sources.find(
+    (source) => source.status === 'unavailable',
+  )?.message;
   useEffect(() => setFilters((current) => ({ ...current, kind })), [kind]);
   useEffect(() => {
     const abort = new AbortController();
@@ -369,6 +373,11 @@ export default function Library({
           Preparing the app catalog… More apps appear in a moment.
         </p>
       )}
+      {refused && (
+        <ErrorState title="Couldn't check the app catalog">
+          {refused}
+        </ErrorState>
+      )}
       {error && (
         <ErrorState
           title={`Couldn't load ${many}`}
@@ -455,7 +464,8 @@ export default function Library({
       )}
       {(!searching || !page || !shown.length) &&
         !onlyCommunity &&
-        !onlyYours && (
+        !onlyYours &&
+        !(refused && !leading.length) && (
           <section
             aria-labelledby={`${headingId}-all`}
             aria-busy={!page || filling}

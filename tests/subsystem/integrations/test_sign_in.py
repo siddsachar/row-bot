@@ -610,6 +610,29 @@ def missing():
     return [p["name"] for p in found["not_allowed"]], found["needed"]
 
 
+@pytest.mark.parametrize(("name", "grants", "said"), [
+    ("Notes", None, ["Notes was asked for read access only.", "Allowing changes asks Notes for your OK once more."]),
+    ("The research team's shared notes and files archive", "read:jira",
+     ["The research team's shared notes and fi… allowed read access only.",
+      "Allowing changes asks the app for your OK once more."])])
+def test_access_says_both_that_a_sign_in_only_reads_and_that_the_app_offers_more_tools(hosted, owner, name, grants, said):
+    hosted(dcr=True, scopes=["read:jira", "write:jira"], **({"grants": grants} if grants else {}))
+    document = json.loads(config.CONFIG_PATH.read_text())
+    document["servers"][name] = document["servers"].pop("Notes")
+    config.CONFIG_PATH.write_text(json.dumps(document), encoding="utf-8")
+    facts.invalidate()
+    owner.tools[:] = [{"name": f"get_{n}", "description": "Read records", "inputSchema": {}} for n in range(1100)]
+    _, plan = api.read_item(owner_id="owner", item_id=item_id(name))
+    plan_id = str(uuid4())
+    api.start_plan(context(), plan_id=plan_id, item_id=item_id(name), digest=plan["digest"],
+                   preset="ask" if grants else "read_only")
+    approve(until_waiting(plan_id))
+    signed_in(plan_id)
+    note = next(s for s in plans.resume(context(), plan_id)["steps"] if s["type"] == "access")["access"]["note"]
+    assert "offers more tools than Row-Bot can use: it has the first 1000, and this list shows 256." in note
+    assert all(sentence in note for sentence in said) and len(note) <= 256, note
+
+
 def test_signing_in_again_asks_for_changes_that_were_asked_for_and_not_allowed(hosted):
     """Changes asked for, and only the reads allowed: the sign-in only reads, but it wasn't asked for reads only. The
     button that offers to allow more has to ask for more."""

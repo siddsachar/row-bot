@@ -29,6 +29,7 @@ class ProjectsStore {
   private listeners = new Set<() => void>();
   private reading: Promise<void> | null = null;
   private again = false;
+  private moves: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly controller: ClientController) {}
 
@@ -40,6 +41,13 @@ class ProjectsStore {
   };
 
   get = () => this.snapshot;
+
+  /** Moves go one after another: the last one made is where a chat ends up. */
+  inTurn = <T>(move: () => Promise<T>): Promise<T> => {
+    const run = this.moves.then(move);
+    this.moves = run.catch(() => undefined);
+    return run;
+  };
 
   refresh = (): Promise<void> => {
     if (this.reading) {

@@ -61,6 +61,16 @@ You don't write a recipe twice. When a way names a recipe that isn't in `recomme
 
 A recipe whose address depends on a region uses a declared input with `choices` and matching `choice_labels`, so people pick "EU" rather than a host name. Regions on different domains (`.com` and `.eu`) are a choice between the whole hosts the way lists, never an address someone types. Row-Bot always asks for it before signing in, because another region is another account.
 
+## Changing A Catalog File Between Releases
+
+A release ships its catalog files as one signed pack, and Row-Bot refuses files that no longer match the signature. If `src/row_bot/integrations/catalog_pack.json` holds a signed manifest, the first change after that release marks the catalog as a development one, or the tests fail:
+
+```powershell
+uv run python scripts/catalog_pack.py develop
+```
+
+You never sign anything in a pull request: the owner signs the catalog when a release is prepared (see [the release process](https://github.com/siddsachar/row-bot/blob/main/docs/RELEASING.md#sign-the-app-catalog)). If a test says catalog files have Windows line endings, your checkout is older than that rule: run `uv run python scripts/catalog_pack.py fix-line-endings` once. It keeps your changes. If you add a catalog file or change one's `schema_version`, update `PARTS` in `src/row_bot/integrations/pack.py` with it.
+
 ## Labels: Official, Reviewed, Built In, Community
 
 Every result carries one label, decided on the server by rule.

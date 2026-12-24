@@ -152,6 +152,12 @@ jobs:
           python scripts/build_update_parts.py release-notes --version "$ROW_BOT_VERSION" --notes RELEASE_NOTES.md
           --title-out "$RUNNER_TEMP/release-title.txt" --body-out "$RUNNER_TEMP/release-notes.md"
 
+      # The app catalog is signed on the owner's machine at release preparation; no key is ever in CI.
+      # This only reads the public key the app ships (scripts/catalog_pack.py).
+      - name: The app catalog is signed for this version
+        if: ${{ !inputs.dry_run }}
+        run: uv run --locked python scripts/catalog_pack.py verify --version "$ROW_BOT_VERSION"
+
   # ---------------------------------------------------------------------------
   #  The nightly suite (full deterministic suite on Linux, Windows and macOS,
   #  browser nightly set, Linux package, docs reference), only when this
