@@ -132,18 +132,22 @@ The installer takes the latest release by default, verifies the tarball's
 SHA-256, installs under `~/.local/share/row-bot` and creates
 `~/.local/bin/row-bot`.
 
-With Docker, from a checkout of this repository (pin `X.Y.Z` to a release
-with a published container):
+With Docker, no checkout needed: one container, one volume, and a key of its
+own (replace `X.Y.Z` with a release that has a published container):
 
 ```bash
-export ROW_BOT_IMAGE=ghcr.io/siddsachar/row-bot:X.Y.Z
-docker compose -f deploy/docker/compose.yaml up --detach
-docker compose -f deploy/docker/compose.yaml exec row-bot \
-  row-bot access invite --layout desktop --origin http://127.0.0.1:8080
+umask 077
+printf 'ROW_BOT_SECRET_STORE_KEY=%s\n' "$(openssl rand -hex 32)" > row-bot.env
+docker run --detach --name row-bot --restart unless-stopped \
+  --publish 127.0.0.1:8080:8080 --env-file row-bot.env \
+  --volume row_bot_data:/data ghcr.io/siddsachar/row-bot:X.Y.Z
+docker logs row-bot
 ```
 
-Read [Docker and VPS operations](https://row-bot.ai/docs/operations/docker)
-before exposing it beyond loopback.
+The log shows a setup code: open `http://127.0.0.1:8080` and enter it. Keep
+`row-bot.env` private, with a copy apart from the volume. For Docker Compose,
+with the key kept for you, and before exposing Row-Bot beyond loopback, read
+[Docker and VPS operations](https://row-bot.ai/docs/operations/docker).
 
 ### In your browser
 
