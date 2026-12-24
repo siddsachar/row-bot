@@ -552,7 +552,8 @@ def _screen_recording_approval(minutes: int) -> dict[str, Any]:
         "question": "Record your screen?",
         "description": (
             f"Row-Bot will record everything on your main screen, including other apps and notifications, "
-            f"for up to {minutes} minutes, and save the video to this chat's files. You can stop it at any time."
+            f"for up to {minutes} minutes while it works on this reply, and save the video to this chat's files. "
+            f"You can stop it at any time."
         ),
         "args": {"action": "start", "minutes": minutes},
     }

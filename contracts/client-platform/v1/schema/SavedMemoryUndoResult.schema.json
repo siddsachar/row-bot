@@ -11,6 +11,7 @@
         "forgotten",
         "restored",
         "gone",
+        "changed",
         "unavailable"
       ],
       "title": "Status",

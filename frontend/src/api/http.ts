@@ -1230,6 +1230,25 @@ export class HttpTransport implements ClientTransport {
   undoKnowledgeForget(command: string, signal?: AbortSignal) {
     return wire.undoKnowledgeForget(this.base, this.session(), command, signal);
   }
+  knowledgeForgetCopies(
+    source: wire.KnowledgeForgetSource,
+    signal?: AbortSignal,
+  ) {
+    return wire.getKnowledgeForgetCopies(
+      this.base,
+      this.session(),
+      source,
+      signal,
+    );
+  }
+  deleteKnowledgeForgetCopy(command: string, signal?: AbortSignal) {
+    return wire.deleteKnowledgeForgetCopy(
+      this.base,
+      this.session(),
+      command,
+      signal,
+    );
+  }
   knowledgeRelations(entity: string, cursor?: string, signal?: AbortSignal) {
     return wire.getKnowledgeRelations(
       this.base,
@@ -2489,9 +2508,44 @@ export class HttpTransport implements ClientTransport {
       signal,
     );
   }
+  usedMemories(conversation: string, message_id: string, signal?: AbortSignal) {
+    return wire.getUsedMemories(
+      this.base,
+      this.session(),
+      conversation,
+      message_id,
+      signal,
+    );
+  }
+  holdUsedMemoryForReview(
+    conversation: string,
+    body: wire.UsedMemoryHoldRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.holdUsedMemoryForReview(
+      this.base,
+      this.session(),
+      conversation,
+      body,
+      signal,
+    );
+  }
+  undoHoldUsedMemory(
+    conversation: string,
+    body: wire.UsedMemoryHoldRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.undoHoldUsedMemory(
+      this.base,
+      this.session(),
+      conversation,
+      body,
+      signal,
+    );
+  }
   forgetSavedMemory(
     conversation: string,
-    body: wire.SavedMemoryUndoRequest,
+    body: wire.SavedMemoryForgetRequest,
     signal?: AbortSignal,
   ) {
     return wire.forgetSavedMemory(

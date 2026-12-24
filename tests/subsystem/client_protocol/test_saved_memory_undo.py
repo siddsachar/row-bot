@@ -24,6 +24,9 @@ def _result(memory: dict, heading: str = "Memory saved successfully.") -> str:
             f"Content: {memory['description']}")
 
 
+_SAVED: dict[str, str] = {}  # A chat's saved memory, so a test's Undo sends what its chip shows.
+
+
 def _conversation(content: str, tool_name: str = "save_memory", *, found: bool = False) -> str:
     """A chat whose step ran *tool_name*; *found*: with tool_search, so it was called through tool_invoke."""
     from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
@@ -38,14 +41,25 @@ def _conversation(content: str, tool_name: str = "save_memory", *, found: bool =
             {"id": "c1", "name": called, "args": args}]),
         ToolMessage(id="result", content=content, tool_call_id="c1", name=called),
     ])
+    if "\nID: " in content:
+        _SAVED[conversation] = content.split("\nID: ", 1)[1].split("\n", 1)[0]
     return conversation
 
 
-def _post(service, conversation: str, action: str, message_id: str = "result"):
+def _shown(memory: dict) -> str:
+    """The memory's revision, as the chip reads it."""
+    from row_bot.knowledge_views import read_saved_entity_detail
+
+    return read_saved_entity_detail(memory["id"]).revision or "0" * 64
+
+
+def _post(service, conversation: str, action: str, message_id: str = "result", revision: str | None = None):
+    if revision is None:
+        revision = _shown({"id": _SAVED[conversation]}) if conversation in _SAVED else "0" * 64
     with _client(service) as client:
         _, headers = bootstrap(client)
         return client.post(f"/api/v1/conversations/{conversation}/saved-memories/{action}", headers=headers,
-                           json={"message_id": message_id})
+                           json={"message_id": message_id, **({"revision": revision} if action == "undo" else {})})
 
 
 def test_undo_forgets_a_new_memory_and_redo_brings_it_back_exactly(service, kg):
@@ -152,3 +166,35 @@ def test_redo_never_puts_a_memory_back_in_a_project_deleted_since(service, kg, m
     assert redone.json() == {"status": "unavailable", "subject": "Vegetarian",
                              "message": "'Vegetarian' can't be brought back: its project was deleted since."}
     assert kg.get_entity(memory["id"]) is None
+
+
+def test_undo_never_forgets_a_memory_changed_since_the_chip_showed_it(service, kg):
+    memory = kg.save_entity("preference", "Vegetarian", "Doesn't eat meat.")
+    conversation = _conversation(_result(memory))
+    shown = _shown(memory)
+    kg.touch_recalled([memory["id"]])  # Being recalled isn't a change.
+    assert _shown(memory) == shown
+    kg.update_entity(memory["id"], "Doesn't eat meat, but eats fish.")
+
+    refused = _post(service, conversation, "undo", revision=shown)
+
+    assert refused.status_code == 200, refused.text
+    assert refused.json() == {"status": "changed", "subject": "Vegetarian",
+                              "message": "'Vegetarian' changed since. Check it, then Undo again."}
+    assert kg.get_entity(memory["id"])["description"] == "Doesn't eat meat, but eats fish."
+    # Shown as it is now, it can be undone.
+    assert _post(service, conversation, "undo").json()["status"] == "forgotten"
+
+
+def test_redo_leaves_a_memory_saved_again_under_the_same_id(service, kg):
+    memory = kg.save_entity("preference", "Vegetarian", "Doesn't eat meat.")
+    conversation = _conversation(_result(memory))
+    kept = dict(kg.get_entity(memory["id"]))
+    assert _post(service, conversation, "undo").json()["status"] == "forgotten"
+    kg.restore_entities([{**kept, "description": "Put back from elsewhere."}])
+
+    redone = _post(service, conversation, "redo").json()
+
+    assert (redone["status"], redone["message"]) == (
+        "unavailable", "'Vegetarian' is already saved again, so nothing was brought back.")
+    assert kg.get_entity(memory["id"])["description"] == "Put back from elsewhere."

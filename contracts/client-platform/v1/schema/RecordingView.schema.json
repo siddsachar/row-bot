@@ -123,7 +123,9 @@
         "conversation",
         "quit",
         "closed",
-        "error"
+        "error",
+        "turn_ended",
+        "idle"
       ],
       "title": "Stopped By",
       "type": "string"
