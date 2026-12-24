@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, parse_qsl, urlsplit
 from uuid import uuid4
 
 from row_bot.application import capability_configuration_controls as configuration
+from row_bot.integrations import permissions
 from row_bot.mcp_client import auth, config, targets
 from row_bot.runtime import admissions
 from row_bot.developer.edits import FileEditRecovery
@@ -145,12 +146,16 @@ def _persist(flow: Flow, *, complete: bool = False, private: dict | None = None)
     return result
 
 
-def _publish(flow: Flow, metadata: dict) -> None:
+def _publish(flow: Flow, metadata: dict, scopes: dict | None = None) -> None:
+    """Save the connection's sign-in, with the scope names it asked for and was granted (never a token)."""
     with config.configuration_transaction():
         flow.authority()
         saved, name, _ = _server(flow.server_id, flow.target)
         document = copy.deepcopy(saved.document)
         document["servers"][name]["auth"] = metadata
+        document["servers"][name].pop(permissions.RECORD, None)
+        if scopes:
+            document["servers"][name][permissions.RECORD] = scopes
         document["_client_publication"] = {"owner_id": flow.owner_id, "key": flow.command_id, "command_id": flow.command_id}
         private = {"credential_ref": flow.ref, "target": flow.target, "server_id": flow.server_id}
         def checkpoint(proof: FileEditRecovery) -> None:
@@ -183,7 +188,8 @@ async def _run_oauth(flow: Flow, label: str, client: dict | None):
         return flow.code, flow.oauth_state
     provider = auth.oauth_provider(url, flow.callback_uri, storage, redirect=redirect, callback=callback,
                                    client_metadata_url=auth.CLIENT_METADATA_URL if not client and flow.document else None,
-                                   scope=str((flow.cfg.get("source") or {}).get("oauth_scope") or ""), read_only=flow.read_only)
+                                   scope=str((flow.cfg.get("source") or {}).get("oauth_scope") or ""), read_only=flow.read_only,
+                                   declared=permissions.reads(flow.cfg))
     import httpx
     async with httpx.AsyncClient(auth=provider, timeout=30, follow_redirects=False, trust_env=False, transport=auth.PublicTransport()) as client_http:
         # This explicit unauthenticated request drives only authorization. Tool
@@ -216,10 +222,14 @@ def _save_sign_in(flow: Flow, storage: auth.TokenStorage, label: str) -> None:
         raise auth.McpAuthError("mcp_auth_not_completed")
     auth.write_credentials(flow.ref, storage.data)
     # What the server granted when it says so, otherwise what was asked: either can be reads only.
-    granted = str(storage.data["tokens"].get("scope") or getattr(storage, "asked", ""))
-    reads = auth.limited(getattr(storage, "listed", ""), granted)
+    tokens, asked = storage.data["tokens"], getattr(storage, "asked", "")
+    hidden = [str(tokens.get(key) or "") for key in ("access_token", "refresh_token", "id_token")]
+    granted = permissions.names(str(tokens.get("scope") or asked), hidden)
+    reads = auth.limited(getattr(storage, "listed", ""), " ".join(granted), permissions.reads(flow.cfg))
     _publish(flow, {"mode": "oauth", "credential_ref": flow.ref, "binding": storage.binding,
-        "callback_uri": flow.callback_uri, "label": label, "operation_id": flow.command_id, **({"read_only": True} if reads else {})})
+        "callback_uri": flow.callback_uri, "label": label, "operation_id": flow.command_id, **({"read_only": True} if reads else {})},
+        permissions.record(flow.ref, permissions.names(asked, hidden), granted,
+                           reads_only=flow.read_only and asked.split() != getattr(storage, "listed", "").split()))
 
 
 async def _run_device(flow: Flow, label: str, client: dict | None) -> bool:
@@ -232,7 +242,7 @@ async def _run_device(flow: Flow, label: str, client: dict | None) -> bool:
         try:
             code = await device_code.start(http, _address(flow), storage, callback_uri=flow.callback_uri,
                                            scope=str((flow.cfg.get("source") or {}).get("oauth_scope") or ""),
-                                           read_only=flow.read_only)
+                                           read_only=flow.read_only, declared=permissions.reads(flow.cfg))
         except device_code.DeviceUnavailable:
             return False
         flow.authority()

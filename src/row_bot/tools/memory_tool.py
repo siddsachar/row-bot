@@ -295,6 +295,15 @@ def _chat_project() -> str:
     return project_memory.chat_project(current_thread_id() or "")
 
 
+def _saved_in_chat() -> str:
+    """The chat this save runs in, or ``""``; never an incognito one, which no memory names."""
+    from row_bot.threads import incognito_state
+    from row_bot.tool_outputs import current_thread_id
+
+    chat_id = current_thread_id() or ""
+    return "" if not chat_id or incognito_state(chat_id).incognito else chat_id
+
+
 def _save_memory(category: str, subject: str, content: str, tags: str = "") -> str:
     """Save a new memory, or update an existing one if a near-duplicate exists."""
     held = _incognito_hold("save_memory", {"category": category, "subject": subject, "content": content,
@@ -319,6 +328,9 @@ def _save_memory(category: str, subject: str, content: str, tags: str = "") -> s
             high_authority=True,
         )
         project_memory.tag(manual_props, _chat_project(), subject)
+        if chat_id := _saved_in_chat():
+            # The chat it was saved in (5.6 F2): where it came from, and forgetting that chat forgets it.
+            manual_props.setdefault("source_thread_id", chat_id)
         import row_bot.memory_reconcile as memory_reconcile
 
         memory = memory_reconcile.NewMemory(category, subject.strip(), content.strip(), tags=tags, source=source,
