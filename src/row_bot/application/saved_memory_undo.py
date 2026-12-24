@@ -79,7 +79,7 @@ def _sweep(now: float) -> None:
 
 def _saved_in(conversation_id: str, message_id: str) -> SavedMemory:
     """The save a result message of this conversation's save_memory step made; not_found for anything else."""
-    from row_bot.runtime.checkpoint_reader import open_checkpoint
+    from row_bot.runtime.checkpoint_reader import open_checkpoint, tool_that_ran
 
     with open_checkpoint(conversation_id) as reader:
         if reader is None:
@@ -92,7 +92,7 @@ def _saved_in(conversation_id: str, message_id: str) -> SavedMemory:
         call = next((item for record in records for item in record.get("tool_calls") or []
                      if item.get("id") == result["tool_call_id"]), None)
         # Only a memory Row-Bot's own save step saved: never an id copied into another message.
-        if call is None or call.get("name") != SAVE_TOOL:
+        if tool_that_ran(call) != SAVE_TOOL:
             raise ClientPlatformError("not_found")
         text = "".join(reader.public_text_chunks(result))
     saved = read_saved_memory(text)
