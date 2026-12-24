@@ -1,5 +1,26 @@
 {
   "$defs": {
+    "AppPermission": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "maxLength": 128,
+          "title": "Label",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 256,
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "label"
+      ],
+      "title": "AppPermission",
+      "type": "object"
+    },
     "PlanPermission": {
       "additionalProperties": false,
       "description": "One thing an app's sign-in can allow, in the words of its reviewed way.",
@@ -30,6 +51,30 @@
         "kind"
       ],
       "title": "PlanPermission",
+      "type": "object"
+    },
+    "PlanSignedIn": {
+      "additionalProperties": false,
+      "description": "A sign-in saved before setup finished: what the service allowed, and whether it only looks things up.",
+      "properties": {
+        "allowed": {
+          "items": {
+            "$ref": "#/$defs/AppPermission"
+          },
+          "maxItems": 200,
+          "title": "Allowed",
+          "type": "array"
+        },
+        "limited": {
+          "title": "Limited",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "allowed",
+        "limited"
+      ],
+      "title": "PlanSignedIn",
       "type": "object"
     }
   },
@@ -81,6 +126,17 @@
     "runs_locally": {
       "title": "Runs Locally",
       "type": "boolean"
+    },
+    "signed_in": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PlanSignedIn"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "turns_on_chats": {
       "default": false,

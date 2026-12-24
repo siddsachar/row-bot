@@ -232,6 +232,9 @@ def _mcp_steps(row: dict, cfg: dict, intent: str) -> tuple[list[dict], dict, dic
             # Skips itself unless the choice allows changes that its sign-in, made to look things up, can't make.
             steps.insert(1, _step("allow_changes", "pending", f"Allow {name} to make changes",
                                   sign_in={"method": method, "authorization_url": None}))
+    # Signed in already, and not set up yet: what to allow was chosen then, so the sheet shows it and offers nothing to tick.
+    signed = any(s["type"] == "sign_in" and s["state"] == "done" for s in steps)
+    choosing = intent != "access" and setup["auth_mode"] in {"oauth", "unknown"} and not signed
     # Turning a connection on also turns on MCP when it is off, which can wake other connections.
     standalone = row.get("target") in (None, {"kind": "standalone"})
     consent = {"destinations": [setup["destination"]] if hosted else [], "runs_locally": not hosted,
@@ -240,8 +243,11 @@ def _mcp_steps(row: dict, cfg: dict, intent: str) -> tuple[list[dict], dict, dic
                # Connecting an app is asking to use it: chats can, unless the person later turns that off (B308).
                "turns_on_chats": intent != "access" and standalone and not _chats_on(), "cleanup": False,
                # What its sign-in can allow, in the reviewed way's words: agreed to before signing in.
-               "permissions": permissions.offered(cfg) if intent != "access" and setup["auth_mode"] in {"oauth", "unknown"} else [],
-               "makes": intent != "access" and permissions.makes(cfg)}
+               "permissions": permissions.offered(cfg) if choosing else [],
+               "makes": intent != "access" and not signed and permissions.makes(cfg)}
+    if signed and any(s["type"] == "access" and s["state"] == "pending" for s in steps):
+        consent["signed_in"] = {"allowed": (permissions.view(cfg) or {}).get("allowed", [])[:200],
+                                "limited": (cfg.get("auth") or {}).get("read_only") is True}
     declaration = {"transport": cfg.get("transport"), "url": cfg.get("url", ""), "command": cfg.get("command", ""),
                    "args": cfg.get("args", []), "headers": sorted(cfg.get("headers") or {}), "env": sorted(cfg.get("env") or {}),
                    "auth": setup["auth_mode"], "bindings": setup["bindings"], "source": cfg.get("source") or {}}
@@ -561,6 +567,8 @@ def start(ctx: Context, row: dict, reference: dict, *, digest: str, intent: str 
         # Set tool by tool: those stay, and this is for new ones, within what its sign-in was made for.
         limited = installed and row["kind"] == "mcp" and _limited({"target": target, "server_id": row["owner_ref"]})
         preset = current if current in presets.PRESETS else "read_only" if limited else presets.DEFAULT
+    if not preset and (plan["consent"].get("signed_in") or {}).get("limited"):
+        preset = "read_only"  # Chosen when signing in: more than that couldn't be accepted with this sign-in.
     record = {**plan, "plan_id": plan_id, "owner": ctx.owner_id, "state": "running", "preset": preset or presets.DEFAULT,
               "_keep_off": plan["intent"] in _KEEPS_STATE and row["lifecycle"] != "installed",
               "_spends": sorted(set(spends or ())), "overrides": _overrides(overrides), "reference": {k: v for k, v in reference.items() if k != "cfg"},

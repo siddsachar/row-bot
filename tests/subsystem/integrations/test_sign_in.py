@@ -636,7 +636,8 @@ def test_looking_things_up_leaves_out_using_credits_unless_it_is_ticked(hosted, 
         assert asks(until_waiting(plan_id))["scope"] == ["voices"]
     finally:
         plans.cancel(context(), plan_id)
-    _, plan = api.read_item(owner_id="owner", item_id=item_id())
+    _, plan = api.read_item(owner_id="owner", item_id=item_id())  # Stopped before signing in: still theirs to choose.
+    assert "Make speech" in [p["label"] for p in plan["consent"]["permissions"]] and "signed_in" not in plan["consent"]
     query, _ = sign_in_and_allow(str(uuid4()), digest=plan["digest"], preset="read_only", spends=["text_to_speech"])
     assert query["scope"] == ["voices text_to_speech"]
     access = api.read_item(owner_id="owner", item_id=item_id())[0]["about"]["access"]
@@ -648,6 +649,43 @@ def test_looking_things_up_leaves_out_using_credits_unless_it_is_ticked(hosted, 
     after = api.read_item(owner_id="owner", item_id=item_id())[0]["about"]["access"]
     assert [t["state"] for t in after["tools"]] == [t["state"] for t in access["tools"]]
     assert query["scope"] == ["voices text_to_speech"]  # Signing in again keeps what was ticked, and asks for no more.
+
+
+@pytest.mark.parametrize(("choice", "allowed", "limited"), [
+    ({"preset": "read_only"}, ["See your voices"], True),
+    ({"preset": "read_only", "spends": ["text_to_speech"]}, ["See your voices", "Make speech"], True),
+    ({"preset": "ask"}, ["See your voices", "Change your agents", "Make speech"], False)])
+def test_continuing_after_the_sign_in_shows_what_was_allowed_and_offers_nothing_to_tick(
+        hosted, owner, monkeypatch, choice, allowed, limited):
+    """Signed in, then stopped: what to allow was chosen then, and a tick now would change nothing."""
+    from row_bot.integrations import apps
+    scopes = (apps.Scope("voices", "See your voices", reads=True), apps.Scope("agents", "Change your agents"),
+              apps.Scope("text_to_speech", "Make speech", spends=True))
+    monkeypatch.setattr(apps, "way_of", lambda cfg: (voice_lab(), apps.Way(kind="hosted", scopes=scopes))
+                        if cfg.get("url") == MCP else None)
+    hosted(dcr=True, scopes=[scope.name for scope in scopes])
+    owner.tools.append({"name": "text_to_speech", "description": "Text to audio", "inputSchema": {}})
+    _, plan = api.read_item(owner_id="owner", item_id=item_id())
+    plan_id = str(uuid4())
+    api.start_plan(context(), plan_id=plan_id, item_id=item_id(), digest=plan["digest"], **choice)
+    approve(until_waiting(plan_id))
+    signed_in(plan_id)
+    plans.cancel(context(), plan_id)
+
+    _, plan = api.read_item(owner_id="owner", item_id=item_id())
+    assert plan["consent"]["permissions"] == [] and plan["consent"]["makes"] is False
+    assert [p["label"] for p in plan["consent"]["signed_in"]["allowed"]] == allowed
+    assert plan["consent"]["signed_in"]["limited"] is limited
+    with pytest.raises(plans.PlanError, match="plan_changed"):  # Refused, never taken and then ignored.
+        api.start_plan(context(), plan_id=str(uuid4()), item_id=item_id(), digest=plan["digest"], preset="read_only",
+                       spends=["text_to_speech"])
+    going = api.start_plan(context(), plan_id=str(uuid4()), item_id=item_id(), digest=plan["digest"])
+    assert going["pause"] == "access"  # No second sign-in: on to what it can do.
+    access = next(s["access"] for s in going["steps"] if s["type"] == "access")
+    assert {t["name"]: t["state"] for t in access["tools"]}["text_to_speech"] == ("ask" if "Make speech" in allowed else "off")
+    # Allowing what the sheet shows finishes it: a sign-in to look things up never asks for a choice that isn't there.
+    done = plans.resume(context(tools_digest=access["tools_digest"]), going["plan_id"], preset=access["preset"])
+    assert done["state"] == "completed", [(s["type"], s["state"], s["message"]) for s in done["steps"]]
 
 
 @pytest.mark.parametrize(("listed", "granted", "state"), [

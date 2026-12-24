@@ -1054,6 +1054,56 @@ it('says what a sign-in asks for, and leaves out what uses credits unless it is 
   );
 });
 
+it.each([true, false])(
+  'carrying on after the sign-in shows what was allowed, with nothing left to tick (limited: %s)',
+  async (limited) => {
+    const reviewed = plan({
+      intent: 'fix',
+      steps: [
+        step('consent', 'pending'),
+        step('sign_in', 'done'),
+        step('access', 'pending'),
+        step('enable', 'pending'),
+      ],
+    });
+    const controller = {
+      integrationDetail: vi.fn(async () => detail()),
+      reviewInstallPlan: vi.fn(async () => ({
+        ...reviewed,
+        consent: {
+          ...reviewed.consent,
+          signed_in: {
+            allowed: [{ name: 'voices', label: 'See your voices' }],
+            limited,
+          },
+        },
+      })),
+      startInstallPlan: vi.fn(async () => plan({ state: 'running' })),
+      installPlan: vi.fn(async () => plan({ state: 'running' })),
+    };
+    show('/settings/apps/item?id=mcp%3Acurated%3Anotion', controller);
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
+    const sheet = await screen.findByRole('dialog');
+    expect(sheet).toHaveTextContent('You’re signed in already.');
+    expect(within(sheet).queryAllByRole('checkbox')).toEqual([]);
+    expect(within(sheet).queryAllByRole('radio')).toEqual([]);
+    fireEvent.click(within(sheet).getByText('Allowed when you signed in'));
+    expect(within(sheet).getByText('See your voices')).toBeVisible();
+    // Only a sign-in that allows changes leaves something to choose next.
+    const later = /its Access can allow more later/;
+    const next = /Next, you choose what it can do/;
+    expect(within(sheet).queryAllByText(later)).toHaveLength(limited ? 1 : 0);
+    expect(within(sheet).queryAllByText(next)).toHaveLength(limited ? 0 : 1);
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Connect' }));
+    await waitFor(() => expect(controller.startInstallPlan).toHaveBeenCalled());
+    const [sent] = controller.startInstallPlan.mock.calls[0] as unknown as [
+      object,
+    ];
+    expect(sent).not.toHaveProperty('preset');
+    expect(sent).not.toHaveProperty('spends');
+  },
+);
+
 it('carries on by itself when what a step started has finished, once a step, never spinning beside Continue (G25)', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   const at = (current: string, state: 'running' | 'paused') =>

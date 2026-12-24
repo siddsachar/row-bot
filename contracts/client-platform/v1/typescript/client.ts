@@ -4403,6 +4403,7 @@ export type PlanConsent = {
   "makes"?: boolean;
   "permissions"?: Array<PlanPermission>;
   "runs_locally": boolean;
+  "signed_in"?: PlanSignedIn | null;
   "turns_on_chats"?: boolean;
   "turns_on_mcp"?: boolean;
 };
@@ -4458,6 +4459,10 @@ export type PlanSignIn = {
   "expires_in"?: number | null;
   "method": "oauth_dcr" | "oauth_cimd" | "oauth_preregistered" | "oauth_client" | "api_key";
   "received"?: boolean;
+};
+export type PlanSignedIn = {
+  "allowed": Array<AppPermission>;
+  "limited": boolean;
 };
 export type PlanStep = {
   "access"?: PlanAccess | null;
@@ -18826,6 +18831,7 @@ const wireDefs: Record<string, any> = {
 "makes": {"default":false,"title":"Makes","type":"boolean"},
 "permissions": {"items":{"$ref":"#/$defs/PlanPermission"},"maxItems":64,"title":"Permissions","type":"array"},
 "runs_locally": {"title":"Runs Locally","type":"boolean"},
+"signed_in": {"anyOf":[{"$ref":"#/$defs/PlanSignedIn"},{"type":"null"}],"default":null},
 "turns_on_chats": {"default":false,"title":"Turns On Chats","type":"boolean"},
 "turns_on_mcp": {"default":false,"title":"Turns On Mcp","type":"boolean"},
 },
@@ -18935,6 +18941,17 @@ const wireDefs: Record<string, any> = {
 },
 "required": ["method"],
 "title": "PlanSignIn",
+"type": "object",
+},
+"PlanSignedIn": {
+"additionalProperties": false,
+"description": "A sign-in saved before setup finished: what the service allowed, and whether it only looks things up.",
+"properties": {
+"allowed": {"items":{"$ref":"#/$defs/AppPermission"},"maxItems":200,"title":"Allowed","type":"array"},
+"limited": {"title":"Limited","type":"boolean"},
+},
+"required": ["allowed","limited"],
+"title": "PlanSignedIn",
 "type": "object",
 },
 "PlanStep": {

@@ -796,7 +796,18 @@ function facts(plan: InstallPlan, name: string, place: PlaceWords) {
           ? 'You paste a key. It is kept in your system keychain.'
           : 'You add a few settings. Any key is kept in your system keychain.',
       );
-    if (types.get('access') === 'pending' && !asksAccess(plan))
+    const signedIn = consent.signed_in;
+    if (signedIn)
+      lines.push(
+        signedIn.limited
+          ? 'You’re signed in already. It can only do what you allowed then; its Access can allow more later.'
+          : 'You’re signed in already.',
+      );
+    if (
+      types.get('access') === 'pending' &&
+      !asksAccess(plan) &&
+      !signedIn?.limited
+    )
       lines.push('Next, you choose what it can do. Changes ask first.');
     if (plan.kind === 'skill' && plan.intent === 'add')
       lines.push(
@@ -1038,6 +1049,21 @@ export function ConsentSheet({
               onSpends={control.setSpends}
             />
           )}
+          {consent.supported &&
+            Boolean(consent.consent.signed_in?.allowed.length) && (
+              <Disclosure
+                summary="Allowed when you signed in"
+                meta={String(consent.consent.signed_in!.allowed.length)}
+              >
+                <ul className="access-tools">
+                  {consent.consent.signed_in!.allowed.map((item) => (
+                    <li key={item.name}>
+                      <strong>{item.label}</strong>
+                    </li>
+                  ))}
+                </ul>
+              </Disclosure>
+            )}
           {remove && cleanupOffered && (
             <Field label="Also delete saved keys and data" layout="row">
               <Toggle

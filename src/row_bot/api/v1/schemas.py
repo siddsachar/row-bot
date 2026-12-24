@@ -13332,6 +13332,18 @@ class PlanPermission(WireModel):
     kind: Literal["reads", "changes", "spends"]
 
 
+class AppPermission(WireModel):
+    name: str = Field(max_length=256)
+    label: str = Field(max_length=128)
+
+
+class PlanSignedIn(WireModel):
+    """A sign-in saved before setup finished: what the service allowed, and whether it only looks things up."""
+
+    allowed: list[AppPermission] = Field(max_length=200)
+    limited: bool
+
+
 class PlanConsent(WireModel):
     destinations: list[str] = Field(max_length=16)
     runs_locally: bool
@@ -13344,6 +13356,8 @@ class PlanConsent(WireModel):
     permissions: list[PlanPermission] = Field(default_factory=list, max_length=64)
     # Its reviewed way says its main job is making things: the sheet opens with every use of credits ticked.
     makes: bool = False
+    # Signed in already: what to allow was chosen then, so the sheet shows it instead of asking.
+    signed_in: PlanSignedIn | None = None
 
 
 class InstallPlan(WireModel):
@@ -13389,11 +13403,6 @@ class IntegrationWay(WireModel):
     publisher: str = Field(max_length=160)
     supported: bool
     recommended: bool = False
-
-
-class AppPermission(WireModel):
-    name: str = Field(max_length=256)
-    label: str = Field(max_length=128)
 
 
 class AppPermissions(WireModel):

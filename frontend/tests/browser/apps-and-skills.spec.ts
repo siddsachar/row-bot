@@ -383,6 +383,16 @@ test('using credits is left out of looking things up unless it is ticked, and th
   await expect(
     dialog.getByText(/You allowed it to use your credits/),
   ).toBeVisible();
+  // Stopped here, setup carries on from what was allowed: nothing left to tick, and Allow finishes it.
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await page.getByRole('button', { name: 'Continue setup' }).click();
+  await expect(dialog.getByText(/You’re signed in already/)).toBeVisible();
+  await expect(dialog.getByRole('checkbox')).toHaveCount(0);
+  await checkLayout(page, info, 'apps-signed-in-already');
+  await dialog.getByRole('button', { name: 'Continue setup' }).click();
+  await expect(
+    dialog.getByText(/You allowed it to use your credits/),
+  ).toBeVisible();
   await dialog.getByRole('button', { name: 'Allow', exact: true }).click();
   await expect(
     page.locator('summary', { hasText: 'Uses credits' }),

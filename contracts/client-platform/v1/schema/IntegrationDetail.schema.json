@@ -1117,6 +1117,17 @@
           "title": "Runs Locally",
           "type": "boolean"
         },
+        "signed_in": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PlanSignedIn"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "turns_on_chats": {
           "default": false,
           "title": "Turns On Chats",
@@ -1497,6 +1508,30 @@
         "method"
       ],
       "title": "PlanSignIn",
+      "type": "object"
+    },
+    "PlanSignedIn": {
+      "additionalProperties": false,
+      "description": "A sign-in saved before setup finished: what the service allowed, and whether it only looks things up.",
+      "properties": {
+        "allowed": {
+          "items": {
+            "$ref": "#/$defs/AppPermission"
+          },
+          "maxItems": 200,
+          "title": "Allowed",
+          "type": "array"
+        },
+        "limited": {
+          "title": "Limited",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "allowed",
+        "limited"
+      ],
+      "title": "PlanSignedIn",
       "type": "object"
     },
     "PlanStep": {
