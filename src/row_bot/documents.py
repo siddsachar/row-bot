@@ -857,6 +857,11 @@ def _remove_document_details(document_id: str, *, removal_id: str | None, bulk: 
                         _write_names(tombstones, values, **checks)
                         if VECTOR_STORE_DIR.exists():
                             _retained(result, "legacy_index", VECTOR_STORE_DIR)
+                        # A rebuild gave it an entry of its own.
+                        for entry in () if bulk else _rebuilt_entries(
+                                {"document_id": document_id, "stored_name": pathlib.Path(document_id).name}, service):
+                            remove_document_shard(str(entry["document_id"]), index_root=DOCUMENT_INDEX_DIR,
+                                                  retirement_id=result["removal_id"], expected_entry=entry, **checks)
                     else:
                         for entry in () if bulk else _rebuilt_entries(snapshot.get("record"), service):
                             remove_document_shard(str(entry["document_id"]), index_root=DOCUMENT_INDEX_DIR,
@@ -1089,7 +1094,7 @@ def _hash_file(path: pathlib.Path) -> str:
 class DocumentRebuildRefused(ValueError):
     """Why a rebuild stopped with search left as it was, in plain words, and what the person can do."""
 
-    def __init__(self, missing: Iterable[str] = (), *, vault_found: bool = True):
+    def __init__(self, missing: Iterable[str] = (), *, vault_found: bool = True, by_name: bool = False):
         names = sorted({_short_name(name) for name in missing}, key=str.casefold)
         if not vault_found:
             self.detail = "Row-Bot can't find your wiki vault's folder, so search was left as it was."
@@ -1103,7 +1108,10 @@ class DocumentRebuildRefused(ValueError):
             said = ", ".join(f"“{name}”" for name in shown) + (f" and {more} more" if more else "")
             self.detail = f"Row-Bot has no readable copy of {said}, so search was left as it was."
             # Adding a document that is still in the library again is skipped as a duplicate, so removing comes first.
-            self.fix = ("Remove it in Knowledge › Documents, then rebuild. If you still have the file, add it again."
+            # One from before 4.6.0 is known only by its name (*by_name*), and a copy with that name is enough.
+            self.fix = (f"Put a copy of {'it' if len(names) == 1 else 'each'} in your wiki vault's raw folder, "
+                        "then rebuild." if by_name else
+                        "Remove it in Knowledge › Documents, then rebuild. If you still have the file, add it again."
                         if len(names) == 1 else
                         "Remove them in Knowledge › Documents, then rebuild. If you still have the files, add them again.")
         super().__init__(f"{self.detail} {self.fix}")
@@ -1136,11 +1144,22 @@ def _readable(path: pathlib.Path) -> bool:
         return False
 
 
+def _indexed_chunks(chunks: Iterable[Document], metadata: dict[str, Any]) -> Iterator[Document]:
+    """The chunks an index already has of a document, as new ones to embed again."""
+    try:
+        for number, chunk in enumerate(chunks):
+            yield Document(page_content=chunk.page_content,
+                           metadata={"chunk_index": number, **(chunk.metadata or {}), **metadata})
+    except Exception as exc:
+        raise _UnreadableCopy(str(metadata.get("stored_name"))) from exc
+
+
 def rebuild_vector_store_from_vault() -> int:
     """Rebuild the index of every document in the library, and of the person's own files in the vault's ``raw``.
 
     Each document is read from its copy in the vault, or from the source Row-Bot keeps of it (only while its size and
-    hash match the record). Every document in the library is in the new index, or this raises
+    hash match the record). With neither, the text search already has of it is indexed again, if that is all of it.
+    Every document in the library is in the new index, or this raises
     ``DocumentRebuildRefused``. The new index is built aside and published in one step, so a refusal, a failure or a
     crash leaves the old one in use.
 
@@ -1150,7 +1169,9 @@ def rebuild_vector_store_from_vault() -> int:
     from row_bot.document_index import (
         build_unpublished_document,
         initialize_index,
+        legacy_chunks,
         publish_document,
+        published_chunks,
         read_corpus_manifest,
         remove_document_shard,
         replace_corpus,
@@ -1172,15 +1193,28 @@ def rebuild_vector_store_from_vault() -> int:
                                          key=lambda item: item.name.casefold())
                  if path.is_file() and path.suffix.lower() in DocumentLoader.supported_file_types
                  and path.name not in recorded and path.name not in removed]
+    # Documents from before 4.6.0 are known only by name.
+    names = _strict_names(PROCESSED_FILES_PATH) - {str(row["original_name"]) for row in everything} - removed_ids
     # In search without a record: read from the vault by a rebuild on another computer, say.
     known = {str(row["document_id"]) for row in records} | {job.id for job in service.list_jobs()}
-    unlisted = [entry for entry in read_corpus_manifest(DOCUMENT_INDEX_DIR)["documents"]
-                if entry.get("document_id") not in known and entry.get("stored_name") not in recorded.keys() | removed]
+    entries = read_corpus_manifest(DOCUMENT_INDEX_DIR)["documents"]
+    unlisted = [entry for entry in entries
+                if entry.get("document_id") not in known and entry.get("stored_name") not in recorded.keys() | removed
+                and entry.get("original_name") not in names]
     vault_found = raw_dir.parent.is_dir()
 
     # Which copy of each document can be read, before the search model does any work.
     missing: list[str] = []
     copies: dict[str, list[pathlib.Path]] = {}
+    indexed: dict[str, dict[str, Any]] = {}  # The entries whose text in search stands in for a copy.
+
+    def text_in_search(entry: dict[str, Any] | None) -> bool:
+        try:
+            return entry is not None and any([True for _ in published_chunks(entry, index_root=DOCUMENT_INDEX_DIR)])
+        except Exception:
+            logger.warning("A document's text in search isn't complete", exc_info=True)
+            return False
+
     for row in records:
         vault_copy = raw_dir / str(row["stored_name"])
         # An edited copy counts as the document's, unless another document has had the same stored name: then only
@@ -1194,28 +1228,47 @@ def rebuild_vector_store_from_vault() -> int:
             found.append(kept)
         copies[str(row["document_id"])] = found
         if not found:
-            missing.append(str(row["original_name"]))
-    # Documents from before the library kept records are known only by name, and only the vault has them.
-    listed_names = {str(row["original_name"]) for row in everything}
-    in_vault = {path.name for path in own_files}
-    missing += [name for name in sorted(_strict_names(PROCESSED_FILES_PATH) - listed_names)
-                if pathlib.Path(name).name not in in_vault]
-    if (missing or unlisted) and not vault_found and (vault_on or unlisted):
-        raise DocumentRebuildRefused(missing, vault_found=False)
-    if missing:
-        raise DocumentRebuildRefused(missing)
+            entry = next((item for item in entries if item.get("document_id") == row["document_id"]), None)
+            if text_in_search(entry):
+                indexed[str(row["document_id"])] = entry
+            else:
+                missing.append(str(row["original_name"]))
+    # One known only by name is in the vault, or else in the index a rebuild made of it, or in the one from before.
+    basenames = {pathlib.Path(name).name for name in names}
+    unreadable = {path.name for path in own_files if path.name in basenames and not _readable(path)}
+    own_files = [path for path in own_files if path.name not in unreadable]
+    without_copy = {name for name in names if pathlib.Path(name).name not in {path.name for path in own_files}}
+    for name in sorted(without_copy):
+        entry = next((item for item in entries if item.get("document_id") not in known
+                      and item.get("original_name") == name), None)
+        if text_in_search(entry):
+            indexed[name] = entry
+    old_text: dict[str, list[Document]] = {}
+    if without_copy - indexed.keys() and VECTOR_STORE_DIR.exists():
+        try:
+            old_text = legacy_chunks(without_copy - indexed.keys(), legacy_root=VECTOR_STORE_DIR)
+        except Exception:
+            logger.warning("The document index from before 4.6.0 couldn't be read", exc_info=True)
+    missing_names = sorted(without_copy - indexed.keys() - old_text.keys())
+    if (missing or missing_names or unlisted) and not vault_found and (vault_on or unlisted):
+        raise DocumentRebuildRefused([*missing, *missing_names], vault_found=False)
+    if missing or missing_names:
+        raise DocumentRebuildRefused(missing or missing_names, by_name=not missing)
 
     rebuild_id = uuid.uuid4().hex
     temp_root = DOCUMENT_INDEX_DIR.with_name(f"{DOCUMENT_INDEX_DIR.name}.rebuild-{rebuild_id}")
     temp_work = DATA_DIR / "document_ingestion" / "work" / f"rebuild-{rebuild_id}"
     published: dict[str, str] = {}  # Each document's stored name by its id.
+    named: dict[str, str] = {}  # The name of each published document that has only that.
 
-    def index(document_id: str, stored_name: str, original_name: str, content_hash: str, path: pathlib.Path) -> bool:
+    def index(document_id: str, stored_name: str, original_name: str, content_hash: str,
+              source: pathlib.Path | Iterable[Document]) -> bool:
         work_document_dir = temp_work / document_id
         if work_document_dir.exists():
             shutil.rmtree(work_document_dir)
         try:
-            chunks = _copy_chunks(path, {
+            read = _copy_chunks if isinstance(source, pathlib.Path) else _indexed_chunks
+            chunks = read(source, {
                 "source": original_name,
                 "original_name": original_name,
                 "stored_name": stored_name,
@@ -1224,7 +1277,7 @@ def rebuild_vector_store_from_vault() -> int:
             })
             first = next(chunks, None)
             if first is None:
-                raise _UnreadableCopy(path.name)
+                raise _UnreadableCopy(stored_name)
             manifest = build_unpublished_document(
                 document_id=document_id,
                 original_name=original_name,
@@ -1236,7 +1289,7 @@ def rebuild_vector_store_from_vault() -> int:
                 embedding_metadata=active_embedding_metadata(),
             )
         except _UnreadableCopy:
-            logger.warning("A document's copy has no text that can be read: %s", path.name)
+            logger.warning("A document's copy has no text that can be read: %s", stored_name)
             return False
         publish_document(work_document_dir, manifest, index_root=temp_root)
         published[document_id] = stored_name
@@ -1246,20 +1299,42 @@ def rebuild_vector_store_from_vault() -> int:
         initialize_index(temp_root)
         for row in records:
             document_id, stored_name = str(row["document_id"]), str(row["stored_name"])
-            if not any(index(document_id, stored_name, str(row["original_name"]), _hash_file(path), path)
-                       for path in copies[document_id]):
+            if entry := indexed.get(document_id):
+                done = index(document_id, stored_name, str(row["original_name"]), str(entry["content_sha256"]),
+                             published_chunks(entry, index_root=DOCUMENT_INDEX_DIR))
+            else:
+                done = any(index(document_id, stored_name, str(row["original_name"]), _hash_file(path), path)
+                           for path in copies[document_id])
+            if not done and document_id not in service.removed_document_ids():
                 missing.append(str(row["original_name"]))
+        for name in sorted(without_copy):
+            stored_name = pathlib.Path(name).name
+            if entry := indexed.get(name):
+                document_id, content_hash = str(entry["document_id"]), str(entry["content_sha256"])
+                chunks: Iterable[Document] = published_chunks(entry, index_root=DOCUMENT_INDEX_DIR)
+            else:
+                chunks = old_text.pop(name)
+                content_hash = hashlib.sha256("\n".join(chunk.page_content for chunk in chunks).encode(
+                    "utf-8", "replace")).hexdigest()
+                document_id = uuid.uuid5(uuid.NAMESPACE_URL, f"row-bot:{name}:{content_hash}").hex
+            if index(document_id, stored_name, name, content_hash, chunks):
+                named[document_id] = name
+            else:
+                missing_names.append(name)
         for path in own_files:
             content_hash = _hash_file(path)
             try:
                 metadata = json.loads((raw_dir / ".metadata" / f"{path.name}.json").read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 metadata = None
-            named = metadata.get("original_name") if isinstance(metadata, dict) else None
+            called = metadata.get("original_name") if isinstance(metadata, dict) else None
             document_id = uuid.uuid5(uuid.NAMESPACE_URL, f"row-bot:{path.name}:{content_hash}").hex
-            if not index(document_id, path.name, str(named or path.name), content_hash, path) and (
-                    path.name in {pathlib.Path(name).name for name in _strict_names(PROCESSED_FILES_PATH)}):
-                missing.append(path.name)
+            if index(document_id, path.name, str(called or path.name), content_hash, path):
+                named.update({document_id: name for name in names if pathlib.Path(name).name == path.name})
+            elif path.name in basenames:
+                missing_names.append(path.name)
+        if missing_names and not missing:
+            raise DocumentRebuildRefused(missing_names, by_name=True)
         if missing or (not published and (own_files or VECTOR_STORE_DIR.exists())):
             raise DocumentRebuildRefused(missing)
 
@@ -1268,7 +1343,8 @@ def rebuild_vector_store_from_vault() -> int:
             removed, removed_ids = service.removed_stored_names(), service.removed_document_ids()
             listed = {str(row["document_id"]) for row in records}
             for document_id in [item for item, name in published.items()
-                                if item in removed_ids or (item not in listed and name in removed)]:
+                                if item in removed_ids or named.get(item) in removed_ids
+                                or (item not in listed and name in removed)]:
                 remove_document_shard(document_id, index_root=temp_root)
                 del published[document_id]
             current = [row for row in service.list_document_records() if str(row["document_id"]) not in removed_ids]
@@ -1284,8 +1360,15 @@ def rebuild_vector_store_from_vault() -> int:
                 required=added.keys(),
                 refused=lambda ids: DocumentRebuildRefused(added[item] for item in ids),
             )
+            # A document known only by name stays in the library by it.
+            with _processed_files_lock:
+                if stay := {name for item, name in named.items() if item in published}:
+                    _write_names(PROCESSED_FILES_PATH, stay)
+                else:
+                    clear_processed_files()
         _recoverable_retire(VECTOR_STORE_DIR, "legacy-backup")
-        clear_processed_files()
+        if from_text := len(indexed.keys() | without_copy):
+            logger.info("Rebuilt %d documents from the text search had of them", from_text)
         global _vector_store
         _vector_store = None
         return total
