@@ -182,3 +182,41 @@ def test_a_call_naming_a_pause_not_offered_is_refused_before_any_card(tmp_path, 
 
     assert answer.startswith("Payments are off" if preview else "Payments aren't part of this Row-Bot")
     assert person["cards"] == []
+
+
+def _found(query: str) -> list[str]:
+    """What tool_search finds for *query* among the setting tool and a tool that edits pauses out of videos."""
+    from langchain_core.tools import StructuredTool
+
+    from row_bot.capability_search import search_capabilities
+    from row_bot.tools.discovery import ExternalToolRecord
+
+    def edit_video(steps: str) -> str:
+        """Edit videos: trim, join, speed, captions, tidy (pauses, fillers)."""
+        return steps
+
+    records = [ExternalToolRecord.from_tool(_update_tool(), source="core", parent="row_bot_status"),
+               ExternalToolRecord.from_tool(StructuredTool.from_function(edit_video), source="core", parent="media")]
+    return [document.name for document in search_capabilities([r.search_document() for r in records], query, limit=1)]
+
+
+def test_a_search_for_pausing_payments_finds_the_setting_while_payments_are_on(on):
+    # qwen3.8:27b searched "payments billing subscriptions cancel pause charge" and found only edit_video.
+    assert _found("pause my payments") == ["row_bot_update_setting"]
+    assert _found("payments billing subscriptions cancel pause charge") == ["row_bot_update_setting"]
+
+
+def test_without_the_preview_a_search_finds_nothing_of_payments(tmp_path, monkeypatch):
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv(payments.PREVIEW_ENV, raising=False)
+
+    assert _found("payments") == []
+
+
+def test_search_follows_the_persons_switch_between_binds(data):
+    # ("pause" alone also finds the tool by Voice's "When you pause"; Payments' words are what follow the switch.)
+    assert _found("payments") == []  # The preview, the switch off: nothing to pause.
+    payments.save_settings(payments.Settings(enabled=True, monthly_limit=Decimal("200"), currency="GBP"))
+    assert _found("payments") == ["row_bot_update_setting"]
+    payments.save_settings(payments.Settings(enabled=False, monthly_limit=Decimal("200"), currency="GBP"))
+    assert _found("payments") == []

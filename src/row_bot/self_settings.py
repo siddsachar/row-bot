@@ -1814,6 +1814,13 @@ BY_ID = {setting.id: setting for setting in SETTINGS}
 IDS = (*BY_ID, *_CARDS)
 
 
+def search_words() -> tuple[str, ...]:
+    """What tool_search finds row_bot_update_setting by: each offered setting's id and label ("pause_payments",
+    "Pause payments"), as bound, so a setting that isn't offered here isn't found either."""
+    offered = offered_ids()
+    return tuple(word for key in offered for word in (key, BY_ID[key].label if key in BY_ID else ""))
+
+
 def offered_ids() -> tuple[str, ...]:
     """The ids the model may name now. A setting offered only to some installations (Payments' preview) is left out
     elsewhere, so its name never reaches the model's tool schema."""

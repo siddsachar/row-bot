@@ -32,6 +32,12 @@ _DATA_DIR = get_row_bot_data_dir()
 # INPUT SCHEMAS
 # ═════════════════════════════════════════════════════════════════════════════
 
+def _setting_search_words() -> tuple[str, ...]:
+    from row_bot.self_settings import search_words
+
+    return search_words()
+
+
 def _setting_update_input() -> type[BaseModel]:
     """row_bot_update_setting's input, built when the tools are bound: it names only the settings offered here."""
     from row_bot.self_settings import offered_ids
@@ -1912,6 +1918,8 @@ class RowBotStatusTool(BaseTool):
                     "connect a model provider; the chat's approval level decides who approves."
                 ),
                 args_schema=_setting_update_input(),
+                # Found by its settings' names too (tool_search only): no schema bytes.
+                metadata={"search_tags": _setting_search_words()},
             ),
             StructuredTool.from_function(
                 func=_row_bot_fix,
