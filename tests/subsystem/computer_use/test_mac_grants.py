@@ -12,7 +12,7 @@ import pytest
 
 from row_bot.computer_use import mac_grants
 from row_bot.computer_use import readiness as readiness_module
-from row_bot.computer_use.readiness import ReadinessCode, acknowledge_disclosure, readiness
+from row_bot.computer_use.readiness import ReadinessCode, readiness
 from row_bot.mcp_client import requirements
 
 pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
@@ -35,15 +35,14 @@ class _Mac:
 
 def _installed_cua(tmp_path, monkeypatch, *, doctor_ok: bool = True) -> None:
     monkeypatch.setattr(requirements, "runtimes_dir", lambda: tmp_path / "runtimes")
-    acknowledge_disclosure()
     asset = readiness_module.selected_asset()
     assert asset is not None
-    root = requirements.runtimes_dir() / "cua-driver" / "0.20.0"
+    root = requirements.runtimes_dir() / "cua-driver" / "0.64.4"
     executable = root / "CuaDriver.app" / "Contents" / "MacOS" / "cua-driver"
     executable.parent.mkdir(parents=True)
     executable.write_bytes(b"reviewed")
     requirements._write_manifest("cua-driver", {
-        "installed": True, "version": "0.20.0", "archive_sha256": asset["sha256"], "root": str(root),
+        "installed": True, "version": "0.64.4", "archive_sha256": asset["sha256"], "root": str(root),
         "executable_path": str(executable), "source": "reviewed-pinned-archive", "doctor_ok": doctor_ok,
     })
 
@@ -270,7 +269,6 @@ def _first_run_chat(monkeypatch, platform: _Platform, revisions: dict[str, str])
     from row_bot import self_settings
 
     monkeypatch.setattr("row_bot.tools.registry.is_enabled", lambda _name: False)
-    monkeypatch.setattr(readiness_module, "disclosure_acknowledged", lambda: False)
     call = {"id": "call-1", "name": "row_bot_update_setting",
             "args": {"setting": "tool_toggle", "value": "computer_use:on"}}
     messages = [
@@ -300,7 +298,6 @@ def test_a_first_run_chat_shown_the_setup_card_carries_on_after_the_restart(data
     settings_commands._restart_for_mac_permissions("chat-c")
 
     _Mac(monkeypatch, here={"accessibility": True, "screen_recording": True})
-    monkeypatch.setattr(readiness_module, "disclosure_acknowledged", lambda: True)
     _installed_cua(data, monkeypatch, doctor_ok=False)
     monkeypatch.setattr("row_bot.tools.registry.is_enabled", lambda name: name == "computer_use")
     started: list[tuple[str, str]] = []

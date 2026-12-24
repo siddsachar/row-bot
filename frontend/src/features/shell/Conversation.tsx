@@ -305,6 +305,46 @@ function readContextHidden(): boolean {
     return false;
   }
 }
+
+/** Whether each chat's details were open when last shown, for this tab's session. */
+const DETAILS_SHOWN_KEY = 'row-bot.details-shown.v1';
+const DETAILS_SHOWN_LIMIT = 200;
+
+function readDetailsShown(): Map<string, boolean> {
+  try {
+    const saved: unknown = JSON.parse(
+      sessionStorage.getItem(DETAILS_SHOWN_KEY) ?? '[]',
+    );
+    if (!Array.isArray(saved)) return new Map();
+    return new Map(
+      saved.filter(
+        (pair): pair is [string, boolean] =>
+          Array.isArray(pair) &&
+          typeof pair[0] === 'string' &&
+          typeof pair[1] === 'boolean',
+      ),
+    );
+  } catch {
+    return new Map();
+  }
+}
+
+function rememberDetailsShown(conversation: string, open: boolean) {
+  const shown = readDetailsShown();
+  if (shown.get(conversation) === open) return;
+  // The newest last: the oldest go first past the limit.
+  shown.delete(conversation);
+  shown.set(conversation, open);
+  for (const old of shown.keys()) {
+    if (shown.size <= DETAILS_SHOWN_LIMIT) break;
+    shown.delete(old);
+  }
+  try {
+    sessionStorage.setItem(DETAILS_SHOWN_KEY, JSON.stringify([...shown]));
+  } catch {
+    /* Remembered for no longer than this page, then. */
+  }
+}
 const QUEUE_EVENTS = new Set([
   'queue.updated',
   'queue.changed',
@@ -766,9 +806,12 @@ export default function Conversation({
   const floatingContext = hosted && narrowChat;
   const pinnedContext = hosted && !narrowChat;
   // Details with nothing in them (no resources, outputs, agents or waits)
-  // stay out of the chat; they open by themselves when there is something to
-  // show. Once the person presses the toggle in a chat, that choice holds
-  // there: nothing that loads later opens or closes them (5.6 K1).
+  // stay out of the chat (5.6 K1). Whether they show is decided as the chat
+  // paints: open if they were open when this chat was last shown in this tab,
+  // or if it has a resource bound. Nothing that loads or arrives after that
+  // opens them, or the column would move under the person's eyes: the toggle
+  // gets a dot instead, and the chat opens with them next time. Once the
+  // person presses the toggle in a chat, that choice holds there.
   const [detailsEmpty, setDetailsEmpty] = useState(true);
   const [detailsChoice, setDetailsChoice] = useState<{
     conversation: string | null | undefined;
@@ -776,12 +819,34 @@ export default function Conversation({
   } | null>(null);
   const chosenOpen =
     detailsChoice?.conversation === id ? detailsChoice.open : null;
+  const [visit, setVisit] = useState<{
+    conversation: string;
+    open: boolean;
+  } | null>(null);
+  // Remembered open, but nothing in them once they loaded: they close.
+  const [emptied, setEmptied] = useState<string | null>(null);
+  if (id && visit?.conversation !== id) {
+    // Decided in the first render with the chat, before its history arrives:
+    // the composer and header show from then on, and must not move.
+    setVisit({
+      conversation: id,
+      open:
+        readDetailsShown().get(id) === true ||
+        Boolean(
+          state.workspace?.conversation_id === id &&
+          state.workspace.resources.length,
+        ),
+    });
+    setEmptied(null);
+  }
+  const visitOpen = visit?.conversation === id && visit.open;
+  const detailsGone = emptied === id;
   const cardActive =
     Boolean(id) &&
     hosted &&
     (floatingContext
       ? floatingOpen
-      : (chosenOpen ?? (!contextHidden && !detailsEmpty)));
+      : (chosenOpen ?? (!contextHidden && visitOpen && !detailsGone)));
   // Without a host, a wide chat still gives the card a column of its own.
   const compactContext = hosted
     ? floatingContext
@@ -1805,6 +1870,42 @@ export default function Conversation({
       observer.disconnect();
     };
   }, [id, state.history, state.loadingConversation, hasLiveTranscript]);
+  // An empty chat taller than its space (a phone, with the Waiting strip under
+  // it) fades at the edge that hides more of it, so a suggestion cut at the
+  // edge reads as more to scroll to, never as covered. Its live transcript
+  // keeps to the latest instead.
+  const [emptyClipped, setEmptyClipped] = useState('');
+  useLayoutEffect(() => {
+    const transcript = transcriptRef.current;
+    if (!transcript || hasLiveTranscript) {
+      setEmptyClipped('');
+      return;
+    }
+    const measure = () => {
+      const above = transcript.scrollTop > 1;
+      const below =
+        transcript.scrollHeight -
+          transcript.clientHeight -
+          transcript.scrollTop >
+        1;
+      setEmptyClipped(
+        above && below ? 'both' : above ? 'start' : below ? 'end' : '',
+      );
+    };
+    measure();
+    transcript.addEventListener('scroll', measure, { passive: true });
+    const observer =
+      typeof ResizeObserver === 'function'
+        ? new ResizeObserver(measure)
+        : undefined;
+    observer?.observe(transcript);
+    if (transcriptContentRef.current)
+      observer?.observe(transcriptContentRef.current);
+    return () => {
+      transcript.removeEventListener('scroll', measure);
+      observer?.disconnect();
+    };
+  }, [id, hasLiveTranscript]);
   useEffect(() => {
     if (
       focusConversationId &&
@@ -3672,7 +3773,16 @@ export default function Conversation({
   // Which part a message stands in goes by its place, not its own ID: one
   // whose ID changes (a live one once saved) keeps its place in the chat.
   const earlierEnd = lastOf(shown.items, earlierIds);
-  const keys = useMemo(() => messageKeys(shown.items), [shown.items]);
+  // Each message keeps its key from one draw to the next (a key that changed
+  // would draw it, and its visual, anew).
+  const keyMemory = useRef<ReadonlyMap<string, string>>(new Map());
+  const keys = useMemo(() => {
+    const next = messageKeys(shown.items, keyMemory.current);
+    keyMemory.current = new Map(
+      shown.items.map((item, index) => [item.row.id, next[index]]),
+    );
+    return next;
+  }, [shown.items]);
   const olderEnd = Math.max(earlierEnd, lastOf(shown.items, olderIds));
   const earlierMessages = useMemo(
     () =>
@@ -3791,12 +3901,13 @@ export default function Conversation({
     ? (state.conversations.find((item) => item.id === forkedFrom.id)?.title ??
       forkedFrom.title)
     : '';
-  // A known host runs this Row-Bot (U3, U10): its very first chat suggests one
-  // message, and after an answer the phone card shows until dismissed.
+  // A known host runs this Row-Bot (U10): after an answer in its first chat
+  // the phone card shows until dismissed.
   const onHostedServer = Boolean(
     state.handshake?.application_capabilities?.includes('hosted'),
   );
-  const firstChat = onHostedServer && Boolean(id) && firstChatPending();
+  // The first run marks the chat it opens (U3, P2-2).
+  const firstChat = Boolean(id) && firstChatPending();
   // Any message in it, typed or tapped, ends the first chat's suggestion.
   useEffect(() => {
     if (firstChat && items.length) clearFirstChat();
@@ -4045,8 +4156,9 @@ export default function Conversation({
     shortcutCount.current = contextToggle;
     toggleFromShortcut();
   }, [contextToggle]);
-  // The toggle says shown or not once the chat's details are decided: its
-  // agents and outputs have loaded, and anything in them shows (5.6 K1).
+  // Once the chat's agents and outputs have loaded, what its details hold is
+  // known (5.6 K1): for the next time the chat opens, for the toggle's dot,
+  // and to close remembered details that hold nothing now.
   const detailsSettled =
     contextReady &&
     delegatedPage !== null &&
@@ -4058,11 +4170,30 @@ export default function Conversation({
     madeOutputs?.counts?.working ||
     resources.length,
   );
-  const detailsKnown =
-    floatingContext ||
-    chosenOpen !== null ||
-    (detailsSettled && (!detailsExpected || !detailsEmpty));
-  const contextShown = hosted && detailsKnown ? cardActive : undefined;
+  const detailsFull = detailsSettled && !detailsEmpty;
+  const detailsNone = detailsSettled && !detailsExpected && detailsEmpty;
+  useEffect(() => {
+    if (!id || !pinnedContext) return;
+    if (chosenOpen !== null) rememberDetailsShown(id, chosenOpen);
+    else if (detailsFull) rememberDetailsShown(id, true);
+    else if (detailsNone) {
+      rememberDetailsShown(id, false);
+      if (visitOpen) setEmptied(id);
+    }
+  }, [id, pinnedContext, chosenOpen, detailsFull, detailsNone, visitOpen]);
+  // Something to see that came after the chat painted: a dot on the toggle.
+  const detailsNew =
+    pinnedContext &&
+    !cardActive &&
+    chosenOpen === null &&
+    !contextHidden &&
+    detailsFull;
+  // Shown or not is known from the chat's first paint (nothing opens it later).
+  const contextShown =
+    hosted &&
+    (floatingContext || chosenOpen !== null || visit?.conversation === id)
+      ? cardActive
+      : undefined;
   const needsModel =
     !isRunning &&
     Boolean(state.workspace) &&
@@ -4206,13 +4337,15 @@ export default function Conversation({
               id && (hosted || compactContext) ? toggleContext : undefined
             }
             contextPressed={contextShown}
+            contextNew={detailsNew}
             contextDisabled={!contextReady}
             actions={headerActions}
             leading={headerLeading}
             incognito={incognito}
             workingOn={workingOn}
+            // A phone's Waiting strip already says it, under the chat.
             waiting={
-              id ? (
+              id && !phone ? (
                 <WaitingChip
                   conversationId={id}
                   waits={waits.waits}
@@ -4270,6 +4403,7 @@ export default function Conversation({
             // Busy while the messages above the newest are still to be drawn.
             aria-busy={olderWaiting || undefined}
             className="transcript"
+            data-clipped={emptyClipped || undefined}
             ref={transcriptRef}
             tabIndex={0}
             onScroll={(event) => {
@@ -4704,7 +4838,9 @@ export default function Conversation({
           </div>
           {learningChat.sheet}
           {skillOffers.sheet}
-          {(state.history || showLatest) && (
+          {/* A chat with no messages yet has no latest to go to: scrolled, its
+              pill sat over the last suggestion on a phone. */}
+          {(state.history || (showLatest && hasLiveTranscript)) && (
             <button
               type="button"
               className="latest-pill"
@@ -4820,7 +4956,11 @@ export default function Conversation({
             />
             {/* Conversation details list the waits while they show. */}
             {!detailsShown && (
-              <WaitsStrip conversationId={id ?? ''} waits={waits} />
+              <WaitsStrip
+                conversationId={id ?? ''}
+                waits={waits}
+                compact={phone}
+              />
             )}
             <div
               className="composer-field"

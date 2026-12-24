@@ -644,12 +644,17 @@ import io as _io  # noqa: E402
 from langgraph.errors import GraphBubbleUp as _GraphBubbleUp  # noqa: E402
 
 from row_bot.computer_use import readiness as _cu_readiness  # noqa: E402
+from row_bot.computer_use import screen_lock as _cu_screen_lock  # noqa: E402
 from tests.fixtures.fake_desktop import (  # noqa: E402
     FakeBar as _FakeBar,
     FakeControl as _FakeControl,
     FakeDesktop as _FakeDesktop,
     FakeWindow as _FakeWindow,
 )
+
+# The fixture's computer use runs on a fake desktop: it never takes the real desktop's lock (the person's own
+# Row-Bot may hold it), and fixtures running side by side never share one.
+_cu_screen_lock.NAME = f"RowBot-ComputerUse-fixture-{os.getpid()}"
 
 _N12B: dict = {"ready": None, "desktop": None, "before": None, "mac": None}
 _N12B_PENDING: dict[str, dict] = {}
@@ -662,9 +667,10 @@ def _n12b_readiness(*, enabled=None):
     code = _N12B["ready"]
     if code is None:
         return _original_cu_readiness(enabled=enabled)
-    messages = {"ready": "Cua Driver is ready.", "not_installed": "Cua Driver is not installed."}
+    messages = {"ready": "Cua Driver is ready.", "not_installed": "Cua Driver is not installed.",
+                "version_mismatch": "Row-Bot now uses a newer Cua Driver. Install it to carry on."}
     return _cu_readiness.CuaReadiness(_cu_readiness.ReadinessCode(code), messages.get(code, code),
-                                      version="0.20.0", executable="cua-driver")
+                                      version="0.64.4", executable="cua-driver")
 
 
 _cu_readiness.readiness = _n12b_readiness
@@ -771,8 +777,7 @@ def _n12b_reset() -> None:
 
     desktop = _N12bDesktop(windows=[_n12b_edge()], apps={2501: "Microsoft Edge"})
     if _N12B["before"] is None:  # What other specs see, put back by restore.
-        _N12B["before"] = (_cu_readiness.disclosure_acknowledged(), _original_tool_enabled("computer_use"))
-    _cu_readiness.acknowledge_disclosure()  # Computer use is set up on this (fake) desktop.
+        _N12B["before"] = _original_tool_enabled("computer_use")
     if module._SERVICE is not None:
         module._SERVICE.stop()
     service = module.ComputerUseService(
@@ -798,7 +803,7 @@ def n12b_reset(x_fixture_token: str = Header(default="")) -> dict:
 
 @app.post("/__n12b_fixture/restore")
 def n12b_restore(x_fixture_token: str = Header(default="")) -> dict:
-    """Computer use as it was before the N12-B spec: its notice, its switch and no session."""
+    """Computer use as it was before the N12-B spec: its switch and no session."""
     from row_bot.computer_use import service as module
 
     predecessor._authorize(x_fixture_token)
@@ -806,10 +811,7 @@ def n12b_restore(x_fixture_token: str = Header(default="")) -> dict:
         module._SERVICE.stop()
         module._SERVICE = None
     if _N12B["before"] is not None:
-        acknowledged, enabled = _N12B["before"]
-        if not acknowledged:
-            _cu_readiness.cancel_disclosure()
-        _tool_registry.set_enabled("computer_use", enabled)
+        _tool_registry.set_enabled("computer_use", _N12B["before"])
     if _N12B["mac"] is not None:
         _N12B["mac"].undo()
     _N12B.update(desktop=None, ready=None, before=None, mac=None)
@@ -818,12 +820,12 @@ def n12b_restore(x_fixture_token: str = Header(default="")) -> dict:
 
 
 @app.post("/__n12b_fixture/settings")
-def n12b_settings(x_fixture_token: str = Header(default="")) -> dict:
-    """Computer use set up and on, as Settings › Browser and computer use shows it."""
+def n12b_settings(x_fixture_token: str = Header(default=""), ready: str = "ready") -> dict:
+    """Computer use on, as Settings › Browser and computer use shows it: set up (READY "ready"), or an older Cua
+    Driver after an update ("version_mismatch"), waiting for Install."""
     predecessor._authorize(x_fixture_token)
-    _cu_readiness.acknowledge_disclosure()
     _tool_registry.set_enabled("computer_use", True)
-    _N12B["ready"] = "ready"
+    _N12B["ready"] = ready if ready in {"ready", "version_mismatch"} else "ready"
     return {"ready": True}
 
 
@@ -852,25 +854,21 @@ def n12b_mac_permissions(x_fixture_token: str = Header(default=""), on: str = ""
     return {"ready": True}
 
 
-_CU_SETUP: dict[str, tuple[bool, bool] | None] = {"before": None}
+_CU_SETUP: dict[str, bool | None] = {"before": None}
 
 
 @app.post("/__cu_setup_fixture/{action}")
 def cu_setup_fixture(action: str, x_fixture_token: str = Header(default="")) -> dict:
-    """'fresh': computer use not set up (its notice not accepted, off), for the chat's setup card; 'restore': as before."""
+    """'fresh': computer use not set up (off), for the chat's setup card; 'restore': as before."""
     import row_bot.tools.computer_use_tool  # noqa: F401  (registers the Computer use tool)
 
     predecessor._authorize(x_fixture_token)
     if action == "fresh":
         if _CU_SETUP["before"] is None:
-            _CU_SETUP["before"] = (_cu_readiness.disclosure_acknowledged(), _original_tool_enabled("computer_use"))
-        _cu_readiness.cancel_disclosure()
+            _CU_SETUP["before"] = _original_tool_enabled("computer_use")
         _tool_registry.set_enabled("computer_use", False)
     elif _CU_SETUP["before"] is not None:
-        acknowledged, enabled = _CU_SETUP["before"]
-        if acknowledged:
-            _cu_readiness.acknowledge_disclosure()
-        _tool_registry.set_enabled("computer_use", enabled)
+        _tool_registry.set_enabled("computer_use", _CU_SETUP["before"])
         _CU_SETUP["before"] = None
     return {"ok": True}
 
@@ -6529,6 +6527,26 @@ def c1_chatgpt_both(official: int = 1, x_fixture_token: str = Header(default="")
     update_provider_config(lambda cfg: cfg["providers"]["chatgpt_siwc"].pop("notice_seen", None))
     return {"ready": True}
 
+
+@app.post("/__c1_fixture/chatgpt-off")
+def c1_chatgpt_off(x_fixture_token: str = Header(default="")) -> dict:
+    """Undoes what ``chatgpt-both`` adds to the Codex sign-in it reuses: the official way in and the lists it saved.
+    Specs share one server, and a later one's Models catalog would otherwise open on Codex's few models first."""
+    predecessor._authorize(x_fixture_token)
+    from row_bot import models as model_lists
+    from row_bot.providers.config import CONFIG_PATH, update_provider_config
+    if not Path(CONFIG_PATH).resolve().is_relative_to(predecessor.DATA.resolve()):
+        raise HTTPException(status_code=403, detail="Synthetic data scope required")
+
+    def unlisted(cfg: dict) -> None:
+        providers = cfg.setdefault("providers", {})
+        providers.pop("chatgpt_siwc", None)
+        if isinstance(providers.get("codex"), dict):
+            providers["codex"].pop("catalog_cache", None)
+    update_provider_config(unlisted)
+    model_lists._replace_provider_cloud_cache_entries("codex", {}, allow_empty=True)
+    return {"ready": True}
+
 @app.post("/__sb4_fixture/sandboxes/clear")
 def sb4_sandboxes_clear(x_fixture_token: str = Header(default="")) -> dict:
     """No sandbox left: each sandboxes spec makes its own, and one a failed test left would show twice in the next."""
@@ -11678,6 +11696,57 @@ def l33_leftovers(state: str, x_fixture_token: str = Header(default="")) -> dict
             report.write_bytes(b"c" * 2_000_000)
             stamp = time.time() - days * 86400.0
             os.utime(report, (stamp, stamp))
+    elif state != "clear":
+        raise HTTPException(status_code=404, detail="Unknown state")
+    storage_areas.forget_sizes()
+    return {"state": state}
+
+
+@app.post("/__r11_fixture/document-copies/{state}")
+def r11_document_copies(state: str, x_fixture_token: str = Header(default="")) -> dict:
+    """R11: ``old``: a finished document's 6 MB processing copy and a removed document's 4 MB recovery copy, as a
+    5.5 install keeps them. ``clear``: none, and nothing set aside. Either way the page's sizes are summed again."""
+    predecessor._authorize(x_fixture_token)
+    import json
+    import shutil
+
+    from row_bot import document_copies, storage_areas
+    from row_bot.document_jobs import DocumentJobService
+
+    service = DocumentJobService()
+    job_id, removal_id = "a1" * 16, "b1" * 16
+    with service._connect() as conn:
+        conn.execute("DELETE FROM document_records WHERE document_id=?", (job_id,))
+        conn.execute("DELETE FROM document_jobs WHERE id=?", (job_id,))
+        conn.execute("DELETE FROM document_batches WHERE id=?", ("r11-batch",))
+        conn.execute("DELETE FROM document_removals WHERE id=?", (removal_id,))
+        conn.commit()
+    conn.close()
+    for folder in (service.root / "work" / job_id, service.root / "retired" / removal_id, document_copies.held_root()):
+        shutil.rmtree(folder, ignore_errors=True)
+    if state == "old":
+        now = "2026-12-01T00:00:00+00:00"
+        with service._connect() as conn:
+            conn.execute("INSERT INTO document_batches (id,created_at,updated_at,status) VALUES (?,?,?,?)",
+                         ("r11-batch", now, now, "completed"))
+            conn.execute("INSERT INTO document_jobs (id,batch_id,sequence,original_name,stored_name,staged_path,"
+                         "content_sha256,size_bytes,extension,status,stage,created_at,updated_at) "
+                         "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                         (job_id, "r11-batch", 1, "field-guide.pdf", "field-guide.pdf", "staged", "0" * 64, 6, ".pdf",
+                          "completed", "finalize", now, now))
+            conn.execute("INSERT INTO document_records (document_id,original_name,stored_name,staged_path,"
+                         "content_sha256,size_bytes,searchable_at) VALUES (?,?,?,?,?,?,?)",
+                         (job_id, "field-guide.pdf", "field-guide.pdf", "staged", "0" * 64, 6, now))
+            conn.execute("INSERT INTO document_removals (id,target,snapshot,result,created_at,updated_at) "
+                         "VALUES (?,?,?,?,?,?)", (removal_id, "c1" * 16,
+                                                  json.dumps({"record": {"original_name": "old-budget.xlsx"}}),
+                                                  json.dumps({"status": "complete"}), now, now))
+            conn.commit()
+        conn.close()
+        for folder, size in ((service.root / "work" / job_id, 6_000_000),
+                             (service.root / "retired" / removal_id, 4_000_000)):
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / f"source-{'a' * 64}.pdf").write_bytes(b"d" * size)
     elif state != "clear":
         raise HTTPException(status_code=404, detail="Unknown state")
     storage_areas.forget_sizes()

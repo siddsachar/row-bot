@@ -156,12 +156,16 @@ def test_parallel_sources_and_cancellation_suppress_late_results(catalogs, monke
 def test_deadline_keeps_partial_results(catalogs, monkeypatch):
     release, entered = threading.Event(), threading.Event()
     original = api._search_source
+    # The order is fixed, never timed: clawhub holds until the search has
+    # returned, and recommended searches once clawhub is under way, so it is
+    # the one that finishes first, at clock 0. The long waits only stop a
+    # broken test from hanging.
     def source(name, **kwargs):
         if name == "clawhub":
             entered.set()
-            release.wait(timeout=1)
+            release.wait(timeout=30)
             return [], [], {}, 0
-        assert entered.wait(timeout=1)
+        assert entered.wait(timeout=30)
         return original(name, **kwargs)
     monkeypatch.setattr(api, "_search_source", source)
     # Coordinator clock advances once the quick source has returned; no sleeps.

@@ -19,7 +19,7 @@ from tests.subsystem.computer_use.conftest import Turn
 
 pytestmark = [pytest.mark.subsystem]
 
-_CONTROL = re.compile(r'(?:^|; )([a-z ]+) "([^"]+)" (\d+),(\d+)')
+_CONTROL = re.compile(r'(?:^|; )(?:\[\d+\] )?([a-z ]+) "([^"]+)" (\d+),(\d+)')
 
 
 def controls(result: str) -> dict[str, tuple[int, int]]:
@@ -147,7 +147,7 @@ def tooltip(words: str, width: int) -> FakeWindow:
     """A tooltip as Windows lists it: a window like a menu's, with its words in it and nothing to press."""
 
     return FakeWindow(pid=5001, window_id=5104, process="mspaint.exe", title="Pop-upHost",
-                      bounds=(660, 160, width, 61),
+                      bounds=(660, 160, width, 61), popup=True,
                       # Paint's empty one had a single unnamed pane.
                       controls=[FakeControl("Text" if words else "Pane", words, (8, 8, width - 16, 40))])
 
@@ -156,17 +156,20 @@ def colour_tooltip() -> FakeWindow:
     """Paint's colour tooltip as Cua read it on 22 Dec: a "Pop-upHost" window that holds a ToolTip and its words."""
 
     return FakeWindow(pid=5001, window_id=5107, process="mspaint.exe", title="Pop-upHost", bounds=(660, 160, 84, 62),
-                      controls=[FakeControl("ToolTip", "Black", (0, 0, 84, 62)),
-                                FakeControl("Text", "Black", (8, 8, 68, 40))])
+                      popup=True, controls=[FakeControl("ToolTip", "Black", (0, 0, 84, 62)),
+                                            FakeControl("Text", "Black", (8, 8, 68, 40))])
 
 
 def reads(desktop: FakeDesktop, window_id: int = 0) -> int:
     return sum(name == "get_window_state" and window_id in {0, args["window_id"]} for name, args in desktop.calls)
 
 
-@pytest.mark.parametrize(("words", "width"), [("", 84), ("Edit colours", 138)])
-def test_the_apps_window_is_not_read_right_after_a_tooltip(turn, desktop, painting, words, width):
-    """Paint froze for good both times Row-Bot read its window right after the tooltip of "Edit colours" (18 Dec)."""
+@pytest.mark.parametrize(("words", "width"), [("", 84), ("Black", 84), ("Edit colours", 138)])
+def test_a_tooltip_a_click_shows_is_not_followed_and_the_next_click_runs_in_the_app(
+        turn, desktop, painting, words, width):
+    """"Edit colours" showed its tooltip in a "Pop-upHost" of its own: Row-Bot said a new window opened and sent the
+    model's next actions to the tooltip (23 Dec). And Paint froze for good both times Row-Bot read its window right
+    after that tooltip (18 Dec)."""
 
     desktop.window(5101).controls.append(FakeControl(
         "Button", "Edit colours", (560, 30, 40, 24),
@@ -176,8 +179,55 @@ def test_the_apps_window_is_not_read_right_after_a_tooltip(turn, desktop, painti
 
     result = click(turn, shot, "Edit colours")
 
-    assert "A new Paint window opened" in result and reads(desktop, 5104) == 1
+    assert result.startswith("Clicked at ") and "A new" not in result and "Pop-upHost" not in result
+    assert "Take a screenshot to see what that did in Paint" in result
+    assert reads(desktop, 5104) == 1
     assert reads(desktop, 5101) <= before + 1  # The click's own look before it, none after.
+
+    canvas = turn.call("click", x=500, y=400)  # Paint's canvas, from the model's picture of Paint.
+
+    assert canvas.startswith("Clicked at 500,400") and "A new" not in canvas
+    assert desktop.inputs[-1]["window_id"] == 5101 and "File" in controls(canvas)
+
+
+def test_a_menu_that_opens_under_a_tooltip_is_still_followed(turn, desktop, painting):
+    file = desktop.window(5101).control("File")
+    opens = file.on_click
+    assert opens is not None
+
+    def tooltip_and_menu(desk: FakeDesktop, window: FakeWindow) -> None:
+        desk.open_window(tooltip("File", 60))
+        opens(desk, window)
+        desk.window(5102).popup, desk.front = True, 5101  # Windows never makes a menu the window in front.
+
+    file.on_click = tooltip_and_menu
+
+    menu = click(turn, painting, "File")
+
+    assert 'A new Paint window opened: "Pop-upHost"' in menu and "Save as" in controls(menu)
+
+
+@pytest.mark.parametrize("closed", [False, True])
+def test_a_session_left_on_a_tooltip_goes_back_to_the_apps_window_and_sends_nothing_blind(
+        turn, desktop, painting, closed):
+    """A popup Row-Bot followed that holds only words now (WinUI reuses its "Pop-upHost" for a tooltip), or that has
+    closed since: the next action is for Paint's own window, never aimed by the tooltip's picture."""
+
+    click(turn, painting, "File")
+    popup = desktop.window(5102)
+    popup.popup, popup.bounds, desktop.front = True, (660, 160, 84, 62), 5101
+    popup.controls = [FakeControl("Text", "Black", (8, 8, 68, 40))]
+    assert 'It says: "Black"' in turn.call("screenshot")
+    if closed:
+        desktop.close_window(5102)
+    sent = len(desktop.inputs)
+
+    result = turn.call("click", x=40, y=30)
+
+    assert result.startswith("Nothing was done for this call: the picture was of a tooltip of Paint")
+    assert "File" in controls(result) and len(desktop.inputs) == sent
+    clicked = click(turn, result, "File")
+    assert clicked.startswith("Clicked at ") and desktop.inputs[-1]["control"] == "File"
 
 
 def test_an_app_chosen_by_name_is_its_own_window_not_a_tooltip_in_front_of_it(turn, desktop, painting):
@@ -283,6 +333,26 @@ def test_a_read_that_runs_out_of_time_counts_as_not_responding(turn, desktop, pa
     before = reads(desktop)
     assert "tell the person" in turn.call("screenshot") and reads(desktop) == before
 
+
+
+def test_a_read_cua_never_answers_is_said_and_cua_starts_afresh(turn, desktop, painting):
+    """With Paint's colour dialog open, Cua's read of Paint didn't answer for over two minutes (21 Dec): the read has
+    a deadline of its own, and the stuck Cua is stopped so the next call isn't queued behind it."""
+
+    from row_bot.computer_use.client import READ_TIMEOUT_SECONDS
+
+    starts = sum(name == "start_session" for name, _args in desktop.calls)
+    desktop.window(5101).hangs = True
+
+    said = turn.call("screenshot", app="Paint")
+
+    assert said.startswith("Error: The window didn't answer in time.") and "ask the person" in said
+    assert desktop.deadlines["get_window_state"] == READ_TIMEOUT_SECONDS
+    assert desktop.closed and desktop.deadlines.get("click", "unset") in {"unset", None}
+
+    desktop.window(5101).hangs = False
+    assert turn.call("screenshot", app="Paint").startswith("Took a screenshot.")
+    assert sum(name == "start_session" for name, _args in desktop.calls) == starts + 1
 
 def test_a_click_is_told_when_its_window_cant_be_pictured_after_it(turn, desktop, painting):
     desktop.window(5101).control("File").on_click = lambda _desk, window: setattr(window, "minimized", True)

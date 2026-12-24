@@ -1,0 +1,34 @@
+{
+  "additionalProperties": false,
+  "description": "A document processing copy set aside, until the daily pass deletes it on ``deleted_on``.",
+  "properties": {
+    "deleted_on": {
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+      "title": "Deleted On",
+      "type": "string"
+    },
+    "hold_id": {
+      "pattern": "^\\d{8}-(finished|removed|interrupted|recovery)-[A-Za-z0-9_-]{1,200}$",
+      "title": "Hold Id",
+      "type": "string"
+    },
+    "size_bytes": {
+      "minimum": 0,
+      "title": "Size Bytes",
+      "type": "integer"
+    },
+    "words": {
+      "maxLength": 200,
+      "title": "Words",
+      "type": "string"
+    }
+  },
+  "required": [
+    "hold_id",
+    "words",
+    "size_bytes",
+    "deleted_on"
+  ],
+  "title": "StorageHeldItem",
+  "type": "object"
+}

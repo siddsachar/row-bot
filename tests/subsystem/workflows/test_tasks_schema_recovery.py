@@ -35,9 +35,11 @@ def _tables(db_path: Path) -> set[str]:
         }
 
 
-def test_empty_data_dir_creates_required_task_tables(tmp_path, reload_for_data_dir):
+def test_empty_data_dir_creates_required_task_tables_on_first_use(tmp_path, reload_for_data_dir):
     tasks = _fresh_tasks(tmp_path, reload_for_data_dir)
+    assert not (tmp_path / "tasks.db").exists(), "the import opens nothing"
 
+    assert tasks.list_tasks() == []
     assert tasks.diagnose_task_schema()["ok"] is True
     assert REQUIRED_TABLES <= _tables(tmp_path / "tasks.db")
 
@@ -86,6 +88,7 @@ def test_corrupt_tasks_db_is_backed_up_and_recreated(tmp_path, reload_for_data_d
     (tmp_path / "tasks.db-shm").write_text("shm", encoding="utf-8")
 
     tasks = _fresh_tasks(tmp_path, reload_for_data_dir)
+    tasks.list_tasks()  # the first use repairs it
     diag = tasks.diagnose_task_schema()
     backups = list((tmp_path / "recovery").glob("tasks-db-corrupt-*"))
 

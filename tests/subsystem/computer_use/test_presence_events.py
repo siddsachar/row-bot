@@ -51,10 +51,10 @@ def sent_at(desktop, clock, name: str) -> list[tuple[float, int]]:
     times: list[tuple[float, int]] = []
     sent = desktop.call_raw
 
-    def watch(tool, arguments=None):
+    def watch(tool, arguments=None, *, timeout=None):
         if tool == name:
             times.append(clock.now)
-        return sent(tool, arguments)
+        return sent(tool, arguments, timeout=timeout)
 
     desktop.call_raw = watch
     return times

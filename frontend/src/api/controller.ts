@@ -5,6 +5,7 @@ import {
   type AppearancePreference,
   type ProjectCreateRequest,
   type ProjectUpdateRequest,
+  type StorageFreeUpRequest,
 } from '../../../contracts/client-platform/v1/typescript/client';
 import { aborted, clientError, failureStatus } from './errors';
 import { LiveUpdates } from './live-updates';
@@ -307,6 +308,8 @@ export class ClientController {
   private draftRevisions = new Map<string, string>();
   private draftWrites = new Set<string>();
   private dirtyDrafts = new Set<string>();
+  /** Edits made here, per chat: a draft read back from the server is none. */
+  private draftEditCounts = new Map<string, number>();
   private draftStates = new Map<string, ClientState['draftStatus']>();
   private seen = new Set<string>();
   private sequences = new Map<string, bigint>();
@@ -357,6 +360,7 @@ export class ClientController {
   ) {
     this.transport = reportNetworkFailures(transport);
     this.live = new LiveUpdates(this.transport, undefined, random);
+    this.live.onDrop = (error) => this.liveDropped(error);
     // A run started in the background, a conversation named, pinned or
     // deleted elsewhere: the sidebar shows it within a second.
     this.live.subscribe('conversations', () => this.conversationsChanged());
@@ -814,6 +818,18 @@ export class ClientController {
       loadingConversations: false,
     });
     this.scheduleRecovery();
+  }
+  /**
+   * The window's own stream failed, as on Home with no conversation open
+   * (R12): Row-Bot not answering shows the calm Reconnecting notice there
+   * too, not "Connected". Only a failure to reach Row-Bot counts, never a
+   * stream that merely ended, and only while all was well.
+   */
+  private liveDropped(error: unknown): void {
+    if (this.disposed || !this.online || this.state.status !== 'ready') return;
+    if (aborted(error)) return;
+    if (failureStatus(clientError(error)) !== 'disconnected') return;
+    this.failed(error);
   }
   /**
    * A read of the open conversation failed. One deleted meanwhile (here or
@@ -2219,6 +2235,14 @@ export class ClientController {
   getDraft(id: string) {
     return this.drafts.get(id) ?? { text: '', attachments: [] };
   }
+  /**
+   * How many times this window changed the chat's draft. A draft read back
+   * from the server or adopted from another window never counts, so a change
+   * in it says the person (or this app for them) wrote something here.
+   */
+  draftEdits(id: string): number {
+    return this.draftEditCounts.get(id) ?? 0;
+  }
   private trimCleanDrafts(): void {
     // The retained server draft remains authoritative. Keep the selected draft
     // and at most 31 other clean drafts; never evict unsaved or active work.
@@ -2246,6 +2270,7 @@ export class ClientController {
   ): void {
     if (draft.text.length > 200000 || draft.attachments.length > 32) return;
     this.drafts.set(id, draft);
+    this.draftEditCounts.set(id, this.draftEdits(id) + 1);
     this.dirtyDrafts.add(id);
     this.setDraftStatus(id, 'saving');
     void this.saveDraft(id);
@@ -3424,8 +3449,9 @@ export class ClientController {
   /** What conversations wait for (5.3.1); a stopped one starts nothing. */
   waits = (signal?: AbortSignal) =>
     this.query(() => this.transport.waits?.(signal));
-  stopWait = (waitId: string) =>
-    this.query(() => this.transport.stopWait?.(waitId));
+  /** *keepalive*: it still reaches the server if the page goes away meanwhile. */
+  stopWait = (waitId: string, keepalive = false) =>
+    this.query(() => this.transport.stopWait?.(waitId, keepalive));
   /** A watch's Pause, Resume, Check now and Extend; /watch with no model call (B4). */
   controlWatch = (waitId: string, body: import('./types').WatchControl) =>
     this.query(() => this.transport.controlWatch?.(waitId, body));
@@ -3539,8 +3565,12 @@ export class ClientController {
     this.query(() => this.transport.storage?.(signal));
   planStorageFreeUp = (area: string, signal?: AbortSignal) =>
     this.query(() => this.transport.planStorageFreeUp?.(area, signal));
-  freeUpStorage = (area: string) =>
-    this.query(() => this.transport.freeUpStorage?.(area));
+  freeUpStorage = (area: string, include?: StorageFreeUpRequest['include']) =>
+    this.query(() => this.transport.freeUpStorage?.(area, include));
+  putBackStorageHeld = (area: string, holdId: string) =>
+    this.query(() => this.transport.putBackStorageHeld?.(area, holdId));
+  deleteStorageHeld = (area: string) =>
+    this.query(() => this.transport.deleteStorageHeld?.(area));
   openStorageFolder = (area: string) =>
     this.query(() => this.transport.openStorageFolder?.(area));
   /** The Python installed for the person's code (L3-5). */
@@ -3621,6 +3651,9 @@ export class ClientController {
       return this.transport.setHourlyConnectionChecks(enabled, signal);
     });
   /** Install stats (N6): Settings › System › Privacy, the only place they show. */
+  /** Copy diagnostics (P2-10): shown first, then only ever copied. */
+  diagnosticsCopy = (signal?: AbortSignal) =>
+    this.query(() => this.transport.diagnosticsCopy?.(signal));
   installCount = (signal?: AbortSignal) =>
     this.query(() => this.transport.installCount?.(signal));
   chooseInstallCount = (enabled: boolean) =>

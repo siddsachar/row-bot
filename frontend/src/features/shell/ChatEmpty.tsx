@@ -120,7 +120,7 @@ export default function ChatEmpty({
       <div className="chat-empty chat-empty-first">
         <p className="chat-empty-eyebrow">{greeting()}</p>
         <h2 className="chat-empty-title">Say hello to Row-Bot</h2>
-        <p className="chat-empty-lede">Tap to send your first message.</p>
+        <p className="chat-empty-lede">Send it to get started.</p>
         <button
           type="button"
           className="chat-empty-first-message"

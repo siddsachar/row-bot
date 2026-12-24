@@ -143,7 +143,9 @@ def test_launcher_native_window_helper_uses_explicit_loopback(monkeypatch):
     assert captured["args"][1] == "-"
     assert "http://127.0.0.1:8124/app-v2/" in captured["args"]
     assert captured["args"][-1] == "0"
-    assert captured["script"] == "SIGN_IN = ''\n" + launcher._WINDOW_SCRIPT
+    # The window's own token goes in the pipe with its script, never on the command line.
+    assert captured["script"] == f"SIGN_IN = ''\nWINDOW_TOKEN = {launcher._WINDOW_TOKEN!r}\n" + launcher._WINDOW_SCRIPT
+    assert not any(launcher._WINDOW_TOKEN in str(arg) for arg in captured["args"])
     assert captured["stdin_closed"] is True
 
     assert launcher._open_window(8124, 18124, "conversations/chat-a") is not None

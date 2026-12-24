@@ -659,7 +659,7 @@ def _system(
     tunnel_runtime = tunnel_manager.runtime_state()
     user = _mapping(_read_json(root / "user_config.json", default={}))
     cua = _mapping(_read_json(root / "computer_use_settings.json", default={}))
-    from row_bot.computer_use.readiness import DISCLOSURE_TEXT, readiness
+    from row_bot.computer_use.readiness import install_note, readiness
     import platform
 
     cua_state = readiness(enabled=bool(_enabled("computer_use", tools, registered)))
@@ -705,14 +705,12 @@ def _system(
             else "windows"
             if cua_platform == "windows"
             else "unsupported",
-            "disclosure_acknowledged": int(cua.get("acknowledged_notice_version") or 0)
-            == 2,
             "system_binary_configured": cua.get("allow_system_cua") is True
             and bool(_text(cua.get("system_cua_path"))),
             "runtime_state": cua_state.code.value,
             "status_message": cua_state.message[:256],
             "remediation": cua_state.remediation[:256],
-            "disclosure_text": DISCLOSURE_TEXT,
+            "install_note": install_note(),
             # Left out, not null: a page 5.5.1 left open across the update refuses a field it doesn't know.
             **({"mac_permissions": permissions} if permissions else {}),
         },

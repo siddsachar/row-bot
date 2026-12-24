@@ -31,7 +31,9 @@ Priorities, in order:
   as Row-Bot telemetry, and never allow dependency telemetry to include
   Row-Bot prompts, files, memories, secrets, screenshots, tool arguments, or
   channel content. Two reviewed, opt-in exceptions are currently approved:
-  the Cua Driver integration, and the Learning (preview) training engine,
+  the Cua Driver integration, telemetry switched off by Row-Bot
+  (`CUA_DRIVER_RS_TELEMETRY_ENABLED=false` and `DO_NOT_TRACK=1` always in its
+  environment), and the Learning (preview) training engine,
   installed only after the download ask, with every library's usage reporting
   switched off and a network guard (`docs/LEARNING_ENGINE_TELEMETRY.md`).
   Future dependencies require a separate review.

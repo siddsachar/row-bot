@@ -1,5 +1,5 @@
 /**
- * The chat a hosted first run opens after a sign-in (U3) suggests one first
+ * The chat the first run opens after the model check (U3, P2-2) suggests one first
  * message. The first run marks it for this window; sending it, or any message,
  * ends that.
  */

@@ -27,12 +27,28 @@ const OPEN_BUDGET = 41;
 // open conversation (the spec's order checks fail there).
 const FIRST_SCREEN_BUDGET = 24;
 // API requests during one scripted reply (four model steps, each with a tool
-// step and a picture or video), from Send until idle: measured 40-42 locally
-// (45 before). A slower CI runner can split the same live updates into one
-// more batch, which re-reads the conversation and its workspace once more and
-// acks twice more: 47 seen on #966 with no change to what the client asks for.
-// The margin covers that; a real extra request per step still trips it.
-const REPLY_BUDGET = 50;
+// step and a picture or video), from Send until idle, counted per what the
+// live stream delivered rather than in one total:
+// - Acknowledgements are paced, at most one a second while updates flow
+//   (acknowledgements.ts): a slower reply sends more. Counted on their own,
+//   within the reply's seconds.
+// - A saved step the client sees on its own (transcript.checkpoint or
+//   .settled) is a reset: it subscribes again for the server's snapshot, opens
+//   its stream, retires the old subscription and re-reads the conversation and
+//   its workspace (five requests, beside its acknowledgement). Steps saved
+//   close together arrive as one snapshot, so a slower runner sees more resets
+//   for the same reply: measured 2 locally, 3 on a CI runner.
+// - The rest: measured 27-28 locally, 31-32 when a finished generation was
+//   seen on its own rather than within a reset's snapshot (one more re-read of
+//   the workspace, with the queue and composer reads that follow it). A real
+//   extra request per step still trips it.
+const REPLY_BUDGET = 34;
+// Resets during the reply: one per saved step at most (four steps and the
+// settled answer).
+const REPLY_RESET_BUDGET = 5;
+const PER_RESET = 5;
+const ACK = /^PUT \/api\/v1\/subscriptions\/[^/]+\/ack$/;
+const SUBSCRIBE = /^POST \/api\/v1\/conversations\/[^/]+\/subscriptions$/;
 // Of those, reads of the sidebar's list: the turn starting and its end, a
 // burst each. Measured 2-3 (3 before, with 4 reads of the waits beside them).
 const REPLY_LIST_BUDGET = 4;
@@ -81,6 +97,7 @@ function counter(page: Page) {
   return {
     paths,
     timed,
+    lastAt: () => last,
     reset() {
       paths.length = 0;
       timed.length = 0;
@@ -132,6 +149,7 @@ test('opening the app and one reply stay within their request budgets', async ({
 
   // One scripted reply: four model steps, each with a tool step and media.
   requests.reset();
+  const sent = Date.now();
   await composer(page).fill('turn steps fixture');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   const log = page.getByRole('log', { name: 'Conversation' });
@@ -155,8 +173,13 @@ test('opening the app and one reply stay within their request budgets', async ({
     ),
   ).toBeVisible();
   await requests.idle();
-  const reply = [...requests.paths];
+  const all = [...requests.paths];
+  const seconds = Math.ceil((requests.lastAt() - sent) / 1000);
   requests.stop();
+  const acks = all.filter((path) => ACK.test(path)).length;
+  const resets = all.filter((path) => SUBSCRIBE.test(path)).length;
+  const reply = all.filter((path) => !ACK.test(path));
+  const rest = reply.length - PER_RESET * resets;
   const listReads = reply.filter((path) => path === LIST).length;
 
   await writeEvidence(info, 'request-budget', {
@@ -167,10 +190,14 @@ test('opening the app and one reply stay within their request budgets', async ({
       paths: tally(opening),
     },
     reply: {
-      count: reply.length,
+      count: all.length,
+      acks,
+      seconds,
+      resets,
+      rest,
       listReads,
       buddyTimer: requests.timed.length,
-      paths: tally(reply),
+      paths: tally(all),
     },
   });
   // The first screen's own reads went first: the list and the open conversation.
@@ -190,8 +217,10 @@ test('opening the app and one reply stay within their request budgets', async ({
   expect(opening.length, JSON.stringify(tally(opening))).toBeLessThanOrEqual(
     OPEN_BUDGET,
   );
-  expect(reply.length, JSON.stringify(tally(reply))).toBeLessThanOrEqual(
-    REPLY_BUDGET,
-  );
+  const reported = JSON.stringify({ acks, seconds, resets, paths: tally(all) });
+  expect(resets, reported).toBeLessThanOrEqual(REPLY_RESET_BUDGET);
+  // One a second while updates flow, and one as each subscription opens.
+  expect(acks, reported).toBeLessThanOrEqual(seconds + resets + 1);
+  expect(rest, reported).toBeLessThanOrEqual(REPLY_BUDGET);
   expect(listReads).toBeLessThanOrEqual(REPLY_LIST_BUDGET);
 });

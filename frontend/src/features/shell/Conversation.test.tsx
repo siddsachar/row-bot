@@ -91,6 +91,7 @@ const mock = vi.hoisted(() => ({
   platformDiscover: vi.fn(),
   drafts: new Map<string, { text: string; attachments: AttachmentView[] }>(),
   setDraft: vi.fn(),
+  draftEdits: new Map<string, number>(),
   upload: vi.fn(),
   attachmentThumbnail: vi.fn(() => new Promise<Blob>(() => undefined)),
   composer: vi.fn(),
@@ -140,6 +141,7 @@ vi.mock('../../runtime', () => {
       getDraft: (id: string) =>
         mock.drafts.get(id) ?? { text: '', attachments: [] },
       setDraft: mock.setDraft,
+      draftEdits: (id: string) => mock.draftEdits.get(id) ?? 0,
       upload: mock.upload,
       attachmentThumbnail: mock.attachmentThumbnail,
       composer: mock.composer,
@@ -249,7 +251,11 @@ beforeEach(() => {
   mock.state.conversations = [];
   mock.state.loadingConversation = false;
   mock.drafts.clear();
-  mock.setDraft.mockImplementation((id, draft) => mock.drafts.set(id, draft));
+  mock.draftEdits.clear();
+  mock.setDraft.mockImplementation((id, draft) => {
+    mock.drafts.set(id, draft);
+    mock.draftEdits.set(id, (mock.draftEdits.get(id) ?? 0) + 1);
+  });
   mock.state.search = null;
   mock.state.activity = [];
   mock.state.handshake.instance_id = crypto.randomUUID();
@@ -1227,6 +1233,55 @@ it.each([
   },
 );
 
+it('keeps a saved answer’s message, shown beside its live row for a moment, once the live row goes', async () => {
+  // Drawn anew, a visual in it would load a second time (main's browser smoke, after #1825).
+  activeConversation();
+  const asked = {
+    id: 'user:submission:asked',
+    message_id: 'asked',
+    role: 'user',
+    blocks: [{ type: 'text', text: 'Draw the water cycle.' }],
+  };
+  const live = {
+    id: 'assistant:live:pass:one',
+    role: 'assistant',
+    blocks: [{ type: 'text', text: 'Drawing it…' }],
+  };
+  const saved = {
+    id: 'assistant:checkpoint:a',
+    message_id: 'a',
+    role: 'assistant',
+    blocks: [{ type: 'text', text: 'Here is the water cycle.' }],
+    live_row_id: live.id,
+  };
+  const show = (rows: object[]) => {
+    mock.state.projection = {
+      rows,
+      generation: null,
+    } as unknown as Snapshot;
+  };
+  show([asked, live]);
+  let rendered!: ReturnType<typeof conversation>;
+  await act(async () => {
+    rendered = conversation();
+  });
+  show([asked, saved, live]);
+  await act(async () => {
+    rendered.rerender(<Conversation onPanel={vi.fn()} />);
+  });
+  const beside = screen
+    .getByText('Here is the water cycle.')
+    .closest('article');
+  expect(beside).not.toBeNull();
+  show([asked, saved]);
+  await act(async () => {
+    rendered.rerender(<Conversation onPanel={vi.fn()} />);
+  });
+  expect(screen.getByText('Here is the water cycle.').closest('article')).toBe(
+    beside,
+  );
+});
+
 it("draws a long turn's first steps once, though they are saved above the rows here", async () => {
   activeConversation();
   const step = (call: string) => ({
@@ -1625,6 +1680,36 @@ it('stays on the latest row when the layout, not the reader, moves the transcrip
   expect(
     screen.getByRole('button', { name: 'Latest messages' }),
   ).toBeInTheDocument();
+});
+
+it('an empty chat taller than its space fades where it hides more, and has no Latest to go to', async () => {
+  idleConversation();
+  vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(
+    function (this: HTMLElement) {
+      return this.classList.contains('transcript') ? 560 : 0;
+    },
+  );
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(
+    function (this: HTMLElement) {
+      return this.classList.contains('transcript') ? 480 : 0;
+    },
+  );
+  await act(async () => {
+    conversation();
+  });
+  expect(screen.getByRole('group', { name: 'Example prompts' })).toBeVisible();
+  const log = screen.getByRole('log');
+  expect(log).toHaveAttribute('data-clipped', 'end');
+  // Halfway down, both edges hide some, and there is no Latest pill to cover
+  // the last suggestion.
+  log.scrollTop = 40;
+  fireEvent.scroll(log);
+  expect(log).toHaveAttribute('data-clipped', 'both');
+  expect(screen.queryByRole('button', { name: 'Latest messages' })).toBeNull();
+  log.scrollTop = 80;
+  fireEvent.scroll(log);
+  expect(log).toHaveAttribute('data-clipped', 'start');
+  expect(screen.queryByRole('button', { name: 'Latest messages' })).toBeNull();
 });
 
 it('preserves an older history position and follows the newest window after leaving history or switching conversation', async () => {
@@ -3106,6 +3191,45 @@ it('keeps what was typed while New chat is on its way out of the open chat and m
   expect(mock.navigate).toHaveBeenLastCalledWith('/conversations/made-1');
   expect(mock.drafts.get('made-1')?.text).toBe('Book the dentist');
   expect(mock.drafts.get('conversation-a')?.text).toBe('Old draft');
+});
+
+it('leaves a draft the open chat read back from the server in that chat when New chat opens another', async () => {
+  idleConversation();
+  let finish!: () => void;
+  mock.intent.mockImplementation(
+    (_target, type, _payload, _revision, commandId) =>
+      type === 'conversation.create'
+        ? new Promise((resolve) => {
+            finish = () =>
+              resolve({
+                command_id: commandId,
+                conversation_id: 'made-1',
+                status: 'completed',
+              });
+          })
+        : Promise.resolve({ command_id: commandId, status: 'accepted' }),
+  );
+  await act(async () => conversation());
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: 'New chat' })),
+  );
+  // After a page load the open chat's saved draft arrives from the server
+  // while the new chat is on its way: nobody typed it here.
+  mock.drafts.set('conversation-a', {
+    text: 'Folder registration draft',
+    attachments: [],
+  });
+  await act(async () => finish());
+
+  expect(mock.navigate).toHaveBeenLastCalledWith('/conversations/made-1');
+  expect(mock.drafts.get('made-1')?.text ?? '').toBe('');
+  expect(mock.drafts.get('conversation-a')?.text).toBe(
+    'Folder registration draft',
+  );
+  expect(mock.setDraft).not.toHaveBeenCalledWith(
+    'conversation-a',
+    expect.anything(),
+  );
 });
 
 it('opens the chat New chat made and nobody used instead of making another', async () => {
@@ -5314,7 +5438,25 @@ it('keeps details the person closed closed when something arrives later (5.6 K1)
   expect(toggle).toHaveAttribute('aria-pressed', 'false');
 });
 
-it('says the details are shown or not only once the chat’s agents have loaded (5.6 K1)', async () => {
+const HELPER_RUNNING = {
+  conversation_id: 'conversation-a',
+  parent_conversation_id: null,
+  items: [
+    {
+      run_id: 'run-1',
+      parent_conversation_id: 'conversation-a',
+      child_conversation_id: 'child-1',
+      name: 'Dates check',
+      status: 'running',
+      summary: '',
+      profile_id: '',
+    },
+  ],
+  next_cursor: null,
+  has_more: false,
+} as unknown as DelegatedActivityView;
+
+it('decides whether the details show as the chat paints, and never opens them after (5.6 K1)', async () => {
   idleConversation();
   localStorage.removeItem('row-bot.context-hidden.v1');
   let loaded: (page: DelegatedActivityView) => void = () => undefined;
@@ -5324,33 +5466,79 @@ it('says the details are shown or not only once the chat’s agents have loaded 
   await act(async () => {
     render(<HostedConversation />);
   });
+  const workspace = document.querySelector('.chat-workspace')!;
   const toggle = screen.getByRole('button', { name: 'Conversation details' });
-  // Still loading: a click now could close details about to show by themselves.
-  expect(toggle).not.toHaveAttribute('aria-pressed');
+  // Known at once: closed, and pressing would open them.
+  expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  expect(toggle).not.toHaveAccessibleDescription();
+  // A helper starts after the chat painted: the column stays where it is, and
+  // the toggle says there is something new.
+  await act(async () => loaded(HELPER_RUNNING));
+  expect(workspace).not.toHaveClass('details-open');
+  expect(
+    screen.getByRole('complementary', {
+      name: 'Conversation details',
+      hidden: true,
+    }),
+  ).not.toBeVisible();
+  expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  expect(toggle).toHaveAccessibleDescription('Something new');
+  // Opened, the dot has done its work.
+  fireEvent.click(toggle);
+  expect(workspace).toHaveClass('details-open');
+  expect(toggle).not.toHaveAccessibleDescription();
+});
+
+it('opens the chat with its details when they showed last time, in its first paint (5.6 K1)', async () => {
+  idleConversation();
+  localStorage.removeItem('row-bot.context-hidden.v1');
+  mock.delegatedPage.mockResolvedValue(HELPER_RUNNING);
+  const first = await act(async () => render(<HostedConversation />));
+  const toggle = () =>
+    screen.getByRole('button', { name: 'Conversation details' });
+  // First time this session: closed, with the dot.
+  expect(toggle()).toHaveAccessibleDescription('Something new');
+  first.unmount();
+  // Opened again, before its helpers are read: open from the start.
+  mock.delegatedPage.mockImplementation(
+    () => new Promise<DelegatedActivityView>(() => undefined),
+  );
   await act(async () => {
-    loaded({
-      conversation_id: 'conversation-a',
-      parent_conversation_id: null,
-      items: [
-        {
-          run_id: 'run-1',
-          parent_conversation_id: 'conversation-a',
-          child_conversation_id: 'child-1',
-          name: 'Dates check',
-          status: 'running',
-          summary: '',
-          profile_id: '',
-        },
-      ],
-      next_cursor: null,
-      has_more: false,
-    } as unknown as DelegatedActivityView);
+    render(<HostedConversation />);
   });
-  // A helper is working: the details show by themselves, and say so.
-  expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  expect(document.querySelector('.chat-workspace')).toHaveClass('details-open');
   expect(
     screen.getByRole('complementary', { name: 'Conversation details' }),
   ).toBeVisible();
+  expect(toggle()).toHaveAttribute('aria-pressed', 'true');
+});
+
+it('closes remembered details that hold nothing any more once they load (5.6 K1)', async () => {
+  idleConversation();
+  localStorage.removeItem('row-bot.context-hidden.v1');
+  sessionStorage.setItem(
+    'row-bot.details-shown.v1',
+    JSON.stringify([['conversation-a', true]]),
+  );
+  let loaded: (page: DelegatedActivityView) => void = () => undefined;
+  mock.delegatedPage.mockImplementation(
+    () => new Promise<DelegatedActivityView>((resolve) => (loaded = resolve)),
+  );
+  await act(async () => {
+    render(<HostedConversation />);
+  });
+  const workspace = document.querySelector('.chat-workspace')!;
+  expect(workspace).toHaveClass('details-open');
+  await act(async () =>
+    loaded({
+      ...HELPER_RUNNING,
+      items: [],
+    } as unknown as DelegatedActivityView),
+  );
+  expect(workspace).not.toHaveClass('details-open');
+  expect(
+    screen.getByRole('button', { name: 'Conversation details' }),
+  ).not.toHaveAccessibleDescription();
 });
 
 const row = (

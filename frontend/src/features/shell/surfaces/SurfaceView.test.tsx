@@ -491,6 +491,36 @@ it('shows a column of amounts as the file wrote them, and heads an untitled char
   expect(screen.queryByText(/^Rent: /)).toBeNull();
 });
 
+it('heads an untitled chart of several series with nothing its legend already says (I2)', () => {
+  const { container } = render(
+    <OverlayProvider>
+      <TranscriptBlocks
+        blocks={[
+          surface({
+            components: [
+              { id: 'root', component: 'Column', children: ['chart'] },
+              {
+                id: 'chart',
+                component: 'Chart',
+                kind: 'bar',
+                x: ['January', 'February'],
+                series: [
+                  { name: '2025', values: [120, 110] },
+                  { name: '2026', values: [130, 95] },
+                ],
+              },
+            ],
+          }),
+        ]}
+        conversationId="conversation-s"
+        messageId="reply-1"
+      />
+    </OverlayProvider>,
+  );
+  expect(container.querySelector('.rich-block-title')).toBeEmptyDOMElement();
+  expect(screen.queryByText('2025, 2026')).toBeNull();
+});
+
 it("doesn't repeat the surface's title over a chart of the same name (R30)", () => {
   const { container } = render(
     <OverlayProvider>

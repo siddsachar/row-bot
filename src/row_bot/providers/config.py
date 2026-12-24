@@ -172,6 +172,7 @@ def save_provider_config(config: dict[str, Any], path: pathlib.Path | str | None
 
 def write_provider_metadata(target: pathlib.Path, payload: dict[str, Any]) -> None:
     """Publish provider-owned JSON under the caller's canonical writer admission."""
+    target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile("w", delete=False, dir=target.parent, encoding="utf-8") as tmp:
         json.dump(payload, tmp, indent=2)
         tmp.write("\n")
