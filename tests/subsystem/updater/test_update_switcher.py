@@ -453,3 +453,34 @@ def test_the_next_start_after_a_restart_row_bot_made_says_so_once(tmp_path, monk
     assert switcher.RESTART_REASON_KEY not in install_layout.read_state(layout.root).extra
     monkeypatch.setattr(startup_state, "_app_initiated", None)  # the launch after that
     assert startup_state.last_exit_was_app_initiated() is False
+
+
+def test_the_launcher_verifying_and_the_app_taking_its_restart_marker_never_undo_each_other(tmp_path, monkeypatch):
+    """After Restart now the launcher clears ``pending_verification`` in the moments the app it started takes the
+    restart marker, each from the ``state.json`` it read. Neither write may undo the other: the update stays
+    verified and the marker stays taken (the background-update rehearsal waited 120 s for a lost verification)."""
+    import threading
+
+    layout = _ready(tmp_path)
+    switcher.switch_to_ready(layout, restart_reason="update")
+    running = _running(layout)
+    read = install_layout.read_state
+    launcher: list = []
+
+    def app_reads_then_launcher_verifies(root):
+        state = read(root)
+        if not launcher:  # the app has read state.json; the launcher sees /readyz answer now
+            thread = threading.Thread(target=install_layout.mark_verified, args=(running,))
+            launcher.append(thread)
+            thread.start()
+            thread.join(timeout=0.5)
+        return state
+
+    monkeypatch.setattr(install_layout, "read_state", app_reads_then_launcher_verifies)
+    assert switcher.consume_restart_reason(running) == "update"
+    launcher[0].join(timeout=15)
+    assert not launcher[0].is_alive()
+
+    state = read(layout.root)
+    assert state.active == "5.2.1" and state.pending_verification is False
+    assert switcher.RESTART_REASON_KEY not in state.extra

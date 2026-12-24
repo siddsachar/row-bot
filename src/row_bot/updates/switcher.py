@@ -164,31 +164,32 @@ def switch_to_ready(
     """
     if not layout.self_updating or layout.root is None:
         raise SwitchError("this install does not update itself")
-    state = install_layout.load_state(layout.root, layout.kind)
-    if state is None or not state.ready:
-        raise SwitchError("no update is ready")
-    version = str(state.ready.get("version") or "")
-    if expected is not None and version != expected:
-        raise SwitchError(f"{version or 'nothing'} is ready, not {expected}")
-    if version == state.active or not runnable_version(layout, version):
-        raise SwitchError(f"{version} cannot be started")
-    old = state.active
-    state.previous = old
-    state.active = version
-    state.ready = None
-    state.pending_verification = True
-    state.unverified_launches = 0
-    state.extra.pop("verified_at", None)
-    # Who switched what, so a later start can tell a rollback of this switch.
-    state.extra["switched_at"] = _now_iso()
-    state.extra["switched_from"] = old
-    state.extra["switched_to"] = version
-    _set_restart_reason(state, restart_reason, version)
-    if layout.kind is InstallKind.MACOS and layout.seed and layout.version:
-        state.extra[SEED_VERSION_KEY] = layout.version
-    install_layout.write_state(layout.root, state)
-    if layout.kind is InstallKind.LINUX:
-        install_layout.set_linux_current(layout.root, version)
+    with install_layout.state_lock(layout.root):
+        state = install_layout.load_state(layout.root, layout.kind)
+        if state is None or not state.ready:
+            raise SwitchError("no update is ready")
+        version = str(state.ready.get("version") or "")
+        if expected is not None and version != expected:
+            raise SwitchError(f"{version or 'nothing'} is ready, not {expected}")
+        if version == state.active or not runnable_version(layout, version):
+            raise SwitchError(f"{version} cannot be started")
+        old = state.active
+        state.previous = old
+        state.active = version
+        state.ready = None
+        state.pending_verification = True
+        state.unverified_launches = 0
+        state.extra.pop("verified_at", None)
+        # Who switched what, so a later start can tell a rollback of this switch.
+        state.extra["switched_at"] = _now_iso()
+        state.extra["switched_from"] = old
+        state.extra["switched_to"] = version
+        _set_restart_reason(state, restart_reason, version)
+        if layout.kind is InstallKind.MACOS and layout.seed and layout.version:
+            state.extra[SEED_VERSION_KEY] = layout.version
+        install_layout.write_state(layout.root, state)
+        if layout.kind is InstallKind.LINUX:
+            install_layout.set_linux_current(layout.root, version)
     logger.info("Switched the install from %s to %s; it starts at the next launch", old, version)
     return version
 
@@ -231,25 +232,26 @@ def rollback(layout: InstallLayout, *, restart_reason: str | None = None) -> str
     """Repair: make ``previous`` active again (it starts at the next launch)."""
     if not layout.self_updating or layout.root is None:
         raise SwitchError("this install does not update itself")
-    state = install_layout.load_state(layout.root, layout.kind)
-    if state is None or not state.previous or state.previous == state.active:
-        raise SwitchError("there is no earlier version to go back to")
-    target = state.previous
-    if not runnable_version(layout, target):
-        raise SwitchError(f"{target} is no longer installed")
-    failed = state.active
-    state.active = target
-    state.previous = failed
-    state.ready = None
-    # The earlier version ran before; if it no longer starts, the launcher
-    # comes back to this one after two tries.
-    state.pending_verification = True
-    state.unverified_launches = 0
-    state.last_rollback = {"from": failed, "to": target, "at": _now_iso(), "reason": "repair"}
-    _set_restart_reason(state, restart_reason, target)
-    install_layout.write_state(layout.root, state)
-    if layout.kind is InstallKind.LINUX:
-        install_layout.set_linux_current(layout.root, target)
+    with install_layout.state_lock(layout.root):
+        state = install_layout.load_state(layout.root, layout.kind)
+        if state is None or not state.previous or state.previous == state.active:
+            raise SwitchError("there is no earlier version to go back to")
+        target = state.previous
+        if not runnable_version(layout, target):
+            raise SwitchError(f"{target} is no longer installed")
+        failed = state.active
+        state.active = target
+        state.previous = failed
+        state.ready = None
+        # The earlier version ran before; if it no longer starts, the launcher
+        # comes back to this one after two tries.
+        state.pending_verification = True
+        state.unverified_launches = 0
+        state.last_rollback = {"from": failed, "to": target, "at": _now_iso(), "reason": "repair"}
+        _set_restart_reason(state, restart_reason, target)
+        install_layout.write_state(layout.root, state)
+        if layout.kind is InstallKind.LINUX:
+            install_layout.set_linux_current(layout.root, target)
     return target
 
 
@@ -257,10 +259,11 @@ def clear_restart_reason(layout: InstallLayout) -> None:
     """The relaunch didn't happen: the person's own restart is a normal start."""
     if not layout.self_updating or layout.root is None:
         return
-    state = install_layout.read_state(layout.root)
-    if state is not None and RESTART_REASON_KEY in state.extra:
-        state.extra.pop(RESTART_REASON_KEY, None)
-        install_layout.write_state(layout.root, state)
+    with install_layout.state_lock(layout.root):
+        state = install_layout.read_state(layout.root)
+        if state is not None and RESTART_REASON_KEY in state.extra:
+            state.extra.pop(RESTART_REASON_KEY, None)
+            install_layout.write_state(layout.root, state)
 
 
 def consume_restart_reason(
@@ -275,11 +278,13 @@ def consume_restart_reason(
     current = layout or install_layout.detect()
     if not current.self_updating or current.root is None:
         return None
-    state = install_layout.read_state(current.root)
-    if state is None or RESTART_REASON_KEY not in state.extra:
-        return None
-    marker = state.extra.pop(RESTART_REASON_KEY, None)
-    install_layout.write_state(current.root, state)
+    # The launcher clears pending_verification in the same moments: under the lock neither undoes the other.
+    with install_layout.state_lock(current.root):
+        state = install_layout.read_state(current.root)
+        if state is None or RESTART_REASON_KEY not in state.extra:
+            return None
+        marker = state.extra.pop(RESTART_REASON_KEY, None)
+        install_layout.write_state(current.root, state)
     if not isinstance(marker, dict) or marker.get("reason") not in RESTART_REASONS:
         return None
     if marker.get("version") != current.version:

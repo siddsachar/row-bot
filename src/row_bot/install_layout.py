@@ -30,6 +30,7 @@ The module uses the standard library only, so it also runs as a script
 from __future__ import annotations
 
 import argparse
+import contextlib
 import copy
 import hashlib
 import json
@@ -40,11 +41,12 @@ import re
 import shutil
 import sys
 import tempfile
+import threading
 import time
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Iterator, Mapping
 
 #: The Python launcher exits with this code to mean "start me again": the
 #: native launcher re-reads ``state.json`` and starts the active version.
@@ -373,6 +375,85 @@ def write_state(root: Path, state: InstallState, *, attempts: int = 40) -> None:
         raise
 
 
+STATE_LOCK_FILE = ".updates/state.lock"  # removed with .updates by every uninstaller
+STATE_LOCK_WAIT_SECONDS = 10.0
+_state_lock_held = threading.local()
+
+
+@contextlib.contextmanager
+def state_lock(root: Path, *, wait: float = STATE_LOCK_WAIT_SECONDS) -> Iterator[None]:
+    """Hold ``R/.updates/state.lock`` while reading, changing and writing ``state.json``.
+
+    The launcher (clearing ``pending_verification``) and the app it started
+    (taking the restart marker, switching, staging) change the file at the
+    same moments, each from what it read: without the lock one write undid the
+    other. Held with ``msvcrt.locking`` / ``fcntl.flock`` across processes and
+    threads, waited for up to *wait* seconds; after that the change goes ahead
+    unlocked rather than block a start. Nested use in one thread is a no-op.
+    """
+    if getattr(_state_lock_held, "depth", 0):
+        _state_lock_held.depth += 1
+        try:
+            yield
+        finally:
+            _state_lock_held.depth -= 1
+        return
+    handle = None
+    try:
+        path = Path(root) / STATE_LOCK_FILE
+        path.parent.mkdir(parents=True, exist_ok=True)
+        handle = path.open("a+b")
+        handle.seek(0, 2)
+        if handle.tell() == 0:
+            handle.write(b"\0")
+            handle.flush()
+        deadline = time.monotonic() + wait
+        while True:
+            try:
+                handle.seek(0)
+                if os.name == "nt":
+                    import msvcrt
+
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    logger.warning("state.json stayed locked for %.0fs; changing it anyway", wait)
+                    handle.close()
+                    handle = None
+                    break
+                time.sleep(0.02)
+    except OSError:
+        logger.debug("Could not lock state.json", exc_info=True)
+        if handle is not None:
+            handle.close()
+        handle = None
+    _state_lock_held.depth = 1
+    try:
+        yield
+    finally:
+        _state_lock_held.depth = 0
+        if handle is not None:
+            try:
+                handle.seek(0)
+                if os.name == "nt":
+                    import msvcrt
+
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass
+            finally:
+                handle.close()
+
+
 def linux_current_version(root: Path) -> str | None:
     """The release the Linux ``current`` link points at."""
     link = Path(root) / LINUX_CURRENT_LINK
@@ -500,15 +581,16 @@ def mark_verified(layout: InstallLayout) -> bool:
     """Clear ``pending_verification`` because the running version became ready."""
     if not layout.self_updating or layout.root is None or layout.version is None:
         return False
-    state = load_state(layout.root, layout.kind)
-    if state is None or state.active != layout.version:
-        return False
-    if not state.pending_verification and state.unverified_launches == 0:
-        return False
-    state.pending_verification = False
-    state.unverified_launches = 0
-    state.extra["verified_at"] = _now_iso()
-    write_state(layout.root, state)
+    with state_lock(layout.root):
+        state = load_state(layout.root, layout.kind)
+        if state is None or state.active != layout.version:
+            return False
+        if not state.pending_verification and state.unverified_launches == 0:
+            return False
+        state.pending_verification = False
+        state.unverified_launches = 0
+        state.extra["verified_at"] = _now_iso()
+        write_state(layout.root, state)
     return True
 
 
@@ -682,15 +764,17 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
     if args.command == "begin-launch":
-        state = load_state(args.root, args.kind)
-        if state is None:
-            return 1
-        updated, failed = begin_launch(state, runnable=lambda version: version_runnable(args.root, args.kind, version))
-        if failed and args.kind is InstallKind.LINUX:
-            set_linux_current(args.root, updated.active)
-        on_disk = read_state(args.root)
-        if on_disk is None or on_disk.to_dict() != updated.to_dict():
-            write_state(args.root, updated)
+        with state_lock(args.root):
+            state = load_state(args.root, args.kind)
+            if state is None:
+                return 1
+            updated, failed = begin_launch(
+                state, runnable=lambda version: version_runnable(args.root, args.kind, version))
+            if failed and args.kind is InstallKind.LINUX:
+                set_linux_current(args.root, updated.active)
+            on_disk = read_state(args.root)
+            if on_disk is None or on_disk.to_dict() != updated.to_dict():
+                write_state(args.root, updated)
         if failed:
             print(f"rolled back from {failed} to {updated.active}", file=sys.stderr)
         print(f"{updated.active} {1 if updated.pending_verification else 0}")
