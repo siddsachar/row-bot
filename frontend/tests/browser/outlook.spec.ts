@@ -4,18 +4,19 @@ import { fixtureHeaders } from './surface-helpers';
 import { composer, dismissNotices, newConversation } from './unified-helpers';
 
 /*
- * N10 · Outlook through your own Microsoft app, and B398 · Microsoft 365
- * asks for its tenant. The fixture seeds Outlook's states in an in-memory
+ * N10 · Outlook through your own Microsoft app; Microsoft 365, which Row-Bot
+ * can't sign in to yet; and B398 · an app that asks for a tenant. The fixture seeds Outlook's states in an in-memory
  * keychain; a sign-in from another device gets a fixed code that is never
  * answered; the approval cards are written by the real Outlook card writer;
- * Microsoft 365's Registry check answers with the catalog's own record (or as
- * removed). Nothing reaches Microsoft or the Registry. Each test resets.
+ * the tenant app's Registry check answers with the catalog's own record (or as
+ * removed), at a host of the fixture's own. Nothing reaches Microsoft or the Registry. Each test resets.
  */
 
 const PHONE = { width: 390, height: 844 };
 const DESKTOP = { width: 1280, height: 900 };
 const OUTLOOK = `/app-v2/settings/apps/item?id=${encodeURIComponent('builtin:account:microsoft')}&edit=1`;
-const WORK_IQ = `/app-v2/settings/apps/item?id=${encodeURIComponent('mcp:official:com.microsoft/workiq-admintools@1.0.0')}`;
+const MICROSOFT_365 = '/app-v2/settings/apps/microsoft-365';
+const TENANT_APP = `/app-v2/settings/apps/item?id=${encodeURIComponent('mcp:official:com.microsoft/workiq-admintools@1.0.0')}`;
 const ADDRESS = 'you@yourdomain.com';
 
 async function views(page: Page, info: TestInfo, name: string) {
@@ -182,15 +183,35 @@ test('an event that invites people asks first, with its time, attendees and plac
   await expect(card).toHaveCount(0);
 });
 
-test('Microsoft 365 asks for its tenant ID, and a step that fails says what failed (B398)', async ({
+test('Microsoft 365 says Row-Bot can’t sign in to it yet, offers no Connect, and opens Outlook instead', async ({
+  page,
+}, info) => {
+  await seed(page, '/__n10_fixture/outlook/none');
+  await page.goto(MICROSOFT_365);
+  // Its plan's own answer, then the way that does work.
+  await expect(
+    page.getByText("Row-Bot can't sign in to this app yet.").first(),
+  ).toBeVisible();
+  await expect(
+    page.getByText(/For your mail and calendar, use Outlook/),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: /^(Connect|Sign in|Continue)/ }),
+  ).toHaveCount(0);
+  await everywhere(page, info, 'm365-cannot-sign-in');
+  await page.getByRole('link', { name: 'Open Outlook' }).click();
+  await expect(
+    page
+      .getByRole('region', { name: 'Connect Outlook' })
+      .getByRole('button', { name: 'Sign in with Microsoft' }),
+  ).toBeEnabled();
+});
+
+test('an app that needs a tenant ID asks for it, and a step that fails says what failed (B398)', async ({
   page,
 }, info) => {
   await seed(page, '/__n10_fixture/registry/same');
-  await page.goto('/app-v2/settings/apps/microsoft-365');
-  await expect(
-    page.getByText(/Needs a Microsoft 365 admin to turn on Work IQ/).first(),
-  ).toBeVisible();
-  await page.goto(WORK_IQ);
+  await page.goto(TENANT_APP);
   await page.getByRole('button', { name: 'Connect', exact: true }).click();
   const consent = page.getByRole('dialog');
   await consent.getByRole('button', { name: 'Connect', exact: true }).click();
@@ -214,7 +235,7 @@ test('Microsoft 365 asks for its tenant ID, and a step that fails says what fail
   await seed(page, '/__n10_fixture/reset');
 
   await seed(page, '/__n10_fixture/registry/removed');
-  await page.goto(WORK_IQ);
+  await page.goto(TENANT_APP);
   await page.getByRole('button', { name: 'Connect', exact: true }).click();
   await page
     .getByRole('dialog')
