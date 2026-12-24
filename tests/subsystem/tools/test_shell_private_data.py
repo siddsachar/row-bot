@@ -326,11 +326,13 @@ def container(tmp_path, monkeypatch, reload_for_data_dir):
     return shell_tool, tools, data, workspace
 
 
-def test_in_the_container_the_default_workspace_is_the_agents(container):
+def test_in_the_container_the_default_workspace_is_the_agents(container, monkeypatch):
     """A hosted Row-Bot's file tools write its own workspace, and the shell may name it."""
     from row_bot.data_paths import is_private_data_path
 
     shell_tool, tools, _data, workspace = container
+    # Auto, a new chat's level: a new file in the workspace is saved without asking (#1822).
+    monkeypatch.setattr("row_bot.tools.approval_gate.current_approval_mode", lambda: "auto")
 
     written = tools["workspace_write_file"].invoke({"file_path": "primes.py", "text": "print(2)\n"})
 
@@ -370,11 +372,12 @@ def test_a_sandbox_in_the_container_never_gets_the_real_workspace(container, mon
     assert not is_private_data_path(box / "notes.md")
 
 
-def test_a_sandboxs_made_up_files_are_read_and_copied_out_without_asking_but_nothing_else_of_it(
+def test_a_sandboxs_made_up_files_are_read_and_copied_out_like_the_workspace_but_nothing_else_of_it(
         shell, reload_for_data_dir, monkeypatch):
-    """SB6: a sandbox's workspace and media are read and copied from like the workspace at every level, even
-    Block; its settings, chats and sign-ins stay private, however the path climbs or links there, and changing its
-    files asks as elsewhere."""
+    """SB6: a sandbox's workspace and media are read like the workspace at every level, even Block, and copied
+    out as a workspace file is copied (#1822: a new file, saved unasked under Auto and refused under Block); its
+    settings, chats and sign-ins stay private, however the path climbs or links there, and changing its files asks
+    as elsewhere."""
     tools, approval_gate, workspace, _sibling = _file_tools(shell, reload_for_data_dir)
     _shell_tool, _registry, home = shell
     box = home / ".row-bot" / "sandboxes" / "box-0123abcd"
@@ -393,10 +396,15 @@ def test_a_sandboxs_made_up_files_are_read_and_copied_out_without_asking_but_not
     assert "Dear customer" in tools["workspace_read_file"].invoke({"file_path": str(box / "workspace" / "outbox" / "reply.txt")})
     assert "made-up media" in tools["workspace_read_file"].invoke({"file_path": str(box / "data" / "media" / "notes.txt")})
     assert "reply.txt" in tools["workspace_find"].invoke({"path": str(box / "workspace" / "outbox")})
-    tools["workspace_copy_file"].invoke({"source_path": str(box / "workspace" / "outbox" / "reply.txt"),
-                                         "destination_path": "From the sandbox/reply.txt"})
+    copy = {"source_path": str(box / "workspace" / "outbox" / "reply.txt"),
+            "destination_path": "From the sandbox/reply.txt"}
+    assert "this chat is on Block" in tools["workspace_copy_file"].invoke(copy)
+    assert not (workspace / "From the sandbox" / "reply.txt").exists()
+    monkeypatch.setattr(approval_gate, "current_approval_mode", lambda: "auto")
+    tools["workspace_copy_file"].invoke(copy)
     assert (workspace / "From the sandbox" / "reply.txt").read_text(encoding="utf-8") == "Dear customer"
     assert asked == [], "made-up files ask nothing"
+    monkeypatch.setattr(approval_gate, "current_approval_mode", lambda: "block")
 
     prefixed = box / "workspace-old"
     prefixed.mkdir()
