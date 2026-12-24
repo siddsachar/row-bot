@@ -276,7 +276,7 @@ def back_up_and_wait(token: str) -> dict:
     return {**record, "folder": _folder_words()}
 
 
-def backup_room():
+def backup_room() -> disk_space.Shortfall | None:
     """The ``disk_space.Shortfall`` a backup into the Backups folder would hit now, or None (nothing is made)."""
     root = _workspace()
     if root is None:

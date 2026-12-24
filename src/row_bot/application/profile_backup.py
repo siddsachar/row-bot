@@ -27,10 +27,13 @@ import zipfile
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path, PurePosixPath
-from typing import Iterable
+from typing import TYPE_CHECKING, Iterable
 
 from row_bot import file_replace, profile_restore
 from row_bot.profile_restore import SECRET_ENTRIES, SECRET_NAMES, is_outside, kept_in_place, outside_profile
+
+if TYPE_CHECKING:
+    from row_bot.disk_space import Shortfall
 
 FORMAT = "row-bot-backup"
 FORMAT_VERSION = 1
@@ -206,7 +209,7 @@ def _size(path: Path) -> int:
         return 0
 
 
-def room(data_dir: Path, destination: Path, *, outside: Iterable[Path] = ()):
+def room(data_dir: Path, destination: Path, *, outside: Iterable[Path] = ()) -> Shortfall | None:
     """None when the disk holding *destination* has room for a backup of the profile now, else the
     ``disk_space.Shortfall``: at most the profile's own size, since the archive is compressed, plus the margin."""
     from row_bot import disk_space
