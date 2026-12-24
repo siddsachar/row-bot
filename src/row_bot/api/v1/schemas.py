@@ -11491,6 +11491,9 @@ class TranscriptRow(WireModel):
     tool_call_ids: list[str] = Field(default_factory=list, max_length=256)
     tool_call_id: str = Field(default="", max_length=256)
     tool_calls_ref: str | None = Field(default=None, max_length=256)
+    # A saved answer that replaced a live row this session: that row's id, so a client keeps the answer in its
+    # place as it settles. Absent on a row read in afresh (and from servers before 5.6).
+    live_row_id: str | None = Field(default=None, max_length=1024)
     render_revision: Revision | None = None
     content_status: Literal["inline", "lazy", "oversized"] | None = None
     content_ref: str | None = Field(default=None, max_length=256)

@@ -6483,6 +6483,7 @@ export type TranscriptRow = {
   "id": string;
   "kept_out"?: Array<KeptOut>;
   "linked_from"?: LinkedFrom | null;
+  "live_row_id"?: string | null;
   "message_id"?: string | null;
   "mid_turn"?: boolean;
   "note"?: "continuation" | "agent_task" | "agent_guidance" | "page" | "surface" | "personal_model_fallback" | "linked" | "backup_model" | "watch" | null;
@@ -22291,6 +22292,7 @@ const wireDefs: Record<string, any> = {
 "id": {"maxLength":1024,"minLength":1,"title":"Id","type":"string"},
 "kept_out": {"items":{"$ref":"#/$defs/KeptOut"},"maxItems":8,"title":"Kept Out","type":"array"},
 "linked_from": {"anyOf":[{"$ref":"#/$defs/LinkedFrom"},{"type":"null"}],"default":null},
+"live_row_id": {"anyOf":[{"maxLength":1024,"type":"string"},{"type":"null"}],"default":null,"title":"Live Row Id"},
 "message_id": {"anyOf":[{"maxLength":256,"type":"string"},{"type":"null"}],"default":null,"title":"Message Id"},
 "mid_turn": {"default":false,"title":"Mid Turn","type":"boolean"},
 "note": {"anyOf":[{"enum":["agent_guidance","agent_task","backup_model","continuation","linked","page","personal_model_fallback","surface","watch"],"type":"string"},{"type":"null"}],"default":null,"title":"Note"},

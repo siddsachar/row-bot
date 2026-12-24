@@ -1612,6 +1612,19 @@
           ],
           "default": null
         },
+        "live_row_id": {
+          "anyOf": [
+            {
+              "maxLength": 1024,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Live Row Id"
+        },
         "message_id": {
           "anyOf": [
             {

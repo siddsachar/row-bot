@@ -940,3 +940,22 @@ export function answerStreaming(
     BigInt(last.render_revision) > BigInt(latest.event.projection_revision)
   );
 }
+
+/**
+ * Each message's key. A saved answer takes the key of the live row it
+ * replaced, as the server says (`live_row_id`), so it is not drawn anew as it
+ * settles: what it shows (a playing video, a selection) stays. Its own ID
+ * when that key is taken.
+ */
+export function messageKeys(items: readonly TranscriptItem[]): string[] {
+  const ids = new Set(items.map((item) => item.row.id));
+  const used = new Set<string>();
+  return items.map(({ row }) => {
+    const key =
+      row.live_row_id && !ids.has(row.live_row_id) && !used.has(row.live_row_id)
+        ? row.live_row_id
+        : row.id;
+    used.add(key);
+    return key;
+  });
+}
