@@ -317,6 +317,38 @@ test('fix sign-in after stopping half way', async ({ page, context }, info) => {
   ).toBeVisible();
 });
 
+test('a sign-in allowed only in part says so, and signing in again allows more', async ({
+  page,
+  context,
+}, info) => {
+  await seed(page, '/__p5_fixture/apps');
+  const asked = 'pages:read pages:write comments:read';
+  for (const granted of ['pages:read comments:read', asked])
+    await seed(
+      page,
+      `/__p5_fixture/apps/grant?${new URLSearchParams({ asked, granted })}`,
+    );
+  await openApps(page, context, '/app-v2/settings/apps/asana');
+  const dialog = page.getByRole('dialog');
+  await page.getByRole('button', { name: 'Connect', exact: true }).click();
+  await approveSignIn(context, page, () =>
+    dialog.getByRole('button', { name: 'Connect', exact: true }).click(),
+  );
+  await dialog.getByRole('button', { name: 'Allow', exact: true }).click();
+  await expect(page.getByText('Not allowed: Pages write')).toBeVisible();
+  await checkLayout(page, info, 'apps-sign-in-part');
+  await approveSignIn(context, page, () =>
+    page.getByRole('button', { name: 'Sign in again to allow more' }).click(),
+  );
+  await expect(page.getByText('Not allowed: Pages write')).toHaveCount(0);
+  const allowed = page.locator('summary', {
+    hasText: 'Allowed when you signed in',
+  });
+  await expect(allowed).toContainText('3');
+  await allowed.click();
+  await expect(page.getByText('Pages write', { exact: true })).toBeVisible();
+});
+
 test('add a skill turns it on and Try it only drafts', async ({
   page,
   context,
