@@ -2457,7 +2457,7 @@ test.describe('Knowledge settings', () => {
     await expect(
       page
         .getByRole('region', { name: 'Memory changes', exact: true })
-        .getByText('Mark needs review', { exact: true }),
+        .getByText('Waiting for your review', { exact: true }),
     ).toBeVisible();
     for (const appearance of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme: appearance });

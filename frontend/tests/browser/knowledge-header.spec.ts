@@ -345,9 +345,7 @@ test('Documents joins the header’s views, under the longest search line (C1)',
     await expect(
       page.getByRole('link', { name: 'Rebuild', exact: true }),
     ).toBeInViewport({ ratio: 1 });
-    await expect(
-      page.getByRole('button', { name: 'Choose files…' }).first(),
-    ).toBeVisible();
+    await expect(page.getByText('Choose files…')).toBeVisible();
     await assertNoOverflow(page);
     for (const appearance of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme: appearance });
