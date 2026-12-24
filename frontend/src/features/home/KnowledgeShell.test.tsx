@@ -297,6 +297,59 @@ describe('knowledge exploration', () => {
     ).toBeChecked();
   });
 
+  it('a narrow list takes the legend’s room, and Filters shows and hides types there', async () => {
+    let resize = (_width: number) => {};
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(private readonly callback: ResizeObserverCallback) {}
+        observe(target: Element) {
+          if (target.className !== 'knowledge-stage') return;
+          resize = (width) =>
+            this.callback(
+              [{ contentRect: { width } } as ResizeObserverEntry],
+              this as unknown as ResizeObserver,
+            );
+        }
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    onTestFinished(() => void vi.unstubAllGlobals());
+    const user = userEvent.setup();
+    render(<KnowledgeHome {...props()} />);
+    const types = () => screen.queryByRole('group', { name: 'Memory types' });
+    act(() => resize(712));
+    expect(types()).toBeInTheDocument(); // The map keeps its legend.
+
+    await user.click(screen.getByRole('radio', { name: 'List' }));
+    expect(types()).toBeNull();
+    const filters = await openFilters(user);
+    const fact = within(filters).getByRole('button', {
+      name: 'Fact, 1 memory',
+    });
+    await user.click(fact);
+    expect(fact).toHaveAttribute('aria-pressed', 'false');
+    expect(listedMemories()).toEqual(['User', 'Quiet preference']);
+    await user.click(
+      within(filters).getByRole('button', { name: 'Show all types' }),
+    );
+    expect(listedMemories()).toHaveLength(3);
+    await user.click(fact);
+    await user.keyboard('{Escape}');
+
+    // Room again: the legend is back, with the same type still hidden.
+    act(() => resize(1100));
+    expect(
+      within(types()!).getByRole('button', { name: 'Fact, 1 memory' }),
+    ).toHaveAttribute('aria-pressed', 'false');
+    expect(
+      within(await openFilters(user)).queryByRole('group', {
+        name: 'Memory types',
+      }),
+    ).toBeNull();
+  });
+
   it('search suggests memories by name, then description, and Enter opens the best match', async () => {
     const user = userEvent.setup();
     const loadDetail = vi.fn(async (id: string) => detail(id));

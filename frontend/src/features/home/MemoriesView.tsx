@@ -1,4 +1,4 @@
-import { useMemo, useState, type RefObject } from 'react';
+import { useEffect, useMemo, useState, type RefObject } from 'react';
 import * as Popover from '@radix-ui/react-popover';
 import {
   ListFilter,
@@ -272,13 +272,70 @@ export function useMemoryFilters(
 
 export type MemoryFilterState = ReturnType<typeof useMemoryFilters>;
 
+/** Narrower than this, the list needs the room the type legend takes. */
+const LEGEND_ROOM = 900;
+
+/** Whether the stage is too narrow for the list and the type legend. */
+export function useNarrowStage(stage: HTMLElement | null) {
+  const [narrow, setNarrow] = useState(false);
+  useEffect(() => {
+    if (!stage || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(([entry]) => {
+      const width = entry?.contentRect.width ?? 0;
+      if (width > 0) setNarrow(width < LEGEND_ROOM);
+    });
+    observer.observe(stage);
+    return () => observer.disconnect();
+  }, [stage]);
+  return narrow;
+}
+
+/** One switch per type with its count: the legend's, and the narrow list's. */
+function TypeSwitches({ filters }: { filters: MemoryFilterState }) {
+  const { typeCounts, hiddenTypes } = filters;
+  return (
+    <>
+      {typeCounts.map(([type, count]) => {
+        const shown = !hiddenTypes.has(type);
+        return (
+          <button
+            key={type}
+            type="button"
+            className="knowledge-legend-item"
+            aria-pressed={shown}
+            aria-label={`${humanizeToken(type)}, ${plural(count, 'memory', 'memories')}`}
+            title={shown ? 'Hide this type' : 'Show this type'}
+            onClick={() => filters.toggleType(type)}
+          >
+            <TypeDot type={type} />
+            <span className="knowledge-legend-name">{humanizeToken(type)}</span>
+            <span className="knowledge-legend-count">{count}</span>
+          </button>
+        );
+      })}
+      {hiddenTypes.size > 0 && (
+        <button
+          type="button"
+          className="knowledge-legend-reset"
+          onClick={filters.showAllTypes}
+        >
+          Show all types
+        </button>
+      )}
+    </>
+  );
+}
+
 /** The Filters button and its popover: you, orphans, source, status, type. */
 export function MemoryFilters({
   filters,
   sources,
+  types = false,
 }: {
   filters: MemoryFilterState;
   sources: readonly string[];
+  /** Show and hide types here, where the legend has no room. */
+  types?: boolean;
 }) {
   const { filtered, loadedCounts, active } = filters;
   return (
@@ -383,6 +440,15 @@ export function MemoryFilters({
               ))}
             </Select>
           </label>
+          {types && filters.typeCounts.length > 0 && (
+            <div
+              className="knowledge-filter-types"
+              role="group"
+              aria-label="Memory types"
+            >
+              <TypeSwitches filters={filters} />
+            </div>
+          )}
           {filtered && (
             <Button className="small" onClick={filters.clearFilters}>
               Show everything
@@ -419,6 +485,7 @@ export default function MemoriesView({
   announce,
   scopedOut,
   onShowEverything,
+  typesInFilters = false,
 }: {
   snapshot: KnowledgeGraphSnapshot;
   view: 'graph' | 'list';
@@ -443,9 +510,10 @@ export default function MemoriesView({
   scopedOut: boolean;
   /** Leave the scope: show every memory. */
   onShowEverything: () => void;
+  /** The list needs the legend's room; Filters shows and hides types instead. */
+  typesInFilters?: boolean;
 }) {
-  const { visibleNodes, visibleIds, typeCounts, hiddenTypes, filtered } =
-    filters;
+  const { visibleNodes, visibleIds, typeCounts, filtered } = filters;
   const { project } = filters;
   const allNodes = snapshot.nodes;
   const allEdges = snapshot.edges;
@@ -505,41 +573,13 @@ export default function MemoriesView({
             </Button>
           </div>
         ))}
-      {typeCounts.length > 0 && (
+      {typeCounts.length > 0 && !typesInFilters && (
         <div
           className="knowledge-legend"
           role="group"
           aria-label="Memory types"
         >
-          {typeCounts.map(([type, count]) => {
-            const shown = !hiddenTypes.has(type);
-            return (
-              <button
-                key={type}
-                type="button"
-                className="knowledge-legend-item"
-                aria-pressed={shown}
-                aria-label={`${humanizeToken(type)}, ${plural(count, 'memory', 'memories')}`}
-                title={shown ? 'Hide this type' : 'Show this type'}
-                onClick={() => filters.toggleType(type)}
-              >
-                <TypeDot type={type} />
-                <span className="knowledge-legend-name">
-                  {humanizeToken(type)}
-                </span>
-                <span className="knowledge-legend-count">{count}</span>
-              </button>
-            );
-          })}
-          {hiddenTypes.size > 0 && (
-            <button
-              type="button"
-              className="knowledge-legend-reset"
-              onClick={filters.showAllTypes}
-            >
-              Show all types
-            </button>
-          )}
+          <TypeSwitches filters={filters} />
         </div>
       )}
       {view === 'graph' && graphStatus === 'ready' && (
