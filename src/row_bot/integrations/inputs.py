@@ -100,13 +100,14 @@ def label(text: str, keep: tuple[str, ...] = ()) -> str:
 
 def declaration(key: str, *, target: str, name: str, label: str = "", description: str = "", secret: bool = False,
                 required: bool = False, default: str = "", choices: list | tuple = (), help_url: str = "",
-                format: str = "string", flag: str = "") -> dict:
+                format: str = "string", flag: str = "", choice_labels: list | tuple = ()) -> dict:
     """One declared input. ``flag`` is a named argument's own word (``--region``), dropped with an empty value. A
     reviewed recipe may add ``choice_labels``: what each of its ``choices`` is called ("EU" for "api.eu")."""
     return {"key": key, "label": (label or name or key)[:128], "description": description[:512], "secret": bool(secret),
             "required": bool(required), "target": target, "name": name[:128], "default": "" if secret else str(default)[:1024],
             "choices": [str(choice)[:256] for choice in choices][:64], "help_url": help_url[:2048],
-            "format": format if format in {"string", "number", "boolean", "filepath"} else "string", "flag": flag[:128]}
+            "format": format if format in {"string", "number", "boolean", "filepath"} else "string", "flag": flag[:128],
+            **({"choice_labels": [str(choice)[:256] for choice in choice_labels][:64]} if choice_labels else {})}
 
 
 def check(declared: object) -> list[dict]:

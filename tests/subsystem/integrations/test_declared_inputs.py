@@ -496,3 +496,29 @@ def test_an_app_connected_from_the_registry_is_one_card_and_never_asked_for_its_
     assert detail["entry"]["installed"] and detail["entry"]["id"] != "mcp:curated:elevenlabs-mcp"
     assert not plan or not any(step["type"] == "inputs" for step in plan["steps"])
     assert [way["id"] for way in detail["about"]["ways"]] == [detail["entry"]["id"]]  # Yours, not a second one to set up.
+
+
+def test_an_account_name_and_its_region_are_asked_for_together():
+    declared = inputs.check([
+        inputs.declaration("site", target="url_variable", name="site", label="Site", description="", required=True),
+        inputs.declaration("region", target="url_variable", name="region", label="Region", description="", required=True,
+                           default="mcp", choices=["mcp", "mcp.eu"], choice_labels=["US", "EU"])])
+    install = {"transport": "streamable_http", "url": "https://{site}.{region}.example.com/mcp", "inputs": declared}
+    inputs.check_url(install["url"], declared)
+    assert declared[1]["choice_labels"] == ["US", "EU"]
+    filled = inputs.resolve({**install, "input_values": {"site": "acme", "region": "mcp.eu"}}, {}, partial=True)
+    assert filled["url"] == "https://acme.mcp.eu.example.com/mcp"
+    with pytest.raises(inputs.InputError):
+        inputs.values(declared, {"site": "acme", "region": "evil"})
+
+
+def test_two_vendors_whose_regions_are_whole_hosts_stay_two_apps():
+    """Both addresses are ``https://{region}/mcp``: a choice between each vendor's own hosts."""
+    from row_bot.integrations import sources
+
+    def install(*hosts):
+        return {"transport": "streamable_http", "url": "https://{region}/mcp", "inputs": [inputs.declaration(
+            "region", target="url_variable", name="region", label="Region", description="", required=True, default=hosts[0], choices=list(hosts))]}
+    one, two = install("mcp.one.example.com", "mcp.one.example.org"), install("mcp.two.example.com", "mcp.two.example.org")
+    assert sources.mcp_identity(one) != sources.mcp_identity(two)
+    assert sources.mcp_identity(one) == sources.mcp_identity({"transport": "streamable_http", "url": "https://mcp.one.example.com/mcp"})

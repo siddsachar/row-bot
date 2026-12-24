@@ -40,7 +40,7 @@ Each way is one server the vendor itself publishes. Its recipe, every host it an
 | `kind` | `hosted`, `local`, `account` or `channel`. |
 | `endpoint`, `regions` | A hosted way's https address, and `{"label", "endpoint"}` for each region when there are several, the default first. |
 | `also` | Other addresses of the default region, such as the one the vendor's Registry record gives. A connection there is the same way, but nobody is asked to choose it. |
-| `read_endpoint` | The vendor's own address that can only look things up, when it has one. |
+| `read_endpoint` | The vendor's own address that can only look things up, when it has one. It must be a separate path or host: one that differs only in its query (`?readonly=true`) is refused. |
 | `package` | A local way's reference, such as `npm:@vendor/server`. |
 | `recipe` | The id of the recipe that connects it. Without one, Row-Bot knows the way but doesn't offer it. |
 | `name`, `summary`, `docs_url` | Its own name, line and documentation, when the app has more than one way worth telling apart. |

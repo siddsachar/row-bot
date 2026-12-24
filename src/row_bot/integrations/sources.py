@@ -18,7 +18,7 @@ import time
 from urllib.parse import parse_qsl, urlsplit
 
 from row_bot.hosting import on_server
-from row_bot.integrations import apps, facts, icons, index
+from row_bot.integrations import apps, facts, icons, index, inputs
 from row_bot.integrations.safe import public_url
 
 
@@ -159,7 +159,9 @@ def mcp_identity(install: dict | None, version: str = "", registry: str = "", *,
         fixed += sorted(["?" + name, value] for name, value in parse_qsl(parts.query) if "{" not in value)
         suffix = "#" + hashlib.sha256(json.dumps(fixed).encode()).hexdigest()[:12] if fixed else ""
         suffix += "#own-client" if own_client else ""
-        return f"mcp:endpoint:{install.get('transport', '')}:{parts.hostname.lower()}{parts.path.rstrip('/') or '/'}{suffix}"
+        # A choice between whole hosts is known by the first: two vendors' ``https://{region}/mcp`` are not one server.
+        host = next(iter(inputs.named_hosts(parts.hostname, install.get("inputs") or [])), parts.hostname)
+        return f"mcp:endpoint:{install.get('transport', '')}:{host.lower()}{parts.path.rstrip('/') or '/'}{suffix}"
     refs = apps.recipe_refs(install)
     if refs:
         return "mcp:" + refs[0] + ("@" + version if version else "")

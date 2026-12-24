@@ -30,8 +30,9 @@ def region_address(way: apps.Way) -> tuple[str, dict]:
     suffix = "" if len(shared) < 2 or suffix in hosts or inputs.public_suffix(suffix) else "." + suffix
     found = inputs.declaration("region", target="url_variable", name="region", label="Where your account is",
                                description="Each region is a separate address with its own accounts.", required=True,
-                               default=hosts[0].removesuffix(suffix), choices=[host.removesuffix(suffix) for host in hosts])
-    return "https://{region}" + suffix + rests.pop(), {**found, "choice_labels": [region.label for region in way.regions]}
+                               default=hosts[0].removesuffix(suffix), choices=[host.removesuffix(suffix) for host in hosts],
+                               choice_labels=[region.label for region in way.regions])
+    return "https://{region}" + suffix + rests.pop(), found
 
 
 def _install(app: apps.App, way: apps.Way) -> dict[str, Any]:

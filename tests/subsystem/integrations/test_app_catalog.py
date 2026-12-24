@@ -180,6 +180,7 @@ LOCAL = {"kind": "local", "auth": "api_key", "package": "npm:@example/mcp", "rev
     [{**HOSTED, "regions": [{"label": "EU", "endpoint": "https://eu.example.test/mcp"}]}],  # The default comes first.
     [{**HOSTED, "scopes": [{"name": "make", "label": "Make", "reads": True, "spends": True}]}],
     [{**HOSTED, "scopes": [{"name": "make", "label": ""}]}],
+    [{**HOSTED, "read_endpoint": "https://mcp.example.test/mcp?readonly=true"}],  # The full address would pass for it.
     [{**HOSTED, "client": "anyone"}],
     [{**HOSTED, "reviewed": "last week"}],
     [{**HOSTED, "surprise": True}],

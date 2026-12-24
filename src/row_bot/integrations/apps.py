@@ -204,6 +204,8 @@ def _valid_ways(app: App) -> bool:
                 or len(set(names)) != len(names) or not all(scope.name and 0 < len(scope.label) <= 128 for scope in way.scopes)
                 or any(scope.reads and scope.spends for scope in way.scopes) or type(way.lead) is not bool or type(way.makes) is not bool
                 or any(not re.fullmatch(r"[A-Za-z0-9_-]{3,128}", tool) for scope in way.scopes for tool in scope.tools)
+                # A read-only address that differs only in its query can't be told from the full one.
+                or (way.read_endpoint and _place(way.read_endpoint) in map(_place, (way.endpoint, *(r.endpoint for r in way.regions), *way.also)))
                 or (way.lead and (way.lifecycle not in ("active", "beta") or way.audience != "person"))
                 or (way.lifecycle in ENDED and not (way.successor or way.note))
                 or (way.successor and way.successor not in known - set(way.refs()))
