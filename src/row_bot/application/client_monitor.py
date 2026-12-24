@@ -488,8 +488,10 @@ def _app_problems() -> list[dict[str, Any]]:
         if item.get("lifecycle") != "installed" or words is None or _bounded(str(item["id"]), 64) in listed:
             continue
         name = str((item.get("app") or {}).get("name") or item["name"])
-        detail = next((str(b["message"]) for b in item.get("blockers", ()) if b.get("message")),
-                      "It can't be used until this is fixed.")
+        first = next((b for b in item.get("blockers", ()) if b.get("message")), None)
+        detail = str(first["message"]) if first else "It can't be used until this is fixed."
+        if first and first.get("code") in {"change_unconfirmed", "configuration_recovery"} and item.get("kind") in {"mcp", "skill"}:
+            detail = f"Row-Bot couldn't confirm your last change to {name}. Open it to check."
         item_id = str(item["id"])
         # Its page with its fix (a sign-in, its key) started at once.
         href = f"/settings/apps/item?id={item_id}&fix=1" if _APP_ID.fullmatch(item_id) else "/settings/apps"
