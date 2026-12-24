@@ -10,6 +10,7 @@ import { Button, type MenuAction } from '../../ui/primitives';
 import { useOverlay } from '../../ui/overlays';
 import { useRuntime } from '../../runtime';
 import { useBackgroundReady } from '../../shell-settled';
+import { VaultLeaves } from './vault-leaves';
 import './forget-by-source.css';
 
 const memories = (count: number) =>
@@ -111,6 +112,7 @@ export function ForgetReviewDetails({
             : `${unrecorded} memories saved by Row-Bot before 5.6 don’t record their chat.`}
         </p>
       )}
+      <VaultLeaves leaves={review.vault} gone="forgotten" />
     </div>
   );
 }

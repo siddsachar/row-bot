@@ -1,0 +1,48 @@
+import type { KnowledgeMaintenanceReview } from '../../api/types';
+
+type Leaves = NonNullable<KnowledgeMaintenanceReview['vault']>;
+
+const named = (names: readonly string[], count: number) =>
+  names.join(', ') +
+  (count > names.length ? ` and ${count - names.length} more` : '');
+
+/**
+ * What of the wiki vault stays when these memories go, said before the person
+ * confirms: only when something does, and by name.
+ */
+export function VaultLeaves({
+  leaves,
+  gone,
+}: {
+  leaves?: Leaves | null;
+  /** What the dialog calls the memories' text once they go. */
+  gone: 'forgotten' | 'deleted';
+}) {
+  if (!leaves) return null;
+  const { notes, unsynced, whole } = leaves;
+  return (
+    <>
+      {notes.length > 0 && (
+        <p>
+          Notes you added to these wiki articles are kept in “{leaves.folder}”
+          in your vault until you delete them:{' '}
+          {named(notes, leaves.notes_count)}.
+        </p>
+      )}
+      {unsynced.length > 0 && (
+        <p>
+          These wiki articles have edits you haven’t synced, so they stay in
+          your vault with the {gone} text until you delete them:{' '}
+          {named(unsynced, leaves.unsynced_count)}.
+        </p>
+      )}
+      {whole.length > 0 && (
+        <p>
+          Row-Bot can’t tell your notes from the {gone} text in its copies of
+          these wiki articles, so the copies stay in your vault until you delete
+          them in Settings › Memory: {named(whole, leaves.whole_count)}.
+        </p>
+      )}
+    </>
+  );
+}

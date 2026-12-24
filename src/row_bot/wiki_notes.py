@@ -31,6 +31,8 @@ _HEADER = re.compile(r"<!--\s*(?:Auto-generated|Managed) by (?:Row-Bot|Thoth)[^>
 _CONNECTIONS = re.compile(r"^## Connections[ \t]*$", re.MULTILINE)
 _HEADING = re.compile(r"#{1,6}\s")
 _LIST_ITEM = re.compile(r"\s*(?:[-*+]|\d+[.)])\s|\s{2,}\S|\t")
+# How Row-Bot writes a connection. A person may write a line that looks the same.
+LINK = re.compile(r"- [^\s\[]+ → \[\[[^\]]+\]\]|- \[\[[^\]]+\]\] → [^\s\[]+")
 _LINK_LABEL = re.compile(r"\[\[(?:[^\]|]*\|)?([^\]]*)\]\]")
 
 # Why a sync leaves an article as it is.
@@ -256,3 +258,36 @@ def read(text: str, *, subjects: Collection[str], description: str, links: Colle
         return rest.strip(), OwnText(own, above)
     lead, below = _own_links(rest[section.end():].removeprefix("\n"), exact, known, strict)
     return rest[:section.start()].strip(), OwnText(own, above, lead, below)
+
+
+def read_copy(text: str) -> tuple[OwnText, list[str]]:
+    """The person's own text in a copy that nothing was recorded about (kept before 5.6), and the lines that may be
+    theirs or Row-Bot's connections. Raises :class:`NotTaken` when the memory's text can't be told apart from it.
+
+    A sync before 5.6 took the title's text up to Connections into the memory, so that part is the memory's.
+    """
+    parts = split_article(text)
+    if parts is None:
+        raise NotTaken(UNREADABLE)
+    front, body = parts
+    subject = next((_value(block) for name, block in detail_blocks(front) if name == "subject"), "")
+    headings = list(_CONNECTIONS.finditer(body))
+    after = body[headings[0].end():] if headings else body
+    links = [line for line in after.split("\n") if LINK.fullmatch(line.strip())]
+    # Two such headings, one with no connection under it, or connections with none: whose text is whose is a guess.
+    if len(headings) > 1 or bool(headings) != bool(links):
+        raise NotTaken(CONNECTION)
+    own = read(text, subjects=[str(subject)], description="", links=links, details=None, strict=False)[1]
+    return own, [line.strip() for line in links]
+
+
+def notes_file(subject: str, own: OwnText, unsure: Collection[str] = ()) -> str:
+    """The person's own text as a file of its own, once the memory is gone."""
+    parts = [f"# Your notes from “{' '.join(str(subject).split())}”",
+             *(part for part in (own.above, own.lead, own.below) if part)]
+    if own.details:
+        parts += ["## Properties you added", "\n".join(f"    {line}" for line in own.details.split("\n"))]
+    if unsure:
+        parts += ["## Lines that may be yours", "Row-Bot can't tell whether you wrote these or it did.",
+                  "\n".join(unsure)]
+    return "\n\n".join(parts) + "\n"

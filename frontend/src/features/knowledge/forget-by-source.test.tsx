@@ -151,6 +151,7 @@ it('counts what Row-Bot learned from the chat first, forgets it reviewed, and Un
   expect(confirm).toHaveTextContent(
     'A copy is kept for 30 days so you can bring them back, then it’s deleted.',
   );
+  expect(confirm).not.toHaveTextContent('your vault');
   const listed = within(confirm).getByRole('list', {
     name: 'Memories to forget',
   });
@@ -396,5 +397,36 @@ it('leaves the dates out while a wrong clock makes them nonsense', async () => {
   );
   expect(await screen.findByRole('alertdialog')).toHaveTextContent(
     'The 7 memories forgotten from this chat can’t be brought back after this.',
+  );
+});
+
+it('says before a forget which notes and files stay in the vault, only when some do', async () => {
+  const io = controllerFor(
+    review({
+      vault: {
+        folder: 'Kept notes',
+        notes: ['Budget', 'Rent'],
+        notes_count: 3,
+        unsynced: ['Bank'],
+        unsynced_count: 1,
+        whole: ['Tax'],
+        whole_count: 1,
+      },
+    }),
+  );
+  show(io.controller);
+  await userEvent.click(screen.getByRole('button', { name: 'Chat menu' }));
+  await userEvent.click(
+    await screen.findByRole('menuitem', { name: /^Forget what Row-Bot/ }),
+  );
+  const confirm = await screen.findByRole('alertdialog');
+  expect(confirm).toHaveTextContent(
+    'Notes you added to these wiki articles are kept in “Kept notes” in your vault until you delete them: Budget, Rent and 1 more.',
+  );
+  expect(confirm).toHaveTextContent(
+    /edits you haven’t synced, so they stay in your vault with the forgotten text until you delete them: Bank\./,
+  );
+  expect(confirm).toHaveTextContent(
+    /can’t tell your notes from the forgotten text.*until you delete them in Settings › Memory: Tax\./,
   );
 });

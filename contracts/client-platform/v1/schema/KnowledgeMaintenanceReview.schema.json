@@ -45,6 +45,73 @@
       ],
       "title": "KnowledgeForgetSource",
       "type": "object"
+    },
+    "KnowledgeVaultLeaves": {
+      "additionalProperties": false,
+      "description": "What of the wiki vault stays when the reviewed memories go, by name: a person's own notes (in ``folder``),\narticles with edits no sync took, and those with a copy whose text can't be told apart.",
+      "properties": {
+        "folder": {
+          "maxLength": 64,
+          "title": "Folder",
+          "type": "string"
+        },
+        "notes": {
+          "items": {
+            "maxLength": 512,
+            "type": "string"
+          },
+          "maxItems": 5,
+          "title": "Notes",
+          "type": "array"
+        },
+        "notes_count": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "title": "Notes Count",
+          "type": "integer"
+        },
+        "unsynced": {
+          "items": {
+            "maxLength": 512,
+            "type": "string"
+          },
+          "maxItems": 5,
+          "title": "Unsynced",
+          "type": "array"
+        },
+        "unsynced_count": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "title": "Unsynced Count",
+          "type": "integer"
+        },
+        "whole": {
+          "items": {
+            "maxLength": 512,
+            "type": "string"
+          },
+          "maxItems": 5,
+          "title": "Whole",
+          "type": "array"
+        },
+        "whole_count": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "title": "Whole Count",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "folder",
+        "notes",
+        "unsynced",
+        "whole",
+        "notes_count",
+        "unsynced_count",
+        "whole_count"
+      ],
+      "title": "KnowledgeVaultLeaves",
+      "type": "object"
     }
   },
   "additionalProperties": false,
@@ -149,6 +216,17 @@
       "minimum": 0,
       "title": "Unrecorded Count",
       "type": "integer"
+    },
+    "vault": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/KnowledgeVaultLeaves"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     }
   },
   "required": [

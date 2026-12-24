@@ -1,0 +1,543 @@
+"""Forget takes the memory's own text out of the vault after its 30 days; what the person wrote stays theirs.
+
+Run through the reviewed Forget and Undo commands the dialogs use, never by calling the clean-up's parts.
+"""
+from __future__ import annotations
+
+import json
+import os
+import time
+from hashlib import sha256
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+
+from tests.integration.wiki_vault.test_own_text import NOTE, OWN_TEXT, _before_56, _edit
+
+pytestmark = [pytest.mark.integration, pytest.mark.subsystem, pytest.mark.platform]
+
+TEXT = "Ada keeps the harbour records and has plenty to say."
+LATER = "Ada moved the harbour records to the new office."
+
+
+@pytest.fixture
+def ada(wiki_stack, tmp_path, monkeypatch, reload_for_data_dir):
+    """Ada, learned in a chat and connected to Bob, with a published article."""
+    from row_bot import tasks
+    from row_bot.application import knowledge_commands
+
+    monkeypatch.setattr(tasks, "_DB_PATH", str(tmp_path / "tasks.db"))
+    monkeypatch.setattr(tasks, "_SCHEMA_READY_PATH", None)
+    wiki, kg = wiki_stack["wiki_vault"], wiki_stack["kg"]
+    # As in the app, each change exports by itself; only the search index stays out of it.
+    for name in ("_upsert_index", "_remove_from_index", "rebuild_index"):
+        monkeypatch.setattr(kg, name, lambda *args, **kwargs: None)
+    kg._skip_reindex = False
+    wiki.set_enabled(True)
+    bob = kg.save_entity("person", "Bob", "Bob looks after the boats down at the harbour.")
+    entity = _learned(kg, "Ada", TEXT)
+    kg.add_relation(entity["id"], bob["id"], "knows")
+    wiki.export_entity(bob)
+    path = wiki.export_entity(entity)
+    return {**wiki_stack, "id": entity["id"], "bob": bob["id"], "path": path, "api": knowledge_commands}
+
+
+def _learned(kg, subject, text):
+    return kg.save_entity("person", subject, text, properties={
+        "status": "active", "source_thread_id": "chat-a", "source_context": {"kind": "thread", "thread_id": "chat-a"}})
+
+
+def _sync(ada):
+    return ada["wiki_vault"].sync_article(ada["id"], ada["path"])
+
+
+def _with_note(ada, where="a section below Connections"):
+    _edit(ada, OWN_TEXT[where])
+    assert _sync(ada) is None
+
+
+def _learn_more(ada, text=LATER):
+    """Something newer replaces the article, so an older copy of it is put aside."""
+    ada["kg"].update_entity(ada["id"], text)
+    assert ada["wiki_vault"].export_entity_projection(ada["kg"].get_entity(ada["id"])).complete
+
+
+def _review(ada, action="knowledge.forget_source"):
+    payload = {"catalog_revision": "0" * 64, "targets": [], "source": {"kind": "chat", "id": "chat-a"}}
+    if action == "knowledge.delete_all":
+        from row_bot import knowledge_views
+        payload = {"catalog_revision": knowledge_views.list_saved_entities(limit=1).revision, "targets": []}
+    return ada["api"].read_knowledge_maintenance_review(action, payload, validate=lambda: None)
+
+
+def _run(ada, reviewed):
+    command = {"command_id": str(uuid4()), "type": reviewed["action"], "payload": {
+        "catalog_revision": reviewed["catalog_revision"], "targets": [], "action_digest": reviewed["action_digest"],
+        "review_id": "test-review", **({"source": reviewed["source"]} if "source" in reviewed else {})}}
+    receipt = ada["api"].execute_knowledge_maintenance_command(
+        command, owner_id="owner", key=command["command_id"], validate=lambda: None,
+        validate_review=lambda command, review: None)
+    assert receipt["status"] == "completed", receipt
+    return command["command_id"]
+
+
+def _forget(ada):
+    return _run(ada, _review(ada))
+
+
+def _undo(ada, command_id):
+    return ada["api"].undo_forget_source(command_id=command_id, validate=lambda: None)
+
+
+def _thirty_days_later(vault):
+    """The sweep that runs while Row-Bot does, over a vault whose copies are 40 days old."""
+    from row_bot import kept_copies
+
+    then = time.time() - 40 * 86400
+    for path in (vault / "wiki" / ".row-bot-recovery").iterdir():
+        os.utime(path, (then, then))
+    kept_copies.sweep()
+
+
+def _holding(vault, words):
+    """Every file under the vault with any of these words in it, or in its name."""
+    return sorted(path.relative_to(vault).as_posix() for path in vault.rglob("*") if path.is_file()
+                  and any(word.encode("utf-8") in path.read_bytes() for word in words))
+
+
+def _notes(ada):
+    return {path.name: path.read_text(encoding="utf-8") for path in (ada["vault"] / "Kept notes").glob("*")}
+
+
+@pytest.mark.parametrize("where", OWN_TEXT)
+def test_the_memorys_text_goes_after_thirty_days_and_the_notes_stay(ada, where):
+    _with_note(ada, where)
+    _learn_more(ada)
+    reviewed = _review(ada)
+    assert reviewed["vault"] == {"notes": ["Ada"], "unsynced": [], "whole": [], "notes_count": 1,
+                                 "unsynced_count": 0, "whole_count": 0, "folder": "Kept notes"}
+
+    _run(ada, reviewed)
+
+    [(name, text)] = _notes(ada).items()
+    assert name == "Ada.md" and text.count(NOTE) == 1
+    assert "harbour records" not in text and "knows" not in text
+    assert _holding(ada["vault"], [TEXT, LATER])  # Its copy waits its 30 days.
+    _thirty_days_later(ada["vault"])
+    assert _holding(ada["vault"], [TEXT, LATER, "harbour records"]) == []
+    assert _notes(ada) == {name: text}
+
+
+def test_without_notes_nothing_is_said_or_kept(ada):
+    _learn_more(ada)
+    assert _review(ada)["vault"] is None
+
+    _forget(ada)
+    _thirty_days_later(ada["vault"])
+
+    assert _notes(ada) == {} and _holding(ada["vault"], [TEXT, LATER]) == []
+
+
+def test_a_short_memorys_text_leaves_the_list_of_its_kind(ada):
+    ada["kg"].update_entity(ada["id"], "Likes kippers.")
+    ada["wiki_vault"].export_entity(ada["kg"].get_entity(ada["id"]))
+    index = ada["vault"] / "wiki" / "person" / "_index.md"
+    assert "Likes kippers." in index.read_text(encoding="utf-8")
+
+    _forget(ada)
+
+    assert "kippers" not in index.read_text(encoding="utf-8")
+    _thirty_days_later(ada["vault"])
+    assert _holding(ada["vault"], ["kippers", TEXT]) == []
+
+
+@pytest.mark.parametrize("where", OWN_TEXT)
+def test_undo_puts_the_notes_back_in_the_article(ada, where):
+    _with_note(ada, where)
+    _learn_more(ada)
+    before = ada["path"].read_text(encoding="utf-8")
+
+    command_id = _forget(ada)
+    assert not ada["path"].exists() and _notes(ada)
+    _undo(ada, command_id)
+
+    assert ada["path"].read_text(encoding="utf-8") == before
+    assert _notes(ada) == {}
+
+
+def test_a_notes_file_the_person_changed_stays_after_an_undo(ada):
+    _with_note(ada)
+    command_id = _forget(ada)
+    file = ada["vault"] / "Kept notes" / "Ada.md"
+    file.write_text(file.read_text(encoding="utf-8") + "\nAnd the ferry.\n", encoding="utf-8")
+
+    _undo(ada, command_id)
+
+    assert NOTE in ada["path"].read_text(encoding="utf-8")
+    assert "And the ferry." in file.read_text(encoding="utf-8")
+
+
+def test_a_note_deleted_after_an_undo_does_not_come_back_at_the_next_forget(ada):
+    _with_note(ada)
+    _undo(ada, _forget(ada))
+    text = ada["path"].read_text(encoding="utf-8")
+    _edit(ada, lambda text: text[:text.index("## My notes")])
+    assert NOTE in text and _sync(ada) is None
+
+    _forget(ada)
+    _thirty_days_later(ada["vault"])
+
+    assert _notes(ada) == {} and _holding(ada["vault"], [NOTE, TEXT]) == []
+
+
+def test_an_edited_article_no_sync_took_is_named_and_never_brings_the_memory_back(ada):
+    wiki, kg = ada["wiki_vault"], ada["kg"]
+    _edit(ada, OWN_TEXT["a section below Connections"])
+    edited = ada["path"].read_bytes()
+    reviewed = _review(ada)
+    assert reviewed["vault"]["unsynced"] == ["Ada"] and reviewed["vault"]["notes"] == []
+
+    _run(ada, reviewed)
+
+    assert ada["path"].read_bytes() == edited and _notes(ada) == {}
+    assert _sync(ada) == "forgotten"
+    assert wiki.rebuild_vault()["complete"]
+    kg.repair_projections()
+    _thirty_days_later(ada["vault"])
+    assert kg.get_entity(ada["id"]) is None and ada["path"].read_bytes() == edited
+    # Row-Bot doesn't read it either: it said it won't recall what was forgotten.
+    assert wiki.search_vault("harbour records") == [] and wiki.read_article("Ada") is None
+    assert [hit["title"] for hit in wiki.search_vault("boats")] == ["Bob"]
+    assert _holding(ada["vault"], [TEXT]) == ["wiki/person/Ada.md"]  # Nowhere else.
+
+    ada["path"].unlink()  # The person deletes it: no copy of it is left behind.
+    _thirty_days_later(ada["vault"])
+    assert _holding(ada["vault"], [TEXT, NOTE]) == []
+
+
+def test_an_undo_makes_an_edited_article_syncable_again(ada):
+    _edit(ada, OWN_TEXT["a section below Connections"])
+    _undo(ada, _forget(ada))
+
+    assert ada["wiki_vault"].search_vault("harbour records")
+    assert _sync(ada) is None
+    assert NOTE in ada["path"].read_text(encoding="utf-8")
+
+
+def _copy_from_before_56(ada, change=None):
+    """Ada's article as a 5.5 sync left it in recovery, its memory deleted since."""
+    _edit(ada, change or OWN_TEXT["a section below Connections"])
+    assert _sync(ada) is None
+    _learn_more(ada)
+    _before_56(ada)
+    ada["path"].write_text(ada["path"].read_text(encoding="utf-8").replace(NOTE, ""), encoding="utf-8")
+    ada["path"].unlink()  # Its export had dropped the notes, and 5.5 retired it.
+    conn = ada["kg"]._get_conn()
+    conn.execute("DELETE FROM entities WHERE id=?", (ada["id"],))
+    conn.commit()
+    conn.close()
+
+
+def test_a_copy_from_before_56_is_split_once_its_memory_is_gone(ada):
+    _copy_from_before_56(ada)
+
+    _thirty_days_later(ada["vault"])
+
+    [text] = _notes(ada).values()
+    assert text.count(NOTE) == 1 and "- call first" in text
+    # Nothing says who wrote a line that looks like Row-Bot's connection: it is shown, not dropped.
+    assert "Lines that may be yours" in text and "- knows → [[Bob]]" in text
+    assert _holding(ada["vault"], [TEXT, LATER]) == []
+
+
+@pytest.mark.parametrize("change", [
+    lambda text: f"{text}\n## Connections\n\n{NOTE}\n",
+    lambda text: text.replace("\n# Ada", "\n#Ada").replace("subject:", "about:") + NOTE,
+], ids=["two Connections headings", "no title"])
+def test_a_copy_that_cannot_be_split_stays_whole_and_is_listed(ada, change):
+    _copy_from_before_56(ada)
+    folder = ada["vault"] / "wiki" / ".row-bot-recovery"
+    copies = {path: change(path.read_text(encoding="utf-8")) for path in folder.glob("*.retained")
+              if NOTE in path.read_text(encoding="utf-8")}
+    for copy, text in copies.items():
+        copy.write_text(text, encoding="utf-8")
+        sidecar = copy.with_suffix(".json")
+        sidecar.write_text(json.dumps({**json.loads(sidecar.read_text(encoding="utf-8")),
+                                       "expected_hash": sha256(copy.read_bytes()).hexdigest()}), encoding="utf-8")
+
+    _thirty_days_later(ada["vault"])
+
+    assert copies and all(copy.read_text(encoding="utf-8") == text for copy, text in copies.items())
+    assert not any(NOTE in text for text in _notes(ada).values())
+    items = [item for item in ada["wiki_vault"].kept_notes() if item.whole]
+    assert {(item.name, item.file) for item in items} == {("Ada", copy.name) for copy in copies}
+    assert all(ada["wiki_vault"].delete_kept_notes(item.id) for item in items)
+    assert _holding(ada["vault"], [TEXT, NOTE]) == []
+
+
+def test_a_notes_file_that_cannot_be_written_leaves_every_copy(ada, monkeypatch):
+    wiki = ada["wiki_vault"]
+    _with_note(ada)
+    write = wiki._write_notes
+
+    def full(*args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(wiki, "_write_notes", full)
+    _forget(ada)
+    _thirty_days_later(ada["vault"])
+    assert any(name.endswith(".retained") for name in _holding(ada["vault"], [NOTE]))
+
+    monkeypatch.setattr(wiki, "_write_notes", write)
+    _thirty_days_later(ada["vault"])
+    assert _holding(ada["vault"], [NOTE]) == ["Kept notes/Ada.md", "wiki/.row-bot-ownership.json"]
+
+
+def test_deleting_a_notes_file_takes_the_notes_from_the_copies_too(ada):
+    wiki = ada["wiki_vault"]
+    _with_note(ada)
+    command_id = _forget(ada)
+    [item] = wiki.kept_notes()
+    assert (item.name, item.folder, item.whole) == ("Ada", "Kept notes", False)
+
+    assert wiki.delete_kept_notes(item.id) is True
+
+    assert _holding(ada["vault"], [NOTE, TEXT]) == [] and wiki.kept_notes() == []
+    assert wiki.delete_kept_notes(item.id) is False
+    _undo(ada, command_id)  # The memory still comes back; the notes they deleted don't.
+    text = ada["path"].read_text(encoding="utf-8")
+    assert TEXT in text and NOTE not in text
+
+
+def test_a_notes_file_never_takes_the_name_of_another(ada):
+    theirs = ada["vault"] / "Kept notes" / "Ada.md"
+    theirs.parent.mkdir()
+    theirs.write_text("My own page.", encoding="utf-8")
+    _with_note(ada)
+
+    _forget(ada)
+
+    assert theirs.read_text(encoding="utf-8") == "My own page."
+    assert NOTE in _notes(ada)["Ada (2).md"]
+
+
+def test_delete_all_keeps_the_notes_alone(ada):
+    _with_note(ada)
+    _learn_more(ada)
+    reviewed = _review(ada, "knowledge.delete_all")
+    assert reviewed["vault"]["notes"] == ["Ada"]
+
+    _run(ada, reviewed)
+
+    assert _holding(ada["vault"], [TEXT, LATER, "looks after the boats"]) == []
+    assert NOTE in _notes(ada)["Ada.md"]
+
+
+def test_the_copies_can_go_today(ada):
+    _with_note(ada)
+    _forget(ada)
+    assert _holding(ada["vault"], [TEXT])
+
+    assert ada["wiki_vault"].copies_left([ada["id"]]) == ada["wiki_vault"].CopiesLeft([], [], [])
+    assert ada["wiki_vault"].delete_copies_now([ada["id"]]) == ada["wiki_vault"].CopiesLeft([], [], [])
+
+    assert _holding(ada["vault"], [TEXT]) == [] and NOTE in _notes(ada)["Ada.md"]
+
+
+def test_a_copy_that_cannot_go_today_is_told_apart_from_one_that_stays(ada, monkeypatch):
+    wiki = ada["wiki_vault"]
+    _with_note(ada)
+    _learn_more(ada)
+    _forget(ada)
+    with monkeypatch.context() as held:
+        unlink = Path.unlink
+
+        def in_use(path, *args, **kwargs):
+            if path.suffix == ".retained":
+                raise PermissionError("open in another app")
+            return unlink(path, *args, **kwargs)
+
+        held.setattr(Path, "unlink", in_use)
+        left = wiki.delete_copies_now([ada["id"]])
+    assert (left.stay, left.failed, left.away) == ([], ["Ada"], [])
+    assert _holding(ada["vault"], [TEXT])
+
+    assert wiki.delete_copies_now([ada["id"]]) == wiki.CopiesLeft([], [], [])
+    assert _holding(ada["vault"], [TEXT]) == []
+
+
+def test_a_copy_that_cannot_be_split_is_named_before_it_is_kept_today(ada):
+    wiki = ada["wiki_vault"]
+    _copy_from_before_56(ada)
+    for copy in (ada["vault"] / "wiki" / ".row-bot-recovery").glob("*.retained"):
+        if NOTE in copy.read_text(encoding="utf-8"):
+            copy.write_text(copy.read_text(encoding="utf-8") + "\nedited\n", encoding="utf-8")
+    before = {path: path.read_bytes() for path in ada["vault"].rglob("*") if path.is_file()}
+
+    named = wiki.copies_left([ada["id"]])
+
+    assert named == wiki.CopiesLeft(["Ada"], [], [])
+    assert before == {path: path.read_bytes() for path in ada["vault"].rglob("*") if path.is_file()}
+    assert wiki.delete_copies_now([ada["id"]]) == named
+
+
+def test_a_memory_saved_again_keeps_its_copies(ada):
+    _with_note(ada)
+    command_id = _forget(ada)
+    _undo(ada, command_id)
+    before = _holding(ada["vault"], [TEXT])
+
+    assert ada["wiki_vault"].delete_copies_now([ada["id"]]) == ada["wiki_vault"].CopiesLeft([], [], [])
+
+    assert before and _holding(ada["vault"], [TEXT]) == before
+
+
+def test_the_review_only_reads_and_a_vault_changed_since_is_asked_about_again(ada):
+    _with_note(ada)
+    before = {path: path.read_bytes() for path in ada["vault"].rglob("*") if path.is_file()}
+    reviewed = _review(ada)
+    assert before == {path: path.read_bytes() for path in ada["vault"].rglob("*") if path.is_file()}
+
+    ada["path"].write_text(ada["path"].read_text(encoding="utf-8") + "\nAdded since.\n", encoding="utf-8")
+    with pytest.raises(Exception) as refused:
+        _run(ada, reviewed)
+
+    assert getattr(refused.value, "code", "") == "knowledge_changed"
+    assert ada["kg"].get_entity(ada["id"]) is not None
+    assert _review(ada)["vault"]["unsynced"] == ["Ada"]
+
+
+def test_a_review_without_a_vault_makes_none(ada, tmp_path):
+    wiki = ada["wiki_vault"]
+    wiki.set_enabled(False)
+    wiki.set_vault_path(str(tmp_path / "never made"))
+    ada["vault"].rename(tmp_path / "gone")
+
+    assert _review(ada)["vault"] is None
+
+    assert not (tmp_path / "never made").exists() and not ada["vault"].exists()
+
+
+def test_a_saved_memorys_copy_goes_once_its_notes_are_all_in_the_article(ada):
+    """After 30 days: it used to stay for good, with the memory's old text in it."""
+    _with_note(ada)
+    _learn_more(ada)
+    assert [name for name in _holding(ada["vault"], [TEXT]) if name.endswith(".retained")]
+    ada["path"].write_text(ada["path"].read_text(encoding="utf-8").replace(NOTE, ""), encoding="utf-8")
+    _thirty_days_later(ada["vault"])
+    assert _holding(ada["vault"], [TEXT]), "the article hasn't the note: the copy is the only one with it"
+
+    ada["path"].write_text(ada["path"].read_text(encoding="utf-8") + f"\n{NOTE}\n", encoding="utf-8")
+    _thirty_days_later(ada["vault"])
+
+    assert _holding(ada["vault"], [TEXT]) == [] and NOTE in ada["path"].read_text(encoding="utf-8")
+
+
+def test_the_clean_up_reaches_a_vault_turned_off_and_a_folder_used_before(ada, tmp_path):
+    wiki, kg, old = ada["wiki_vault"], ada["kg"], ada["vault"]
+    _with_note(ada)
+    wiki.set_vault_path(str(tmp_path / "moved"))
+    wiki.rebuild_vault()
+    wiki.set_enabled(False)
+    new = tmp_path / "moved"
+    assert _holding(new, [TEXT]) and _holding(old, [TEXT])
+    assert _review(ada)["vault"]["notes"] == ["Ada"]
+
+    _forget(ada)
+    _thirty_days_later(old)
+    _thirty_days_later(new)
+
+    assert _holding(new, [TEXT]) == [] and _holding(old, [TEXT]) == []
+    assert NOTE in (old / "Kept notes" / "Ada.md").read_text(encoding="utf-8")
+    assert [item.folder for item in wiki.kept_notes()] == ["vault/Kept notes"]
+    assert kg.get_entity(ada["bob"]) and (new / "wiki" / "person" / "Bob.md").is_file()
+
+
+@pytest.mark.parametrize("undone", [False, True])
+def test_a_folder_that_was_away_is_cleaned_once_it_is_back(ada, tmp_path, undone):
+    """An unplugged drive, with a vault used before on it."""
+    wiki, old, away = ada["wiki_vault"], ada["vault"], tmp_path / "unplugged"
+    _with_note(ada)
+    article = ada["path"].read_bytes()
+    wiki.set_vault_path(str(tmp_path / "moved"))
+    wiki.rebuild_vault()
+    old.rename(away)
+    command_id = _forget(ada)
+    if undone:
+        _undo(ada, command_id)
+    _thirty_days_later(tmp_path / "moved")
+    assert _holding(away, [TEXT])
+
+    away.rename(old)
+    _thirty_days_later(old)
+    _thirty_days_later(old)
+
+    if undone:
+        assert ada["path"].read_bytes() == article
+    else:
+        assert _holding(old, [TEXT]) == [] and NOTE in _notes(ada)["Ada.md"]
+
+
+def test_an_article_left_when_the_vault_was_off_goes_at_the_next_sweep(ada, monkeypatch):
+    """Before 5.6 a delete with the vault off left the article, and nothing took it back later."""
+    with monkeypatch.context() as before:
+        before.setattr(ada["kg"], "_wiki_delete_entity", lambda entity: None)
+        _forget(ada)
+    assert ada["path"].is_file()
+
+    _thirty_days_later(ada["vault"])
+    _thirty_days_later(ada["vault"])
+
+    assert _holding(ada["vault"], [TEXT]) == []
+
+
+def test_an_old_hashed_copy_goes_with_its_memory(ada):
+    folder = ada["vault"] / "raw" / ".row-bot-retired" / "hashed-names-2026-10-01" / "person"
+    folder.mkdir(parents=True)
+    mine, bobs = folder / f"entity-{'a' * 64}.md", folder / f"entity-{'b' * 64}.md"
+    mine.write_text(OWN_TEXT["a property"](ada["path"].read_text(encoding="utf-8")), encoding="utf-8")
+    bobs.write_text((ada["vault"] / "wiki" / "person" / "Bob.md").read_text(encoding="utf-8"), encoding="utf-8")
+    then = time.time() + 3600  # Written well after its memory was saved, so a person may have been in it.
+    os.utime(mine, (then, then))
+
+    _forget(ada)
+    _thirty_days_later(ada["vault"])
+
+    assert not mine.exists() and bobs.is_file()
+    assert any(NOTE in text for text in _notes(ada).values())
+    assert _holding(ada["vault"], [TEXT]) == []
+
+
+def test_the_naming_tidy_keeps_the_article_of_a_short_memory_with_notes(ada):
+    wiki, kg = ada["wiki_vault"], ada["kg"]
+    _with_note(ada)
+    kg.update_entity(ada["id"], "Too short.")
+    wiki.export_entity(kg.get_entity(ada["id"]))
+    hashed = ada["path"].with_name(f"{wiki._entity_filename(ada['id'])}.md")
+    ada["path"].rename(hashed)
+    manifest_path = ada["vault"] / "wiki" / ".row-bot-ownership.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["files"][f"person/{hashed.name}"] = manifest["files"].pop("person/Ada.md")
+    manifest.pop("naming")
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    wiki.tidy_vault()
+
+    assert NOTE in ada["path"].read_text(encoding="utf-8")
+
+
+def test_a_linked_notes_folder_is_never_written_through(ada, tmp_path):
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    try:
+        Path(ada["vault"] / "Kept notes").symlink_to(elsewhere, target_is_directory=True)
+    except OSError:
+        pytest.skip("this account can't make links")
+    _with_note(ada)
+
+    _forget(ada)
+    _thirty_days_later(ada["vault"])
+
+    assert list(elsewhere.iterdir()) == []
+    assert any(name.endswith(".retained") for name in _holding(ada["vault"], [NOTE]))

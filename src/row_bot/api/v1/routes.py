@@ -781,6 +781,7 @@ _STATUS.update(
             "wiki_conflict",
             "wiki_cancelled",
             "wiki_enumeration_incomplete",
+            "wiki_note_not_deleted",
         ),
         409,
     )
@@ -4990,6 +4991,15 @@ def create_router(
 
         result = await call(read_wiki_copies, validate=dispatch_validation(request, current))
         return await respond(request, dto.WikiCopies, result)
+
+    @router.delete("/settings/wiki/kept-notes/{note_id}")
+    async def wiki_kept_note_delete(note_id: str, request: Request) -> JSONResponse:
+        """Delete one file of the person's own notes from a deleted memory's article."""
+        current = await session(request, lane="mutation")
+        from row_bot.application.wiki_commands import delete_kept_note
+
+        result = await call(delete_kept_note, note_id, validate=dispatch_validation(request, current))
+        return await respond(request, dto.WikiKeptNoteDeleted, result)
 
     @router.get("/settings/wiki/articles")
     async def wiki_articles(

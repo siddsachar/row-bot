@@ -177,7 +177,19 @@ def sweep() -> int:
                 continue
             if due and remove(entry):
                 removed += 1
+    _sweep_vault()
     return removed
+
+
+def _sweep_vault() -> None:
+    """The wiki vault keeps the text of deleted memories for 30 days too, on or off; only an export cleaned it up."""
+    try:
+        from row_bot import knowledge_graph, wiki_vault
+
+        knowledge_graph.retire_deleted_articles()
+        wiki_vault.clean_up_vaults()
+    except Exception as error:
+        logger.warning("The vault's old copies couldn't be cleaned up (%s)", type(error).__name__)
 
 
 def schedule(scheduler: Any) -> None:

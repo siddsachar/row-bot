@@ -24,6 +24,44 @@ def command(headers, reviewed, review_id):
     return body, headers | {"Idempotency-Key": body["command_id"]}
 
 
+def test_a_forget_says_which_notes_stay_and_settings_lists_and_deletes_them(service, tmp_path, monkeypatch,
+                                                                            reload_for_data_dir):
+    data = tmp_path / "data"
+    kg, wiki, _ = reload_for_data_dir(data, "row_bot.knowledge_graph", "row_bot.wiki_vault",
+                                      "row_bot.memory_evolution")
+    kg._skip_reindex = True
+    wiki.set_vault_path(str(tmp_path / "vault"))
+    wiki.set_enabled(True)
+    ada = kg.save_entity("person", "Ada", "Ada keeps the harbour records for the town.", source="extraction",
+                         properties={"source_thread_id": "chat-a"})
+    path = wiki.export_entity(ada)
+    path.write_text(path.read_text(encoding="utf-8").replace("\n# Ada", "\nCall her first.\n\n# Ada"),
+                    encoding="utf-8")
+    assert wiki.sync_article(ada["id"], path) is None
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        reviewed = client.post(f"{BASE}/review", headers=headers, json={
+            "action": "knowledge.forget_source", "catalog_revision": "0" * 64, "targets": [],
+            "source": SOURCE}).json()
+        assert reviewed["vault"]["notes"] == ["Ada"] and reviewed["vault"]["folder"] == "Kept notes"
+        body, run_headers = command(headers, reviewed, reviewed["review_id"])
+        assert client.post(f"{BASE}/commands", headers=run_headers, json=body).json()["status"] == "completed"
+
+        kept = client.get("/api/v1/settings/snapshot", headers=headers).json()["wiki"]["kept_notes"]
+        assert kept["count"] == 1
+        [note] = kept["items"]
+        assert (note["name"], note["folder"], note["file"], note["whole"]) == ("Ada", "Kept notes", "Ada.md", False)
+        file = tmp_path / "vault" / "Kept notes" / "Ada.md"
+        assert "Call her first." in file.read_text(encoding="utf-8")
+
+        url = f"/api/v1/settings/wiki/kept-notes/{note['id']}"
+        assert client.delete(url).status_code in {401, 403} and file.is_file()
+        for _ in range(2):  # Twice is once.
+            assert client.delete(url, headers=headers).json() == {"id": note["id"], "status": "deleted"}
+        assert not file.exists()
+        assert client.get("/api/v1/settings/snapshot", headers=headers).json()["wiki"]["kept_notes"] is None
+
+
 def test_a_chat_is_forgotten_only_with_its_review_and_undo_puts_it_back(service, projection_stack):
     kg = projection_stack[0]
     ours = kg.save_entity("fact", "Trip fact", "Learned in chat A.", source="extraction",

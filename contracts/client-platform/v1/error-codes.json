@@ -826,6 +826,7 @@
     "wiki_conflict_review_required": 409,
     "wiki_disabled": 409,
     "wiki_enumeration_incomplete": 409,
+    "wiki_note_not_deleted": 409,
     "wiki_operation_unavailable": 404,
     "wiki_outcome_uncertain": 409,
     "wiki_review_too_large": 413,

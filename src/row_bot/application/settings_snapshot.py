@@ -13,6 +13,7 @@ from collections.abc import Callable, Mapping
 import copy
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import sqlite3
@@ -1130,7 +1131,7 @@ def read_wiki_copies(*, validate: Callable[[], None]) -> dict[str, Any]:
         "folder": "wiki/.row-bot-recovery",
         "count": len(found),
         "items": [{"article": _text(article, 512), "file": _text(name, 128)} for article, name in found[:50]],
-    } if found else None}
+    } if found else None, "notes": _wiki_kept_notes()}
 
 
 def _wiki(root: Path) -> dict[str, Any]:
@@ -1181,6 +1182,24 @@ def _wiki_tidy(vault: Path) -> dict[str, Any] | None:
         "moved": len(moved),
         "folder": _text(report.get("folder"), 512),
         "review": [_text(_mapping(item).get("relative"), 512) for item in review[:50]],
+    }
+
+
+def _wiki_kept_notes() -> dict[str, Any] | None:
+    """Files with a person's own notes from memories deleted since, in the vault and any folder used before."""
+    from row_bot.wiki_vault import kept_notes
+
+    try:
+        found = kept_notes()
+    except (OSError, ValueError, sqlite3.Error):
+        logging.getLogger(__name__).warning("The kept wiki notes couldn't be listed", exc_info=True)
+        return None
+    if not found:
+        return None
+    return {
+        "count": len(found),
+        "items": [{"id": item.id, "name": _text(item.name, 256), "folder": _text(item.folder, 512),
+                   "file": _text(item.file, 256), "whole": item.whole} for item in found[:50]],
     }
 
 
