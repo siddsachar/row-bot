@@ -27,9 +27,10 @@ from __future__ import annotations
 from row_bot.refusals import BLOCKED_PREFIX, is_blocked
 import json
 import logging
+import os
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 logger = logging.getLogger(__name__)
@@ -113,6 +114,7 @@ class Setting:
     takes: str  # What values it takes, in words, for the model.
     prepare: Callable[["Setting", str], Change]
     current: Callable[[], Value] | None = None
+    offered: Callable[[], bool] | None = None  # Listed for the model only while this is true (a preview's own row).
 
     @property
     def href(self) -> str:
@@ -642,6 +644,59 @@ def _prepare_run_dream(setting: Setting, value: str) -> Change:
     return _change(setting, None, Value("now", "Run the Dream Cycle now"), apply, title="Run the Dream Cycle now",
                    description="Tidy up memory now instead of waiting for its hours.",
                    cancelled="The Dream Cycle didn't run.", action=Action("Run", "Running the Dream Cycle…"))
+
+
+_PAYMENTS = "[Payments](/settings/payments)"
+_RESUME = {"off", "resume", "unpause", "start", "no", "false", "0"}
+
+
+# payments.PREVIEW_ENV, read here: every turn binds its tools, and with the preview off Payments import nothing.
+_PAYMENTS_PREVIEW = "ROW_BOT_PAYMENTS_PREVIEW"
+
+
+def _payments_offered() -> bool:
+    """Offered with the preview and the person's own switch on: with Payments off there's nothing to pause. Turning
+    the switch on or off rebuilds the tools for the next turn (client_payments.update_settings)."""
+    if os.environ.get(_PAYMENTS_PREVIEW, "").strip() != "1":
+        return False
+    import row_bot.payments as payments
+
+    return payments.preview() and payments.settings().enabled
+
+
+def _prepare_pause_payments(setting: Setting, value: str) -> Change:
+    """The kill switch, asked for in a chat: pause only. Resuming is the person's own, in Settings › Payments: no
+    value resumes, and there is no Undo for the model to call."""
+    import row_bot.payments as payments
+
+    text = value.strip().lower()
+    if text in _RESUME:
+        raise SettingRefused(f"Only the person resumes payments, in {_PAYMENTS}. Row-Bot can pause them, never "
+                             "resume them.")
+    if text not in {"", "now", "on", "pause", "paused", "yes", "true", "1"}:
+        raise SettingRefused("Use 'now' to pause every payment.")
+    if not payments.preview():
+        raise SettingRefused("Payments aren't part of this Row-Bot, so there's nothing to pause.")
+    current = payments.settings()
+    if current.paused:
+        raise SettingRefused(f"Payments are already paused. Only the person resumes them, in {_PAYMENTS}.")
+    if not current.enabled:
+        raise SettingRefused("Payments are off, so nothing pays and there's nothing to pause.")
+
+    def apply() -> str:
+        from row_bot.application.client_payments import set_paused
+
+        set_paused(True)  # As Settings › Payments' Pause: every payment not yet sent stops, Link's requests too.
+        return (f"Payments are paused: nothing pays, and every payment not yet sent was stopped. Only the person "
+                f"resumes them, in {_PAYMENTS}.")
+
+    # No Undo (no 'before'): resuming is the person's own, in Settings › Payments.
+    change = _change(setting, None, Value("paused", "Pause payments"), apply, title="Pause payments",
+                     description="Pause every payment at once: nothing pays, and every payment not yet sent stops. "
+                                 "Only you resume them, in Settings › Payments.",
+                     cancelled="Payments weren't paused.", action=Action("Pause", "Pausing payments…"))
+    # Its card opens Payments, where resuming is: a page of its own while the preview is on, with no searchable row.
+    return replace(change, where="Settings › Payments", href="/settings/payments")
 
 
 def _chat_apps() -> dict[str, str]:
@@ -1742,6 +1797,10 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("search_model", "Search model", "documents", "Documents", "embedding", "download",
             "'now' downloads the local model that searches documents and memory, when it isn't there",
             _prepare_search_model),
+    # No Settings row to point at: Payments is a preview's page, kept out of Settings search.
+    Setting("pause_payments", "Pause payments", "", "", "", "preference",
+            "'now' pauses every payment at once and stops those not yet sent (the kill switch); resuming is the "
+            "person's own, in Settings › Payments", _prepare_pause_payments, offered=_payments_offered),
     Setting("restart_channel", "Restart a chat app", "apps", "Apps", "", "repair",
             "a chat app's id or name (telegram, discord, slack, whatsapp, sms, or a package's), when it's set up and "
             "meant to be running: it stops and starts again, keeping its settings and pairing, and sends nothing",
@@ -1824,6 +1883,19 @@ _CARDS: dict[str, Callable[[str], str]] = {"connect_provider": connect_card}
 
 BY_ID = {setting.id: setting for setting in SETTINGS}
 IDS = (*BY_ID, *_CARDS)
+
+
+def search_words() -> tuple[str, ...]:
+    """What tool_search finds row_bot_update_setting by: each offered setting's id and label ("pause_payments",
+    "Pause payments"), as bound, so a setting that isn't offered here isn't found either."""
+    offered = offered_ids()
+    return tuple(word for key in offered for word in (key, BY_ID[key].label if key in BY_ID else ""))
+
+
+def offered_ids() -> tuple[str, ...]:
+    """The ids the model may name now. A setting offered only to some installations (Payments' preview) is left out
+    elsewhere, so its name never reaches the model's tool schema."""
+    return tuple(key for key in IDS if key not in BY_ID or BY_ID[key].offered is None or BY_ID[key].offered())
 # Names the settings had before (U2), still understood.
 ALIASES = {"context_size": "local_model_context", "cloud_context_size": "cloud_reading_limit"}
 
@@ -1986,6 +2058,8 @@ def describe() -> str:
     lines = ["**Settings Row-Bot can change** (row_bot_update_setting; the chat's approval level decides who "
              "approves, and each change can be undone; a download is approved only by the person and isn't undone)"]
     for setting in SETTINGS:
+        if setting.offered is not None and not setting.offered():
+            continue
         now = ""
         if setting.current is not None:
             try:
