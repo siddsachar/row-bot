@@ -695,8 +695,14 @@ export class HttpTransport implements ClientTransport {
   waits(signal?: AbortSignal) {
     return wire.getWaits(this.base, this.session(), signal);
   }
-  stopWait(waitId: string) {
-    return wire.stopWait(this.base, this.session(), waitId);
+  stopWait(waitId: string, keepalive = false) {
+    return wire.stopWait(
+      this.base,
+      this.session(),
+      waitId,
+      undefined,
+      keepalive,
+    );
   }
   controlWatch(waitId: string, body: wire.WatchControl) {
     return wire.controlWatch(this.base, this.session(), waitId, body);

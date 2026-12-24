@@ -31075,8 +31075,9 @@ export const restoreVideoProject = (base: string, proof: SessionProof, project: 
 /** What conversations wait for (5.3.1); a stopped one starts nothing. */
 export const getWaits = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<WaitPage> =>
   jsonRequest(base, '/waits', 'WaitPage', proof, 'GET', undefined, undefined, signal);
-export const stopWait = (base: string, proof: SessionProof, wait: string, signal?: AbortSignal): Promise<WaitPage> =>
-  jsonRequest(base, `/waits/${id(wait)}/stop`, 'WaitPage', proof, 'POST', undefined, undefined, signal);
+/** *keepalive*: it still reaches the server when the page goes away (a watch put away as its workflow is saved). */
+export const stopWait = (base: string, proof: SessionProof, wait: string, signal?: AbortSignal, keepalive = false): Promise<WaitPage> =>
+  jsonRequest(base, `/waits/${id(wait)}/stop`, 'WaitPage', proof, 'POST', undefined, undefined, signal, keepalive);
 /** The watch card's Pause, Resume, Check now and Extend; /watch with no model call (B4). */
 export const controlWatch = (base: string, proof: SessionProof, wait: string, body: WatchControl, signal?: AbortSignal): Promise<WaitPage> =>
   jsonRequest(base, `/waits/${id(wait)}/control`, 'WaitPage', proof, 'POST', validateWire('WatchControl', body), undefined, signal);

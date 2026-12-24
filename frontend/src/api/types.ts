@@ -1268,7 +1268,7 @@ export interface ClientTransport {
   videoBrand?(signal?: AbortSignal): Promise<Wire.VideoBrand>;
   /** What conversations wait for (5.3.1); a stopped one starts nothing. */
   waits?(signal?: AbortSignal): Promise<Wire.WaitPage>;
-  stopWait?(waitId: string): Promise<Wire.WaitPage>;
+  stopWait?(waitId: string, keepalive?: boolean): Promise<Wire.WaitPage>;
   controlWatch?(
     waitId: string,
     body: Wire.WatchControl,

@@ -26,6 +26,8 @@ import { IconButton } from '../../ui/primitives';
 /** One list for the window: the sidebar, Home and the open chat show the same. */
 class WaitStore {
   items: WaitView[] = [];
+  /** Waits whose stop failed: still running, their card says so. */
+  unstopped = new Set<string>();
   private listeners = new Set<() => void>();
   private reading = false;
   private again = false;
@@ -87,8 +89,10 @@ function waitStore(controller: ClientController) {
 export function useWaits(): {
   waits: WaitView[];
   ended: WaitView[];
-  stop: (waitId: string) => Promise<void>;
+  /** Whether it stopped; one that didn't keeps its card, which says so. */
+  stop: (waitId: string, keepalive?: boolean) => Promise<boolean>;
   control: (waitId: string, action: WatchControl['action']) => Promise<string>;
+  unstopped: ReadonlySet<string>;
 } {
   const { controller } = useRuntime();
   const live = useLive();
@@ -97,13 +101,28 @@ export function useWaits(): {
   useEffect(() => store.watch(live), [live, store]);
 
   const stop = useCallback(
-    async (waitId: string) => {
-      const page = await controller.stopWait(waitId).catch(() => null);
-      store.show(
-        page
-          ? page.items
-          : store.items.filter((wait) => wait.wait_id !== waitId),
-      );
+    async (waitId: string, keepalive = false) => {
+      try {
+        const page = await controller.stopWait(waitId, keepalive);
+        store.unstopped.delete(waitId);
+        store.show(
+          page
+            ? page.items
+            : store.items.filter((wait) => wait.wait_id !== waitId),
+        );
+        return true;
+      } catch (cause) {
+        // Already gone is stopped. Otherwise it still runs: its card stays,
+        // and says so (it disappeared, though the watch went on).
+        if (clientError(cause).code.endsWith('not_found')) {
+          store.unstopped.delete(waitId);
+          store.show(store.items.filter((wait) => wait.wait_id !== waitId));
+          return true;
+        }
+        store.unstopped.add(waitId);
+        store.show([...store.items]);
+        return false;
+      }
     },
     [controller, store],
   );
@@ -125,6 +144,7 @@ export function useWaits(): {
     ended: items.filter((wait) => wait.status === 'ended'),
     stop,
     control,
+    unstopped: store.unstopped,
   };
 }
 
@@ -188,9 +208,12 @@ export function WatchCard({
   wait,
   stop,
   control,
+  stopFailed = false,
 }: {
   wait: WaitView;
-  stop: (waitId: string) => Promise<void>;
+  stop: (waitId: string, keepalive?: boolean) => Promise<boolean>;
+  /** Its stop failed: it still runs. */
+  stopFailed?: boolean;
   control: (waitId: string, action: WatchControl['action']) => Promise<string>;
 }) {
   const { taskEditSessions } = useRuntime();
@@ -215,7 +238,8 @@ export function WatchCard({
     const opened = taskEditSessions?.open('task', '', watch.workflow.name, {
       key: `watch:${wait.wait_id}`,
       fields: workflowFields(wait),
-      afterCreate: () => void stop(wait.wait_id),
+      // Kept alive: the page may close straight after Save.
+      afterCreate: () => stop(wait.wait_id, true),
     });
     // Eight drafts already open: Workflows says so, and which to continue.
     if (opened || taskEditSessions?.getSnapshot().refused === 'full')
@@ -225,7 +249,10 @@ export function WatchCard({
   const offerWorkflow = (ended || atLimit) && !!taskEditSessions;
   const note = atLimit
     ? 'A watch lasts at most 7 days. Make it a workflow to keep checking.'
-    : problem;
+    : problem ||
+      (stopFailed
+        ? `Couldn’t ${ended ? 'put this watch away' : 'stop this watch'}. Try again.`
+        : '');
   return (
     <li
       className={`waits-item watch-card${watch.trouble ? ' is-trouble' : ''}${ended ? ' is-ended' : ''}`}
@@ -355,7 +382,7 @@ export function WaitingChip({
 
 export function WaitsStrip({
   conversationId,
-  waits: { waits, ended, stop, control },
+  waits: { waits, ended, stop, control, unstopped },
 }: {
   conversationId: string;
   waits: ReturnType<typeof useWaits>;
@@ -374,6 +401,7 @@ export function WaitsStrip({
               wait={wait}
               stop={stop}
               control={control}
+              stopFailed={unstopped.has(wait.wait_id)}
             />
           ) : (
             <li key={wait.wait_id} className="waits-item">

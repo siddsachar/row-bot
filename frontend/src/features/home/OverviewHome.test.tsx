@@ -1110,7 +1110,7 @@ it('lists what conversations wait for under Waiting, not Needs you, each with St
   await user.click(
     within(waiting).getByRole('button', { name: 'Stop waiting' }),
   );
-  expect(runtime.stopWait).toHaveBeenCalledWith('a1b2c3d4e5f6');
+  expect(runtime.stopWait).toHaveBeenCalledWith('a1b2c3d4e5f6', false);
   await waitFor(() =>
     expect(screen.queryByRole('list', { name: 'Waiting' })).toBeNull(),
   );
