@@ -262,7 +262,7 @@ function onPhoneWidth() {
   });
 }
 
-it('on a phone opens Your memories with their count, where import and clean-up are; the graph stays on the computer', () => {
+it('on a phone opens Your memories with their count, where the graph, import and clean-up are', () => {
   onPhoneWidth();
   render(
     <MemorySettings
@@ -281,7 +281,8 @@ it('on a phone opens Your memories with their count, where import and clean-up a
   expect(
     screen.queryByRole('region', { name: 'How your memories link' }),
   ).toBeNull();
-  expect(screen.getByText('The graph is on your computer.')).toBeVisible();
+  // The graph is in Knowledge there too (5.6 E2): nothing to send them away for.
+  expect(screen.queryByText(/on your computer/)).toBeNull();
 });
 
 it('on a phone a link to the graph numbers says to open them on the computer', () => {
@@ -295,7 +296,7 @@ it('on a phone a link to the graph numbers says to open them on the computer', (
   render(<MemorySettings snapshot={snapshot} />);
   const notice = screen.getByRole('region', { name: 'How your memories link' });
   expect(notice).toHaveTextContent('Open this on your computer');
-  expect(notice).toHaveTextContent('The memory graph needs a bigger screen.');
+  expect(notice).toHaveTextContent('These numbers need a bigger screen.');
   expect(
     within(notice).getByRole('link', { name: 'Go to Home' }),
   ).toHaveAttribute('href', '/app-v2/');

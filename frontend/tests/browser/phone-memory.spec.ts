@@ -596,9 +596,6 @@ test.describe('desktop', () => {
     await expect(
       page.getByRole('link', { name: /^Your memories \(/ }),
     ).toHaveCount(0);
-    await expect(page.getByText('The graph is on your computer.')).toHaveCount(
-      0,
-    );
     await screenshot(page, info, 'phone-memory-desktop-settings');
   });
 });

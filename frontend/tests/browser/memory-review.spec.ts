@@ -49,7 +49,7 @@ for (const appearance of ['light', 'dark'] as const) {
     if (phone(info)) {
       // A phone cleans up in Knowledge › Review (5.6 E1), not from here.
       await expect(
-        page.getByText('The graph is on your computer.'),
+        page.getByRole('link', { name: /^Your memories \(/ }),
       ).toBeVisible();
       await expect(entry).toHaveCount(0);
       return;

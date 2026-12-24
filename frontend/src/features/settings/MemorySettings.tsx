@@ -7,13 +7,7 @@ import type {
   WikiSettingsSnapshot,
 } from '../../api/types';
 import { clientError, cutShort } from '../../api/errors';
-import {
-  Brain,
-  BrushCleaning,
-  ChevronRight,
-  Import,
-  Laptop,
-} from 'lucide-react';
+import { Brain, BrushCleaning, ChevronRight, Import } from 'lucide-react';
 import { Button, Toggle } from '../../ui/primitives';
 import { AppLink } from '../../ui/app-link';
 import { OnYourComputer, usePhone } from '../../ui/on-your-computer';
@@ -57,8 +51,9 @@ export type KnowledgeMaintenanceIO = {
 /**
  * Settings › Memory: only settings (B264). Browsing, search, review, bulk
  * actions and the recall and change logs live in Home › Knowledge. A phone
- * (D12 A) opens Knowledge from "Your memories", where import and clean-up are; the
- * graph's numbers stay on the computer, and a link to them says so.
+ * (D12 A) opens Knowledge from "Your memories", where the graph, import and
+ * clean-up are; the graph's numbers stay on the computer, and a link to them
+ * says so.
  */
 export default function MemorySettings({
   snapshot,
@@ -369,12 +364,6 @@ export default function MemorySettings({
         </SettingsGroup>
       )}
       {snapshot && overnight}
-      {snapshot && phone && linked !== 'graph' && (
-        <p className="phone-memory-note">
-          <Laptop size={16} aria-hidden />
-          <span>The graph is on your computer.</span>
-        </p>
-      )}
       {/* Counts of nothing say nothing: shown once there are memories, or
           when they can't be read (U40). */}
       {snapshot &&
@@ -385,7 +374,7 @@ export default function MemorySettings({
       {phone && linked === 'graph' && (
         <div className="phone-memory-notice" data-setting-anchor="memory-graph">
           <OnYourComputer what="How your memories link">
-            The memory graph needs a bigger screen.
+            These numbers need a bigger screen.
           </OnYourComputer>
         </div>
       )}

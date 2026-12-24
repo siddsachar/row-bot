@@ -169,7 +169,7 @@ for (const appearance of ['light', 'dark'] as const) {
     await page.goto('/app-v2/settings/memory');
     if (phone(info)) {
       await expect(
-        page.getByText('The graph is on your computer.'),
+        page.getByRole('link', { name: /^Your memories \(/ }),
       ).toBeVisible();
       await expect(
         page.getByRole('button', { name: 'Import memories' }),
