@@ -361,3 +361,87 @@ test('Documents joins the header’s views, under the longest search line (C1)',
     }
   }
 });
+
+test('A document’s row keeps its buttons beside it, and its projects outside its own control', async ({
+  page,
+}, info) => {
+  const row = (id: string, name: string, more = {}) => ({
+    id,
+    name,
+    status: 'completed',
+    stage: 'finalize',
+    record_state: 'saved',
+    index_current: null,
+    index_total: null,
+    extraction_current: null,
+    extraction_total: null,
+    updated_at: '2026-01-02T10:00:00+00:00',
+    truncated: false,
+    searchability: 'unknown',
+    error_code: null,
+    waiting: false,
+    projects: [],
+    ...more,
+  });
+  await page.route('**/api/v1/knowledge/documents?**', (route) =>
+    route.fulfill({
+      json: {
+        schema_version: 1,
+        revision: 'a'.repeat(64),
+        availability: 'available',
+        total: 3,
+        next_cursor: null,
+        items: [
+          row('shared', 'Garden notes for the whole year.pdf', {
+            projects: [
+              { id: 'garden', name: 'Garden club' },
+              { id: 'shed', name: 'Shed' },
+            ],
+          }),
+          row('failed', 'Boiler manual.pdf', {
+            status: 'failed',
+            error_code: 'document_unreadable',
+            projects: [{ id: 'shed', name: 'Shed' }],
+          }),
+          row('model', 'Lease.pdf', {
+            status: 'failed',
+            error_code: 'search_model_missing',
+          }),
+        ],
+      },
+    }),
+  );
+  await page.goto('/app-v2/?tab=knowledge&view=documents');
+  // The sidebar links the project too.
+  await expect(
+    page
+      .locator('[data-document-id="shared"]')
+      .getByRole('link', { name: 'Garden club' }),
+  ).toBeVisible();
+  for (const id of ['shared', 'failed', 'model']) {
+    const item = page.locator(`[data-document-id="${id}"]`);
+    const buttons = item.getByRole('button');
+    const boxes = [];
+    for (const button of await buttons.all())
+      boxes.push((await button.boundingBox())!);
+    const name = (await item.locator('summary').boundingBox())!;
+    // One line of buttons, right of where the name starts.
+    expect(boxes.length).toBeGreaterThan(0);
+    const middles = boxes.map((box) => box.y + box.height / 2);
+    expect(Math.max(...middles) - Math.min(...middles)).toBeLessThan(4);
+    expect(Math.min(...boxes.map((box) => box.x))).toBeGreaterThan(name.x);
+  }
+  // A link in the row's text, not a card of its own.
+  const model = page.getByRole('link', { name: 'Get the search model' });
+  expect((await model.boundingBox())!.width).toBeLessThan(200);
+  await page.setViewportSize({
+    width: page.viewportSize()!.width,
+    height: 1200,
+  });
+  await assertNoOverflow(page);
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await screenshot(page, info, `knowledge-document-rows-${appearance}`);
+    await accessibility(page, info, `knowledge-document-rows-${appearance}`);
+  }
+});
