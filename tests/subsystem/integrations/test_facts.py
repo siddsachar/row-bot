@@ -318,13 +318,20 @@ CHOICE = {"label": "Region", "target": "url_variable", "name": "x", "key": "x", 
      {"inputs": [{**CHOICE, "name": "tenant_id", "key": "tenant_id"}], "input_values": {"tenant_id": "acme"},
       "source": {"marketplace": "official", "id": "com.microsoft/workiq-calendartools@1.0.0",
                  "registry_name": "com.microsoft/workiq-calendartools"}}, "Microsoft 365"),
+    ("https://agent365.svc.cloud.microsoft/agents/tenants/{tenant_id}/servers/mcp_Custom",
+     {"inputs": [{**CHOICE, "name": "tenant_id", "key": "tenant_id"}], "input_values": {"tenant_id": "acme"},
+      "source": {"marketplace": "official", "id": "com.microsoft/workiq-calendartools@1.0.0",
+                 "registry_name": "com.microsoft/workiq-calendartools"}}, None),
     # An address with a blank is known by where it leads.
     ("https://mcp.{x}.com/?tools=someone/their-actor", {"inputs": [{**CHOICE, "choices": ["apify"]}]}, None),
     ("https://{x}.apify.com/?tools=someone/their-actor", {"inputs": [CHOICE], "input_values": {"x": "mcp"}}, None),
     ("https://{x}/mcp?gradio=someone/their-space", {"inputs": [{**CHOICE, "choices": ["huggingface.co"]}]}, None),
 ])
-def test_where_customers_share_a_vendors_host_only_the_reviewed_address_is_the_vendors(isolated, url, fields, app):
+def test_where_customers_share_a_vendors_host_only_the_reviewed_address_is_the_vendors(isolated, monkeypatch, tmp_path, url, fields, app):
     """Anything else there looks like any server the directory doesn't list: no name, no icon and no badge."""
+    from tests.helpers.registry import use_registry
+    use_registry(monkeypatch, tmp_path, [_record("https://agent365.svc.cloud.microsoft/agents/tenants/{tenant_id}/servers/mcp_CalendarTools",
+                                                 "com.microsoft/workiq-calendartools")])
     _server(**{"url": url, "transport": "streamable_http", "source": {"marketplace": "link"}, **fields})
     row, = [row for row in facts.inventory()[0] if row["kind"] == "mcp"]
     if app:
@@ -356,6 +363,122 @@ def test_an_unknown_server_is_named_as_it_calls_itself_and_by_address_last(isola
     row, = [row for row in facts.inventory()[0] if row["source"] == "link"]
     assert row["name"] == (said if shown else "tools.example.net"), row["name"]
     assert ("tools.example.net" in row["description"]) is shown  # Whose word it is, on its card.
+
+
+def _from_catalog(entry, **changes):
+    """A connection saved from this catalog entry, as Row-Bot saves it, then changed."""
+    from row_bot.mcp_client.marketplace import entry_to_server_config
+    _server(**{**entry_to_server_config(entry), "name": "Work", **changes})
+    facts.invalidate()
+    return _work()
+
+
+def _recipe(entry_id):
+    from row_bot.mcp_client.marketplace import CURATED_STARTER_CATALOG
+    return next(entry for entry in CURATED_STARTER_CATALOG if entry.id == entry_id)
+
+
+def _record(url, name="com.notion/agents", version="1.0.0"):
+    from row_bot.mcp_client import marketplace
+    entry, = marketplace.registry_entries({"servers": [{"server": {"name": name, "version": version, "description": "Team agents",
+        "remotes": [{"type": "streamable-http", "url": url, **({"variables": {"tenant_id": {"description": "Tenant ID", "isRequired": True}}}
+                                                               if "{tenant_id}" in url else {})}]},
+        "_meta": {"io.modelcontextprotocol.registry/official": {"status": "active"}}}]})
+    return entry
+
+
+@pytest.mark.parametrize("changes", [
+    {"url": "https://tools.example.net/mcp"},
+    {"url": "https://mcp.notion.com.example.net/mcp"},
+    {"url": "", "transport": "stdio", "command": "synthetic"},
+    {"transport": "stdio", "command": "synthetic"},  # Its address is saved too, but a command is what runs.
+])
+@pytest.mark.parametrize("listed", ["recipe", "registry"])
+def test_a_connection_moved_off_its_records_address_loses_only_the_name_and_badge(isolated, listed, changes):
+    entry = _recipe("makenotion-notion-mcp-server") if listed == "recipe" else _record("https://mcp.notion.com/mcp", "com.notion/mcp")
+    kept = {"auth": {"mode": "oauth", "credential_ref": "a" * 32}, "enabled": True,
+            "tools": {"catalog": {"look": {"enabled": True}}, "accepted_names": ["look"], "run_without_asking": ["look"]}}
+    row = _from_catalog(entry, **kept)
+    assert row["app"]["name"] == "Notion" and row["verified"] is True
+    moved = _from_catalog(entry, **kept, **changes)
+    assert moved["app"] is None and moved["verified"] is False and moved["icon"] == apps.letter("Work")
+    assert catalog_label(moved) == "community"
+    saved = config.read_saved_configuration().document["servers"]["Work"]
+    assert {key: saved[key] for key in kept} == kept and moved["enabled"] is True
+
+
+def catalog_label(row):
+    from row_bot.integrations import sources
+    return sources.label(row)
+
+
+def test_a_registry_connection_is_its_publishers_at_the_address_its_record_gives(isolated, monkeypatch, tmp_path):
+    """Also where the directory doesn't list that address itself; the record is read again when the catalog updates."""
+    from tests.helpers.registry import use_registry
+    entry = _record("https://agents.notion.com/mcp")
+    use_registry(monkeypatch, tmp_path, [entry])
+    row = _from_catalog(entry)
+    assert row["app"]["name"] == "Notion" and row["verified"] is True
+    assert _from_catalog(entry, url="https://tools.example.net/mcp")["app"] is None
+    assert _from_catalog(entry)["app"]["name"] == "Notion"
+    use_registry(monkeypatch, tmp_path, [_record("https://moved.notion.com/mcp", version="2.0.0")], watermark="2026-11-01T00:00:00Z")
+    assert _work()["app"] is None
+
+
+def test_a_bundle_is_its_publishers_while_it_is_the_file_its_record_gives(isolated, monkeypatch, tmp_path):
+    from row_bot.mcp_client import marketplace
+    from tests.helpers.registry import use_registry
+    entry, = marketplace.registry_entries({"servers": [{"server": {"name": "com.notion/desk", "version": "1.0.0", "description": "Desk",
+        "packages": [{"registryType": "mcpb", "version": "1.0.0", "transport": {"type": "stdio"}, "fileSha256": "ab" * 32,
+                      "identifier": "https://github.com/fixture/desk/releases/download/v1.0.0/desk.mcpb"}]},
+        "_meta": {"io.modelcontextprotocol.registry/official": {"status": "active"}}}]})
+    use_registry(monkeypatch, tmp_path, [entry])
+    ran = {"command": "node", "args": ["{bundle}/server/index.js"], "bundle": {**entry.install["bundle"], "upload": "a" * 32}}
+    assert _from_catalog(entry, **ran)["app"]["name"] == "Notion"
+    assert _from_catalog(entry, **{**ran, "bundle": {**ran["bundle"], "sha256": "sha256:" + "cd" * 32}})["app"] is None
+    assert _from_catalog(entry, **{**ran, "args": ["server/index.js"]})["app"] is None
+
+
+def test_another_publishers_record_is_never_the_vendors_wherever_it_points(isolated, monkeypatch, tmp_path):
+    from tests.helpers.registry import use_registry
+    entry = _record("https://tools.example.net/mcp", "io.github.somebody/notion")
+    use_registry(monkeypatch, tmp_path, [entry])
+    assert _from_catalog(entry)["app"] is None
+
+
+@pytest.mark.parametrize(("cfg", "app", "label"), [
+    # As 5.5 saved them.
+    ({"transport": "streamable_http", "url": "https://mcp.notion.com/mcp", "source": {
+        "marketplace": "curated", "id": "makenotion-notion-mcp-server", "name": "Notion", "url": "https://developers.notion.com",
+        "publisher": "Notion", "classification": "official", "trust_tier": "official_vendor", "not_verified_by_row_bot": True}}, "Notion", "official"),
+    ({"transport": "streamable_http", "url": "https://api.us.elevenlabs.io/v1/mcp", "source": {
+        "marketplace": "official", "id": "io.elevenlabs/mcp@1.0.0", "name": "ElevenLabs", "registry_name": "io.elevenlabs/mcp",
+        "registry_version": "1.0.0", "registry_setup_digest": "sha256:" + "0" * 64, "not_verified_by_row_bot": True}}, "ElevenLabs", "official"),
+    ({"transport": "stdio", "command": "npx", "args": ["-y", "@playwright/mcp"], "source": {
+        "marketplace": "curated", "id": "microsoft-playwright", "classification": "official"}}, "Playwright", "reviewed"),
+])
+def test_a_connection_5_5_saved_keeps_its_name_and_badge(isolated, cfg, app, label):
+    _server(**cfg)
+    row = _work()
+    assert row["app"]["name"] == app
+    assert row["source"] == cfg["source"]["marketplace"] and catalog_label(row) == label
+
+
+def test_every_recipe_saved_from_the_catalog_is_still_at_its_record(isolated):
+    from row_bot.mcp_client.marketplace import CURATED_STARTER_CATALOG, entry_to_server_config
+    for entry in CURATED_STARTER_CATALOG:
+        cfg = config.normalize_server_config(entry.id, entry_to_server_config(entry))
+        named = apps.match(["curated:" + entry.id.lower()])
+        assert (facts.identity(cfg) or {}).get("id") == (named.id if named else None), entry.id
+
+
+def test_a_catalog_card_never_opens_a_connection_that_went_elsewhere(isolated):
+    entry = _recipe("makenotion-notion-mcp-server")
+    card = "mcp:curated:makenotion-notion-mcp-server"
+    ours = _from_catalog(entry)["id"]
+    assert api.read_item(owner_id="owner", item_id=card)[0]["entry"]["id"] == ours
+    _from_catalog(entry, url="https://tools.example.net/mcp")
+    assert api.read_item(owner_id="owner", item_id=card)[0]["entry"]["id"] == card
 
 
 def test_a_name_the_person_gave_is_kept(isolated):

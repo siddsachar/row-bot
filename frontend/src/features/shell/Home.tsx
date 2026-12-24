@@ -54,6 +54,10 @@ import MemoryReviewDialog, {
   MemoryReview,
 } from '../knowledge/MemoryReviewDialog';
 import { memoryReviewIO } from '../knowledge/memory-review-io';
+import {
+  KNOWLEDGE_DOCUMENTS_HREF,
+  SEARCH_MODEL_HREF,
+} from '../knowledge/document-words';
 import SearchHealth from '../knowledge/SearchHealth';
 import { holdsEverything } from '../home/knowledge-scope';
 import { neverUsed, type HomeVoice } from './new-chat';
@@ -869,7 +873,7 @@ export default function Home({
                       : undefined
                   }
                   onImport={() => setImporting(true)}
-                  onDocuments={() => navigate('/settings/documents')}
+                  onDocuments={() => navigate(KNOWLEDGE_DOCUMENTS_HREF)}
                   cleanUp={
                     <MemoryReview
                       io={reviewIO}
@@ -880,9 +884,7 @@ export default function Home({
                   }
                   cleanUpWaiting={cleanUpWaiting}
                   onMemorySettings={() => navigate('/settings/knowledge')}
-                  onSearchSettings={() =>
-                    navigate('/settings/models#search-model')
-                  }
+                  onSearchSettings={() => navigate(SEARCH_MODEL_HREF)}
                   searchStatus={<SearchHealth />}
                   onMerge={mergeMemory}
                   onDelete={(id, subject) => deleteMemories([{ id, subject }])}

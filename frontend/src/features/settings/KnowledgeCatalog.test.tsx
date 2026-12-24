@@ -2,7 +2,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import type { DocumentSummaryPage } from '../../api/types';
-import DocumentsCatalog from './DocumentsCatalog';
+import DocumentsCatalog from '../knowledge/DocumentsCatalog';
 
 // The saved-library list (SavedCatalog) through Settings › Documents.
 function documents(): DocumentSummaryPage {
@@ -36,7 +36,7 @@ it('does not regress rich saved document details', async () => {
   fireEvent.click(await screen.findByText('report.txt'));
   const row = within(screen.getByText('report.txt').closest('li')!);
   // The status shows on the row; the details say what a person can act on.
-  expect(row.getByText('Completed')).toBeVisible();
+  expect(row.getByText('Read in full')).toBeVisible();
   expect(row.getByText(/couldn't confirm this file finished/)).toBeVisible();
   expect(row.getByText('Knowledge found')).toBeVisible();
   expect(row.queryByText(/Record state|searchability/)).toBeNull();
@@ -87,5 +87,5 @@ it('says there is nothing yet, not that a search missed, before anything is adde
   expect(screen.queryByText(/Try another search/)).toBeNull();
   // Only the empty state: no search box, filter or "0 matching" count (U39).
   expect(screen.queryByRole('searchbox')).toBeNull();
-  expect(screen.queryByText(/matching saved entries/)).toBeNull();
+  expect(screen.queryByText(/\d+ match(es)?$/)).toBeNull();
 });

@@ -699,6 +699,8 @@ class DocumentSummary(WireModel):
     projects: list[DocumentProject] = Field(default_factory=list, max_length=10000)
     # A reviewed upload waiting, paused, for the person to start reading it (5.6 Projects P4).
     waiting: bool = False
+    # The upload it came in, so Knowledge › Documents can read it again from its row (C1).
+    batch_id: OpaqueId | None = None
 
 
 class EntitySummaryPage(WireModel):
@@ -2133,8 +2135,14 @@ class SubscriptionProbeStatus(WireModel):
     operation: SubscriptionProbeState | None
 
 
+# The list's id for a document from before 4.6.0 is its name's hash.
 DocumentTarget = Annotated[
-    str, StringConstraints(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
+    str,
+    StringConstraints(
+        min_length=1,
+        max_length=128,
+        pattern=r"^(?:[A-Za-z0-9_-]+|legacy:[0-9a-f]{64})$",
+    ),
 ]
 
 
@@ -2147,6 +2155,8 @@ class DocumentRemovalReview(WireModel):
     document_id: DocumentTarget | None
     source_revision: str = Field(pattern=r"^[0-9a-f]{64}$")
     source_count: int = Field(ge=0, le=9007199254740991)
+    # How many of them Row-Bot knows only by name (from before 4.6.0): it never deletes their vault copies.
+    by_name_count: int = Field(default=0, ge=0, le=9007199254740991)
     retains_copies: Literal[True]
     review_id: str = Field(min_length=1, max_length=128)
     source_command_id: UUID | None = None
@@ -2197,6 +2207,8 @@ class DocumentRemovalOutcome(WireModel):
     retained_kinds: list[
         Literal[
             "raw_copy",
+            "unverified_raw_copy",
+            "shared_raw_copy",
             "document_source",
             "document_index",
             "legacy_index",
@@ -2205,7 +2217,7 @@ class DocumentRemovalOutcome(WireModel):
             "interrupted_source_copies",
             "legacy_index_created_after_request",
         ]
-    ] = Field(max_length=8)
+    ] = Field(max_length=10)
     stages: list[DocumentRemovalStage] = Field(max_length=10)
     stage_counts: DocumentRemovalStageCounts
     failure_codes: list[Annotated[str, StringConstraints(max_length=64)]] = Field(

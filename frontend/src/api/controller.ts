@@ -5519,9 +5519,10 @@ export class ClientController {
     status?: string,
     cursor?: string,
     signal?: AbortSignal,
+    project = '',
   ) =>
     this.query(() =>
-      this.transport.savedDocuments?.(query, status, cursor, signal),
+      this.transport.savedDocuments?.(query, status, cursor, signal, project),
     );
   cachedTools = (
     source?: import('./types').ToolCatalogPage['items'][number]['source'],

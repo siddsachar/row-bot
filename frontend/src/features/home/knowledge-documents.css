@@ -1,0 +1,96 @@
+/* Knowledge › Documents (C1): the library's panels, outside Settings. */
+.knowledge-documents {
+  display: grid;
+  gap: var(--space-4, 16px);
+  width: min(100%, 768px);
+  margin: 0 auto;
+  /* The sides leave room for a focus ring: this box scrolls, so it clips. */
+  padding: var(--space-4, 16px) 4px var(--space-6, 32px);
+}
+
+.knowledge-documents-intro {
+  display: grid;
+  gap: var(--space-3, 12px);
+}
+
+.knowledge-documents-intro > p {
+  margin: 0;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.knowledge-documents-intro ul {
+  display: grid;
+  gap: var(--space-2, 8px);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.knowledge-documents-intro li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  color: var(--text-secondary);
+}
+
+.knowledge-documents-intro li > svg {
+  flex: none;
+  color: var(--text-muted);
+}
+
+.knowledge-documents-intro strong {
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+}
+
+.knowledge-documents-list {
+  display: grid;
+  gap: var(--space-2, 8px);
+  scroll-margin-top: var(--space-4, 16px);
+}
+
+.knowledge-documents-scope {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-13);
+}
+
+.knowledge-documents-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  justify-content: flex-end;
+}
+
+.document-queue-finished > summary {
+  cursor: pointer;
+  color: var(--text-secondary);
+  font-size: var(--text-13);
+  padding: var(--space-1, 4px) 0;
+}
+
+.knowledge-documents-review ul {
+  display: grid;
+  gap: var(--space-2, 8px);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.knowledge-documents-review li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2, 8px);
+}
+
+.knowledge-documents-review li > span {
+  display: grid;
+  min-width: 0;
+}
+
+.knowledge-documents-review small {
+  color: var(--text-secondary);
+}

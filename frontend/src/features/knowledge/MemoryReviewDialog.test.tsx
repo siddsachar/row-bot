@@ -20,6 +20,11 @@ import KnowledgeHome from '../home/KnowledgeHome';
 import { populated, props, windowWidth } from '../home/knowledge-test-data';
 import { wordDiff } from './memory-review-io';
 
+vi.mock(
+  '../home/KnowledgeDocuments',
+  () => import('../home/knowledge-documents-standin'),
+);
+
 const RUN = 'c'.repeat(32);
 const REVISION = 'd'.repeat(64);
 

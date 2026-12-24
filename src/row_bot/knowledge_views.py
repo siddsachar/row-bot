@@ -17,6 +17,7 @@ import stat
 import re
 import sqlite3
 import time
+from collections.abc import Collection
 from typing import Any, Literal
 
 from row_bot.data_paths import get_memory_db_path, get_row_bot_data_dir, get_threads_db_path
@@ -63,6 +64,8 @@ class DocumentSummary:
     error_code: str | None = None
     # A reviewed upload waiting, paused, for the person to start reading it.
     waiting: bool = False
+    # The upload it came in (a job's batch), so its row can read it again.
+    batch_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -401,10 +404,13 @@ def _entity(row):
 
 def _waiting_projection(conn, ordinary_tables, sql):
     """A queued document whose reviewed upload is paused waits for the person to start reading it (5.6 P4).
-    Stores without the batches table, or without a job's batch, read as before."""
+    Stores without the batches table, or without a job's batch, read as before.
+    A job's batch is listed too, so Knowledge › Documents can retry it from its row (C1)."""
+    jobs = {row[1] for row in conn.execute('PRAGMA table_xinfo("document_jobs")')}
+    if "batch_id" in jobs:
+        sql = sql.replace("NULL batch_id", "j.batch_id batch_id", 1)
     if "document_batches" not in ordinary_tables:
         return sql
-    jobs = {row[1] for row in conn.execute('PRAGMA table_xinfo("document_jobs")')}
     batch_columns = list(conn.execute('PRAGMA table_xinfo("document_batches")'))
     batches = {row[1] for row in batch_columns}
     if (any(row[6] != 0 for row in batch_columns) or "batch_id" not in jobs
@@ -454,6 +460,8 @@ def _document(row):
         bool(row["truncated"]),
         error_code=code,
         waiting=bool(row["waiting"]),
+        # The upload it came in, so its row can read it again (C1).
+        batch_id=_identity(row["batch_id"]) if row["batch_id"] else None,
     )
 
 
@@ -1720,12 +1728,16 @@ def list_saved_documents(
     status: str | None = None,
     cursor: str | None = None,
     limit: int = 50,
+    project: str = "",
+    linked: Collection[str] = (),
 ) -> DocumentSummaryPage:
     """Read saved jobs, records, and legacy markers without probing live indexes.
 
     Newest first. ``removed`` filters like a status: a removed document keeps its job's old one.
+    With a *project*, only its documents, whose ids are *linked*; with ``GENERAL``, only those not *linked* to any.
+    The total and the cursor count what is left.
     """
-    term, key, offset, expected = _parameters("documents", query, status, cursor, limit)
+    term, key, offset, expected = _parameters("documents", query, (status, project or None), cursor, limit)
     if status is not None and status not in _STATUSES | {"unknown", "removed"}:
         raise KnowledgeViewError("invalid_knowledge_query")
     root = get_row_bot_data_dir(create=False)
@@ -1734,8 +1746,9 @@ def list_saved_documents(
         return _document_page_unavailable(expected)
     database = root / "document_ingestion" / "jobs.db"
     if not database.is_file() and marker_availability == "available":
+        # Known only by name, so none is in a project.
         return _legacy_document_page(
-            markers, term, status, key, offset, expected, limit
+            markers if project in ("", GENERAL) else [], term, status, key, offset, expected, limit
         )
     marker_json = json.dumps(markers, ensure_ascii=True, separators=(",", ":"))
     sql = """
@@ -1752,18 +1765,18 @@ def list_saved_documents(
                 (r.document_id IS NOT NULL AND j.completed_at!='' AND r.completed_at!=''
                  AND j.completed_at=r.completed_at AND j.staged_path=r.staged_path
                  AND j.content_sha256=r.content_sha256 AND j.size_bytes=r.size_bytes) consistent,
-                0 legacy_order, j.id catalog_order
+                0 legacy_order, j.id catalog_order, NULL batch_id
             FROM document_jobs j LEFT JOIN document_records r ON r.document_id=j.id
             UNION ALL
             SELECT r.document_id, r.original_name, 'unknown', 'unknown',
-                NULL,NULL,NULL,NULL,r.completed_at,NULL,0,1,0,0,0,0,r.document_id
+                NULL,NULL,NULL,NULL,r.completed_at,NULL,0,1,0,0,0,0,r.document_id,NULL
             FROM document_records r LEFT JOIN document_jobs j ON j.id=r.document_id
             WHERE j.id IS NULL
         ), catalog AS (
             SELECT * FROM saved
             UNION ALL
             SELECT legacy.id, legacy.name, 'unknown', 'unknown',
-                NULL,NULL,NULL,NULL,'',NULL,0,0,0,0,0,1,legacy.catalog_order
+                NULL,NULL,NULL,NULL,'',NULL,0,0,0,0,0,1,legacy.catalog_order,NULL
             FROM legacy
             WHERE NOT EXISTS (
                 SELECT 1 FROM document_records r WHERE r.original_name=legacy.name
@@ -1772,13 +1785,14 @@ def list_saved_documents(
         SELECT substr(id,1,129) id, substr(name,-256) name, substr(status,1,64) status,
             substr(stage,1,64) stage, index_current,index_total,extraction_current,extraction_total,
             substr(updated_at,1,64) updated_at,substr(error_code,1,129) error_code,
-            has_job,has_record,consistent,removed,waiting,
+            has_job,has_record,consistent,removed,waiting,substr(batch_id,1,129) batch_id,
             length(name)>256 truncated,
             ((? IS NULL OR (CASE WHEN has_job AND NOT has_record AND removed THEN 'removed'
               WHEN status IN
               ('staging','queued','indexing','searchable','extracting','completed','failed','cancelled','skipped_duplicate')
               THEN status ELSE 'unknown' END)=?)
-              AND (?='' OR instr(lower(name),lower(?))>0)) matched
+              AND (?='' OR instr(lower(name),lower(?))>0)
+              AND (?='' OR (catalog.id IN (SELECT value FROM json_each(?)))=?)) matched
         FROM catalog ORDER BY legacy_order, updated_at DESC, catalog_order
     """
     required = {
@@ -1812,7 +1826,8 @@ def list_saved_documents(
         database,
         required,
         removal_projection,
-        (marker_json, status, status, term, term),
+        (marker_json, status, status, term, term, project, json.dumps(sorted(linked)),
+         int(project != GENERAL)),
         _document,
         DocumentSummaryPage,
         key,

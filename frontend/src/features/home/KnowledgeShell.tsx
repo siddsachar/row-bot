@@ -220,6 +220,11 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
   const narrowStage = useNarrowStage(stage);
   const [documentFocus, setDocumentFocus] = useState<string | null>(null);
   const [documentAdds, setDocumentAdds] = useState(0);
+  // Asking to add files lasts while Documents shows, so coming back to it
+  // later doesn't open the file picker again.
+  useEffect(() => {
+    if (view !== 'documents') setDocumentAdds(0);
+  }, [view]);
   // A link to one document opens Documents on it.
   useEffect(() => {
     if (!initialDocument) return;
@@ -511,6 +516,8 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
     );
 
   const hasGraph = available && snapshot.saved_entities > 0;
+  // Documents need no memories: what the map says of itself stays off them.
+  const documentsShown = shownView === 'documents';
 
   return (
     <>
@@ -568,7 +575,7 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
               <MoreHorizontal size={16} aria-hidden />
             </Menu>
           </div>
-          {snapshot && (
+          {(snapshot || documentsShown) && (
             <div className="knowledge-header-row">
               <Segmented
                 label="Knowledge view"
@@ -615,7 +622,7 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
           )}
         </header>
         <div className="knowledge-stage" ref={setStage}>
-          {error && (
+          {!documentsShown && error && (
             <div className="knowledge-stage-message" role="alert">
               <strong>Knowledge could not be refreshed</strong>
               <p>{error}</p>
@@ -624,12 +631,12 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
               </Button>
             </div>
           )}
-          {loading && !snapshot && !error && (
+          {!documentsShown && loading && !snapshot && !error && (
             <p className="knowledge-stage-message" role="status">
               Loading knowledge graph…
             </p>
           )}
-          {snapshot && !available && (
+          {!documentsShown && snapshot && !available && (
             <div className="knowledge-stage-message">
               <strong>Knowledge unavailable</strong>
               <p>{availabilityCopy(snapshot.availability)}</p>
@@ -667,6 +674,7 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
                   <KnowledgeDocumentsReview
                     scope=""
                     projectNames={projectNames}
+                    onOpen={() => setView('documents')}
                   />
                 )}
               </div>
@@ -685,7 +693,7 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
               />
             </div>
           )}
-          {available && shownView === 'documents' && (
+          {documentsShown && (
             <div className="knowledge-view-frame">
               <KnowledgeDocuments
                 scope={project}

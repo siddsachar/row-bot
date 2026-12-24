@@ -312,3 +312,52 @@ for (const appearance of ['light', 'dark'] as const) {
     await screenshot(page, info, `knowledge-activity-details-${appearance}`);
   });
 }
+
+test('Documents joins the header’s views, under the longest search line (C1)', async ({
+  page,
+}, info) => {
+  await knowledge(page, 'seeded');
+  const longest = HEALTH.at(-1)!;
+  await page.route('**/api/v1/knowledge/search-health', (route) =>
+    route.fulfill({
+      json: {
+        schema_version: 1,
+        state: longest.state,
+        line: longest.line,
+        detail: longest.detail,
+        percent: null,
+        action: longest.action,
+      },
+    }),
+  );
+  for (const width of phone(info) ? [390] : [1280, 768]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto('/app-v2/?tab=knowledge&view=documents');
+    const views = page.getByRole('radiogroup', { name: 'Knowledge view' });
+    await expect(views.getByRole('radio', { name: 'Documents' })).toBeChecked();
+    if (!phone(info))
+      for (const name of ['Memories', 'Documents', 'Review', 'Activity'])
+        await expect(
+          views.getByRole('radio', { name: new RegExp(`^${name}`) }),
+        ).toBeInViewport({ ratio: 1 });
+    // Said once, with its fix, whichever part of the page says it.
+    await expect(page.getByText(longest.line)).toHaveCount(1);
+    await expect(
+      page.getByRole('link', { name: 'Rebuild', exact: true }),
+    ).toBeInViewport({ ratio: 1 });
+    await expect(page.getByText('Choose files…')).toBeVisible();
+    // This profile has no library yet: it says what documents are for.
+    await expect(
+      page.getByRole('list', { name: 'Ways to use documents' }),
+    ).toBeVisible();
+    await assertNoOverflow(page);
+    for (const appearance of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: appearance });
+      await screenshot(
+        page,
+        info,
+        `knowledge-documents-header-${width}-${appearance}`,
+      );
+    }
+  }
+});

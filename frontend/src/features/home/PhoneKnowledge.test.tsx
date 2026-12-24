@@ -15,22 +15,25 @@ import {
   windowWidth,
 } from './knowledge-test-data';
 
+vi.mock('./KnowledgeDocuments', () => import('./knowledge-documents-standin'));
+
 describe('on a phone', () => {
-  it('opens Documents from the ⋯ menu and from its empty state', async () => {
+  it('opens Documents beside Memories, and asks for them from its empty state', async () => {
     windowWidth(390);
     const user = userEvent.setup();
     const onDocuments = vi.fn();
     const { rerender } = render(
       <KnowledgeHome {...props({ snapshot: imported, onDocuments })} />,
     );
-    await user.click(screen.getByRole('button', { name: 'More' }));
-    await user.click(screen.getByRole('menuitem', { name: 'Documents' }));
-    expect(onDocuments).toHaveBeenCalledOnce();
+    await user.click(screen.getByRole('radio', { name: 'Documents' }));
+    expect(screen.getByText('The document list')).toBeVisible();
+    await user.click(screen.getByRole('radio', { name: 'Memories' }));
+    expect(screen.queryByText('The document list')).toBeNull();
 
     rerender(<KnowledgeHome {...props({ snapshot: empty, onDocuments })} />);
     expect(screen.getByText('No memories yet')).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Add documents' }));
-    expect(onDocuments).toHaveBeenCalledTimes(2);
+    expect(onDocuments).toHaveBeenCalledOnce();
   });
 
   it('lists memories to search, filter by type and delete; the graph, filters and Dream Cycle are not there', async () => {
@@ -74,9 +77,13 @@ describe('on a phone', () => {
     ).toEqual(['All', 'Preferences', 'Facts', 'People', 'Imported']);
     for (const name of ['Filters', 'Run Dream Cycle', 'Refresh knowledge'])
       expect(screen.queryByRole('button', { name })).toBeNull();
+    // Its views are Memories and Documents: no graph.
+    const views = screen.getByRole('radiogroup', { name: 'Knowledge view' });
     expect(
-      screen.queryByRole('radiogroup', { name: 'Knowledge view' }),
-    ).toBeNull();
+      within(views)
+        .getAllByRole('radio')
+        .map((view) => view.textContent),
+    ).toEqual(['Memories', 'Documents']);
     expect(screen.queryByRole('group', { name: 'Memory types' })).toBeNull();
     expect(screen.queryByRole('table')).toBeNull();
     expect(screen.queryByLabelText('Knowledge statistics')).toBeNull();

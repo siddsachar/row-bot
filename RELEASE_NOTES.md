@@ -29,6 +29,12 @@ one chat can run a whole project.
   workflow is still there, but 5.5.2 doesn't show projects and recalls every memory in every chat, as 5.5 always
   did. Back on 5.6, each chat is in its project again and project memories stay with their project.
 
+### Documents
+
+- **Removed documents stay out of search** - with the wiki vault on, rebuilding the document index could bring back
+  documents you had removed, or keep one you removed afterwards. If you use the wiki vault and rebuilt the document
+  index before 5.6, rebuild it once more: documents you removed since then leave search.
+
 ---
 
 ## v5.5.2 - Buddy Shows Where Row-Bot Works, Computer Use That Really Types, And Easier Connections

@@ -2021,7 +2021,7 @@ export type DocumentRemovalOutcome = {
   "removal_id": string;
   "removed": boolean;
   "retained_copy_count": number;
-  "retained_kinds": Array<"raw_copy" | "document_source" | "document_index" | "legacy_index" | "externally_edited_raw" | "wiki_external_and_recovery_copies" | "interrupted_source_copies" | "legacy_index_created_after_request">;
+  "retained_kinds": Array<"raw_copy" | "unverified_raw_copy" | "shared_raw_copy" | "document_source" | "document_index" | "legacy_index" | "externally_edited_raw" | "wiki_external_and_recovery_copies" | "interrupted_source_copies" | "legacy_index_created_after_request">;
   "stage_counts": DocumentRemovalStageCounts;
   "stages": Array<DocumentRemovalStage>;
   "status": "complete" | "pending" | "partial";
@@ -2073,6 +2073,7 @@ export type DocumentSettingsSnapshot = {
   "processing_model"?: string;
 };
 export type DocumentSummary = {
+  "batch_id"?: string | null;
   "error_code"?: string | null;
   "extraction_current": number | null;
   "extraction_total": number | null;
@@ -8419,6 +8420,7 @@ export type DocumentRemovalReceipt = {
   "status": "completed" | "partial" | "rejected";
 };
 export type DocumentRemovalReview = {
+  "by_name_count"?: number;
   "document_id": string | null;
   "removal_id"?: string | null;
   "retains_copies": true;
@@ -14599,12 +14601,12 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "derived_entities_removed": {"maximum":9007199254740991,"minimum":0,"title":"Derived Entities Removed","type":"integer"},
-"document_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9_-]+$","type":"string"},{"type":"null"}],"title":"Document Id"},
+"document_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^(?:[A-Za-z0-9_-]+|legacy:[0-9a-f]{64})$","type":"string"},{"type":"null"}],"title":"Document Id"},
 "failure_codes": {"items":{"maxLength":64,"type":"string"},"maxItems":12,"title":"Failure Codes","type":"array"},
 "removal_id": {"pattern":"^[0-9a-f]{32}$","title":"Removal Id","type":"string"},
 "removed": {"title":"Removed","type":"boolean"},
 "retained_copy_count": {"maximum":9007199254740991,"minimum":0,"title":"Retained Copy Count","type":"integer"},
-"retained_kinds": {"items":{"enum":["document_index","document_source","externally_edited_raw","interrupted_source_copies","legacy_index","legacy_index_created_after_request","raw_copy","wiki_external_and_recovery_copies"],"type":"string"},"maxItems":8,"title":"Retained Kinds","type":"array"},
+"retained_kinds": {"items":{"enum":["document_index","document_source","externally_edited_raw","interrupted_source_copies","legacy_index","legacy_index_created_after_request","raw_copy","shared_raw_copy","unverified_raw_copy","wiki_external_and_recovery_copies"],"type":"string"},"maxItems":10,"title":"Retained Kinds","type":"array"},
 "stage_counts": {"$ref":"#/$defs/DocumentRemovalStageCounts"},
 "stages": {"items":{"$ref":"#/$defs/DocumentRemovalStage"},"maxItems":10,"title":"Stages","type":"array"},
 "status": {"enum":["complete","partial","pending"],"title":"Status","type":"string"},
@@ -14616,7 +14618,7 @@ const wireDefs: Record<string, any> = {
 "DocumentRemovalPayload": {
 "additionalProperties": false,
 "properties": {
-"document_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9_-]+$","type":"string"},{"type":"null"}],"title":"Document Id"},
+"document_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^(?:[A-Za-z0-9_-]+|legacy:[0-9a-f]{64})$","type":"string"},{"type":"null"}],"title":"Document Id"},
 "review_id": {"maxLength":128,"minLength":1,"title":"Review Id","type":"string"},
 "source_revision": {"pattern":"^[0-9a-f]{64}$","title":"Source Revision","type":"string"},
 },
@@ -14710,6 +14712,7 @@ const wireDefs: Record<string, any> = {
 "DocumentSummary": {
 "additionalProperties": false,
 "properties": {
+"batch_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},{"type":"null"}],"default":null,"title":"Batch Id"},
 "error_code": {"anyOf":[{"maxLength":64,"pattern":"^[a-z0-9_]+$","type":"string"},{"type":"null"}],"default":null,"title":"Error Code"},
 "extraction_current": {"anyOf":[{"maximum":9007199254740991,"minimum":0,"type":"integer"},{"type":"null"}],"title":"Extraction Current"},
 "extraction_total": {"anyOf":[{"maximum":9007199254740991,"minimum":0,"type":"integer"},{"type":"null"}],"title":"Extraction Total"},
@@ -26192,7 +26195,8 @@ const wireSchemas: Record<string, any> = {
 "DocumentRemovalReview": {
 "additionalProperties": false,
 "properties": {
-"document_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9_-]+$","type":"string"},{"type":"null"}],"title":"Document Id"},
+"by_name_count": {"default":0,"maximum":9007199254740991,"minimum":0,"title":"By Name Count","type":"integer"},
+"document_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^(?:[A-Za-z0-9_-]+|legacy:[0-9a-f]{64})$","type":"string"},{"type":"null"}],"title":"Document Id"},
 "removal_id": {"anyOf":[{"pattern":"^[0-9a-f]{32}$","type":"string"},{"type":"null"}],"default":null,"title":"Removal Id"},
 "retains_copies": {"const":true,"title":"Retains Copies","type":"boolean"},
 "review_id": {"maxLength":128,"minLength":1,"title":"Review Id","type":"string"},
@@ -26209,7 +26213,7 @@ const wireSchemas: Record<string, any> = {
 "DocumentRemovalReviewRequest": {
 "additionalProperties": false,
 "properties": {
-"document_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9_-]+$","type":"string"},{"type":"null"}],"title":"Document Id"},
+"document_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^(?:[A-Za-z0-9_-]+|legacy:[0-9a-f]{64})$","type":"string"},{"type":"null"}],"title":"Document Id"},
 },
 "required": ["document_id"],
 "title": "DocumentRemovalReviewRequest",
@@ -32183,8 +32187,8 @@ export const getKnowledgeRecalls = (base: string, proof: SessionProof, signal?: 
   jsonRequest(base, '/knowledge/recalls', 'KnowledgeRecallPage', proof, 'GET', undefined, undefined, signal);
 export const getKnowledgeChangeLog = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<KnowledgeMemoryChangePage> =>
   jsonRequest(base, '/knowledge/change-log', 'KnowledgeMemoryChangePage', proof, 'GET', undefined, undefined, signal);
-export const getSavedDocuments = (base: string, proof: SessionProof, search = '', status?: string, cursor?: string, signal?: AbortSignal): Promise<DocumentSummaryPage> =>
-  jsonRequest(base, '/knowledge/documents' + query({query:search, status, cursor}), 'DocumentSummaryPage', proof, 'GET', undefined, undefined, signal);
+export const getSavedDocuments = (base: string, proof: SessionProof, search = '', status?: string, cursor?: string, signal?: AbortSignal, project = ''): Promise<DocumentSummaryPage> =>
+  jsonRequest(base, '/knowledge/documents' + query({query:search, status, cursor, project: project || undefined}), 'DocumentSummaryPage', proof, 'GET', undefined, undefined, signal);
 export const getCachedTools = (base: string, proof: SessionProof, source?: 'core' | 'mcp' | 'plugin' | 'custom', search = '', cursor?: string, signal?: AbortSignal): Promise<ToolCatalogPage> =>
   jsonRequest(base, '/settings/tools' + query({source, query:search, cursor}), 'ToolCatalogPage', proof, 'GET', undefined, undefined, signal);
 export const getSettingsSnapshot = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<SettingsSnapshot> =>

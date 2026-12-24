@@ -58,6 +58,19 @@ async function openFromSettings(page: Page): Promise<number> {
   ]);
 }
 
+/** Garden club, a project with two memories of its own: its id. */
+async function gardenClub(
+  page: Page,
+  state: 'seeded' | 'removed',
+): Promise<string> {
+  const response = await page.request.post(
+    `/__kb2_fixture/knowledge/${state}`,
+    { headers: fixtureHeaders() },
+  );
+  expect(response.ok(), await response.text()).toBe(true);
+  return (await response.json()).project_id;
+}
+
 /** The same place in the light and the dark. */
 async function bothLooks(page: Page, info: TestInfo, name: string) {
   for (const look of ['light', 'dark'] as const) {
@@ -71,6 +84,7 @@ async function bothLooks(page: Page, info: TestInfo, name: string) {
 
 test.afterEach(async ({ page }) => {
   await learned(page, 'none');
+  await gardenClub(page, 'removed');
   await memories(page, 'removed');
 });
 
@@ -393,7 +407,6 @@ for (const phone of PHONES)
     test('says what stops search, only when there is something to do (A2)', async ({
       page,
     }, info) => {
-      await asPairedPhone(page);
       const action = (label: string, anchor: string) => ({
         kind: label.toLowerCase(),
         label,
@@ -443,7 +456,34 @@ for (const phone of PHONES)
           );
         }
       }
+      // In a project whose list leaves a memory out, both lines leave room for the list.
+      health = 'rebuild';
+      const project = await gardenClub(page, 'seeded');
+      await page.route('**/api/v1/knowledge/graph?*', async (route) => {
+        const response = await route.fetch();
+        const graph = await response.json();
+        for (const node of graph.nodes)
+          if (node.subject === 'Book Club') node.project_ids = null;
+        await route.fulfill({ response, json: graph });
+      });
+      await page.goto(`/app-v2/?tab=knowledge&project=${project}`);
+      const fix = page.getByRole('link', { name: 'Rebuild', exact: true });
+      const leftOut = page.getByText(/^1 memory left out:/);
+      for (const part of [
+        fix,
+        leftOut,
+        row(page, 'Spring planting'),
+        row(page, 'Tomatoes by the fence'),
+      ])
+        await expect(part).toBeInViewport({ ratio: 1 });
+      expect((await fix.boundingBox())!.y).toBeLessThan(
+        (await leftOut.boundingBox())!.y,
+      );
+      await bothLooks(page, info, `phone-search-left-out-${width}`);
+
       // A paired phone gets the Download itself, not a word about the computer.
+      health = 'model-missing';
+      await page.goto('/app-v2/?tab=knowledge');
       await page.getByRole('link', { name: 'Download', exact: true }).click();
       await expect(page).toHaveURL(
         /\/app-v2\/settings\/models#search-model-files$/,
@@ -468,7 +508,7 @@ test.describe('desktop', () => {
     await memories(page, 'seeded');
     await page.goto('/app-v2/?tab=knowledge');
     await expect(
-      page.getByRole('combobox', { name: 'Search memories' }),
+      page.getByRole('combobox', { name: 'Search memories and documents' }),
     ).toBeVisible();
     await expect(
       page.getByRole('radiogroup', { name: 'Knowledge view' }),

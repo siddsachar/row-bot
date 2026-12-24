@@ -15,12 +15,12 @@ import type { DocumentQueuePage } from '../knowledge/DocumentJobs';
 import type { DocumentRemovalCommand } from '../knowledge/DocumentRemoval';
 import { createDocumentQueueSession } from '../knowledge/DocumentQueuePanel';
 import { createDocumentRemovals } from '../knowledge/DocumentRemovals';
-import DocumentsPage from './DocumentsPage';
+import KnowledgeDocuments from './KnowledgeDocuments';
 
 const owner = <T,>(value: T) => ({ get: () => value });
 
-/** The page over a small synthetic library whose removals really remove. */
-function open(vault = false) {
+/** The view over a small synthetic library whose removals really remove. */
+function open(empty: boolean | 'missing' = false, vault = false, id = 'one') {
   const removed = new Set<string>();
   const batches = { status: 'running' };
   const state = {
@@ -36,32 +36,38 @@ function open(vault = false) {
   const controller = {
     getSnapshot: () => state,
     subscribe: () => () => {},
+    // The model choice waits for saved settings; the library works without them.
+    settingsSnapshot: vi.fn(async () => {
+      throw new Error('offline');
+    }),
     wikiStatus: vi.fn(async () => ({ enabled: vault })),
     savedDocuments: vi.fn(
       async () =>
         ({
           schema_version: 1,
           revision: 'one',
-          availability: 'available',
-          total: 1,
+          availability: empty === 'missing' ? 'missing' : 'available',
+          total: empty === 'missing' ? null : empty ? 0 : 1,
           next_cursor: null,
-          items: [
-            {
-              id: 'one',
-              name: 'report.pdf',
-              status: 'completed',
-              stage: 'finalize',
-              record_state: removed.has('one') ? 'removed' : 'saved',
-              index_current: null,
-              index_total: null,
-              extraction_current: null,
-              extraction_total: null,
-              updated_at: '',
-              truncated: false,
-              searchability: 'unknown',
-              error_code: null,
-            },
-          ],
+          items: (empty
+            ? []
+            : [
+                {
+                  id,
+                  name: 'report.pdf',
+                  status: 'completed',
+                  stage: 'finalize',
+                  record_state: removed.has(id) ? 'removed' : 'saved',
+                  index_current: null,
+                  index_total: null,
+                  extraction_current: null,
+                  extraction_total: null,
+                  updated_at: '',
+                  truncated: false,
+                  searchability: 'unknown',
+                  error_code: null,
+                },
+              ]) as DocumentSummaryPage['items'],
         }) as DocumentSummaryPage,
     ),
     documentQueue: vi.fn(
@@ -105,7 +111,7 @@ function open(vault = false) {
           removed: true,
           derived_entities_removed: 2,
           retained_copy_count: 1,
-          retained_kinds: [],
+          retained_kinds: [] as string[],
           stages: [],
           stage_counts: { complete: 1, pending: 0, partial: 0 },
           failure_codes: [],
@@ -115,7 +121,6 @@ function open(vault = false) {
     receipt: vi.fn(),
   };
   const queue = createDocumentQueueSession(controller as never);
-  const onChanged = vi.fn();
   render(
     <RuntimeContext.Provider
       value={
@@ -129,12 +134,7 @@ function open(vault = false) {
     >
       <MemoryRouter>
         <OverlayProvider>
-          <DocumentsPage
-            snapshot={undefined}
-            mutation={null}
-            snapshotState={null}
-            onChanged={onChanged}
-          />
+          <KnowledgeDocuments scope="" projectNames={{}} />
         </OverlayProvider>
       </MemoryRouter>
     </RuntimeContext.Provider>,
@@ -143,12 +143,12 @@ function open(vault = false) {
     within(
       (await screen.findByText('report.pdf')).closest('li') as HTMLElement,
     );
-  return { batches, controller, transport, queue, onChanged, row };
+  return { batches, controller, transport, queue, row };
 }
 
 it('removes a document where it is listed, then shows it as Removed without a reload', async () => {
-  const { transport, onChanged, row } = open();
-  expect((await row()).getByText('Completed')).toBeVisible();
+  const { transport, row } = open();
+  expect((await row()).getByText('Read in full')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Remove report.pdf' }));
   const ask = await screen.findByRole('alertdialog', {
     name: 'Remove report.pdf?',
@@ -157,29 +157,103 @@ it('removes a document where it is listed, then shows it as Removed without a re
   expect(transport.review).not.toHaveBeenCalled();
   fireEvent.click(within(ask).getByRole('button', { name: 'Remove' }));
   expect(await screen.findByText('Removed')).toBeVisible();
-  expect((await row()).queryByText('Completed')).toBeNull();
+  expect((await row()).queryByText('Read in full')).toBeNull();
   expect(transport.execute).toHaveBeenCalledTimes(1);
-  // The saved settings hold the searchable count: the page asks for them again.
-  expect(onChanged).toHaveBeenCalled();
   expect(
     await screen.findByText('Removed report.pdf and 2 memories from it.'),
   ).toBeVisible();
 });
 
-it.each([true, false])(
-  'says the wiki vault keeps its own copy only when it is on (%s)',
-  async (vault) => {
-    const { row } = open(vault);
-    await row();
+it.each([
+  [false, 'Settings › Storage.'],
+  [true, 'Settings › Storage. Your wiki vault keeps its own copy.'],
+])('says where a removed file stays (vault on: %s)', async (vault, end) => {
+  open(false, vault);
+  await screen.findByRole('button', { name: 'Remove report.pdf' });
+  await act(async () => {});
+  fireEvent.click(screen.getByRole('button', { name: 'Remove report.pdf' }));
+  const one = screen.getByRole('alertdialog', { name: 'Remove report.pdf?' });
+  expect(one.textContent).toContain(
+    `Row-Bot keeps a copy of the file until you clear it in ${end}`,
+  );
+  if (!vault) expect(one).not.toHaveTextContent('vault');
+});
+
+const OLD_ID = `legacy:${'a'.repeat(64)}`;
+
+it.each([
+  [
+    'unverified_raw_copy',
+    "Its wiki vault copy is in the vault's raw/.row-bot-retired folder until you delete it.",
+  ],
+  [
+    'shared_raw_copy',
+    "Its wiki vault copy may be another document's, so it stays in the vault's raw folder.",
+  ],
+])(
+  "says where an old document's vault copy stays (%s), and never that Row-Bot clears it",
+  async (kind, words) => {
+    const { transport } = open(false, true, OLD_ID);
+    const execute = transport.execute.getMockImplementation()!;
+    transport.execute.mockImplementation(async (command) => {
+      const receipt = await execute(command);
+      receipt.removal.retained_kinds = [kind, 'legacy_index'];
+      return receipt;
+    });
+    await screen.findByRole('button', { name: 'Remove report.pdf' });
     await act(async () => {});
     fireEvent.click(screen.getByRole('button', { name: 'Remove report.pdf' }));
-    const ask = await screen.findByRole('alertdialog', {
-      name: 'Remove report.pdf?',
-    });
-    expect(ask).toHaveTextContent('Row-Bot keeps a recovery copy.');
+    const ask = screen.getByRole('alertdialog', { name: 'Remove report.pdf?' });
+    expect(ask).toHaveTextContent(
+      "Row-Bot moves it to the vault's raw/.row-bot-retired folder, where it stays until you delete it.",
+    );
+    expect(ask).not.toHaveTextContent(/Settings › Storage|30 days/);
+    fireEvent.click(within(ask).getByRole('button', { name: 'Remove' }));
     expect(
-      ask.textContent?.includes('Your wiki vault keeps its own copy.'),
-    ).toBe(vault);
+      await screen.findByText(
+        `Removed report.pdf and 2 memories from it. ${words}`,
+      ),
+    ).toBeVisible();
+  },
+);
+
+it.each([
+  [
+    12,
+    3,
+    '3 are from before version 4.6.0: copies in your wiki vault move to',
+    true,
+  ],
+  [
+    12,
+    1,
+    'One is from before version 4.6.0: a copy in your wiki vault moves to',
+    true,
+  ],
+  [
+    2,
+    2,
+    'They are from before version 4.6.0: copies in your wiki vault move to',
+    false,
+  ],
+])(
+  'says which vault copies stay when removing all %i, %i of them old',
+  async (source_count, by_name_count, words, storage) => {
+    const { transport } = open();
+    const counted = await transport.review(null);
+    const review = { ...counted, source_count, by_name_count };
+    transport.review.mockResolvedValue(review);
+    fireEvent.click(
+      screen.getByRole('button', { name: /^Remove all documents/ }),
+    );
+    const ask = await screen.findByRole('alertdialog', {
+      name: `Remove all ${source_count} documents?`,
+    });
+    expect(ask).toHaveTextContent(
+      `${words} the vault's raw/.row-bot-retired folder`,
+    );
+    if (storage) expect(ask).toHaveTextContent('Settings › Storage');
+    else expect(ask).not.toHaveTextContent('Settings › Storage');
   },
 );
 
@@ -190,23 +264,23 @@ it('keeps the document when the person changes their mind', async () => {
   fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
   await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
   expect(transport.review).not.toHaveBeenCalled();
-  expect((await row()).getByText('Completed')).toBeVisible();
+  expect((await row()).getByText('Read in full')).toBeVisible();
 });
 
-it('reads the list and the searchable count again when a document finishes', async () => {
-  const { batches, controller, queue, onChanged, row } = open();
+it('reads the list again when a document finishes', async () => {
+  const { batches, controller, queue, row } = open();
   await row();
   await waitFor(() => expect(queue.session.getSnapshot().batches).toBeTruthy());
   expect(controller.savedDocuments).toHaveBeenCalledTimes(1);
-  expect(onChanged).not.toHaveBeenCalled();
   batches.status = 'completed';
   await act(() => queue.session.poll());
-  expect(onChanged).toHaveBeenCalledTimes(1);
   expect(controller.savedDocuments).toHaveBeenCalledTimes(2);
 });
 
 async function askRemoveAll(name: string) {
-  fireEvent.click(screen.getByRole('button', { name: 'Remove all documents' }));
+  fireEvent.click(
+    screen.getByRole('button', { name: /^Remove all documents/ }),
+  );
   return within(await screen.findByRole('alertdialog', { name }));
 }
 
@@ -266,7 +340,9 @@ it('never asks to remove all of nothing', async () => {
   const { transport } = open();
   const counted = await transport.review(null);
   transport.review.mockResolvedValue({ ...counted, source_count: 0 });
-  fireEvent.click(screen.getByRole('button', { name: 'Remove all documents' }));
+  fireEvent.click(
+    screen.getByRole('button', { name: /^Remove all documents/ }),
+  );
   expect(
     await screen.findByText('There are no documents to remove.'),
   ).toBeVisible();
@@ -283,10 +359,111 @@ it('keeps a removal of everything that was not confirmed, rather than starting a
   expect(
     await screen.findByText(/couldn't confirm the removal of all 12 documents/),
   ).toBeVisible();
-  fireEvent.click(screen.getByRole('button', { name: 'Remove all documents' }));
+  fireEvent.click(
+    screen.getByRole('button', { name: /^Remove all documents/ }),
+  );
   expect(
     screen.getByText(/couldn't confirm the removal of all 12 documents/),
   ).toBeVisible();
   expect(screen.queryByRole('alertdialog')).toBeNull();
   expect(transport.execute).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  ['empty', true],
+  ['not made yet, as in a new profile', 'missing'],
+] as const)(
+  'says what documents are for while the library is %s, with the drop zone and no list',
+  async (_, empty) => {
+    open(empty);
+    expect(
+      await screen.findByText(/Give Row-Bot whole books, manuals and reports/),
+    ).toBeVisible();
+    expect(
+      within(
+        screen.getByRole('list', { name: 'Ways to use documents' }),
+      ).getAllByRole('listitem'),
+    ).toHaveLength(3);
+    expect(
+      screen.queryByRole('button', { name: /^Remove all documents/ }),
+    ).toBeNull();
+  },
+);
+
+it('shows only the documents in the chosen scope', async () => {
+  const state = {
+    conversations: [],
+    handshake: { client_session_id: 'session', models: [] },
+  };
+  const controller = {
+    getSnapshot: () => state,
+    subscribe: () => () => {},
+    settingsSnapshot: vi.fn(async () => {
+      throw new Error('offline');
+    }),
+    wikiStatus: vi.fn(async () => ({ enabled: false })),
+    // The server narrows the list to the project, so a long library misses none.
+    savedDocuments: vi.fn(
+      async (_query, _status, _cursor, _signal, project?: string) =>
+        ({
+          schema_version: 1,
+          revision: 'one',
+          availability: 'available',
+          total: project ? 1 : 2,
+          next_cursor: null,
+          items: [
+            {
+              id: 'in',
+              name: 'plan.pdf',
+              status: 'completed',
+              stage: 'finalize',
+              record_state: 'saved',
+              index_current: null,
+              index_total: null,
+              extraction_current: null,
+              extraction_total: null,
+              updated_at: '',
+              truncated: false,
+              searchability: 'unknown',
+              projects: [{ id: 'garden', name: 'Garden' }],
+            },
+            ...(project
+              ? []
+              : [
+                  {
+                    id: 'out',
+                    name: 'recipes.md',
+                    status: 'completed',
+                    stage: 'finalize',
+                    record_state: 'saved',
+                    index_current: null,
+                    index_total: null,
+                    extraction_current: null,
+                    extraction_total: null,
+                    updated_at: '',
+                    truncated: false,
+                    searchability: 'unknown',
+                  },
+                ]),
+          ],
+        }) as DocumentSummaryPage,
+    ),
+  };
+  render(
+    <RuntimeContext.Provider value={{ controller, platform: {} } as never}>
+      <MemoryRouter>
+        <OverlayProvider>
+          <KnowledgeDocuments
+            scope="garden"
+            projectNames={{ garden: 'Garden' }}
+          />
+        </OverlayProvider>
+      </MemoryRouter>
+    </RuntimeContext.Provider>,
+  );
+  expect(await screen.findByText('plan.pdf')).toBeVisible();
+  expect(screen.queryByText('recipes.md')).toBeNull();
+  expect(screen.getByText('Documents in Garden')).toBeVisible();
+  expect(screen.getByText('1 match')).toBeVisible();
+  expect(controller.savedDocuments.mock.lastCall?.[4]).toBe('garden');
 });

@@ -37,6 +37,8 @@ import {
   windowWidth,
 } from './knowledge-test-data';
 
+vi.mock('./KnowledgeDocuments', () => import('./knowledge-documents-standin'));
+
 type CanvasProps = {
   nodes: KnowledgeGraphNode[];
   edges: KnowledgeGraphEdge[];
@@ -95,7 +97,7 @@ describe('knowledge states', () => {
     expect(screen.getByRole('region', { name: 'Knowledge' })).toBeVisible();
     expect(screen.getByText('No memories yet')).toBeVisible();
     expect(
-      screen.queryByRole('combobox', { name: 'Search memories' }),
+      screen.queryByRole('combobox', { name: 'Search memories and documents' }),
     ).not.toBeInTheDocument();
     expect(
       screen.queryByRole('radiogroup', { name: 'Show memories as' }),
@@ -114,29 +116,6 @@ describe('knowledge states', () => {
     expect(
       screen.getByRole('button', { name: 'Run Dream Cycle' }),
     ).toBeEnabled();
-  });
-
-  it('opens Documents from + Add and from the empty memory map', async () => {
-    const user = userEvent.setup();
-    const onDocuments = vi.fn();
-    const { rerender } = render(<KnowledgeHome {...props({ onDocuments })} />);
-    await chooseFrom(user, 'Add', 'Documents');
-    expect(onDocuments).toHaveBeenCalledOnce();
-
-    rerender(<KnowledgeHome {...props({ snapshot: empty, onDocuments })} />);
-    expect(screen.getByText('No memories yet')).toBeVisible();
-    await user.click(screen.getByRole('button', { name: 'Add documents' }));
-    expect(onDocuments).toHaveBeenCalledTimes(2);
-
-    // Without a way to open Documents, neither shows; with nothing to add,
-    // neither does + Add.
-    rerender(<KnowledgeHome {...props({ snapshot: empty })} />);
-    expect(
-      screen.queryByRole('button', { name: 'Add documents' }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole('button', { name: 'Add' }),
-    ).not.toBeInTheDocument();
   });
 
   it('shows loading, refresh errors, and unavailable graphs honestly', async () => {
@@ -376,7 +355,9 @@ describe('knowledge exploration', () => {
         })}
       />,
     );
-    const search = screen.getByRole('combobox', { name: 'Search memories' });
+    const search = screen.getByRole('combobox', {
+      name: 'Search memories and documents',
+    });
     const results = document.getElementById(
       search.getAttribute('aria-controls') ?? '',
     ) as HTMLElement;
@@ -386,9 +367,7 @@ describe('knowledge exploration', () => {
 
     await user.type(search, 'project');
     expect(search).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByRole('listbox', { name: 'Matching memories' })).toBe(
-      results,
-    );
+    expect(screen.getByRole('listbox', { name: 'Matches' })).toBe(results);
     // A name that starts with the query ranks above one that contains it.
     const options = within(results).getAllByRole('option');
     expect(options.map((option) => option.textContent)).toEqual([
@@ -432,7 +411,9 @@ describe('knowledge exploration', () => {
       vi.useRealTimers();
     });
     render(<KnowledgeHome {...props()} />);
-    const search = screen.getByRole('combobox', { name: 'Search memories' });
+    const search = screen.getByRole('combobox', {
+      name: 'Search memories and documents',
+    });
     // Leaving the search closes its suggestions a moment later; coming back and typing first keeps them open.
     act(() => search.focus());
     act(() => search.blur());
@@ -450,7 +431,9 @@ describe('knowledge exploration', () => {
   it('search says when nothing matches and reveals memories hidden by filters', async () => {
     const user = userEvent.setup();
     render(<KnowledgeHome {...props()} />);
-    const search = screen.getByRole('combobox', { name: 'Search memories' });
+    const search = screen.getByRole('combobox', {
+      name: 'Search memories and documents',
+    });
     await user.type(search, 'zebra');
     expect(screen.getByText('No memory matches “zebra”.')).toHaveAttribute(
       'role',
@@ -486,7 +469,9 @@ describe('knowledge exploration', () => {
     const { rerender } = render(
       <KnowledgeHome {...props({ snapshot: truncated, onShowAll })} />,
     );
-    const search = screen.getByRole('combobox', { name: 'Search memories' });
+    const search = screen.getByRole('combobox', {
+      name: 'Search memories and documents',
+    });
     await user.type(search, 'zebra');
     const status = screen.getByText('No match in the 3 shown.');
     expect(status).toHaveAttribute('role', 'status');
@@ -742,7 +727,7 @@ describe('knowledge exploration', () => {
 
     // Search moves the camera to the chosen memory.
     await user.type(
-      screen.getByRole('combobox', { name: 'Search memories' }),
+      screen.getByRole('combobox', { name: 'Search memories and documents' }),
       'alpha{Enter}',
     );
     await waitFor(() =>
@@ -1199,12 +1184,14 @@ describe('the saved library in Knowledge', () => {
         {...props({ listMemories, loadDetail, onLifecycle: vi.fn() })}
       />,
     );
-    const search = screen.getByRole('combobox', { name: 'Search memories' });
+    const search = screen.getByRole('combobox', {
+      name: 'Search memories and documents',
+    });
     // An alias or tag: nothing loaded matches it by name or description.
     await user.type(search, 'nickname');
     expect(screen.getByText('Searching every memory…')).toBeInTheDocument();
     const results = await screen.findByRole('listbox', {
-      name: 'Matching memories',
+      name: 'Matches',
     });
     expect(optionTexts(results)).toEqual([
       'Quiet preferencePreference · 0',
@@ -1423,13 +1410,15 @@ describe('memories learned in a project (5.6 P5)', () => {
     );
     // Search looks only inside the scope.
     await user.type(
-      screen.getByRole('combobox', { name: 'Search memories' }),
+      screen.getByRole('combobox', { name: 'Search memories and documents' }),
       'quiet',
     );
     expect(
       screen.queryByRole('option', { name: /Quiet preference/ }),
     ).not.toBeInTheDocument();
-    await user.clear(screen.getByRole('combobox', { name: 'Search memories' }));
+    await user.clear(
+      screen.getByRole('combobox', { name: 'Search memories and documents' }),
+    );
 
     await user.selectOptions(scope, 'general');
     expect(listedMemories()).toEqual(['User', 'Quiet preference']);
@@ -1705,7 +1694,7 @@ describe('memories learned in a project (5.6 P5)', () => {
       />,
     );
     await user.type(
-      screen.getByRole('combobox', { name: 'Search memories' }),
+      screen.getByRole('combobox', { name: 'Search memories and documents' }),
       'chapter',
     );
     expect(
@@ -1740,7 +1729,7 @@ describe('memories learned in a project (5.6 P5)', () => {
       />,
     );
     await user.type(
-      screen.getByRole('combobox', { name: 'Search memories' }),
+      screen.getByRole('combobox', { name: 'Search memories and documents' }),
       'zebra',
     );
     expect(
@@ -1849,7 +1838,8 @@ describe('the Knowledge header and views', () => {
     await chooseFrom(user, 'Add', 'Import from another assistant');
     expect(onImport).toHaveBeenCalledOnce();
     await chooseFrom(user, 'Add', 'Documents');
-    expect(onDocuments).toHaveBeenCalledOnce();
+    expect(screen.getByText('The document list')).toBeVisible();
+    expect(onDocuments).not.toHaveBeenCalled();
   });
 
   it('⋯ holds refresh, export and the two settings pages', async () => {
@@ -2052,7 +2042,7 @@ describe('the Knowledge header and views', () => {
       screen.queryByRole('table', { name: 'Knowledge entities' }),
     ).not.toBeInTheDocument();
     await user.type(
-      screen.getByRole('combobox', { name: 'Search memories' }),
+      screen.getByRole('combobox', { name: 'Search memories and documents' }),
       'alpha{Enter}',
     );
     expect(

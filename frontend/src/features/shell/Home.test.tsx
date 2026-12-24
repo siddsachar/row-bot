@@ -8,7 +8,7 @@ import {
   within,
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, expect, it, onTestFinished, vi } from 'vitest';
+import { beforeAll, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { learningSnapshot } from '../learning/test-data';
 import Home, { loadHomeTab } from './Home';
@@ -209,6 +209,11 @@ function chooseTab(name: string) {
 function location() {
   return screen.getByLabelText('Current location').textContent;
 }
+
+// Reading the page's own code isn't part of what a test waits for.
+beforeAll(async () => {
+  await import('../home/KnowledgeHome');
+});
 
 beforeEach(() => {
   // Home opens Setup until a model is chosen; these tests are about Home, so
