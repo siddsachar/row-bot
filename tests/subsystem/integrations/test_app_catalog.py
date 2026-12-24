@@ -26,7 +26,8 @@ def test_every_featured_app_has_a_real_route_sourced_facts_and_an_icon():
     assert 80 <= len(ranked) <= 100 and [app.featured_rank for app in ranked] == list(range(1, len(ranked) + 1))
     assert {app.category for app in ranked} == set(apps.CATEGORIES)
     for app in apps.catalog()[0].values():
-        assert any(ref.startswith(ROUTES) for ref in app.refs), app.id
+        # No refs at all: a service with no app of its own (Spotify), and its note says so.
+        assert any(ref.startswith(ROUTES) for ref in app.refs) or (not app.refs and "publishes no app" in app.note), app.id
         assert app.jobs and app.synonyms and len(app.example_prompts) >= (0 if built_in_only(app) else 2), app.id
         assert built_in_only(app) or app.sources or app.id == "local-text-tools", app.id  # Vendor docs recorded.
         assert app.icon == "" or icons.license_of(app.icon)["license"], app.id
@@ -91,10 +92,51 @@ def test_each_way_opens_its_own_reviewed_recipe_at_the_addresses_the_vendor_docu
             if choices is None:
                 assert way.package or apps.way_of(install) == (app, way), way.recipe
                 continue
-            opened = [inputs.resolve({**install, "input_values": {choices["key"]: value}}, {})["url"] for value in choices["choices"]]
+            opened = [inputs.resolve({**install, "input_values": {choices["key"]: value}}, {}, partial=True)["url"]
+                      for value in choices["choices"]]
             assert opened == [region.endpoint for region in way.regions]
             assert choices["choice_labels"] == [region.label for region in way.regions]
             assert choices["default"] == choices["choices"][0]  # The region a card opens on is the vendor's own default.
+
+
+def ways_shown(app_id):
+    """The app page's ways to connect, in order, as recipe ids or catalog records."""
+    lead = next(way for way in apps.catalog()[0][app_id].ways if way.lead)
+    detail, _ = api.read_item(owner_id="owner", item_id="mcp:curated:" + lead.recipe)
+    return [way["id"].removeprefix("mcp:curated:") for way in detail["about"]["ways"]]
+
+
+def test_an_app_opens_with_the_way_its_entry_leads_with_and_admins_tools_come_last():
+    for app in apps.catalog()[0].values():
+        lead = next((way for way in app.ways if way.lead and way.recipe), None)
+        if lead and lead.recipe in {entry.id for entry in marketplace.CURATED_STARTER_CATALOG}:
+            assert ways_shown(app.id)[0] == lead.recipe, app.id
+    assert ways_shown("redis")[-1] == "redis-cloud-mcp"
+
+
+@pytest.mark.slow
+def test_a_server_its_vendor_ended_is_listed_after_the_one_that_replaced_it(shipped):
+    """The real Registry still lists PagerDuty's and Browserbase's archived servers."""
+    for app_id, lead in (("pagerduty", "pagerduty-mcp"), ("browserbase", "browserbase-mcp")):
+        shown = ways_shown(app_id)
+        assert shown[0] == lead and len(shown) > 1 and shown[-1].startswith("mcp:official:io.github."), shown
+    assert ways_shown("redis") == ["redis-mcp", "redis-cloud-mcp"]  # The Registry's copy of a reviewed way is that way.
+
+
+def test_a_recipe_written_from_a_way_says_what_it_can_do_and_asks_only_for_what_it_needs():
+    recipes = {entry.id: entry for entry in marketplace.CURATED_STARTER_CATALOG}
+    ways = [(app, way) for app in apps.catalog()[0].values() for way in app.ways]
+    ended = {way.recipe for _, way in ways if way.lifecycle in apps.ENDED and way.recipe}
+    assert not ended & set(recipes)  # A server its vendor ended is never offered.
+    for app, way in ways:
+        entry = recipes.get(way.recipe)
+        if entry is None or (entry.metadata or {}).get("evidence") != f"Vendor documentation reviewed {way.reviewed}; live account untested.":
+            continue
+        assert entry.publisher == app.publisher and entry.last_reviewed == way.reviewed and entry.url.startswith("https://")
+        assert (entry.action_scope == "read_only") == (way.effect == "reads"), entry.id
+        assert (entry.risk_level == "high") == (way.effect == "money"), entry.id
+        asked = [item for item in entry.install.get("inputs") or [] if item["secret"] and item["required"]]
+        assert bool(asked) == (way.auth == "api_key"), entry.id
 
 
 def test_elevenlabs_is_known_by_any_of_its_addresses_and_says_what_its_permissions_do():

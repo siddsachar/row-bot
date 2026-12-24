@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, parse_qsl, urlsplit
 from uuid import uuid4
 
 from row_bot.application import capability_configuration_controls as configuration
+from row_bot.integrations import apps
 from row_bot.mcp_client import auth, config, targets
 from row_bot.runtime import admissions
 from row_bot.developer.edits import FileEditRecovery
@@ -51,6 +52,7 @@ class Flow:
     callback_used: bool = False
     document: bool = False  # Name Row-Bot by its client ID metadata document (the plan's choice).
     read_only: bool = False  # Ask only for the reads of what the server lists ("Look things up").
+    held: dict = field(default_factory=dict)  # The saved connection as it was; ``cfg`` has the address this signs in at.
     ref: str = field(default_factory=lambda: uuid4().hex)
     # Its sign-in thread has ended: what it recorded is final, so its receipt and saved settings say how it ended.
     finished: bool = False
@@ -151,6 +153,8 @@ def _publish(flow: Flow, metadata: dict) -> None:
         saved, name, _ = _server(flow.server_id, flow.target)
         document = copy.deepcopy(saved.document)
         document["servers"][name]["auth"] = metadata
+        if flow.cfg.get("url") != flow.held.get("url"):  # The app's read-only address, or its full one again.
+            document["servers"][name]["url"] = flow.cfg["url"]
         document["_client_publication"] = {"owner_id": flow.owner_id, "key": flow.command_id, "command_id": flow.command_id}
         private = {"credential_ref": flow.ref, "target": flow.target, "server_id": flow.server_id}
         def checkpoint(proof: FileEditRecovery) -> None:
@@ -217,7 +221,7 @@ def _save_sign_in(flow: Flow, storage: auth.TokenStorage, label: str) -> None:
     auth.write_credentials(flow.ref, storage.data)
     # What the server granted when it says so, otherwise what was asked: either can be reads only.
     granted = str(storage.data["tokens"].get("scope") or getattr(storage, "asked", ""))
-    reads = auth.limited(getattr(storage, "listed", ""), granted)
+    reads = auth.limited(getattr(storage, "listed", ""), granted) or apps.reads_only_at(flow.cfg)
     _publish(flow, {"mode": "oauth", "credential_ref": flow.ref, "binding": storage.binding,
         "callback_uri": flow.callback_uri, "label": label, "operation_id": flow.command_id, **({"read_only": True} if reads else {})})
 
@@ -261,9 +265,9 @@ def _finish_oauth(flow: Flow, label: str, client: dict | None):
                     flow.delivery = "paste"  # The service gave no code: sign in in the browser and paste back.
             asyncio.run(_run_oauth(flow, label, client))
         flow.state = "signed_in"
-        old = flow.cfg.get("auth", {}).get("credential_ref")
+        old = flow.held.get("auth", {}).get("credential_ref")
         if old:
-            auth.delete_bound_credentials(old, auth.binding(flow.name, flow.cfg))
+            auth.delete_bound_credentials(old, auth.binding(flow.name, flow.held))
         _persist(flow, complete=True)
     except Exception:
         # Publication can succeed before a state/receipt failure. Never remove
@@ -326,8 +330,9 @@ def execute_auth(*, owner_id: str, command_id: str, server_id: str, configuratio
     validate_review(review)
     config.require_configuration_write_available(target=target)
     saved, name, cfg = _server(server_id, target)
-    flow = Flow(owner_id, command_id, server_id, name, target, configuration_revision, cfg, redirect_uri, validate,
-                document=metadata_document, read_only=read_only, delivery=delivery)
+    signs_in_at = {**cfg, "url": apps.sign_in_address(cfg, read_only)} if action == "start" and mode == "oauth" else cfg
+    flow = Flow(owner_id, command_id, server_id, name, target, configuration_revision, signs_in_at, redirect_uri, validate,
+                document=metadata_document, read_only=read_only, held=cfg, delivery=delivery)
     admissions.claim_command(owner_id, command_id, wire, targets.admission_target(target), exclusive_target=True,
         initial_result={"command_id": command_id, "server_id": server_id, "state": "starting",
             "_mcp_auth": {"target": flow.target, "server_id": server_id, "credential_ref": flow.ref}})

@@ -182,6 +182,8 @@ def _mcp_steps(row: dict, cfg: dict, intent: str) -> tuple[list[dict], dict, dic
     if fields:
         done = (not (setup["auth_mode"] == "api_key" and not signed_in) and not setup["inputs_missing"]
                 and (signed_in or not inputs.places(cfg)))
+        if done and not signed_in and any(f["secret"] for f in fields) and row["lifecycle"] == "available":
+            done = False  # A key it can do without is still offered once, while connecting.
         steps.append(_step("inputs", "done" if done else "pending",
                            "Add your key" if all(f["secret"] for f in fields) else "Add your settings", inputs=fields,
                            plain_http=plain_http(cfg, fields)))
@@ -1500,8 +1502,11 @@ def _chats(ctx: Context, record: dict) -> None:
 
 
 def _recipe(record: dict) -> str:
-    """What runs and where it connects."""
+    """What runs and where it connects. Signing in moves an app between its full address and the one it keeps for
+    looking things up: both are the same reviewed way."""
     cfg = _saved(record["target"], record["server_id"])[1]
+    if apps.reads_only_at(cfg):
+        cfg = {**cfg, "url": apps.way_of(cfg)[1].endpoint}
     defaults = {"transport": "stdio", "url": "", "command": "", "args": []}  # A saved configuration may spell these out.
     return _digest({key: cfg.get(key) or default for key, default in defaults.items()})
 

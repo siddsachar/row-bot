@@ -101,7 +101,7 @@ def summary(page):
     ("postgres", "supabase", [("supabase", "official", "name"), ("render", "official", "name"), ("dbhub", "reviewed", "name"),
                               ("Postgres MCP Pro", "community", "name"), ("Postgres", "community", "exact")]),
     ("calendar", "google", [("google", "built_in", "name"), ("outlook", "built_in", "name"),
-                            ("Calendar sync", "community", "name")]),
+                            ("Calendar sync", "community", "name"), ("microsoft-365", "official", "description")]),
     ("filesystem", "filesystem", [("filesystem", "reviewed", "exact"), ("Filesystem", "community", "exact")]),
 ])
 def test_golden_queries(local, monkeypatch, query, best, first):
@@ -109,6 +109,18 @@ def test_golden_queries(local, monkeypatch, query, best, first):
     page = search_catalog(kind="app", query=query)
     assert summary(page) == (best, first)
     assert sum(page["label_counts"].values()) == page["total"]
+
+
+@pytest.mark.parametrize(("query", "app"), [
+    ("google drive", "google"), ("google docs", "google"), ("google sheets", "google"), ("google slides", "google"),
+    ("trello", "trello"), ("shopify", "shopify"), ("wix", "wix"), ("redis", "redis"), ("replicate", "replicate"),
+    ("browserbase", "browserbase"), ("netlify", "netlify"), ("pagerduty", "pagerduty"), ("zoom", "zoom"),
+    ("cloudflare", "cloudflare"), ("canva", "canva"), ("paypal", "paypal"), ("microsoft 365", "microsoft-365"), ("work iq", "microsoft-365"),
+])
+def test_an_app_answers_for_its_own_name(local, monkeypatch, query, app):
+    use_registry(monkeypatch, local, REGISTRY, repositories=SIGNALS)
+    page = search_catalog(kind="app", query=query)
+    assert summary(page)[0] == app and page["items"][0]["app"]["id"] == app
 
 
 def test_a_query_word_starts_a_word_in_every_source():

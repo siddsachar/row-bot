@@ -9,7 +9,7 @@ import pytest
 from row_bot import secret_store
 from row_bot.application import client_integrations as api
 from row_bot.integrations import facts, inputs, plans
-from row_bot.mcp_client import auth, config
+from row_bot.mcp_client import auth, config, marketplace
 from row_bot.runtime import admissions
 from tests.subsystem.mcp.test_capability_catalog_controls import owner  # noqa: F401
 from tests.subsystem.plugins.conftest import MemoryKeyring
@@ -427,5 +427,43 @@ def test_a_region_is_chosen_by_name_and_only_that_address_is_signed_in_to(owner,
                          if (cfg.get("source") or {}).get("id") == "elevenlabs-mcp")
             assert facts.mcp_setup({}, saved)["destination"] == address.removesuffix("/v1/mcp")
             assert found["steps"][[s["type"] for s in found["steps"]].index("sign_in")]["sign_in"]["method"] == "oauth_cimd"
+    finally:
+        secret_store._set_backend_for_tests(None)
+
+
+def test_regions_on_different_domains_are_a_choice_between_the_hosts_the_vendor_names(owner):
+    facts.invalidate()
+    _, plan = api.read_item(owner_id="owner", item_id="mcp:curated:datadog-mcp")
+    assert plan["consent"]["destinations"] == ["https://*.datadoghq.com or *.datadoghq.eu"]  # Both, before one is chosen.
+    region = next(i for s in plan["steps"] if s["type"] == "inputs" for i in s["inputs"] if i["target"] == "url_variable")
+    assert region["choices"][0] == region["default"] == "mcp.datadoghq.com"
+    install = next(e.install for e in marketplace.CURATED_STARTER_CATALOG if e.id == "datadog-mcp")
+    chosen = {**install, "input_values": {"region": "mcp.datadoghq.eu"}}
+    assert inputs.resolve(chosen, {}, partial=True)["url"].startswith("https://mcp.datadoghq.eu/")
+    with pytest.raises(inputs.InputError):
+        inputs.values(inputs.check(install["inputs"]), {"region": "mcp.example.test"})
+
+
+@pytest.mark.parametrize("choices", [[], ["mcp.example.com", "com"], ["mcp.example.com", "co.uk"], ["mcp.example.com", "evil.test/x"],
+                                     ["mcp.example.com", "user@evil.example.com"], ["mcp.example.com", "127.0.0.1"]])
+def test_a_whole_host_is_never_left_open(choices):
+    declared = [{"key": "site", "target": "url_variable", "name": "site", "label": "Site", "description": "", "required": True,
+                 "secret": False, "default": "", "choices": choices}]
+    with pytest.raises(inputs.InputError):
+        inputs.check_url("https://{site}/mcp", declared)
+
+
+def test_a_password_an_app_can_do_without_is_offered_once_and_never_waited_for(owner, monkeypatch):
+    secret_store._set_backend_for_tests(MemoryKeyring())
+    try:
+        facts.invalidate()
+        _, plan = api.read_item(owner_id="owner", item_id="mcp:curated:redis-mcp")
+        step = next(s for s in plan["steps"] if s["type"] == "inputs")
+        assert step["state"] == "pending"
+        assert {i["key"]: (i["secret"], i["required"], i["default"]) for i in step["inputs"]} == {
+            "host": (False, True, "127.0.0.1"), "port": (False, True, "6379"), "password": (True, False, "")}
+        install = next(e.install for e in marketplace.CURATED_STARTER_CATALOG if e.id == "redis-mcp")
+        assert facts.mcp_setup({}, install)["auth_mode"] != "api_key"
+        assert "REDIS_PWD" not in inputs.resolve({**install, "input_values": {}}, {})["env"]
     finally:
         secret_store._set_backend_for_tests(None)
