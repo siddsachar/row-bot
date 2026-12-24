@@ -13,7 +13,7 @@ import type {
   KnowledgeRecallPage,
 } from '../../api/types';
 import type { ReactNode } from 'react';
-import type { KnowledgeDreamRun } from './KnowledgeActivity';
+import type { KnowledgeDreamRun } from './activity-words';
 import type { KnowledgeNodeDetail, MemoryPanelServices } from './MemoryPanel';
 
 export { default } from './KnowledgeShell';
@@ -86,6 +86,8 @@ export type KnowledgeDreamState = {
   enabled: boolean;
   state: 'idle' | 'reviewing' | 'running' | 'success' | 'error';
   message: string;
+  /** The stored summary of a run started here, once it ended: finds its row. */
+  summary?: string;
 };
 
 /**
@@ -113,6 +115,8 @@ export type KnowledgeHomeProps = MemoryPanelServices & {
   onDocuments?: () => void;
   /** Review's clean-up suggestions: keep, merge, rewrite or remove, approved in a list. */
   cleanUp?: ReactNode;
+  /** Clean-up suggestions wait for an answer: Review doesn't say all is settled. */
+  cleanUpWaiting?: boolean;
   /** The search status pill (the search model's state, one line and its action). */
   searchStatus?: ReactNode;
   /** ⋯ › Export memories. */

@@ -371,6 +371,70 @@ it('shows a running recording no card in the transcript shows, with Stop, until 
   await waitFor(() => expect(screen.queryAllByRole('group')).toHaveLength(0));
 });
 
+it.each([
+  ['during the turn that is running', 'turn-1', true],
+  ['in a turn that has already ended', 'turn-1', false],
+])(
+  'shows a recording with no card that started after the chat was read, %s',
+  async (_when, turn, running) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const current: RecordingView[] = [];
+      const recordings = io(current);
+      const chat = (props: { turn: string; running: boolean }) => (
+        <RecordingIoContext.Provider value={recordings}>
+          <UnlistedRecordings
+            conversation="conversation-a"
+            shown={new Set()}
+            {...props}
+          />
+        </RecordingIoContext.Provider>
+      );
+      // The turn is known before its recording starts, and the chat reads an empty list.
+      const { rerender } = render(chat({ turn: running ? turn : '', running }));
+      await act(() => vi.advanceTimersByTimeAsync(100));
+      expect(recordings.load).toHaveBeenCalled();
+      expect(screen.queryAllByRole('group')).toHaveLength(0);
+
+      current.push(view({ seconds: 12 }));
+      rerender(chat({ turn, running }));
+      await act(() => vi.advanceTimersByTimeAsync(6_000));
+
+      const card = screen.getByRole('group', {
+        name: /^Browser recording: Recording/,
+      });
+      expect(
+        within(card).getByRole('button', { name: 'Stop' }),
+      ).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
+it('asks for recordings again only while a turn runs', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const recordings = io([]);
+    render(
+      <RecordingIoContext.Provider value={recordings}>
+        <UnlistedRecordings
+          conversation="conversation-a"
+          shown={new Set()}
+          turn="turn-1"
+          running={false}
+        />
+      </RecordingIoContext.Provider>,
+    );
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    const reads = recordings.load.mock.calls.length;
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(recordings.load).toHaveBeenCalledTimes(reads);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("lists no chat's recordings without a chat", async () => {
   const recordings = io([view()]);
   const { container } = render(

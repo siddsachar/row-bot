@@ -397,7 +397,8 @@ describe('Knowledge’s other parts on a phone', () => {
             available: true,
             enabled: true,
             state: 'success',
-            message: summary,
+            message: 'Dream Cycle completed.',
+            summary,
           },
           dreamRuns: [
             {
@@ -415,10 +416,10 @@ describe('Knowledge’s other parts on a phone', () => {
     await user.click(screen.getByRole('button', { name: 'More' }));
     await user.click(screen.getByRole('menuitem', { name: 'Activity' }));
     const runs = screen.getByRole('list', { name: 'Dream Cycle runs' });
-    expect(within(runs).getByText(summary)).toBeVisible();
+    expect(within(runs).getByText('Nothing to tidy')).toBeVisible();
     const said = screen
       .getAllByRole('status')
-      .find((status) => status.textContent === summary);
+      .find((status) => status.textContent === 'Nothing to tidy.');
     expect(said).toHaveClass('visually-hidden');
   });
 
