@@ -6510,6 +6510,26 @@ def c1_chatgpt_both(official: int = 1, x_fixture_token: str = Header(default="")
     update_provider_config(lambda cfg: cfg["providers"]["chatgpt_siwc"].pop("notice_seen", None))
     return {"ready": True}
 
+
+@app.post("/__c1_fixture/chatgpt-off")
+def c1_chatgpt_off(x_fixture_token: str = Header(default="")) -> dict:
+    """Undoes what ``chatgpt-both`` adds to the Codex sign-in it reuses: the official way in and the lists it saved.
+    Specs share one server, and a later one's Models catalog would otherwise open on Codex's few models first."""
+    predecessor._authorize(x_fixture_token)
+    from row_bot import models as model_lists
+    from row_bot.providers.config import CONFIG_PATH, update_provider_config
+    if not Path(CONFIG_PATH).resolve().is_relative_to(predecessor.DATA.resolve()):
+        raise HTTPException(status_code=403, detail="Synthetic data scope required")
+
+    def unlisted(cfg: dict) -> None:
+        providers = cfg.setdefault("providers", {})
+        providers.pop("chatgpt_siwc", None)
+        if isinstance(providers.get("codex"), dict):
+            providers["codex"].pop("catalog_cache", None)
+    update_provider_config(unlisted)
+    model_lists._replace_provider_cloud_cache_entries("codex", {}, allow_empty=True)
+    return {"ready": True}
+
 @app.post("/__sb4_fixture/sandboxes/clear")
 def sb4_sandboxes_clear(x_fixture_token: str = Header(default="")) -> dict:
     """No sandbox left: each sandboxes spec makes its own, and one a failed test left would show twice in the next."""

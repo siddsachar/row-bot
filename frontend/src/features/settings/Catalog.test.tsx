@@ -281,3 +281,36 @@ it('offers a reload only after the bounded catalog cursor expires', async () => 
     screen.queryByRole('button', { name: 'Reload catalog results' }),
   ).not.toBeInTheDocument();
 });
+
+it("says what an empty list means: one provider's sheet or a search", async () => {
+  const empty = { ...page([]), total: 0 };
+  const props = fixture(empty);
+  const { unmount } = render(
+    <ModelCatalog {...props} provider="codex" defaults={{ chat: '' }} />,
+  );
+  // A provider's chat list that hasn't been loaded yet says how to load it.
+  expect(
+    await screen.findByText(
+      'No models listed yet. Refresh the list to load them.',
+    ),
+  ).toBeVisible();
+  // Another job it simply has none of says so, without a refresh to try.
+  const chips = screen.getByRole('group', { name: 'Model category' });
+  fireEvent.click(within(chips).getByRole('button', { name: 'Image' }));
+  expect(
+    await screen.findByText('ChatGPT / Codex lists no image models.'),
+  ).toBeVisible();
+  unmount();
+  // Across providers, a search with no result suggests another.
+  show(fixture(empty));
+  const search = await screen.findByRole('searchbox', {
+    name: 'Search models',
+  });
+  fireEvent.change(search, { target: { value: 'nothing' } });
+  fireEvent.submit(search);
+  expect(
+    await screen.findByText(
+      'No matching models. Try another provider or search.',
+    ),
+  ).toBeVisible();
+});

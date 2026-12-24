@@ -4891,6 +4891,11 @@ def main(argv: list[str] | None = None) -> None:
     # Never as root, above: a link in the container's volume must not choose what root gives away.
     use_real_data_folder()
     _ensure_launcher_file_logging()
+    if getattr(args, "command", "") in {"access", "plugins"}:
+        # Its output is for the person (an invitation, a report): launch lines go to launcher.log only.
+        from row_bot.console_logging import quiet_console_below_warning
+
+        quiet_console_below_warning()
     _launch_event(
         "process_start",
         pid=os.getpid(),
