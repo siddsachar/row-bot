@@ -2914,6 +2914,18 @@
   display: grid;
   gap: 6px;
 }
+.knowledge-activity-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 28px;
+}
+.knowledge-activity-log .knowledge-activity-raw {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-12);
+}
 .knowledge-activity-log h4 {
   margin: 0;
   color: var(--text-secondary);

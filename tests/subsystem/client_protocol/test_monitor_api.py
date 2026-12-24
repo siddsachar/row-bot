@@ -63,6 +63,22 @@ def test_monitor_snapshot_is_passive_bounded_and_redacts_local_logs(
     assert root.exists()
 
 
+def test_a_dream_run_counts_everything_it_did(tmp_path, monkeypatch):
+    """Replaced memories, old links, insights and tomorrow's preparation are counted, and an older row,
+    written before they were, counts none."""
+    root = _monitor_store(tmp_path, monkeypatch)
+    full = {"timestamp": "later", "summary": "0 merge(s)", "superseded": [{}, {}], "decayed": [{}],
+            "pruned": [{}, {}, {}], "insights": {"insights_added": 4}, "prepared": 5}
+    older = {"timestamp": "then", "summary": "Connected memories"}
+    (root / "dream_journal.json").write_text(json.dumps([older, full]), encoding="utf-8")
+    local, _, _ = client_app()
+    with local:
+        _, headers = bootstrap(local)
+        runs = local.get("/api/v1/monitor", headers=headers).json()["dream_journal"]
+    counts = ("replaced", "links_weakened", "links_removed", "insights", "prepared")
+    assert [[run[key] for key in counts] for run in runs] == [[2, 1, 3, 4, 5], [0, 0, 0, 0, 0]]
+
+
 def test_every_signed_in_device_reads_the_redacted_logs(tmp_path, monkeypatch):
     """One owner: a paired phone or a server session reads what this computer does."""
     _monitor_store(tmp_path, monkeypatch)
