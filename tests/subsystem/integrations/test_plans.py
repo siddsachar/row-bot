@@ -697,7 +697,7 @@ def by_link(item, owner, monkeypatch):
     monkeypatch.setattr(runtime, "ClientSession", SaysItsName)
     monkeypatch.setattr(runtime, "streamablehttp_client", lambda *_a, **_k: FakeAsyncContext((None, None, None)))
     monkeypatch.setattr("row_bot.mcp_client.auth.discover_sign_in",
-                        lambda url: {"required": False, "metadata": False, "dcr": False})
+                        lambda url, **_: {"required": False, "metadata": False, "dcr": False})
 
     def add(said, host="tools.example.net"):
         monkeypatch.setattr(SaysItsName, "said", said)

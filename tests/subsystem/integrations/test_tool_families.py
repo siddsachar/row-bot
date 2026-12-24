@@ -38,7 +38,7 @@ def by_link(owner, monkeypatch, host, path="/mcp", name=""):
                                   "source": {"marketplace": "link"}}}
     save(document, monkeypatch)
     monkeypatch.setattr("row_bot.mcp_client.auth.discover_sign_in",
-                        lambda url: {"required": False, "metadata": False, "dcr": False})
+                        lambda url, **_: {"required": False, "metadata": False, "dcr": False})
     link, = [row for row in facts.inventory()[0] if row["kind"] == "mcp"]
     connected(link["id"])
 
