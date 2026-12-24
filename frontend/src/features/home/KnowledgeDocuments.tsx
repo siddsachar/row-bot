@@ -63,7 +63,7 @@ export const knowledgeDocumentsReady: boolean = true;
 export { KNOWLEDGE_DOCUMENTS_HREF };
 
 /** Where the search model is chosen and downloaded. */
-const SEARCH_MODEL_HREF = '/settings/documents#embedding';
+const SEARCH_MODEL_HREF = '/settings/models#search-model';
 
 type Summary = DocumentSummaryPage['items'][number];
 

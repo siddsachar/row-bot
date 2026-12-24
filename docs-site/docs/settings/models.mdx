@@ -1,6 +1,6 @@
 ---
 title: "Settings: Models"
-description: "Choose the main model and the models for Vision, Image and Video, keep your models starred, connect providers, set each local model's own settings, the Cloud reading limit and limits for long work."
+description: "Choose the main model and the models for Vision, Image, Video and search, keep your models starred, connect providers, set each local model's own settings, the Cloud reading limit and limits for long work."
 ---
 
 import Screenshot from '@site/src/components/Screenshot';
@@ -33,6 +33,18 @@ Signed in with ChatGPT on a paid plan, Row-Bot can make and edit pictures with C
 - **Video** makes short clips and animates pictures.
 
 Turn Vision, Image or Video off when you don't want that job done at all.
+
+### Search Model
+
+**Search model** finds your memories and documents by meaning. One model serves both, so it sits with the other defaults. Mixedbread Embed Large v1 is the recommended local model; it is separate from the chat model and is loaded only from Row-Bot's private cache.
+
+- **Search runs** chooses where search works: **This computer** (your documents and memories never leave it) or **Cloud** (their text, and the words of each search, go to the search model's provider). Switching to Cloud asks first.
+- Choosing another search model asks first when you have saved memories or documents, and says how many: search for them has to be rebuilt with the new model, and until then they're found by their words.
+- **Search model files** appears under the row while the model needs you: **Download** until it is on the computer, and **Retry** and **Repair** when it didn't load. While it downloads, the row shows how far it is. A download that stopped says why (the disk is full, Hugging Face can't be reached, Windows didn't allow links) and shows **Partly downloaded**: **Download** carries on, keeping the files already there. Download and Repair need network access.
+- **Free memory when idle** releases the local search model's memory a few minutes after it was last used. On a small server it is suggested.
+- **Search index** (collapsed under Defaults) shows the health of the **Memory index** and the **Document index**, each with **Rebuild**, the **Index size** for search models that need a fixed number of dimensions, and, once the model works, **Search model files** with **Repair**. It opens by itself when an index needs a rebuild. A memory saved while the search model was busy or unavailable is saved all the same, and recall finds it by its words. **Memory index** says it is waiting, and Row-Bot adds it to search by itself: a minute later, then less often, and right after a download. If the search model's files are gone, **Memory index** says so and offers **Download** instead of **Rebuild**. A rebuild that failed says why. The document index is rebuilt from the copy of each document in your [wiki vault](/docs/knowledge/wiki-vault), or from the one Row-Bot keeps itself. If a document has neither, search is left as it was and Row-Bot names it.
+
+Old links to the search model in Settings › Documents open it here.
 
 The Image and Video pickers offer the models each connected provider's own model list has right now, so a new image or video model appears after **Refresh catalog**, without a Row-Bot update. When a provider stops listing the model you chose, usually because it retired it, the picker says so: choose another.
 
@@ -110,8 +122,9 @@ The status line at the top says how many models are ready, and from how many pro
 
 1. Connect a provider with **Add a provider**, then choose your **Main model**.
 2. Choose Vision, Image and Video models if you want those jobs.
-3. Star one everyday model and one stronger tool-capable model.
-4. Keep the recommended limits unless you have a measured reason to change them.
+3. Under **Search model**, choose **Download** before adding many memories or a large document library.
+4. Star one everyday model and one stronger tool-capable model.
+5. Keep the recommended limits unless you have a measured reason to change them.
 
 ## What Is Saved
 
@@ -132,3 +145,4 @@ The [generated Settings Controls reference](/docs/reference/generated/settings-c
 - If a picker says its provider no longer lists your model, the provider has probably retired it. OpenAI, for example, retired its gpt-image-1 models in October and December 2026; choose one of its current image models.
 - If a model shows as unavailable, read its reason; reconnecting its provider usually fixes it.
 - If a small local model fails before answering, give it a smaller context in its settings or choose a more capable model.
+- If the search model is missing, use **Download** under **Search model**. If it's there but didn't load, use **Retry**, then **Repair**. If search misses obvious content after you changed the search model, rebuild the indexes under **Search index**.

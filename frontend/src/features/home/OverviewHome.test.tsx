@@ -1270,7 +1270,7 @@ it('shows only the facts that exist under Today, each opening its tab', async ()
         detail: 'rebuild recommended',
         fix: fix({
           kind: 'open',
-          href: '/settings/documents#embedding',
+          href: '/settings/documents',
           name: 'Documents',
         }),
       }),
@@ -1292,7 +1292,7 @@ it('shows only the facts that exist under Today, each opening its tab', async ()
   ]);
   expect(
     within(today).getByRole('link', { name: 'Open Documents settings' }),
-  ).toHaveAttribute('href', '/settings/documents#embedding');
+  ).toHaveAttribute('href', '/settings/documents');
   fireEvent.click(
     within(today).getByRole('button', {
       name: 'Open Workflows: Morning digest',
