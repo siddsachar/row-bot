@@ -1,0 +1,277 @@
+"""Copies Row-Bot made of documents while processing them, and the 30-day hold they go to (R11).
+
+Row-Bot's own ``document_ingestion`` folder keeps, besides each document's saved source:
+
+- ``work/<job>``: the copy parsing took of a document that has since finished ("finished");
+- ``work/<id>`` that no document lists, left by documents removed before 5.5.1 ("removed");
+- ``recovery_orphans/<name>``: folders start-up or an interrupted finish set aside ("interrupted");
+- ``retired/<removal>``: the recovery copy of a removed document's source ("recovery"). Row-Bot said it keeps
+  these, so they go only when the person ticks them.
+
+Settings › Storage sets them aside: each folder moves, whole, to ``held/<YYYYmmdd>/<kind>/<name>`` in the same
+folder, where it can be put back until the daily pass deletes it 30 days later (``storage_cleanup``'s rule). The
+person can also delete what is held at once. Nothing else is touched: never a document that still needs a folder
+(one still processing, failed and waiting for its retry, or being removed), never the search index or a saved
+source, never a name Row-Bot doesn't make, and never a folder holding a link.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import logging
+import os
+import re
+import shutil
+import sqlite3
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+logger = logging.getLogger(__name__)
+
+HOLD_DAYS = 30
+_DAY = 86400.0
+FINISHED, REMOVED, INTERRUPTED, RECOVERY = "finished", "removed", "interrupted", "recovery"
+KINDS = (FINISHED, REMOVED, INTERRUPTED, RECOVERY)
+OPTIONAL = frozenset({RECOVERY})
+# Said in Storage and Activity, one and more.
+WORDS = {
+    FINISHED: ("processing copy of a finished document", "processing copies of finished documents"),
+    REMOVED: ("copy from a document removed earlier", "copies from documents removed earlier"),
+    INTERRUPTED: ("copy set aside after interrupted processing", "copies set aside after interrupted processing"),
+    RECOVERY: ("recovery copy of a removed document", "recovery copies of removed documents"),
+}
+NOTES = {RECOVERY: "Row-Bot kept these when you removed the documents. Tick to let them go too."}
+_ID = re.compile(r"[a-f0-9]{32}")
+_ORPHAN = re.compile(r"(?:(?:work|staging)-[A-Za-z0-9_-]{1,128}-\d{8}T\d{12}|finalize-[a-f0-9]{32})")
+_DAY_NAME = re.compile(r"\d{8}")
+HOLD_ID = re.compile(r"(\d{8})-(finished|removed|interrupted|recovery)-([A-Za-z0-9_-]{1,200})")
+
+
+@dataclass(frozen=True)
+class Copy:
+    kind: str
+    path: Path
+    size: int
+
+
+@dataclass(frozen=True)
+class Held:
+    hold_id: str
+    kind: str
+    path: Path
+    size: int
+    deleted_on: str  # ISO date the daily pass deletes it.
+
+
+def root() -> Path:
+    from row_bot.data_paths import get_row_bot_data_dir
+
+    return get_row_bot_data_dir(create=False) / "document_ingestion"
+
+
+def held_root() -> Path:
+    return root() / "held"
+
+
+def _home(kind: str) -> Path:
+    base = root()
+    return {FINISHED: base / "work", REMOVED: base / "work", INTERRUPTED: base / "recovery_orphans",
+            RECOVERY: base / "retired"}[kind]
+
+
+def _linked(path: Path) -> bool:
+    return path.is_symlink() or os.path.isjunction(path)
+
+
+def _plain_tree(path: Path) -> bool:
+    """A real folder, holding no link anywhere: a moved or deleted folder never reaches past itself."""
+    if _linked(path) or not path.is_dir():
+        return False
+    for folder, names, files in os.walk(path):
+        for name in (*names, *files):
+            if _linked(Path(folder) / name):
+                return False
+    return True
+
+
+def _size(path: Path) -> int:
+    total = 0
+    for folder, _names, files in os.walk(path):
+        for name in files:
+            with contextlib.suppress(OSError):
+                total += (Path(folder) / name).stat().st_size
+    return total
+
+
+def _children(folder: Path) -> list[Path]:
+    try:
+        return sorted(folder.iterdir(), key=lambda path: path.name)
+    except OSError:
+        return []
+
+
+def _state() -> dict | None:
+    """What the queue's database says, read only: each document's status, which have their searchable record, and
+    which removals finished. None when there's no database (nothing was ever processed) or it can't be read."""
+    path = root() / "jobs.db"
+    if not path.is_file():
+        return None
+    try:
+        with contextlib.closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=5)) as conn:
+            jobs = dict(conn.execute("SELECT id, status FROM document_jobs").fetchall())
+            records = {row[0] for row in conn.execute("SELECT document_id FROM document_records")}
+            removals = {}
+            for removal_id, target, result in conn.execute("SELECT id, target, result FROM document_removals"):
+                try:
+                    status = json.loads(result or "{}").get("status")
+                except (ValueError, AttributeError):
+                    status = None
+                removals[removal_id] = (target, status)
+    except sqlite3.Error:
+        logger.warning("The document queue couldn't be read to find processing copies", exc_info=True)
+        return None
+    return {"jobs": jobs, "records": records, "removals": removals}
+
+
+def found() -> list[Copy]:
+    """The copies Row-Bot can set aside now, by kind; nothing while the queue can't be read."""
+    state = _state()
+    if state is None:
+        return []
+    jobs, records, removals = state["jobs"], state["records"], state["removals"]
+    removing = {target for target, status in removals.values() if status != "complete"}
+    picked: list[tuple[str, Path]] = []
+    for path in _children(_home(FINISHED)):
+        name = path.name
+        if not _ID.fullmatch(name) or name in removing:
+            continue
+        if jobs.get(name) == "completed" and name in records:
+            picked.append((FINISHED, path))
+        elif name not in jobs:
+            picked.append((REMOVED, path))
+    for path in _children(_home(INTERRUPTED)):
+        if not _ORPHAN.fullmatch(path.name):
+            continue
+        if path.name.startswith("finalize-"):
+            job = path.name.removeprefix("finalize-")
+            # An interrupted finish reads it until its document is finished, or gone.
+            if job in removing or (job in jobs and not (jobs[job] == "completed" and job in records)):
+                continue
+        picked.append((INTERRUPTED, path))
+    for path in _children(_home(RECOVERY)):
+        if _ID.fullmatch(path.name) and removals.get(path.name, (None, None))[1] == "complete":
+            picked.append((RECOVERY, path))
+    return [Copy(kind, path, _size(path)) for kind, path in picked if _plain_tree(path)]
+
+
+def _day(now: float) -> str:
+    return time.strftime("%Y%m%d", time.localtime(now))
+
+
+def _deleted_on(day: str) -> str:
+    held = time.mktime(time.strptime(day, "%Y%m%d"))
+    return time.strftime("%Y-%m-%d", time.localtime(held + HOLD_DAYS * _DAY + 3600))
+
+
+def deleted_on(now: float | None = None) -> str:
+    """The date what is set aside now is deleted."""
+    return _deleted_on(_day(time.time() if now is None else now))
+
+
+def set_aside(*, include: frozenset[str] = frozenset(), now: float | None = None) -> list[Copy]:
+    """Move what ``found`` lists now into the hold, leaving out the optional kinds not in *include*; what moved."""
+    day = _day(time.time() if now is None else now)
+    moved = []
+    for copy in found():
+        if copy.kind in OPTIONAL and copy.kind not in include:
+            continue
+        destination = held_root() / day / copy.kind / copy.path.name
+        try:
+            if destination.exists():
+                continue
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(copy.path, destination)
+        except OSError:
+            logger.debug("A processing copy couldn't be set aside (in use?)", exc_info=True)
+            continue
+        moved.append(copy)
+    return moved
+
+
+def held(*, now: float | None = None) -> list[Held]:
+    """What is in the hold, newest first."""
+    items = []
+    for day in reversed(_children(held_root())):
+        if not _DAY_NAME.fullmatch(day.name) or _linked(day):
+            continue
+        for kind in KINDS:
+            for path in _children(day / kind):
+                hold_id = f"{day.name}-{kind}-{path.name}"
+                if HOLD_ID.fullmatch(hold_id) and _plain_tree(path):
+                    items.append(Held(hold_id, kind, path, _size(path), _deleted_on(day.name)))
+    return items
+
+
+def put_back(hold_id: str) -> str:
+    """Move one held folder back where it was: ``restored``, ``taken`` (something has its name there now) or
+    ``gone`` (no longer held)."""
+    match = HOLD_ID.fullmatch(hold_id or "")
+    if match is None:
+        return "gone"
+    day, kind, name = match.groups()
+    source = held_root() / day / kind / name
+    if not _plain_tree(source):
+        return "gone"
+    destination = _home(kind) / name
+    if destination.exists() or _linked(destination):
+        return "taken"
+    try:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(source, destination)
+    except OSError:
+        logger.warning("A held processing copy couldn't be put back", exc_info=True)
+        return "taken"
+    return "restored"
+
+
+def _remove(path: Path) -> bool:
+    if not _plain_tree(path):
+        return False
+    try:
+        shutil.rmtree(path)
+        return True
+    except OSError:
+        logger.debug("A held processing copy couldn't be deleted (in use?)", exc_info=True)
+        return False
+
+
+def delete_held(*, older_than_days: int | None = None, now: float | None = None) -> list[Held]:
+    """Delete what is held: all of it (the person's Delete now), or what has been held *older_than_days* (the daily
+    pass); what was deleted. An emptied day folder goes too."""
+    moment = time.time() if now is None else now
+    today = time.strftime("%Y-%m-%d", time.localtime(moment))
+    gone = []
+    for item in held(now=moment):
+        if older_than_days is not None and item.deleted_on > today:
+            continue
+        if _remove(item.path):
+            gone.append(item)
+    for day in _children(held_root()):
+        if _DAY_NAME.fullmatch(day.name) and not _linked(day):
+            for kind in _children(day):
+                with contextlib.suppress(OSError):
+                    kind.rmdir()
+            with contextlib.suppress(OSError):
+                day.rmdir()
+    return gone
+
+
+def counted(kinds: list[str], sizes: list[int]) -> list[tuple[str, str, int]]:
+    """Each kind as said, with its size: [("finished", "2 processing copies of finished documents", 14_000_000)]."""
+    totals: dict[str, list[int]] = {}
+    for kind, size in zip(kinds, sizes):
+        totals.setdefault(kind, []).append(size)
+    return [(kind, f"{len(totals[kind])} {WORDS[kind][len(totals[kind]) > 1]}", sum(totals[kind]))
+            for kind in KINDS if kind in totals]

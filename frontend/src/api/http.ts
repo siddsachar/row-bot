@@ -1,4 +1,5 @@
 import * as wire from '../../../contracts/client-platform/v1/typescript/client';
+import type { StorageFreeUpRequest } from '../../../contracts/client-platform/v1/typescript/client';
 import type {
   ClientTransport,
   OutputFilter,
@@ -845,8 +846,16 @@ export class HttpTransport implements ClientTransport {
   planStorageFreeUp(area: string, signal?: AbortSignal) {
     return wire.planStorageFreeUp(this.base, this.session(), area, signal);
   }
-  freeUpStorage(area: string) {
-    return wire.freeUpStorage(this.base, this.session(), area);
+  freeUpStorage(area: string, include: StorageFreeUpRequest['include'] = []) {
+    return wire.freeUpStorage(this.base, this.session(), area, { include });
+  }
+  putBackStorageHeld(area: string, holdId: string) {
+    return wire.putBackStorageHeld(this.base, this.session(), area, {
+      hold_id: holdId,
+    });
+  }
+  deleteStorageHeld(area: string) {
+    return wire.deleteStorageHeld(this.base, this.session(), area);
   }
   openStorageFolder(area: string) {
     return wire.openStorageFolder(this.base, this.session(), area);

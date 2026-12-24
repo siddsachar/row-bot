@@ -11849,10 +11849,39 @@ def create_router(
     async def storage_free_up(area_id: str, request: Request) -> JSONResponse:
         current = await session(request, lane="mutation")
         chosen = storage_area(area_id, free_up=True)
+        # A page opened before 5.6 sends no body: nothing ticked.
+        body = (await _body(request, dto.StorageFreeUpRequest, 1024) if request.headers.get("content-type")
+                else dto.StorageFreeUpRequest())
         await call(dispatch_validation(request, current))
         from row_bot import storage_areas
 
-        return await respond(request, dto.StorageFreeUp, await call(storage_areas.free_up, chosen))
+        return await respond(request, dto.StorageFreeUp, await call(storage_areas.free_up, chosen,
+                                                                     include=frozenset(body.include)))
+
+    def documents_area(area_id: str) -> None:
+        from row_bot import storage_areas
+
+        if area_id != storage_areas.DOCUMENTS:
+            raise ProtocolError("not_found", 404)
+
+    @router.post("/storage/areas/{area_id}/held/put-back")
+    async def storage_put_back(area_id: str, request: Request) -> JSONResponse:
+        current = await session(request, lane="mutation")
+        documents_area(area_id)
+        body = await _body(request, dto.StorageHeldRequest, 1024)
+        await call(dispatch_validation(request, current))
+        from row_bot import storage_areas
+
+        return await respond(request, dto.StorageFreeUp, await call(storage_areas.put_back, body.hold_id))
+
+    @router.post("/storage/areas/{area_id}/held/delete")
+    async def storage_delete_held(area_id: str, request: Request) -> JSONResponse:
+        current = await session(request, lane="mutation")
+        documents_area(area_id)
+        await call(dispatch_validation(request, current))
+        from row_bot import storage_areas
+
+        return await respond(request, dto.StorageFreeUp, await call(storage_areas.delete_held))
 
     @router.post("/storage/areas/{area_id}/open")
     async def storage_open(area_id: str, request: Request) -> JSONResponse:

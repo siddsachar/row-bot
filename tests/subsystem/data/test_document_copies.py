@@ -1,0 +1,198 @@
+"""R11: document processing copies are set aside for 30 days, can be put back until then, and only Row-Bot's own
+copies that no document still needs are ever taken. Scratch data folders only."""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+import uuid
+from pathlib import Path
+
+import pytest
+
+pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
+
+DAY = 86400.0
+NOW = time.mktime((2026, 12, 24, 12, 0, 0, 0, 0, -1))
+
+
+@pytest.fixture
+def ingestion(tmp_path, monkeypatch):
+    from row_bot.document_jobs import DocumentJobService
+
+    data = tmp_path / "data"
+    data.mkdir()
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(data))
+    notes: list[dict] = []
+    monkeypatch.setattr("row_bot.activity_log.record", lambda call: notes.append(dict(call.decisions[0])))
+    service = DocumentJobService(data)
+    return service, notes
+
+
+def _job(service, status: str, *, record: bool = False) -> str:
+    job_id = uuid.uuid4().hex
+    now = "2026-12-01T00:00:00+00:00"
+    batch = service.create_batch()
+    with service._connect() as conn:
+        conn.execute("INSERT INTO document_jobs (id,batch_id,sequence,original_name,stored_name,staged_path,"
+                     "content_sha256,size_bytes,extension,status,stage,created_at,updated_at) "
+                     "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                     (job_id, batch, 1, "notes.txt", "notes.txt", "staged", "0" * 64, 10, ".txt", status,
+                      "parse", now, now))
+        if record:
+            conn.execute("INSERT INTO document_records (document_id,original_name,stored_name,staged_path,"
+                         "content_sha256,size_bytes,searchable_at) VALUES (?,?,?,?,?,?,?)",
+                         (job_id, "notes.txt", "notes.txt", "staged", "0" * 64, 10, now))
+        conn.commit()
+    conn.close()
+    return job_id
+
+
+def _removal(service, target: str, status: str) -> str:
+    removal_id = uuid.uuid4().hex
+    with service._connect() as conn:
+        conn.execute("INSERT INTO document_removals (id,target,snapshot,result,created_at,updated_at) "
+                     "VALUES (?,?,?,?,?,?)", (removal_id, target, "{}", json.dumps({"status": status}), "t", "t"))
+        conn.commit()
+    conn.close()
+    return removal_id
+
+
+def _folder(path: Path, size: int = 100) -> Path:
+    path.mkdir(parents=True)
+    (path / f"source-{'a' * 64}.txt").write_bytes(b"x" * size)
+    return path
+
+
+def test_each_kind_is_found_and_only_what_no_document_still_needs(ingestion):
+    from row_bot import document_copies
+
+    service, _notes = ingestion
+    base = service.root
+    finished = _folder(base / "work" / _job(service, "completed", record=True), 100)
+    removed_earlier = _folder(base / "work" / uuid.uuid4().hex, 20)
+    interrupted = _folder(base / "recovery_orphans" / f"work-{uuid.uuid4().hex}-20261201T101010123456", 5)
+    gone_finish = _folder(base / "recovery_orphans" / f"finalize-{uuid.uuid4().hex}", 3)
+    recovery = _folder(base / "retired" / _removal(service, uuid.uuid4().hex, "complete"), 50)
+    # Still needed: a document processing, one failed and waiting for its retry, one being removed, an unfinished
+    # finish, a removal that didn't finish; and names Row-Bot doesn't make.
+    kept = [
+        _folder(base / "work" / _job(service, "extracting")),
+        _folder(base / "work" / _job(service, "failed")),
+        _folder(base / "work" / _job(service, "searchable", record=True)),
+        _folder(base / "recovery_orphans" / f"finalize-{_job(service, 'failed')}"),
+        _folder(base / "retired" / _removal(service, uuid.uuid4().hex, "partial")),
+        _folder(base / "work" / "rebuild-abc"),
+        _folder(base / "work" / "My notes"),
+        _folder(base / "recovery_orphans" / "something else"),
+    ]
+    being_removed = _job(service, "completed", record=True)
+    _removal(service, being_removed, "running")
+    kept.append(_folder(base / "work" / being_removed))
+
+    found = {copy.path: (copy.kind, copy.size) for copy in document_copies.found()}
+
+    assert found == {finished: ("finished", 100), removed_earlier: ("removed", 20),
+                     interrupted: ("interrupted", 5), gone_finish: ("interrupted", 3), recovery: ("recovery", 50)}
+    assert not set(found) & set(kept)
+
+
+def test_nothing_is_found_before_anything_was_processed(tmp_path, monkeypatch):
+    from row_bot import document_copies
+
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
+    _folder(tmp_path / "document_ingestion" / "work" / uuid.uuid4().hex)
+    assert document_copies.found() == []
+
+
+def test_set_aside_keeps_them_30_days_then_the_daily_pass_deletes_them(ingestion):
+    from row_bot import document_copies, storage_cleanup
+
+    service, notes = ingestion
+    finished = _folder(service.root / "work" / _job(service, "completed", record=True), 100)
+    recovery = _folder(service.root / "retired" / _removal(service, uuid.uuid4().hex, "complete"), 50)
+
+    moved = storage_cleanup.set_aside_document_copies(now=NOW)
+
+    assert [copy.kind for copy in moved] == ["finished"], "a recovery copy goes only when ticked"
+    assert not finished.exists() and recovery.is_dir()
+    (item,) = document_copies.held(now=NOW)
+    assert (item.kind, item.size, item.deleted_on) == ("finished", 100, "2027-01-23")
+    assert notes[-1]["label"] == "Set aside document processing copies"
+    assert "deleted on 23 Jan 2027" in notes[-1]["description"]
+
+    storage_cleanup.clean_up(now=NOW + 29 * DAY)
+    assert document_copies.held(now=NOW + 29 * DAY) == [item]
+    result = storage_cleanup.clean_up(now=NOW + 30 * DAY)
+    assert document_copies.held() == [] and result["document_copies_deleted"] == 1
+    assert not (service.root / "held").exists() or not any((service.root / "held").iterdir())
+    assert notes[-1]["label"] == "Deleted document processing copies"
+    assert recovery.is_dir()
+
+
+def test_a_ticked_recovery_copy_goes_too_and_each_can_be_put_back(ingestion):
+    from row_bot import document_copies
+
+    service, _notes = ingestion
+    finished = _folder(service.root / "work" / _job(service, "completed", record=True), 100)
+    recovery = _folder(service.root / "retired" / _removal(service, uuid.uuid4().hex, "complete"), 50)
+
+    moved = document_copies.set_aside(include=frozenset({"recovery"}), now=NOW)
+    assert sorted(copy.kind for copy in moved) == ["finished", "recovery"]
+    held = {item.kind: item for item in document_copies.held(now=NOW)}
+
+    assert document_copies.put_back(held["recovery"].hold_id) == "restored"
+    assert (recovery / f"source-{'a' * 64}.txt").read_bytes() == b"x" * 50
+    assert document_copies.put_back(held["recovery"].hold_id) == "gone"
+    # Something has the name there now: it stays held, and nothing is overwritten.
+    finished.mkdir()
+    assert document_copies.put_back(held["finished"].hold_id) == "taken"
+    assert held["finished"].path.is_dir() and not any(finished.iterdir())
+    assert document_copies.put_back("../../escape") == "gone"
+
+
+def test_delete_now_deletes_only_what_is_held(ingestion):
+    from row_bot import storage_cleanup
+
+    service, notes = ingestion
+    _folder(service.root / "work" / _job(service, "completed", record=True), 100)
+    left = _folder(service.root / "work" / _job(service, "completed", record=True), 7)
+    storage_cleanup.set_aside_document_copies(now=NOW)
+    later = _folder(left.parent / _job(service, "completed", record=True))
+
+    gone = storage_cleanup.delete_held_document_copies()
+
+    assert len(gone) == 2 and later.is_dir()
+    assert "set aside earlier" in notes[-1]["description"]
+
+
+def test_a_folder_holding_a_link_is_never_moved_or_deleted(ingestion, tmp_path):
+    from row_bot import document_copies
+
+    service, _notes = ingestion
+    outside = tmp_path / "theirs"
+    outside.mkdir()
+    (outside / "precious.txt").write_text("keep", encoding="utf-8")
+    folder = _folder(service.root / "work" / _job(service, "completed", record=True))
+    link = folder / "index"
+    try:
+        os.symlink(outside, link, target_is_directory=True)
+    except OSError:
+        if os.name != "nt":
+            raise
+        import _winapi
+
+        _winapi.CreateJunction(str(outside), str(link))
+    linked_entry = service.root / "work" / _job(service, "completed", record=True)
+    linked_entry.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.symlink(outside, linked_entry, target_is_directory=True)
+    except OSError:
+        import _winapi
+
+        _winapi.CreateJunction(str(outside), str(linked_entry))
+
+    assert document_copies.found() == []
+    assert document_copies.set_aside(now=NOW) == []
+    assert folder.is_dir() and (outside / "precious.txt").read_text(encoding="utf-8") == "keep"

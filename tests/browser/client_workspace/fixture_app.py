@@ -11665,6 +11665,56 @@ def l33_leftovers(state: str, x_fixture_token: str = Header(default="")) -> dict
     return {"state": state}
 
 
+@app.post("/__r11_fixture/document-copies/{state}")
+def r11_document_copies(state: str, x_fixture_token: str = Header(default="")) -> dict:
+    """R11: ``old``: a finished document's 6 MB processing copy and a removed document's 4 MB recovery copy, as a
+    5.5 install keeps them. ``clear``: none, and nothing set aside. Either way the page's sizes are summed again."""
+    predecessor._authorize(x_fixture_token)
+    import json
+    import shutil
+
+    from row_bot import document_copies, storage_areas
+    from row_bot.document_jobs import DocumentJobService
+
+    service = DocumentJobService()
+    job_id, removal_id = "a1" * 16, "b1" * 16
+    with service._connect() as conn:
+        conn.execute("DELETE FROM document_records WHERE document_id=?", (job_id,))
+        conn.execute("DELETE FROM document_jobs WHERE id=?", (job_id,))
+        conn.execute("DELETE FROM document_batches WHERE id=?", ("r11-batch",))
+        conn.execute("DELETE FROM document_removals WHERE id=?", (removal_id,))
+        conn.commit()
+    conn.close()
+    for folder in (service.root / "work" / job_id, service.root / "retired" / removal_id, document_copies.held_root()):
+        shutil.rmtree(folder, ignore_errors=True)
+    if state == "old":
+        now = "2026-12-01T00:00:00+00:00"
+        with service._connect() as conn:
+            conn.execute("INSERT INTO document_batches (id,created_at,updated_at,status) VALUES (?,?,?,?)",
+                         ("r11-batch", now, now, "completed"))
+            conn.execute("INSERT INTO document_jobs (id,batch_id,sequence,original_name,stored_name,staged_path,"
+                         "content_sha256,size_bytes,extension,status,stage,created_at,updated_at) "
+                         "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                         (job_id, "r11-batch", 1, "field-guide.pdf", "field-guide.pdf", "staged", "0" * 64, 6, ".pdf",
+                          "completed", "finalize", now, now))
+            conn.execute("INSERT INTO document_records (document_id,original_name,stored_name,staged_path,"
+                         "content_sha256,size_bytes,searchable_at) VALUES (?,?,?,?,?,?,?)",
+                         (job_id, "field-guide.pdf", "field-guide.pdf", "staged", "0" * 64, 6, now))
+            conn.execute("INSERT INTO document_removals (id,target,snapshot,result,created_at,updated_at) "
+                         "VALUES (?,?,?,?,?,?)", (removal_id, "c1" * 16, "{}",
+                                                  json.dumps({"status": "complete"}), now, now))
+            conn.commit()
+        conn.close()
+        for folder, size in ((service.root / "work" / job_id, 6_000_000),
+                             (service.root / "retired" / removal_id, 4_000_000)):
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / f"source-{'a' * 64}.pdf").write_bytes(b"d" * size)
+    elif state != "clear":
+        raise HTTPException(status_code=404, detail="Unknown state")
+    storage_areas.forget_sizes()
+    return {"state": state}
+
+
 @app.post("/__l31_fixture/downloads/{state}")
 def l31_downloads(state: str, x_fixture_token: str = Header(default="")) -> dict:
     """``chosen``: the models and runtimes were moved to a folder of their own outside the data folder, with a
