@@ -252,3 +252,53 @@ test('an ended watch offers to become a workflow; saving the workflow puts the w
   await expect(composer(page)).toBeVisible();
   await expect(card(page)).toHaveCount(0);
 });
+
+test('a watch that could not be put away when its workflow was saved keeps its card, which says so', async ({
+  page,
+}, info) => {
+  // The browser says the stop it never sent failed (Chromium's words).
+  info.annotations.push({
+    type: 'expected-console-error',
+    description: JSON.stringify({
+      owner: 'watches',
+      fixture: 'a stop that never reaches the server',
+      signature: 'Failed to load resource: net::ERR_FAILED',
+      count: 1,
+    }),
+  });
+  const conversation = await newConversation(page);
+  await seed(page, conversation, 'capped', 'command');
+  const watch = card(page);
+  await watch.getByRole('button', { name: 'Make this a workflow' }).click();
+  await expect(page).toHaveURL(/tab=workflows/);
+  // The stop never reaches the server.
+  await page.route('**/api/v1/waits/*/stop', (route) => route.abort('failed'));
+  await page
+    .getByRole('button', { name: 'Save workflow', exact: true })
+    .click();
+  await expect(
+    page.getByRole('region', { name: 'Workflow editor' }),
+  ).toHaveCount(0);
+
+  // Back to the chat in the app: the watch still runs, and its card says so.
+  await page.goBack();
+  await expect(page).toHaveURL(new RegExp(`/conversations/${conversation}`));
+  await expect(watch).toContainText('Stopped watching CI on PR 590');
+  await expect(watch).toContainText('Couldn’t put this watch away. Try again.');
+  await dismissNotices(page);
+  await watch.scrollIntoViewIfNeeded();
+  await assertNoOverflow(page);
+  await screenshot(page, info, 'watch-unstopped-light');
+  await page.setViewportSize(PHONE);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await watch.scrollIntoViewIfNeeded();
+  await assertNoOverflow(page);
+  await screenshot(page, info, 'watch-unstopped-phone-dark');
+  await page.emulateMedia({ colorScheme: 'light' });
+
+  // Trying again puts it away.
+  await page.unroute('**/api/v1/waits/*/stop');
+  await watch.getByRole('button', { name: 'Dismiss' }).click();
+  await expect(watch).toHaveCount(0);
+});
