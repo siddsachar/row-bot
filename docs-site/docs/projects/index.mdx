@@ -3,6 +3,8 @@ title: "Projects"
 description: "Group related chats in a project, give them shared instructions and starting settings, keep what they teach Row-Bot together, and run the project from one chat."
 ---
 
+import Screenshot from '@site/src/components/Screenshot';
+
 # Projects
 
 A project is a place for related chats: a piece of writing, a trip, a client, a course. Every chat in it follows the project's instructions, new chats in it start with its settings, and what its chats teach Row-Bot stays with the project. One chat can run the whole project for you.
@@ -13,7 +15,7 @@ Projects live on this computer, with your chats. Their name, description and ins
 
 ## Find your projects
 
-- **On a computer**, **Projects** in the sidebar, above your conversations, lists the five you used most recently. Drag a chat onto one to move it there. Once you have more than five, archived ones included, **All projects** opens the full list, with archived projects folded under **Archived**.
+- **On a computer**, **Projects** in the sidebar, above your conversations, lists the five you used most recently. Drag a chat onto one to move it there. **All projects** opens the full list, with archived projects folded under **Archived**.
 - **On a phone**, a row of chips at the top of **Chats** shows your projects, ending in **All projects**.
 
 <Screenshot id="mobile-projects-chips" alt="The Chats tab on a phone with a scrolling row of project chips above the conversation list." caption="On a phone, your projects are chips at the top of Chats." />
@@ -85,9 +87,18 @@ Dream Cycle combines memories only within the same project, or within general me
 
 On the project's page, choose **Run from one chat** (in the page header, or **Run them from one chat ›** under the chats once there are two or more). Row-Bot makes a chat called *‹project›* **coordinator** and lists it first among the project's chats. Tell it what you want done: it plans the work and starts or continues the project's other chats, which join the project.
 
-The chats list on the project's page is the board. The coordinator comes first, with **Runs the other chats** or how many results are waiting and **Continue now**. Each chat that is busy shows **Working** or **Waiting for you**, with a **Stop** button. The board updates on its own while work is going on.
+The chats list on the project's page is the board. The coordinator comes first, with **Runs the other chats** or how many results are waiting and **Continue now**. Each chat that is busy shows **Working** or **Waiting for you**, with a **Stop** button. A chat that keeps going shows its run instead, such as **Keeping going** or **Resting**, with how long it has run and the tokens it has used; its **Stop** ends the run. The board updates on its own while work is going on.
 
 A chat the coordinator starts runs at the stricter of the coordinator's approval level and the project's starting level, and never at Hands-off. Its approval cards come to you as usual. A project has one coordinator. Once it has one, **Run from one chat** goes away; open the coordinator from the top of the project's chats.
+
+## Workflows in a project
+
+A workflow can belong to a project. In the workflow's editor on a computer, choose the project in **Project**, or **No project** to take it out. The menu shows once you have a project, and not for reminders. Each run is a chat in the project and follows the project's instructions, and the workflow list names the project its runs land in.
+
+- A run starts with the project's model only when the workflow has no model of its own. The workflow's own agent and approvals always apply.
+- Moving the workflow's chat to another project in the app moves the workflow too, and a copy of the workflow stays in the same project.
+- Only open projects can be chosen. A workflow whose project is archived later stays in it; if the project is deleted, the workflow runs outside projects.
+- A workflow Row-Bot makes for you in a chat in a project joins that project.
 
 ## Find chats in a project
 
@@ -96,7 +107,7 @@ A chat the coordinator starts runs at the stricter of the coordinator's approval
 
 ## Archive or delete a project
 
-- **Archive:** on the project's page, choose **⋯** (**Project actions**) and then **Archive**. The project leaves the sidebar and keeps everything; it takes no new chats or moves. Its chats stay in your chat list. Choose **Restore** on its page (open a chat in it and choose the project's name), or in **All projects** › **Archived** (on a computer, **All projects** shows once you have more than five projects), to bring it back.
+- **Archive:** on the project's page, choose **⋯** (**Project actions**) and then **Archive**. The project leaves the sidebar and keeps everything; it takes no new chats or moves. Its chats stay in your chat list. Choose **Restore** on its page, or in **All projects** › **Archived**, to bring it back.
 - **Delete:** choose **⋯** and then **Delete…**, on the project's page or its row in **All projects**. If it holds chats, choose **Move the chats out and keep them** (the default) or **Delete the chats too**, then **Delete project**. A notice offers **Undo** for a few seconds. Chats that are still working are kept either way.
 
 <Screenshot id="projects-delete" alt="The Delete Community Workshop dialog offering to move the chats out and keep them, the default, or to delete the chats too." caption="Deleting a project keeps its chats unless you choose otherwise." />
@@ -112,6 +123,6 @@ Deleting a project never deletes its memories: once Undo has passed, they become
 
 ## Troubleshooting
 
-- **I can't find a project in the sidebar.** The sidebar shows your five most recently used projects, and **All projects** appears once you have more than five, archived ones included. An archived project isn't in the sidebar: open a chat in it and choose the project's name beside the chat's title. On a phone, **All projects** ends the row of chips.
+- **I can't find a project in the sidebar.** The sidebar shows your five most recently used projects, and never an archived one. **All projects** (on a phone, the last chip) lists them all, with archived ones under **Archived**. You can also open a chat in the project and choose the project's name beside the chat's title.
 - **A new chat didn't get the project's settings.** Start it from **New chat in** *‹project›* on the project's page; New chat in the sidebar starts outside projects. A default agent that was switched off or deleted, or a code folder that's gone, is skipped.
 - **A chat doesn't recall something from another project.** That's by design. Move the memory to general memory in Knowledge if every chat should know it.
