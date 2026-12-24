@@ -5537,7 +5537,7 @@ export type SettingsMobileAccessSnapshot = {
 export type SettingsMutationPayload = {
   "action_digest": string;
   "field": string;
-  "page": "voice" | "system" | "tracker" | "knowledge" | "documents" | "tools" | "accounts" | "utilities" | "preferences" | "learning";
+  "page": "voice" | "system" | "tracker" | "knowledge" | "documents" | "tools" | "accounts" | "utilities" | "preferences" | "learning" | "models";
   "review_id": string;
   "settings_revision": string;
   "value": string | boolean | number | number | Array<string> | null;
@@ -10086,7 +10086,7 @@ export type SettingsMutationReceipt = {
 };
 export type SettingsMutationRequest = {
   "field": string;
-  "page": "voice" | "system" | "tracker" | "knowledge" | "documents" | "tools" | "accounts" | "utilities" | "preferences" | "learning";
+  "page": "voice" | "system" | "tracker" | "knowledge" | "documents" | "tools" | "accounts" | "utilities" | "preferences" | "learning" | "models";
   "settings_revision": string;
   "value": string | boolean | number | number | Array<string> | null;
 };
@@ -10094,7 +10094,7 @@ export type SettingsMutationReview = {
   "action_digest": string;
   "field": string;
   "operation": "settings.update";
-  "page": "voice" | "system" | "tracker" | "knowledge" | "documents" | "tools" | "accounts" | "utilities" | "preferences" | "learning";
+  "page": "voice" | "system" | "tracker" | "knowledge" | "documents" | "tools" | "accounts" | "utilities" | "preferences" | "learning" | "models";
   "review_id": string;
   "schema_version": 1;
   "secret": boolean;
@@ -20724,7 +20724,7 @@ const wireDefs: Record<string, any> = {
 "properties": {
 "action_digest": {"pattern":"^[a-f0-9]{64}$","title":"Action Digest","type":"string"},
 "field": {"maxLength":128,"minLength":1,"title":"Field","type":"string"},
-"page": {"enum":["accounts","documents","knowledge","learning","preferences","system","tools","tracker","utilities","voice"],"title":"Page","type":"string"},
+"page": {"enum":["accounts","documents","knowledge","learning","models","preferences","system","tools","tracker","utilities","voice"],"title":"Page","type":"string"},
 "review_id": {"maxLength":256,"minLength":32,"title":"Review Id","type":"string"},
 "settings_revision": {"pattern":"^[a-f0-9]{64}$","title":"Settings Revision","type":"string"},
 "value": {"anyOf":[{"items":{"type":"string"},"type":"array"},{"type":"boolean"},{"type":"integer"},{"type":"null"},{"type":"number"},{"type":"string"}],"title":"Value"},
@@ -20810,7 +20810,7 @@ const wireDefs: Record<string, any> = {
 "properties": {
 "accounts": {"$ref":"#/$defs/AccountSettingsSnapshot"},
 "buddy": {"$ref":"#/$defs/BuddySettingsSnapshot"},
-"defaults": {"additionalProperties":{"additionalProperties":{"anyOf":[{"items":{"type":"string"},"type":"array"},{"type":"boolean"},{"type":"integer"},{"type":"null"},{"type":"number"},{"type":"string"}]},"type":"object"},"propertyNames":{"enum":["accounts","documents","knowledge","learning","preferences","system","tools","tracker","utilities","voice"]},"title":"Defaults","type":"object"},
+"defaults": {"additionalProperties":{"additionalProperties":{"anyOf":[{"items":{"type":"string"},"type":"array"},{"type":"boolean"},{"type":"integer"},{"type":"null"},{"type":"number"},{"type":"string"}]},"type":"object"},"propertyNames":{"enum":["accounts","documents","knowledge","learning","models","preferences","system","tools","tracker","utilities","voice"]},"title":"Defaults","type":"object"},
 "documents": {"$ref":"#/$defs/DocumentSettingsSnapshot"},
 "knowledge": {"$ref":"#/$defs/KnowledgeSettingsSnapshot"},
 "learning": {"$ref":"#/$defs/LearningSettingsSnapshot"},
@@ -29520,7 +29520,7 @@ const wireSchemas: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "field": {"maxLength":128,"minLength":1,"title":"Field","type":"string"},
-"page": {"enum":["accounts","documents","knowledge","learning","preferences","system","tools","tracker","utilities","voice"],"title":"Page","type":"string"},
+"page": {"enum":["accounts","documents","knowledge","learning","models","preferences","system","tools","tracker","utilities","voice"],"title":"Page","type":"string"},
 "settings_revision": {"pattern":"^[a-f0-9]{64}$","title":"Settings Revision","type":"string"},
 "value": {"anyOf":[{"items":{"type":"string"},"type":"array"},{"type":"boolean"},{"type":"integer"},{"type":"null"},{"type":"number"},{"type":"string"}],"title":"Value"},
 },
@@ -29534,7 +29534,7 @@ const wireSchemas: Record<string, any> = {
 "action_digest": {"pattern":"^[a-f0-9]{64}$","title":"Action Digest","type":"string"},
 "field": {"maxLength":128,"minLength":1,"title":"Field","type":"string"},
 "operation": {"const":"settings.update","title":"Operation","type":"string"},
-"page": {"enum":["accounts","documents","knowledge","learning","preferences","system","tools","tracker","utilities","voice"],"title":"Page","type":"string"},
+"page": {"enum":["accounts","documents","knowledge","learning","models","preferences","system","tools","tracker","utilities","voice"],"title":"Page","type":"string"},
 "review_id": {"maxLength":256,"minLength":32,"title":"Review Id","type":"string"},
 "schema_version": {"const":1,"title":"Schema Version","type":"integer"},
 "secret": {"title":"Secret","type":"boolean"},

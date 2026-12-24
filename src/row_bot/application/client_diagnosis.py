@@ -76,7 +76,8 @@ _PLACES: dict[str, tuple[str, str]] = {
     "tts": ("/settings/voice#read-aloud", "Read aloud"),
     "wiki-vault": ("/settings/knowledge#wiki-vault", "Wiki vault"),
     "logging": ("/settings/system#logging.level", "Logging"),
-    "documents": ("/settings/documents#embedding", "Documents"),
+    # The library and its queue; the search model and its index are in Models (A1).
+    "documents": ("/settings/documents", "Documents"),
     "search": ("/settings/tools#search-tools", "Search tools"),
     "skills": ("/settings/skills", "Skills"),
     "tracker": ("/settings/tracker#tracker.enabled", "Tracking"),

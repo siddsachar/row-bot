@@ -1681,6 +1681,8 @@ SettingsMutationPage = Literal[
     "utilities",
     "preferences",
     "learning",
+    # Models › Search model sends the search model's fields (saved with Documents').
+    "models",
 ]
 SettingsMutationValue = str | bool | int | float | list[str] | None
 

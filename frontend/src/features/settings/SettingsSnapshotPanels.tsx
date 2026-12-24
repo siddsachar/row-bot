@@ -14,7 +14,6 @@ import {
   CheckCircle2,
   ChevronRight,
   Circle,
-  Cloud,
   Download,
   CloudSun,
   Files,
@@ -22,7 +21,6 @@ import {
   FolderOpen,
   GitBranch,
   Globe2,
-  HardDrive,
   Code2,
   Hammer,
   Import,
@@ -101,7 +99,6 @@ import { sizeWords } from '../local-runtime/words';
 import { ACCOUNT_LINKS, OUTLOOK_PERMISSIONS } from './connect-guides';
 import type {
   AccountAuthSnapshot,
-  DocumentRuntimeStatus,
   SettingsDownloadsView,
   SettingsMutationReceipt,
   SettingsMutationRequest,
@@ -480,6 +477,7 @@ export function SavedSetting({
   savedMessage,
   onDraftChange,
   resettable = true,
+  anchor,
   children,
 }: {
   mutation: SettingsMutationIO;
@@ -487,6 +485,8 @@ export function SavedSetting({
   label: string;
   value: SettingsValue;
   hint?: ReactNode;
+  /** The row's deep link, when it isn't the field's name. */
+  anchor?: string;
   group?: boolean;
   /** False: no "changed" dot or Reset (a row whose own action is the way back). */
   resettable?: boolean;
@@ -811,7 +811,7 @@ export function SavedSetting({
     <div
       className="settings-saved-control"
       aria-busy={!!busy}
-      data-setting-anchor={field}
+      data-setting-anchor={anchor ?? field}
       data-modified={modified ? 'true' : undefined}
       onBlur={(event) => {
         if (
@@ -886,7 +886,7 @@ export function SavedSetting({
   );
 }
 
-function ReviewedSettingsAction({
+export function ReviewedSettingsAction({
   mutation,
   field,
   label,
@@ -1318,12 +1318,14 @@ export function SelectSetting({
   savedMessage,
   layout,
   intercept,
+  anchor,
 }: {
   mutation: SettingsMutationIO;
   field: string;
   label: string;
   value: string;
   options: { value: string; label: string }[];
+  anchor?: string;
   hint?: ReactNode;
   onDraftChange?: (value: string) => void;
   confirm?: (value: string) => string;
@@ -1345,6 +1347,7 @@ export function SelectSetting({
       hint={hint}
       row={row}
       layout={layout}
+      anchor={anchor}
       savedMessage={savedMessage}
       onDraftChange={(next) => onDraftChange?.(String(next))}
       confirm={confirm && ((next) => confirm(String(next)))}
@@ -1521,7 +1524,7 @@ export function SwitchSetting({
   );
 }
 
-function NumberSetting({
+export function NumberSetting({
   mutation,
   field,
   label,
@@ -6815,383 +6818,6 @@ export function DocumentModelSetting({
           })),
       ]}
     />
-  );
-}
-
-/** A saved health state in words: "cached" → "Cached". */
-// Every state an index or the search model reports, in words (B339); the server's ids never show.
-const INDEX_WORDS: Record<DocumentRuntimeStatus['state'], string> = {
-  current: 'Up to date',
-  ready: 'Ready',
-  stale: 'Needs a rebuild',
-  partial: 'Partly built',
-  missing: 'Not built yet',
-  pending: 'Updating…',
-  loading: 'Loading…',
-  failed: 'Needs a rebuild',
-  not_checked: 'Not checked',
-  unavailable: "Couldn't be checked",
-  inactive: 'Not in use',
-  idle: 'Not loaded',
-  cached: 'Downloaded',
-};
-// The search model is downloaded and loaded rather than built.
-const MODEL_WORDS: Partial<Record<DocumentRuntimeStatus['state'], string>> = {
-  missing: 'Not downloaded',
-  partial: 'Partly downloaded',
-  ready: 'Loaded',
-  failed: "Couldn't load",
-};
-function healthWords(state: string, model = false) {
-  const key = state as DocumentRuntimeStatus['state'];
-  return (
-    (model && MODEL_WORDS[key]) || INDEX_WORDS[key] || humanizeToken(state)
-  );
-}
-const MODEL_LOADING_MS = 2000;
-function modelFilesHelp({ state, detail }: { state: string; detail: string }) {
-  const use =
-    'Row-Bot uses them to search your documents and memories by meaning.';
-  return state === 'missing'
-    ? use
-    : state === 'partial'
-      ? `${use} ${detail}`
-      : ['failed', 'unavailable'].includes(state)
-        ? `${detail} Repair downloads the files again.`
-        : state === 'loading'
-          ? use
-          : `${use} Repair downloads them again, if search stops working.`;
-}
-function healthTone(state: string): 'success' | 'warning' | undefined {
-  return ['current', 'cached', 'ready', 'loaded'].includes(state)
-    ? 'success'
-    : ['unavailable', 'stale', 'partial', 'missing', 'failed'].includes(state)
-      ? 'warning'
-      : undefined;
-}
-
-export function DocumentEmbeddingSnapshot({
-  snapshot,
-  mutation,
-}: {
-  snapshot: SettingsSnapshot['documents'];
-  mutation: SettingsMutationIO;
-}) {
-  const embedding = snapshot.embedding;
-  const place = usePlace();
-  // A small server (U8): suggest giving the search model's memory back between searches.
-  const small = useSmallServer();
-  const [provider, setProvider] = useState(() =>
-    mutation.drafts.has(mutation.page, 'embedding.provider')
-      ? String(mutation.drafts.read(mutation.page, 'embedding.provider'))
-      : embedding.provider,
-  );
-  useEffect(() => {
-    if (!mutation.drafts.has(mutation.page, 'embedding.provider'))
-      setProvider(embedding.provider);
-  }, [embedding.provider, mutation.drafts, mutation.page]);
-  // Its files are on their way (Download or Repair).
-  const [fetching, setFetching] = useState(false);
-  const [needsModel, setNeedsModel] = useState(false);
-  // It loads in the background, after a download too: the page follows it.
-  const loading = snapshot.local_runtime?.state === 'loading';
-  const { refreshSnapshot, onSnapshot } = mutation;
-  useEffect(() => {
-    if (!loading || !refreshSnapshot) return;
-    const timer = window.setInterval(
-      () => void refreshSnapshot().then(onSnapshot, () => undefined),
-      MODEL_LOADING_MS,
-    );
-    return () => window.clearInterval(timer);
-    // Once for each load, not for each new snapshot's callbacks.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading]);
-  if (snapshot.availability !== 'available')
-    return (
-      <SettingsGroup title="Search" anchor="embedding">
-        <SettingsItem
-          label="Search"
-          help="Local models stay private; cloud models send the document text to the provider."
-          status={
-            <StatusLine tone="warning">Search settings unavailable</StatusLine>
-          }
-        />
-      </SettingsGroup>
-    );
-  const activeEmbedding =
-    snapshot.active_embedding ||
-    (embedding.provider === 'local'
-      ? `${embedding.local_model} (local)`
-      : `${embedding.cloud_model} (cloud)`);
-  const vectors = snapshot.document_vectors ?? {
-    state: 'unavailable',
-    detail: "Row-Bot couldn't read the document index.",
-  };
-  const localRuntime = snapshot.local_runtime ?? {
-    state: 'unavailable',
-    detail: "Row-Bot couldn't check the search model.",
-  };
-  const memoryIndex = snapshot.memory_index ?? {
-    state: 'unavailable',
-    detail: "Row-Bot couldn't read the memory index.",
-  };
-  const local = provider === 'local';
-  // Searching needs the search model on this computer: until it is downloaded the header says so. Partly
-  // downloaded (a download that stopped) is the same, and Download finishes it.
-  const modelMissing = ['missing', 'partial'].includes(localRuntime.state);
-  const modelFailed = ['failed', 'unavailable'].includes(localRuntime.state);
-  // A model to download or mend comes first, in Search itself, and stays there while it loads; a healthy one is
-  // under Advanced.
-  if (local && (modelMissing || modelFailed) && !needsModel)
-    setNeedsModel(true);
-  const modelFiles = (
-    <SettingsItem
-      label="Search model files"
-      anchor="search-model-files"
-      help={modelFilesHelp(localRuntime)}
-      bind={false}
-      status={
-        fetching ? undefined : (
-          <StatusLine tone={healthTone(localRuntime.state)}>
-            {healthWords(localRuntime.state, true)}
-          </StatusLine>
-        )
-      }
-      control={
-        // What fits its state: it loads by itself, and while its files download there's only their progress.
-        modelMissing ? (
-          <ReviewedSettingsAction
-            mutation={mutation}
-            // Another model has another size.
-            key={`download ${embedding.local_model}`}
-            field="local_model.download"
-            label="download search model"
-            text="Download"
-            busyText="Downloading…"
-            showSize
-            description="Download the search model's files."
-            presentation="button"
-            onRunning={setFetching}
-          />
-        ) : localRuntime.state === 'loading' ? undefined : (
-          <>
-            {modelFailed && !fetching && (
-              <ReviewedSettingsAction
-                mutation={mutation}
-                field="local_model.retry"
-                label="retry loading the search model"
-                text="Retry"
-                busyText="Loading…"
-                icon={<RotateCw size={16} aria-hidden />}
-                description="Load the search model again from its files."
-                presentation="button"
-              />
-            )}
-            <ReviewedSettingsAction
-              mutation={mutation}
-              key={`repair ${embedding.local_model}`}
-              field="local_model.repair"
-              label="repair search model"
-              text="Repair"
-              busyText="Downloading…"
-              showSize
-              icon={<Wrench size={16} aria-hidden />}
-              description="Download the search model's files again."
-              presentation="button"
-              onRunning={setFetching}
-            />
-          </>
-        )
-      }
-    />
-  );
-  return (
-    <>
-      <SettingsStatus
-        tone={
-          vectors.state === 'current' && !(local && modelMissing)
-            ? 'success'
-            : 'warning'
-        }
-        more={[
-          vectors.state === 'current'
-            ? ''
-            : `search index ${healthWords(vectors.state).toLowerCase()}`,
-          local ? `search runs on ${place.name}` : 'search runs in the cloud',
-        ]}
-      >
-        {local && modelMissing
-          ? localRuntime.state === 'partial'
-            ? 'Finish downloading the search model to search documents'
-            : 'Download the search model to search documents'
-          : snapshot.indexed_documents == null
-            ? 'Indexed count unavailable'
-            : `${snapshot.indexed_documents.toLocaleString()} searchable`}
-      </SettingsStatus>
-      <SettingsGroup title="Search" anchor="embedding">
-        <SegmentedSetting
-          mutation={mutation}
-          field="embedding.provider"
-          label="Search runs"
-          hint={
-            local
-              ? `On ${place.noun}, your documents never leave it. Cloud sends the text of your documents and memories to the search model’s provider to index them.`
-              : 'In the cloud, the text of your documents and memories goes to the search model’s provider to be indexed.'
-          }
-          value={embedding.provider}
-          onDraftChange={setProvider}
-          savedMessage={(next) =>
-            next === 'cloud'
-              ? 'Search now runs in the cloud'
-              : `Search now runs ${place.onAgain}`
-          }
-          confirm={(next) =>
-            next === 'cloud'
-              ? 'Documents and memories will be sent to the cloud embedding provider to be indexed. Change it?'
-              : ''
-          }
-          options={[
-            {
-              value: 'local',
-              label: place.label,
-              icon: <HardDrive size={14} aria-hidden />,
-            },
-            {
-              value: 'cloud',
-              label: 'Cloud',
-              icon: <Cloud size={14} aria-hidden />,
-            },
-          ]}
-        />
-        {local ? (
-          <SelectSetting
-            key="local-embedding-model"
-            mutation={mutation}
-            field="embedding.local_model"
-            label="Search model"
-            hint={`Turns text into something searchable. In use: ${activeEmbedding}.`}
-            value={embedding.local_model}
-            options={embedding.local_options}
-            row={
-              needsModel
-                ? undefined // The row below says it, with its button.
-                : {
-                    status: (
-                      <StatusLine tone={healthTone(localRuntime.state)}>
-                        {healthWords(localRuntime.state, true)}
-                      </StatusLine>
-                    ),
-                  }
-            }
-          />
-        ) : (
-          <SelectSetting
-            key="cloud-embedding-model"
-            mutation={mutation}
-            field="embedding.cloud_model"
-            label="Search model"
-            hint={`Turns text into something searchable. In use: ${activeEmbedding}.`}
-            value={embedding.cloud_model}
-            options={embedding.cloud_options}
-          />
-        )}
-        {local && needsModel && modelFiles}
-        <SwitchSetting
-          mutation={mutation}
-          field="embedding.auto_unload"
-          label="Free memory when idle"
-          hint="Unloads the search model after a few minutes."
-          value={embedding.auto_unload}
-          row={
-            small && local && !embedding.auto_unload
-              ? {
-                  status: (
-                    <span className="status-chip">
-                      Suggested on a {small} server
-                    </span>
-                  ),
-                }
-              : undefined
-          }
-        />
-      </SettingsGroup>
-      <SettingsAdvanced meta="Index health, rebuild, repair the model">
-        <SettingsGroup label="Index health and maintenance">
-          <NumberSetting
-            mutation={mutation}
-            field="embedding.dimension"
-            label="Index size"
-            hint="Leave it on Automatic unless the search model needs a fixed number of dimensions."
-            value={embedding.dimension}
-            min={1}
-            max={65536}
-            optional
-          />
-          <SettingsItem
-            label="Document index"
-            help={vectors.detail}
-            bind={false}
-            status={
-              <StatusLine tone={healthTone(vectors.state)}>
-                {healthWords(vectors.state)}
-              </StatusLine>
-            }
-            control={
-              <ReviewedSettingsAction
-                mutation={mutation}
-                field="vectors.rebuild"
-                label="Rebuild document index"
-                text="Rebuild"
-                description="Indexes the documents already added again, with the current search model."
-                presentation="button"
-              />
-            }
-          />
-          <SettingsItem
-            label="Memory index"
-            anchor="memory-index"
-            help={memoryIndex.detail}
-            bind={false}
-            status={
-              local ? (
-                <StatusLine tone={healthTone(memoryIndex.state)}>
-                  {/* Built or not, it can't be searched by meaning until the model is back. */}
-                  {modelMissing
-                    ? 'Needs its search model'
-                    : healthWords(memoryIndex.state)}
-                </StatusLine>
-              ) : undefined
-            }
-            control={
-              // Without the search model's files a rebuild can't work: downloading it is what helps.
-              local && modelMissing ? (
-                <ReviewedSettingsAction
-                  mutation={mutation}
-                  key={`memory download ${embedding.local_model}`}
-                  field="local_model.download"
-                  label="download search model for memories"
-                  text="Download"
-                  busyText="Downloading…"
-                  description="Download the search model's files. Memories saved meanwhile are added to search afterwards."
-                  presentation="button"
-                  onRunning={setFetching}
-                />
-              ) : (
-                <ReviewedSettingsAction
-                  mutation={mutation}
-                  field="memory_index.rebuild"
-                  label="Rebuild memory index"
-                  text="Rebuild"
-                  description="Recreate the local memory vector index with the saved embedding configuration."
-                  presentation="button"
-                />
-              )
-            }
-          />
-          {local && !needsModel && modelFiles}
-        </SettingsGroup>
-      </SettingsAdvanced>
-    </>
   );
 }
 
