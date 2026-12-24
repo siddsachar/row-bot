@@ -1,6 +1,7 @@
 /*
- * Memory on a phone (B4, D12 A): a searchable list of memories with labelled
- * type chips; a tap opens one in the editor, the bin forgets it. The chips
+ * Knowledge on a phone (B4, 5.6 E1): Memories, Documents and Review; memories
+ * are a searchable list with labelled type chips, a tap opens one in a sheet,
+ * the bin forgets it. The chips
  * and rows reuse A2's phone classes (phone-chats.css). These classes only
  * render below 768px; desktop and tablets keep the graph as it was.
  */
@@ -16,6 +17,14 @@
 /* The chip row scrolls inside the page instead of widening it. */
 .knowledge-home.phone-memory > * {
   flex: none;
+  min-width: 0;
+}
+
+.phone-knowledge-review:not([hidden]) {
+  display: grid;
+  gap: 12px;
+}
+.phone-knowledge-review > * {
   min-width: 0;
 }
 
@@ -72,9 +81,18 @@
   font-size: var(--text-13);
   line-height: var(--leading-13);
 }
+/* "Show all" sits beside a short line and under a long one. */
 .phone-memory-none {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
   padding: 24px 4px;
   text-align: center;
+}
+.phone-memory-none > .button {
+  min-height: 44px;
 }
 .phone-memory-note {
   display: flex;
@@ -134,17 +152,122 @@
   display: grid;
   justify-items: center;
 }
-.phone-memory-scope {
+
+/* Its name, what it shows (a project's memories), and ⋯. */
+.phone-knowledge-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+}
+.phone-knowledge-head > h2 {
+  flex: 1;
+  margin: 0;
+  font-size: var(--text-20);
+  line-height: var(--leading-20);
+}
+.phone-knowledge-head .button {
+  flex: none;
+  min-width: 44px;
+  min-height: 44px;
+}
+/* A long project name gives way before the title and the menu do. */
+.phone-knowledge-head .phone-knowledge-scope {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 55%;
+}
+/* One project, or general memory, is chosen: filled like a chosen chip, so a
+   shorter list never passes for everything. */
+.phone-knowledge-head .phone-knowledge-scope.scoped {
+  border-color: transparent;
+  background: var(--text-primary);
+  color: var(--surface);
+}
+.phone-knowledge-scope > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.phone-knowledge-views {
+  display: flex;
+}
+.phone-knowledge-views > * {
+  flex: 1;
+  min-height: 40px;
+}
+
+/* One memory: the desktop's panel as a sheet. Its title and type clear the
+   drag handle. */
+.dialog.sheet.phone-memory-sheet > .dialog-header {
+  padding-top: 16px;
+}
+.phone-memory-sheet > .dialog-body {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+}
+.phone-memory-sheet p {
+  margin: 0;
+}
+.phone-memory-sheet-words {
+  font-size: var(--text-15);
+  line-height: var(--leading-15);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.phone-memory-sheet-words:empty {
+  display: none;
+}
+.phone-memory-sheet-review,
+.phone-memory-sheet-alert {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 12px;
+}
+.phone-memory-sheet-links h3 {
+  margin: 0 0 4px;
+  color: var(--text-secondary);
+  font-size: var(--text-13);
+}
+.phone-memory-sheet-links ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.phone-memory-sheet-links button {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  margin: 0;
-  color: var(--text-muted);
-  font-size: var(--text-13);
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: start;
 }
-
-.phone-memory-scope button {
-  flex-shrink: 0;
-  white-space: nowrap;
+.phone-memory-sheet-links button > span {
+  overflow-wrap: anywhere;
+}
+.phone-memory-sheet-links small {
+  flex: none;
+  color: var(--text-muted);
+}
+.phone-memory-sheet-actions {
+  display: grid;
+  gap: 8px;
+}
+.phone-memory-sheet-actions .button {
+  justify-content: flex-start;
+  min-height: 48px;
+}
+/* The clean-up's button is as wide as its card here: clear of the words above. */
+.phone-knowledge-review .memory-review-inline .memory-import-footer {
+  padding-top: 12px;
 }
