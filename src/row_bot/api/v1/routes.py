@@ -3665,6 +3665,28 @@ def create_router(
         result = await call(undo, conversation_id, body.message_id)
         return await respond(request, dto.SettingChangeUndoResult, result)
 
+    @router.post("/conversations/{conversation_id}/saved-memories/undo")
+    async def forget_saved_memory(conversation_id: str, request: Request) -> JSONResponse:
+        """Undo on the Remembered chip: the person's own action, so nothing is asked (G1)."""
+        await session(request, lane="mutation")
+        body = await _body(request, dto.SavedMemoryUndoRequest, 1024)
+        await readable_conversation(conversation_id)
+        from row_bot.application.saved_memory_undo import forget_saved_memory as forget
+
+        result = await call(forget, conversation_id, body.message_id)
+        return await respond(request, dto.SavedMemoryUndoResult, result)
+
+    @router.post("/conversations/{conversation_id}/saved-memories/redo")
+    async def restore_saved_memory(conversation_id: str, request: Request) -> JSONResponse:
+        """Redo after that Undo: the memory comes back exactly as it was, while its copy is held (G1)."""
+        await session(request, lane="mutation")
+        body = await _body(request, dto.SavedMemoryUndoRequest, 1024)
+        await readable_conversation(conversation_id)
+        from row_bot.application.saved_memory_undo import restore_saved_memory as restore
+
+        result = await call(restore, conversation_id, body.message_id)
+        return await respond(request, dto.SavedMemoryUndoResult, result)
+
     @router.get("/guides/page")
     async def guide_page(request: Request, route: str) -> JSONResponse:
         """One of Row-Bot's guides, from the copy this install ships."""

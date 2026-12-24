@@ -73,6 +73,48 @@ export function scopeWords(
     : `learned in ${projectNames[project] ?? 'this project'}`;
 }
 
+/**
+ * The project filter's choices, the same on a computer and a phone (P11):
+ * every memory, general memory, each project that taught a loaded one (with
+ * its count), and a project opened from its page that has none loaded. A
+ * deleted project's memories are general once its Undo ends, so every id
+ * here has a name unless the list is still loading.
+ */
+export function useProjectChoices(
+  nodes: readonly KnowledgeGraphNode[],
+  project: string,
+  projectNames: Readonly<Record<string, string>>,
+) {
+  return useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const node of nodes)
+      if (node.project_id)
+        counts.set(node.project_id, (counts.get(node.project_id) ?? 0) + 1);
+    const taught = [...counts]
+      .map(([id, count]) => ({
+        id,
+        count,
+        name: projectNames[id] ?? 'A project',
+      }))
+      .sort((left, right) => left.name.localeCompare(right.name));
+    return {
+      /** Without projects there is nothing to choose between. */
+      offered: taught.length > 0 || Boolean(project),
+      choices: [
+        { value: '', label: 'All memories' },
+        { value: GENERAL, label: 'General memory' },
+        ...taught.map((item) => ({
+          value: item.id,
+          label: `${item.name} · ${item.count.toLocaleString()}`,
+        })),
+        ...(project && project !== GENERAL && !counts.has(project)
+          ? [{ value: project, label: projectNames[project] ?? 'This project' }]
+          : []),
+      ],
+    };
+  }, [nodes, project, projectNames]);
+}
+
 export function availabilityCopy(
   availability: KnowledgeGraphSnapshot['availability'],
 ) {
@@ -222,22 +264,7 @@ export function MemoryFilters({
   projectNames: Readonly<Record<string, string>>;
 }) {
   const { project, setProject, filtered, loadedCounts } = filters;
-  // The projects that taught a loaded memory, by name; a deleted project's
-  // memories are general once its Undo ends, so every id here has a name
-  // unless the list is still loading.
-  const memoryProjects = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const node of nodes)
-      if (node.project_id)
-        counts.set(node.project_id, (counts.get(node.project_id) ?? 0) + 1);
-    return [...counts]
-      .map(([id, count]) => ({
-        id,
-        count,
-        name: projectNames[id] ?? 'A project',
-      }))
-      .sort((left, right) => left.name.localeCompare(right.name));
-  }, [nodes, projectNames]);
+  const projects = useProjectChoices(nodes, project, projectNames);
   return (
     <Popover.Root>
       <Popover.Trigger asChild>
@@ -295,7 +322,7 @@ export function MemoryFilters({
               ))}
             </Select>
           </label>
-          {(memoryProjects.length > 0 || project) && (
+          {projects.offered && (
             <label className="knowledge-filter-row">
               <span>Project</span>
               <Select
@@ -303,20 +330,11 @@ export function MemoryFilters({
                 value={project}
                 onChange={(event) => setProject(event.currentTarget.value)}
               >
-                <option value="">All memories</option>
-                <option value={GENERAL}>General memory</option>
-                {memoryProjects.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {`${item.name} · ${item.count.toLocaleString()}`}
+                {projects.choices.map((choice) => (
+                  <option key={choice.value} value={choice.value}>
+                    {choice.label}
                   </option>
                 ))}
-                {project &&
-                  project !== GENERAL &&
-                  !memoryProjects.some((item) => item.id === project) && (
-                    <option value={project}>
-                      {projectNames[project] ?? 'This project'}
-                    </option>
-                  )}
               </Select>
             </label>
           )}

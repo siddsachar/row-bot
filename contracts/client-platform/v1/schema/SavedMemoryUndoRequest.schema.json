@@ -1,0 +1,17 @@
+{
+  "additionalProperties": false,
+  "description": "Undo or Redo on the Remembered chip: the save step's result message, read again by the server.",
+  "properties": {
+    "message_id": {
+      "maxLength": 256,
+      "minLength": 1,
+      "title": "Message Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "message_id"
+  ],
+  "title": "SavedMemoryUndoRequest",
+  "type": "object"
+}

@@ -1,12 +1,20 @@
-import { Button } from '../../ui/primitives';
+import { Folder, FolderMinus, Layers, ListFilter } from 'lucide-react';
+import { Button, Menu } from '../../ui/primitives';
 import { PhoneMemoryList } from './KnowledgeList';
-import type { KnowledgeHomeProps } from './KnowledgeHome';
-import { GENERAL, availabilityCopy, inProject } from './MemoriesView';
+import type { KnowledgeGraphNode, KnowledgeHomeProps } from './KnowledgeHome';
+import {
+  GENERAL,
+  availabilityCopy,
+  inProject,
+  useProjectChoices,
+} from './MemoriesView';
 
 const NO_NAMES: Readonly<Record<string, string>> = {};
+const NO_NODES: readonly KnowledgeGraphNode[] = [];
 
 /**
- * Knowledge on a phone: memories to search, open, edit and delete (D12 A).
+ * Knowledge on a phone: memories to search, open, edit and delete (D12 A),
+ * filtered by project (P11).
  * The project scope is the shell's, so the desktop keeps it when the window
  * widens again.
  */
@@ -29,6 +37,11 @@ export default function PhoneKnowledge({
   project: string;
   onProjectChange: (project: string) => void;
 }) {
+  const projects = useProjectChoices(
+    snapshot?.nodes ?? NO_NODES,
+    project,
+    projectNames,
+  );
   return (
     <section
       className="knowledge-home phone-memory"
@@ -86,6 +99,49 @@ export default function PhoneKnowledge({
           onDocuments={onDocuments}
           onDelete={onDelete && ((id, subject) => void onDelete(id, subject))}
           onShowAll={snapshot.truncated && !showingAll ? onShowAll : undefined}
+          // Memories elsewhere but none here: say so, and keep the filter.
+          none={
+            project && snapshot.total_entities > 0
+              ? project === GENERAL
+                ? 'No general memories yet.'
+                : `Nothing learned in ${projectNames[project] ?? 'this project'} yet.`
+              : undefined
+          }
+          filter={
+            // Filters › Project on a phone (P11): the same choices, from a
+            // button beside the search; the line above says what it shows.
+            projects.offered && (
+              <Menu
+                label={`Project: ${
+                  project === GENERAL
+                    ? 'General memory'
+                    : project
+                      ? (projectNames[project] ?? 'This project')
+                      : 'All memories'
+                }`}
+                hint="Show the memories one project taught"
+                iconOnly
+                variant="secondary"
+                className="icon-action icon-action-md phone-memory-add"
+                actions={projects.choices.map((choice, index) => ({
+                  label: choice.label,
+                  icon:
+                    choice.value === '' ? (
+                      <Layers size={16} />
+                    ) : choice.value === GENERAL ? (
+                      <FolderMinus size={16} />
+                    ) : (
+                      <Folder size={16} />
+                    ),
+                  selected: choice.value === project,
+                  separatorBefore: index === 2,
+                  onSelect: () => onProjectChange(choice.value),
+                }))}
+              >
+                <ListFilter size={20} aria-hidden />
+              </Menu>
+            )
+          }
         />
       )}
     </section>

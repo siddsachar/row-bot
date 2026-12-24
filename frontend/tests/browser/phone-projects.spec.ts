@@ -1,0 +1,192 @@
+import {
+  request,
+  type Locator,
+  type Page,
+  type TestInfo,
+} from '@playwright/test';
+import { assertNoOverflow, expect, screenshot, test } from './evidence';
+import { asPairedPhone, onPhone, PHONES } from './phone-helpers';
+import { fixtureHeaders } from './surface-helpers';
+
+/*
+ * 5.6 Projects on a phone (P11): what a computer does with a project, a phone
+ * does too. The Library filters by project from a button beside its search,
+ * a workflow's sheet puts it in a project, and Knowledge filters by project
+ * from a button beside its search. Every change goes through the real server.
+ */
+
+async function views(page: Page, info: TestInfo, name: string) {
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await expect(page.locator('html')).toHaveAttribute(
+      'data-theme',
+      appearance,
+    );
+    await assertNoOverflow(page);
+    await screenshot(page, info, `${name}-${appearance}`);
+  }
+  await page.emulateMedia({ colorScheme: 'light' });
+}
+
+/** A thumb can hit it: 44px or more each way. */
+async function thumbSized(target: Locator) {
+  const box = (await target.boundingBox())!;
+  expect(Math.round(box.height)).toBeGreaterThanOrEqual(44);
+  expect(Math.round(box.width)).toBeGreaterThanOrEqual(44);
+}
+
+test.afterAll(async () => {
+  const fixture = await request.newContext({
+    baseURL: process.env.ROW_BOT_BROWSER_BASE_URL,
+  });
+  await fixture.post('/__phone_c2_fixture/reset', {
+    headers: fixtureHeaders(),
+  });
+  await fixture.post('/__phone_b4_fixture/memories/removed', {
+    headers: fixtureHeaders(),
+  });
+  await fixture.dispose();
+});
+
+for (const phone of PHONES)
+  test.describe(phone.name, () => {
+    onPhone(phone);
+    const width = phone.use.viewport.width;
+
+    test('filters the Library and Knowledge by project, and puts a workflow in one, all from a phone (P11)', async ({
+      page,
+    }, info) => {
+      await asPairedPhone(page);
+      const seeded = await page.request.post('/__phone_c2_fixture/workflows', {
+        headers: fixtureHeaders(),
+      });
+      expect(seeded.ok(), await seeded.text()).toBe(true);
+      // General memories, so Knowledge has a list to filter.
+      const remembered = await page.request.post(
+        '/__phone_b4_fixture/memories/seeded',
+        { headers: fixtureHeaders() },
+      );
+      expect(remembered.ok(), await remembered.text()).toBe(true);
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      const name = `Allotment ${width}`;
+
+      // A project, made on the phone from Chats ⋯.
+      await page.goto('/app-v2/library');
+      await page
+        .getByRole('button', { name: 'More for Chats', exact: true })
+        .tap();
+      await page.getByRole('menuitem', { name: /^New project/ }).tap();
+      const made = page.getByRole('dialog', { name: 'New project' });
+      await made.getByRole('textbox', { name: 'Name' }).fill(name);
+      await made
+        .getByRole('button', { name: 'Create project', exact: true })
+        .tap();
+      await expect(made).toHaveCount(0);
+
+      // The Library: a button beside the search, the line above to clear it.
+      await page.goto('/app-v2/library');
+      const filter = page.getByRole('button', {
+        name: 'Project: All projects',
+        exact: true,
+      });
+      await thumbSized(filter);
+      await filter.tap();
+      const menu = page.getByRole('menu');
+      await expect(
+        menu.getByRole('menuitem', { name: 'All projects', exact: true }),
+      ).toBeVisible();
+      await expect(
+        menu.getByRole('menuitem', { name: 'No project', exact: true }),
+      ).toBeVisible();
+      await views(page, info, `phone-library-project-filter-${width}`);
+      await menu.getByRole('menuitem', { name, exact: true }).tap();
+      await expect(page.getByText(`In ${name}`, { exact: true })).toBeVisible();
+      await expect(
+        page.getByRole('button', { name: `Project: ${name}`, exact: true }),
+      ).toBeVisible();
+      await views(page, info, `phone-library-in-project-${width}`);
+      await page
+        .getByRole('button', { name: 'Show every chat', exact: true })
+        .tap();
+      await expect(
+        page.getByRole('button', {
+          name: 'Project: All projects',
+          exact: true,
+        }),
+      ).toBeVisible();
+
+      // A workflow's sheet puts it in the project, saved with the tick.
+      const openBrief = async () => {
+        await page.goto('/app-v2/?tab=workflows');
+        await page
+          .getByRole('list', { name: 'Workflows' })
+          .getByRole('listitem')
+          .filter({ hasText: 'Morning Brief' })
+          .getByRole('button', { name: /^Morning Brief/ })
+          .tap();
+        return page.getByRole('dialog', { name: 'Morning Brief' });
+      };
+      const sheet = await openBrief();
+      await sheet
+        .getByRole('button', { name: 'Project: No project', exact: true })
+        .tap();
+      await page.getByRole('menuitem', { name, exact: true }).tap();
+      const save = sheet.getByRole('button', {
+        name: 'Save Project',
+        exact: true,
+      });
+      await thumbSized(save);
+      await views(page, info, `phone-workflow-project-${width}`);
+      await save.tap();
+      await expect(save).toHaveCount(0);
+      await expect(
+        sheet.getByRole('button', { name: `Project: ${name}`, exact: true }),
+      ).toBeVisible();
+      // Saved on the server: the sheet reads it back when opened again.
+      await expect(
+        (await openBrief()).getByRole('button', {
+          name: `Project: ${name}`,
+          exact: true,
+        }),
+      ).toBeVisible();
+
+      // Knowledge from the project's Memory card: filtered to it, and the
+      // button beside the search chooses another.
+      await page.goto('/app-v2/projects');
+      // A row is named with its chats and when it was last used.
+      await page
+        .getByRole('link', { name: new RegExp(`^${name}\\b`) })
+        .first()
+        .tap();
+      await page
+        .getByRole('link', { name: 'See what it learned here', exact: true })
+        .tap();
+      // It taught nothing yet, but other memories exist: it says so.
+      await expect(
+        page.getByText(`Nothing learned in ${name} yet.`, { exact: true }),
+      ).toBeVisible();
+      const memories = page.getByRole('button', {
+        name: `Project: ${name}`,
+        exact: true,
+      });
+      await thumbSized(memories);
+      await memories.tap();
+      const choices = page.getByRole('menu');
+      await expect(choices.getByRole('menuitem')).toHaveText([
+        'All memories',
+        'General memory',
+        name,
+      ]);
+      await views(page, info, `phone-knowledge-project-filter-${width}`);
+      await choices
+        .getByRole('menuitem', { name: 'All memories', exact: true })
+        .tap();
+      // Every memory again, and the line naming the project is gone.
+      await expect(
+        page.getByText(`Learned in ${name}`, { exact: true }),
+      ).toHaveCount(0);
+      await expect(
+        page.getByRole('list', { name: 'Memories' }).getByRole('listitem'),
+      ).not.toHaveCount(0);
+    });
+  });
