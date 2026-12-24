@@ -255,7 +255,8 @@
             "better",
             "no_difference",
             "worse",
-            "worse_elsewhere"
+            "worse_elsewhere",
+            "too_few"
           ],
           "title": "Verdict",
           "type": "string"
@@ -318,6 +319,19 @@
         "never_automatic": {
           "title": "Never Automatic",
           "type": "boolean"
+        },
+        "new_chats": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "New Chats"
         },
         "not_used": {
           "anyOf": [

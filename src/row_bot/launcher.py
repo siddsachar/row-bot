@@ -120,6 +120,9 @@ _EXIT_REQUESTED = threading.Event()
 _requested_exit_code = 0
 # Set by the macOS host (installer/macos/RowBotTrayHost.m) for the launcher it starts.
 _NATIVE_HOST_ENV = "ROW_BOT_NATIVE_TRAY_HOST"
+# A macOS host from 5.6 names a claim file here when it asks its launcher to draw the menu-bar item (S13). Whoever
+# creates the file first, this launcher or the host, draws the item; the other never does.
+_HOST_MENU_CLAIM_ENV = "ROW_BOT_HOST_MENU_CLAIM"
 # The macOS window exits with this when Row-Bot is quit from it (its app menu, the
 # Dock, System Settings' "Quit & Reopen"): all of Row-Bot quits, not just the window.
 _WINDOW_QUIT_EXIT_CODE = 77
@@ -3731,7 +3734,388 @@ def _page_after_restart(host: int | None) -> str:
     return "settings/system#browser-computer-use" if finishing else ""
 
 
-def _run_direct(args: argparse.Namespace) -> None:
+# ── The macOS menu-bar item, drawn for the host (S13) ────────────────────────
+#
+# From 5.6 the macOS host asks its launcher to draw the menu-bar item, so fixes to the menu come with background
+# updates, which replace this launcher but never the signed app. The host names a claim file
+# (_HOST_MENU_CLAIM_ENV) and waits a few seconds: whoever creates the file first draws the item, the other never
+# does, so there is never a second item. A launcher that claimed it but can't draw it deletes the file, and the
+# host draws its own. An older host names no file and draws its own: this launcher then draws nothing.
+
+
+def _take_host_menu_claim(platform: str | None = None) -> Path | None:
+    """The claim file the macOS host named for this launcher, if any. Taken out of the environment in any case, so
+    the server, the window and every other program this launcher starts never see it."""
+    value = os.environ.pop(_HOST_MENU_CLAIM_ENV, "")
+    if (platform or sys.platform) != "darwin" or not value or os.environ.get(_NATIVE_HOST_ENV) != "1":
+        return None
+    path = Path(value)
+    return path if path.is_absolute() else None
+
+
+def _forget_host_python(platform: str | None = None) -> None:
+    """The Mac app runs a launcher that draws its menu-bar item as Row-Bot (``row-bot --run-python``), so macOS
+    names the item Row-Bot, not python3. That way of running sets PYTHONHOME and PYTHONEXECUTABLE to Row-Bot's own
+    Python, which only its start needed: they go, so no program this launcher starts (the server, a person's shell
+    command and the Python it runs) is pointed at Row-Bot's Python by them."""
+    if (platform or sys.platform) != "darwin" or os.environ.get(_NATIVE_HOST_ENV) != "1":
+        return
+    home = os.environ.get("PYTHONHOME")
+    if home and os.path.realpath(home) == os.path.realpath(sys.base_prefix):
+        os.environ.pop("PYTHONHOME", None)
+        os.environ.pop("PYTHONEXECUTABLE", None)
+
+
+def _claim_menu_bar(claim: Path) -> bool:
+    """Claim the menu-bar item: True when this launcher created the claim file first, and so draws the item."""
+    try:
+        handle = os.open(claim, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    except FileExistsError:
+        logger.info("The %s app drew its own menu-bar item; this launcher draws none", APP_DISPLAY_NAME)
+        return False
+    except OSError:
+        logger.warning("Could not claim the menu-bar item; the %s app draws its own", APP_DISPLAY_NAME, exc_info=True)
+        return False
+    try:
+        os.write(handle, f"launcher {os.getpid()}\n".encode("ascii"))
+    except OSError:
+        logger.debug("Could not write the menu-bar claim", exc_info=True)  # the file is the claim
+    finally:
+        os.close(handle)
+    return True
+
+
+def _give_back_menu_bar(claim: Path) -> None:
+    """Give the claimed item back: the host sees the file go and draws its own."""
+    try:
+        claim.unlink()
+    except OSError:
+        logger.warning("Could not give the menu-bar item back to the %s app", APP_DISPLAY_NAME, exc_info=True)
+
+
+@dataclass(frozen=True)
+class _MenuBarActions:
+    """What the menu-bar item does once Row-Bot runs: direct mode's own ways to show it (_run_direct)."""
+
+    open_window: Callable[[], object]
+    open_browser: Callable[[], object]
+    buddy: Callable[[bool], object]
+    restart_to_update: Callable[[], str]
+    update_ready: Callable[[], str | None]
+
+
+# The host's menu (installStatusItem in RowBotTrayHost.m), entry for entry: (what it does, its title, its key).
+# None is a separator. "update" is shown only while a staged update waits.
+_MENU_BAR_ENTRIES: tuple[tuple[str, str, str] | None, ...] = (
+    ("open", f"Open {APP_DISPLAY_NAME}", ""),
+    ("browser", "Open in Browser", ""),
+    ("update", "Restart to Update", ""),
+    None,
+    ("show_buddy", "Show Buddy", ""),
+    ("hide_buddy", "Hide Buddy", ""),
+    None,
+    ("quit", "Quit", "q"),
+)
+_MENU_BAR_TITLE = "RB"
+_MENU_BAR_TICK_SECONDS = 0.5
+_MENU_BAR_TARGET_CLASS = None
+
+
+def _menu_bar_target_class(Foundation, objc):
+    """The Objective-C object the menu's items, the menu itself and the loop's timer call (one class a process)."""
+    global _MENU_BAR_TARGET_CLASS
+    if _MENU_BAR_TARGET_CLASS is not None:
+        return _MENU_BAR_TARGET_CLASS
+
+    class _RowBotMenuBarTarget(Foundation.NSObject):
+        @objc.namedSelector(b"activateMenuBarItem:", signature=b"v@:@")
+        def activate_item(self, sender):
+            self.menu_bar._activate(sender)
+
+        @objc.namedSelector(b"menuNeedsUpdate:", signature=b"v@:@")
+        def menu_needs_update(self, _menu):
+            self.menu_bar._refresh_update_item()
+
+        @objc.namedSelector(b"stopMenuBarLoop:", signature=b"v@:@")
+        def stop_loop(self, _sender):
+            self.menu_bar._stop_on_main()
+
+        @objc.namedSelector(b"tick:", signature=b"v@:@")
+        def tick(self, _timer):
+            pass  # Python runs on the main thread here, so a stop signal's handler runs while AppKit holds it.
+
+    _MENU_BAR_TARGET_CLASS = _RowBotMenuBarTarget
+    return _MENU_BAR_TARGET_CLASS
+
+
+class _HostMenuBar:
+    """The macOS menu-bar item a 5.6 host asks its launcher to draw: the host's own menu, made and answered on the
+    main thread, which runs AppKit's loop while Row-Bot starts and runs on a worker (_run_beside_menu_bar)."""
+
+    def __init__(self, AppKit, Foundation, objc, claim: Path) -> None:
+        """Everything but the item itself, so nothing can fail once it is claimed."""
+        self._AppKit = AppKit
+        self._Foundation = Foundation
+        self._claim = claim
+        self._app = AppKit.NSApplication.sharedApplication()
+        self._app.setActivationPolicy_(getattr(AppKit, "NSApplicationActivationPolicyAccessory", 1))
+        self._target = _menu_bar_target_class(Foundation, objc).alloc().init()
+        self._target.menu_bar = self
+        self._menu = AppKit.NSMenu.alloc().initWithTitle_(APP_DISPLAY_NAME)
+        self._keys: list[str] = []
+        self._items: dict[str, object] = {}
+        for entry in _MENU_BAR_ENTRIES:
+            if entry is None:
+                self._menu.addItem_(AppKit.NSMenuItem.separatorItem())
+                continue
+            key, title, shortcut = entry
+            item = AppKit.NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
+                title, b"activateMenuBarItem:", shortcut
+            )
+            item.setTarget_(self._target)
+            item.setTag_(len(self._keys))
+            self._keys.append(key)
+            self._items[key] = item
+            self._menu.addItem_(item)
+        self._items["update"].setHidden_(True)
+        self._menu.setDelegate_(self._target)
+        self._status_bar = AppKit.NSStatusBar.systemStatusBar()
+        self._status_item = None
+        self._timer = None
+        self._actions: _MenuBarActions | None = None
+        self._deferred: str | None = None  # the update the app restarts into once its work is done
+        self._stopped = False
+
+    @classmethod
+    def draw(cls, claim: Path, modules: tuple | None = None) -> "_HostMenuBar | None":
+        """The item, drawn, when this launcher wins the claim; else None, and the host draws its own."""
+        try:
+            if modules is None:
+                import AppKit
+                import Foundation
+                import objc
+
+                modules = (AppKit, Foundation, objc)
+            menu_bar = cls(*modules, claim)
+        except Exception:
+            logger.warning("Could not make the menu-bar item; the %s app draws its own", APP_DISPLAY_NAME,
+                           exc_info=True)
+            return None
+        if not _claim_menu_bar(claim):
+            return None
+        try:
+            menu_bar._show()
+        except Exception:
+            logger.warning("Could not draw the menu-bar item; the %s app draws its own", APP_DISPLAY_NAME,
+                           exc_info=True)
+            menu_bar._remove_item()
+            _give_back_menu_bar(claim)
+            return None
+        logger.info("Drew the menu-bar item for the %s app", APP_DISPLAY_NAME)
+        _launch_event("menu_bar_drawn", owner="launcher")
+        return menu_bar
+
+    def _show(self) -> None:
+        item = self._status_bar.statusItemWithLength_(getattr(self._AppKit, "NSVariableStatusItemLength", -1.0))
+        if item is None:
+            raise RuntimeError("AppKit did not return an NSStatusItem")
+        self._status_item = item
+        button = item.button()
+        button.setTitle_(_MENU_BAR_TITLE)
+        button.setToolTip_(APP_DISPLAY_NAME)
+        item.setMenu_(self._menu)
+
+    @property
+    def ready(self) -> bool:
+        """Whether Row-Bot runs, so the items open it; until then only Quit does anything."""
+        return self._actions is not None
+
+    def set_actions(self, actions: _MenuBarActions) -> None:
+        """Called by the start once Row-Bot runs (from its worker thread)."""
+        try:
+            actions.update_ready()  # The first check loads what it needs here, not on the main thread.
+        except Exception:
+            logger.debug("Could not check for a ready update", exc_info=True)
+        self._actions = actions
+
+    def _refresh_update_item(self) -> None:
+        """Before the menu opens: "Restart to Update (X)" while a staged update waits, as the host showed it."""
+        ready = None
+        if self._actions is not None:
+            try:
+                ready = self._actions.update_ready()
+            except Exception:
+                logger.debug("Could not check for a ready update", exc_info=True)
+        item = self._items["update"]
+        item.setHidden_(not ready)
+        if ready:
+            label = "Restarting When Idle" if ready == self._deferred else "Restart to Update"
+            item.setTitle_(f"{label} ({ready})")
+
+    def _activate(self, sender) -> None:
+        key = self._keys[int(sender.tag())]
+        if key == "quit":
+            self._quit()
+            return
+        actions = self._actions
+        if actions is None:
+            logger.info("%s is still starting; the menu-bar item opens it once it runs", APP_DISPLAY_NAME)
+            return
+        work: Callable[[], object] = {
+            "open": actions.open_window,
+            "browser": actions.open_browser,
+            "show_buddy": lambda: actions.buddy(True),
+            "hide_buddy": lambda: actions.buddy(False),
+            "update": self._restart_to_update,
+        }[key]
+        # Never on the main thread: the menu bar stays responsive while a window opens or the app answers.
+        threading.Thread(target=self._run_action, args=(key, work), daemon=True, name=f"row-bot-menu-{key}").start()
+
+    @staticmethod
+    def _run_action(key: str, work: Callable[[], object]) -> None:
+        try:
+            work()
+        except Exception:
+            logger.warning("The menu-bar item's %s failed", key, exc_info=True)
+
+    def _restart_to_update(self) -> None:
+        actions = self._actions
+        if actions is None:
+            return
+        ready = actions.update_ready()
+        if actions.restart_to_update() == "deferred":
+            self._deferred = ready
+
+    def _quit(self) -> None:
+        """Quit, as `row-bot --quit` does (R20): the item goes now, Row-Bot stops, and the host follows."""
+        logger.info("Quit chosen from the menu-bar item")
+        _quit_from_control()
+        self._remove_item()
+        self.stop()
+
+    def _remove_item(self) -> None:
+        if self._status_item is None:
+            return
+        try:
+            self._status_bar.removeStatusItem_(self._status_item)
+        except Exception:
+            logger.debug("Could not remove the menu-bar item", exc_info=True)
+        self._status_item = None
+
+    def give_back(self) -> None:
+        """The item goes and the host draws its own (the loop could not run)."""
+        self._remove_item()
+        _give_back_menu_bar(self._claim)
+
+    def run(self) -> None:
+        """AppKit's loop on the main thread, until stop()."""
+        if self._stopped:
+            return
+        Foundation = self._Foundation
+        self._timer = Foundation.NSTimer.timerWithTimeInterval_target_selector_userInfo_repeats_(
+            _MENU_BAR_TICK_SECONDS, self._target, b"tick:", None, True
+        )
+        Foundation.NSRunLoop.currentRunLoop().addTimer_forMode_(self._timer, Foundation.NSRunLoopCommonModes)
+        self._app.run()
+
+    def stop(self) -> None:
+        """End the loop, from any thread; before it runs, it never starts."""
+        self._stopped = True
+        if threading.current_thread() is threading.main_thread():
+            self._stop_on_main()
+        else:
+            self._target.performSelectorOnMainThread_withObject_waitUntilDone_(b"stopMenuBarLoop:", None, False)
+
+    def _stop_on_main(self) -> None:
+        self._remove_item()
+        if self._timer is not None:
+            self._timer.invalidate()
+            self._timer = None
+        try:
+            self._app.stop_(None)
+        except Exception:
+            logger.debug("Could not stop the menu-bar loop", exc_info=True)
+        # stop: takes effect after the next event: post one, so the loop ends now.
+        try:
+            AppKit = self._AppKit
+            event = AppKit.NSEvent.otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2_(  # noqa: E501
+                getattr(AppKit, "NSEventTypeApplicationDefined", 15), (0.0, 0.0), 0, 0.0, 0, None, 0, 0, 0
+            )
+            self._app.postEvent_atStart_(event, False)
+        except Exception:
+            logger.debug("Could not post the menu-bar loop's stop event", exc_info=True)
+
+
+def _menu_bar_for_the_host(claim: Path | None, args: argparse.Namespace, *, direct: bool) -> _HostMenuBar | None:
+    """The menu-bar item, drawn here, when the macOS host asked for it and this start is its desktop app: never
+    without the host's claim file (an older host draws its own), and never for a server or a maintenance run."""
+    if claim is None or not direct or args.server:
+        return None
+    if args.reset_tasks_db or args.reset_db or args.compact_chats or args.restore_data is not None:
+        return None
+    return _HostMenuBar.draw(claim)
+
+
+def _run_beside_menu_bar(menu_bar: _HostMenuBar, start: Callable[[], None]) -> None:
+    """Run START (the whole start of Row-Bot) on a worker while the main thread runs the menu-bar item's loop:
+    AppKit draws and answers on the main thread only. Ends as START ends, with its exit code or error; a stop
+    signal stops Row-Bot as it would without the item."""
+    outcome: list[BaseException] = []
+    finished = threading.Event()
+
+    def work() -> None:
+        try:
+            start()
+        except BaseException as exc:  # noqa: BLE001 - the main thread ends with it
+            outcome.append(exc)
+        finally:
+            finished.set()
+            menu_bar.stop()
+
+    def stop(_signum, _frame) -> None:
+        _EXIT_REQUESTED.set()
+        menu_bar.stop()
+
+    previous = {number: signal.signal(number, stop) for number in (signal.SIGINT, signal.SIGTERM)}
+    threading.Thread(target=work, daemon=True, name="row-bot-start").start()
+    try:
+        menu_bar.run()
+    except Exception:
+        logger.warning("The menu-bar item's loop failed; the %s app draws its own", APP_DISPLAY_NAME, exc_info=True)
+        menu_bar.give_back()
+        # The item failing never stops Row-Bot: it runs on as without one, and a stop signal still ends it.
+        while not finished.wait(0.5):
+            pass
+    if not finished.is_set():
+        if not menu_bar.ready:
+            # Stopped (a stop signal, or Quit) while Row-Bot still starts: it ends now, as a stop at this point
+            # always has (_stop_signals_stop_the_server). The server stops at exit; a second stop changes nothing.
+            for number in previous:
+                signal.signal(number, signal.SIG_IGN)
+            _end_native_host(_native_host_pid())
+            raise SystemExit(0)
+        _EXIT_REQUESTED.set()
+        finished.wait()
+    for number, handler in previous.items():
+        if handler is not None:
+            signal.signal(number, handler)
+    if outcome:
+        raise outcome[0]
+
+
+def _restart_to_update_from_menu_bar(port: int, server: "_RowBotProcess") -> str:
+    """The menu-bar item's Restart to Update, as the tray's: the app restarts now, or once its work is done; with no
+    app to ask, the switch happens here and Row-Bot starts again (exit 75). Returns the app's answer."""
+    answer = _request_update_apply(port, server) if server.is_alive else "unreachable"
+    if answer == "unreachable":
+        if _switch_to_ready_update():
+            quit_for_relaunch()
+    elif answer not in {"restarting", "deferred"}:
+        logger.info("%s can't restart to update right now (%s); Settings › Updates can", APP_DISPLAY_NAME, answer)
+    return answer
+
+
+def _run_direct(args: argparse.Namespace, menu_bar: _HostMenuBar | None = None) -> None:
     """Run Row-Bot without a tray icon, for Linux/browser/server modes."""
     host_input = getattr(args, "_dynamic_host_input", args.host)
     resolved_host = _resolve_launch_host(host_input)
@@ -3990,6 +4374,24 @@ def _run_direct(args: argparse.Namespace) -> None:
         )
 
     publish_state()
+
+    def _buddy_from_menu_bar(show: bool) -> bool:
+        # As the host's Buddy items: the window's Buddy, opening Row-Bot first when the window has gone.
+        if not show:
+            return _ask_window(window_control_port, "/buddy/hide")
+        if _ask_window(window_control_port, "/buddy/show"):
+            return True
+        _show_window()
+        return _ask_window(window_control_port, "/buddy/show")
+
+    if menu_bar is not None:
+        menu_bar.set_actions(_MenuBarActions(
+            open_window=_show_again,
+            open_browser=_browser_again,
+            buddy=_buddy_from_menu_bar,
+            restart_to_update=lambda: _restart_to_update_from_menu_bar(port, server),
+            update_ready=_ready_update_version,
+        ))
 
     if owns_server:
         try:
@@ -4460,7 +4862,9 @@ def _only_the_link(argv: list[str]) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> None:
-    global _ACTIVE_TRAY, _EARLY_SPLASH_PROC
+    # First: no child this process starts (the server, the window, a `run`) inherits the host's claim file.
+    menu_claim = _take_host_menu_claim()
+    _forget_host_python()
     start_folder.adopt()
     args = _build_arg_parser().parse_args(_only_the_link(list(sys.argv[1:] if argv is None else argv)))
     if getattr(args, "command", "") == "run":
@@ -4564,6 +4968,26 @@ def main(argv: list[str] | None = None) -> None:
     preferred_mode = "browser" if args.browser else "native" if args.native else None
     linux_default_direct = sys.platform.startswith("linux") and not args.tray
     direct = args.server or args.no_tray or linux_default_direct
+    menu_bar = _menu_bar_for_the_host(menu_claim, args, direct=direct)
+    if menu_bar is None:
+        _start_the_app(args, direct=direct, preferred_mode=preferred_mode)
+        return
+    _run_beside_menu_bar(
+        menu_bar,
+        lambda: _start_the_app(args, direct=direct, preferred_mode=preferred_mode, menu_bar=menu_bar),
+    )
+
+
+def _start_the_app(
+    args: argparse.Namespace,
+    *,
+    direct: bool,
+    preferred_mode: str | None,
+    menu_bar: "_HostMenuBar | None" = None,
+) -> None:
+    """A start that holds the data folder: the splash, the one-time chat compaction, then Row-Bot in direct or
+    tray mode. On the main thread, or on a worker beside the macOS menu-bar item's AppKit loop (S13)."""
+    global _ACTIVE_TRAY, _EARLY_SPLASH_PROC
     can_show_early_splash = (
         not args.no_splash
         and not args.server
@@ -4605,7 +5029,10 @@ def main(argv: list[str] | None = None) -> None:
             if sys.platform.startswith("linux") and preferred_mode is None:
                 args.browser = True
             with _stop_signals_stop_the_server():
-                _run_direct(args)
+                if menu_bar is None:
+                    _run_direct(args)
+                else:
+                    _run_direct(args, menu_bar=menu_bar)
             if _requested_exit_code:
                 raise SystemExit(_requested_exit_code)
             return

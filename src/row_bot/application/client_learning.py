@@ -51,6 +51,7 @@ _CHANGE_ERRORS = {
     "unknown_slot": "invalid_learning_command", "slot_full": "learning_change_refused",
     "apply_failed": "learning_change_changed", "running": "learning_change_busy",
     "skill_changed": "learning_skill_changed", "skill_changed_since_use": "learning_skill_changed_in_use",
+    "needs_more_work": "learning_change_needs_more_work",
 }
 # Using the personal model (L2c2): its comparison, trial, keep and undo, Export…, Delete version,
 # Advanced and Retrain without it. Every one of them is the person's own choice (D24).
@@ -400,7 +401,7 @@ def _testing_now() -> dict[str, Any] | None:
 
 
 _CHANGE_OF = {"lesson": "lesson", "behaviour": "way_of_working", "create_skill": "skill", "patch_skill": "skill"}
-_CHANGE_VERDICTS = frozenset({"better", "no_difference", "worse", "worse_elsewhere"})
+_CHANGE_VERDICTS = frozenset({"better", "no_difference", "worse", "worse_elsewhere", "too_few"})
 _KINDS = ("document_lookups", "structured_transforms", "small_coding", "tool_workflows", "other")
 _WHY = ("chats", "corrections", "held_back", "stops", "retries", "denials", "failures", "imported")
 
@@ -409,6 +410,13 @@ def _test_view(meta: dict[str, Any]) -> dict[str, Any] | None:
     test = meta.get("test")
     if not isinstance(test, dict) or test.get("verdict") not in _CHANGE_VERDICTS:
         return None
+    from row_bot.learning.changes import too_small_to_tell
+
+    verdict = test["verdict"]
+    if verdict == "better" and too_small_to_tell(test):
+        verdict = "too_few"  # a gain recorded before X10 on too few chats to tell: it's tested again, never Ready
+    if verdict == "too_few" and not (too_small_to_tell(test) and test.get("rows")):
+        return None  # nothing of its kind was counted: there's no test to show yet
     rows = [{"label": _text(row.get("label"), 120), "total": max(0, int(row.get("total") or 0)),
              "without": max(0, int(row.get("without") or 0)), "with_change": max(0, int(row.get("with") or 0))}
             for row in (test.get("rows") or ())[:4] if isinstance(row, dict)]
@@ -417,8 +425,8 @@ def _test_view(meta: dict[str, Any]) -> dict[str, Any] | None:
     def points(value: Any) -> float | None:
         return None if value is None else round(float(value) * 100, 1)
 
-    return {"verdict": test["verdict"], "rows": rows, "note": _text(test.get("note"), 300),
-            "small": bool(test.get("small")), "too_small": bool(test.get("too_small")),
+    return {"verdict": verdict, "rows": rows, "note": _text(test.get("note"), 300),
+            "small": bool(test.get("small")), "too_small": too_small_to_tell(test),
             "tested_at": _iso(test.get("tested_at")),
             "difference": points(own.get("difference")), "low": points(own.get("low")),
             "high": points(own.get("high"))}
@@ -496,6 +504,9 @@ def _changes() -> list[dict[str, Any]]:
             "agent_saved": meta.get("origin") == "agent_saved",
             "skill": _text(changes.skill_of(proposal), 200),
             "skill_changed": skill_changed,
+            # Too small a test to tell: the new chats like it kept back since (0: Test now would run the same tasks).
+            "new_chats": max(0, int(meta["new_chats"])) if state == "waiting_to_test" and isinstance(
+                meta.get("new_chats"), int) and (meta.get("test") or {}).get("verdict") == "too_few" else None,
         })
     return found[:50]
 
@@ -2450,6 +2461,8 @@ def _change_action(action: str, wire: dict[str, Any]) -> str:
         if action == "test_change":
             if changes.testing().running():
                 raise changes.ChangeError("running")
+            if not changes.retest_worth_it(changes.Tester(), changes.get(change_id)):
+                raise changes.ChangeError("needs_more_work")  # too small to tell, and nothing new like it since
             changes.test_again(change_id)
             changes.testing().start(change_id)
             return "Testing it now. It stops while you use Row-Bot and carries on later."

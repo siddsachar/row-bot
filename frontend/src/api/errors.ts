@@ -1456,6 +1456,36 @@ const CATALOG: Record<string, Entry> = {
     'Workflows run at most once a minute; choose 1 minute or more.',
     'review',
   ],
+  // Say to run (5.6): a phrase refused on save; the field keeps its words.
+  say_to_run_invalid: ['Use up to 3 phrases, separated by commas.', 'review'],
+  say_to_run_too_long: [
+    'Keep each phrase to 6 words and 60 characters or fewer.',
+    'review',
+  ],
+  say_to_run_filler: [
+    'That phrase has only filler words like “please” or “Hey Row-Bot”. Add the words that name it.',
+    'review',
+  ],
+  say_to_run_end_voice: [
+    'Talk keeps that phrase for End voice. Choose other words.',
+    'review',
+  ],
+  say_to_run_answer: [
+    'Talk keeps that phrase for answering yes or no. Choose other words.',
+    'review',
+  ],
+  say_to_run_run_control: [
+    'Talk keeps that phrase for Stop and Status. Choose other words.',
+    'review',
+  ],
+  say_to_run_taken: [
+    'Another workflow or skill already has that phrase. Settings › Voice lists them all.',
+    'review',
+  ],
+  voice_phrase_gone: [
+    'That workflow is no longer there, so its phrase did nothing.',
+    'none',
+  ],
   task_time_passed: [
     'That time has passed. Pick a later time, or switch the workflow off.',
     'review',
@@ -3286,6 +3316,10 @@ const CATALOG: Record<string, Entry> = {
   ],
   learning_skill_changed: [
     'The skill changed after this was tested. Test again to try the change on what it says now.',
+    'none',
+  ],
+  learning_change_needs_more_work: [
+    'Needs more chats like this to test again.',
     'none',
   ],
   learning_skill_changed_in_use: [

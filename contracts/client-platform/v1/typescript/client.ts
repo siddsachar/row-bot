@@ -2841,7 +2841,7 @@ export type LearningChangeTest = {
   "small": boolean;
   "tested_at"?: string | null;
   "too_small"?: boolean;
-  "verdict": "better" | "no_difference" | "worse" | "worse_elsewhere";
+  "verdict": "better" | "no_difference" | "worse" | "worse_elsewhere" | "too_few";
 };
 export type LearningChangeView = {
   "agent_saved"?: boolean;
@@ -2851,6 +2851,7 @@ export type LearningChangeView = {
   "id": string;
   "kind": "document_lookups" | "structured_transforms" | "small_coding" | "tool_workflows" | "other";
   "never_automatic": boolean;
+  "new_chats"?: number | null;
   "not_used"?: "not_better" | "turned_down" | "undone" | null;
   "setting"?: string;
   "skill"?: string;
@@ -3509,6 +3510,7 @@ export type LocalModelDownload = {
 };
 export type LocalModelFailure = {
   "download_bytes"?: number | null;
+  "fits_characters"?: number | null;
   "free_bytes"?: number | null;
   "needed_bytes"?: number | null;
   "reason": string;
@@ -4967,6 +4969,13 @@ export type ProviderStatusRow = {
   "provider_id": string;
   "runtime_state"?: "unknown";
 };
+export type ProviderSubscriptionAcknowledgeCommand = {
+  "client_session_id": string;
+  "command_id": string;
+  "expected_revision": string;
+  "payload": SubscriptionActionPayload;
+  "type": "provider.subscription.acknowledge";
+};
 export type ProviderSubscriptionCancelCommand = {
   "client_session_id": string;
   "command_id": string;
@@ -5384,6 +5393,14 @@ export type SaveWorkflowWebhookSource = {
   "revision": string;
   "task_id": string;
 };
+export type SayToRunPhrase = {
+  "icon": string;
+  "item_id": string;
+  "kind": "workflow" | "skill";
+  "name": string;
+  "phrase": string;
+  "reason"?: "" | "say_to_run_taken" | "say_to_run_end_voice" | "say_to_run_answer" | "say_to_run_run_control" | "say_to_run_filler" | "say_to_run_skill_off" | "say_to_run_skill_missing";
+};
 export type ScheduledPost = {
   "account_id": string;
   "action": "post" | "reply" | "quote";
@@ -5616,6 +5633,7 @@ export type SkillDetailSummary = {
   "pinned": boolean;
   "public"?: boolean;
   "revision": string;
+  "say_to_run"?: Array<string>;
   "source": "user" | "bundled";
   "tags": Array<string>;
   "tool_guide": boolean;
@@ -5706,10 +5724,10 @@ export type SkillPreferenceCommand = {
 };
 export type SkillPreferencePayload = {
   "name": string;
-  "preference": "availability" | "pin_defaults";
+  "preference": "availability" | "pin_defaults" | "say_to_run";
   "review_id": string;
   "revision": string;
-  "value": boolean;
+  "value": boolean | Array<string>;
 };
 export type SkillProposal = {
   "id": string;
@@ -5765,6 +5783,7 @@ export type SkillSummary = {
   "pinned": boolean;
   "public"?: boolean;
   "revision": string;
+  "say_to_run"?: Array<string>;
   "source": "user" | "bundled";
   "tags": Array<string>;
   "tool_guide": boolean;
@@ -5895,7 +5914,8 @@ export type SubscriptionAccountSnapshot = {
   "credential_storage": "durable" | "session" | "unknown";
   "expires_at": string | null;
   "has_recovery": boolean;
-  "provider_id": "codex" | "xai_oauth";
+  "notice"?: "plan_notice" | "plan_usage_off" | "not_eligible" | "usage_limited" | "sign_out_unconfirmed" | null;
+  "provider_id": "codex" | "chatgpt_siwc" | "xai_oauth";
   "revision": string;
   "runtime_state": "unknown";
   "saved_state": "disconnected" | "saved" | "metadata_only" | "unavailable";
@@ -5908,7 +5928,7 @@ export type SubscriptionAccountsSnapshot = {
 export type SubscriptionActionPayload = {
   "flow_id"?: string | null;
   "nonce": string;
-  "provider_id": "codex" | "xai_oauth";
+  "provider_id": "codex" | "chatgpt_siwc" | "xai_oauth";
   "provider_revision": string;
   "server_epoch"?: string | null;
   "value"?: string | null;
@@ -5919,7 +5939,7 @@ export type SubscriptionFlowSnapshot = {
   "expires_at": string | null;
   "flow_id": string;
   "method": "device_code" | "authorization_code" | "loopback";
-  "provider_id": "codex" | "xai_oauth";
+  "provider_id": "codex" | "chatgpt_siwc" | "xai_oauth";
   "provider_revision": string;
   "quiescent": boolean;
   "server_epoch": string;
@@ -5927,7 +5947,7 @@ export type SubscriptionFlowSnapshot = {
 };
 export type SubscriptionOptionsPayload = {
   "nonce": string;
-  "provider_id": "codex" | "xai_oauth";
+  "provider_id": "codex" | "chatgpt_siwc" | "xai_oauth";
   "provider_revision": string;
   "value"?: string | null;
 };
@@ -5943,7 +5963,7 @@ export type SubscriptionProbePayload = {
   "kind": "tokens" | "runtime" | "vision";
   "model_ref": string | null;
   "nonce": string;
-  "provider_id": "codex" | "xai_oauth";
+  "provider_id": "codex" | "chatgpt_siwc" | "xai_oauth";
   "provider_revision": string;
 };
 export type SubscriptionProbeResult = {
@@ -5951,7 +5971,7 @@ export type SubscriptionProbeResult = {
   "checked_at": string | null;
   "kind": "tokens" | "runtime" | "vision";
   "model_ref": string | null;
-  "provider_id": "codex" | "xai_oauth";
+  "provider_id": "codex" | "chatgpt_siwc" | "xai_oauth";
   "status": "passed" | "failed" | "missing" | "expired" | "unavailable";
   "tool_calling": boolean | null;
   "tool_round_trip": boolean | null;
@@ -5959,7 +5979,7 @@ export type SubscriptionProbeResult = {
 };
 export type SubscriptionProbeState = {
   "command_id": string;
-  "provider_id": "codex" | "xai_oauth";
+  "provider_id": "codex" | "chatgpt_siwc" | "xai_oauth";
   "quiescent": boolean;
   "result": SubscriptionProbeResult | null;
   "state": "running" | "draining" | "completed" | "cancelled" | "uncertain";
@@ -6100,6 +6120,7 @@ export type TaskEditableFields = {
   "notify_label": string;
   "notify_only": boolean;
   "prompts": Array<string>;
+  "say_to_run"?: Array<string>;
   "schedule": string | null;
   "timezone"?: string | null;
 };
@@ -6450,6 +6471,7 @@ export type TranscriptRow = {
   "id": string;
   "kept_out"?: Array<KeptOut>;
   "linked_from"?: LinkedFrom | null;
+  "live_row_id"?: string | null;
   "message_id"?: string | null;
   "mid_turn"?: boolean;
   "note"?: "continuation" | "agent_task" | "agent_guidance" | "page" | "surface" | "personal_model_fallback" | "linked" | "backup_model" | "watch" | null;
@@ -6695,6 +6717,18 @@ export type VideoVersionView = {
   "note": string;
   "number": number;
 };
+export type VideoWatchRouteOption = {
+  "available": boolean;
+  "hint"?: string;
+  "label": string;
+  "provider"?: string | null;
+  "summary"?: string;
+  "value": string;
+};
+export type VideoWatchState = {
+  "options"?: Array<VideoWatchRouteOption>;
+  "route"?: string;
+};
 export type VisualBlock = {
   "id": string;
   "source": string;
@@ -6754,6 +6788,7 @@ export type VoiceSettingsSnapshot = {
   "local": VoiceLocalSettingsSnapshot;
   "realtime_voice_options": Array<SettingsChoice>;
   "runtime": VoiceRuntimeSettingsSnapshot;
+  "say_to_run"?: Array<SayToRunPhrase>;
   "speech_output_providers": Array<SettingsChoice>;
   "talk_providers": Array<SettingsChoice>;
   "tts": VoiceTtsSettingsSnapshot;
@@ -7801,6 +7836,7 @@ export type Command =
   | ProviderEndpointProbeCommand
   | ProviderEndpointRefreshCommand
   | ProviderEndpointSaveCommand
+  | ProviderSubscriptionAcknowledgeCommand
   | ProviderSubscriptionCancelCommand
   | ProviderSubscriptionCheckCommand
   | ProviderSubscriptionClientIdResetCommand
@@ -9184,9 +9220,10 @@ export type ModelContextMutation = {
   "cap"?: number | null;
 };
 export type ModelSurfaceMutation = {
-  "action": "default" | "enabled" | "camera";
+  "action": "default" | "enabled" | "camera" | "watch_route";
   "camera_index"?: number | null;
   "enabled"?: boolean | null;
+  "route"?: string | null;
   "selection_ref"?: string | null;
   "surface": "vision" | "image" | "video" | "backup";
 };
@@ -9215,6 +9252,7 @@ export type ModelsSettingsState = {
   "refresh_running": boolean;
   "schema_version"?: 1;
   "video": ModelPickerSurface;
+  "video_watch"?: VideoWatchState;
   "vision": ModelPickerSurface;
 };
 export type MonitorSnapshot = {
@@ -10113,8 +10151,8 @@ export type SubscriptionActionReceipt = {
 };
 export type SubscriptionActionRequest = {
   "flow_id"?: string | null;
-  "operation": "start" | "check" | "submit" | "cancel" | "disconnect" | "restore";
-  "provider_id": "codex" | "xai_oauth";
+  "operation": "start" | "check" | "submit" | "cancel" | "disconnect" | "restore" | "acknowledge";
+  "provider_id": "codex" | "chatgpt_siwc" | "xai_oauth";
   "provider_revision": string;
   "server_epoch"?: string | null;
   "value"?: string | null;
@@ -10129,8 +10167,8 @@ export type SubscriptionActionReview = {
   "action_digest": string;
   "flow_id": string | null;
   "nonce": string;
-  "operation": "start" | "check" | "submit" | "cancel" | "disconnect" | "restore";
-  "provider_id": "codex" | "xai_oauth";
+  "operation": "start" | "check" | "submit" | "cancel" | "disconnect" | "restore" | "acknowledge";
+  "provider_id": "codex" | "chatgpt_siwc" | "xai_oauth";
   "provider_revision": string;
   "server_epoch": string | null;
 };
@@ -10142,7 +10180,7 @@ export type SubscriptionOptionsReceipt = {
 };
 export type SubscriptionOptionsRequest = {
   "operation": "client_id_save" | "client_id_reset";
-  "provider_id": "codex" | "xai_oauth";
+  "provider_id": "codex" | "chatgpt_siwc" | "xai_oauth";
   "provider_revision": string;
   "value": string | null;
 };
@@ -10155,7 +10193,7 @@ export type SubscriptionOptionsReview = {
   "action_digest": string;
   "nonce": string;
   "operation": "client_id_save" | "client_id_reset";
-  "provider_id": "codex" | "xai_oauth";
+  "provider_id": "codex" | "chatgpt_siwc" | "xai_oauth";
   "provider_revision": string;
   "value": string | null;
 };
@@ -10166,14 +10204,14 @@ export type SubscriptionProbeCommandResult = {
 };
 export type SubscriptionProbeReceipt = {
   "command_id": string;
-  "provider_id": "codex" | "xai_oauth";
+  "provider_id": "codex" | "chatgpt_siwc" | "xai_oauth";
   "published": boolean;
   "status": "completed" | "rejected" | "uncertain";
 };
 export type SubscriptionProbeRequest = {
   "kind": "tokens" | "runtime" | "vision";
   "model_ref": string | null;
-  "provider_id": "codex" | "xai_oauth";
+  "provider_id": "codex" | "chatgpt_siwc" | "xai_oauth";
   "provider_revision": string;
 };
 export type SubscriptionProbeReview = {
@@ -10181,7 +10219,7 @@ export type SubscriptionProbeReview = {
   "kind": "tokens" | "runtime" | "vision";
   "model_ref": string | null;
   "nonce": string;
-  "provider_id": "codex" | "xai_oauth";
+  "provider_id": "codex" | "chatgpt_siwc" | "xai_oauth";
   "provider_revision": string;
 };
 export type SubscriptionProbeSnapshot = {
@@ -15798,7 +15836,7 @@ const wireDefs: Record<string, any> = {
 "small": {"title":"Small","type":"boolean"},
 "tested_at": {"anyOf":[{"maxLength":64,"type":"string"},{"type":"null"}],"default":null,"title":"Tested At"},
 "too_small": {"default":false,"title":"Too Small","type":"boolean"},
-"verdict": {"enum":["better","no_difference","worse","worse_elsewhere"],"title":"Verdict","type":"string"},
+"verdict": {"enum":["better","no_difference","too_few","worse","worse_elsewhere"],"title":"Verdict","type":"string"},
 },
 "required": ["note","rows","small","verdict"],
 "title": "LearningChangeTest",
@@ -15815,6 +15853,7 @@ const wireDefs: Record<string, any> = {
 "id": {"maxLength":128,"title":"Id","type":"string"},
 "kind": {"enum":["document_lookups","other","small_coding","structured_transforms","tool_workflows"],"title":"Kind","type":"string"},
 "never_automatic": {"title":"Never Automatic","type":"boolean"},
+"new_chats": {"anyOf":[{"minimum":0,"type":"integer"},{"type":"null"}],"default":null,"title":"New Chats"},
 "not_used": {"anyOf":[{"enum":["not_better","turned_down","undone"],"type":"string"},{"type":"null"}],"default":null,"title":"Not Used"},
 "setting": {"default":"","maxLength":120,"title":"Setting","type":"string"},
 "skill": {"default":"","maxLength":200,"title":"Skill","type":"string"},
@@ -16938,6 +16977,7 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "download_bytes": {"anyOf":[{"minimum":0,"type":"integer"},{"type":"null"}],"default":null,"title":"Download Bytes"},
+"fits_characters": {"anyOf":[{"maximum":32767,"minimum":0,"type":"integer"},{"type":"null"}],"default":null,"title":"Fits Characters"},
 "free_bytes": {"anyOf":[{"minimum":0,"type":"integer"},{"type":"null"}],"default":null,"title":"Free Bytes"},
 "needed_bytes": {"anyOf":[{"minimum":0,"type":"integer"},{"type":"null"}],"default":null,"title":"Needed Bytes"},
 "reason": {"maxLength":64,"title":"Reason","type":"string"},
@@ -19550,6 +19590,19 @@ const wireDefs: Record<string, any> = {
 "title": "ProviderStatusRow",
 "type": "object",
 },
+"ProviderSubscriptionAcknowledgeCommand": {
+"additionalProperties": false,
+"properties": {
+"client_session_id": {"format":"uuid","title":"Client Session Id","type":"string"},
+"command_id": {"format":"uuid","title":"Command Id","type":"string"},
+"expected_revision": {"pattern":"^(0|[1-9][0-9]{0,19})$","title":"Expected Revision","type":"string"},
+"payload": {"$ref":"#/$defs/SubscriptionActionPayload"},
+"type": {"const":"provider.subscription.acknowledge","title":"Type","type":"string"},
+},
+"required": ["client_session_id","command_id","expected_revision","payload","type"],
+"title": "ProviderSubscriptionAcknowledgeCommand",
+"type": "object",
+},
 "ProviderSubscriptionCancelCommand": {
 "additionalProperties": false,
 "properties": {
@@ -20321,6 +20374,21 @@ const wireDefs: Record<string, any> = {
 "title": "SaveWorkflowWebhookSource",
 "type": "object",
 },
+"SayToRunPhrase": {
+"additionalProperties": false,
+"description": "A Say to run phrase the person set on a workflow or skill, and why it does nothing now (\"\" when it runs).",
+"properties": {
+"icon": {"maxLength":32,"title":"Icon","type":"string"},
+"item_id": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Item Id","type":"string"},
+"kind": {"enum":["skill","workflow"],"title":"Kind","type":"string"},
+"name": {"maxLength":256,"title":"Name","type":"string"},
+"phrase": {"maxLength":256,"title":"Phrase","type":"string"},
+"reason": {"default":"","enum":["","say_to_run_answer","say_to_run_end_voice","say_to_run_filler","say_to_run_run_control","say_to_run_skill_missing","say_to_run_skill_off","say_to_run_taken"],"title":"Reason","type":"string"},
+},
+"required": ["icon","item_id","kind","name","phrase"],
+"title": "SayToRunPhrase",
+"type": "object",
+},
 "ScheduledPost": {
 "additionalProperties": false,
 "description": "A post approved for a time slot, waiting for it (G3); Cancel stops it. One that didn't go out stays, with why,\nuntil the person tries it again or dismisses it.",
@@ -20735,6 +20803,7 @@ const wireDefs: Record<string, any> = {
 "pinned": {"title":"Pinned","type":"boolean"},
 "public": {"default":false,"title":"Public","type":"boolean"},
 "revision": {"pattern":"^[0-9a-f]{64}$","title":"Revision","type":"string"},
+"say_to_run": {"items":{"type":"string"},"maxItems":3,"title":"Say To Run","type":"array"},
 "source": {"enum":["bundled","user"],"title":"Source","type":"string"},
 "tags": {"items":{"type":"string"},"maxItems":32,"title":"Tags","type":"array"},
 "tool_guide": {"title":"Tool Guide","type":"boolean"},
@@ -20893,10 +20962,10 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "name": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Name","type":"string"},
-"preference": {"enum":["availability","pin_defaults"],"title":"Preference","type":"string"},
+"preference": {"enum":["availability","pin_defaults","say_to_run"],"title":"Preference","type":"string"},
 "review_id": {"maxLength":128,"minLength":1,"title":"Review Id","type":"string"},
 "revision": {"maxLength":128,"minLength":1,"title":"Revision","type":"string"},
-"value": {"title":"Value","type":"boolean"},
+"value": {"anyOf":[{"items":{"maxLength":256,"type":"string"},"type":"array"},{"type":"boolean"}],"title":"Value"},
 },
 "required": ["name","preference","review_id","revision","value"],
 "title": "SkillPreferencePayload",
@@ -20995,6 +21064,7 @@ const wireDefs: Record<string, any> = {
 "pinned": {"title":"Pinned","type":"boolean"},
 "public": {"default":false,"title":"Public","type":"boolean"},
 "revision": {"pattern":"^[0-9a-f]{64}$","title":"Revision","type":"string"},
+"say_to_run": {"items":{"type":"string"},"maxItems":3,"title":"Say To Run","type":"array"},
 "source": {"enum":["bundled","user"],"title":"Source","type":"string"},
 "tags": {"items":{"type":"string"},"maxItems":32,"title":"Tags","type":"array"},
 "tool_guide": {"title":"Tool Guide","type":"boolean"},
@@ -21217,7 +21287,8 @@ const wireDefs: Record<string, any> = {
 "credential_storage": {"enum":["durable","session","unknown"],"title":"Credential Storage","type":"string"},
 "expires_at": {"anyOf":[{"maxLength":80,"type":"string"},{"type":"null"}],"title":"Expires At"},
 "has_recovery": {"title":"Has Recovery","type":"boolean"},
-"provider_id": {"enum":["codex","xai_oauth"],"title":"Provider Id","type":"string"},
+"notice": {"anyOf":[{"enum":["not_eligible","plan_notice","plan_usage_off","sign_out_unconfirmed","usage_limited"],"type":"string"},{"type":"null"}],"default":null,"title":"Notice"},
+"provider_id": {"enum":["chatgpt_siwc","codex","xai_oauth"],"title":"Provider Id","type":"string"},
 "revision": {"pattern":"^[0-9a-f]{64}$","title":"Revision","type":"string"},
 "runtime_state": {"const":"unknown","title":"Runtime State","type":"string"},
 "saved_state": {"enum":["disconnected","metadata_only","saved","unavailable"],"title":"Saved State","type":"string"},
@@ -21229,7 +21300,7 @@ const wireDefs: Record<string, any> = {
 "SubscriptionAccountsSnapshot": {
 "additionalProperties": false,
 "properties": {
-"accounts": {"items":{"$ref":"#/$defs/SubscriptionAccountSnapshot"},"maxItems":2,"minItems":2,"title":"Accounts","type":"array"},
+"accounts": {"items":{"$ref":"#/$defs/SubscriptionAccountSnapshot"},"maxItems":3,"minItems":2,"title":"Accounts","type":"array"},
 "revision": {"pattern":"^[0-9a-f]{64}$","title":"Revision","type":"string"},
 "schema_version": {"const":1,"title":"Schema Version","type":"integer"},
 },
@@ -21242,7 +21313,7 @@ const wireDefs: Record<string, any> = {
 "properties": {
 "flow_id": {"anyOf":[{"format":"uuid","type":"string"},{"type":"null"}],"default":null,"title":"Flow Id"},
 "nonce": {"maxLength":128,"minLength":1,"title":"Nonce","type":"string"},
-"provider_id": {"enum":["codex","xai_oauth"],"title":"Provider Id","type":"string"},
+"provider_id": {"enum":["chatgpt_siwc","codex","xai_oauth"],"title":"Provider Id","type":"string"},
 "provider_revision": {"pattern":"^[0-9a-f]{64}$","title":"Provider Revision","type":"string"},
 "server_epoch": {"anyOf":[{"format":"uuid","type":"string"},{"type":"null"}],"default":null,"title":"Server Epoch"},
 "value": {"anyOf":[{"maxLength":16384,"minLength":1,"type":"string"},{"type":"null"}],"default":null,"title":"Value"},
@@ -21259,7 +21330,7 @@ const wireDefs: Record<string, any> = {
 "expires_at": {"anyOf":[{"maxLength":80,"type":"string"},{"type":"null"}],"title":"Expires At"},
 "flow_id": {"format":"uuid","title":"Flow Id","type":"string"},
 "method": {"enum":["authorization_code","device_code","loopback"],"title":"Method","type":"string"},
-"provider_id": {"enum":["codex","xai_oauth"],"title":"Provider Id","type":"string"},
+"provider_id": {"enum":["chatgpt_siwc","codex","xai_oauth"],"title":"Provider Id","type":"string"},
 "provider_revision": {"pattern":"^[0-9a-f]{64}$","title":"Provider Revision","type":"string"},
 "quiescent": {"title":"Quiescent","type":"boolean"},
 "server_epoch": {"format":"uuid","title":"Server Epoch","type":"string"},
@@ -21273,7 +21344,7 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "nonce": {"maxLength":128,"minLength":1,"title":"Nonce","type":"string"},
-"provider_id": {"enum":["codex","xai_oauth"],"title":"Provider Id","type":"string"},
+"provider_id": {"enum":["chatgpt_siwc","codex","xai_oauth"],"title":"Provider Id","type":"string"},
 "provider_revision": {"pattern":"^[0-9a-f]{64}$","title":"Provider Revision","type":"string"},
 "value": {"anyOf":[{"maxLength":512,"type":"string"},{"type":"null"}],"default":null,"title":"Value"},
 },
@@ -21301,7 +21372,7 @@ const wireDefs: Record<string, any> = {
 "kind": {"enum":["runtime","tokens","vision"],"title":"Kind","type":"string"},
 "model_ref": {"anyOf":[{"maxLength":647,"type":"string"},{"type":"null"}],"title":"Model Ref"},
 "nonce": {"maxLength":128,"minLength":1,"title":"Nonce","type":"string"},
-"provider_id": {"enum":["codex","xai_oauth"],"title":"Provider Id","type":"string"},
+"provider_id": {"enum":["chatgpt_siwc","codex","xai_oauth"],"title":"Provider Id","type":"string"},
 "provider_revision": {"pattern":"^[0-9a-f]{64}$","title":"Provider Revision","type":"string"},
 },
 "required": ["kind","model_ref","nonce","provider_id","provider_revision"],
@@ -21315,7 +21386,7 @@ const wireDefs: Record<string, any> = {
 "checked_at": {"anyOf":[{"maxLength":80,"type":"string"},{"type":"null"}],"title":"Checked At"},
 "kind": {"enum":["runtime","tokens","vision"],"title":"Kind","type":"string"},
 "model_ref": {"anyOf":[{"maxLength":647,"type":"string"},{"type":"null"}],"title":"Model Ref"},
-"provider_id": {"enum":["codex","xai_oauth"],"title":"Provider Id","type":"string"},
+"provider_id": {"enum":["chatgpt_siwc","codex","xai_oauth"],"title":"Provider Id","type":"string"},
 "status": {"enum":["expired","failed","missing","passed","unavailable"],"title":"Status","type":"string"},
 "tool_calling": {"anyOf":[{"type":"boolean"},{"type":"null"}],"title":"Tool Calling"},
 "tool_round_trip": {"anyOf":[{"type":"boolean"},{"type":"null"}],"title":"Tool Round Trip"},
@@ -21329,7 +21400,7 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "command_id": {"format":"uuid","title":"Command Id","type":"string"},
-"provider_id": {"enum":["codex","xai_oauth"],"title":"Provider Id","type":"string"},
+"provider_id": {"enum":["chatgpt_siwc","codex","xai_oauth"],"title":"Provider Id","type":"string"},
 "quiescent": {"title":"Quiescent","type":"boolean"},
 "result": {"anyOf":[{"$ref":"#/$defs/SubscriptionProbeResult"},{"type":"null"}]},
 "state": {"enum":["cancelled","completed","draining","running","uncertain"],"title":"State","type":"string"},
@@ -21590,6 +21661,7 @@ const wireDefs: Record<string, any> = {
 "notify_label": {"maxLength":4096,"title":"Notify Label","type":"string"},
 "notify_only": {"title":"Notify Only","type":"boolean"},
 "prompts": {"items":{"type":"string"},"maxItems":100,"title":"Prompts","type":"array"},
+"say_to_run": {"items":{"maxLength":256,"type":"string"},"maxItems":3,"title":"Say To Run","type":"array"},
 "schedule": {"anyOf":[{"maxLength":256,"type":"string"},{"type":"null"}],"title":"Schedule"},
 "timezone": {"anyOf":[{"maxLength":64,"type":"string"},{"type":"null"}],"default":null,"title":"Timezone"},
 },
@@ -22170,6 +22242,7 @@ const wireDefs: Record<string, any> = {
 "id": {"maxLength":1024,"minLength":1,"title":"Id","type":"string"},
 "kept_out": {"items":{"$ref":"#/$defs/KeptOut"},"maxItems":8,"title":"Kept Out","type":"array"},
 "linked_from": {"anyOf":[{"$ref":"#/$defs/LinkedFrom"},{"type":"null"}],"default":null},
+"live_row_id": {"anyOf":[{"maxLength":1024,"type":"string"},{"type":"null"}],"default":null,"title":"Live Row Id"},
 "message_id": {"anyOf":[{"maxLength":256,"type":"string"},{"type":"null"}],"default":null,"title":"Message Id"},
 "mid_turn": {"default":false,"title":"Mid Turn","type":"boolean"},
 "note": {"anyOf":[{"enum":["agent_guidance","agent_task","backup_model","continuation","linked","page","personal_model_fallback","surface","watch"],"type":"string"},{"type":"null"}],"default":null,"title":"Note"},
@@ -22581,6 +22654,31 @@ const wireDefs: Record<string, any> = {
 "title": "VideoVersionView",
 "type": "object",
 },
+"VideoWatchRouteOption": {
+"additionalProperties": false,
+"description": "One \"Watch videos with\" choice: what it sends and its approximate price, or the key it still needs; *summary*\nis the Settings row's one short line, the hint the whole of it.",
+"properties": {
+"available": {"title":"Available","type":"boolean"},
+"hint": {"default":"","maxLength":256,"title":"Hint","type":"string"},
+"label": {"maxLength":80,"title":"Label","type":"string"},
+"provider": {"anyOf":[{"maxLength":64,"type":"string"},{"type":"null"}],"default":null,"title":"Provider"},
+"summary": {"default":"","maxLength":120,"title":"Summary","type":"string"},
+"value": {"maxLength":32,"title":"Value","type":"string"},
+},
+"required": ["available","label","value"],
+"title": "VideoWatchRouteOption",
+"type": "object",
+},
+"VideoWatchState": {
+"additionalProperties": false,
+"description": "How watch_video watches (5.6 W4): ``frames`` or a native route; no options while none is offered.",
+"properties": {
+"options": {"items":{"$ref":"#/$defs/VideoWatchRouteOption"},"maxItems":8,"title":"Options","type":"array"},
+"route": {"default":"frames","maxLength":32,"title":"Route","type":"string"},
+},
+"title": "VideoWatchState",
+"type": "object",
+},
 "VisualBlock": {
 "additionalProperties": false,
 "description": "A rowbot-visual (F3): HTML/SVG the client draws only in a sandboxed frame with no network.",
@@ -22680,6 +22778,7 @@ const wireDefs: Record<string, any> = {
 "local": {"$ref":"#/$defs/VoiceLocalSettingsSnapshot"},
 "realtime_voice_options": {"items":{"$ref":"#/$defs/SettingsChoice"},"maxItems":16,"title":"Realtime Voice Options","type":"array"},
 "runtime": {"$ref":"#/$defs/VoiceRuntimeSettingsSnapshot"},
+"say_to_run": {"items":{"$ref":"#/$defs/SayToRunPhrase"},"maxItems":600,"title":"Say To Run","type":"array"},
 "speech_output_providers": {"items":{"$ref":"#/$defs/SettingsChoice"},"maxItems":8,"title":"Speech Output Providers","type":"array"},
 "talk_providers": {"items":{"$ref":"#/$defs/SettingsChoice"},"maxItems":8,"title":"Talk Providers","type":"array"},
 "tts": {"$ref":"#/$defs/VoiceTtsSettingsSnapshot"},
@@ -24667,6 +24766,7 @@ const wireSchemas: Record<string, any> = {
 "provider.endpoint.probe": "#/$defs/ProviderEndpointProbeCommand",
 "provider.endpoint.refresh": "#/$defs/ProviderEndpointRefreshCommand",
 "provider.endpoint.save": "#/$defs/ProviderEndpointSaveCommand",
+"provider.subscription.acknowledge": "#/$defs/ProviderSubscriptionAcknowledgeCommand",
 "provider.subscription.cancel": "#/$defs/ProviderSubscriptionCancelCommand",
 "provider.subscription.check": "#/$defs/ProviderSubscriptionCheckCommand",
 "provider.subscription.client_id.reset": "#/$defs/ProviderSubscriptionClientIdResetCommand",
@@ -24812,6 +24912,7 @@ const wireSchemas: Record<string, any> = {
 {"$ref":"#/$defs/ProviderEndpointProbeCommand"},
 {"$ref":"#/$defs/ProviderEndpointRefreshCommand"},
 {"$ref":"#/$defs/ProviderEndpointSaveCommand"},
+{"$ref":"#/$defs/ProviderSubscriptionAcknowledgeCommand"},
 {"$ref":"#/$defs/ProviderSubscriptionCancelCommand"},
 {"$ref":"#/$defs/ProviderSubscriptionCheckCommand"},
 {"$ref":"#/$defs/ProviderSubscriptionClientIdResetCommand"},
@@ -27443,9 +27544,10 @@ const wireSchemas: Record<string, any> = {
 "ModelSurfaceMutation": {
 "additionalProperties": false,
 "properties": {
-"action": {"enum":["camera","default","enabled"],"title":"Action","type":"string"},
+"action": {"enum":["camera","default","enabled","watch_route"],"title":"Action","type":"string"},
 "camera_index": {"anyOf":[{"maximum":64,"minimum":0,"type":"integer"},{"type":"null"}],"default":null,"title":"Camera Index"},
 "enabled": {"anyOf":[{"type":"boolean"},{"type":"null"}],"default":null,"title":"Enabled"},
+"route": {"anyOf":[{"maxLength":32,"type":"string"},{"type":"null"}],"default":null,"title":"Route"},
 "selection_ref": {"anyOf":[{"maxLength":647,"type":"string"},{"type":"null"}],"default":null,"title":"Selection Ref"},
 "surface": {"enum":["backup","image","video","vision"],"title":"Surface","type":"string"},
 },
@@ -27500,6 +27602,7 @@ const wireSchemas: Record<string, any> = {
 "refresh_running": {"title":"Refresh Running","type":"boolean"},
 "schema_version": {"const":1,"default":1,"title":"Schema Version","type":"integer"},
 "video": {"$ref":"#/$defs/ModelPickerSurface"},
+"video_watch": {"$ref":"#/$defs/VideoWatchState"},
 "vision": {"$ref":"#/$defs/ModelPickerSurface"},
 },
 "required": ["backup","brain","camera_index","context","freshness","image","refresh_running","video","vision"],
@@ -29504,8 +29607,8 @@ const wireSchemas: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "flow_id": {"anyOf":[{"format":"uuid","type":"string"},{"type":"null"}],"default":null,"title":"Flow Id"},
-"operation": {"enum":["cancel","check","disconnect","restore","start","submit"],"title":"Operation","type":"string"},
-"provider_id": {"enum":["codex","xai_oauth"],"title":"Provider Id","type":"string"},
+"operation": {"enum":["acknowledge","cancel","check","disconnect","restore","start","submit"],"title":"Operation","type":"string"},
+"provider_id": {"enum":["chatgpt_siwc","codex","xai_oauth"],"title":"Provider Id","type":"string"},
 "provider_revision": {"pattern":"^[0-9a-f]{64}$","title":"Provider Revision","type":"string"},
 "server_epoch": {"anyOf":[{"format":"uuid","type":"string"},{"type":"null"}],"default":null,"title":"Server Epoch"},
 "value": {"anyOf":[{"maxLength":16384,"minLength":1,"type":"string"},{"type":"null"}],"default":null,"title":"Value"},
@@ -29532,8 +29635,8 @@ const wireSchemas: Record<string, any> = {
 "action_digest": {"maxLength":128,"minLength":1,"title":"Action Digest","type":"string"},
 "flow_id": {"anyOf":[{"format":"uuid","type":"string"},{"type":"null"}],"title":"Flow Id"},
 "nonce": {"maxLength":128,"minLength":1,"title":"Nonce","type":"string"},
-"operation": {"enum":["cancel","check","disconnect","restore","start","submit"],"title":"Operation","type":"string"},
-"provider_id": {"enum":["codex","xai_oauth"],"title":"Provider Id","type":"string"},
+"operation": {"enum":["acknowledge","cancel","check","disconnect","restore","start","submit"],"title":"Operation","type":"string"},
+"provider_id": {"enum":["chatgpt_siwc","codex","xai_oauth"],"title":"Provider Id","type":"string"},
 "provider_revision": {"pattern":"^[0-9a-f]{64}$","title":"Provider Revision","type":"string"},
 "server_epoch": {"anyOf":[{"format":"uuid","type":"string"},{"type":"null"}],"title":"Server Epoch"},
 },
@@ -29560,7 +29663,7 @@ const wireSchemas: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "operation": {"enum":["client_id_reset","client_id_save"],"title":"Operation","type":"string"},
-"provider_id": {"enum":["codex","xai_oauth"],"title":"Provider Id","type":"string"},
+"provider_id": {"enum":["chatgpt_siwc","codex","xai_oauth"],"title":"Provider Id","type":"string"},
 "provider_revision": {"pattern":"^[0-9a-f]{64}$","title":"Provider Revision","type":"string"},
 "value": {"anyOf":[{"maxLength":512,"type":"string"},{"type":"null"}],"title":"Value"},
 },
@@ -29585,7 +29688,7 @@ const wireSchemas: Record<string, any> = {
 "action_digest": {"pattern":"^[0-9a-f]{64}$","title":"Action Digest","type":"string"},
 "nonce": {"maxLength":128,"minLength":1,"title":"Nonce","type":"string"},
 "operation": {"enum":["client_id_reset","client_id_save"],"title":"Operation","type":"string"},
-"provider_id": {"enum":["codex","xai_oauth"],"title":"Provider Id","type":"string"},
+"provider_id": {"enum":["chatgpt_siwc","codex","xai_oauth"],"title":"Provider Id","type":"string"},
 "provider_revision": {"pattern":"^[0-9a-f]{64}$","title":"Provider Revision","type":"string"},
 "value": {"anyOf":[{"maxLength":512,"type":"string"},{"type":"null"}],"title":"Value"},
 },
@@ -29611,7 +29714,7 @@ const wireSchemas: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "command_id": {"format":"uuid","title":"Command Id","type":"string"},
-"provider_id": {"enum":["codex","xai_oauth"],"title":"Provider Id","type":"string"},
+"provider_id": {"enum":["chatgpt_siwc","codex","xai_oauth"],"title":"Provider Id","type":"string"},
 "published": {"title":"Published","type":"boolean"},
 "status": {"enum":["completed","rejected","uncertain"],"title":"Status","type":"string"},
 },
@@ -29624,7 +29727,7 @@ const wireSchemas: Record<string, any> = {
 "properties": {
 "kind": {"enum":["runtime","tokens","vision"],"title":"Kind","type":"string"},
 "model_ref": {"anyOf":[{"maxLength":647,"type":"string"},{"type":"null"}],"title":"Model Ref"},
-"provider_id": {"enum":["codex","xai_oauth"],"title":"Provider Id","type":"string"},
+"provider_id": {"enum":["chatgpt_siwc","codex","xai_oauth"],"title":"Provider Id","type":"string"},
 "provider_revision": {"pattern":"^[0-9a-f]{64}$","title":"Provider Revision","type":"string"},
 },
 "required": ["kind","model_ref","provider_id","provider_revision"],
@@ -29641,7 +29744,7 @@ const wireSchemas: Record<string, any> = {
 "kind": {"enum":["runtime","tokens","vision"],"title":"Kind","type":"string"},
 "model_ref": {"anyOf":[{"maxLength":647,"type":"string"},{"type":"null"}],"title":"Model Ref"},
 "nonce": {"maxLength":128,"minLength":1,"title":"Nonce","type":"string"},
-"provider_id": {"enum":["codex","xai_oauth"],"title":"Provider Id","type":"string"},
+"provider_id": {"enum":["chatgpt_siwc","codex","xai_oauth"],"title":"Provider Id","type":"string"},
 "provider_revision": {"pattern":"^[0-9a-f]{64}$","title":"Provider Revision","type":"string"},
 },
 "required": ["action_digest","kind","model_ref","nonce","provider_id","provider_revision"],
@@ -30846,20 +30949,25 @@ async function pace(proof: SessionProof | undefined, path: string, method: strin
   const lane = terminal ? 'terminal' : observation ? 'observation' : media ? 'media' : viewPost ? 'view' : method === 'GET' ? (view ? 'view' : 'query') : 'mutation';
   const {rate, bucket} = refilled(proof.client_session_id, lane);
   if (bucket.waiting >= 128) throw {code:'rate_limited'};
-  // First come, first served: a request that is waiting is never overtaken by
+  // The chat the person is opening is what they wait for: it goes before the reads its panels and cards
+  // make, and may use a little of the headroom left under the server's view budget (50 of its 60), so
+  // flicking between chats never leaves the chat queued behind its own side reads.
+  const opening = method === 'GET' && /^\/conversations\/[^/?]+\/open(?:\?|$)/.test(path);
+  const floor = opening ? -4 : 1;
+  // Otherwise first come, first served: a request that is waiting is never overtaken by
   // a newer one, so a card read can't starve behind a stream of fresh reads.
   const turn = {};
-  bucket.queue.push(turn);
+  if (opening) bucket.queue.unshift(turn); else bucket.queue.push(turn);
   bucket.waiting++;
   try {
     while (true) {
       signal?.throwIfAborted();
       refilled(proof.client_session_id, lane);
       const ahead = bucket.queue.indexOf(turn);
-      if (ahead === 0 && bucket.tokens >= 1) { bucket.tokens--; return; }
+      if (ahead === 0 && bucket.tokens >= floor) { bucket.tokens--; return; }
       await new Promise<void>((resolve,reject) => {
         const abort = () => { clearTimeout(timer); reject(new DOMException('Cancelled','AbortError')); };
-        const timer = setTimeout(() => { signal?.removeEventListener('abort',abort); resolve(); }, Math.max(1, Math.ceil((ahead+1-bucket.tokens)*1000/rate)));
+        const timer = setTimeout(() => { signal?.removeEventListener('abort',abort); resolve(); }, Math.max(1, Math.ceil((ahead+floor-bucket.tokens)*1000/rate)));
         signal?.addEventListener('abort',abort,{once:true});
       });
     }

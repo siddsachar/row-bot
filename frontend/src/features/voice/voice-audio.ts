@@ -100,10 +100,16 @@ async function loopbackOutput(context: AudioContext): Promise<Loopback> {
     element.srcObject = null;
   };
   try {
-    sender.onicecandidate = (event) =>
-      event.candidate && void receiver.addIceCandidate(event.candidate);
-    receiver.onicecandidate = (event) =>
-      event.candidate && void sender.addIceCandidate(event.candidate);
+    // A candidate that comes once the pair has closed (the loopback timed out)
+    // is refused; there is nothing left to connect then.
+    sender.onicecandidate = (event) => {
+      if (event.candidate)
+        void receiver.addIceCandidate(event.candidate).catch(() => undefined);
+    };
+    receiver.onicecandidate = (event) => {
+      if (event.candidate)
+        void sender.addIceCandidate(event.candidate).catch(() => undefined);
+    };
     const track = new Promise<MediaStream>((resolve) => {
       receiver.ontrack = (event) =>
         resolve(event.streams[0] ?? new MediaStream([event.track]));
@@ -199,7 +205,7 @@ export async function captureFrames(
     source.connect(node).connect(sink).connect(context.destination);
   } catch (error) {
     stream.getTracks().forEach((track) => track.stop());
-    void context.close();
+    void context.close().catch(() => undefined);
     throw error;
   }
   return context;

@@ -35,6 +35,7 @@ _CATALOG_TRUSTED_AGENT_PROVIDERS = {
     "opencode_zen",
     "opencode_go",
     "codex",
+    "chatgpt_siwc",
     "claude_subscription",
     "xai_oauth",
     "ollama_cloud",
@@ -418,6 +419,10 @@ def _catalog_row(
         # A sign-in that is saved but can't be used now (unreadable, expired or refused): sign in again (W3).
         if configured:
             status_reason = "Row-Bot can't use your ChatGPT sign-in right now. Sign in again in Settings › Models."
+    if provider_id == "chatgpt_siwc" and not bool(status.get("runtime_enabled")):
+        runtime_ready = False
+        if configured:
+            status_reason = str(status.get("token_health_detail") or "Sign in again in Settings › Models.")
     if provider_id == "claude_subscription" and not bool(status.get("runtime_enabled")):
         runtime_ready = False
         status_reason = "Set up Claude in Settings › Models: it runs Claude Code on this computer."
@@ -541,7 +546,7 @@ def _provider_status_by_id() -> dict[str, dict[str, Any]]:
                     "source": "catalog_cache",
                 }
                 continue
-            if provider_id in {"codex", "claude_subscription", "xai_oauth"}:
+            if provider_id in {"codex", "chatgpt_siwc", "claude_subscription", "xai_oauth"}:
                 try:
                     statuses[provider_id] = dict(provider_status(provider_id, refresh_tokens=False) or {})
                 except TypeError:

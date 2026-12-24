@@ -18,11 +18,12 @@ import { humanizeToken } from '../../ui/format';
 type Provider = SubscriptionProbeRequest['provider_id'];
 type Kind = SubscriptionProbeRequest['kind'];
 type Pending = { commandId: string; review: SubscriptionProbeReview };
-const names: Record<Provider, string> = {
+// Only these sign-ins have checks; ChatGPT's official one has none (C1).
+const names: Partial<Record<Provider, string>> = {
   codex: 'Codex',
   xai_oauth: 'xAI subscription',
 };
-const kinds: Record<Provider, Kind[]> = {
+const kinds: Partial<Record<Provider, Kind[]>> = {
   codex: ['tokens'],
   xai_oauth: ['tokens', 'runtime', 'vision'],
 };
@@ -423,7 +424,7 @@ export default function SubscriptionProbes(props: SubscriptionProbesProps) {
                 changed();
               }}
             >
-              {kinds[provider].map((value) => (
+              {(kinds[provider] ?? []).map((value) => (
                 <option key={value} value={value}>
                   {labels[value]}
                 </option>

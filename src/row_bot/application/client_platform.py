@@ -1120,9 +1120,10 @@ class ClientPlatformService:
                 "next_cursor": base64.urlsafe_b64encode(json.dumps([revision, [selected[-1][1], selected[-1][2], selected[-1][0]]]).encode()).decode() if more else None}
 
     def _refresh_checkpoint(self, conversation_id: str, *, settle: tuple[str, bool] | None = None,
-                            reread: bool = False) -> None:
+                            settled_as: str = "", reread: bool = False) -> None:
         """Read the saved messages in; with *settle* (a live row, adopted or not), retire that live row in the
-        same step, so no read shows the saved answer and its live row together. *reread*: read them in again
+        same step, so no read shows the saved answer and its live row together; *settled_as* is the saved row
+        that takes its place (and its key). *reread*: read them in again
         though they're unchanged (what's shown beside them, a run's outcome, changed)."""
         from row_bot import threads
         from row_bot.runtime.checkpoint_reader import open_checkpoint
@@ -1138,10 +1139,10 @@ class ClientPlatformService:
                     if live - saved:  # Not saved yet, or further up the chat than these rows.
                         saved = live & {f"user:submission:{record['message_id']}" for _, record in reader.records()}
                     self.projection.install_rows(conversation_id, reader.revision, rows, settle=settle,
-                                                 replace=reread, saved=saved)
+                                                 settled_as=settled_as, replace=reread, saved=saved)
                     return
         if settle is not None:
-            self.projection.settle_live(conversation_id, settle[0], adopted=settle[1])
+            self.projection.settle_live(conversation_id, settle[0], adopted=settle[1], settled_as=settled_as)
 
     def conversation_changed(self, conversation_id: str, *, reread: bool = False) -> None:
         """A conversation was written outside its own turns (a delegated
@@ -2501,7 +2502,8 @@ class ClientPlatformService:
                     handle.output_message_id = native_id
                     handle.output_checkpoint_revision = revision
             # The saved answer replaces its live row in one step: a reader never sees both (a reply twice).
-            self._refresh_checkpoint(conversation_id, settle=(row_id, adopted))
+            settled_as = str(native_row["id"]) if native_row and native_row["role"] == "assistant" else ""
+            self._refresh_checkpoint(conversation_id, settle=(row_id, adopted), settled_as=settled_as)
             from row_bot.application.live_content import discard
             discard(conversation_id, f"live:{handle.pass_id}:{target_segment}")
         elif kind in {"tool_call", "tool_done"}:

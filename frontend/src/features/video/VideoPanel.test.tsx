@@ -231,7 +231,8 @@ it('saves edits as a new version made on the one shown, and offers nothing until
     screen.queryByRole('group', { name: 'Unsaved changes' }),
   ).not.toBeInTheDocument();
   await userEvent.clear(line);
-  await userEvent.type(line, 'Then pick the plan that fits.');
+  // Pasted: typed key by key, each keystroke renders the whole panel again.
+  await userEvent.paste('Then pick the plan that fits.');
   await userEvent.click(
     screen.getByRole('button', { name: 'Move scene 2 up' }),
   );

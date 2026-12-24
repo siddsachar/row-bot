@@ -463,6 +463,7 @@ _STATUS.update(
         "learning_change_busy": 409,
         "learning_skill_changed": 409,
         "learning_skill_changed_in_use": 409,
+        "learning_change_needs_more_work": 409,
         "learning_method_changed": 409,
         "learning_question_changed": 409,
         "learning_hugging_face_unavailable": 409,
@@ -570,6 +571,21 @@ _STATUS.update(
         "export_size_limit": 413,
     }
 )
+# Say to run (5.6): a phrase refused on save, with its plain reason; nothing is saved.
+_STATUS.update(
+    dict.fromkeys(
+        (
+            "say_to_run_invalid",
+            "say_to_run_too_long",
+            "say_to_run_filler",
+            "say_to_run_end_voice",
+            "say_to_run_answer",
+            "say_to_run_run_control",
+        ),
+        422,
+    )
+)
+_STATUS.update({"say_to_run_taken": 409, "voice_phrase_gone": 404})
 _STATUS.update(
     dict.fromkeys(
         (
@@ -10312,6 +10328,7 @@ def create_router(
                 selection_ref=body.selection_ref,
                 enabled=body.enabled,
                 camera_index=body.camera_index,
+                route=body.route,
                 validate=dispatch_validation(request, current),
             )
         except ValueError as exc:

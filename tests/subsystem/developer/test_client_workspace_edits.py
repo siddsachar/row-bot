@@ -683,3 +683,33 @@ def test_posix_relative_rename_retains_collision_and_rejects_escape(tmp_path):
         assert (tmp_path / "destination").read_bytes() == b"destination"
     finally:
         os.close(descriptor)
+
+
+@pytest.mark.parametrize("layout", ["5.5", "5.6"])
+def test_a_sandbox_edit_imports_from_the_copy_an_earlier_row_bot_made_and_from_a_new_one(domain, monkeypatch, layout):
+    """5.6 keeps the sandbox's copy at <workspace>/w; a 5.5 copy, two levels deeper, is used where it is (no rebuild)."""
+    d = domain
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(d.root.parent))
+    workspace = d.storage.get_workspace(d.workspace.id)
+    workspace.execution_mode = "docker"
+    workspace.touch()
+    d.storage.save_workspace(workspace)
+    root = d.sandbox.SANDBOX_ROOT / workspace.id
+    expected = (root / hashlib.sha1(workspace.id.encode()).hexdigest()[:12] / "workspace" if layout == "5.5"
+                else root / "w")
+    expected.mkdir(parents=True)
+    (expected / "hello.txt").write_text("line\n")
+    (d.root / "hello.txt").write_text("line\n")
+    assert d.sandbox.sandbox_shadow_path(workspace.id) == expected
+
+    saved = d.save("line\nmore\n", snapshot=d.read(), command_id=str(uuid.uuid4()))
+    assert saved.status == "pending_import", saved
+    assert (expected / "hello.txt").read_text() == "line\nmore\n" and (d.root / "hello.txt").read_text() == "line\n"
+    pending = d.sandbox.get_pending_change(saved.pending_change_id)
+    monkeypatch.setattr(d.edits.subprocess, "run", d.original_run)
+    change, decision = d.edits.apply_patch_to_workspace(workspace_id=workspace.id, thread_id="chat",
+        patch=pending.patch, approval_mode="approve", confirmed=True)
+
+    assert change is not None and decision.decision == "allow"
+    assert (d.root / "hello.txt").read_text() == "line\nmore\n"
+    assert sorted(path.name for path in root.iterdir()) == [expected.relative_to(root).parts[0]]

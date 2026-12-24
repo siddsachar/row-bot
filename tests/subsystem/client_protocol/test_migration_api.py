@@ -509,3 +509,26 @@ def test_restore_my_old_key_acts_only_on_a_backup_this_import_wrote(tmp_path, mo
                                                    item_id="api_keys:openai_api_key")
     finally:
         secret_store._set_backend_for_tests(None)
+
+
+def test_an_archive_row_ticked_in_the_import_lands_in_its_report(tmp_path, monkeypatch):
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "row-bot-profile"))
+    source = create_realistic_hermes_home(tmp_path / "source")
+    target = tmp_path / "target"
+    preview = client_migration.scan_migration(owner_id="local", provider="hermes", source=str(source), target=str(target))
+    rows = {item["id"]: item for item in preview["items"] if item["status"] == "archive_only"}
+    # Offered unticked, saying what ticking does and where the copy goes.
+    assert rows["archive:logs"]["selected"] is False
+    assert "Tick this to copy it into the import's report" in rows["archive:logs"]["reason"]
+    assert rows["archive:logs"]["target"] == "The import's report (migration-reports)"
+    params = dict(owner_id="local", plan_id=preview["plan_id"], revision=preview["revision"],
+                  selected_ids=["archive:logs"], overwrite=False)
+    review = client_migration.review_migration_apply(**params)
+    receipt = client_migration.apply_selected_migration(
+        **params, command_id=str(uuid4()), review_digest=review["review_digest"], confirmed=True,
+    )
+    assert receipt["status"] == "completed" and receipt["summary"]["migrated"] == 1
+    report = target / receipt["report"]
+    assert (report / "archive" / "logs" / "hermes.log").read_text(encoding="utf-8").startswith("2026-04-21")
+    assert not (report / "archive" / "sessions").exists()
+    assert not (report / "archive" / "auth.json").exists()

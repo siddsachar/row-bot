@@ -47,6 +47,10 @@ _ELSEWHERE = "Leave Target folder empty to bring them into this Row-Bot."
 # Scheduled jobs (Hermes's cron folder, OpenClaw's cron store) have no converter.
 _CRON = frozenset({"cron", "cron-store.json"})
 CRON_NOTE = "Cron jobs aren't converted: make a workflow for each one in Workflows."
+ARCHIVE_NOTE = "Not imported. Tick this to copy it into the import's report, with keys and tokens hidden."
+REPORT_PLACE = "The import's report (migration-reports)"
+KEY_OFF_NOTE = "Comes over only if you turn on Include API keys and tokens."
+KEY_NEW_NOTE = "Saved in Row-Bot's key store once you confirm the import."
 KEY_KEPT_NOTE = ("You already have this key, so Row-Bot keeps yours. To use this one instead, turn on "
                  "Replace what you already have: yours is then kept as a backup.")
 
@@ -624,9 +628,9 @@ def _secret_items(env_path: Path, target_root: Path, *, include_secrets: bool) -
                 source=env_path,
                 target=target_root / f"api_keys.json#{env_key}",
                 label=f"API key: {env_key}",
-                reason="secret import disabled by default" if not include_secrets
+                reason=KEY_OFF_NOTE if not include_secrets
                 else KEY_KEPT_NOTE if status == MigrationStatus.CONFLICT
-                else "requires explicit confirmation before apply",
+                else KEY_NEW_NOTE,
                 details={"env_var": env_key},
                 sensitivity=MigrationSensitivity.SECRET,
                 selected=status == MigrationStatus.SENSITIVE,
@@ -650,9 +654,9 @@ def _archive_items(scan: MigrationScan, archive_root: Path, *, leave_out: frozen
                 source=scan.source.root / entry.relative_path,
                 target=archive_root / entry.relative_path,
                 label=f"Archive: {entry.relative_path}",
-                reason=f"{CRON_NOTE} Tick this to copy them into the report to look at." if entry.relative_path in _CRON
-                else entry.reason,
-                details={"relative_path": entry.relative_path, "size_bytes": entry.size_bytes},
+                reason=f"{CRON_NOTE} Tick this to copy them into the import's report." if entry.relative_path in _CRON
+                else ARCHIVE_NOTE,
+                details={"relative_path": entry.relative_path, "size_bytes": entry.size_bytes, "place": REPORT_PLACE},
                 sensitivity=MigrationSensitivity.RISKY,
                 selected=False,
             )

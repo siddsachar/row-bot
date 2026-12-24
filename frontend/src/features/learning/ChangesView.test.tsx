@@ -371,6 +371,142 @@ it('a change that wasn’t better is listed under Not used with why', () => {
   expect(within(list).getByText('Turned down')).toBeVisible();
 });
 
+it('a gain on a test too small to tell waits under Testing with its table, never Ready, and offers Test now', () => {
+  const io = fakeIO(
+    on({
+      changes: [
+        testedChange({
+          id: 'p_gain',
+          title: 'Use the status card format',
+          state: 'waiting_to_test',
+          test: {
+            verdict: 'too_few',
+            rows: [
+              {
+                label: 'Other it hadn’t seen',
+                total: 3,
+                without: 0,
+                with_change: 3,
+              },
+            ],
+            note: 'Testing used 90K tokens · Small test, so expect some variation.',
+            small: true,
+            too_small: true,
+          },
+        }),
+      ],
+    }),
+  );
+  show(io, 'changes');
+
+  expect(screen.getByRole('radio', { name: 'Testing' })).toBeChecked();
+  expect(
+    within(
+      screen.getByRole('list', { name: 'Changes being tested' }),
+    ).getByText('Too small a test to tell'),
+  ).toBeVisible();
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Review Use the status card format' }),
+  );
+  const sheet = screen.getByRole('dialog', {
+    name: 'Use the status card format',
+  });
+  expect(
+    within(sheet).getByText(
+      'Too small a test to tell: only 3 tasks like it that it hadn’t seen. Not used yet: it’s tested again as you do more work like it. Testing used 90K tokens.',
+    ),
+  ).toBeVisible();
+  expect(
+    within(sheet).queryByRole('button', { name: 'Use this change' }),
+  ).toBeNull();
+  fireEvent.click(within(sheet).getByRole('button', { name: 'Test now' }));
+  expect(io.run).toHaveBeenCalledWith('test_change', { change_id: 'p_gain' });
+});
+
+it.each([
+  [0, 'Needs more chats like this to test again.', true],
+  [1, 'Tests again with 1 new chat like it.', false],
+  [2, 'Tests again with 2 new chats like it.', false],
+])(
+  'with %i new chats like it since a test too small to tell, Test now says so',
+  (fresh, reason, disabled) => {
+    const io = fakeIO(
+      on({
+        changes: [
+          testedChange({
+            id: 'p_gain',
+            title: 'Use the status card format',
+            state: 'waiting_to_test',
+            new_chats: fresh,
+            test: {
+              verdict: 'too_few',
+              rows: [
+                {
+                  label: 'Other it hadn’t seen',
+                  total: 3,
+                  without: 0,
+                  with_change: 3,
+                },
+              ],
+              note: '',
+              small: true,
+              too_small: true,
+            },
+          }),
+        ],
+      }),
+    );
+    show(io, 'changes');
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Review Use the status card format' }),
+    );
+    const sheet = screen.getByRole('dialog', {
+      name: 'Use the status card format',
+    });
+
+    const test = within(sheet).getByRole('button', { name: 'Test now' });
+    expect(within(sheet).getByText(reason)).toBeVisible();
+    expect(test).toHaveAccessibleDescription(reason);
+    fireEvent.click(test);
+    if (disabled) {
+      expect(test).toBeDisabled();
+      expect(io.run).not.toHaveBeenCalled();
+    } else {
+      expect(io.run).toHaveBeenCalledWith('test_change', {
+        change_id: 'p_gain',
+      });
+    }
+  },
+);
+
+it('a lesson Row-Bot saved for itself says it waits for you, not that it drew on a tool or web page', () => {
+  show(
+    fakeIO(
+      on({
+        changes: [
+          draftedChange({
+            id: 'p_saved',
+            title: 'Wait for the login form',
+            agent_saved: true,
+            never_automatic: true,
+          }),
+        ],
+      }),
+    ),
+    'changes',
+  );
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Review Wait for the login form' }),
+  );
+  const sheet = screen.getByRole('dialog', { name: 'Wait for the login form' });
+  expect(
+    within(sheet).getByText(
+      'Row-Bot saved this lesson for itself during a chat. Nothing had tested it. It’s never used by itself: you decide.',
+    ),
+  ).toBeVisible();
+  expect(within(sheet).queryByText(/tool or web page/)).toBeNull();
+});
+
 it('a test too small to tell doesn’t also say it was a small test; one that could tell still does', () => {
   const test = {
     verdict: 'no_difference' as const,
