@@ -2680,8 +2680,7 @@ it.each([
 
 it('the search model’s row says what stops search, as Knowledge does', async () => {
   mutation.page = 'models';
-  const line =
-    'Search model changed: rebuild 312 memories to search by meaning.';
+  const line = 'Search model changed: rebuild 312 memories.';
   render(
     <MemoryRouter>
       <SearchModel
