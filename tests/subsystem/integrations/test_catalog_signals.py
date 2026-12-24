@@ -137,8 +137,9 @@ def test_a_fork_with_fewer_stars_folds_into_its_parent_and_a_popular_one_stays_w
                      "github.com/fan/tracker": Repository(2, NOW, False, "github.com/maker/tracker", "MIT"),
                      "github.com/star/tracker": Repository(900, NOW, False, "github.com/maker/tracker", "MIT")})
     page = search_catalog(kind="app", query="tracker")
-    assert [(row["name"], row["forks"]) for row in page["items"]] == [("Tracker", 1), ("Tracker plus", 0)]
-    assert len(page["items"][0]["attributions"]) == 2
+    listed = [row for row in page["items"] if row["source"] == "official"]  # Known apps can be trackers too.
+    assert [(row["name"], row["forks"]) for row in listed] == [("Tracker", 1), ("Tracker plus", 0)]
+    assert len(listed[0]["attributions"]) == 2
 
 
 def test_searching_with_signals_never_opens_a_socket(local, monkeypatch):

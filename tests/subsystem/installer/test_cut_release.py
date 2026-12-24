@@ -9,6 +9,7 @@ from __future__ import annotations
 import plistlib
 import re
 import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -36,7 +37,7 @@ def checkout(tmp_path: Path) -> Path:
 
 
 def test_every_version_file_follows_the_new_release(checkout: Path) -> None:
-    cut_release.main(["9.8.7", "--root", str(checkout), "--no-docs"])
+    cut_release.main(["9.8.7", "--root", str(checkout), "--no-docs", "--no-catalog"])
 
     assert gate._source_versions(checkout) == ("9.8.7", "9.8.7")
     iss = (checkout / "installer/row_bot_setup.iss").read_text(encoding="utf-8")
@@ -64,13 +65,69 @@ def test_every_version_file_follows_the_new_release(checkout: Path) -> None:
     assert "const SCREENSHOT_REVISION = '9.8.7';" in screenshot
 
 
+def _steps(monkeypatch, *, fail: str = "", signed: bool = False) -> list[tuple[list[str], str]]:
+    """The programs a cut would start, with the token each could read; none runs. ``signed``: what the
+    catalog's own check, which comes first, finds."""
+    started: list[tuple[list[str], str]] = []
+
+    def run(command, **options):
+        if command[2:3] == ["verify"]:
+            assert command[3:] == ["--version", "9.8.7"] and not started
+            return subprocess.CompletedProcess(command, 0 if signed else 1)
+        environment = options.get("env")
+        started.append(([Path(command[1]).name, *command[2:]],
+                        "" if environment is None else environment.get("GITHUB_TOKEN", "")))
+        if fail and Path(command[1]).name == fail:
+            raise subprocess.CalledProcessError(1, command)
+        return subprocess.CompletedProcess(command, 0)
+    monkeypatch.setattr(cut_release.subprocess, "run", run)
+    return started
+
+
+def test_a_cut_refreshes_the_registry_then_its_signals_then_checks_the_catalog(checkout: Path, monkeypatch, capsys) -> None:
+    monkeypatch.setenv("GITHUB_TOKEN", "fixture-token")
+    started = _steps(monkeypatch)
+    cut_release.main(["9.8.7", "--root", str(checkout), "--no-docs"])
+    # The signals are read for the new snapshot's records, and only that step is handed the token.
+    assert started == [(["build_mcp_registry_snapshot.py", "--sync", "--no-capture"], ""),
+                       (["build_catalog_signals.py"], "fixture-token"),
+                       (["catalog_pack.py", "develop"], ""), (["catalog_pack.py", "check"], "")]
+    assert "catalog_pack.py sign --key" in capsys.readouterr().out  # The owner's step: a cut never signs.
+
+
+def test_a_cut_keeps_a_catalog_already_signed_for_its_version(checkout: Path, monkeypatch, capsys) -> None:
+    """The owner signs once for a version: its next candidate must not refresh what was signed."""
+    monkeypatch.setattr(cut_release, "github_token", lambda: pytest.fail("no signals are read, so no token is needed"))
+    started = _steps(monkeypatch, signed=True)
+    cut_release.main(["9.8.7", "--root", str(checkout), "--no-docs"])
+    assert started == []
+    said = capsys.readouterr().out
+    assert "already signed for this version" in said and "sign --key" not in said
+
+
+def test_a_cut_stops_when_the_registry_cannot_be_read(checkout: Path, monkeypatch) -> None:
+    monkeypatch.setenv("GITHUB_TOKEN", "fixture-token")
+    started = _steps(monkeypatch, fail="build_mcp_registry_snapshot.py")
+    with pytest.raises(subprocess.CalledProcessError):
+        cut_release.main(["9.8.7", "--root", str(checkout), "--no-docs"])
+    assert len(started) == 1
+
+
+def test_a_cut_without_a_token_for_the_signals_changes_nothing(checkout: Path, monkeypatch) -> None:
+    before = {relative: (checkout / relative).read_bytes() for relative in cut_release.VERSION_FILES}
+    monkeypatch.setattr(cut_release, "github_token", lambda: "")
+    with pytest.raises(SystemExit, match="--no-catalog"):
+        cut_release.main(["9.8.7", "--root", str(checkout), "--no-docs"])
+    assert {relative: (checkout / relative).read_bytes() for relative in cut_release.VERSION_FILES} == before
+
+
 def test_line_endings_survive_the_bump(checkout: Path) -> None:
     version_py = checkout / "src/row_bot/version.py"
     version_py.write_bytes(version_py.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
     command = checkout / "Start Row-Bot.command"
     command.write_bytes(command.read_bytes().replace(b"\r\n", b"\n"))
 
-    cut_release.main(["9.8.7-rc.1", "--root", str(checkout), "--no-docs"])
+    cut_release.main(["9.8.7-rc.1", "--root", str(checkout), "--no-docs", "--no-catalog"])
 
     assert b'__version__ = "9.8.7-rc.1"\r\n' in version_py.read_bytes()
     assert b"\r\n" not in command.read_bytes()
@@ -86,7 +143,7 @@ def test_a_new_release_drafts_notes_with_a_for_hosts_section(checkout: Path) -> 
     notes = checkout / "RELEASE_NOTES.md"
     notes.write_text(HEADER + EARLIER, encoding="utf-8", newline="\n")
 
-    cut_release.main(["9.8.7", "--root", str(checkout), "--no-docs"])
+    cut_release.main(["9.8.7", "--root", str(checkout), "--no-docs", "--no-catalog"])
 
     text = notes.read_text(encoding="utf-8")
     title, body = parts.release_notes("9.8.7", _written(text))
@@ -99,7 +156,7 @@ def test_a_new_release_drafts_notes_with_a_for_hosts_section(checkout: Path) -> 
 def test_the_release_refuses_notes_until_their_placeholder_is_written(checkout: Path, capsys) -> None:
     notes = checkout / "RELEASE_NOTES.md"
     notes.write_text(HEADER + EARLIER, encoding="utf-8", newline="\n")
-    cut_release.main(["9.8.7", "--root", str(checkout), "--no-docs"])
+    cut_release.main(["9.8.7", "--root", str(checkout), "--no-docs", "--no-catalog"])
     command = ["release-notes", "--version", "9.8.7", "--notes", str(notes),
                "--title-out", str(checkout / "title.txt"), "--body-out", str(checkout / "notes.md")]
 
@@ -117,8 +174,8 @@ def test_written_notes_gain_one_for_hosts_section_and_keep_their_words(checkout:
     written = "## v9.8.7 - Smaller Pods\n\nRow-Bot 9.8.7 needs less memory.\n\n---\n\n"
     notes.write_text(HEADER + written + EARLIER, encoding="utf-8", newline="\n")
 
-    cut_release.main(["9.8.7", "--root", str(checkout), "--no-docs"])
-    cut_release.main(["9.8.7", "--root", str(checkout), "--no-docs"])
+    cut_release.main(["9.8.7", "--root", str(checkout), "--no-docs", "--no-catalog"])
+    cut_release.main(["9.8.7", "--root", str(checkout), "--no-docs", "--no-catalog"])
 
     text = notes.read_text(encoding="utf-8")
     title, body = parts.release_notes("9.8.7", _written(text))
@@ -132,6 +189,6 @@ def test_a_malformed_version_changes_nothing(checkout: Path) -> None:
     before = {relative: (checkout / relative).read_bytes() for relative in cut_release.VERSION_FILES}
 
     with pytest.raises(SystemExit):
-        cut_release.main(["5.0", "--root", str(checkout), "--no-docs"])
+        cut_release.main(["5.0", "--root", str(checkout), "--no-docs", "--no-catalog"])
 
     assert {relative: (checkout / relative).read_bytes() for relative in cut_release.VERSION_FILES} == before
