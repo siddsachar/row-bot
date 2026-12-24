@@ -88,23 +88,25 @@ def test_a_whisper_download_asks_only_for_its_files_and_the_programs_row_bot_sta
 def test_a_search_model_download_asks_only_for_its_files_and_loading_it_asks_for_nothing(tmp_path):
     """Hugging Face's library was loaded by the lookup first, as in Row-Bot's server, so it has read its switch."""
     script = """
-        import sys, types
+        import os, sys, types
         from row_bot import embedding_providers
 
-        assert embedding_providers._cached_snapshot("mxbai-large-v1") is None
-        embedding_providers.download_local_embedding_model("mxbai-large-v1")
-        print("downloaded", flush=True)
-
-        # The model itself is not loaded here (the slow test below does): what it would be loaded from is.
+        # The model itself is not loaded here (the slow test below does): what it would be loaded from is. Set up before
+        # the download, which ends by loading the model in the background.
         loaded = []
         stand_in = types.ModuleType("langchain_huggingface")
         stand_in.HuggingFaceEmbeddings = lambda **options: loaded.append(options) or stand_in
         sys.modules["langchain_huggingface"] = stand_in
         embedding_providers.ensure_embedding_runtime_available = lambda cfg=None: None
         embedding_providers.torch_threads.start = lambda: None
+
+        assert embedding_providers._cached_snapshot("mxbai-large-v1") is None
+        embedding_providers.download_local_embedding_model("mxbai-large-v1")
+        print("downloaded", flush=True)
         embedding_providers._build_local_provider({"provider": "local", "local_model": "mxbai-large-v1"})
-        import os
-        assert os.path.isdir(loaded[0]["model_name"]) and loaded[0]["model_kwargs"]["local_files_only"] is True
+        assert loaded  # once here, and perhaps once in the background
+        for options in loaded:
+            assert os.path.isdir(options["model_name"]) and options["model_kwargs"]["local_files_only"] is True
     """
     with fake_hub(files=SNAPSHOT_FILES, repo_id=SEARCH_MODEL) as hub:
         _row_bot(tmp_path, script, HF_ENDPOINT=hub.url)
