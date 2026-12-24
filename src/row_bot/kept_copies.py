@@ -65,7 +65,7 @@ def read(path: Path) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
-def _date(held: dict[str, Any] | None) -> float | None:
+def goes_at(held: dict[str, Any] | None) -> float | None:
     """When a copy goes, or ``None`` when it doesn't say in a way anything could use."""
     until = held.get("undo_until") if held else None
     if isinstance(until, bool) or not isinstance(until, (int, float)):
@@ -79,14 +79,14 @@ def _date(held: dict[str, Any] | None) -> float | None:
 
 def is_over(held: dict[str, Any] | None, moment: float | None = None) -> bool:
     """Whether a copy's time is over. One without a usable date is over too: nothing could say when it goes."""
-    until = _date(held)
+    until = goes_at(held)
     return until is None or (now() if moment is None else moment) >= until
 
 
 def is_far_ahead(held: dict[str, Any] | None, moment: float | None = None) -> bool:
     """Whether a copy's date is further ahead than two keeps, so this clock or the one that dated it is wrong.
     Which one can't be told: the copy still works, but its dates aren't worth showing."""
-    until = _date(held)
+    until = goes_at(held)
     return until is not None and until > (now() if moment is None else moment) + 2 * KEEP_SECONDS
 
 
@@ -142,13 +142,18 @@ def _due(path: Path, moment: float) -> bool:
     if path.name.endswith(_WAITING):  # Left behind by a copy that is gone.
         return path.exists() and not path.with_name(path.name.removesuffix(_WAITING)).exists()
     held = read(path)
-    if _date(held) is None:
+    if goes_at(held) is None:
         logger.warning("The kept copy %s is deleted before its time: %s", path.name,
                        "its content isn't readable" if held is None else "it has no usable date")
         return True
-    if not is_far_ahead(held, moment):
+    return is_due(path, goes_at(held), moment)
+
+
+def is_due(path: Path, until: float, moment: float) -> bool:
+    """Whether the copy *path*, dated to go at *until*, goes now."""
+    if until <= moment + 2 * KEEP_SECONDS:
         _drop_wait(path)  # The clock was put right: the recorded date counts again.
-        return is_over(held, moment)
+        return moment >= until
     if _waited(path, moment) < KEEP_SECONDS:
         return False
     logger.warning("The kept copy %s is deleted: its date is still too far ahead after 30 days", path.name)
@@ -179,6 +184,7 @@ def sweep() -> int:
             if due and remove(entry):
                 removed += 1
     _sweep_receipts()
+    _sweep_memory_backups()
     _sweep_vault()
     from row_bot import knowledge_graph, memory_traces
 
@@ -196,6 +202,15 @@ def _sweep_receipts() -> None:
             importlib.import_module(f"row_bot.application.{name}").sweep()
         except Exception as error:
             logger.warning("The receipts in %s couldn't be swept (%s)", name, type(error).__name__)
+
+
+def _sweep_memory_backups() -> None:
+    try:
+        from row_bot import memory_backups
+
+        memory_backups.sweep()
+    except Exception as error:
+        logger.warning("The copies of memory.db couldn't be swept (%s)", type(error).__name__)
 
 
 def _sweep_vault() -> None:

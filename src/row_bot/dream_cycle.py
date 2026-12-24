@@ -41,7 +41,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 from row_bot.data_paths import get_row_bot_data_dir
-from row_bot import memory_traces, project_memory
+from row_bot import memory_backups, memory_traces, project_memory
 from row_bot.log_redaction import memory_logger, where_failed
 
 logger = memory_logger(__name__)
@@ -1856,14 +1856,15 @@ def _with_prepared(summary: dict) -> None:
         summary["summary"] += f"; prepared {summary['prepared']} for tomorrow"
 
 
-BACKUP_NAME = "memory.db.pre-dream-whole-graph"
+BACKUP_NAME = memory_backups.WHOLE_GRAPH
 
 
 def _backup_before_first_whole_graph_cycle(cfg: dict) -> bool:
     """Copy memory.db once, before the first cycle that compares the whole graph (5.3.4) changes anything.
 
     That first night may merge or replace up to a night's pairs of memories saved long before; the copy is
-    how they come back. Taken with SQLite's own backup, so a write in progress can't tear it. False when the
+    how they come back, for 30 days; no other is made once it is gone. Taken with SQLite's own backup, so a
+    write in progress can't tear it. False when the
     copy failed: the cycle then waits for another night.
     """
     import sqlite3
@@ -1882,6 +1883,7 @@ def _backup_before_first_whole_graph_cycle(cfg: dict) -> bool:
             finally:
                 copy.close()
                 source.close()
+            memory_backups.write_date(target)
         cfg["whole_graph_backup"] = target.name
         _save_config(cfg)
         logger.info("Dream Cycle: memory backed up to %s before the first whole-graph cycle", target.name)

@@ -21,7 +21,7 @@ emailed is one, and losing it could mean emailing someone twice) and a ``self_kn
 a Learning lesson, tested in its exact text). They are never rewritten.
 
 Nothing changes before Apply. Apply first copies memory.db with SQLite's backup (``memory.db.pre-review-
-<timestamp>``) and changes nothing if that fails; it refuses when a memory changed since the review was
+<timestamp>``, deleted after 30 days) and changes nothing if that fails; it refuses when a memory changed since the review was
 made; it writes a receipt holding every removed or changed memory's full row and relations, so Undo puts
 them back exactly, for 30 days. Removal goes through ``delete_entity`` (Learning's lesson marking runs);
 merges through the Dream Cycle's merge (the lesson hand-over kept).
@@ -51,7 +51,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from row_bot import file_replace, memory_traces
+from row_bot import file_replace, memory_backups, memory_traces
 from row_bot.log_redaction import memory_logger
 
 logger = memory_logger(__name__)
@@ -71,7 +71,7 @@ VIEW_TEXT_CHARS = 2_000
 IDLE_SECONDS = 24 * 3600
 KEEP_SECONDS = 30 * 24 * 3600
 RUNS_HELD = 4
-BACKUP_PREFIX = "memory.db.pre-review-"
+BACKUP_PREFIX = memory_backups.REVIEW_PREFIX
 _RUN_ID = re.compile(r"[0-9a-f]{32}")
 _BATCH_ID = re.compile(r"[0-9a-f]{32}")
 _now = time.time
@@ -875,15 +875,8 @@ def _retire(run: _Run) -> None:
         _remove(run.folder / "proposals.json")
 
 
-def _backups() -> list[Path]:
-    import row_bot.knowledge_graph as kg
-
-    folder = Path(kg.DB_PATH).parent
-    return sorted(folder.glob(BACKUP_PREFIX + "*"), key=lambda path: path.name)
-
-
 def sweep() -> None:
-    """Runs let go or abandoned, receipts past their 30 days, and backups older than that but the newest."""
+    """Runs let go or abandoned, and receipts past their 30 days. The backups go with ``memory_backups``."""
     try:
         with _LOCK:
             now = _now()
@@ -901,9 +894,6 @@ def sweep() -> None:
                     _remove(entry)
                 else:
                     _remove(entry / "proposals.json")
-            for backup in _backups()[:-1]:
-                if now - backup.stat().st_mtime > KEEP_SECONDS:
-                    _remove(backup)
     except OSError:
         logger.warning("Memory reviews could not be swept", exc_info=True)
 
@@ -1022,7 +1012,7 @@ def proposals(session_id: str, run_id: str) -> dict:
 def _backup_path() -> Path:
     import row_bot.knowledge_graph as kg
 
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    stamp = memory_backups.stamp(_now())
     path = Path(kg.DB_PATH).with_name(BACKUP_PREFIX + stamp)
     number = 1
     while path.exists():

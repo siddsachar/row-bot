@@ -17,7 +17,7 @@ from types import SimpleNamespace
 from langchain_core.messages import AIMessage, HumanMessage
 import pytest
 
-from row_bot import kept_copies, memory_traces
+from row_bot import kept_copies, memory_backups, memory_traces
 from row_bot.log_redaction import memory_logger, protect
 from row_bot.logging_config import JsonFormatter
 from tests.helpers.data_folder import read_every_file
@@ -29,7 +29,6 @@ pytestmark = pytest.mark.subsystem
 HOLD = "a" * 32
 DAY = 24 * 3600
 NEEDLE = b"barquux"  # Of "zanzibarquux", without the start a search index may share with the word before it.
-BACKUPS = ("memory.db.pre-dream-whole-graph", "memory.db.pre-review-")
 
 
 def data() -> Path:
@@ -37,9 +36,9 @@ def data() -> Path:
 
 
 def files_with_the_word() -> set[str]:
-    """Every file that holds the word, but the chats themselves and the backups."""
+    """Every file that holds the word, but the chats themselves."""
     kept = ((path.relative_to(data()), content) for path, content in read_every_file(data()).items()
-            if not path.name.startswith(("threads.db", *BACKUPS)))
+            if not path.name.startswith("threads.db"))
     return {path.as_posix() for path, content in kept if NEEDLE in (content + str(path).encode()).lower()}
 
 
@@ -122,7 +121,9 @@ def test_a_forgotten_word_is_nowhere_in_the_data_folder_after_thirty_days(store,
     kg, evolution, dream, model = store
     threads = night[0]
     from row_bot import memory_policy, wiki_vault
+    from row_bot.application import memory_review
 
+    monkeypatch.setattr(memory_review, "_now", lambda: clock[0])
     marina = learned(kg, "place", "Zanzibarquux marina", "Zanzibarquux marina by the lake.", 1)
     again = learned(kg, "place", "The marina", "Zanzibarquux marina is near the lake.", 2)
     fee = learned(kg, "fact", "Berth fee", "The zanzibarquux berth costs 10 pounds.", 3)
@@ -150,6 +151,7 @@ def test_a_forgotten_word_is_nowhere_in_the_data_folder_after_thirty_days(store,
     summary = dream.run_dream_cycle()
     assert [len(summary[key]) for key in ("merges", "superseded", "enrichments", "inferred_relations")] == [1, 1, 1, 1]
     wiki_vault.rebuild_vault()
+    memory_review.backup()
     evolution.mark_needs_review(fee["id"], "10 pounds at zanzibarquux, or 20?", actor="extraction")
     evolution.append_journal("wiki_import", entity_id=marina["id"], details={"vault_path": "Zanzibarquux marina.md"})
     memory_policy.record_recall_trace(memory_policy.MemoryRecallDecision(
@@ -159,6 +161,7 @@ def test_a_forgotten_word_is_nowhere_in_the_data_folder_after_thirty_days(store,
     before = files_with_the_word()
     assert {"memory.db", memory_traces.DREAMS, memory_traces.CHANGES} <= before
     assert any(name.startswith("vault/") for name in before)
+    assert memory_backups.WHOLE_GRAPH in before and any(name.startswith(memory_backups.REVIEW_PREFIX) for name in before)
     assert not {name for name in before if name.startswith("logs/")} and memory_traces.RECALLS not in before
 
     forget(kg)

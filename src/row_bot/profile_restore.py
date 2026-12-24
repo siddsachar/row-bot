@@ -58,7 +58,7 @@ LOCAL_ENTRIES = frozenset({
 })
 LOCAL_NAMES = re.compile(
     r"(.*_cache\.json|.*\.log|.*\.log\.prev|.*\.lock|launcher-.*|tmp.*|.*-wal|.*-shm"
-    r"|mobile\.db\..*|memory\.db\.pre-review-.*|.*-backup-\d{8}-\d{6}\.json|\.skills_activation\..+\.json|"
+    r"|mobile\.db\..*|memory\.db\.pre-.*|.*-backup-\d{8}-\d{6}\.json|\.skills_activation\..+\.json|"
     + re.escape(ASIDE_PREFIX) + r".*|" + re.escape(PARKED_PREFIX) + r".*)",
     re.IGNORECASE,
 )
