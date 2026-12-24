@@ -417,8 +417,21 @@ for (const phone of PHONES)
         expect(spot).not.toBeNull();
         await page.touchscreen.tap(spot!.x, spot!.y);
         const sheet = page.getByRole('dialog', { name: /^(User|Graph note)/ });
-        await expect(sheet).toBeVisible();
+        // Loaded, a memory with many links is taller than the sheet: its
+        // actions are still a scroll away.
+        await expect(
+          sheet.getByRole('region', { name: 'Where it was used' }),
+        ).toBeVisible();
+        await assertNoOverflow(page);
         await screenshot(page, info, `phone-memory-graph-sheet-${width}`);
+        const last = sheet.getByRole('button', { name: 'Delete', exact: true });
+        await last.scrollIntoViewIfNeeded();
+        for (const name of ['Edit', 'Links and replacement', 'Archive'])
+          await expect(
+            sheet.getByRole('button', { name, exact: true }),
+          ).toBeInViewport({ ratio: 1 });
+        await expect(last).toBeInViewport({ ratio: 1 });
+        await screenshot(page, info, `phone-memory-graph-sheet-end-${width}`);
         await page.goBack();
         await expect(sheet).toBeHidden();
 
