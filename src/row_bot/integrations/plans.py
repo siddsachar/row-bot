@@ -150,7 +150,7 @@ def _mcp_steps(row: dict, cfg: dict, intent: str) -> tuple[list[dict], dict, dic
     codes = {b["code"] for b in row.get("blockers", [])}
     signed_in = setup["credential_configured"] and "expired" not in codes
     hosted = cfg.get("transport", "stdio") != "stdio"
-    app = facts.app_of(cfg)
+    app = apps.match(facts._mcp_refs(cfg))
     steps = [_step("consent", title="Before you connect")]
     from row_bot.mcp_client import packages
     package = packages.kind(cfg) if not hosted else None
@@ -313,7 +313,7 @@ def settings(row: dict, cfg: dict) -> list[dict]:
     """A connection's declared settings and keys as they are now (keys only as saved or not), for its page."""
     if row["kind"] != "mcp" or row["lifecycle"] == "available" or not cfg:
         return []
-    return _fields(cfg, facts.mcp_setup({"requirements": []}, cfg), facts.app_of(cfg))
+    return _fields(cfg, facts.mcp_setup({"requirements": []}, cfg), apps.match(facts._mcp_refs(cfg)))
 
 
 def plain_http(cfg: dict, fields: list[dict]) -> bool:
@@ -793,8 +793,8 @@ def _run(ctx: Context, record: dict) -> dict:
             return view(record)
         record.update(state="completed", current_step=None,
                       message=record.get("_done_message") or _DONE.get(record["intent"], "Ready to use."))
+        _supersede(ctx, record)  # Before the plan reads as finished: its page reads the app again then.
         _save(record, terminal=True)
-        _supersede(ctx, record)
     except Exception as error:
         # A read that timed out (the MCP Registry, a vendor's metadata) says so instead of "could not finish".
         timed_out = isinstance(error, TimeoutError) or type(error).__name__.endswith("Timeout")
@@ -1194,7 +1194,7 @@ def _save_inputs(ctx: Context, record: dict, step: dict) -> str:
     except inputs.InputError as error:
         key = str(error).partition(":")[2]
         item = next((item for item in declared if item["key"] == key), None)
-        app = facts.app_of(cfg)
+        app = apps.match(facts._mcp_refs(cfg))
         label = _shown(item, (app.name,) if app else ())[0] if item else "a setting"
         problem = inputs.recognised(item or {}).get("problem") or "it isn't a value this app accepts."
         step["message"] = (f"Add {label} to continue." if str(error).startswith("input_required") else
@@ -1365,7 +1365,7 @@ def _sign_in_client(ctx: Context, record: dict, step: dict) -> tuple[dict | None
     step["inputs"] = [
         {"key": "client_id", "label": "Client ID", "secret": False, "required": True, "target": "header", "name": "client_id",
          "template": "", "default": "", "choices": [], "format": "string",
-         "help_url": public_link(source.get("oauth_client_url")) or getattr(facts.app_of(cfg), "docs_url", ""),
+         "help_url": public_link(source.get("oauth_client_url")) or getattr(apps.match(facts._mcp_refs(cfg)), "docs_url", ""),
          "description": f"From an OAuth app you create for Row-Bot. Use {auth.PASTE_CALLBACK} as its callback URL."[:512]},
         {"key": "client_secret", "label": "Client secret", "secret": True, "required": False, "target": "header",
          "name": "client_secret", "template": "", "default": "", "choices": [], "format": "string", "help_url": "",

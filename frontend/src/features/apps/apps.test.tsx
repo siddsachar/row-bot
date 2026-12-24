@@ -1264,6 +1264,89 @@ it('keeps a custom access policy as it is when the person saves without changing
   });
 });
 
+it('offers to set the app up again once Retry cannot settle a change, and that clears the banner', async () => {
+  const saved = {
+    id: 'mcp:notion',
+    installed: true,
+    lifecycle: 'installed' as const,
+  };
+  const stuck = entry({
+    ...saved,
+    readiness: 'attention',
+    blockers: [
+      {
+        code: 'change_unconfirmed',
+        severity: 'blocking',
+        message: '',
+        subject: '',
+      },
+    ],
+    next_action: { kind: 'retry', label: 'Retry' },
+  });
+  const fix = plan({ item_id: 'mcp:notion', intent: 'fix' });
+  let settled = false;
+  const now = () =>
+    detail({
+      entry: settled
+        ? entry({
+            ...saved,
+            readiness: 'ready',
+            next_action: { kind: 'none', label: '' },
+          })
+        : stuck,
+      plan: settled ? null : fix,
+    });
+  const controller = {
+    integrationDetail: vi.fn(async () => now()),
+    settleIntegration: vi.fn(async () => now()),
+    reviewInstallPlan: vi.fn(async () => fix),
+    startInstallPlan: vi.fn(async () => {
+      settled = true;
+      return { ...fix, plan_id: 'b1', state: 'completed' as const };
+    }),
+  };
+  show('/settings/apps/item?id=mcp%3Anotion', controller);
+  await screen.findByText("Row-Bot couldn't confirm your last change.");
+  expect(screen.queryByRole('button', { name: 'Set up again' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  await screen.findByText(
+    "Row-Bot still can't confirm it. Set Notion up again to clear this.",
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Set up again' }));
+  const dialog = await screen.findByRole('dialog');
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Set up again' }));
+  await waitFor(() =>
+    expect(screen.queryByText(/confirm (it|your last change)/i)).toBeNull(),
+  );
+  expect(controller.startInstallPlan).toHaveBeenCalledTimes(1);
+});
+
+it('a setup stuck on a change ends before the app is set up again', async () => {
+  const uncertain = plan({
+    plan_id: 'b1b1b1b1-0000-4000-8000-000000000003',
+    state: 'uncertain',
+  });
+  const calls: string[] = [];
+  const controller = {
+    integrationDetail: vi.fn(async () => detail({ plan: uncertain })),
+    reviewInstallPlan: vi.fn(async () => {
+      calls.push('review');
+      return calls.includes('cancel') ? plan() : uncertain;
+    }),
+    continueInstallPlan: vi.fn(async () => uncertain),
+    cancelInstallPlan: vi.fn(async () => {
+      calls.push('cancel');
+      return { ...uncertain, state: 'cancelled' as const };
+    }),
+  };
+  show('/settings/apps/item?id=mcp%3Acurated%3Anotion', controller);
+  await screen.findByText("Row-Bot couldn't confirm your last change.");
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Set up again' }));
+  expect(await screen.findByRole('dialog')).toBeVisible();
+  expect(calls).toEqual(['review', 'cancel', 'review']);
+});
+
 it('checks an unfinished change again when no plan owns it, and never starts a new one', async () => {
   const stuck = entry({
     id: 'plugin:kit',
@@ -1436,7 +1519,7 @@ it('after an abandoned sign-in, Retry leads back to one clear way to finish conn
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   expect(
     await screen.findByText(
-      "Row-Bot still can't confirm your last change. Try again in a minute.",
+      "Row-Bot still can't confirm it. Set Sentry up again to clear this.",
     ),
   ).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
