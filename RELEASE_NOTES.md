@@ -62,6 +62,11 @@ one chat can run a whole project.
   documents you had removed, or keep one you removed afterwards. If you use the wiki vault and rebuilt the document
   index before 5.6, rebuild it once more: documents you removed since then leave search.
 
+### Chats, Tools And Answers
+
+- **Row-Bot links to your other chats** - ask it to find a chat, and its answer has a link that opens it, under the
+  chat's current name. In chat apps, emails and exports, the name stands there instead.
+
 ### Apps
 
 - **Old app sign-ins leave your keychain** - signing in to an app again replaces its earlier sign-in. The earlier one

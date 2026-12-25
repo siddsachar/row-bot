@@ -830,6 +830,14 @@ def incognito_thread_ids() -> set[str]:
         return {str(row[0]) for row in conn.execute("SELECT thread_id FROM thread_meta WHERE incognito <> 0")}
 
 
+def thread_ids_being_deleted() -> set[str]:
+    """Conversations the person deleted while Undo is still on offer."""
+    _ensure_thread_db()
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        return {str(row[0]) for row in conn.execute(
+            "SELECT thread_id FROM thread_meta WHERE COALESCE(deleted_at, '') <> ''")}
+
+
 def set_thread_incognito(thread_id: str, incognito: bool) -> IncognitoState:
     """Turn incognito on or off for a conversation.
 

@@ -187,7 +187,7 @@ def channel_words(text: str) -> str:
     """In-app links as words for a chat app, where nothing in Row-Bot can open them.
 
     ``[Dream Cycle](/settings/knowledge#dream-cycle)`` → "Dream Cycle (Settings › Memory & documents)";
-    a guide becomes its public page; a Home tab keeps its name.
+    a guide becomes its public page; a Home tab or another chat keeps its name.
     """
 
     def words(match: re.Match[str]) -> str:
@@ -203,4 +203,6 @@ def channel_words(text: str) -> str:
             return label
         return f"{label} (Settings › {title})"
 
-    return _IN_APP_LINK.sub(words, text)
+    from row_bot.chat_links import as_words
+
+    return _IN_APP_LINK.sub(words, as_words(text))

@@ -167,10 +167,11 @@ def origin() -> Origin:
 
 
 def resolve(target: str, *, exclude: str = "") -> str:
-    """A conversation by its id, or by its name when exactly one has it (workflows' conversations too)."""
+    """A conversation by its id, its link, or its name when exactly one has it (workflows' conversations too)."""
     from row_bot import threads
+    from row_bot.chat_links import linked_id
 
-    given = str(target or "").strip()
+    given = linked_id(target) or str(target or "").strip()
     if not given:
         raise LinkError("Name the conversation to send to.")
     if given == exclude:
@@ -178,7 +179,8 @@ def resolve(target: str, *, exclude: str = "") -> str:
     threads._ensure_thread_db()
     with closing(sqlite3.connect(threads.DB_PATH)) as conn:
         rows = conn.execute("SELECT thread_id FROM thread_meta WHERE (thread_id = ? OR lower(name) = lower(?)) "
-                            "AND COALESCE(thread_type, '') NOT IN ('agent_child', 'proactive')", (given, given)).fetchall()
+                            "AND COALESCE(thread_type, '') NOT IN ('agent_child', 'proactive') "
+                            "AND COALESCE(deleted_at, '') = ''", (given, given)).fetchall()
     found = [str(row[0]) for row in rows]
     if given in found:
         return given
@@ -440,7 +442,7 @@ def send(target: str, message: str, *, reply: bool = True, when: Literal["now", 
     source = origin()
     message = _clean(message, _MESSAGE_CHARS, "a message")
     target_id = resolve(target, exclude=source.conversation_id)
-    if _private(source.conversation_id, target_id):
+    if is_private_to(source.conversation_id, target_id):
         raise LinkError(f"“{_name(target_id)}” is incognito. What's in an incognito chat stays in it, so other "
                         "chats can't read it or write to it: only the person writes there.")
     if when == "next_run":
@@ -462,7 +464,7 @@ def send(target: str, message: str, *, reply: bool = True, when: Literal["now", 
             + (" Its reply comes back here as a message." if reply else " No reply comes back."))
 
 
-def _private(conversation_id: str, target_id: str) -> bool:
+def is_private_to(conversation_id: str, target_id: str) -> bool:
     """Whether another conversation is incognito and neither started the other."""
     from row_bot.threads import incognito_state
 
@@ -476,7 +478,7 @@ def read(target: str, messages: int = 6) -> str:
     source = origin()
     target_id = resolve(target, exclude=source.conversation_id)
     return coordinated_chats.read(_service(), target_id, _name(target_id), messages,
-                                  private=_private(source.conversation_id, target_id),
+                                  private=is_private_to(source.conversation_id, target_id),
                                   own=started_from([target_id]).get(target_id) == source.conversation_id)
 
 

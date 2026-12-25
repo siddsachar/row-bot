@@ -74,6 +74,9 @@ def _start(title: str, message: str, mode: str = "fresh", report: bool = True, p
         next_step = ("It's working now. " + ("Its result comes back here as a message: don't wait or check for it. "
                                              if report else "Nothing comes back from it. ")
                      + "Carry on here, or end your turn.")
+    from row_bot.chat_links import link
+
+    opens = {"link": link(card["conversation_id"], card["title"])} if card["conversation_id"] else {}
     copy = {}
     if own_copy:  # Where the person finds the work.
         from row_bot.developer.worktrees import get_worktree_for_thread
@@ -81,7 +84,7 @@ def _start(title: str, message: str, mode: str = "fresh", report: bool = True, p
         made = get_worktree_for_thread(card["conversation_id"]) or {}
         copy = {"own_copy": {"folder": made.get("worktree_path"), "branch": made.get("branch_name")}}
     return _json({"ok": True, "kind": "linked_conversation", "link_id": card["link_id"], "title": card["title"],
-                  "conversation_id": card["conversation_id"], "state": card["state"], "proposed": card["proposed"], **copy,
+                  "conversation_id": card["conversation_id"], "state": card["state"], "proposed": card["proposed"], **opens, **copy,
                   "display_summary": ("Proposed: " if card["proposed"] else "Started: ") + card["title"],
                   "next": next_step})
 
@@ -121,6 +124,7 @@ def _stop(conversation: str, why: str = "") -> str:
 
 def _links() -> str:
     from row_bot import linked_conversations as linked
+    from row_bot.chat_links import link
     from row_bot.coordinated_chats import state_words
 
     try:
@@ -137,7 +141,7 @@ def _links() -> str:
         if not card["conversation_id"]:
             lines.append(f"- {card['title']}: {words[card['state']]}")
             continue
-        lines.append(f"- {card['title']} (id {card['conversation_id']}): {state_words(card)}"
+        lines.append(f"- {link(card['conversation_id'], card['title'])}: {state_words(card)}"
                      + (f". Last said there: {card['last']}" if card["last"] else ""))
     return "\n".join(lines)
 
