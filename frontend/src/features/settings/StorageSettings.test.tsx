@@ -402,14 +402,14 @@ it('asks about two set-aside copies as them', async () => {
 
 const LEASE = {
   copy_id: '0123456789abcdef0123456789abcdef',
-  words: 'Lease.pdf · removed document',
+  words: 'Lease.pdf',
   size_bytes: 4_000_000,
   deleted_on: '2027-01-23',
 };
 const BUDGET = {
   ...LEASE,
   copy_id: 'fedcba9876543210fedcba9876543210',
-  words: 'Old budget.xlsx · removed document',
+  words: 'Old budget.xlsx',
   size_bytes: 6_000_000,
 };
 
@@ -447,9 +447,7 @@ it.each([false, true])(
     if (beforeUpdate) expect(removed).toHaveTextContent(words);
     else expect(removed).not.toHaveTextContent(words);
     const [lease, budget] = within(removed).getAllByRole('listitem');
-    expect(lease).toHaveTextContent(
-      `Lease.pdf · removed document · 4 MBDeleted on ${DELETED_ON}`,
-    );
+    expect(lease).toHaveTextContent(`Lease.pdf · 4 MBDeleted on ${DELETED_ON}`);
     expect(budget).not.toHaveTextContent('Deleted on');
     expect(screen.queryByText(/Nothing else to set aside/)).toBeNull();
   },

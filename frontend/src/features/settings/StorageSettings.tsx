@@ -842,7 +842,7 @@ function RemovedCopies({
       <ul className="storage-copy-list">
         {copies.map((item) => (
           <li key={item.copy_id}>
-            <div className="storage-held-item">
+            <div className="storage-held-item storage-removed-item">
               <span>
                 {item.words} · {diskWords(item.size_bytes)}
                 {item.deleted_on && (

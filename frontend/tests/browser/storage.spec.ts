@@ -173,7 +173,7 @@ test('document processing copies are set aside for 30 days and can be put back',
   );
   const budget = removed
     .getByRole('listitem')
-    .filter({ hasText: 'old-budget.xlsx · removed document · 4 MB' });
+    .filter({ hasText: 'old-budget.xlsx · 4 MB' });
   await expect(budget).toContainText(/Deleted on \d+ \w+ \d{4}/);
   await check.scrollIntoViewIfNeeded();
   await shoot(page, info, 'storage-document-copies-check');

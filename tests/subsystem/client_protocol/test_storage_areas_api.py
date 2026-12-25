@@ -200,7 +200,7 @@ def test_document_processing_copies_are_set_aside_then_put_back_or_deleted(folde
         assert [(item["kind"], item["words"], item["size_bytes"]) for item in plan["goes"]] == [
             ("finished", "1 processing copy of a finished document", 300)]
         assert [(item["copy_id"], item["words"], item["size_bytes"]) for item in plan["removed"]] == [
-            (recovery.name, "Lease.pdf · removed document", 50)]
+            (recovery.name, "Lease.pdf", 50)]
         assert plan["removed_bytes"] == 50 and plan["removed"][0]["deleted_on"] == plan["deleted_on"]
         assert plan["removed_before_update"] is False
 

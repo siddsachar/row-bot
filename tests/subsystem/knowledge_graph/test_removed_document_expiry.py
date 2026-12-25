@@ -30,7 +30,7 @@ def test_remove_dates_its_copy_and_only_that_document_goes(stack, monkeypatch):
     assert result["status"] == "complete", result["failures"]
     (source,) = _sources(result)
     (copy,) = removed_copies.kept()
-    assert (copy.copy_id, copy.words) == (result["removal_id"], "Lease.txt · removed document")
+    assert (copy.copy_id, copy.words) == (result["removal_id"], "Lease.txt")
 
     _expire(monkeypatch, 29.9)
     assert source.read_bytes() == doc["content"]
@@ -53,7 +53,7 @@ def test_remove_all_dates_every_copy_and_the_earlier_index(stack, monkeypatch):
     result = docs.clear_documents_details()
     assert result["status"] == "complete", result["failures"]
     assert sorted(copy.words for copy in removed_copies.kept()) == [
-        "Earlier search index", "One.txt · removed document", "Two.txt · removed document"]
+        "Earlier search index", "One.txt", "Two.txt"]
     index = docs.VECTOR_STORE_DIR.with_name(f"{docs.VECTOR_STORE_DIR.name}.retired-{result['removal_id']}")
     assert (index / "data").is_file()
     _expire(monkeypatch, 30.1)

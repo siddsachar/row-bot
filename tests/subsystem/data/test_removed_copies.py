@@ -88,7 +88,7 @@ def test_a_removed_documents_copy_goes_after_30_days(kept):
     removed_copies.keep(source.parent.name)
 
     (copy,) = removed_copies.kept()
-    assert (copy.words, copy.size, copy.deleted_on) == ("Lease.pdf · removed document", 40, "2027-01-23")
+    assert (copy.words, copy.size, copy.deleted_on) == ("Lease.pdf", 40, "2027-01-23")
     assert not copy.before_update
 
     clock[0] = START + 30 * DAY - 60
@@ -116,7 +116,7 @@ def test_copies_an_earlier_version_kept_start_their_30_days_at_the_update(kept):
     assert plan["removed_before_update"] and plan["removed_bytes"] == 40 + 4 * 60 and plan["goes"] == []
     assert {item["deleted_on"] for item in plan["removed"]} == {"2027-01-23"}
     assert sorted(item["words"] for item in plan["removed"]) == ["Earlier search index"] * 4 + [
-        "Lease.pdf · removed document"]
+        "Lease.pdf"]
 
     clock[0] = START + 29 * DAY
     later = _source(service, name="Later.txt")

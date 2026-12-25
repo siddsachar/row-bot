@@ -4707,6 +4707,15 @@ a.settings-row-open:hover {
   justify-content: space-between;
   gap: var(--space-2);
 }
+/* A document's name takes the line, and its button goes under it when it's narrow. */
+.storage-removed-item {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.storage-removed-item > span {
+  flex: 1 1 14rem;
+  overflow-wrap: anywhere;
+}
 .storage-free-up .button {
   white-space: nowrap;
   flex-shrink: 0;

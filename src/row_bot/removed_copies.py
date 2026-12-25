@@ -275,7 +275,7 @@ def kept() -> list[Copy]:
             continue
         name = held.get("name")
         words = ("Earlier search index" if _INDEX.fullmatch(copy_id)
-                 else f"{document_copies._shown(name)} · removed document" if isinstance(name, str) and name
+                 else document_copies._shown(name) if isinstance(name, str) and name
                  else "Removed document")
         far = kept_copies.is_far_ahead(held)
         found.append((until, Copy(copy_id, words, document_copies._size(place),
