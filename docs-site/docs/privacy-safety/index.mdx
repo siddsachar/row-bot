@@ -104,6 +104,8 @@ The ID and its deletion secret are kept in `install_count.json` in the Row-Bot d
 
 Enter credentials only on the relevant Settings page or in the provider sign-in flow. Row-Bot stores secrets in the operating system key store when available and keeps local metadata for status and diagnostics. An explicitly configured server deployment can use a read-only external master-key file to encrypt owner-entered secrets in its persistent data directory; see [Docker And VPS Operations](/docs/operations/docker#read-only-secret-files).
 
+When you sign in to an app again, Row-Bot deletes the sign-in it replaced from the key store. If one was left behind, because Row-Bot closed at that moment for example, Row-Bot deletes it the next time it starts. It leaves a sign-in that an app, an unfinished setup, a kept copy of your settings or a profile set aside by a restore still uses, and a sign-in you kept when you removed its app. It looks only at app sign-ins it saved itself, does this on this computer, and never asks you to unlock the key store for it. The log says only how many it deleted.
+
 If a hosting service runs Row-Bot for you, read [What Your Host Can See](/docs/privacy-safety/what-your-host-can-see).
 
 ## Remote Access
