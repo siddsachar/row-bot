@@ -398,7 +398,8 @@ test('on a phone an ended watch becomes a workflow in the chat: a sheet says wha
   await expect(
     made.getByRole('switch', { name: 'Turn on workflow: Watch: CI on PR 590' }),
   ).not.toBeChecked();
-  await page.keyboard.press('Escape');
+  await made.getByRole('button', { name: 'Close dialog' }).click();
+  await expect(made).toHaveCount(0);
   await expect(
     page
       .getByRole('list', { name: 'Workflows' })
