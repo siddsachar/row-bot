@@ -1,4 +1,11 @@
-import { Fragment, useEffect, useId, useRef, useState } from 'react';
+import {
+  Fragment,
+  type MouseEvent as ReactMouseEvent,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ChevronLeft,
@@ -232,6 +239,7 @@ function PhoneRow({
   checked,
   busy,
   onToggle,
+  onOpen,
   actions,
   project,
 }: {
@@ -241,6 +249,7 @@ function PhoneRow({
   checked: boolean;
   busy: boolean;
   onToggle: () => void;
+  onOpen: (event: ReactMouseEvent) => void;
   actions: MenuAction[];
   /** The project it is in, when the list shows more than that project. */
   project?: ProjectView;
@@ -316,7 +325,10 @@ function PhoneRow({
           className="phone-row-main"
           to={`/conversations/${encodeURIComponent(row.id)}`}
           onClick={(event) => {
-            if (!longPressed.current) return;
+            if (!longPressed.current) {
+              onOpen(event);
+              return;
+            }
             longPressed.current = false;
             event.preventDefault();
           }}
@@ -515,6 +527,16 @@ export default function ConversationLibrary({
   const allPinned =
     selectedRows.length > 0 && selectedRows.every((row) => row.pinned);
   const searching = Boolean(searchedFor) && hasSearch;
+
+  // Asks for the chat on the press itself, not once its page has been drawn.
+  // A press that opens a tab or a window of its own leaves this one alone.
+  function openNow(event: ReactMouseEvent, id: string) {
+    if (
+      event.button === 0 &&
+      !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+    )
+      void controller.showConversation(id);
+  }
 
   // A tick toggles one row; Shift extends from the last ticked row to this
   // one, setting the whole range the way this row goes.
@@ -1475,6 +1497,7 @@ export default function ConversationLibrary({
                             checked={selected.has(row.id)}
                             busy={Boolean(busy)}
                             onToggle={() => toggle(row.id, false)}
+                            onOpen={(event) => openNow(event, row.id)}
                             actions={rowActions(row)}
                             project={
                               row.project_id !== project
@@ -1519,6 +1542,7 @@ export default function ConversationLibrary({
                           <Link
                             className="library-row-link"
                             to={`/conversations/${encodeURIComponent(row.id)}`}
+                            onClick={(event) => openNow(event, row.id)}
                             onKeyDown={(event) => {
                               // Space ticks the focused row (Enter opens it).
                               if (event.key !== ' ' || busy) return;
