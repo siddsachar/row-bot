@@ -14,7 +14,7 @@ from tests.subsystem.computer_use.conftest import Turn
 from tests.subsystem.computer_use.test_new_windows import click
 from tests.subsystem.computer_use.test_task_suite import questions_asked
 
-pytestmark = [pytest.mark.subsystem]
+pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
 
 LONG = "Thanks for lunch today. " * 20
 
