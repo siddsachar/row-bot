@@ -13524,6 +13524,7 @@ def create_router(
                 "rule_eligible",
                 "reviewer_reason",
                 "question",
+                "approve_verb",
                 "questions",
                 "memory_text",
                 "folder",

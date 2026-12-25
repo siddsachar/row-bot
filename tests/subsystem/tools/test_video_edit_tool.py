@@ -415,7 +415,7 @@ def test_without_ffmpeg_the_edit_asks_to_download_it_first_and_shows_the_downloa
     result = studio.edit(inputs=["demo.mp4"], steps=[{"op": "trim", "end": 3}])
 
     [asked] = studio.asked
-    assert asked["question"] == "Video editing needs ffmpeg (about 30 MB) from PyPI. Download it now?"
+    assert asked["question"] == "To edit videos, Row-Bot needs a one-time 30 MB video tool download."
     assert result.startswith("Approval: asked; approved by you\nVideo edit edit-")
     assert "getting ffmpeg, 12 MB of 30 MB" in result
     edit = studio.edits.get(_edit_id(result))
