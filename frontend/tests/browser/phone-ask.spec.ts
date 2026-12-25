@@ -15,8 +15,11 @@ const said = (page: Page, text: string) =>
   page.getByRole('article', { name: 'You message' }).filter({ hasText: text });
 const chatId = (page: Page) =>
   new URL(page.url()).pathname.split('/').at(-1) ?? '';
-/** `GET` lists the chats and `POST` makes one. */
+/** The lists of chats. */
 const chats = (url: URL) => url.pathname === '/api/v1/conversations';
+/** Where a new chat is made. */
+const newChats = (url: URL) =>
+  url.pathname === '/api/v1/conversations/commands';
 
 async function openHome(page: Page) {
   await page.goto('/app-v2/');
@@ -49,7 +52,7 @@ async function newChatAnswer(page: Page) {
   let made!: (id: string) => void;
   const chat = new Promise<string>((resolve) => (made = resolve));
   let used = false;
-  await page.route(chats, async (route) => {
+  await page.route(newChats, async (route) => {
     if (used || route.request().method() !== 'POST') return route.fallback();
     used = true;
     const response = await route.fetch();
@@ -77,6 +80,20 @@ async function chatLists(page: Page) {
     await route.fulfill({ response });
   });
   return { freeze: () => void (frozen = true) };
+}
+
+/** The browser's own line about each answer cut off here on purpose. */
+function expectCutOff(info: TestInfo, fixture: string) {
+  info.annotations.push({
+    type: 'expected-console-error',
+    description: JSON.stringify({
+      owner: 'phone-ask',
+      fixture,
+      signature: 'Failed to load resource: net::ERR_FAILED',
+      count: 1,
+      upTo: true,
+    }),
+  });
 }
 
 async function looks(page: Page, info: TestInfo, name: string) {
@@ -152,7 +169,9 @@ test.describe(PHONES[0].name, () => {
     await tapPath(page, ['Chats']);
     slow.answer();
 
-    const notice = page.getByText('Row-Bot is answering in a new chat');
+    const notice = page.getByText('Row-Bot is answering in a new chat', {
+      exact: true,
+    });
     await expect(notice).toBeVisible();
     await looks(page, info, 'phone-ask-answered-elsewhere');
     await expect(page).toHaveURL(/\/library/);
@@ -170,6 +189,7 @@ test.describe(PHONES[0].name, () => {
     const lost = await newChatAnswer(page);
     await askFromHome(page, QUESTION);
     const own = await lost.chat;
+    expectCutOff(info, 'the new chat’s lost answer');
     lost.answer(true);
 
     const line = page
@@ -190,7 +210,8 @@ test.describe(PHONES[0].name, () => {
 
   test('what is written in Home’s box and in a chat Row-Bot can’t be reached from survives the app closing', async ({
     page,
-  }) => {
+  }, info) => {
+    expectCutOff(info, 'the draft that can’t be saved');
     await openHome(page);
     await ask(page).fill('Half a thought');
     await tapPath(page, ['Chats', 'New chat']);
