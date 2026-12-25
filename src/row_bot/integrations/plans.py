@@ -184,7 +184,8 @@ def _mcp_steps(row: dict, cfg: dict, intent: str) -> tuple[list[dict], dict, dic
     if fields:
         done = (not (setup["auth_mode"] == "api_key" and not signed_in) and not setup["inputs_missing"]
                 and (signed_in or not inputs.places(cfg)))
-        if done and not signed_in and any(f["secret"] for f in fields) and row["lifecycle"] == "available":
+        if done and not signed_in and any(f["secret"] for f in fields) and (row["lifecycle"] == "available"
+                                                                            or intent == "fix" and _unseen(cfg, setup)):
             done = False  # A key it can do without is still offered once, while connecting.
         steps.append(_step("inputs", "done" if done else "pending",
                            "Add your key" if all(f["secret"] for f in fields) else "Add your settings", inputs=fields,
@@ -247,6 +248,10 @@ def _mcp_steps(row: dict, cfg: dict, intent: str) -> tuple[list[dict], dict, dic
                # What its sign-in can allow, in the reviewed way's words: agreed to before signing in.
                "permissions": permissions.offered(cfg) if choosing else [],
                "makes": intent != "access" and not signed and permissions.makes(cfg)}
+    if choosing and (cfg.get("auth") or {}).get("mode") == "oauth" and cfg["auth"].get("credential_ref"):
+        asked = permissions.asked_reads_only(cfg)
+        consent["signed_before"] = {"reads_only": cfg["auth"].get("read_only") is True if asked is None else asked,
+                                    "spends": [item["name"] for item in consent["permissions"] if item["name"] in permissions.ticked(cfg)]}
     if setup["package_required"] and any(s["type"] == "runtime" and s["state"] == "pending" for s in steps):
         # Fetched while the package is checked, before its own review: so it is said here, before anything starts.
         if python := packages.python_download(cfg):
@@ -315,6 +320,13 @@ def _fields(cfg: dict, setup: dict, app: apps.App | None) -> list[dict]:
                       "description": description, "format": item.get("format", "string"),
                       "saved": item["secret"] and stored})
     return found[:32]
+
+
+def _unseen(cfg: dict, setup: dict) -> bool:
+    """Whether an earlier setup stopped before its settings were ever saved: Redis would then use this computer's own
+    address, which nobody was shown."""
+    return (not cfg.get("input_values") and not setup["catalog_accepted"]
+            and any(not item["secret"] for item in setup["inputs"]))
 
 
 def _shown(item: dict, keep: tuple[str, ...]) -> tuple[str, str]:
@@ -567,7 +579,7 @@ def start(ctx: Context, row: dict, reference: dict, *, digest: str, intent: str 
     if plan["intent"] in _DONE:
         reference.update(source_url=row["source_url"], pin=row["pin"], lifecycle=row["lifecycle"],
                          identity=row["canonical_identity"])
-    plan_id = plan_id or str(uuid4())
+    plan_id, chosen = plan_id or str(uuid4()), preset
     if plan["intent"] in _KEEPS_STATE and not preset:
         current = next(s["access"]["preset"] for s in plan["steps"] if s["type"] == "access")
         # Set tool by tool: those stay, and this is for new ones, within what its sign-in was made for.
@@ -577,7 +589,7 @@ def start(ctx: Context, row: dict, reference: dict, *, digest: str, intent: str 
         preset = "read_only"  # Chosen when signing in: more than that couldn't be accepted with this sign-in.
     record = {**plan, "plan_id": plan_id, "owner": ctx.owner_id, "state": "running", "preset": preset or presets.DEFAULT,
               "_keep_off": plan["intent"] in _KEEPS_STATE and row["lifecycle"] != "installed",
-              "_spends": sorted(set(spends or ())), "overrides": _overrides(overrides), "reference": {k: v for k, v in reference.items() if k != "cfg"},
+              "_chose": bool(chosen), "_spends": sorted(set(spends or ())), "overrides": _overrides(overrides), "reference": {k: v for k, v in reference.items() if k != "cfg"},
               "target": None if target in (None, {"kind": "standalone"}) else target,
               "server_id": row["owner_ref"] if row["kind"] == "mcp" and installed else None, "_commands": {},
               # Agreed to let chats use apps (half of "Use apps"): only while its settings stay as they were (B308).
@@ -1228,7 +1240,7 @@ def _save_inputs(ctx: Context, record: dict, step: dict) -> str:
                                                     and not setup["credential_configured"])):
         step["message"] = "Paste your key to continue." if record["intent"] != "settings" else "Enter each key again to replace them."
         return "inputs"
-    if record["intent"] == "connect" and not given and not record.get("_offered"):
+    if (record["intent"] == "connect" or record["intent"] == "fix" and _unseen(cfg, setup)) and not given and not record.get("_offered"):
         # Defaults would do (a Redis on this computer with no password), but only the person knows whether they are right.
         record["_offered"] = True
         step["message"] = "Check these settings, then continue."
@@ -1325,10 +1337,10 @@ def _mcp_sign_in(ctx: Context, record: dict, step: dict) -> str:
     # again asks for what that one asked for, never less: it may have been given less, or be set to look things up.
     asked = permissions.asked_reads_only(_saved(record["target"], record["server_id"])[1]) if record["intent"] == "sign_in" else None
     read_only = step["type"] == "sign_in" and (
-        asked if asked is not None else record["preset"] == "read_only" or _limited(record))
-    # Permissions that use credits: those ticked now, and those its last sign-in to look things up had.
-    also = tuple(sorted({*record.get("_spends", []), *permissions.ticked(
-        _saved(record["target"], record["server_id"])[1])})) if read_only else ()
+        asked if asked is not None else record["preset"] == "read_only" or not record.get("_chose") and _limited(record))
+    # Permissions that use credits: those ticked now; with nothing chosen now, those its last sign-in had.
+    also = tuple(sorted({*record.get("_spends", []), *([] if record.get("_chose") else permissions.ticked(
+        _saved(record["target"], record["server_id"])[1]))})) if read_only else ()
     record[key] = str(uuid4())
     _save(record)
     result = execute_auth(owner_id=ctx.owner_id, command_id=record[key], server_id=record["server_id"],

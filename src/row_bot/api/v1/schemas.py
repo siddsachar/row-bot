@@ -13579,7 +13579,8 @@ class PlanPermission(WireModel):
 
     name: str = Field(max_length=256)
     label: str = Field(max_length=128)
-    kind: Literal["reads", "changes", "spends"]
+    # ``account``: only about signing in (who you are, staying signed in), so it lets the app read nothing.
+    kind: Literal["reads", "changes", "spends", "account"]
 
 
 class AppPermission(WireModel):
@@ -13592,6 +13593,13 @@ class PlanSignedIn(WireModel):
 
     allowed: list[AppPermission] = Field(max_length=200)
     limited: bool
+
+
+class PlanSignedBefore(WireModel):
+    """What the person chose for the sign-in that ended: signing in again starts from it, never from less."""
+
+    reads_only: bool
+    spends: list[str] = Field(max_length=64)
 
 
 class PlanConsent(WireModel):
@@ -13608,6 +13616,7 @@ class PlanConsent(WireModel):
     makes: bool = False
     # Signed in already: what to allow was chosen then, so the sheet shows it instead of asking.
     signed_in: PlanSignedIn | None = None
+    signed_before: PlanSignedBefore | None = None
 
 
 class InstallPlan(WireModel):
