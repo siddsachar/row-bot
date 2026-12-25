@@ -212,6 +212,11 @@ test('document processing copies are set aside for 30 days and can be put back',
   await expect(
     removed.getByRole('listitem').filter({ hasText: 'Lease for the shop' }),
   ).toHaveCount(1);
+  // Its copy in the wiki vault was edited since: that one is the person's.
+  await expect(check).toContainText(
+    /You edited a copy in your wiki vault, so it stays there: raw\/\.row-bot-retired\/[a-f0-9]{32}\/old-budget-0123456789\.xlsx/,
+  );
+  await shoot(page, info, 'storage-removed-documents-edited');
 });
 
 // Settings › Voice › Advanced › Voice models (L3-3: S10): each downloaded

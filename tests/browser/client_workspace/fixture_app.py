@@ -11946,20 +11946,22 @@ def l33_leftovers(state: str, x_fixture_token: str = Header(default="")) -> dict
 @app.post("/__r11_fixture/document-copies/{state}")
 def r11_document_copies(state: str, x_fixture_token: str = Header(default="")) -> dict:
     """R11: ``old``: a finished document's 6 MB processing copy, and what Row-Bot keeps of two removed documents
-    (4 MB each), one from before the update. ``clear``: none, and nothing set aside. Either way the page's sizes are
+    (4 MB each), one from before the update, the other with a copy in the wiki vault the person edited. ``clear``: none, and nothing set aside. Either way the page's sizes are
     summed again."""
     predecessor._authorize(x_fixture_token)
     import hashlib
     import json
     import shutil
 
-    from row_bot import document_copies, kept_copies, removed_copies, storage_areas
+    from row_bot import document_copies, kept_copies, removed_copies, storage_areas, wiki_vault
     from row_bot.document_jobs import DocumentJobService
 
     service = DocumentJobService()
     job_id = "a1" * 16
     removals = {"b1" * 16: "old-budget.xlsx", "b2" * 16: "Lease for the shop on the corner, signed copy 2024.pdf"}
     records = kept_copies.folder(kept_copies.DOCUMENT_REMOVALS)
+    edited = "b1" * 16
+    in_vault = wiki_vault.get_vault_path() / "raw" / ".row-bot-retired" / edited
     # The document's own saved source: without it, its processing copy may be the last one and stays.
     source, content = service.root / "completed" / job_id / "field-guide.pdf", b"%PDF-1"
     content_sha256 = hashlib.sha256(content).hexdigest()
@@ -11971,10 +11973,11 @@ def r11_document_copies(state: str, x_fixture_token: str = Header(default="")) -
         conn.commit()
     conn.close()
     for folder in (service.root / "work" / job_id, *(service.root / "retired" / item for item in removals),
-                   source.parent, document_copies.held_root()):
+                   source.parent, document_copies.held_root(), in_vault):
         shutil.rmtree(folder, ignore_errors=True)
     for removal_id in removals:
         (records / f"{removal_id}.json").unlink(missing_ok=True)
+        (records / f"vault-{removal_id}.json").unlink(missing_ok=True)
     if state == "old":
         now = "2026-12-01T00:00:00+00:00"
         with service._connect() as conn:
@@ -11994,8 +11997,11 @@ def r11_document_copies(state: str, x_fixture_token: str = Header(default="")) -
                 conn.execute("INSERT INTO document_removals (id,target,snapshot,result,created_at,updated_at) "
                              "VALUES (?,?,?,?,?,?)",
                              (removal_id, "c1" * 16,
-                              json.dumps({"record": {"original_name": name, "stored_name": stored}}),
-                              json.dumps({"status": "complete"}), now, now))
+                              json.dumps({"record": {"original_name": name, "stored_name": stored,
+                                                     "content_sha256": hashlib.sha256(b"d" * 4_000_000).hexdigest()}}),
+                              json.dumps({"status": "complete", "retained_copies": [
+                                  {"kind": "raw_copy", "path": str(in_vault / stored)}] if removal_id == edited else []}),
+                              now, now))
                 kept = service.root / "retired" / removal_id / stored
                 kept.parent.mkdir(parents=True, exist_ok=True)
                 kept.write_bytes(b"d" * 4_000_000)
@@ -12006,8 +12012,11 @@ def r11_document_copies(state: str, x_fixture_token: str = Header(default="")) -
         work = service.root / "work" / job_id
         work.mkdir(parents=True, exist_ok=True)
         (work / f"source-{'a' * 64}.pdf").write_bytes(b"d" * 6_000_000)
+        in_vault.mkdir(parents=True)
+        (in_vault / "old-budget-0123456789.xlsx").write_bytes(b"d" * 4_000_000)
         for removal_id in removals:
             removed_copies.keep(removal_id)
+        (in_vault / "old-budget-0123456789.xlsx").write_bytes(b"Edited by the person after the removal")
         earlier = records / f"{'b2' * 16}.json"
         kept_copies.write(earlier, {**kept_copies.read(earlier), "before_update": True})
     elif state != "clear":
