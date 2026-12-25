@@ -10,13 +10,14 @@ waits. It stops by itself if the data folder changes under it.
 """
 from __future__ import annotations
 
-import logging
 import os
 import threading
 import time
 from collections.abc import Callable
 
-logger = logging.getLogger(__name__)
+from row_bot.log_redaction import memory_logger
+
+logger = memory_logger(__name__)
 
 BACKOFF_SECONDS = (60.0, 120.0, 240.0, 480.0, 900.0)
 
