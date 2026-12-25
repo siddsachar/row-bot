@@ -294,6 +294,33 @@ for (const phone of PHONES)
       await screenshot(page, info, `phone-settings-devices-${width}`);
     });
 
+    test('a sheet’s title and the words under it clear its handle', async ({
+      page,
+    }, info) => {
+      await page.goto('/app-v2/settings/access#editors');
+      await page
+        .getByRole('button', { name: 'Connect an editor', exact: true })
+        .tap();
+      const sheet = page.getByRole('dialog', { name: 'Connect an editor' });
+      await expect(sheet).toBeVisible();
+      await expect(
+        sheet.getByText('Row-Bot makes the editor its own key'),
+      ).toBeVisible();
+      // Measured against the sheet itself, which may still be sliding up.
+      const gap = await sheet.evaluate(
+        (element) =>
+          element.querySelector('.dialog-title')!.getBoundingClientRect().top -
+          element.getBoundingClientRect().top,
+      );
+      expect(gap).toBeGreaterThanOrEqual(12);
+      await assertNoOverflow(page);
+      await screenshot(
+        page,
+        info,
+        `phone-settings-sheet-${phone.use.viewport.width}`,
+      );
+    });
+
     test('deep links open their page with ‹ back to its list, and Home’s card leads to This phone', async ({
       page,
     }) => {

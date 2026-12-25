@@ -613,10 +613,14 @@ export function useProjectActions() {
   ) =>
     overlay.open({
       title: `Delete '${project.name}'?`,
-      description:
-        project.chat_count > 0
-          ? `It holds ${plural(project.chat_count, 'chat')}.`
-          : 'It holds no chats.',
+      // Its chats are the choice below; this is what happens to the rest.
+      description: [
+        project.chat_count > 0 ? '' : 'It holds no chats.',
+        project.instructions ? 'Its instructions go with it.' : '',
+        'Its documents stay in Knowledge, and what Row-Bot learned here becomes general memory.',
+      ]
+        .filter(Boolean)
+        .join(' '),
       kind: 'dialog',
       returnFocusTo: opener,
       content: (

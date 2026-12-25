@@ -373,12 +373,24 @@ def test_a_headless_run_ends_only_once_its_recordings_video_is_saved(chat, monke
                                                                               slow):
     """``row-bot run`` ended its process while the video of a recording its turn left running was being saved."""
     from row_bot.application import attachments
+    from row_bot.headless import run as run_module
 
     save, saving = attachments.register_attachment, threading.Event()
+    say, said = run_module._say, threading.Event()
+
+    def tell(line: str) -> None:
+        say(line)
+        said.set()
+
+    def take_a_moment() -> None:
+        """Until the run has said it waits, however slow the machine, then a moment more: a run that didn't wait
+        would end first."""
+        said.wait(10)
+        threading.Event().wait(0.3)
 
     def slowly(*args, **fields):
         saving.set()
-        threading.Event().wait(0.3)
+        take_a_moment()
         return save(*args, **fields)
 
     class Slow(_Capture):
@@ -387,7 +399,7 @@ def test_a_headless_run_ends_only_once_its_recordings_video_is_saved(chat, monke
         def request_stop(self, reason: str) -> None:
             def end() -> None:
                 if slow == "its last frames":
-                    threading.Event().wait(0.3)
+                    take_a_moment()
                 finish(self, reason)
 
             # The turn's end asks, then the run's: as in the real recorders, one thread writes the video, once.
@@ -397,6 +409,7 @@ def test_a_headless_run_ends_only_once_its_recordings_video_is_saved(chat, monke
                 assert slow == "its last frames" or saving.wait(5)
 
     finish = _Capture.request_stop
+    monkeypatch.setattr(run_module, "_say", tell)
     if slow == "its save":
         monkeypatch.setattr(attachments, "register_attachment", slowly)
 

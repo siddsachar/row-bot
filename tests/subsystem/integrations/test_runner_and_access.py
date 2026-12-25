@@ -124,6 +124,22 @@ def test_classification_separates_routine_changes_from_high_impact_ones(name, an
     ("get_merge_branch", "", None, "mutation", True),
     ("get_payment_now", "", None, "mutation", True),
     ("list_merge_requests", "List merge requests and merge the approved ones", None, "unknown", False),
+    # Redis reads one named thing in its own words, and its server gives no hints; what it writes is a letter away.
+    ("hget", "Get the value of a field in a Redis hash.", None, "read_only", False),
+    ("hgetall", "Get all fields and values from a Redis hash.", None, "read_only", False),
+    ("hexists", "Check if a field exists in a Redis hash.", None, "read_only", False),
+    ("json_get", "Retrieve a JSON value from Redis at a given path.", None, "read_only", False),
+    ("hget", "", {"readOnlyHint": False}, "unknown", False),
+    ("hgetall", "", {"destructiveHint": True}, "mutation", True),
+    ("json_get", "Get a JSON value and set its expiry", None, "unknown", False),
+    ("hgetall", "Get all fields and delete the hash", None, "mutation", True),
+    ("hset", "Set a field in a hash stored at key", None, "unknown", False),
+    ("hdel", "Delete a field from a Redis hash.", None, "mutation", True),
+    ("hgetdel", "Get fields from a hash", None, "unknown", False),
+    ("hgetex", "Get fields from a hash", None, "unknown", False),
+    ("json_set", "Set a JSON value in Redis at a given path", None, "mutation", False),
+    ("json_get_and_set", "", None, "mutation", False),
+    ("json_del", "Delete a JSON value from Redis", None, "mutation", True),
 ])
 def test_a_read_of_a_commit_run_or_order_is_a_read_and_changes_still_ask(name, description, annotations, effect,
                                                                          high_impact):

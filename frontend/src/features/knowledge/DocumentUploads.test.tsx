@@ -88,6 +88,14 @@ describe('document upload retained staging', () => {
     expect(onView).toHaveBeenCalledOnce();
   });
 
+  it('is one line to tap when compact, still saying what it reads and how big', () => {
+    const { session } = fixture();
+    render(<DocumentUploads session={session} compact />);
+    expect(screen.getByLabelText('Choose documents')).toBeEnabled();
+    expect(screen.getByText('PDF, Word, EPUB… up to 256 MB')).toBeVisible();
+    expect(screen.queryByText('Choose files…')).toBeNull();
+  });
+
   it('turns an old Word file away with what to do, and offers only the types it reads', () => {
     const { transport, session } = fixture();
     render(<DocumentUploads session={session} />);

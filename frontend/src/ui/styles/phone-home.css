@@ -123,6 +123,10 @@
   .overview-row-button {
   grid-template-columns: 32px minmax(0, 1fr) 16px;
 }
+/* What search needs is said in full. */
+.overview-home[data-layout='phone'] > .phone-home-knowledge .overview-row-meta {
+  white-space: normal;
+}
 /* A row with its own buttons (Run again, Dismiss): the whole row still opens it, so its › gives the title room. */
 .overview-home[data-layout='phone']
   .overview-row:has(> .overview-row-actions)

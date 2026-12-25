@@ -301,7 +301,7 @@ def _session_end(method: str, address: str, endpoint: str) -> bool:
 _READS = {"read", "readonly", "search", "view", "list", "get", "history"}
 # Any of these anywhere in a scope's name and it can change something ("read_write", "view_and_edit:files").
 _CHANGES = {"write", "edit", "manage", "admin", "delete", "create", "update"}
-_ACCOUNT = {"openid", "profile", "email", "offline_access"}
+_ACCOUNT = {"openid", "profile", "email", "offline_access", "refresh_token"}  # Signing in only: they let an app read nothing.
 
 
 def reads_only(name: str, declared: Mapping[str, bool]) -> bool:

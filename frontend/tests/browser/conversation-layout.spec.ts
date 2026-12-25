@@ -324,6 +324,17 @@ test('Conversation details float as a card on a wide window, keep a rail where a
     await page.setViewportSize({ width, height: 900 });
     await expect(card).toBeVisible();
     await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    // The page turns the rail into a card (or back) just after the resize.
+    await expect
+      .poll(() =>
+        page.locator('.chat-workspace').evaluate((element) => {
+          const roomy = element.getBoundingClientRect().width >= 1100;
+          return element.classList.contains(
+            roomy ? 'details-float' : 'details-rail',
+          );
+        }),
+      )
+      .toBe(true);
     // Measured once the card has finished appearing (it pops in as a card).
     await card.evaluate((element) =>
       Promise.all(

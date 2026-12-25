@@ -48,8 +48,8 @@ one chat can run a whole project.
 - **A clearer Knowledge** - one header holds **Scope**, search and **+ Add**, above four views: **Memories** (graph
   or list), **Documents**, **Review** and **Activity**. Clean-up suggestions are in Review. Activity says in plain words what
   Dream Cycle did and what changed, with the exact record under **Details**.
-- **Knowledge on a phone** - it is a row on Home, and a memory opens in a sheet with its links, where it came from
-  and its actions. Documents, Review, Activity and Scope work there too.
+- **Knowledge on a phone** - it is a row on Home, and shows your memories as a list or a graph. A memory opens in a
+  sheet with its links, where it came from and its actions. Documents, Review, Activity and Scope work there too.
 - **One settings page for memory and documents** - Settings › Memory & documents holds what the Memory and Documents
   pages did, and old links still work. Adding documents and seeing how your memories link are now in Knowledge.
 - **The search model is in Settings › Models** - it finds your memories and your documents, so it moved there from

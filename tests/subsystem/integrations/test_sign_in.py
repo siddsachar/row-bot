@@ -881,6 +881,25 @@ def test_signing_in_again_asks_for_changes_that_were_asked_for_and_not_allowed(h
     assert missing() == ([], False) and tools() == accepted  # The tools stay as chosen: it still changes nothing.
 
 
+@pytest.mark.parametrize(("before", "now"), [("read_only", "ask"), ("read_only", "read_only"), ("ask", "ask"), ("ask", "read_only")])
+def test_signing_in_after_the_sign_in_ended_starts_from_the_last_choice_and_follows_the_new_one(hosted, before, now):
+    """Found in the acceptance pass: choosing to allow changes there asked for the reads alone again, and then the
+    review of what the app can do came back each time Allow was pressed."""
+    from row_bot.mcp_client import runtime
+    hosted(dcr=True, scopes=["read:jira", "write:jira"])
+    _, plan = api.read_item(owner_id="owner", item_id=item_id())
+    assert plan["consent"].get("signed_before") is None  # Never signed in: nothing to start from.
+    sign_in_and_allow(str(uuid4()), digest=plan["digest"], preset=before)
+    runtime._update_status("Notes", status="failed", last_error="mcp_sign_in_required")
+    facts.invalidate()
+    _, again = api.read_item(owner_id="owner", item_id=item_id())
+    assert again["intent"] == "fix"
+    assert again["consent"]["signed_before"] == {"reads_only": before == "read_only", "spends": []}
+    query, done = sign_in_and_allow(str(uuid4()), digest=again["digest"], preset=now)
+    assert query["scope"] == ["read:jira" if now == "read_only" else "read:jira write:jira"]
+    assert done["state"] == "completed"
+
+
 def test_signing_in_again_asks_for_as_much_when_the_access_was_set_to_read_only_since(hosted):
     server = hosted(dcr=True, scopes=["read:jira", "write:jira", "admin:jira"], grants="read:jira write:jira")
     _, plan = api.read_item(owner_id="owner", item_id=item_id())

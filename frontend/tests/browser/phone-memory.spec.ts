@@ -18,8 +18,9 @@ import { fixtureHeaders } from './surface-helpers';
 // Memory & documents, opens a searchable list with labelled type chips; a
 // tap opens a memory in a sheet, whose Edit opens the editor; the bin deletes
 // it. Review holds the clean-up suggestions; Import and Activity (with Dream
-// Cycle) are in the ⋯ menu. The graph stays on the computer; its numbers
-// are in Activity (D1). Earlier specs in the same backend save memories too, so nothing here counts them all.
+// Cycle) are in the ⋯ menu. The graph (E2) is one tap from the list; its
+// numbers are in Activity (D1). Earlier specs in the same backend save
+// memories too, so nothing here counts them all.
 
 /** Six memories of five kinds, saved afresh ("seeded") or taken away. */
 async function memories(page: Page, state: 'seeded' | 'removed') {
@@ -377,7 +378,133 @@ for (const phone of PHONES)
         await bothLooks(page, info, `phone-activity-${outcome}-${width}`);
       });
 
-    test('the graph is not on the phone, but its numbers are, where their old link leads (D1)', async ({
+    test('the graph opens on the person’s own links; a tap opens a memory and Show more takes in more', async ({
+      page,
+    }, info) => {
+      const seed = (state: 'seeded' | 'removed') =>
+        page.request.post(`/__phone_e2_fixture/graph/${state}`, {
+          headers: fixtureHeaders(),
+        });
+      expect((await seed('seeded')).ok()).toBe(true);
+      try {
+        await page.goto('/app-v2/?tab=knowledge');
+        await tapPath(page, ['Show as a graph']);
+        const graph = page.locator('.knowledge-network-shell');
+        const noWebgl = page.getByText('This phone can’t draw the graph');
+        await expect(
+          graph.and(page.locator('[data-layout="settled"]')).or(noWebgl),
+        ).toBeVisible({ timeout: 30_000 });
+        test.skip(await noWebgl.isVisible(), 'No WebGL in this browser');
+        await expect(page.getByText(/^Showing 150 of 3\d\d mem/)).toBeVisible();
+        await bothLooks(page, info, `phone-memory-graph-${width}`);
+
+        // The pointer turns to a hand over a memory: tap there.
+        const canvas = page.locator('.knowledge-network-canvas');
+        const box = (await canvas.boundingBox())!;
+        let spot: { x: number; y: number } | null = null;
+        for (let radius = 0; radius < 140 && !spot; radius += 14)
+          for (let turn = 0; turn < 12 && !spot; turn += 1) {
+            const at = {
+              x: box.x + box.width / 2 + Math.cos(turn / 1.91) * radius,
+              y: box.y + box.height / 2 + Math.sin(turn / 1.91) * radius,
+            };
+            await page.mouse.move(at.x, at.y);
+            if (
+              await canvas.evaluate(
+                (element) =>
+                  (element as HTMLElement).style.cursor === 'pointer',
+              )
+            )
+              spot = at;
+          }
+        expect(spot).not.toBeNull();
+        await page.touchscreen.tap(spot!.x, spot!.y);
+        const sheet = page.getByRole('dialog', { name: /^(User|Graph note)/ });
+        // Loaded, a memory with many links is taller than the sheet: its
+        // actions are still a scroll away.
+        await expect(
+          sheet.getByRole('region', { name: 'Where it was used' }),
+        ).toBeVisible();
+        await bothLooks(page, info, `phone-memory-graph-sheet-${width}`);
+        const last = sheet.getByRole('button', { name: 'Delete', exact: true });
+        await last.scrollIntoViewIfNeeded();
+        for (const name of ['Edit', 'Links and replacement', 'Archive'])
+          await expect(
+            sheet.getByRole('button', { name, exact: true }),
+          ).toBeInViewport({ ratio: 1 });
+        await expect(last).toBeInViewport({ ratio: 1 });
+        await bothLooks(page, info, `phone-memory-graph-sheet-end-${width}`);
+        await page.goBack();
+        await expect(sheet).toBeHidden();
+
+        const count = page.locator('.phone-memory-graph-count');
+        const before = await count.innerText();
+        await tapPath(page, ['Show more']);
+        await expect(count).not.toHaveText(before);
+        await tapPath(page, ['Show as a list']);
+        await expect(list(page)).toBeVisible();
+      } finally {
+        await seed('removed');
+      }
+    });
+
+    test('the graph of a library too large to load counts every memory, and Show more goes on past the loaded ones', async ({
+      page,
+    }, info) => {
+      const seed = (state: 'seeded' | 'removed') =>
+        page.request.post(`/__phone_e2_fixture/graph/${state}`, {
+          headers: fixtureHeaders(),
+        });
+      expect((await seed('seeded')).ok()).toBe(true);
+      try {
+        // The memories loaded are real ones; the library around them is only counted.
+        const limits: number[] = [];
+        await page.route('**/api/v1/knowledge/graph?*', async (route) => {
+          const asked = new URL(route.request().url()).searchParams;
+          limits.push(Number(asked.get('limit')));
+          const response = await route.fetch();
+          await route.fulfill({
+            response,
+            json: {
+              ...(await response.json()),
+              total_entities: 6500,
+              saved_entities: 6500,
+              truncated: true,
+            },
+          });
+        });
+        await page.goto('/app-v2/?tab=knowledge');
+        await tapPath(page, ['Show as a graph']);
+        const settled = page
+          .locator('.knowledge-network-shell')
+          .and(page.locator('[data-layout="settled"]'));
+        const noWebgl = page.getByText('This phone can’t draw the graph');
+        await expect(settled.or(noWebgl)).toBeVisible({ timeout: 30_000 });
+        test.skip(await noWebgl.isVisible(), 'No WebGL in this browser');
+        const count = page.locator('.phone-memory-graph-count');
+        await expect(count).toContainText('Showing 150 of 6,500 memories');
+        await bothLooks(page, info, `phone-memory-graph-large-${width}`);
+        await tapPath(page, ['Show more']);
+        await expect(count).toContainText('Showing 300 of 6,500 memories');
+        // The new memories spread out from the ones they link to first.
+        await expect(page.locator('.knowledge-network-shell')).toHaveAttribute(
+          'data-layout',
+          'settling',
+        );
+        await expect(settled).toBeVisible({ timeout: 30_000 });
+        await bothLooks(page, info, `phone-memory-graph-large-more-${width}`);
+        // Every loaded memory is drawn: the next tap reads more of the library.
+        await tapPath(page, ['Show more']);
+        await expect(count).toContainText(/Showing 3\d\d of 6,500 memories/);
+        expect(new Set(limits).size).toBe(1);
+        await tapPath(page, ['Show more']);
+        await expect.poll(() => Math.max(...limits)).toBeGreaterThan(limits[0]);
+      } finally {
+        await seed('removed');
+      }
+    });
+
+    test('the graph waits behind its button, and its numbers are in Activity, where their old link leads (D1)', async ({
       page,
     }, info) => {
       await page.goto('/app-v2/?tab=knowledge');

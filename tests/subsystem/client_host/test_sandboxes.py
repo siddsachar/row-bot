@@ -28,6 +28,7 @@ from row_bot.access.routes import register_access_routes
 from row_bot.access.service import AccessService
 from row_bot.access.store import AccessStore
 from row_bot.providers import claude_subscription
+from tests.helpers.data_folder import read_every_file
 from tests.subsystem.client_protocol.test_protocol_application import _client, service  # noqa: F401
 from tests.subsystem.client_protocol.test_protocol_security import bootstrap
 
@@ -85,6 +86,13 @@ def fake_process(home, monkeypatch):
     sandboxes._PROCESSES.clear()
     sandboxes._SECRETS.clear()
     sandboxes._LENDS.clear()
+
+
+def _all_it_wrote(sandbox_id: str) -> str:
+    """Every file in a started sandbox's folder. Its start-up thread saves "running" last, through a ``.part`` file
+    that then becomes sandbox.json: read only once that is done, so no file goes while it's read."""
+    assert sandboxes.wait_running(sandbox_id, 10).status == "running"
+    return "".join(data.decode("utf-8", "ignore") for data in read_every_file(sandboxes._folder(sandbox_id)).values())
 
 
 def test_a_sandbox_is_saved_while_windows_briefly_holds_its_file_open(home, monkeypatch):
@@ -853,8 +861,7 @@ def test_the_claude_plan_is_offered_while_ready_and_runs_the_persons_own_claude_
     for name in ("HOME", "USERPROFILE", "CLAUDE_CONFIG_DIR", "PATH"):
         assert env[name] == _CLAUDE_BASE[name], f"{name}: where its own Claude app keeps its sign-in"
     assert claude_subscription.NOT_OFFERED_ENV not in env and claude_subscription.claude_plan_offered(env)
-    passed = json.dumps(env) + "".join(path.read_text(encoding="utf-8", errors="ignore")
-                                       for path in sandboxes._folder(box.sandbox_id).rglob("*") if path.is_file())
+    passed = json.dumps(env) + _all_it_wrote(box.sandbox_id)
     for secret in ("sk-ant-oat-synthetic", "sk-ant-api-synthetic", "synthetic-auth"):
         assert secret not in passed, "no Claude credential is ever passed or copied"
 
@@ -910,8 +917,7 @@ def test_a_sandbox_made_through_the_api_without_naming_sign_ins_is_lent_none(ser
         box = made.json()["sandbox_id"]
         assert client.post(f"/api/v1/row-bot-sandboxes/{box}/start", headers=headers).status_code == 200
 
-    # Its start-up thread saves "running" last: read its folder only once that write is done.
-    assert sandboxes.wait_running(box, 10).status == "running"
+    written = _all_it_wrote(box)
     [sandbox] = sandboxes.list_sandboxes()
     assert sandbox.sign_ins == ()
     for env_var in ("OPENAI_API_KEY", "OPENROUTER_API_KEY"):
@@ -920,11 +926,8 @@ def test_a_sandbox_made_through_the_api_without_naming_sign_ins_is_lent_none(ser
     assert LENT_ENV not in process.env and box not in sandboxes._LENDS, "nothing lent"
     assert process.env[claude_subscription.NOT_OFFERED_ENV] == "1", "nor the Claude plan"
     assert sandboxes.model(box) == "", "it starts with no model until the person signs in inside it"
-    written = json.dumps(process.env) + "".join(
-        path.read_text(encoding="utf-8", errors="ignore")
-        for path in sandboxes._folder(box).rglob("*") if path.is_file())
     for secret in ("sk-proj-host", "sk-or-v1-host", "at-host", "rt-host"):
-        assert secret not in written
+        assert secret not in written and secret not in json.dumps(process.env)
 
 
 # ── SB4: ChatGPT and Grok are lent while a sandbox runs, never copied ────────
@@ -1005,8 +1008,7 @@ def test_a_chatgpt_sign_in_is_lent_never_copied_and_only_this_row_bot_renews(fak
     sandboxes.start(box.sandbox_id)
     [process] = fake_process
 
-    written = "".join(path.read_text(encoding="utf-8", errors="ignore")
-                      for path in sandboxes._folder(box.sandbox_id).rglob("*") if path.is_file())
+    written = _all_it_wrote(box.sandbox_id)
     for secret in ("at-host", "rt-host", "id-host"):
         assert secret not in written and secret not in json.dumps(process.env), "no token is ever copied"
     assert sandboxes.model(box.sandbox_id) == "model:codex:gpt-5.5", "it answers with the chat's model at once"

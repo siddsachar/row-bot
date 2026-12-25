@@ -20,10 +20,10 @@ import {
 // Knowledge's header over the real Documents view (C1 inside B2), with a
 // stand-in for a document's own page (C2, tested on its own).
 vi.mock('./DocumentPage', () => ({
-  default: ({ id, onBack }: { id: string; onBack: () => void }) => (
+  default: ({ id, onBack }: { id: string; onBack?: () => void }) => (
     <section aria-label="Document page">
       {id}
-      <button onClick={onBack}>All documents</button>
+      {onBack && <button onClick={onBack}>All documents</button>}
     </section>
   ),
 }));
@@ -32,14 +32,17 @@ vi.mock('./DocumentPage', () => ({
 function InHome(more: object) {
   const [search, setSearch] = useSearchParams();
   return (
-    <KnowledgeHome
-      {...props({
-        cleanUp: <p>Clean-up</p>,
-        initialDocument: search.get('doc') ?? undefined,
-        onDocument: (id) => setSearch(id ? { doc: id } : {}),
-        ...more,
-      })}
-    />
+    <>
+      <button onClick={() => setSearch({})}>Home’s bar</button>
+      <KnowledgeHome
+        {...props({
+          cleanUp: <p>Clean-up</p>,
+          initialDocument: search.get('doc') ?? undefined,
+          onDocument: (id) => setSearch(id ? { doc: id } : {}),
+          ...more,
+        })}
+      />
+    </>
   );
 }
 
@@ -215,28 +218,38 @@ it("choosing a view, a project or files to add leaves a document's page", async 
   expect(page()).toBeNull();
 });
 
-it("on a phone too, choosing a view or a project leaves a document's page", async () => {
+it("on a phone a document's page is the whole screen, and Back leads to its row in the same project", async () => {
   windowWidth(390);
   const user = userEvent.setup();
-  open([item('one', 'report.pdf')], { projectNames: { garden: 'Garden' } });
-  const openReport = async () => {
-    await user.click(await screen.findByRole('link', { name: 'report.pdf' }));
-    await waitFor(() => expect(page()).toBeVisible());
-  };
-  await user.click(screen.getByRole('radio', { name: 'Documents' }));
-  await openReport();
-  await user.click(screen.getByRole('radio', { name: 'Memories' }));
-  await user.click(screen.getByRole('radio', { name: 'Documents' }));
-  await screen.findByRole('link', { name: 'report.pdf' });
-  expect(page()).toBeNull();
-
-  await openReport();
-  await user.click(screen.getByRole('button', { name: /^Scope: / }));
-  await user.click(
-    await screen.findByRole('menuitem', { name: 'General, no project' }),
+  open(
+    [item('one', 'report.pdf', { projects: [{ id: 'garden', name: 'G' }] })],
+    {
+      projectNames: { garden: 'Garden' },
+      searchStatus: <p>Search needs its model</p>,
+    },
   );
-  expect(await screen.findByText('Documents in general memory')).toBeVisible();
+  await user.click(screen.getByRole('radio', { name: 'Documents' }));
+  await user.click(screen.getByRole('button', { name: /^Scope: / }));
+  await user.click(await screen.findByRole('menuitem', { name: 'Garden' }));
+  expect(await screen.findByText('Search needs its model')).toBeVisible();
+  await user.click(await screen.findByRole('link', { name: 'report.pdf' }));
+  await waitFor(() => expect(page()).toBeVisible());
+  // Nothing of Knowledge's own around it, nor a way back of its own: the bar
+  // Home shows above it has that.
+  expect(screen.queryByRole('heading', { name: 'Knowledge' })).toBeNull();
+  expect(screen.queryByRole('radiogroup')).toBeNull();
+  expect(screen.queryByText('Search needs its model')).toBeNull();
+  expect(within(page()!).queryByRole('button')).toBeNull();
+
+  scrolled.mockClear();
+  await user.click(screen.getByRole('button', { name: 'Home’s bar' }));
+  expect(await screen.findByText('Documents in Garden')).toBeVisible();
   expect(page()).toBeNull();
+  await waitFor(() =>
+    expect(scrolled).toHaveBeenCalledWith(
+      expect.stringContaining('report.pdf'),
+    ),
+  );
 });
 
 it("Review lists a document Row-Bot couldn't read, and leads to Documents", async () => {
