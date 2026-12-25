@@ -95,7 +95,8 @@ def test_sections_are_never_shown_once_removal_was_asked_however_far_it_got(libr
 def finish(service, job):
     """As a finished document really is: its record in the library, its upload done."""
     with sqlite3.connect(service.db_path) as conn:
-        conn.execute("INSERT INTO document_records VALUES(?,?,?,?,?,?,?,?)",
+        conn.execute("INSERT INTO document_records (document_id,original_name,stored_name,staged_path,content_sha256,"
+                     "size_bytes,searchable_at,completed_at) VALUES(?,?,?,?,?,?,?,?)",
                      (job.id, job.original_name, job.stored_name, job.staged_path, "a" * 64, 2048,
                       "2026-12-20T08:00:00+00:00", "2026-12-20T09:00:00+00:00"))
 

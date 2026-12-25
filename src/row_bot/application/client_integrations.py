@@ -429,7 +429,7 @@ def _already_added(row: dict, installed: list[dict] | None = None) -> dict | Non
             if saved.get("marketplace") == source and (saved.get("id") == entry_id or name and saved.get("registry_name") == name):
                 return item
             # Two recipes at one address (a token, a sign-in) stay two ways.
-            if same is None and way is not None and way.kind == "hosted" and not source == saved.get("marketplace") == "curated" and (apps.way_of(cfg) or (None, None))[1] is way:
+            if same is None and way is not None and way.kind == "hosted" and not source == saved.get("marketplace") == "curated" and (apps.way_of(cfg) or (None, None))[1] == way:
                 same = item
             if same is None and source == saved.get("marketplace") == "official":
                 record = record or index.lookup(entry_id)
@@ -463,7 +463,7 @@ def app_ways(app: App) -> list[dict]:
     from row_bot.mcp_client.marketplace import CURATED_STARTER_CATALOG
     sources = catalog.SOURCES
     rows = [sources["recommended"].row(e)[0] for e in CURATED_STARTER_CATALOG
-            if apps.match(["curated:" + e.id.lower(), *apps.recipe_refs(e.install)]) is app]
+            if apps.refer_to(["curated:" + e.id.lower(), *apps.recipe_refs(e.install)], app)]
     rows += [sources["official"].row(e)[0] for e in index.by_app(app.id)]
     from row_bot.integrations import builtin
     rows += builtin.app_ways(app)
@@ -471,7 +471,7 @@ def app_ways(app: App) -> list[dict]:
     try:
         from row_bot.plugins import hermes_catalog
         rows += [sources["hermes"].row(e)[0] for e in hermes_catalog.read_catalog()["entries"]
-                 if apps.match(["hermes:" + e["id"].removeprefix("hermes:"), *apps.repository_refs(e["url"])]) is app]
+                 if apps.refer_to(["hermes:" + e["id"].removeprefix("hermes:"), *apps.repository_refs(e["url"])], app)]
     except (OSError, ValueError, KeyError):
         pass
     installed = [item for item in facts.inventory()[0] if item["lifecycle"] != "available"]

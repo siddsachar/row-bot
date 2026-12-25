@@ -152,7 +152,8 @@ repositories, and the Registry for its changes. An address that doesn't answer,
 answers 404, 405 or 410, or publishes nothing about signing in is asked once more, half a
 minute later, before the answer counts. An address with a part the person fills
 in can't be asked: the report lists it to check by hand. Whether a sign-in could start
-is judged by the rules Row-Bot's own sign-in follows. It never signs in, calls
+is judged by the rules Row-Bot's own sign-in follows. An address Row-Bot only recognises
+that answers without a sign-in is told once, since nobody is offered one there. It never signs in, calls
 a tool or installs anything, and it changes nothing: ending a way, with a
 successor or a note, is a person's edit.
 

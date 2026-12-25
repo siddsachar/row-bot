@@ -257,7 +257,7 @@ def cannot_start(url: str, app, way, seen: Mapping) -> str:
     that ends in an error, so it is told every week until the directory or Row-Bot changes, whatever was accepted."""
     if way.auth != "oauth" or seen["status"] not in {200, 401} or only_listed(app, way):
         return ""
-    if seen["status"] == 200 and (way not in app.ways or url in way.also):  # See ``apps.signs_in_at``.
+    if seen["status"] == 200 and way not in app.ways:  # See ``apps.signs_in_at``.
         return "it answers without asking for one, and the directory has no reviewed way that signs in at this address"
     return seen.get("stops", "") or ("" if seen["issuer"] else "it publishes no sign-in metadata")
 
@@ -289,6 +289,9 @@ def compare_way(url: str, app, way, seen: Mapping, before: Mapping | None) -> li
         found.append(say(CHANGE, "now asks for a sign-in; the directory says it needs none"))
     elif way.auth == "api_key" and status not in {400, 401, 403} and settled.get("status") != status:
         found.append(say(LOOK, f"answered {status} without a key"))
+    if status == 200 and way.auth == "oauth" and url in way.also:  # Nobody is offered a Connect here, so none can fail.
+        return found if settled.get("status") == status else [*found, say(
+            LOOK, "answered 200 without a sign-in (Row-Bot only recognises it; the app connects at another)")]
     stops = cannot_start(url, app, way, seen)
     if directory.cannot_sign_in(url):  # Settled: Row-Bot offers no sign-in there. News only when it could.
         if not stops and seen.get("metadata"):

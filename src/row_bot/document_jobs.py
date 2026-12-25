@@ -298,6 +298,15 @@ def _document_control_snapshot(conn: sqlite3.Connection, batch_ids: list[str]) -
     return result
 
 
+# Documents kept from a chat are processed by that chat, or from Knowledge, which shows them all.
+_ANY_CHAT_SCOPE = "settings_documents"
+
+
+def may_process_batch(source_conversation_id: str, conversation_id: object) -> bool:
+    """Whether this scope may process a batch: one kept from a chat never belongs to another chat (H2)."""
+    return not source_conversation_id or conversation_id in {source_conversation_id, _ANY_CHAT_SCOPE}
+
+
 class DocumentJobService:
     """Own queue persistence, validated transitions, recovery, and controls."""
 
@@ -588,6 +597,12 @@ class DocumentJobService:
             for column in ("processing_command_id", "processing_owner_id", "conversation_id", "source_digest", "authority_digest", "processing_lock_identity"):
                 if column not in columns:
                     conn.execute(f"ALTER TABLE document_batch_admissions ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
+            # Keep in Knowledge (H2): the chat a batch was kept from, and "search" when its documents are only
+            # made searchable. '' is any batch from before, or read in full.
+            for table, column in (("document_batch_admissions", "source_conversation_id"),
+                                  ("document_batch_admissions", "read_depth"), ("document_records", "read_depth")):
+                if column not in {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}:
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
             integrity = conn.execute("PRAGMA quick_check").fetchone()[0]
             if integrity != "ok":
                 raise sqlite3.DatabaseError(f"document ingestion integrity check failed: {integrity}")
@@ -597,7 +612,10 @@ class DocumentJobService:
         batch_id = batch_id or uuid.uuid4().hex
         strict = client_admission is not None
         if strict:
-            if (not re.fullmatch(r"client_[a-f0-9]{32}",batch_id) or client_admission.keys() != {"owner_id","command_id"}
+            source = client_admission.get("source_conversation_id", "")
+            if (not re.fullmatch(r"client_[a-f0-9]{32}",batch_id)
+                    or client_admission.keys() - {"source_conversation_id"} != {"owner_id","command_id"}
+                    or not isinstance(source, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{0,128}", source)
                     or not isinstance(client_admission["owner_id"],str) or not 1 <= len(client_admission["owner_id"]) <= 256
                     or str(uuid.UUID(client_admission["command_id"])) != client_admission["command_id"] or validate is None):
                 raise DocumentJobError("Invalid client batch admission")
@@ -617,8 +635,8 @@ class DocumentJobService:
                 (batch_id, now, now, int(strict)),
             )
             if strict:
-                conn.execute("INSERT INTO document_batch_admissions(batch_id,owner_id,command_id) VALUES (?,?,?)",
-                    (batch_id,client_admission["owner_id"],client_admission["command_id"]))
+                conn.execute("INSERT INTO document_batch_admissions(batch_id,owner_id,command_id,source_conversation_id) VALUES (?,?,?,?)",
+                    (batch_id,client_admission["owner_id"],client_admission["command_id"],source))
             if validate is not None:
                 validate()
         return batch_id
@@ -781,7 +799,8 @@ class DocumentJobService:
                 # its durable checkpoint. Only Cancel interrupts that stage.
                 if batch.cancel_requested:
                     raise DocumentCancelled("Document batch stopped")
-            with policy.worker_scope(proof["policy_digest"],validate_work=validate_work) as captured:
+            depth = {"depth": proof["depth"]} if "depth" in proof else {}
+            with policy.worker_scope(proof["policy_digest"],validate_work=validate_work,**depth) as captured:
                 yield captured
 
     def _processing_admission_in_connection(self, conn, batch_id):
@@ -790,6 +809,8 @@ class DocumentJobService:
             raise DocumentJobError("Document processing requires current reviewed policy")
         proof = {key: row[key] for key in ("batch_id", "owner_id", "processing_owner_id",
             "conversation_id", "processing_command_id", "source_digest", "policy_digest", "authority_digest")}
+        if row["read_depth"]:
+            proof["depth"] = row["read_depth"]
         if (not re.fullmatch(r"[a-f0-9]{64}",proof["policy_digest"])
                 or not proof["processing_owner_id"] or not proof["conversation_id"]
                 or self._processing_sources(conn,batch_id) != proof["source_digest"]):
@@ -811,11 +832,14 @@ class DocumentJobService:
                     or not batch or batch["status"] not in {"paused","queued"} or batch["cancel_requested"]
                     or expected_snapshot["removals"] or any(job["status"] in {"staging","indexing","extracting"} for job in expected_snapshot["jobs"])):
                 raise DocumentJobError("Document processing admission unavailable")
+            if not may_process_batch(row["source_conversation_id"], proof.get("conversation_id")):
+                raise DocumentJobError("Document processing belongs to another conversation")
             if proof.get("source_digest") != self._processing_sources(conn,batch_id):
                 raise DocumentJobError("Document processing source scope changed")
             if any(not re.fullmatch(r"[a-f0-9]{64}",str(proof.get(key,""))) for key in ("policy_digest","source_digest","authority_digest")):
                 raise DocumentJobError("Document processing proof unavailable")
-            if (proof.keys() != {"batch_id", "owner_id", "processing_owner_id", "conversation_id",
+            if (proof.get("depth", "search") != "search"
+                    or proof.keys() - {"depth"} != {"batch_id", "owner_id", "processing_owner_id", "conversation_id",
                     "processing_command_id", "source_digest", "policy_digest", "authority_digest"}
                     or proof["batch_id"] != batch_id
                     or not isinstance(proof["processing_owner_id"], str) or not 1 <= len(proof["processing_owner_id"]) <= 256
@@ -823,8 +847,8 @@ class DocumentJobService:
                 raise DocumentJobError("Document processing proof unavailable")
             uuid.UUID(proof["processing_command_id"])
             validate()
-            conn.execute("UPDATE document_batch_admissions SET state='authorized',processing_command_id=?,processing_owner_id=?,conversation_id=?,policy_digest=?,source_digest=?,authority_digest=? WHERE batch_id=?",
-                (proof["processing_command_id"],proof["processing_owner_id"],proof["conversation_id"],proof["policy_digest"],proof["source_digest"],proof["authority_digest"],batch_id))
+            conn.execute("UPDATE document_batch_admissions SET state='authorized',processing_command_id=?,processing_owner_id=?,conversation_id=?,policy_digest=?,source_digest=?,authority_digest=?,read_depth=? WHERE batch_id=?",
+                (proof["processing_command_id"],proof["processing_owner_id"],proof["conversation_id"],proof["policy_digest"],proof["source_digest"],proof["authority_digest"],proof.get("depth",""),batch_id))
             conn.execute("UPDATE document_batches SET status='queued',pause_requested=0,updated_at=? WHERE id=?",(self._now(),batch_id))
             validate()
             conn.commit()
@@ -1548,6 +1572,10 @@ class DocumentJobService:
                 (job.id, row["original_name"], job.stored_name, str(source), job.content_sha256,
                  job.size_bytes, searchable_at, completed_at),
             )
+            # Its list says "Searchable", never "Read in full", for as long as it is kept (H2).
+            conn.execute("""UPDATE document_records SET read_depth=COALESCE(
+                    (SELECT read_depth FROM document_batch_admissions WHERE batch_id=?),'') WHERE document_id=?""",
+                (job.batch_id, job.id))
             conn.execute(
                 """UPDATE document_jobs SET status=?, stage=?, staged_path=?, searchable_at=?,
                     completed_at=?, updated_at=?, error_code='', error_message='' WHERE id=?""",
@@ -2888,8 +2916,9 @@ class DocumentSupervisor:
                     self.service.raise_if_cancelled(job.id)
                     self.service.mark_searchable(job.id,validate=policy.validate)
                 elif job.status == "extracting":
-                    with captured_extraction_policy(policy):
-                        extract_document_job(job,self.service,source_path=path,original_extension=extension)
+                    if policy.depth != "search":  # Only made searchable (H2): no model reads it.
+                        with captured_extraction_policy(policy):
+                            extract_document_job(job,self.service,source_path=path,original_extension=extension)
                     self.service.raise_if_cancelled(job.id)
                     self.service.mark_completed(job.id,validate=policy.validate)
             # After the snapshot is closed: Windows can't delete a file it still holds.

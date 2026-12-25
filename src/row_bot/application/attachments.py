@@ -710,6 +710,7 @@ class StoredFile:
         self.metadata = {key: metadata[key] for key in ("attachment_ref", "name", "mime_type", "revision")}
         self.size = identity[2]
         self.tag = metadata["sha256"][:32]
+        self.sha256 = metadata["sha256"]
         self._root, self._path, self._conversation, self._identity = root, path, conversation_id, identity
         self._allowed = time.monotonic()
 
@@ -726,6 +727,13 @@ class StoredFile:
                 return source.read(max(0, min(length, self.size - offset)))
         except OSError:
             raise AttachmentError("not_found") from None
+
+    def local_path(self) -> Path:
+        """Its own path, for a reader that opens files itself, once its bytes are checked again. Never shown."""
+        _conversation(self._conversation)
+        if _checked(self._root, self._path, {"sha256": self.sha256, "size_bytes": self.size}) != self._identity:
+            raise AttachmentError("revision_conflict")
+        return self._path
 
     def open(self) -> BinaryIO:
         """The file as a stream, for a decoder that seeks in it."""

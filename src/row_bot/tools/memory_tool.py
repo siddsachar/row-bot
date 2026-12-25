@@ -380,12 +380,11 @@ def _search_memory(query: str, category: str = "") -> str:
     # In a project's chat, another project's memories stay out of the search (P5).
     project_id = _chat_project()
     scopes = project_memory.Scopes()
+    cat = category.lower().strip()
+    # The category is chosen in the search too, so closer memories of other categories don't hide the one asked for.
+    wanted = (lambda memory: memory.get("category", memory.get("entity_type", "")) == cat) if cat else None
     results = kg.retrieve_memory_candidates(query, top_k=10, threshold=0.3, diagnostics=how,
-                                            accept=scopes.accept(project_id))
-    if category:
-        cat = category.lower().strip()
-        results = [m for m in results
-                   if m.get("category", m.get("entity_type", "")) == cat]
+                                            accept=scopes.accept(project_id), wanted=wanted)
     unsearched = ""
     if how.get("semantic_status") == "fallback":
         # The search by meaning failed, which the person can fix (T34): "nothing found" would be wrong, and matches

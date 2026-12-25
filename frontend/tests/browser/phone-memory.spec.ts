@@ -58,10 +58,14 @@ async function openFromSettings(page: Page): Promise<number> {
   ]);
 }
 
-/** Garden club, a project with two memories of its own: its id. */
+/**
+ * Garden club, a project with two memories of its own: its id. "unreadable"
+ * adds a document's memory while the server can't read which projects
+ * documents are in, so it leaves that memory out.
+ */
 async function gardenClub(
   page: Page,
-  state: 'seeded' | 'removed',
+  state: 'seeded' | 'unreadable' | 'removed',
 ): Promise<string> {
   const response = await page.request.post(
     `/__kb2_fixture/knowledge/${state}`,
@@ -465,17 +469,11 @@ for (const phone of PHONES)
       }
       // In a project whose list leaves a memory out, both lines leave room for the list.
       health = 'rebuild';
-      const project = await gardenClub(page, 'seeded');
-      await page.route('**/api/v1/knowledge/graph?*', async (route) => {
-        const response = await route.fetch();
-        const graph = await response.json();
-        for (const node of graph.nodes)
-          if (node.subject === 'Book Club') node.project_ids = null;
-        await route.fulfill({ response, json: graph });
-      });
+      const project = await gardenClub(page, 'unreadable');
       await page.goto(`/app-v2/?tab=knowledge&project=${project}`);
       const fix = page.getByRole('link', { name: 'Rebuild', exact: true });
-      const leftOut = page.getByText(/^1 memory left out:/);
+      // Earlier specs' document memories count too.
+      const leftOut = page.getByText(/^\d+ memor(y|ies) left out:/);
       for (const part of [
         fix,
         leftOut,
