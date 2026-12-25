@@ -664,7 +664,7 @@ export const settingsRows: SettingsRow[] = [
     leaf: 'tools',
     anchor: 'search-tools',
     label: 'Search and knowledge tools',
-    keywords: 'web search tavily arxiv duckduckgo wolfram',
+    keywords: 'web search tavily arxiv duckduckgo you.com wolfram',
   },
   {
     leaf: 'tools',

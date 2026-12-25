@@ -60,6 +60,7 @@ _SEARCH_MODEL_FIELDS = {
 _TOOL_IDS = {
     "web_search",
     "duckduckgo",
+    "youcom_search",
     "wolfram_alpha",
     "arxiv",
     "wikipedia",
@@ -83,6 +84,7 @@ _SECRET_FIELDS = {
     ("system", "computer_use.system_binary_verify"): "CUA_SYSTEM_BINARY_PATH",
     ("tools", "web_search.credential"): "TAVILY_API_KEY",
     ("tools", "wolfram_alpha.credential"): "WOLFRAM_ALPHA_APPID",
+    ("tools", "youcom_search.credential"): "YDC_API_KEY",
     ("accounts", "github.credential"): "GITHUB_TOKEN",
     ("accounts", "x.client_id"): "X_CLIENT_ID",
     ("accounts", "x.client_secret"): "X_CLIENT_SECRET",

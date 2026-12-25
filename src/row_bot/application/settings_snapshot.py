@@ -51,6 +51,7 @@ _UTILITY_PRESENTATION = {
 _SEARCH_TOOL_PRESENTATION = {
     "web_search": "Tavily web search",
     "duckduckgo": "DuckDuckGo",
+    "youcom_search": "You.com search",
     "wolfram_alpha": "Wolfram Alpha",
     "arxiv": "arXiv",
     "wikipedia": "Wikipedia",
@@ -59,6 +60,7 @@ _SEARCH_TOOL_PRESENTATION = {
 _TOOL_CREDENTIALS = {
     "web_search": (("Tavily API Key", "TAVILY_API_KEY"),),
     "wolfram_alpha": (("Wolfram Alpha App ID", "WOLFRAM_ALPHA_APPID"),),
+    "youcom_search": (("You.com API Key (optional)", "YDC_API_KEY"),),
 }
 _WHISPER_OPTIONS = {
     "tiny": "Tiny (~78 MB, fastest)",

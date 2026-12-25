@@ -426,7 +426,7 @@ const EXACT: Record<string, Verb> = {
 // "Checked" is said only of a tool whose name reads: one that sends or deletes ("send_email") keeps its own words.
 const PATTERNS: Array<[RegExp, Verb]> = [
   [
-    /(^|_)web_search$|^(duckduckgo|tavily|brave|serp|google)(_|$)/,
+    /(^|_)web_search$|^(duckduckgo|youcom|tavily|brave|serp|google)(_|$)/,
     verb('Searched the web', 'Searching the web', Globe),
   ],
   [/^browser_/, verb('Used the browser', 'Using the browser', Globe)],

@@ -60,7 +60,7 @@ _DOING: tuple[tuple[re.Pattern[str], str | None], ...] = tuple((re.compile(patte
     # Quick or conversational steps say nothing of their own.
     (r"^(get_current_datetime|calculate|tool_search|skill_search|skill_load|ask_person|present|row_bot_status|"
      r"goal_status|read_tool_output|check_process|request_connection|suggest_apps|think)$", None),
-    (r"(^|_)web_search$|^(duckduckgo|tavily|brave|serp|google)(_|$)|search_web", "searching the web"),
+    (r"(^|_)web_search$|^(duckduckgo|youcom|tavily|brave|serp|google)(_|$)|search_web", "searching the web"),
     (r"calendar|(^|_)events?$|_event$|find_free_times", "checking your calendar"),
     (r"gmail|mail", "checking your email"),
     (r"weather|forecast", "checking the weather"),
