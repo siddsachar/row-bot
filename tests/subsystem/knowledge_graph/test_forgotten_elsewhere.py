@@ -4,13 +4,15 @@ from __future__ import annotations
 
 from contextlib import closing
 import json
+from pathlib import Path
 import sqlite3
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
-from row_bot import kept_copies
+from row_bot import kept_copies, sqlite_cleanup
 from tests.subsystem.dream_cycle.test_dream_cycle_memory_upkeep import night  # noqa: F401
 from tests.subsystem.knowledge_graph.test_forget_by_source import clock  # noqa: F401
 from tests.subsystem.knowledge_graph.test_forgotten_text import HOLD, data, files_with_the_word, forget, learned, store  # noqa: F401
@@ -357,6 +359,101 @@ def test_words_deleted_before_this_version_leave_the_files_once_and_a_busy_one_i
         with closing(sqlite3.connect(data() / name)) as conn:
             assert conn.execute(f"PRAGMA {marker}").fetchone()[0] == 1
     assert tasks._get_conn().execute("PRAGMA user_version").fetchone()[0] == schema
+
+
+def at_each_pause(monkeypatch, work) -> None:
+    """Do *work* whenever a clean-up pauses, on a clock that only its pauses move."""
+    clock = [0.0]
+
+    def sleep(seconds: float) -> None:
+        clock[0] += seconds
+        work()
+
+    monkeypatch.setattr(sqlite_cleanup, "time", SimpleNamespace(monotonic=lambda: clock[0], sleep=sleep))
+
+
+@pytest.mark.parametrize("clean_up", ["the log", "the one-time rewrite"])
+def test_a_write_gets_in_at_every_pause_while_a_reader_keeps_a_clean_up_trying(tmp_path, monkeypatch, clean_up):
+    """Counted, not timed: the writer gives up at once, so it only gets in when the clean-up holds nothing."""
+    path, written = tmp_path / "any.db", []
+
+    def write() -> None:
+        with closing(sqlite3.connect(path, timeout=0)) as writer, writer:
+            writer.execute("INSERT INTO t VALUES ('more')")
+        written.append(True)
+
+    def tidy(conn: sqlite3.Connection) -> None:
+        if clean_up == "the log":
+            sqlite_cleanup.empty_log(conn)
+        else:
+            sqlite_cleanup.compact_once(conn, path, 1, lambda _conn: renumbered.append(True))
+
+    renumbered: list[bool] = []
+    at_each_pause(monkeypatch, write)
+    with closing(sqlite3.connect(path, timeout=0.5)) as conn:
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("CREATE TABLE t (words TEXT)")
+        write()
+        with closing(sqlite3.connect(path, isolation_level=None)) as reader:
+            reader.execute("BEGIN")
+            reader.execute("SELECT count(*) FROM t").fetchone()
+            write()  # So the log holds what the reader doesn't see yet.
+            with pytest.raises(sqlite3.OperationalError, match="being read"):
+                tidy(conn)
+        assert len(written) >= 7 and not renumbered  # Two before, and one at each pause of half a second.
+        assert conn.execute("PRAGMA busy_timeout").fetchone()[0] == 500  # The caller's own, as it was.
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 0
+        tidy(conn)
+        assert Path(f"{path}-wal").stat().st_size == 0 or clean_up != "the log"
+        assert bool(renumbered) == (clean_up != "the log")
+        assert conn.execute("SELECT count(*) FROM t").fetchone()[0] == len(written)
+
+
+def write_activity(everywhere, number: int) -> None:
+    from row_bot import activity_log
+
+    asked = {"id": "x", "subject": "Garden", "description": "Mint."}
+    activity_log.record(activity_log.ToolCall(
+        call_id=f"call-{number}", tool="delete_memory", args={"memory_id": asked["id"]}, thread_id="chat-b",
+        decisions=({"stage": "decided", "outcome": "deny", "by": "person", "label": "Delete memory"},)))
+    assert activity_log.flush()
+
+
+def write_tasks(everywhere, number: int) -> None:
+    everywhere[1].create_approval_request("run", "", "conversation", f"Garden {number}?", resume_kind="conversation",
+                                          source_thread_id="chat-b")
+
+
+def write_learning(everywhere, number: int) -> None:
+    everywhere[3].LearningStore().set_meta_values({f"garden {number}": "mint"})
+
+
+@pytest.mark.parametrize("name,table,write", [
+    ("activity.db", "actions", write_activity), ("tasks.db", "approval_requests", write_tasks),
+    ("learning.db", "meta", write_learning)])  # proactive.db keeps no write-ahead log.
+def test_a_store_in_use_saves_at_every_pause_of_a_sweep_that_a_reader_keeps_trying(
+        everywhere, monkeypatch, name, table, write):
+    everywhere[3].LearningStore().create()
+
+    def rows() -> int:
+        with closing(sqlite3.connect(data() / name)) as conn:
+            return conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
+
+    write(everywhere, 0)
+    before, pauses = rows(), []
+
+    def save() -> None:
+        pauses.append(True)
+        write(everywhere, len(pauses))
+
+    at_each_pause(monkeypatch, save)
+    with closing(sqlite3.connect(data() / name, isolation_level=None)) as reader:
+        reader.execute("BEGIN")
+        reader.execute(f"SELECT count(*) FROM {table}").fetchone()
+        write(everywhere, 1000)
+        kept_copies.sweep()
+    assert 10 <= len(pauses) <= 11  # A second of trying, once in a sweep.
+    assert rows() == before + 1 + len(pauses)
 
 
 @pytest.mark.slow
