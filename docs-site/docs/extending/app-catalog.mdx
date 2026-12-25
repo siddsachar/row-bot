@@ -34,7 +34,7 @@ Unmatched catalog entries stay browsable as **Community**. Never attach an entry
 
 ### Ways
 
-Each way is one server the vendor itself publishes. Its recipe, every host it answers at and its package attach to the app on their own, so don't repeat them in `refs`.
+Each way is one server the vendor itself publishes, or an ended one someone else made for the app (`made_by`). Its recipe, every host it answers at and its package attach to the app on their own, so don't repeat them in `refs`.
 
 | Field | Meaning and rules |
 | --- | --- |
@@ -55,7 +55,9 @@ Each way is one server the vendor itself publishes. Its recipe, every host it an
 | `lead` | The way the app's card opens. At most one, and it must be `active` or `beta` and for a `person`. |
 | `makes` | `true` when the app's main job is making things (speech, pictures), so its sign-in starts on what that needs instead of looking things up. Only where the vendor's documentation makes it clear. |
 | `audience` | `person`, or `admin` for tools that only administrators use. |
-| `lifecycle`, `since`, `successor`, `note` | `active`, `beta`, `early_access`, `deprecated` or `archived`, since when, the reference of the way that replaces it, and what to know first. A deprecated or archived way needs a successor or a note. |
+| `lifecycle`, `since`, `successor`, `note` | `active`, `beta`, `early_access`, `deprecated` or `archived`, since when, the reference of the way that replaces it, and what to know first. A deprecated or archived way needs a successor or a note. An installed one offers **Switch** to its successor. |
+| `no_fixes` | `true` for a deprecated or archived way whose vendor says it gets no more updates, so no security fixes either. Home then says so to anyone who has it on. |
+| `made_by` | Who made a deprecated or archived way, when it wasn't the app's vendor, such as the MCP project's old example servers. People who have it see **Community**, never **Official**. Say it in `note` too. Such a way has no recipe. |
 | `reviewed` | The date someone last checked it against the vendor's pages. |
 
 You don't write a recipe twice. When a way names a recipe that isn't in `recommended_servers.json`, Row-Bot writes it from the way's own address, regions, fields and inputs. Write one by hand only for what a way can't say, such as a tested sign-in or tool limits; the hand-written one wins.

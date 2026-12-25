@@ -405,8 +405,9 @@ def _own_browser_consent() -> tuple[str, str]:
 
     refusal, line = approval_check(
         {"tool": "browser", "label": "Download Row-Bot's browser",
-         "question": f"Using websites needs a browser, and this computer has no Chrome or Edge. Download "
-                     f"Row-Bot's own ({OWN_BROWSER_SIZE}) now?",
+         "question": (f"To use websites, Row-Bot needs a browser, and this computer has no Chrome or Edge: "
+                      f"a one-time {OWN_BROWSER_SIZE.removeprefix('about ')} download of Row-Bot's own."),
+         "approve_verb": "Download",
          "description": (f"Row-Bot will download Chromium, the open-source browser Chrome is built on: "
                          f"{OWN_BROWSER_SIZE} from {OWN_BROWSER_HOST}, {OWN_BROWSER_DISK} once unpacked in "
                          "Row-Bot's data folder. This happens once."),

@@ -375,6 +375,17 @@
           "title": "Tested With Row Bot",
           "type": "boolean"
         },
+        "upkeep": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IntegrationUpkeep"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "verified": {
           "default": false,
           "title": "Verified",
@@ -502,6 +513,44 @@
         }
       },
       "title": "IntegrationSignals",
+      "type": "object"
+    },
+    "IntegrationUpkeep": {
+      "additionalProperties": false,
+      "description": "Whether a server is still kept up, from what ships with Row-Bot. Archived, deprecated and moved ones are never\nsuggested; ``no_fixes``: its vendor says it gets no more security fixes.",
+      "properties": {
+        "no_fixes": {
+          "default": false,
+          "title": "No Fixes",
+          "type": "boolean"
+        },
+        "note": {
+          "default": "",
+          "maxLength": 256,
+          "title": "Note",
+          "type": "string"
+        },
+        "since": {
+          "default": "",
+          "maxLength": 10,
+          "title": "Since",
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "archived",
+            "deprecated",
+            "moved",
+            "early_access"
+          ],
+          "title": "State",
+          "type": "string"
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "title": "IntegrationUpkeep",
       "type": "object"
     }
   },

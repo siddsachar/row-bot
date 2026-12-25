@@ -33,9 +33,9 @@ def _teams_over_notepad(turn, desktop) -> tuple[int, int]:
 
     turn.mode = "full"
     turn.call("screenshot", app="Notepad")
-    over = FakeWindow(pid=7001, window_id=990, process="Teams.exe", title="Call", bounds=(150, 250, 1400, 400))
+    over = FakeWindow(pid=7001_0001, window_id=990, process="Teams.exe", title="Call", bounds=(150, 250, 1400, 400))
     desktop.windows.append(over)
-    desktop.apps[7001] = "Teams"
+    desktop.apps[7001_0001] = "Teams"
     desktop.overlays.append((over.window_id, over.pid, over.bounds))
     notepad = desktop.window(701)
     return turn.service.latest().from_screen(*notepad.screen_point(notepad.control("Text editor").centre()))

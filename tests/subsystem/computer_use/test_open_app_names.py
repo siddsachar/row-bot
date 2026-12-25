@@ -21,7 +21,7 @@ WORD = r"C:\Program Files\Microsoft Office\root\Office16\WINWORD.EXE"
 
 
 def _word(_desktop: FakeDesktop) -> FakeWindow:
-    return FakeWindow(6001, 6101, "WINWORD.EXE", "Document1 - Word", (100, 100, 900, 700),
+    return FakeWindow(6001_0001, 6101, "WINWORD.EXE", "Document1 - Word", (100, 100, 900, 700),
                       controls=[FakeControl("Document", "Page 1 content", (50, 150, 800, 500))])
 
 
@@ -38,8 +38,8 @@ def _launched_besides(desktop: FakeDesktop, asked: str) -> list[str]:
 
 def test_a_name_that_opens_nothing_opens_the_one_installed_app_it_names_on_a_card_naming_it(turn, desktop):
     desktop.launchable["Word"] = _word
-    desktop.apps[6001] = "Word"
-    desktop.process_paths[6001] = WORD
+    desktop.apps[6001_0001] = "Word"
+    desktop.process_paths[6001_0001] = WORD
     desktop.start_menu = [("Word", WORD), ("WordPad", r"C:\Program Files\Windows NT\Accessories\wordpad.exe"),
                           ("Excel", r"C:\Program Files\Microsoft Office\root\Office16\EXCEL.EXE")]
     turn.answers = [True, True]
@@ -65,7 +65,7 @@ def test_a_name_that_opens_nothing_opens_the_one_installed_app_it_names_on_a_car
 
 def test_an_app_cua_lists_as_installed_is_found_by_its_launch_path(turn, desktop):
     desktop.launchable["Paint"] = lambda _desktop: FakeWindow(
-        6201, 6301, "mspaint.exe", "Untitled - Paint", (100, 100, 800, 600))
+        6201_0001, 6301, "mspaint.exe", "Untitled - Paint", (100, 100, 800, 600))
     desktop.installed["Paint"] = r"shell:appsFolder\Microsoft.Paint_8wekyb3d8bbwe!App"
     turn.answers = [True, True]
 
@@ -93,7 +93,7 @@ def test_no_to_the_app_that_would_open_instead_opens_nothing(turn, desktop):
 def test_on_hands_off_the_app_opens_without_a_card(turn, desktop):
     desktop.launchable["Word"] = _word
     desktop.start_menu = [("Word", WORD)]
-    desktop.process_paths[6001] = WORD
+    desktop.process_paths[6001_0001] = WORD
     turn.mode = "full"
 
     assert turn.call("open_app", app="Microsoft Word").startswith('Opened Word (nothing opens by the name')
@@ -142,8 +142,8 @@ def _excel_with_a_splash(desktop: FakeDesktop, monkeypatch, clock, *, comes_afte
     """Excel's launch shows "Opening - Excel", which closes as soon as it was listed; the workbook's window comes
     *comes_after* seconds later (None: never)."""
 
-    desktop.apps[7001] = "Excel"
-    desktop.launchable["Excel"] = lambda _desktop: FakeWindow(7001, 7101, "EXCEL.EXE", "Opening - Excel",
+    desktop.apps[7001_0001] = "Excel"
+    desktop.launchable["Excel"] = lambda _desktop: FakeWindow(7001_0001, 7101, "EXCEL.EXE", "Opening - Excel",
                                                               (400, 300, 500, 300))
     listed = desktop._list_windows
     launched_at: list[float] = []
@@ -159,7 +159,7 @@ def _excel_with_a_splash(desktop: FakeDesktop, monkeypatch, clock, *, comes_afte
     def meanwhile(now: float) -> None:
         if comes_after is not None and launched_at and now >= launched_at[0] + comes_after and not any(
                 window.window_id == 7102 for window in desktop.windows):
-            desktop.windows.append(FakeWindow(7001, 7102, "EXCEL.EXE", "Book1 - Excel", (0, 0, 1200, 800),
+            desktop.windows.append(FakeWindow(7001_0001, 7102, "EXCEL.EXE", "Book1 - Excel", (0, 0, 1200, 800),
                                               controls=[FakeControl("Edit", "Name Box", (10, 100, 80, 24))]))
 
     monkeypatch.setattr(desktop, "_list_windows", list_windows)
@@ -218,7 +218,7 @@ def test_a_shortcut_to_a_program_that_isnt_there_is_no_candidate(turn, desktop):
 def test_a_program_other_than_the_approved_one_that_opens_is_not_used(turn, desktop):
     desktop.launchable["Word"] = _word
     desktop.start_menu = [("Word", WORD)]
-    desktop.process_paths[6001] = r"C:\Users\someone\AppData\Local\Temp\word.exe"
+    desktop.process_paths[6001_0001] = r"C:\Users\someone\AppData\Local\Temp\word.exe"
     turn.answers = [True, True]
 
     said = turn.call("open_app", app="Microsoft Word")

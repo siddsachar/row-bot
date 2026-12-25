@@ -391,6 +391,16 @@
           "default": null,
           "title": "Approval Id"
         },
+        "approve_verb": {
+          "default": "",
+          "enum": [
+            "",
+            "Download",
+            "Install"
+          ],
+          "title": "Approve Verb",
+          "type": "string"
+        },
         "changed": {
           "default": false,
           "title": "Changed",
@@ -1103,10 +1113,17 @@
           "title": "Bytes",
           "type": "integer"
         },
+        "done": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Done",
+          "type": "integer"
+        },
         "state": {
           "enum": [
             "thinking",
-            "writing"
+            "writing",
+            "reading"
           ],
           "title": "State",
           "type": "string"
@@ -1116,6 +1133,12 @@
           "maxLength": 120,
           "title": "Tool",
           "type": "string"
+        },
+        "total": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Total",
+          "type": "integer"
         }
       },
       "required": [

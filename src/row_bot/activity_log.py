@@ -285,6 +285,17 @@ def record(call: ToolCall) -> None:
         logger.debug("Activity log record skipped", exc_info=True)
 
 
+def level_changed(conversation_id: str, before: Any, after: Any, *, by: str = "You changed the approval level") -> None:
+    """Note that a chat's approval level was changed; *by* says who or what did. Never raises and never waits."""
+
+    from row_bot.approval_policy import approval_label, normalize_approval_mode
+
+    level = normalize_approval_mode(after)
+    record(ToolCall(call_id="", tool="approval_level", thread_id=conversation_id, level=level, decisions=({
+        "stage": "decided", "label": by, "level": level,
+        "description": f"{approval_label(before)} to {approval_label(after)}"},)))
+
+
 # Conversations that may have a row waiting for the person: a turn's end in any other conversation (most of
 # them) writes nothing. Read from the log once per process, so a card still waiting from before a restart
 # settles too.

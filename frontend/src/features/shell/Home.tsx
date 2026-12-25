@@ -42,6 +42,7 @@ import PhoneNotificationsOffer from '../home/PhoneNotificationsOffer';
 import { BuddyPortrait } from '../buddy/BuddySurface';
 import { AppLink } from '../../ui/app-link';
 import { OnYourComputer, usePhone } from '../../ui/on-your-computer';
+import { PhonePlace } from './PhonePlace';
 import '../../ui/styles/phone-home.css';
 import ForYou from '../proactive/ForYou';
 import ResourceSetup from './ResourceSetup';
@@ -742,20 +743,27 @@ export default function Home({
       )}
       {phone && tab === 'knowledge' && (
         // Knowledge opens from Home's own row on a phone (5.6 E1): the way back.
-        <header className="phone-home-back">
-          {knowledgeDocument ? (
-            // A document's own page: back to the documents it came from.
-            <Button variant="ghost" onClick={() => showDocument(null)}>
-              <ChevronLeft size={20} aria-hidden />
-              Documents
-            </Button>
-          ) : (
-            <AppLink to="/" className="button ghost">
-              <ChevronLeft size={20} aria-hidden />
-              Home
-            </AppLink>
-          )}
-        </header>
+        <PhonePlace
+          back={
+            knowledgeDocument ? (
+              // A document's own page: back to the documents it came from.
+              <Button variant="ghost" onClick={() => showDocument(null)}>
+                <ChevronLeft size={20} aria-hidden />
+                Documents
+              </Button>
+            ) : (
+              <AppLink
+                to="/"
+                className="button ghost icon-action"
+                aria-label="Home"
+              >
+                <ChevronLeft size={20} aria-hidden />
+              </AppLink>
+            )
+          }
+        >
+          {!knowledgeDocument && <h2>Knowledge</h2>}
+        </PhonePlace>
       )}
       <Suspense fallback={<Skeleton label="Opening Home" />}>
         <Tabs

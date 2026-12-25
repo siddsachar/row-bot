@@ -67,13 +67,11 @@ def test_start_up_objects_are_frozen_out_of_later_collections(caplog) -> None:
 
     caplog.set_level(logging.INFO, logger="row_bot.stability")
     made_at_start = _Leaf()
-    try:
-        freeze_start_up_heap()
-        assert not any(item is made_at_start for item in gc.get_objects()), "a full collection no longer walks it"
-        made_later = _Leaf()
-        assert any(item is made_later for item in gc.get_objects())
-    finally:
-        gc.unfreeze()
+    # Never unfrozen here: that would give the whole test process's heap back to the collector (tests/conftest.py).
+    freeze_start_up_heap()
+    assert not any(item is made_at_start for item in gc.get_objects()), "a full collection no longer walks it"
+    made_later = _Leaf()
+    assert any(item is made_later for item in gc.get_objects())
     assert any(record.getMessage().startswith("perf: start-up heap frozen objects=") for record in caplog.records)
 
 

@@ -1,76 +1,107 @@
 /*
- * The phone's Chats tab (A2, D10 A): Chats | Files, search on top, labelled
- * chips, and rows in cards with no checkboxes. These classes only render
- * below 768px; desktop and tablets keep the Library as it was.
+ * The phone's Chats tab (A2, D10 A): Chats | Files as the page's title, search,
+ * icon filters, and flat rows with no checkboxes. Its rows and filters are
+ * every phone list's. These classes only render below 768px; desktop and
+ * tablets keep the Library as it was.
  */
 .library-page.phone-chats {
-  gap: 12px;
-  margin: 0 0 16px;
+  gap: 4px;
+  /* The routed view's padding, halved: each row brings its own 44px. */
+  margin: -8px 0 16px;
 }
 /* The chip rows scroll inside the page instead of widening it. */
 .library-page.phone-chats > *,
 .phone-chats .library-toolbar > * {
   min-width: 0;
 }
-.segmented.phone-chats-switch {
+/* The parts of a page (Chats | Files, Knowledge's three): words, the open one
+   dark and the others quiet. */
+.segmented.phone-switch {
   display: flex;
-  padding: 3px;
+  gap: 0;
+  /* The words start where a title does, inside their tap areas. */
+  margin-inline-start: -8px;
+  padding: 0;
   border: 0;
-  border-radius: 12px;
-  background: var(--surface-sunken);
+  background: none;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
+.segmented.phone-switch::-webkit-scrollbar {
+  display: none;
+}
+.segmented.phone-switch .segmented-option {
+  flex: none;
+  min-width: var(--phone-tap);
+  min-height: var(--phone-tap);
+  padding: 0 8px;
+  background: none;
+  box-shadow: none;
+  color: var(--text-muted);
+  font-size: var(--phone-body);
+  line-height: var(--phone-row-line);
+  font-weight: var(--weight-medium);
+}
+.segmented.phone-switch .segmented-option[aria-checked='true'] {
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+}
+/* In the header they are the page's title. */
 .segmented.phone-chats-switch .segmented-option {
-  flex: 1;
-  min-height: 40px;
-  border-radius: 9px;
-  font-size: var(--text-15);
+  font-size: var(--phone-heading);
+  line-height: var(--phone-heading-line);
 }
-.segmented.phone-chats-switch .segmented-option[aria-checked='true'] {
-  background: var(--surface-overlay);
-  box-shadow: var(--shadow-raised);
-}
-.phone-chats .library-toolbar {
-  display: grid;
-  gap: 10px;
-}
+.phone-chats .library-toolbar,
 .library-files {
   display: grid;
-  gap: 12px;
+  gap: 4px;
 }
 .button.library-files-more {
   justify-self: center;
   min-height: 44px;
 }
-/* The project filter beside the search (P11), as tall as the field. */
+/* The project filter in the search field's end (P11). */
 .phone-library-search {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+  position: relative;
   min-width: 0;
 }
-.phone-library-search > .library-search {
-  flex: 1;
-  min-width: 0;
+.phone-library-search .library-search > .input {
+  padding-right: var(--phone-tap);
 }
 .phone-library-search > .icon-action {
-  flex: none;
-  width: 44px;
-  height: 44px;
-  border-radius: 12px;
+  position: absolute;
+  /* In the middle of the field, which grows with the person's text. */
+  inset-block: 0;
+  right: 0;
+  width: var(--phone-tap);
+  height: var(--phone-tap);
+  margin-block: auto;
+  border: 0;
+  background: none;
+  box-shadow: none;
 }
-.phone-chats .library-search > .input {
-  min-height: 44px;
-  border-radius: 12px;
-  /* 16px keeps iOS from zooming in on focus. */
-  font-size: 16px;
+.phone-library-search > .icon-action svg {
+  width: var(--phone-icon);
+  height: var(--phone-icon);
+}
+/* A phone's search field: drawn 40px high, and a finger has all 44. */
+.phone-chats .library-search > .input,
+.phone-memory-search > .input {
+  min-height: var(--phone-tap);
+  border: 2px solid transparent;
+  border-width: 2px 0;
+  border-radius: calc(var(--phone-radius-card) + 2px);
+  background-clip: padding-box;
+  font-size: var(--phone-input);
 }
 
-/* Labelled filter chips that scroll sideways to the screen's edge. */
+/* Filters: an icon each, and the chosen one says its name. Every one keeps its
+   name for a screen reader. The row scrolls sideways to the screen's edge. */
 .segmented.phone-chips {
   display: flex;
-  gap: 8px;
+  gap: 0;
   margin-inline: -16px;
-  padding: 0 16px;
+  padding: 0 12px;
   border: 0;
   background: none;
   overflow-x: auto;
@@ -80,20 +111,58 @@
   display: none;
 }
 .segmented.phone-chips .segmented-option {
+  position: relative;
+  /* Its pill is behind its icon, and above the page. */
+  isolation: isolate;
   flex: none;
-  min-height: 40px;
-  padding: 0 16px;
-  border: 1px solid var(--border-hairline);
-  border-radius: 999px;
-  background: var(--surface-raised);
-  color: var(--text-primary);
-  font-size: var(--text-14);
+  min-width: var(--phone-tap);
+  min-height: var(--phone-tap);
+  padding: 0 4px;
+  background: none;
+  box-shadow: none;
+  color: var(--text-secondary);
+  font-size: var(--phone-meta);
+  line-height: var(--phone-meta-line);
+}
+.segmented.phone-chips .segmented-option svg {
+  flex: none;
+  stroke-width: 1.75;
+}
+/* Clipped, not removed: a tap never rebuilds the button it is on. */
+.segmented.phone-chips
+  .segmented-option:not([aria-checked='true'])
+  > span:not(.segmented-badge, .phone-chip-count) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 .segmented.phone-chips .segmented-option[aria-checked='true'] {
-  border-color: transparent;
-  background: var(--text-primary);
-  color: var(--surface);
-  box-shadow: none;
+  padding: 0 16px;
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+  white-space: nowrap;
+}
+.segmented.phone-chips .segmented-option[aria-checked='true']::before {
+  position: absolute;
+  inset: 6px 4px;
+  z-index: -1;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent-solid) 15%, transparent);
+  content: '';
+}
+.segmented.phone-chips .segmented-option[aria-checked='true'] svg {
+  color: var(--accent-solid);
+}
+.segmented.phone-chips .segmented-option:has(.phone-chip-count) {
+  padding: 0 8px;
+}
+.phone-chip-count {
+  font-size: var(--phone-label);
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
 }
 
 /* The selection bar shows only in select mode. */
@@ -105,57 +174,51 @@
   padding: 0 4px;
 }
 
-/* Rows: one card per group, a finger-sized row, no checkbox. */
+/* Rows: flat on the page, a finger high, no box, line or checkbox. */
 .phone-chat-list .library-group {
-  margin: 16px 4px 6px;
-  font-size: var(--text-13);
-  line-height: var(--leading-13);
+  margin: 12px 0 0;
+  color: var(--text-muted);
+  font-size: var(--phone-label);
+  line-height: calc(24 * var(--text-px));
   font-weight: var(--weight-semibold);
 }
 .phone-chat-list .library-group:first-child {
-  margin-top: 4px;
+  margin-top: 0;
 }
 .phone-chat-list ul,
 .phone-chat-list-rows {
   margin: 0;
   padding: 0;
-  border: 1px solid var(--border-hairline);
-  border-radius: 14px;
-  background: var(--surface-raised);
   list-style: none;
-  overflow: hidden;
 }
-/* Loading: the rows' card, below where the first group's heading goes. */
+/* Loading: rows of the list's own height, where its rows will be. */
 .phone-chats .skeleton-list:has(.skeleton-row) {
   gap: 0;
-  border: 1px solid var(--border-hairline);
-  border-radius: 14px;
-  background: var(--surface-raised);
-  overflow: hidden;
 }
 .phone-chats .library-list-loading {
-  margin-top: calc(10px + var(--leading-13));
+  /* The first group's heading. */
+  margin-top: calc(24 * var(--text-px));
   padding-top: 0;
 }
 .phone-chats .skeleton-row {
   gap: 12px;
-  min-height: 56px;
-  padding: 8px 14px 8px 10px;
+  min-height: var(--phone-tap);
+  padding: 4px 0;
 }
 /* A file's row has a second line: what it is, and its chat. */
 .library-files .skeleton-row {
-  min-height: calc(18px + var(--leading-15) + var(--leading-13));
-}
-.phone-chats .skeleton-row + .skeleton-row {
-  border-top: 1px solid var(--border-hairline);
+  min-height: calc(18px + var(--phone-row-line) + var(--phone-meta-line));
 }
 .phone-chats .skeleton-row .skeleton-icon {
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
+  width: var(--phone-icon-column);
+  height: var(--phone-icon-column);
+  border-radius: 6px;
 }
 .phone-row {
   position: relative;
+  /* A row's press and selection reach past its text, which stays in line. */
+  margin-inline: -8px;
+  border-radius: var(--phone-radius-card);
   /* A long-press opens the row's actions, not the system's link menu or a
      text selection. */
   -webkit-touch-callout: none;
@@ -170,13 +233,10 @@
 .phone-row[data-menu] > .phone-row-main {
   flex: 1;
   min-width: 0;
-  padding-right: 4px;
+  padding-right: 0;
 }
 .phone-row[data-menu] > .phone-row-more {
   flex: none;
-}
-.phone-row + .phone-row {
-  border-top: 1px solid var(--border-hairline);
 }
 .phone-row[data-selected] {
   background: color-mix(in srgb, var(--accent-solid) 10%, transparent);
@@ -186,9 +246,10 @@
   align-items: center;
   gap: 12px;
   width: 100%;
-  min-height: 56px;
-  padding: 8px 14px 8px 10px;
+  min-height: var(--phone-tap);
+  padding: 4px 8px;
   border: 0;
+  border-radius: inherit;
   background: none;
   color: var(--text-primary);
   font: inherit;
@@ -203,28 +264,33 @@
   display: grid;
   flex: none;
   place-items: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
-  background: var(--surface-hover);
-  color: var(--text-secondary);
+  width: var(--phone-icon-column);
+  height: var(--phone-icon-column);
+  color: var(--text-muted);
 }
-.phone-row-main[aria-pressed] .phone-row-icon {
-  background: none;
+.phone-row-icon svg {
+  stroke-width: 1.75;
 }
 .phone-row-icon[data-checked] {
   color: var(--accent-solid);
 }
-.phone-row-icon .media-library-thumb {
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
+/* A picture is its own icon: wider, and the text beside it stays in line. */
+.phone-row-icon:has(.media-library-thumb) {
+  width: 32px;
+  height: 32px;
+  margin-inline: -6px;
 }
+.phone-row-icon .media-library-thumb {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+}
+/* With a second line a row is 56px. */
 .phone-row-text {
   display: grid;
   flex: 1;
-  gap: 2px;
   min-width: 0;
+  padding-block: 5px;
 }
 .phone-row-title,
 .phone-row-meta {
@@ -235,19 +301,19 @@
 .phone-row-title {
   flex: 1;
   min-width: 0;
-  font-size: var(--text-15);
-  line-height: var(--leading-15);
-  font-weight: var(--weight-medium);
+  font-size: var(--phone-body);
+  line-height: var(--phone-row-line);
+  font-weight: var(--weight-regular);
 }
 .phone-row-meta {
   color: var(--text-muted);
-  font-size: var(--text-13);
-  line-height: var(--leading-13);
+  font-size: var(--phone-meta);
+  line-height: var(--phone-meta-line);
 }
 .phone-row-date {
   flex: none;
   color: var(--text-muted);
-  font-size: var(--text-13);
+  font-size: var(--phone-label);
   font-variant-numeric: tabular-nums;
 }
 .phone-row-project {
@@ -261,7 +327,12 @@
   gap: 8px;
   margin: 0;
   color: var(--text-secondary);
-  font-size: var(--text-13);
+  font-size: var(--phone-meta);
+  line-height: var(--phone-meta-line);
+}
+/* Its ✕ is under the icons above it. */
+.library-scope > .icon-action {
+  margin-inline-end: -12px;
 }
 .library-scope > span:not(.project-mark) {
   flex: 1;

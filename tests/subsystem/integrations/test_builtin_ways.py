@@ -13,6 +13,7 @@ from row_bot.application import client_integrations as api
 from row_bot.integrations import builtin, facts, plans
 from row_bot.integrations.safe import TtlCache
 from row_bot.mcp_client import auth, config
+from tests.helpers import install_plans
 from tests.subsystem.mcp.test_capability_catalog_controls import owner  # noqa: F401
 from tests.subsystem.plugins.conftest import MemoryKeyring
 
@@ -192,7 +193,7 @@ def test_the_github_account_token_and_githubs_hosted_connection_never_share_a_cr
     monkeypatch.setattr(api_keys, "get_key", lambda name: read.append(name) or original(name))
     context = plans.Context(owner_id="owner", mcp_owner_id="owner", validate=lambda: None,
                             inputs={"token": "connection-token-2222", "read_only": "true"})
-    paused = api.start_plan(context, plan_id=str(uuid4()), item_id="mcp:curated:github-hosted", digest=plan["digest"])
+    paused = install_plans.start(context, plan_id=str(uuid4()), item_id="mcp:curated:github-hosted", digest=plan["digest"])
     assert paused["pause"] == "access", paused
     name, saved = next((name, cfg) for name, cfg in config.read_saved_configuration().document["servers"].items()
                        if "githubcopilot" in str(cfg.get("url")))
@@ -360,7 +361,7 @@ def test_a_tool_waiting_for_an_account_is_an_app_to_connect_not_a_tool_that_is_o
     """Found live: "send an email" with no account set up, and the answer was a card to turn Gmail on, which could
     send nothing. With the account set up, Gmail that is switched off is a tool to turn on."""
     from row_bot import agent
-    from row_bot.tools import registry
+    from row_bot.tools import chart_tool, registry  # noqa: F401 -- a test run leaves the chart tool out until it is imported
     monkeypatch.setattr(registry, "is_enabled", lambda name: name not in {"gmail", "chart"})
     owners.update(google=google, enabled={"calendar"})
     off = next(field.text for field in agent._runtime_turn_fields(["row_bot_status"]) if field.key == "tools_off")

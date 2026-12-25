@@ -13,6 +13,7 @@ import time
 import uuid
 from typing import Any, Callable
 
+from row_bot.cancellation import CancellationScope, use_cancellation_scope
 from row_bot.data_paths import get_row_bot_data_dir
 
 _DATA_DIR = get_row_bot_data_dir() / "buddy_hatches"
@@ -81,7 +82,7 @@ def start_hatch_generation_job(
             raise ValueError("invalid_hatch_admission")
         job_id = f"buddy-hatch-{_command_id}"
         _checkpoint(job_id)
-        cancellation = threading.Event()
+        cancellation = CancellationScope()
         _CURRENT_JOB.clear()
         _CURRENT_JOB.update(
             {
@@ -102,7 +103,12 @@ def start_hatch_generation_job(
         )
         snapshot = _job_snapshot_unlocked()
 
-    thread = threading.Thread(target=_client_runner, args=(job_id, cancellation), daemon=True,
+    def run(job_id: str, cancellation: CancellationScope) -> None:
+        # Cancel ends the picture being made, as Stop does in a chat.
+        with use_cancellation_scope(cancellation):
+            _client_runner(job_id, cancellation.stop_event)
+
+    thread = threading.Thread(target=run, args=(job_id, cancellation), daemon=True,
                               name=f"buddy-hatch-{safe_mode}")
     _update_hatch_job(job_id, status="running", phase="starting", message="Starting Buddy generation")
     try:
@@ -115,12 +121,12 @@ def start_hatch_generation_job(
 
 
 def cancel_client_hatch(job_id: str, *, validate: Callable[[], None]) -> dict[str, Any]:
-    """Request exact owned worker cancellation; active provider work must drain."""
+    """Request exact owned worker cancellation; a provider request in progress ends at once."""
     with _JOB_LOCK:
         validate()
         if _CURRENT_JOB.get("id") != job_id or "_client_cancel" not in _CURRENT_JOB:
             raise ValueError("hatch_job_unavailable")
-        _CURRENT_JOB["_client_cancel"].set()
+        _CURRENT_JOB["_client_cancel"].cancel("user")
         if _CURRENT_JOB.get("status") in _RUNNING_JOB_STATES:
             _CURRENT_JOB.update(status="cancelling", message="Stopping Buddy generation")
         return _job_snapshot_unlocked()

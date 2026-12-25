@@ -497,18 +497,22 @@ def _app_problems() -> list[dict[str, Any]]:
     listed = {problem["id"] for problem in _plugin_problems()}
     for item in (item for row in rows for item in (row, *row.get("children", ()))):
         words = _APP_NEEDS.get(item.get("readiness") or "")
+        unsafe = item.get("readiness") == "ready" and bool((item.get("upkeep") or {}).get("no_fixes"))
+        if unsafe:  # It works, but its vendor stopped fixing its security problems: its page offers what replaces it.
+            # One that was never set up runs nothing, so it needs nobody.
+            words = "{} gets no more security fixes"
         if item.get("lifecycle") != "installed" or words is None or _bounded(str(item["id"]), 64) in listed:
             continue
         name = str((item.get("app") or {}).get("name") or item["name"])
         first = next((b for b in item.get("blockers", ()) if b.get("message")), None)
-        if first and first.get("code") == "start_stopped":
+        if first and first.get("code") == "start_stopped" and not unsafe:
             continue  # The person stopped it themselves: its page offers it again, nothing calls them to it.
-        detail = str(first["message"]) if first else "It can't be used until this is fixed."
+        detail = str(item["upkeep"]["note"]) if unsafe else str(first["message"]) if first else "It can't be used until this is fixed."
         if first and first.get("code") in {"change_unconfirmed", "configuration_recovery"} and item.get("kind") in {"mcp", "skill"}:
             detail = f"Row-Bot couldn't confirm your last change to {name}. Open it to check."
         item_id = str(item["id"])
         # Its page with its fix (a sign-in, its key) started at once.
-        href = f"/settings/apps/item?id={item_id}&fix=1" if _APP_ID.fullmatch(item_id) else "/settings/apps"
+        href = f"/settings/apps/item?id={item_id}" + ("" if unsafe else "&fix=1") if _APP_ID.fullmatch(item_id) else "/settings/apps"
         problems.append(_problem(f"app:{item_id}", words.format(name), detail, "mcp", _open(href, name)))
     return problems
 

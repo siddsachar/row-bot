@@ -5,22 +5,25 @@ every look logged, refreshed by time, and reached by deletion and opt-out. The s
 from __future__ import annotations
 
 import json
+import sqlite3
 import sys
 import types
+from contextlib import closing
 from pathlib import Path
 
 import pytest
 from langchain_core.messages import AIMessage
 
-from row_bot import learning
+from row_bot import kept_copies, learning
 from row_bot.learning import audit, evaluation, holdout
 from row_bot.learning.evaluation import Arm, collect_replay
 from row_bot.learning.packs import visible_tasks
 from row_bot.learning.sealing import SealError
 from row_bot.learning.spending import TokenMeter
 from row_bot.learning.store import LearningStore
-from tests.fixtures.learning import learning_files, signal
+from tests.fixtures.learning import learning_files, save_learning_settings, signal
 from tests.fixtures.learning_eval import ScriptedClient, capture_decision, results_of, says
+from tests.subsystem.knowledge_graph.test_forgotten_elsewhere import at_each_pause
 
 pytestmark = pytest.mark.subsystem
 
@@ -210,6 +213,37 @@ def test_deleting_or_opting_out_a_chat_takes_its_tasks_out_of_the_vault(writer, 
     # A conversation that vanished without its Learning purge (a restore, a crash) is swept.
     assert store.purge_missing_threads(existing=[], older_than=clock() + 1) >= 1
     assert evaluation.audit_summary(asked_by="t")["replay_tasks"] == 0
+
+
+@pytest.mark.parametrize("setting", [{}, {"enabled": False}, {"paused": True}], ids=["on", "off", "paused"])
+def test_a_deleted_chats_tasks_leave_the_vaults_files_too_and_hold_nobody_up_while_it_is_read(
+        writer, chats, clock, monkeypatch, learning_on, setting):
+    _work(writer, chats, clock, 4)
+    evaluation.refresh_audit(asked_by="nightly")
+    save_learning_settings(learning_on, **setting)
+    vault, written = _vault_file(learning_on), []
+
+    def held() -> bool:
+        return any(b"book room" in path.read_bytes() for path in vault.parent.glob("audit.db*"))
+
+    def write_from_elsewhere() -> None:  # Another process: it doesn't share the vault's own lock.
+        with closing(sqlite3.connect(vault, timeout=0)) as other, other:
+            other.execute("INSERT INTO meta VALUES (?, 'mint')", (f"garden {len(written)}",))
+        written.append(True)
+
+    assert held()
+    at_each_pause(monkeypatch, write_from_elsewhere)
+    with closing(sqlite3.connect(vault, isolation_level=None)) as reader:
+        reader.execute("BEGIN")
+        reader.execute("SELECT count(*) FROM tasks").fetchone()
+        assert LearningStore(clock=clock).purge_thread("chat-1").removed_of("audit_task") == 1
+        assert 10 <= len(written) <= 11  # A second of trying.
+        assert held()
+        reader.execute("COMMIT")
+        looks = evaluation.audit_looks()
+        kept_copies.sweep()  # Its connection stays open: closing the last one would empty the log by itself.
+        assert not held()
+    assert evaluation.audit_looks() == looks  # The sweep looked at no task.
 
 
 def test_delete_learning_data_removes_the_vault(writer, chats, clock, learning_on):

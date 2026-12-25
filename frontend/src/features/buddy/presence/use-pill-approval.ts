@@ -1,12 +1,18 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { ClientController } from '../../../api/controller';
 import type { ApprovalView } from '../../../api/types';
-import { actionWords, answersInline } from '../../shell/approval-inline';
+import {
+  actionWords,
+  answersInline,
+  answerWords,
+} from '../../shell/approval-inline';
 import { resolveApproval } from '../../shell/resolve-approval';
 
 /** Approve and Deny on Buddy's pill: the approval's question, and the person's answer. */
 export type PillApproval = {
   words: string;
+  /** The buttons' words: "Approve" and "Deny", or a download's "Download" and "Not now". */
+  answers: { approve: string; reject: string };
   busy: boolean;
   decide: (decision: 'approve' | 'reject') => void;
 };
@@ -63,5 +69,12 @@ export function usePillApproval(
     },
     [controller, found, busy],
   );
-  return found ? { words: actionWords(found.view), busy, decide } : null;
+  return found
+    ? {
+        words: actionWords(found.view),
+        answers: answerWords(found.view),
+        busy,
+        decide,
+      }
+    : null;
 }

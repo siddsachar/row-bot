@@ -84,8 +84,8 @@ export default function LibraryPage() {
 }
 
 /**
- * The phone's Chats tab (D10 A): Chats | Files, with New chat and ⋯ (Select,
- * Refresh) in the header. Library links to Pages and Media open Files.
+ * The phone's Chats tab (D10 A): Chats | Files as the header's title, with New
+ * chat and ⋯ (Select, Refresh) beside it. Library links to Pages and Media open Files.
  */
 function PhoneChats() {
   const [params, setParams] = useSearchParams();
@@ -98,23 +98,9 @@ function PhoneChats() {
   const show = params.get('show');
   const files = show === 'files' || show === 'pages' || show === 'media';
   const slot = actions?.phoneHeaderSlot;
+  const title = actions?.phoneTitleSlot;
   return (
     <div className="library-page phone-chats">
-      <Segmented
-        label="Show"
-        className="phone-chats-switch"
-        value={files ? 'files' : 'chats'}
-        onChange={(value) => {
-          setSelecting(false);
-          setParams(value === 'files' ? { show: 'files' } : {}, {
-            replace: true,
-          });
-        }}
-        options={[
-          { value: 'chats', label: 'Chats' },
-          { value: 'files', label: 'Files' },
-        ]}
-      />
       {files ? (
         <LibraryFiles
           key={reads}
@@ -133,6 +119,25 @@ function PhoneChats() {
           />
         </>
       )}
+      {title &&
+        createPortal(
+          <Segmented
+            label="Show"
+            className="phone-switch phone-chats-switch"
+            value={files ? 'files' : 'chats'}
+            onChange={(value) => {
+              setSelecting(false);
+              setParams(value === 'files' ? { show: 'files' } : {}, {
+                replace: true,
+              });
+            }}
+            options={[
+              { value: 'chats', label: 'Chats' },
+              { value: 'files', label: 'Files' },
+            ]}
+          />,
+          title,
+        )}
       {slot &&
         createPortal(
           <>

@@ -2411,7 +2411,7 @@ def _catalog_or_heuristic(provider_id: str, model_id: str) -> int:
 _ANTHROPIC_SKIP_SUBSTRINGS = ("embed", "tokenizer")
 
 # Google model substrings to skip
-_GOOGLE_SKIP_SUBSTRINGS = ("embed", "aqa", "tts")
+_GOOGLE_SKIP_SUBSTRINGS = ("embed", "aqa", "tts", "imagen")  # Imagen: retired, no key can use it.
 
 
 def _fetch_ollama_cloud_models(api_key: str) -> int:

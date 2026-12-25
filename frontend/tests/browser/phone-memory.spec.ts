@@ -1,4 +1,4 @@
-import type { Page, TestInfo } from '@playwright/test';
+import type { Locator, Page, TestInfo } from '@playwright/test';
 import {
   accessibility,
   assertNoOverflow,
@@ -11,11 +11,17 @@ import {
   dreams,
   memoryChanges,
 } from './knowledge-activity-helpers';
-import { asPairedPhone, onPhone, PHONES, tapPath } from './phone-helpers';
+import {
+  asPairedPhone,
+  onPhone,
+  PHONES,
+  smallControls,
+  tapPath,
+} from './phone-helpers';
 import { fixtureHeaders } from './surface-helpers';
 
 // Knowledge on a phone (B4, 5.6 E1): Home's Knowledge row, or Settings ›
-// Memory & documents, opens a searchable list with labelled type chips; a
+// Memory & documents, opens a searchable list with icon type chips; a
 // tap opens a memory in a sheet, whose Edit opens the editor; the bin deletes
 // it. Review holds the clean-up suggestions; Import and Activity (with Dream
 // Cycle) are in the ⋯ menu. The graph (E2) is one tap from the list; its
@@ -127,7 +133,7 @@ for (const phone of PHONES)
       await screenshot(page, info, `phone-memory-search-${width}`);
       await search.fill('');
 
-      // A labelled chip per kind; Projects shows the two projects only.
+      // An icon chip per kind; Projects shows the two projects only.
       const chips = page.getByRole('radiogroup', { name: 'Memory type' });
       await expect(chips.getByRole('radio', { name: 'All' })).toBeChecked();
       expect(
@@ -139,6 +145,32 @@ for (const phone of PHONES)
       await expect(row(page, 'Launch checklist')).toHaveCount(0);
       await assertNoOverflow(page);
       await screenshot(page, info, `phone-memory-chip-${width}`);
+    });
+
+    test('Knowledge starts under one header line, with 44 px for a finger everywhere, at any font size', async ({
+      page,
+    }, info) => {
+      await page.goto('/app-v2/?tab=knowledge');
+      await expect(row(page, 'Book Club')).toBeVisible();
+      const top = async (part: Locator) => (await part.boundingBox())!.y;
+      const title = page.getByRole('heading', { name: 'Knowledge' });
+      // Its name, Search, the graph and ⋯ share the header's line with ‹.
+      for (const name of ['Search', 'Show as a graph', 'More'])
+        expect(
+          await top(page.getByRole('button', { name, exact: true })),
+        ).toBeLessThan((await top(title)) + 20);
+      // Its views, a search model to fetch, the search and the filters: then memories.
+      expect(
+        await top(list(page).getByRole('listitem').first()),
+      ).toBeLessThanOrEqual(260);
+      expect(await smallControls(page)).toEqual([]);
+      await page.addStyleTag({
+        content: ':root { font-size: 140% !important }',
+      });
+      await assertNoOverflow(page);
+      expect(await smallControls(page)).toEqual([]);
+      await expect(title).toBeInViewport({ ratio: 1 });
+      await screenshot(page, info, `phone-look-knowledge-large-text-${width}`);
     });
 
     test('Home › Knowledge opens it in one tap, and back returns to Home', async ({
@@ -155,7 +187,7 @@ for (const phone of PHONES)
       await expect(row(page, 'Book Club')).toBeVisible();
       await assertNoOverflow(page);
       await tapPath(page, [
-        page.locator('.phone-home-back').getByRole('link', { name: 'Home' }),
+        page.locator('.phone-place').getByRole('link', { name: 'Home' }),
       ]);
       await expect(page).toHaveURL(/\/app-v2\/?$/);
     });
@@ -237,6 +269,10 @@ for (const phone of PHONES)
         .getByRole('button', { name: 'Create project', exact: true })
         .tap();
       await expect(made).toBeHidden();
+      // It opens the project: leaving while that page's code still loads is an error in the console (WebKit).
+      await expect(
+        page.getByRole('heading', { level: 1, name, exact: true }),
+      ).toBeVisible();
       await page.goto('/app-v2/projects');
       await page
         .getByRole('link', { name: new RegExp(`^${name}\\b`) })
@@ -255,10 +291,12 @@ for (const phone of PHONES)
         name: `Scope: ${name}`,
         exact: true,
       });
-      const head = page.locator('.phone-knowledge-head');
+      const head = page.locator('.phone-header');
+      const line = page.getByText(`In ${name}`, { exact: true });
       for (const part of [
         head.getByRole('heading', { name: 'Knowledge' }),
         scope,
+        line,
         head.getByRole('button', { name: 'More', exact: true }),
       ])
         await expect(part).toBeInViewport({ ratio: 1 });
@@ -275,8 +313,10 @@ for (const phone of PHONES)
       await expect(scope).toBeInViewport({ ratio: 1 });
       await both('phone-knowledge-scope-long');
       await accessibility(page, info, `phone-knowledge-scope-long-${width}`);
-      await scope.tap();
-      await page.getByRole('menuitem').first().tap();
+      await page
+        .getByRole('button', { name: 'Show everything', exact: true })
+        .tap();
+      await expect(line).toHaveCount(0);
       await expect(page.getByRole('button', { name: scopeAll })).toBeVisible();
       await expect(row(page, 'Book Club')).toBeVisible();
     });

@@ -601,6 +601,7 @@ export default function Workspace() {
   } | null>(null);
   const [maximizedPanelId, setMaximizedPanelId] = useState<string | null>(null);
   const [phoneSlot, setPhoneSlot] = useState<HTMLElement | null>(null);
+  const [phoneTitle, setPhoneTitle] = useState<HTMLElement | null>(null);
   const autoOpenDesign = useEffectEvent(
     (
       panel: (typeof samplePanels)[number],
@@ -1954,6 +1955,7 @@ export default function Workspace() {
         });
     },
     phoneHeaderSlot: phoneSlot,
+    phoneTitleSlot: phoneTitle,
     // A phone has no drawer (D1): its tab bar goes to each place.
     compactControls: desktop
       ? undefined
@@ -2146,6 +2148,7 @@ export default function Workspace() {
                         : PHONE_TITLES[phoneTab]}
                     </span>
                   )}
+                  <span className="phone-title-slot" ref={setPhoneTitle} />
                   <span className="phone-header-end">
                     {/* A phone has no sidebar: a sandbox or a view-only tab says so here (R7). */}
                     {phoneNotices}

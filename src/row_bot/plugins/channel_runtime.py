@@ -570,7 +570,7 @@ def _runtime_config(
     stream: bool,
     approval_context: dict[str, Any] | None,
 ) -> dict:
-    from row_bot.channels.runtime import approval_mode_for_config
+    from row_bot.channels.runtime import level_for_config
 
     runtime_surface = "approval" if purpose == "approval" else "channel"
     runtime_mode = "agent" if purpose == "approval" else "auto"
@@ -586,7 +586,7 @@ def _runtime_config(
     }
     if approval_context:
         config["configurable"]["approval_context"] = dict(approval_context)
-    config["configurable"]["approval_mode"] = approval_mode_for_config(config)
+    config["configurable"].update(level_for_config(config, purpose))
     return config
 
 

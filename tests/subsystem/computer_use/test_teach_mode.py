@@ -97,7 +97,7 @@ def test_a_mark_goes_on_the_app_brought_forward_and_never_on_another_window(turn
     assert turn.call("show", shape="circle", x=x, y=y).startswith("Showed the person")
     assert desktop.front == 501 and len(marks(stage)) == 1
 
-    desktop.overlays = [(901, 4001, (-2560, 0, 2560, 1440))]  # One that stays on top.
+    desktop.overlays = [(901, 4001_0001, (-2560, 0, 2560, 1440))]  # One that stays on top.
     said = turn.call("show", shape="circle", x=x, y=y)
     assert said.startswith("Error: A Row-Bot window is over that place, in front of Microsoft Edge")
     assert len(marks(stage)) == 1
@@ -198,7 +198,7 @@ def test_show_again_draws_nothing_when_the_place_is_gone_and_says_why(turn, desk
     if why == "closed":
         desktop.close_window(501)
     elif why == "covered":
-        desktop.overlays = [(701, 3001, edge.bounds)]
+        desktop.overlays = [(701, 3001_0001, edge.bounds)]
     else:
         edge.controls.remove(edge.control("Sign out"))
 

@@ -13,13 +13,31 @@ type Page = Pick<Window, 'document' | 'fetch' | 'sessionStorage'> & {
 export function guardStart(page: Page = window): void {
   const RELOADED = 'row-bot:start-reloaded:v1';
   const { document: doc } = page;
+  // WebKit (Safari, iPhones, the Mac app) remembers over a reload that a
+  // preloaded script failed, and fails it again without asking. Fetching each
+  // one first makes it ask.
+  const openAgain = async () => {
+    const scripts = doc.querySelectorAll<HTMLLinkElement | HTMLScriptElement>(
+      'link[rel=modulepreload], script[type=module][src]',
+    );
+    await Promise.allSettled(
+      [...scripts].map(async (script) => {
+        const response = await page.fetch(
+          'href' in script ? script.href : script.src,
+          { signal: AbortSignal.timeout(15_000) },
+        );
+        await response.arrayBuffer();
+      }),
+    );
+    page.location.reload();
+  };
   // Reloading while Row-Bot can't be reached would leave the browser's own error page.
   const reload = async () => {
     await page.fetch('/app-v2/', {
       cache: 'no-store',
       signal: AbortSignal.timeout(5_000),
     });
-    page.location.reload();
+    await openAgain();
   };
   const tryLater = () =>
     void setTimeout(() => void reload().catch(tryLater), 30_000);
@@ -27,6 +45,7 @@ export function guardStart(page: Page = window): void {
     const status = doc.querySelector('#root [role=status]');
     const title = status?.querySelector('strong');
     if (!status || !title) return tryLater();
+    const opening = title.textContent;
     title.textContent = 'Your workspace didn’t open';
     const why = doc.createElement('p');
     why.style.cssText = 'margin: 0; max-width: 46ch; text-wrap: balance';
@@ -37,7 +56,12 @@ export function guardStart(page: Page = window): void {
     again.textContent = 'Try again';
     again.style.cssText =
       'margin-top: 8px; min-height: 44px; padding: 0 20px; border: 0; border-radius: 8px; font: inherit; font-weight: 600; cursor: pointer; color: var(--accent-on-solid); background: var(--accent-solid)';
-    again.addEventListener('click', () => page.location.reload());
+    again.addEventListener('click', () => {
+      title.textContent = opening;
+      why.remove();
+      again.remove();
+      void openAgain();
+    });
     status.append(why, again);
   };
   const failed = async () => {

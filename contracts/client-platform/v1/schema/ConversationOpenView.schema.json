@@ -764,6 +764,24 @@
       "additionalProperties": false,
       "description": "What the chat's approval control needs to offer Hands-off.",
       "properties": {
+        "agent_level": {
+          "anyOf": [
+            {
+              "enum": [
+                "block",
+                "approve",
+                "auto",
+                "full"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Agent Level"
+        },
         "full_autonomy_available": {
           "title": "Full Autonomy Available",
           "type": "boolean"

@@ -12,6 +12,7 @@ import json
 import re
 import shutil
 import subprocess
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -22,6 +23,7 @@ from google.genai._gaos.errors.genaierror import GenAiError
 
 from row_bot import self_settings, sound, video_watch, video_watch_gemini, video_watch_openai, video_watch_routes
 from row_bot.browser import model_view
+from row_bot.cancellation import CancellationScope, current_cancellation_scope, use_cancellation_scope
 from row_bot.media_sources import Media
 from row_bot.tools import approval_gate, watch_video_tool
 from row_bot.video_editing import VideoInfo
@@ -215,7 +217,7 @@ def _uploading(watching, monkeypatch) -> None:
 
 
 @pytest.mark.parametrize("failure", ["answer refused", "unreadable answer", "processing failed", "unreachable",
-                                     "stopped", "too slow"])
+                                     "too slow"])
 def test_the_upload_is_deleted_on_every_error_and_row_bots_frames_watch_instead(watching, monkeypatch, failure):
     _uploading(watching, monkeypatch)
     genai = watching["genai"]
@@ -231,10 +233,6 @@ def test_the_upload_is_deleted_on_every_error_and_row_bots_frames_watch_instead(
     elif failure == "unreachable":
         genai.states = ["PROCESSING", httpx.ConnectError("offline")]
         why = "Google couldn't be reached"
-    elif failure == "stopped":
-        monkeypatch.setattr("row_bot.cancellation.current_cancellation_scope",
-                            lambda: SimpleNamespace(is_cancelled=lambda: True))
-        why = "Stopped before Gemini watched it"
     else:
         genai.states = ["PROCESSING"]
         monkeypatch.setattr(video_watch_gemini, "UPLOAD_SECONDS", 0)
@@ -246,6 +244,36 @@ def test_the_upload_is_deleted_on_every_error_and_row_bots_frames_watch_instead(
     assert genai.names().count("delete") == 1
     assert said.splitlines()[0] == f"Gemini 3.8 Flash couldn't watch it: {why}. Row-Bot's frames were used instead."
     assert said.splitlines()[1].startswith("Watched clip.mp4 (2:14, 1920×1080, with sound) from 0:12 to 0:14")
+
+
+@pytest.mark.parametrize("deleting", ["quick", "stuck"])
+def test_stop_ends_the_watch_and_the_upload_is_still_deleted(watching, monkeypatch, deleting):
+    _uploading(watching, monkeypatch)
+    monkeypatch.setattr(video_watch_gemini, "STOPPED_DELETE_SECONDS", 5.0 if deleting == "quick" else 0.1)
+    genai, scope, seen, answered = watching["genai"], CancellationScope(), [], threading.Event()
+    genai.states = ["PROCESSING"]
+    monkeypatch.setattr(video_watch_gemini, "POLL_SECONDS", 30)
+    upload, delete = genai.files.upload, genai.files.delete
+
+    def upload_then_stop(**request):
+        scope.cancel("user")
+        return upload(**request)
+
+    def delete_outside_the_run(**request):
+        if deleting == "stuck":
+            answered.wait(10)
+        seen.append(current_cancellation_scope())  # In the stopped run it would not be sent.
+        delete(**request)
+
+    genai.files.upload, genai.files.delete = upload_then_stop, delete_outside_the_run
+
+    try:
+        with use_cancellation_scope(scope), pytest.raises(InterruptedError):
+            _watch("clip.mp4", start=12, end=14)
+        assert "create" not in genai.names()
+        assert seen == ([None] if deleting == "quick" else [])
+    finally:
+        answered.set()
 
 
 def test_a_delete_that_fails_is_said_with_googles_48_hours(watching, monkeypatch):

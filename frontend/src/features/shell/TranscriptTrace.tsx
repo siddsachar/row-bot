@@ -514,6 +514,8 @@ export type LiveActivity = {
   thinking?: boolean;
   /** A tool call is still being written, e.g. "Writing a page · 12 KB" (B324). */
   writing?: string;
+  /** A document is being read in full: "Reading section 12 of 41" (H4). */
+  reading?: string;
   /** An approval is holding the run. */
   waiting?: boolean;
   /** What holds it is Row-Bot's question: it waits for an answer, not an approval (R7). */
@@ -756,25 +758,27 @@ export default function TranscriptTrace({
             ? browser
             : macPermission
               ? MAC_PERMISSION
-              : current
-                ? [
-                    current.app?.tool
-                      ? `${current.app.name} · ${current.app.tool}`
-                      : stepVerb(current.canonical_name, 'pending'),
-                    computing ? '' : keyArgument(current.safe_input),
-                  ]
-                    .filter(Boolean)
-                    // "Saving a memory · person": the detail apart from the verb.
-                    .join(' · ')
-                : running && live?.writing
-                  ? `${live.writing}…`
-                  : silent
-                    ? silent.text
-                    : running && (live?.thinking || !steps.length)
-                      ? 'Thinking…'
-                      : running
-                        ? `Working · ${summary.total} ${summary.total === 1 ? 'tool' : 'tools'} so far`
-                        : activityLabel(summary);
+              : current && live?.reading
+                ? `${live.reading}…`
+                : current
+                  ? [
+                      current.app?.tool
+                        ? `${current.app.name} · ${current.app.tool}`
+                        : stepVerb(current.canonical_name, 'pending'),
+                      computing ? '' : keyArgument(current.safe_input),
+                    ]
+                      .filter(Boolean)
+                      // "Saving a memory · person": the detail apart from the verb.
+                      .join(' · ')
+                  : running && live?.writing
+                    ? `${live.writing}…`
+                    : silent
+                      ? silent.text
+                      : running && (live?.thinking || !steps.length)
+                        ? 'Thinking…'
+                        : running
+                          ? `Working · ${summary.total} ${summary.total === 1 ? 'tool' : 'tools'} so far`
+                          : activityLabel(summary);
   // Screen readers hear the state change, never the ticking seconds.
   const announcement = !live
     ? ''

@@ -37,7 +37,7 @@ from uuid import uuid4
 
 from row_bot.application.live_updates import publish as _publish_live
 from row_bot.hosting import on_server, where_row_bot_runs
-from row_bot.integrations import apps, facts, inputs, permissions, presets, safe, sources
+from row_bot.integrations import apps, facts, inputs, permissions, presets, safe, sources, upkeep
 from row_bot.integrations.safe import public_url as public_link
 from row_bot.mcp_client.safety import saved_schema_digest
 
@@ -51,7 +51,7 @@ _STOP_WAIT = 8.0  # Seconds a Stop waits for the step under way to end.
 # record, and shown only to the owner at this computer (F22).
 _LOGS: dict[str, tuple[str, list[str]]] = {}
 EXPIRES = 30 * 60
-INTENTS = ("connect", "add", "turn_on", "fix", "access", "settings", "sign_in", "turn_off", "remove", "update")
+INTENTS = ("connect", "add", "turn_on", "fix", "access", "settings", "sign_in", "turn_off", "remove", "update", "switch")
 _KEEPS_STATE = ("settings", "sign_in")  # Changes how it connects, then checks it again: never turns anything on.
 _DONE = {"turn_off": "Turned off.", "remove": "Removed.", "update": "Updated."}
 _MESSAGES = {
@@ -391,13 +391,14 @@ def _checkable(row: dict) -> bool:
 
 
 def compute(row: dict, reference: dict, *, intent: str = "", cleanup: bool = False,
-            remote: bool = False) -> dict | None:
+            remote: bool = False, replaces: dict | None = None) -> dict | None:
     """The plan for one entry and intent, or None when nothing needs doing.
 
     ``reference`` carries what the owners need: ``cfg`` (an installed MCP
     configuration), ``entry`` (a catalog MCP record), or a skill or package
     catalog reference. ``cleanup`` (Remove only) also deletes saved keys and data. ``remote``: the
-    request comes from another device, so its words say where Row-Bot runs (U7).
+    request comes from another device, so its words say where Row-Bot runs (U7). ``replaces`` (Switch only): the
+    connection this entry takes over from, removed as the last step, once the new one is connected.
     """
     kind, available, action = row["kind"], row["lifecycle"] == "available", row["next_action"]["kind"]
     if kind == "builtin":
@@ -405,7 +406,8 @@ def compute(row: dict, reference: dict, *, intent: str = "", cleanup: bool = Fal
     intent = intent or ("connect" if available and kind == "mcp" else "add" if available else
                         "turn_on" if action == "turn_on" else "fix" if action not in {"try", "none", "delete_data"} else "")
     if (not intent or intent not in INTENTS or (intent in {"access", *_KEEPS_STATE} and (kind != "mcp" or available))
-            or (intent in _DONE and not changeable(row, intent))):
+            or (intent in _DONE and not changeable(row, intent))
+            or (intent == "switch") != (replaces is not None) or (replaces and (kind != "mcp" or not available))):
         return None
     name = row["name"] if kind == "skill" else (row["app"] or {}).get("name") or row["name"]
     consent = {"destinations": [], "runs_locally": True, "downloads": [], "access_preset": presets.DEFAULT,
@@ -471,6 +473,13 @@ def compute(row: dict, reference: dict, *, intent: str = "", cleanup: bool = Fal
             unreadable = next((b["message"] for b in row["blockers"] if b["code"] == "package_unreadable"), "")
             steps[1].update(state="unsupported", title="Fix " + name,
                             message=unreadable or "Finish it in its advanced settings for now.")
+    if replaces:
+        consent["replaces"] = replaces["name"]
+        consent["access_preset"] = _carried(replaces, signs_in=any(s["type"] == "sign_in" for s in steps))
+        declaration = {**declaration, "replaces": [replaces["id"], replaces["revision"]]}
+        steps.append({**_step("enable", title=f"Remove the old {replaces['name']}"), "id": "replace"})
+    if available and upkeep.ended(row):
+        consent["warning"] = row["upkeep"]["note"] or "Its publisher no longer keeps it up."
     listed = next((b["message"] for b in row["blockers"] if b["code"] == "unsupported"), "")
     if available and listed and all(s["state"] != "unsupported" for s in steps):
         steps[-1].update(state="unsupported", message=listed[:512])
@@ -485,12 +494,23 @@ def compute(row: dict, reference: dict, *, intent: str = "", cleanup: bool = Fal
     return plan
 
 
+def _carried(old: dict, *, signs_in: bool) -> str:
+    """What the connection replacing ``old`` starts from: changes only when the old one may make them, and they
+    ask first. One never finished says nothing, so it is as for any new app."""
+    access = current_access(old)
+    if not access or not access["tools"]:
+        return "read_only" if signs_in else presets.DEFAULT
+    changes = any(tool["effect"] != "read_only" and tool["state"] != "off" for tool in access["tools"])
+    return presets.DEFAULT if changes and not access["limited"] else "read_only"
+
+
 def next_action(plan: dict) -> dict:
     state, pause = plan["state"], plan.get("pause")
     if not plan.get("supported", True):
         kind = "none"
     elif state == "ready":
-        kind = plan["intent"] if plan["intent"] in {"connect", "add", "turn_on", *_DONE} else "continue_setup"
+        kind = ("connect" if plan["intent"] == "switch" else plan["intent"]
+                if plan["intent"] in {"connect", "add", "turn_on", *_DONE} else "continue_setup")
     elif state == "paused":
         kind = {"inputs": "add_key", "access": "continue_setup", "digest_changed": "continue_setup", "resume": "continue_setup"}.get(
             pause, "none")
@@ -569,11 +589,11 @@ def _overrides(value: dict | None) -> dict:
 
 def start(ctx: Context, row: dict, reference: dict, *, digest: str, intent: str = "", preset: str = "",
           plan_id: str = "", overrides: dict | None = None, spends: list[str] | None = None, cleanup: bool = False,
-          background: bool = False) -> dict:
+          background: bool = False, replaces: dict | None = None) -> dict:
     """Admit one consented plan and run it (in the background when asked) to its first pause."""
     from row_bot.runtime import admissions
     open_plan(ctx, row["id"])  # An abandoned pause on this item expires here, freeing it.
-    plan = compute(row, reference, intent=intent, cleanup=cleanup, remote=ctx.remote)
+    plan = compute(row, reference, intent=intent, cleanup=cleanup, remote=ctx.remote, replaces=replaces)
     if plan is None or plan["digest"] != digest:
         raise PlanError("plan_changed")
     if not plan["supported"]:
@@ -599,11 +619,14 @@ def start(ctx: Context, row: dict, reference: dict, *, digest: str, intent: str 
         preset = current if current in presets.PRESETS else "read_only" if limited else presets.DEFAULT
     if not preset and (plan["consent"].get("signed_in") or {}).get("limited"):
         preset = "read_only"  # Chosen when signing in: more than that couldn't be accepted with this sign-in.
+    elif replaces and not preset:
+        preset = plan["consent"]["access_preset"]
     record = {**plan, "plan_id": plan_id, "owner": ctx.owner_id, "state": "running", "preset": preset or presets.DEFAULT,
               "_keep_off": plan["intent"] in _KEEPS_STATE and row["lifecycle"] != "installed",
               "_chose": bool(chosen), "_spends": sorted(set(spends or ())), "overrides": _overrides(overrides), "reference": {k: v for k, v in reference.items() if k != "cfg"},
               "target": None if target in (None, {"kind": "standalone"}) else target,
               "server_id": row["owner_ref"] if row["kind"] == "mcp" and installed else None, "_commands": {},
+              "_replaces": {"server_id": replaces["owner_ref"], "name": replaces["name"]} if replaces else None,
               # Agreed to let chats use apps (half of "Use apps"): only while its settings stay as they were (B308).
               "_chats": _chats_revision() if plan["consent"].get("turns_on_chats") else None}
     if plan["intent"] not in _KEEPS_STATE and preset:  # A Read only setting the app declares (Supabase's) follows the choice.
@@ -1203,7 +1226,9 @@ def _mcp_consent(ctx: Context, record: dict, step: dict) -> str:
         if entry_to_server_config(entry) != entry_to_server_config(listed):
             raise PlanError("plan_changed")
         revision = _revision(ctx, record)
-        intent = {"operation": "import", "import_json": sources.import_json(entry)}
+        # The new one can't take the name of the one it replaces, which stays until the new one works.
+        taken = _saved_names() if record.get("_replaces") else frozenset()
+        intent = {"operation": "import", "import_json": sources.import_json(entry, taken)}
         review = configuration.review_mcp_configuration_command(revision, intent, validate=ctx.validate, own_install=True)
         return _mcp_command("mcp.configuration.save", configuration_revision=revision, intent=intent), review
     command, review = _once(record, "consent:save", build)
@@ -1219,7 +1244,7 @@ def _mcp_consent(ctx: Context, record: dict, step: dict) -> str:
         steps = _mcp_steps(row, _saved(None, record["server_id"])[1], record["intent"])[0][1:]
         for index, later in enumerate(s for s in steps if s["type"] == "runtime"):
             later["id"] = f"runtime{index or ''}"
-        record["steps"] = [step, *steps]
+        record["steps"] = [step, *steps, *(s for s in record["steps"] if s["id"] == "replace")]  # Switch's last step stays.
     return "done"
 
 
@@ -1621,6 +1646,11 @@ def _saved(target: dict | None, server_id: str) -> tuple[str, dict]:
     return next(((n, c) for n, c in saved.document.get("servers", {}).items() if _server_id(n) == server_id), ("", {}))
 
 
+def _saved_names() -> frozenset[str]:
+    from row_bot.mcp_client import config
+    return frozenset(config.read_saved_configuration().document.get("servers", {}))
+
+
 def _mcp_on() -> bool:
     from row_bot.mcp_client import config
     return config.read_saved_configuration(None).document.get("enabled") is True
@@ -1838,18 +1868,42 @@ def _mcp_change(ctx: Context, record: dict, step: dict) -> str:
     if record["intent"] == "turn_off":
         _policy(ctx, record, "enable:off", {"operation": "server_enabled", "server_id": record["server_id"], "enabled": False})
         return _disconnect(ctx, record)
+    return _delete(ctx, record, record["server_id"], "enable:remove", cleanup=record["consent"]["cleanup"])
+
+
+def _replace(ctx: Context, record: dict) -> str:
+    """Switch's last step: remove the old connection and its saved key, only while the new one is connected and
+    brings tools chats can use."""
+    from row_bot.application.capability_runtime_controls import read_mcp_runtime_state
+    old = record["_replaces"]
+    if "replace:remove" not in record["_commands"]:
+        if old["name"] not in _saved_names():
+            return "done"  # Removed meanwhile.
+        if read_mcp_runtime_state(record["server_id"], validate=ctx.validate, target=None).state != "connected":
+            raise PlanError("switch_kept_old", f"The new {record['name']} isn't connected yet, so the old one is still here. "
+                                               "Open the new one to finish it, then remove the old one.")
+        tools = _saved(record["target"], record["server_id"])[1].get("tools") or {}
+        if all(presets.actual(tools, name) == "off" for name in tools.get("catalog") or {}):
+            raise PlanError("switch_kept_old", f"The new {record['name']} has no tools chats can use, so the old one is still "
+                                               "here. Open the new one to see what it can do, or remove it and keep the old one.")
+    _delete(ctx, record, old["server_id"], "replace:remove", cleanup=True)
+    record["_done_message"] = "Switched. The old connection is removed."
+    return "done"
+
+
+def _delete(ctx: Context, record: dict, server_id: str, name: str, *, cleanup: bool) -> str:
     from row_bot.application import capability_configuration_controls as configuration
-    if "enable:remove" not in record["_commands"]:
-        _end_own_sign_ins(ctx, record)
-        launch = _saved(record["target"], record["server_id"])[1].get("managed_launch") or {}
+    if name not in record["_commands"]:
+        _end_own_sign_ins(ctx, record, server_id)
+        launch = _saved(record["target"], server_id)[1].get("managed_launch") or {}
         record["_package_folder"] = str(launch.get("id") or "")  # Saved with the command below: read before it's gone.
 
     def build():
         revision = _revision(ctx, record)
-        intent = {"operation": "delete", "server_id": record["server_id"], "delete_credentials": record["consent"]["cleanup"]}
+        intent = {"operation": "delete", "server_id": server_id, "delete_credentials": cleanup}
         review = configuration.review_mcp_configuration_command(revision, intent, validate=ctx.validate)
         return _mcp_command("mcp.configuration.save", configuration_revision=revision, intent=intent), review
-    command, review = _once(record, "enable:remove", build)
+    command, review = _once(record, name, build)
     _completed(configuration.execute_mcp_configuration_command(owner_id=ctx.mcp_owner_id, key=command["command_id"],
         command=command, validate=ctx.validate, validate_review=_bound(review)))
     if record.get("_package_folder"):
@@ -1858,7 +1912,7 @@ def _mcp_change(ctx: Context, record: dict, step: dict) -> str:
     return "done"
 
 
-def _end_own_sign_ins(ctx: Context, record: dict) -> None:
+def _end_own_sign_ins(ctx: Context, record: dict, server_id: str) -> None:
     """Removing an app ends its own unfinished sign-in first: otherwise that sign-in, which can only ever save to
     the app being removed, holds up the removal as if another app were being set up (B338). Nothing is sent;
     a sign-in that may already have saved its account is recorded as such, and any other app's change still
@@ -1872,7 +1926,7 @@ def _end_own_sign_ins(ctx: Context, record: dict) -> None:
         if command["type"] != "mcp.auth.start" or not facts.own(command["owner_id"], ctx.owner_id, ctx.mcp_owner_id):
             continue
         receipt = admissions.read_command_receipt(command["owner_id"], command["command_id"]) or {}
-        if receipt.get("server_id") != record["server_id"]:
+        if receipt.get("server_id") != server_id:
             continue
         try:
             cancel_auth(owner_id=command["owner_id"], command_id=command["command_id"], validate=ctx.validate)
@@ -1895,6 +1949,8 @@ def _disconnect(ctx: Context, record: dict, name: str = "enable:disconnect") -> 
 def _mcp_enable(ctx: Context, record: dict, step: dict) -> str:
     from row_bot.application import capability_catalog_controls as catalog
     from row_bot.application.capability_policy_controls import read_mcp_policy
+    if step["id"] == "replace":
+        return _replace(ctx, record)
     if record["intent"] in _DONE:
         return _mcp_change(ctx, record, step)
     if (record["intent"] not in {"access", *_KEEPS_STATE} and record["target"] is None and not record["consent"].get("turns_on_mcp")
