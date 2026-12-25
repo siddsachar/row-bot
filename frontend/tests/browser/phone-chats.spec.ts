@@ -6,7 +6,13 @@ import {
   screenshot,
   test,
 } from './evidence';
-import { asPairedPhone, onPhone, PHONES, tapPath } from './phone-helpers';
+import {
+  asPairedPhone,
+  onPhone,
+  PHONES,
+  smallControls,
+  tapPath,
+} from './phone-helpers';
 import { fixtureHeaders } from './surface-helpers';
 
 // The phone's Chats tab (A2, D10 A): Chats | Files with search on top,
@@ -134,29 +140,7 @@ for (const phone of PHONES)
       await main.getByRole('link', { name: 'Chats' }).tap();
       const first = library(page).locator('.phone-row').first();
       await expect(first).toBeVisible();
-      /** Every control on screen a finger has less than 44 px of, up and down or across. */
-      const small = () =>
-        page.evaluate(() =>
-          [
-            ...document.querySelectorAll<HTMLElement>(
-              'a, button, input, [role="radio"]',
-            ),
-          ]
-            .map((control) => ({
-              name:
-                control.getAttribute('aria-label') ?? control.textContent ?? '',
-              box: control.getBoundingClientRect(),
-              hidden: control.tabIndex < 0 && control.role !== 'radio',
-            }))
-            .filter(
-              ({ box, hidden }) =>
-                !hidden &&
-                box.width > 1 &&
-                (Math.round(box.height) < 44 || Math.round(box.width) < 44),
-            )
-            .map(({ name, box }) => `${name}: ${box.width}x${box.height}`),
-        );
-      expect(await small()).toEqual([]);
+      expect(await smallControls(page)).toEqual([]);
       // Chats | Files are the title, level with it on every other tab.
       const show = page.getByRole('radiogroup', { name: 'Show', exact: true });
       const chats = (await show
@@ -189,7 +173,7 @@ for (const phone of PHONES)
         .first();
       await expect(file).toBeVisible();
       expect((await file.boundingBox())!.height).toBe(56);
-      expect(await small()).toEqual([]);
+      expect(await smallControls(page)).toEqual([]);
       await show.getByRole('radio', { name: 'Chats' }).tap();
 
       // A larger font size, as a browser's own setting gives: rem follows it.
