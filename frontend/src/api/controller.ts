@@ -3197,8 +3197,8 @@ export class ClientController {
     this.query(() => this.transport.knowledgeRecalls?.(signal));
   knowledgeChangeLog = (signal?: AbortSignal) =>
     this.query(() => this.transport.knowledgeChangeLog?.(signal));
-  knowledgeGraph = (limit = 250, signal?: AbortSignal) =>
-    this.query(() => this.transport.knowledgeGraph?.(limit, signal));
+  knowledgeGraph = (limit = 250, signal?: AbortSignal, project = '') =>
+    this.query(() => this.transport.knowledgeGraph?.(limit, signal, project));
   monitorSnapshot = (signal?: AbortSignal) =>
     this.query(() => this.transport.monitorSnapshot?.(signal));
   /** Background processes (F1, F6): every one, or one conversation's, running ones first. */
@@ -5598,6 +5598,7 @@ export class ClientController {
     tier?: string,
     cursor?: string,
     signal?: AbortSignal,
+    project = '',
   ) =>
     this.query(() =>
       this.transport.knowledgeEntities?.(
@@ -5608,6 +5609,7 @@ export class ClientController {
         tier,
         cursor,
         signal,
+        project,
       ),
     );
   savedDocuments = (

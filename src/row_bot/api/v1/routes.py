@@ -6037,13 +6037,14 @@ def create_router(
         return await respond(request, dto.ProfileReceipt, result)
 
     @router.get("/knowledge/graph")
-    async def knowledge_graph(request: Request, limit: int = 250) -> JSONResponse:
+    async def knowledge_graph(request: Request, limit: int = 250, project: str = "") -> JSONResponse:
         await session(request)
         from row_bot.knowledge_views import read_knowledge_graph
 
         result = await call(
             read_knowledge_graph,
             limit=limit,
+            project=project,
         )
         return await respond(request, dto.KnowledgeGraphSnapshot, asdict(result))
 
@@ -8488,6 +8489,7 @@ def create_router(
         tier: str | None = None,
         cursor: str | None = None,
         limit: int = 50,
+        project: str = "",
     ) -> JSONResponse:
         await session(request)
         from row_bot.knowledge_views import list_saved_entities
@@ -8505,6 +8507,7 @@ def create_router(
                     tier=tier,
                     cursor=cursor,
                     limit=limit,
+                    project=project,
                 )
             ),
         )

@@ -8,7 +8,8 @@ Search uses SQLite's literal substring matching (ASCII case insensitive).
 from __future__ import annotations
 
 import base64
-from dataclasses import asdict, dataclass
+from collections import Counter
+from dataclasses import asdict, dataclass, field
 import hashlib
 import json
 import stat
@@ -21,7 +22,7 @@ from typing import Any, Literal
 
 from row_bot.data_paths import get_memory_db_path, get_row_bot_data_dir, get_threads_db_path
 from row_bot.log_redaction import memory_logger
-from row_bot.project_memory import Scopes
+from row_bot.project_memory import GENERAL_KEY, KEY as PROJECT_KEY, Scopes
 
 logger = memory_logger(__name__)
 
@@ -338,6 +339,13 @@ class KnowledgeGraphSnapshot:
     entity_types: tuple[str, ...]
     sources: tuple[str, ...]
     status_counts: KnowledgeStatusCounts
+    # The scope asked for: '' everything, GENERAL, or one project. The nodes, edges, totals, types and sources are its
+    # own; the rest counts every saved memory.
+    project: str = ""
+    saved_entities: int = 0
+    project_counts: dict[str, int] = field(default_factory=dict)
+    # Memories in no scope, because which projects they belong to can't be read now.
+    left_out: int = 0
 
 
 _STATUSES = {
@@ -364,8 +372,9 @@ _STAGES = {
 
 
 _SQLITE_VALUE_LIMIT = 16 * 1024 * 1024
-_SQLITE_STEP_LIMIT = 10_000_000
-_QUERY_SECONDS = 2.0
+# Bounds on runaway work. A list of 100,000 memories takes 19M steps; their map's first read, from a cold disk, 2 s.
+_SQLITE_STEP_LIMIT = 30_000_000
+_QUERY_SECONDS = 5.0
 # The graph opens on up to 2,000 best-connected memories; "Show all" asks for up
 # to this many, with at most _GRAPH_EDGE_LIMIT links between them (B251).
 _GRAPH_NODE_LIMIT = 5000
@@ -756,6 +765,51 @@ def _read(path, required, sql, params, build, page, key, offset, expected, limit
     return page(1, revision, tuple(items), total, next_cursor, availability)
 
 
+# Knowledge's scope outside any project.
+GENERAL = "general"
+_PROJECT_COUNTS = 1000
+
+
+@dataclass(frozen=True)
+class _MemoryScopes:
+    """Where every saved memory belongs, and its status, read in the caller's transaction, before a limit cuts."""
+
+    total: int
+    chosen: int
+    counts: dict[str, int]
+    left_out: int
+    # Normalized as the saved list filters it.
+    statuses: dict[str, int]
+
+
+def _memory_scopes(conn: sqlite3.Connection, project: str) -> _MemoryScopes:
+    """Read them in one pass, and give *conn* the SQL function ``in_scope(id)``: whether a memory is in *project*."""
+    scopes, chosen, counts, left_out = Scopes(), set(), Counter(), 0
+    statuses = Counter(dict.fromkeys(_ENTITY_STATUSES, 0))
+    for row in conn.execute(
+        """
+        SELECT id, substr(source,1,4096) source, substr(subject,1,256) subject,
+          CASE WHEN json_valid(properties) THEN json_extract(properties,?) END learned_in,
+          CASE WHEN json_valid(properties) THEN json_extract(properties,?) END made_general,
+          CASE WHEN json_valid(properties) THEN lower(json_extract(properties,'$.status')) END status FROM entities
+        """,
+        (f"$.{PROJECT_KEY}", f"$.{GENERAL_KEY}"),
+    ):
+        projects = memory_project_ids(
+            {"source": row["source"], "subject": row["subject"],
+             "properties": {PROJECT_KEY: row["learned_in"], GENERAL_KEY: row["made_general"]}}, scopes)
+        statuses[row["status"] if row["status"] in _ENTITY_STATUSES else "active"] += 1
+        if projects is None:
+            left_out += 1
+            continue
+        counts.update(projects)
+        if project in projects or (project == GENERAL and not projects):
+            chosen.add(row["id"])
+    conn.create_function("in_scope", 1, chosen.__contains__)
+    return _MemoryScopes(
+        statuses.total(), len(chosen), dict(counts.most_common(_PROJECT_COUNTS)), left_out, dict(statuses))
+
+
 def list_saved_entities(
     *,
     query: str = "",
@@ -765,8 +819,11 @@ def list_saved_entities(
     tier: str | None = None,
     cursor: str | None = None,
     limit: int = 50,
+    project: str = "",
 ) -> EntitySummaryPage:
-    """Search the entire saved subject/description/alias/tag library, literally."""
+    """Search the entire saved subject/description/alias/tag library, literally. With a *project*, only what belongs
+    to it; with ``GENERAL``, only general memory. The total and the cursor count what is left. The memory named so
+    comes first, then names that start with it or have it, so a page never holds only mentions of it."""
     if (
         status is not None
         and status not in _ENTITY_STATUSES
@@ -777,7 +834,7 @@ def list_saved_entities(
     ):
         raise KnowledgeViewError("invalid_knowledge_query")
     term, key, offset, expected = _parameters(
-        "entities", query, (entity_type, status, source, tier), cursor, limit
+        "entities", query, (entity_type, status, source, tier, project or None), cursor, limit
     )
     sql = """
         WITH normalized AS (
@@ -809,15 +866,25 @@ def list_saved_entities(
               AND (? IS NULL OR normalized_source=?) AND (? IS NULL OR normalized_tier=?)
               AND (?='' OR instr(lower(subject),lower(?))>0
               OR instr(lower(description),lower(?))>0 OR instr(lower(aliases),lower(?))>0
-              OR instr(lower(tags),lower(?))>0)) matched
-        FROM normalized ORDER BY id
+              OR instr(lower(tags),lower(?))>0)
+              AND (?='' OR in_scope(id))) matched
+        FROM normalized ORDER BY CASE instr(lower(subject),lower(?)) WHEN 1 THEN length(subject)>length(?)
+          WHEN 0 THEN 3 ELSE 2 END, id
     """
+
+    def scoped(conn: sqlite3.Connection, _tables: set[str]) -> str:
+        if project:
+            _memory_scopes(conn, project)
+        else:
+            conn.create_function("in_scope", 1, lambda _id: True)
+        return sql
+
     return _read(
         get_memory_db_path(create_parent=False),
         {
             "entities": "id entity_type subject description aliases tags properties source updated_at"
         },
-        sql,
+        scoped,
         (
             entity_type,
             entity_type,
@@ -830,6 +897,9 @@ def list_saved_entities(
             term,
             term,
             term,
+            term,
+            term,
+            project,
             term,
             term,
         ),
@@ -1705,10 +1775,6 @@ def read_memory_provenance(entity_id: str) -> MemoryProvenance:
     )
 
 
-# Knowledge's scope outside any project.
-GENERAL = "general"
-
-
 def list_saved_documents(
     *,
     query: str = "",
@@ -1864,14 +1930,18 @@ def _empty_graph_snapshot(
     )
 
 
-def read_knowledge_graph(*, limit: int = 250) -> KnowledgeGraphSnapshot:
+def read_knowledge_graph(*, limit: int = 250, project: str = "") -> KnowledgeGraphSnapshot:
     """Return one bounded, passive graph snapshot without initializing owners.
+
+    With a *project* (or ``GENERAL``), only its memories and the links between them. They are chosen before the limit
+    cuts, so no memories here means the project has none, and the total says how many a cut left out.
 
     The projection excludes raw properties, embeddings, database paths, and
     unbounded provenance. Nodes and their in-scope edges are read in one SQLite
     snapshot so counts, revisions, and topology agree.
     """
-    if type(limit) is not int or not 1 <= limit <= _GRAPH_NODE_LIMIT:
+    if (type(limit) is not int or not 1 <= limit <= _GRAPH_NODE_LIMIT
+            or not isinstance(project, str) or not re.fullmatch(r"[A-Za-z0-9_-]{0,64}", project)):
         raise KnowledgeViewError("invalid_knowledge_query")
     path = get_memory_db_path(create_parent=False)
     root = get_row_bot_data_dir(create=False).absolute()
@@ -1949,40 +2019,32 @@ def read_knowledge_graph(*, limit: int = 250) -> KnowledgeGraphSnapshot:
                 if not columns.issubset(found):
                     raise ValueError("Unsupported saved schema")
 
-            totals = conn.execute(
-                "SELECT (SELECT COUNT(*) FROM entities),(SELECT COUNT(*) FROM relations)"
-            ).fetchone()
-            total_entities, total_relations = int(totals[0]), int(totals[1])
-            # Every memory's status, normalized as the saved list filters it.
-            status_counts = dict.fromkeys(_ENTITY_STATUSES, 0)
-            for status, count in conn.execute(
-                """
-                SELECT CASE WHEN json_valid(properties) THEN
-                  CASE lower(COALESCE(json_extract(properties,'$.status'),'active'))
-                    WHEN 'needs_review' THEN 'needs_review' WHEN 'superseded' THEN 'superseded'
-                    WHEN 'archived' THEN 'archived' ELSE 'active' END
-                  ELSE 'active' END,COUNT(*) FROM entities GROUP BY 1
-                """
-            ):
-                status_counts[status] = int(count)
+            memory_scopes = _memory_scopes(conn, project)
+            total_entities = memory_scopes.chosen if project else memory_scopes.total
+            total_relations = int(conn.execute(
+                "SELECT COUNT(*) FROM relations"
+                + (" WHERE in_scope(source_id) AND in_scope(target_id)" if project else "")
+            ).fetchone()[0])
             rows = conn.execute(
                 """
-                WITH degree AS (
-                  SELECT entity_id,COUNT(*) relation_count FROM (
-                    SELECT source_id entity_id FROM relations
-                    UNION ALL SELECT target_id entity_id FROM relations
-                  ) GROUP BY entity_id
+                WITH linked AS (
+                  -- Counted through the relations' own indexes: grouping every link took most of this read's work.
+                  SELECT id, (SELECT COUNT(*) FROM relations WHERE source_id=entities.id)
+                    + (SELECT COUNT(*) FROM relations WHERE target_id=entities.id) relation_count
+                  FROM entities WHERE ?='' OR in_scope(id)
+                ), chosen AS (
+                  SELECT e.rowid,l.relation_count FROM linked l JOIN entities e ON e.id=l.id
+                  ORDER BY (lower(trim(e.subject))='user') DESC,l.relation_count DESC,e.updated_at DESC,e.id LIMIT ?
                 )
                 SELECT substr(e.id,1,129) id,substr(e.entity_type,1,65) entity_type,
                   substr(e.subject,1,257) subject,substr(e.description,1,1025) description,
                   substr(e.aliases,1,4097) aliases,substr(e.properties,1,65537) properties,
                   substr(e.source,1,4097) source,substr(e.updated_at,1,129) updated_at,
-                  COALESCE(d.relation_count,0) relation_count
-                FROM entities e LEFT JOIN degree d ON d.entity_id=e.id
-                ORDER BY (lower(trim(e.subject))='user') DESC,
-                  COALESCE(d.relation_count,0) DESC,e.updated_at DESC,e.id LIMIT ?
+                  c.relation_count
+                FROM chosen c JOIN entities e ON e.rowid=c.rowid
+                ORDER BY (lower(trim(e.subject))='user') DESC,c.relation_count DESC,e.updated_at DESC,e.id
                 """,
-                (limit + 1,),
+                (project, limit + 1),
             ).fetchall()
             truncated = len(rows) > limit
             rows = rows[:limit]
@@ -2100,7 +2162,11 @@ def read_knowledge_graph(*, limit: int = 250) -> KnowledgeGraphSnapshot:
                 center_id,
                 tuple(sorted(entity_types)),
                 tuple(sorted(sources)),
-                KnowledgeStatusCounts(**status_counts),
+                KnowledgeStatusCounts(**memory_scopes.statuses),
+                project,
+                memory_scopes.total,
+                memory_scopes.counts,
+                memory_scopes.left_out,
             )
         finally:
             conn.close()
