@@ -5,11 +5,13 @@ import shutil
 import sqlite3
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from types import SimpleNamespace
 
 import pytest
 
 from tests.subsystem.knowledge_graph.test_document_removal import document, stack  # noqa: F401
+from tests.subsystem.knowledge_graph.test_forgotten_elsewhere import at_each_pause
 
 pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
 SECTION, GROUP, FACT = "zanzibarquux section", "zanzibarquux group", "Derived synthetic document knowledge."
@@ -163,10 +165,28 @@ def test_an_upload_during_the_compaction_waits_for_it(stack, monkeypatch):
     assert service.get_batch(batch).id == batch
 
 
+def test_an_upload_starts_at_every_pause_while_a_reader_keeps_the_tidy_trying(stack, monkeypatch):
+    service, uploads = stack["service"], []
+    read_in_full(stack)
+
+    def upload() -> None:
+        uploads.append(service.create_batch())
+
+    at_each_pause(monkeypatch, upload)
+    with closing(sqlite3.connect(service.db_path, isolation_level=None)) as reader:
+        reader.execute("BEGIN")
+        reader.execute("SELECT count(*) FROM document_records").fetchone()
+        upload()
+        assert not service.empty_write_ahead_log()
+    assert 11 <= len(uploads) <= 12  # One before, and one at each pause of the second it tries for.
+    assert all(service.get_batch(batch).id == batch for batch in uploads)
+    assert service.empty_write_ahead_log()
+
+
 @pytest.mark.slow
 @pytest.mark.parametrize("tidy", ["empty_write_ahead_log", "compact_once"])
 def test_a_document_being_read_is_never_refused_by_the_tidy_which_tries_again_later(stack, tidy):
-    """While the tidy waits for a reader nobody else can write, so it gives up long before a write does."""
+    """The one-time rewrite holds the documents' own lock while it tries, so it gives up long before a write does."""
     service, stop = stack["service"], threading.Event()
     job = document(stack, "notes.txt")["job"].id
     with sqlite3.connect(service.db_path) as conn:

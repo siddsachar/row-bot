@@ -162,8 +162,7 @@ def tidy_files() -> None:
     """Take what these stores already deleted out of their files too: their unused space once, and their write-ahead
     logs. ``learning.db`` overwrites what it deletes since it was made, and only needs its log emptied.
 
-    Emptying a log keeps other writers out while it waits for a reader, so it waits far less than the 5 s a workflow's
-    own write does; a file in use then is done at the next sweep."""
+    It tries each for a second at most: a file in use then is done at the next sweep."""
     for name, marker in (("activity.db", "user_version"), ("tasks.db", "application_id"),  # Its schema has the other.
                          ("proactive.db", "user_version"), ("learning.db", "")):
         path = _path(name)
