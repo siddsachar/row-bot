@@ -848,7 +848,7 @@ test('Document processing reviews the selected conversation and runs the admitte
   );
   // Where the content goes shows before anything starts.
   await expect(
-    processing.getByText(/sends the content of these documents to the cloud/),
+    processing.getByText(/sends the content of these documents to OpenAI\./),
   ).toBeVisible();
   // Selecting a batch never starts provider work on its own.
   expect(
