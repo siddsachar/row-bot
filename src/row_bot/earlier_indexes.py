@@ -72,7 +72,7 @@ def _whole(root: Path, entry: dict[str, Any], *, thorough: bool) -> bool:
 class _Library:
     """What the person removed, what is in the library, and what search has now."""
 
-    def __init__(self, data: Path, *, thorough: bool) -> None:
+    def __init__(self, data: Path, search: list[dict[str, Any]], *, thorough: bool) -> None:
         from row_bot import documents, wiki_vault
         from row_bot.document_jobs import DocumentJobService
 
@@ -91,7 +91,7 @@ class _Library:
             for target, snapshot, asked in conn.execute("SELECT target, snapshot, created_at FROM document_removals"):
                 for item in (json.loads(snapshot).get("documents") or []) if target == "*" else [target]:
                     self.removed[str(item)] = max(_moment(asked), self.removed.get(str(item), 0.0))
-        self.search = _entries(self.root)
+        self.search = search
         self.taken_out: set[str] = set()  # Names removed from the index from before 4.6.0; a rebuild took the list too.
         for home in (self.root, *data.glob("document_index.*")):
             with contextlib.suppress(OSError, ValueError):
@@ -196,18 +196,21 @@ def _only_in(place: Path, library: _Library) -> list[LastText]:
 def only_in(place: Path, *, thorough: bool = False) -> list[LastText]:
     """The documents only the earlier index at *place* has. ``thorough`` reads the text search has of the others too,
     not only its list of parts: just before the index is deleted. Raises when it can't be told."""
-    return _only_in(place, _Library(place.parent, thorough=thorough))
+    return _only_in(place, _Library(place.parent, _entries(place.parent / "document_index"), thorough=thorough))
 
 
 def last_texts(data: Path) -> list[LastText]:
-    """What a rebuild can take back: the documents only an earlier index has, the newest index first."""
+    """What a rebuild can take back: the documents only an earlier index has, the newest index first. An index in use
+    that can't be read has none, as for the rebuild, which is what repairs it."""
     from row_bot import document_copies
+    from row_bot.document_index import read_corpus_manifest
 
     places = [path for path in document_copies._children(data)
               if REBUILT.fullmatch(path.name) and document_copies._plain_tree(path)]
     if not places:
         return []
-    library, found = _Library(data, thorough=False), []
+    search = [entry for entry in read_corpus_manifest(data / "document_index")["documents"] if isinstance(entry, dict)]
+    library, found = _Library(data, search, thorough=False), []
     for place in sorted(places, key=lambda path: path.stat().st_mtime, reverse=True):
         try:
             found += _only_in(place, library)

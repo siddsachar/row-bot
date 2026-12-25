@@ -162,6 +162,18 @@ def test_a_rebuild_takes_them_back_and_then_the_index_goes(stack, search, sweep)
     assert docs.rebuild_vector_store_from_vault() == 2 and "old manual.pdf" not in search()
 
 
+@pytest.mark.parametrize("manifest", [None, b"not a list"])
+def test_a_rebuild_still_repairs_a_damaged_index_beside_an_earlier_one(stack, search, manifest):
+    docs = stack["docs"]
+    current, = indexed(stack, "current.txt")
+    before_4_6_0(stack, {"old manual.pdf": ["Synthetic page"]})
+    rebuild_of_5_5_2(stack)
+    listed = docs.DOCUMENT_INDEX_DIR / stack["index"].CORPUS_MANIFEST_NAME
+    listed.unlink() if manifest is None else listed.write_bytes(manifest)
+    assert docs.rebuild_vector_store_from_vault() == 2
+    assert search() == sorted([current["job"].stored_name, "old manual.pdf"])
+
+
 def test_a_newer_document_with_the_same_name_isnt_the_old_one(stack, search, sweep):
     newer, = indexed(stack, "manual.txt")
     before_4_6_0(stack, {"manual.txt": ["Synthetic older manual"]})
