@@ -13621,6 +13621,13 @@ class PlanConsent(WireModel):
     signed_before: PlanSignedBefore | None = None
 
 
+class PlanBlockedBy(WireModel):
+    """The app whose unfinished setup or sign-in this one has to wait for."""
+
+    item_id: str = Field(max_length=512)
+    name: str = Field(max_length=128)
+
+
 class InstallPlan(WireModel):
     schema_version: Literal[1]
     plan_id: UUID | None
@@ -13639,6 +13646,7 @@ class InstallPlan(WireModel):
     supported: bool
     unsupported_reason: str = Field(max_length=512)
     message: str = Field(max_length=512)
+    blocked_by: PlanBlockedBy | None = None
     next_action: IntegrationNextAction
     consent_token: str = Field(default="", max_length=256)
 

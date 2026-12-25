@@ -14,6 +14,7 @@ import httpx
 import pytest
 
 from row_bot import secret_store
+from row_bot.api.v1 import schemas as dto
 from row_bot.application import client_integrations as api
 from row_bot.application import client_mcp_auth
 from row_bot.integrations import facts, plans
@@ -158,7 +159,11 @@ def test_adding_an_app_while_another_waits_for_its_sign_in_says_why_it_cannot_ye
     _, second = api.read_item(owner_id="owner", item_id=other)
     try:
         failed = api.start_plan(context(), plan_id=str(uuid4()), item_id=other, digest=second["digest"])
-        assert failed["state"] == "failed" and "Another app is still being set up or signed in to" in failed["message"]
+        assert failed["state"] == "failed"
+        # Which one, and the way to it.
+        assert failed["message"] == "Notes is still being set up or signed in to. Finish or stop that, then try again."
+        assert failed["blocked_by"] == {"item_id": item_id(), "name": "Notes"}
+        dto.InstallPlan.model_validate_json(json.dumps(failed))
         assert "Linear" not in json.dumps(config.read_saved_configuration().document["servers"])  # Nothing saved.
     finally:
         plans.cancel(context(), waiting)  # The first sign-in stops; its browser wait ends with it.
@@ -446,7 +451,8 @@ def test_removing_an_app_ends_its_own_unfinished_sign_in_but_not_another_apps(ho
             assert not config.configuration_recovery_required()
             assert not any(str(r.url).startswith(ISSUER + "/token") for r in server.seen)  # Nothing was signed in.
         else:  # Another app's sign-in still holds every app's settings, as before.
-            assert result["state"] == "failed" and "Another app is still being set up" in result["message"]
+            assert result["state"] == "failed" and result["message"].startswith("Docs is still being set up")
+            assert result["blocked_by"] == {"item_id": item_id("Docs"), "name": "Docs"}
             assert "Notes" in servers and flow.state == "waiting"
     finally:
         plans.cancel(phone, waiting)

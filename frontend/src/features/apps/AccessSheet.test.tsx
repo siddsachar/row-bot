@@ -45,7 +45,7 @@ it('keeps a sign-in made to look things up reading while connecting, without ask
   expect(screen.queryByRole('radio')).toBeNull();
   expect(screen.getByText(/looks things up only, as you chose/)).toBeVisible();
   expect(screen.getByText(/asked for read access only/)).toBeVisible();
-  expect(screen.getByRole('option', { name: 'Ask first' })).toBeDisabled();
+  expect(screen.getByRole('option', { name: 'Needs approval' })).toBeDisabled();
   fireEvent.click(screen.getByRole('button', { name: 'Allow' }));
   expect(onAllow).toHaveBeenCalledWith(
     expect.objectContaining({ preset: 'read_only' }),
@@ -195,6 +195,6 @@ it('groups tools that use credits, and lets one the sign-in allowed ask the firs
     }),
   ).toBeEnabled();
   expect(
-    screen.getByRole('option', { name: 'Ask first', hidden: true }),
+    screen.getByRole('option', { name: 'Needs approval', hidden: true }),
   ).toBeDisabled();
 });

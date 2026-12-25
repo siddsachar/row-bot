@@ -349,7 +349,8 @@ def suggestions(need: str) -> list[dict]:
             if row["compatibility"] != "unsupported" and (card := app_card(row["id"])):
                 ready = row["lifecycle"] == "installed" and row["readiness"] == "ready"
                 # Added but off or unfinished: its card offers what it needs ("Turn on"), never to connect again.
-                found.append({**card, "ready": True} if ready else {**card, "action": row["next_action"]["label"]})
+                found.append({**card, "ready": True} if ready else {**card, "starting": True} if row["readiness"] == "working"
+                             else {**card, "action": row["next_action"]["label"]})
                 channel = next((ref for ref in getattr(apps.catalog()[0].get(app), "refs", ())
                                 if ref.startswith("channel:") and "builtin:" + ref != row["id"]), "")
                 found += filter(None, [app_card("builtin:" + channel)] if channel else [])

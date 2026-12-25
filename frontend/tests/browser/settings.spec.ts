@@ -1957,7 +1957,7 @@ test('MCP saved permissions preserve mandatory approval and apply explicit revie
   }
   await sheet
     .getByRole('combobox', { name: 'What Delete record may do', exact: true })
-    .selectOption({ label: 'Ask first' });
+    .selectOption({ label: 'Needs approval' });
   for (const appearance of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: appearance });
     await assertNoOverflow(page);
@@ -1999,7 +1999,7 @@ test('MCP tested tools retain their review and accept the saved catalog without 
   let access = await continueSetup(page);
   const reviewTools = async () => {
     await expect(
-      access.locator('summary', { hasText: 'Always asks first' }),
+      access.locator('summary', { hasText: 'Always needs approval' }),
     ).toBeVisible();
     await access.locator('summary', { hasText: 'Customise' }).click();
     await expect(
@@ -2011,7 +2011,7 @@ test('MCP tested tools retain their review and accept the saved catalog without 
       exact: true,
     });
     await expect(
-      destructive.getByRole('option', { name: 'Ask first', exact: true }),
+      destructive.getByRole('option', { name: 'Needs approval', exact: true }),
     ).toHaveCount(1);
     await expect(
       destructive.getByRole('option', {

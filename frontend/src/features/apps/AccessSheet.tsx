@@ -9,18 +9,15 @@ import type {
 type AccessPresetId = AccessPresetView['id'];
 import { Button, Disclosure, Select } from '../../ui/primitives';
 import { ModalTask } from '../../ui/overlays';
+import { APP_APPROVALS } from '../shell/approval-levels';
 
 const PRESETS: [AccessPresetId, string, string][] = [
   ['read_only', 'Read only', 'Looks things up. Cannot change anything.'],
-  [
-    'ask',
-    'Ask before changes',
-    'Looks things up. Asks you before every change.',
-  ],
+  ['ask', 'Ask before changes', 'Looks things up. Changes need approval.'],
   [
     'full',
     'Full access',
-    'Makes routine changes without asking. Risky actions still ask.',
+    'Makes routine changes without asking. Risky actions still need approval.',
   ],
 ];
 /** Offered only while it is what the app has, so picking a preset is always a change the person made. */
@@ -37,7 +34,7 @@ const asSet = (access: PlanAccess) =>
 
 /** Which group a tool belongs to; the groups do not depend on the preset. */
 function groupOf(tool: PlanTool) {
-  if (tool.always_asks) return 'Always asks first';
+  if (tool.always_asks) return 'Always needs approval';
   if (tool.effect === 'spends') return 'Uses credits';
   return tool.effect === 'read_only' ? 'Looks things up' : 'Makes changes';
 }
@@ -53,7 +50,7 @@ export function ToolGroups({ tools }: { tools: PlanTool[] }) {
         'Looks things up',
         'Makes changes',
         'Uses credits',
-        'Always asks first',
+        'Always needs approval',
       ].map((group) => {
         const members = tools.filter((tool) => groupOf(tool) === group);
         return members.length ? (
@@ -133,7 +130,7 @@ export default function AccessSheet({
               ? credits.length
                 ? 'It looks things up, as you chose. Its Access can allow changes later.'
                 : 'It looks things up only, as you chose. Its Access can allow changes later.'
-              : 'It asks you before every change, as you chose. You can change this later.'
+              : 'Its changes need approval, as you chose. You can change this later.'
       }
       onOpenChange={(value) => {
         if (!value) onCancel();
@@ -173,6 +170,9 @@ export default function AccessSheet({
               ),
             )}
           </fieldset>
+        )}
+        {changes && !readsOnly && access?.preset !== 'read_only' && (
+          <p className="settings-help">{APP_APPROVALS}</p>
         )}
         {choosing && tools.some((tool) => tool.effect === 'spends') && (
           <p className="settings-help">
@@ -237,7 +237,7 @@ export default function AccessSheet({
                     >
                       {tool.effect === 'spends'
                         ? 'Ask the first time in each chat'
-                        : 'Ask first'}
+                        : 'Needs approval'}
                     </option>
                     {tool.uses_credits && tool.effect === 'mutation' && (
                       <option

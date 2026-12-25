@@ -2486,6 +2486,7 @@ export type InstallCountSnapshot = {
   "version": string;
 };
 export type InstallPlan = {
+  "blocked_by"?: PlanBlockedBy | null;
   "consent": PlanConsent;
   "consent_token"?: string;
   "current_step": string | null;
@@ -4467,6 +4468,10 @@ export type PlanAccess = {
   "preset": "read_only" | "ask" | "full" | "custom";
   "tools": Array<PlanTool>;
   "tools_digest": string;
+};
+export type PlanBlockedBy = {
+  "item_id": string;
+  "name": string;
 };
 export type PlanConsent = {
   "access_preset": "read_only" | "ask" | "full";
@@ -15642,6 +15647,7 @@ const wireDefs: Record<string, any> = {
 "InstallPlan": {
 "additionalProperties": false,
 "properties": {
+"blocked_by": {"anyOf":[{"$ref":"#/$defs/PlanBlockedBy"},{"type":"null"}],"default":null},
 "consent": {"$ref":"#/$defs/PlanConsent"},
 "consent_token": {"default":"","maxLength":256,"title":"Consent Token","type":"string"},
 "current_step": {"anyOf":[{"maxLength":32,"type":"string"},{"type":"null"}],"title":"Current Step"},
@@ -19125,6 +19131,17 @@ const wireDefs: Record<string, any> = {
 },
 "required": ["preset","tools","tools_digest"],
 "title": "PlanAccess",
+"type": "object",
+},
+"PlanBlockedBy": {
+"additionalProperties": false,
+"description": "The app whose unfinished setup or sign-in this one has to wait for.",
+"properties": {
+"item_id": {"maxLength":512,"title":"Item Id","type":"string"},
+"name": {"maxLength":128,"title":"Name","type":"string"},
+},
+"required": ["item_id","name"],
+"title": "PlanBlockedBy",
 "type": "object",
 },
 "PlanConsent": {

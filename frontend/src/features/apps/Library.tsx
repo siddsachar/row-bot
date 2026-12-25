@@ -39,6 +39,7 @@ import {
   CHAT_APPS,
   fromApp,
   ItemCard,
+  starting,
   useAppCatalog,
   yourItems,
 } from './parts';
@@ -136,6 +137,7 @@ export default function Library({
   const [linked, setLinked] = useState<LinkedAddress | null>(null);
   const [retry, setRetry] = useState(0);
   const [look, setLook] = useState(0); // Only the catalog waits on "Preparing…".
+  const [follow, setFollow] = useState(0); // Your apps, while one is still connecting.
   const [everything, setEverything] = useState(false);
   const [filters, setFilters] = useState<Filters>(() => ({
     kind,
@@ -188,10 +190,22 @@ export default function Library({
         );
         setInstalled(own.sort((a, b) => attentionOrder(a) - attentionOrder(b)));
       },
-      (cause) => !abort.signal.aborted && setError(clientError(cause).message),
+      (cause) => {
+        if (abort.signal.aborted) return;
+        // Following an app that's connecting: one missed read keeps the list, and the next one is still due.
+        if (follow) setInstalled((items) => items && [...items]);
+        else setError(clientError(cause).message);
+      },
     );
     return () => abort.abort();
-  }, [controller, kind, retry]);
+  }, [controller, kind, retry, follow]);
+  // Row-Bot is still connecting to some (it just opened, say): their cards follow, without a reload.
+  const connecting = installed?.some(starting) ?? false;
+  useEffect(() => {
+    if (!connecting) return;
+    const timer = setTimeout(() => setFollow((n) => n + 1), 2000);
+    return () => clearTimeout(timer);
+  }, [connecting, installed]);
   const preparing = page?.sources.some((source) => source.status === 'pending');
   // The catalog Row-Bot ships didn't pass its check: say so, never "No apps here yet".
   const refused = page?.sources.find(
