@@ -1269,6 +1269,8 @@ it('a phone’s bar leads from a document’s page back to Documents, and only f
     schema_version: 1,
     availability: 'available',
     document: null,
+    sections: { revision: 'one', items: [], total: 0, next_cursor: null },
+    facts: { revision: 'one', items: [], total: 0, next_cursor: null },
   });
   show('/?tab=knowledge&doc=doc-9');
   expect(

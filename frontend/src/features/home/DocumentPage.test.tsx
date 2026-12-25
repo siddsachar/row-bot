@@ -1,10 +1,12 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import type { DocumentDetail } from '../../api/types';
 import { RuntimeContext } from '../../runtime';
 import { WorkspaceActionsContext } from '../shell/workspace-actions';
-import DocumentPage, { readWithWords } from './DocumentPage';
+import DocumentPage, { FOLLOW_MS, readWithWords } from './DocumentPage';
+
+afterEach(() => vi.useRealTimers());
 
 const owner = <T,>(value: T) => ({ get: () => value });
 
@@ -89,20 +91,29 @@ function detail(overrides: Partial<DocumentDetail> = {}): DocumentDetail {
 function show(
   read: DocumentDetail,
   props: Partial<Parameters<typeof DocumentPage>[0]> = {},
+  now?: (sections?: string) => DocumentDetail,
 ) {
   const controller = {
     getSnapshot: () => ({}),
     subscribe: () => () => {},
     documentDetail: vi.fn(async (_id: string, sections?: string) =>
-      sections
-        ? detail({
-            sections: page(
-              [{ index: 2, summary: 'Where to watch them.', truncated: false }],
-              null,
-              3,
-            ),
-          })
-        : read,
+      now
+        ? now(sections)
+        : sections
+          ? detail({
+              sections: page(
+                [
+                  {
+                    index: 2,
+                    summary: 'Where to watch them.',
+                    truncated: false,
+                  },
+                ],
+                null,
+                3,
+              ),
+            })
+          : read,
     ),
   };
   const editor = { open: vi.fn() };
@@ -207,15 +218,120 @@ it('says when the document is not in Knowledge', async () => {
   ).toBeVisible();
 });
 
-it('says the model ran in the cloud when it did', () => {
-  expect(
+it('says where the model ran only when it is known, and names a server of your own', () => {
+  const reader = (
+    execution_location: 'cloud' | 'remote' | 'unknown',
+    connection = '',
+  ) =>
     readWithWords({
       model_ref: 'model:openai:gpt-5',
       provider_id: 'openai',
-      execution_location: 'remote',
-    }),
-  ).toBe('Read with gpt-5 in the cloud');
+      execution_location,
+      connection,
+    });
+  expect(reader('cloud')).toBe('Read with gpt-5 in the cloud');
+  expect(reader('remote', 'Rack server')).toBe(
+    'Read with gpt-5 through Rack server',
+  );
+  expect(reader('remote')).toBe('Read with gpt-5');
+  expect(reader('unknown')).toBe('Read with gpt-5');
   expect(readWithWords(null)).toBe('');
+});
+
+/** A document being read: its page follows along, reading `now()` each time. */
+async function follow(now: (sections?: string) => DocumentDetail) {
+  vi.useFakeTimers();
+  show(detail(), {}, now);
+  await act(() => vi.advanceTimersByTimeAsync(0));
+}
+const being = (sections: DocumentDetail['sections']) =>
+  detail({ document: summary({ status: 'extracting' }), sections });
+const section = (index: number) => ({
+  index,
+  summary: `Part ${index}.`,
+  truncated: false,
+});
+const pages = (total: number, revision: string) => (cursor?: string) =>
+  being({
+    ...page(
+      cursor ? [section(1)] : [section(0)],
+      cursor ? null : `${revision}-next`,
+      total,
+    ),
+    revision,
+  });
+
+it('keeps what was opened while the document is still being read', async () => {
+  let now = pages(2, 'one');
+  await follow((cursor) => now(cursor));
+  fireEvent.click(screen.getByRole('button', { name: 'Show more sections' }));
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(screen.getByText('Part 1.')).toBeVisible();
+  // The same list again, then a changed one: both keep the opened part.
+  await act(() => vi.advanceTimersByTimeAsync(FOLLOW_MS));
+  expect(screen.getByText('Part 1.')).toBeVisible();
+  now = pages(3, 'two');
+  await act(() => vi.advanceTimersByTimeAsync(FOLLOW_MS));
+  expect(screen.getByText('Sections · 3')).toBeVisible();
+  expect(screen.getByText('Part 1.')).toBeVisible();
+});
+
+it('Show more reads the list again when it changed meanwhile, with no error', async () => {
+  let expired = true;
+  await follow((cursor) => {
+    if (cursor === 'one-next' && expired) {
+      expired = false;
+      throw { code: 'cursor_expired' };
+    }
+    return pages(2, expired ? 'one' : 'two')(cursor);
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Show more sections' }));
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(screen.getByText('Part 1.')).toBeVisible();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('one failed read does not end the following', async () => {
+  let fail = false;
+  let total = 1;
+  await follow(() => {
+    if (fail) throw { code: 'network_unavailable' };
+    return being(page([section(0)], null, total));
+  });
+  fail = true;
+  await act(() => vi.advanceTimersByTimeAsync(FOLLOW_MS));
+  expect(screen.getByRole('alert')).toBeVisible();
+  expect(screen.getByText('Part 0.')).toBeVisible();
+  fail = false;
+  total = 4;
+  await act(() => vi.advanceTimersByTimeAsync(FOLLOW_MS * 2));
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('a first read that failed is tried again by itself', async () => {
+  let fail = true;
+  await follow(() => {
+    if (fail) throw { code: 'network_unavailable' };
+    return detail();
+  });
+  expect(screen.getByRole('alert')).toHaveTextContent('tries again by itself');
+  fail = false;
+  await act(() => vi.advanceTimersByTimeAsync(FOLLOW_MS));
+  expect(screen.getByRole('region', { name: 'Field guide.pdf' })).toBeVisible();
+});
+
+it('says why a document whose finished upload was cleared has no sections', async () => {
+  show(
+    detail({
+      document: summary({ status: 'unknown', record_state: 'record_only' }),
+      created_at: '',
+      sections: page([]),
+    }),
+  );
+  const sections = await screen.findByRole('region', { name: 'Sections' });
+  expect(sections).toHaveTextContent('finished upload was cleared');
+  expect(screen.getByText('PDF · 2.0 MB')).toBeVisible();
+  expect(screen.getByText('Read in full')).toBeVisible();
 });
 
 it('a document read in full without a summary never promises one', async () => {

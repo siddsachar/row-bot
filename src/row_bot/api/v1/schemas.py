@@ -875,7 +875,9 @@ class DocumentSectionPage(WireModel):
 class DocumentReader(WireModel):
     model_ref: str = Field(min_length=1, max_length=512)
     provider_id: str = Field(min_length=1, max_length=128)
+    # "remote" is a server the person connected, named by `connection`; "cloud" only a known cloud provider.
     execution_location: Literal["local", "remote", "cloud", "unknown"]
+    connection: str = Field(default="", max_length=128)
 
 
 class DocumentDetail(WireModel):

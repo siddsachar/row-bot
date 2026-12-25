@@ -425,6 +425,11 @@ test('A document’s row keeps its buttons beside it, and its projects outside i
     for (const button of await buttons.all())
       boxes.push((await button.boundingBox())!);
     const name = (await item.locator('summary').boundingBox())!;
+    // Its name leads to its page, and is easy to press on a phone.
+    const link = item.getByRole('link', { name: /\.pdf$/ });
+    await expect(link).toHaveAttribute('href', new RegExp(`[?&]doc=${id}$`));
+    if (phone(info))
+      expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     // One line of buttons, right of where the name starts.
     expect(boxes.length).toBeGreaterThan(0);
     const middles = boxes.map((box) => box.y + box.height / 2);

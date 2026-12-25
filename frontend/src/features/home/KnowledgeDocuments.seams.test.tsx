@@ -232,9 +232,7 @@ it("on a phone a document's page is the whole screen, and Back leads to its row 
   await user.click(screen.getByRole('button', { name: /^Scope: / }));
   await user.click(await screen.findByRole('menuitem', { name: 'Garden' }));
   expect(await screen.findByText('Search needs its model')).toBeVisible();
-  await user.click(
-    await screen.findByRole('button', { name: 'Open report.pdf' }),
-  );
+  await user.click(await screen.findByRole('link', { name: 'report.pdf' }));
   await waitFor(() => expect(page()).toBeVisible());
   // Nothing of Knowledge's own around it, nor a way back of its own: the bar
   // Home shows above it has that.

@@ -494,15 +494,13 @@ it('shows only the documents in the chosen scope', async () => {
   expect(await screen.findByText('plan.pdf')).toBeVisible();
   expect(screen.queryByText('recipes.md')).toBeNull();
   expect(screen.getByText('Documents in Garden')).toBeVisible();
-  expect(screen.getByText('1 match')).toBeVisible();
+  expect(screen.getByText('1 document')).toBeVisible();
   expect(controller.savedDocuments.mock.lastCall?.[4]).toBe('garden');
 });
 
 it("opens a document's page from its row, removes it there, and goes back to the list", async () => {
   const { controller, transport, row } = open();
-  fireEvent.click(
-    (await row()).getByRole('button', { name: 'Open report.pdf' }),
-  );
+  fireEvent.click((await row()).getByRole('link', { name: 'report.pdf' }));
   const document = await screen.findByRole('region', { name: 'report.pdf' });
   expect(controller.documentDetail).toHaveBeenCalledWith(
     'one',

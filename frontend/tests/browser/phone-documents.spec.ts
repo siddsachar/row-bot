@@ -101,6 +101,7 @@ async function documentPage(page: Page, item: ReturnType<typeof saved>) {
           model_ref: 'model:ollama:qwen3.8:27b',
           provider_id: 'ollama',
           execution_location: 'local',
+          connection: '',
         },
         summary_id: 'summary-1',
         summary:
@@ -268,8 +269,8 @@ for (const phone of PHONES)
       ]);
       await documentPage(page, handbook);
       await page.goto('/app-v2/?tab=knowledge&view=documents');
-      const row = documents(page).getByRole('button', {
-        name: `Open ${handbook.name}`,
+      const row = documents(page).getByRole('link', {
+        name: handbook.name,
         exact: true,
       });
       await row.scrollIntoViewIfNeeded();

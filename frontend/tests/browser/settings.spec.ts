@@ -2081,9 +2081,7 @@ test('A document is removed from its row, and one that stopped part way is finis
   let row = await findDocumentRow(page, target);
   await expect(row).toContainText('Read in full');
   // Its own page (C2) opens from the row, in the address, and goes back.
-  await row
-    .getByRole('button', { name: `Open ${target.name}`, exact: true })
-    .click();
+  await row.getByRole('link', { name: target.name, exact: true }).click();
   await expect(page).toHaveURL(/[?&]doc=/);
   const documentPage = page.getByRole('region', {
     name: target.name,

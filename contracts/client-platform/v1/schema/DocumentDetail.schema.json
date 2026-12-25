@@ -26,6 +26,12 @@
     "DocumentReader": {
       "additionalProperties": false,
       "properties": {
+        "connection": {
+          "default": "",
+          "maxLength": 128,
+          "title": "Connection",
+          "type": "string"
+        },
         "execution_location": {
           "enum": [
             "local",

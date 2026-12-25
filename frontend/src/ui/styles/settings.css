@@ -5444,16 +5444,44 @@ a.settings-row-open:hover {
   gap: 2px 10px;
   min-height: 32px;
 }
+/* A document's name, whole: the way to its page, over its state. */
 .settings-page-content
-  .settings-document-result
-  summary
+  .settings-results
+  .settings-document-body
   > .settings-document-name {
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 28px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
   color: var(--text-primary);
   font-size: var(--text-14);
   font-weight: var(--weight-medium);
+  line-height: var(--leading-14);
+  overflow-wrap: anywhere;
+  text-decoration: none;
 }
+.settings-page-content
+  .settings-results
+  .settings-document-body
+  > a.settings-document-name:hover {
+  text-decoration: underline;
+}
+@media (max-width: 767px), (pointer: coarse) {
+  .settings-page-content
+    .settings-results
+    .settings-document-body
+    > a.settings-document-name {
+    min-height: 44px;
+  }
+}
+/* When, right after its state, so the times line up whatever buttons a row has. */
 .settings-page-content .settings-document-result summary > small {
-  margin-inline-start: auto;
+  margin-inline-start: 0;
 }
 /* Why a document stopped: its own line under the name. */
 .settings-page-content

@@ -6,7 +6,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { FileText, PanelRightOpen, Trash2 } from 'lucide-react';
+import { FileText, Trash2 } from 'lucide-react';
 import type { DocumentSummaryPage } from '../../api/types';
 import { Button, IconButton, Select, type Tone } from '../../ui/primitives';
 import { AppLink } from '../../ui/app-link';
@@ -70,6 +70,9 @@ export function documentState(item: DocumentSummary) {
   if (waitsForSearchModel(item)) return 'Waiting for the search model';
   // Its name is all those versions kept, so there is no reading state to show.
   if (item.id.startsWith('legacy:')) return 'Added before 4.6.0';
+  // Clear finished took its upload; its record says when it was read in full.
+  if (item.record_state === 'record_only' && item.updated_at)
+    return statuses.completed;
   const counted = (
     label: string,
     current: number | null,
@@ -153,7 +156,7 @@ export default function DocumentsCatalog({
   changes,
   onRemove,
   onRetry,
-  onOpen,
+  pageOf,
   searchModel,
   onLoaded,
 }: {
@@ -167,8 +170,8 @@ export default function DocumentsCatalog({
   ) => void;
   /** Read a document that couldn't be read again (its job's reviewed retry). */
   onRetry?: (item: DocumentSummary) => void;
-  /** Open the document's own page (C2). */
-  onOpen?: (item: DocumentSummary) => void;
+  /** The address of a document's own page (C2): its name links there. */
+  pageOf?: (item: DocumentSummary) => string;
   /** Where to get the search model, for documents waiting for it. */
   searchModel?: ReactNode;
   /** Each first page read, unfiltered or not: the view's empty state follows it. */
@@ -272,11 +275,18 @@ export default function DocumentsCatalog({
                   <FileText size={16} aria-hidden />
                 </span>
                 <div className="settings-document-body">
+                  {pageOf && !listOnlyDocument(item) ? (
+                    <AppLink
+                      className="settings-document-name"
+                      to={pageOf(item)}
+                    >
+                      {item.name}
+                    </AppLink>
+                  ) : (
+                    <span className="settings-document-name">{item.name}</span>
+                  )}
                   <details>
                     <summary>
-                      <span className="settings-document-name">
-                        {item.name}
-                      </span>
                       <span
                         className="status-indicator"
                         data-tone={
@@ -363,15 +373,6 @@ export default function DocumentsCatalog({
                     >
                       Retry
                     </Button>
-                  )}
-                  {onOpen && !listOnlyDocument(item) && (
-                    <IconButton
-                      size="sm"
-                      label={`Open ${item.name}`}
-                      onClick={() => onOpen(item)}
-                    >
-                      <PanelRightOpen size={15} aria-hidden />
-                    </IconButton>
                   )}
                   {onRemove && !removed && (
                     <IconButton

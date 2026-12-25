@@ -25,10 +25,6 @@
   width: 100%;
   padding: 0;
 }
-/* A document's own page sits right under Home's bar, its way back. */
-.phone-memory .document-page {
-  padding-top: 0;
-}
 /* With documents to show, adding more is one line: all of it opens the picker. */
 .phone-memory .document-dropzone[data-compact] {
   flex-wrap: nowrap;
@@ -47,10 +43,6 @@
   clip-path: none;
   opacity: 0;
   cursor: pointer;
-}
-/* A document's name has its own line, whatever its length. */
-.phone-memory .settings-document-results .settings-document-name {
-  flex-basis: 100%;
 }
 
 .phone-knowledge-review:not([hidden]) {
