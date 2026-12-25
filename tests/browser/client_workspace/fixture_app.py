@@ -7643,7 +7643,7 @@ def v5_cloud_speech(state: str, x_fixture_token: str = Header(default="")) -> di
 
 
 # ── Narration with ElevenLabs (5.6) ─────────────────────────────────────────
-# George is chosen with a synthetic key, and a stand-in for ElevenLabs on loopback answers: the real tools, cards,
+# ElevenLabs' Sarah is chosen with a synthetic key, and a stand-in for ElevenLabs on loopback answers: the real tools, cards,
 # panel and counts run, and nothing leaves this computer. A spec says what the next lines meet ("ok", "cut", or a
 # refusal such as "402:insufficient_credits"), "offline" or "no-key"; "off" puts everything back.
 _NARRATION: dict = {}
@@ -7713,10 +7713,7 @@ def _narration_run(config: dict, *, resumes: list):
                                                         content=content)])
         yield "tool_done", {"tool_call_id": tool_id, "message_id": f"{tool_id}-result", "name": "speak", "args": args,
                             "content": content}
-        final = ("Your voice file is ready: welcome.wav, in George's voice." if "went to ElevenLabs" in content else
-                 "Nothing was sent to ElevenLabs. I can make it with one of Row-Bot's own voices instead, free and on "
-                 "this computer. Shall I?")
-        yield from _natural_final(call, thread, final, "narration")
+        yield from _natural_final(call, thread, "Your voice file is ready: welcome.wav, in Sarah's voice.", "narration")
     finally:
         call["quiesced"] = True
 

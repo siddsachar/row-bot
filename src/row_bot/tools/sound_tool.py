@@ -138,6 +138,8 @@ def cloud_voice_consent(tool: str, voice: sound.CloudVoice, lines: list[tuple[st
                         f"If you approve, Row-Bot asks again in this chat only after about "
                         f"{cloud_narration.covers(characters):,} characters.\n"
                         "If you don't, nothing is sent, and Row-Bot can use its own voice on this computer instead."),
+        "after_no": (f"Nothing was sent to {company}. To have it in Row-Bot's own voice, free and on this computer, say "
+                     "“use your own voice”."),
         "risk_class": "medium",
         "args": {"voice": voice.label, "characters": characters,
                  "words": shown if len(shown) <= 300 else shown[:299].rstrip() + "…"}}

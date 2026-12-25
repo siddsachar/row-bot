@@ -73,7 +73,10 @@ test('a voice file asks before its words go to ElevenLabs, and a no sends nothin
   await expect(log).toContainText('its own voice on this computer instead');
   await views(page, info, 'narration-card', question);
   await log.getByRole('button', { name: 'Deny' }).click();
-  await expect(log).toContainText("one of Row-Bot's own voices instead");
+  // The reply names the way on: the model isn't asked to go round a no.
+  const wayOn = log.getByText('say “use your own voice”', { exact: false });
+  await expect(wayOn).toBeVisible();
+  await views(page, info, 'narration-no', wayOn);
   expect((await narration(page, 'ok')).asked).toBe(0);
 
   await send();
@@ -102,7 +105,7 @@ test('the Video panel asks before a film’s words go to ElevenLabs, and says wh
     name: 'Send the words to ElevenLabs?',
   });
   await expect(question).toContainText(
-    'George, from ElevenLabs, will say 2 scenes.',
+    'Sarah, from ElevenLabs, will say 2 scenes.',
   );
   await views(page, info, 'narration-panel-ask', question);
   // Closing it sends nothing: the change is kept, to make when they like.
@@ -117,8 +120,8 @@ test('the Video panel asks before a film’s words go to ElevenLabs, and says wh
   for (const [answer, words] of [
     ['402:insufficient_credits', "doesn't have enough credits left"],
     ['401:invalid_api_key', 'refused the key saved'],
-    ['404:voice_not_found', 'no longer has the voice George'],
-    ['403:subscription_required', "plan doesn't include the voice George"],
+    ['404:voice_not_found', 'no longer has the voice Sarah'],
+    ['403:subscription_required', "plan doesn't include the voice Sarah"],
     ['429:rate_limit_exceeded', 'Try again in a minute'],
     ['offline', "couldn't be reached, so nothing was sent"],
     ['cut', 'stopped before the end'],
