@@ -575,11 +575,12 @@ def settle_item(ctx: plans.Context, *, item_id: str) -> dict:
 
 
 def start_plan(ctx: plans.Context, *, plan_id: str, item_id: str, revision: str = "", intent: str = "", digest: str,
-               preset: str = "", overrides: dict | None = None, cleanup: bool = False, background: bool = False) -> dict:
+               preset: str = "", overrides: dict | None = None, spends: list[str] | None = None, cleanup: bool = False,
+               background: bool = False) -> dict:
     ctx.validate()
     row, reference = _resolve(ctx.owner_id, item_id, revision, ctx.validate)
     return plans.start(ctx, row, reference, digest=digest, intent=intent, preset=preset, plan_id=plan_id,
-                       overrides=overrides, cleanup=cleanup, background=background)
+                       overrides=overrides, spends=spends, cleanup=cleanup, background=background)
 
 
 def existing_plan(ctx: plans.Context, plan_id: str) -> dict | None:

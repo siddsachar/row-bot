@@ -490,6 +490,7 @@ def resume_goal_for_answer(thread_id: str) -> dict[str, Any] | None:
     """The person wrote in a conversation whose newest goal waits on them: that message is their answer, so the
     goal is active again for the turn and the verifier judges it as usual (B318). A goal the person paused
     stays paused."""
+    _ensure_goal_schema()
     newest = _get_current_goal_for_statuses(thread_id, _GOAL_STATUS_ORDER)
     if not newest or newest.get("status") != "blocked":
         return None

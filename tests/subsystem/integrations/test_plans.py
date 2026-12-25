@@ -71,6 +71,38 @@ def test_every_curated_recipe_has_a_valid_plan_and_only_supported_ones_can_start
     assert review("mcp:curated:makenotion-notion-mcp-server")[1]["digest"] == notion["digest"]
 
 
+@pytest.mark.parametrize(("command", "args", "fetches"), [
+    ("uvx", ["--from", "fixture-mcp==1.0.0", "fixture-mcp"], True), ("npx", ["-y", "fixture-mcp@1.0.0"], False)])
+def test_an_app_that_needs_row_bots_own_python_says_so_and_how_big_it_is_until_it_is_there(item, monkeypatch, tmp_path, command, args, fetches):
+    """It is fetched while the package is checked, before the package's own review, so the first sheet says it."""
+    from row_bot.mcp_client import requirements
+    monkeypatch.setattr(facts, "_requirements", lambda cfg: [])
+    monkeypatch.setattr(requirements, "runtimes_dir", lambda: tmp_path)
+    row = next(row for row in facts.inventory()[0] if row["id"] == item)
+    cfg = {"transport": "stdio", "command": command, "args": args, "environment_mode": "minimal"}
+
+    def downloads():
+        return plans.compute({**row, "lifecycle": "available"}, {"cfg": cfg})["consent"]["downloads"]
+    said = downloads()[1:]
+    assert len(said) == (1 if fetches else 0)
+    assert all("Python 3.12" in line and " MB" in line and "once" in line for line in said)
+    (tmp_path / "uv-python" / "cpython-3.12.15-fixture").mkdir(parents=True)
+    assert len(downloads()) == 1  # Only its package from then on.
+
+
+def test_an_app_row_bot_cannot_sign_in_to_says_so_before_anything_starts_and_one_that_needs_your_own_app_asks_for_it():
+    """Microsoft 365's own server can't be signed in to safely; BigQuery takes only the person's own Google app."""
+    first = search_catalog(kind="app", query="microsoft 365")["items"][0]
+    assert first["app"]["id"] == "microsoft-365"
+    plan = review(first["id"])[1]
+    assert not plan["supported"] and "can't sign in" in plan["unsupported_reason"]
+    first = search_catalog(kind="app", query="bigquery")["items"][0]
+    assert first["app"]["id"] == "bigquery"
+    plan = review(first["id"])[1]
+    steps = {s["type"]: s for s in plan["steps"]}
+    assert plan["supported"] and steps["sign_in"]["sign_in"]["method"] == "oauth_client"
+
+
 def test_a_local_app_check_and_python_tools_are_part_of_a_plan():
     from row_bot.integrations import apps
     row = facts.finish(facts.entry("mcp", "x", "Blender", installed=False, lifecycle="available",
@@ -204,7 +236,7 @@ def test_a_key_for_a_plain_http_address_beyond_this_network_is_marked_unencrypte
 
 def test_browser_sign_in_pauses_and_resumes_after_the_callback(item, owner, monkeypatch):
     from row_bot.mcp_client import auth as auth_module
-    monkeypatch.setattr(auth_module, "discover_sign_in", lambda url: {"required": False, "metadata": True, "dcr": True})
+    monkeypatch.setattr(auth_module, "discover_sign_in", lambda url, **_: {"required": False, "metadata": True, "dcr": True})
     from row_bot.application import client_mcp_auth
     document = json.loads(config.CONFIG_PATH.read_text())
     document["servers"]["Synthetic"] = {"transport": "streamable_http", "url": "https://example.test/mcp", "enabled": False,
@@ -451,7 +483,7 @@ def test_adding_a_skill_checks_it_then_adds_it_turned_on(tmp_path, monkeypatch, 
 
 def test_a_sign_in_that_never_started_fails_cleanly_and_frees_the_item(item, owner, monkeypatch):
     from row_bot.mcp_client import auth as auth_module
-    monkeypatch.setattr(auth_module, "discover_sign_in", lambda url: {"required": False, "metadata": True, "dcr": True})
+    monkeypatch.setattr(auth_module, "discover_sign_in", lambda url, **_: {"required": False, "metadata": True, "dcr": True})
     from row_bot.application import client_mcp_auth
     from row_bot.mcp_client.auth import McpAuthError
     document = json.loads(config.CONFIG_PATH.read_text())
@@ -697,7 +729,7 @@ def by_link(item, owner, monkeypatch):
     monkeypatch.setattr(runtime, "ClientSession", SaysItsName)
     monkeypatch.setattr(runtime, "streamablehttp_client", lambda *_a, **_k: FakeAsyncContext((None, None, None)))
     monkeypatch.setattr("row_bot.mcp_client.auth.discover_sign_in",
-                        lambda url: {"required": False, "metadata": False, "dcr": False})
+                        lambda url, **_: {"required": False, "metadata": False, "dcr": False})
 
     def add(said, host="tools.example.net"):
         monkeypatch.setattr(SaysItsName, "said", said)

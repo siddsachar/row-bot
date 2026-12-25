@@ -87,7 +87,7 @@ def _server_config_from_entry(manifest: Any, entry: dict[str, Any], server_id: s
         "requirements": [],
         # What runs without asking, and which tools were accepted, are the user's choices, never a manifest's.
         "tools": {key: value for key, value in dict(entry.get("tools") or {}).items()
-                  if key not in {"run_without_asking", "catalog", "accepted_names", "server_title"}},
+                  if key not in {"run_without_asking", "credits_without_asking", "catalog", "accepted_names", "server_title"}},
         "source": {
             "kind": "plugin",
             "plugin_id": plugin_id,
