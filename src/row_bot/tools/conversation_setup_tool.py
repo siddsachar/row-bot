@@ -326,6 +326,7 @@ def _persons_message() -> str:
 def suggest_apps(need: str, changes: bool = False) -> str:
     """Suggest apps from Row-Bot's local catalogs that could do the work; a card offers to connect them."""
     from row_bot.integrations.scope import not_connectable, out_of_turn, suggestions, without_own_app
+    from row_bot.integrations.apps import made_here
     own = _own_tool_off(need)
     if own:
         name, label = own
@@ -359,6 +360,10 @@ def suggest_apps(need: str, changes: bool = False) -> str:
                       + ", ".join(app["name"] for app in added), "next": why
                       + ("" if "changes_off" in reasons.values() else " Say so in one sentence.")
                       + " Don't suggest other apps, websites or commands."})
+    if not found and not allow and made_here(need) and not alone:
+        return _json({"ok": True, "kind": "no_apps", "display_summary": "No app needed",
+                      "next": "No app is needed: you make this yourself with your own tools (a presentation or poster is a "
+                              "design). Do that now."})
     if not found and not allow:
         return _json({"ok": True, "kind": "no_apps", "display_summary": "No app found",
                       "next": (alone or "No app in Row-Bot's catalog does this. ") + "Say so briefly. If a website can do "

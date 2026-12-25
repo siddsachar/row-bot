@@ -341,14 +341,24 @@ def suggestions(need: str, message: str = "") -> list[dict]:
         supported = {way["id"]: way["supported"] for way in ways}
         return [card if supported[id_] else {**card, "advanced": True} for id_ in chosen if (card := app_card(id_))]
 
+    def working(those: list[apps.App]) -> list[dict]:
+        """The way to connect each app that does the work; one Row-Bot can't set up by itself only when no other does."""
+        cards = [card for app in those for card in own(app)[:1]]
+        return [card for card in cards if not card.get("advanced")] or cards
+
     called = apps.named(need)
     # With none of the directory's named, also one the person added themselves, by the name it has here.
     added = [] if called else [_name(item) for item in _mcp_items() if not item.get("app")
                                and re.search(rf"(?<!\w){re.escape(_name(item))}(?!\w)", need, re.IGNORECASE)]
+    if not called and not added and apps.made_here(need):
+        return []  # A presentation is a design here: an app only when one is named.
+    sure = [] if called else apps.doing(need, sure=True)
     found, satisfied, seen = [], set(), set()
-    for query in dict.fromkeys([need, *(app.name for app in called), *added]):
+    for query in dict.fromkeys([need, *(app.name for app in called or sure), *added]):
         for row in search(query, "installed"):
             app = (row.get("app") or {}).get("id") or ""
+            if query not in {need, *added} and not called and app not in {a.id for a in sure}:
+                continue
             meant = {app} & {a.id for a in called} or {a.id for a in apps.named(row["name"])} & {a.id for a in called}
             if called and not meant or row["id"] in seen:
                 continue  # "Canva" never means an added "Canvas".
@@ -371,18 +381,20 @@ def suggestions(need: str, message: str = "") -> list[dict]:
         return _once(found, *asked)
     if found:  # The person already chose these: no lookalikes from the catalog beside them.
         return _once(found, *asked)
+    guessed = apps.named(need, loosely=True)
+    if does := working(sure):
+        return _fitting(_once([*(card for app in guessed if apps.on_topic(app, need) for card in own(app)), *does], *asked))
     listed = [row for row in search(need, "catalog") if row["compatibility"] != "unsupported"]
+    plain = {app.id for app in apps.only_words(need)} - {app.id for app in guessed}
+    listed = [row for row in listed if (row.get("app") or {}).get("id") not in plain]  # "A sanity check" isn't Sanity.
     backed = [row for row in listed if row["label"] != "community"]
     backed = [row for row in backed if row["match"] != "description"] or backed  # A mention alone never pads the card.
-    guessed = apps.named(need, loosely=True)
     if backed:  # An app perhaps named ("tickets in plain") comes first, never instead of what the words ask for.
         found = [card for app in guessed if apps.on_topic(app, need) for card in own(app)]
         return _fitting(_once([*found, *filter(None, (app_card(row["id"]) for row in backed))], *asked))
     for app in guessed:
         found += own(app)
-    if not found and (task := apps.task_in(need)):  # "send a plain text email" asks to send an email.
-        return suggestions(task, message)
-    return _once(found, *asked) or _once(
+    return _once(found or working(apps.doing(need)), *asked) or _once(
         (card for name in _brands(need) for card in _community(need, name=name, texts=asked)), *asked) or _once(
         _community(need, texts=asked), *asked)
 
