@@ -98,6 +98,23 @@ def test_the_sweep_deletes_what_earlier_versions_kept_of_removed_documents(stack
     assert service.clean_up_removed() == 0
 
 
+def test_the_sweep_leaves_a_library_document_its_notes_also_after_clear_finished(stack):
+    from row_bot import knowledge_views as views, kept_copies
+
+    service = stack["service"]
+    waiting, cleared = (read_in_full(stack, f"{name}.txt") for name in ("waiting", "cleared"))
+    service.finalize_batch(service.get_job(cleared).batch_id)
+    assert service.clear_finished() == 1
+    with pytest.raises(KeyError):
+        service.get_job(cleared)
+    before = [views.read_document_detail(job).sections.items for job in (waiting, cleared)]
+    for _ in range(2):
+        kept_copies.sweep()
+    assert [views.read_document_detail(job).sections.items for job in (waiting, cleared)] == before
+    assert [len(sections) for sections in before] == [3, 3]
+    assert len(left(stack, f"{SECTION} 2 {waiting}", f"{SECTION} 2 {cleared}")) == 2
+
+
 def test_the_store_is_compacted_once_and_again_only_when_it_could_not_be(stack, monkeypatch):
     service = stack["service"]
     version = lambda: sqlite3.connect(service.db_path).execute("PRAGMA user_version").fetchone()[0]  # noqa: E731
