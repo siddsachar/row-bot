@@ -102,6 +102,11 @@ def test_a_locked_queue_is_not_taken_for_a_damaged_one(tmp_path, monkeypatch, re
     monkeypatch.setattr(jobs.DocumentJobService, "_connect", impatient)
     with contextlib.closing(sqlite3.connect(service.db_path)) as other:
         other.execute("BEGIN IMMEDIATE")
+        # Nothing to change in it: it opens while something else writes.
+        assert jobs.DocumentJobService(tmp_path / "data").get_batch(batch).id == batch
+        other.rollback()
+        other.execute("PRAGMA user_version=0")
+        other.execute("BEGIN IMMEDIATE")
         with pytest.raises(sqlite3.OperationalError, match="locked"):
             jobs.DocumentJobService(tmp_path / "data")
     assert not list(service.root.glob("jobs.corrupt-*.db"))

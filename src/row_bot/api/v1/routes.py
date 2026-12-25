@@ -12381,14 +12381,10 @@ def create_router(
     async def storage_free_up(area_id: str, request: Request) -> JSONResponse:
         current = await session(request, lane="mutation")
         chosen = storage_area(area_id, free_up=True)
-        # A page opened before 5.6 sends no body: nothing ticked.
-        body = (await _body(request, dto.StorageFreeUpRequest, 1024) if request.headers.get("content-type")
-                else dto.StorageFreeUpRequest())
         await call(dispatch_validation(request, current))
         from row_bot import storage_areas
 
-        return await respond(request, dto.StorageFreeUp, await call(storage_areas.free_up, chosen,
-                                                                     include=frozenset(body.include)))
+        return await respond(request, dto.StorageFreeUp, await call(storage_areas.free_up, chosen))
 
     def documents_area(area_id: str) -> None:
         from row_bot import storage_areas
@@ -12414,6 +12410,17 @@ def create_router(
         from row_bot import storage_areas
 
         return await respond(request, dto.StorageFreeUp, await call(storage_areas.delete_held))
+
+    @router.post("/storage/areas/{area_id}/removed/delete")
+    async def storage_delete_removed(area_id: str, request: Request) -> JSONResponse:
+        current = await session(request, lane="mutation")
+        documents_area(area_id)
+        body = await _body(request, dto.StorageRemovedRequest, 1024)
+        await call(dispatch_validation(request, current))
+        from row_bot import storage_areas
+
+        return await respond(request, dto.StorageFreeUp,
+                             await call(storage_areas.delete_removed, body.copy_id, last_text=body.last_text))
 
     @router.post("/storage/areas/{area_id}/open")
     async def storage_open(area_id: str, request: Request) -> JSONResponse:

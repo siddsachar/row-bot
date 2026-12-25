@@ -4680,17 +4680,6 @@ a.settings-row-open:hover {
   margin: 0;
   padding-left: var(--space-4);
 }
-/* A tickable line has its tick box where the others have their bullet. */
-.storage-copy-list > .storage-copy-ticked {
-  list-style: none;
-  margin-left: calc(-1 * var(--space-4));
-}
-.storage-copy-option {
-  display: inline-flex;
-  align-items: flex-start;
-  gap: var(--space-2);
-}
-.storage-copy-option small,
 .storage-held-item small {
   display: block;
   color: var(--text-muted);
@@ -4715,9 +4704,30 @@ a.settings-row-open:hover {
   justify-content: space-between;
   gap: var(--space-2);
 }
+/* A document's name takes the line, and its button goes under it when it's narrow. */
+.storage-removed-item {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.storage-removed-item > span {
+  flex: 1 1 14rem;
+  overflow-wrap: anywhere;
+}
 .storage-free-up .button {
   white-space: nowrap;
   flex-shrink: 0;
+}
+/* A line between the documents, so each one and its button read as its own. */
+.storage-held .storage-removed-list {
+  gap: 0;
+}
+.storage-removed-list > li {
+  display: grid;
+  gap: var(--space-2);
+  padding-block: var(--space-3);
+}
+.storage-removed-list > li + li {
+  border-top: 1px solid var(--border-subtle);
 }
 /* The question takes the line, and the buttons go under it when it's narrow. */
 .storage-held-confirm {

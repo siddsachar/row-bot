@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Callable, Iterator
 
+from row_bot import file_replace, sqlite_cleanup
 from row_bot.data_paths import get_row_bot_data_dir, under_present_name
 
 logger = logging.getLogger(__name__)
@@ -109,7 +110,7 @@ def _database_write_lock(path: pathlib.Path):
 def _rename_source_no_replace(source: pathlib.Path, destination: pathlib.Path) -> None:
     """Retain a source name atomically without overwriting a recovery entry."""
     if sys.platform == "win32":
-        os.rename(source, destination)  # Windows rename rejects existing destinations.
+        file_replace.rename(source, destination)  # Windows rename rejects existing destinations.
         return
     import ctypes
 
@@ -298,6 +299,40 @@ def _document_control_snapshot(conn: sqlite3.Connection, batch_ids: list[str]) -
     return result
 
 
+_COMPACTED = 2  # jobs.db's user_version once it was compacted. In the file, so a restored older copy is too.
+
+
+def _delete_notes(conn: sqlite3.Connection, document_id: str) -> int:
+    return sum(conn.execute(f"DELETE FROM {table} WHERE {column}=?", (document_id,)).rowcount
+               for table, column in (("document_map_summaries", "job_id"), ("document_reduce_summaries", "job_id"),
+                                     ("document_sections", "document_id")))
+
+
+def _memories_deleted(result: Any) -> bool:
+    if not isinstance(result, dict):
+        return False
+    stages = result.get("stages")
+    return result.get("status") == "complete" or (
+        isinstance(stages, dict) and stages.get("derived_knowledge") == "complete")
+
+
+def _without_words(snapshot: Any) -> Any:
+    """A removal's snapshot with which memories it deleted, never what they said."""
+    if not isinstance(snapshot, dict) or not isinstance(snapshot.get("entities"), list):
+        return snapshot
+    return {**snapshot, "entities": [{"id": entity["id"]} for entity in snapshot["entities"]
+                                     if isinstance(entity, dict) and "id" in entity]}
+
+
+def _keep_sections(conn: sqlite3.Connection, batch_id: str) -> None:
+    """Clearing a finished upload deletes its jobs: a document still in the library keeps its section summaries."""
+    conn.execute(
+        """INSERT OR REPLACE INTO document_sections(document_id, window_index, summary)
+           SELECT s.job_id, s.window_index, s.summary FROM document_map_summaries s
+           JOIN document_jobs j ON j.id=s.job_id JOIN document_records r ON r.document_id=j.id
+           WHERE j.batch_id=?""", (batch_id,))
+
+
 # Documents kept from a chat are processed by that chat, or from Knowledge, which shows them all.
 _ANY_CHAT_SCOPE = "settings_documents"
 
@@ -349,7 +384,12 @@ class DocumentJobService:
         conn = sqlite3.connect(target, timeout=10, uri=self.read_only)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA query_only=ON" if self.read_only else "PRAGMA foreign_keys=ON")
-        conn.execute("PRAGMA busy_timeout=10000")
+        if not self.read_only:
+            # What was read of a removed document is overwritten, not left in the file's free space.
+            conn.execute("PRAGMA secure_delete=ON")
+        # Compacting a large store (``compact_once``) can hold up a write for longer than usual: it waits, and never
+        # stops an upload or a document being read.
+        conn.execute("PRAGMA busy_timeout=60000")
         return conn
 
     @contextlib.contextmanager
@@ -590,9 +630,21 @@ class DocumentJobService:
                     created_at TEXT NOT NULL,
                     FOREIGN KEY(job_id) REFERENCES document_jobs(id) ON DELETE CASCADE
                 );
+
+                -- What Row-Bot wrote of each section, for a document in the library whose finished
+                -- upload was cleared: the job, and its map summaries, went with the upload.
+                CREATE TABLE IF NOT EXISTS document_sections (
+                    document_id TEXT NOT NULL,
+                    window_index INTEGER NOT NULL,
+                    summary TEXT NOT NULL,
+                    PRIMARY KEY(document_id, window_index),
+                    FOREIGN KEY(document_id) REFERENCES document_records(document_id) ON DELETE CASCADE
+                );
                 """
             )
-            conn.execute("PRAGMA user_version=1")
+            # 2 once its free space was compacted (compact_once): never lowered.
+            if conn.execute("PRAGMA user_version").fetchone()[0] < 1:
+                conn.execute("PRAGMA user_version=1")
             columns = {row[1] for row in conn.execute("PRAGMA table_info(document_batch_admissions)")}
             for column in ("processing_command_id", "processing_owner_id", "conversation_id", "source_digest", "authority_digest", "processing_lock_identity"):
                 if column not in columns:
@@ -1220,14 +1272,76 @@ class DocumentJobService:
             raise ValueError("Document removal ID belongs to another target")
         return existing
 
+    def delete_document_notes(self, document_id: str, *, validate: Callable[[], None] | None = None) -> None:
+        """Delete what Row-Bot wrote of a removed document while reading it: its section and group summaries."""
+        with self._write_lock, contextlib.closing(self._connect()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if validate is not None:
+                validate()
+            _delete_notes(conn, document_id)
+
+    def empty_write_ahead_log(self) -> bool:
+        """The write-ahead log still has the pages as they were. False while something reads the store: the next
+        sweep empties it."""
+        return self._clean_file(sqlite_cleanup.empty_log)
+
+    def compact_once(self) -> bool:
+        """Rewrite the store once: versions before 5.6 left deleted text in its unused space. They also set its
+        version back, so it is done again after one of them ran. An upload that starts meanwhile waits for it,
+        however long it takes on a large store."""
+        with self._write_lock:
+            return self._clean_file(lambda conn: sqlite_cleanup.compact_once(conn, self.db_path, _COMPACTED))
+
+    def _clean_file(self, clean: Callable[[sqlite3.Connection], None]) -> bool:
+        try:
+            with contextlib.closing(self._connect()) as conn:
+                # Nothing can write while this waits for a reader, so it soon leaves the file for the next sweep.
+                conn.execute("PRAGMA busy_timeout=1000")
+                clean(conn)
+            return True
+        except (OSError, sqlite3.Error) as error:
+            logger.warning("The document store keeps some deleted text until the next sweep (%s)",
+                           type(error).__name__)
+            return False
+
+    def clean_up_removed(self) -> int:
+        """Delete what versions before 5.6 kept of the documents they removed; how many documents had something.
+        A removal that stopped keeps what finishing it still needs."""
+        cleaned = 0
+        with self._write_lock, contextlib.closing(self._connect()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            for row in conn.execute("SELECT id, target, snapshot, result FROM document_removals "
+                                    "WHERE target!='*'").fetchall():
+                try:
+                    snapshot, result = json.loads(row["snapshot"]), json.loads(row["result"])
+                except ValueError:
+                    continue
+                bare = _without_words(snapshot) if _memories_deleted(result) else snapshot
+                if bare != snapshot:
+                    conn.execute("UPDATE document_removals SET snapshot=? WHERE id=?", (json.dumps(bare), row["id"]))
+                deleted = 0
+                if isinstance(result, dict) and result.get("status") == "complete" and not conn.execute(
+                        "SELECT 1 FROM document_records WHERE document_id=?", (row["target"],)).fetchone():
+                    deleted = _delete_notes(conn, row["target"])
+                cleaned += bool(deleted or bare != snapshot)
+        self.empty_write_ahead_log()
+        return cleaned
+
     def save_removal_result(self, removal_id: str, result: dict) -> None:
-        with contextlib.closing(self._connect()) as conn, conn:
-            cursor = conn.execute(
-                "UPDATE document_removals SET result=?, updated_at=? WHERE id=?",
-                (json.dumps(result), self._now(), removal_id),
-            )
-            if not cursor.rowcount:
+        """Save how far a removal got. Its snapshot has the words of the memories it deletes, for a retry: they go
+        as soon as those memories have."""
+        with self._write_lock, contextlib.closing(self._connect()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT snapshot FROM document_removals WHERE id=?", (removal_id,)).fetchone()
+            if row is None:
                 raise KeyError(removal_id)
+            snapshot = row["snapshot"]
+            if _memories_deleted(result):
+                snapshot = json.dumps(_without_words(json.loads(snapshot)))
+            conn.execute("UPDATE document_removals SET result=?, snapshot=?, updated_at=? WHERE id=?",
+                         (json.dumps(result), snapshot, self._now(), removal_id))
+        if result.get("status") in ("complete", "partial"):
+            self.empty_write_ahead_log()
 
     def save_removal_snapshot(self, removal_id: str, snapshot: dict) -> None:
         """Persist the acknowledged worker's final cleanup set before effects."""
@@ -1331,7 +1445,7 @@ class DocumentJobService:
         intermediate = retired.with_name(f".{stored_name}.{uuid.uuid4().hex}.retiring")
         if validate is not None:
             validate()
-        os.rename(source, intermediate)
+        file_replace.rename(source, intermediate)
         if validate is not None:
             validate()
         os.link(intermediate, retired)
@@ -1941,6 +2055,7 @@ class DocumentJobService:
                             if not removed:
                                 self._validate_source_bytes(job, completed)
                     validate()
+                    _keep_sections(conn, batch_id)
                     conn.execute("DELETE FROM document_batches WHERE id=?", (batch_id,))
                 result = len(batch_ids)
                 # Strict clearing retires queue rows only. Source, staging and
@@ -2244,6 +2359,7 @@ class DocumentJobService:
                         (batch_id,),
                     ).fetchall()
                 )
+                _keep_sections(conn, batch_id)
                 conn.execute("DELETE FROM document_batches WHERE id=?", (batch_id,))
             listed = {row[0] for row in conn.execute("SELECT document_id FROM document_records")}
             conn.commit()
@@ -2749,7 +2865,7 @@ class DocumentJobService:
         if path == owner or owner not in path.parents:
             raise DocumentJobError(f"Refusing cleanup outside {owner}")
         if path.exists():
-            shutil.rmtree(path)
+            file_replace.remove_tree(path)
 
 
 class _SupervisorProcessLock:

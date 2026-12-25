@@ -246,7 +246,7 @@ export default function DocumentPage({
   const editor = knowledgeOwner?.get();
   const file = fileWords(detail);
   const added = detail.created_at;
-  // Clear finished takes a document's upload, and its sections go with it.
+  // Before 5.6, Clear finished took a document's sections with its upload.
   const cleared =
     item.record_state === 'record_only' && !item.id.startsWith('legacy:');
   const { sections, facts } = lists;

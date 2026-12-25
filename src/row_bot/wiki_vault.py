@@ -589,7 +589,7 @@ def _retain_existing(path: pathlib.Path, entry: dict, *, validate: Callable[[], 
     }), encoding="utf-8")
     if validate is not None:
         validate()
-    os.rename(path, backup)
+    file_replace.rename(path, backup)
     if _digest(backup.read_bytes()) == expected:
         if aside is not None:
             aside.append(backup)
@@ -602,8 +602,8 @@ def _retain_existing(path: pathlib.Path, entry: dict, *, validate: Callable[[], 
         return False
     # The edited article is back under its own name. A second name for it would keep its text after the person
     # deletes the article.
-    backup.unlink()
-    backup.with_suffix(".json").unlink()
+    file_replace.unlink(backup)
+    file_replace.unlink(backup.with_suffix(".json"))
     return False
 
 

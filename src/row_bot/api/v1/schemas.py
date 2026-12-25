@@ -5193,6 +5193,10 @@ class StorageView(WireModel):
 
 
 StorageCopyKind = Literal["finished", "removed", "interrupted", "recovery"]
+StorageRemovedCopyId = Annotated[str, StringConstraints(pattern=(
+    r"^([a-f0-9]{32}|vector_store\.(retired-[a-f0-9]{32}|(retired|legacy-backup)-\d{8}T\d{6})"
+    r"|document_index\.(retired-\d{8}T\d{6}|rebuild-backup-[a-f0-9]{32})"
+    r"|jobs\.corrupt-\d{8}T\d{6}(-[a-f0-9]{8})?)$"))]
 StorageHoldId = Annotated[str, StringConstraints(
     pattern=r"^\d{8}-(finished|removed|interrupted|recovery)-[A-Za-z0-9_-]{1,200}$")]
 
@@ -5200,10 +5204,7 @@ StorageHoldId = Annotated[str, StringConstraints(
 class StorageFreeUpItem(WireModel):
     words: str = Field(max_length=200)
     size_bytes: int = Field(ge=0)
-    # The document processing copies (R11): each kind, and whether it goes only when ticked, with why.
-    kind: StorageCopyKind | None = None
-    optional: bool = False
-    note: str = Field(default="", max_length=300)
+    kind: StorageCopyKind | None = None  # The document processing copies (R11).
 
 
 class StorageHeldItem(WireModel):
@@ -5214,11 +5215,22 @@ class StorageHeldItem(WireModel):
     deleted_on: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
 
 
+class StorageRemovedCopy(WireModel):
+    """What Row-Bot keeps of a document the person removed, until ``deleted_on`` ("" while no clock agrees). An
+    earlier search index with ``last_text`` may have text that is nowhere else: it stays until the person deletes it."""
+    copy_id: StorageRemovedCopyId
+    words: str = Field(max_length=200)
+    size_bytes: int = Field(ge=0)
+    deleted_on: str = Field(default="", pattern=r"^(\d{4}-\d{2}-\d{2})?$")
+    last_text: bool = False
+
+
 class StorageFreeUp(WireModel):
     """What Free up deletes in an area by the clean-up rule: before (what will go) or after (what went).
 
     The document processing copies are set aside for 30 days instead (``sets_aside``, until ``deleted_on``), and
-    what is set aside is listed in ``held``; ``outcome`` says how a Put back or Delete now went."""
+    what is set aside is listed in ``held``. ``removed`` is what is kept of removed documents, each for 30 days;
+    ``outcome`` says how a Put back or a delete went."""
     area_id: StorageAreaId
     goes: list[StorageFreeUpItem] = Field(max_length=20)
     size_bytes: int = Field(ge=0)
@@ -5226,12 +5238,21 @@ class StorageFreeUp(WireModel):
     deleted_on: str = Field(default="", pattern=r"^(\d{4}-\d{2}-\d{2})?$")
     held: list[StorageHeldItem] = Field(default_factory=list, max_length=2000)
     held_bytes: int = Field(default=0, ge=0)
-    outcome: Literal["", "restored", "taken", "gone", "deleted"] = ""
+    removed: list[StorageRemovedCopy] = Field(default_factory=list, max_length=500)  # The first to go.
+    removed_count: int = Field(default=0, ge=0)  # All of them. Those with ``last_text`` are listed first.
+    removed_bytes: int = Field(default=0, ge=0)
+    removed_before_update: bool = False
+    outcome: Literal["", "restored", "taken", "gone", "deleted", "in_use", "vault_away", "last_text"] = ""
+    # Copies in the wiki vault the person edited: Delete the copy now leaves them, and says where they are.
+    edited_in_vault: list[Annotated[str, StringConstraints(max_length=400)]] = Field(default_factory=list,
+                                                                                     max_length=20)
 
 
-class StorageFreeUpRequest(WireModel):
-    """Free up: the optional kinds the person ticked (the recovery copies of removed documents)."""
-    include: list[StorageCopyKind] = Field(default_factory=list, max_length=4)
+class StorageRemovedRequest(WireModel):
+    """Delete the copy now: one removed document's, or all of them without an id. ``last_text``: the person was told
+    this earlier search index may have text that is nowhere else."""
+    copy_id: StorageRemovedCopyId | None = None
+    last_text: bool = False
 
 
 class StorageHeldRequest(WireModel):

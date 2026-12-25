@@ -70,7 +70,7 @@ def test_complete_removal_deletes_its_index_and_keeps_the_document_copies(stack)
     doc = document(stack)
     docs, service, kg = (stack[key] for key in ("docs", "service", "kg"))
     result = docs.remove_document_details(doc["job"].id)
-    assert result["status"] == "complete" and result["removed"]
+    assert result["status"] == "complete" and result["removed"], result["failures"]
     assert result["derived_entities_removed"] == 1
     assert not doc["live"].exists() and not doc["raw"].exists() and not doc["article"].exists()
     assert not service.list_document_records()
@@ -112,7 +112,7 @@ def test_complete_removal_deletes_the_copy_processing_took(stack):
 
     result = docs.remove_document_details(job.id)
 
-    assert result["status"] == "complete" and not taken.parent.exists()
+    assert result["status"] == "complete" and not taken.parent.exists(), result["failures"]
     sources = [Path(row["path"]) for row in result["retained_copies"] if row["kind"] == "document_source"]
     assert [path.read_bytes() for path in sources] == [doc["content"]], "the one recoverable copy stays"
 
@@ -149,7 +149,7 @@ def test_shard_rename_failure_after_manifest_commit_retries(stack, monkeypatch):
     assert doc["live"].exists() and stack["service"].list_document_records()
     monkeypatch.setattr(index.os, "rename", original_rename)
     result = docs.remove_document_details(doc["job"].id, removal_id=failed["removal_id"])
-    assert result["status"] == "complete" and not doc["live"].exists()
+    assert result["status"] == "complete" and not doc["live"].exists(), result["failures"]
     assert all(Path(item["path"]).exists() for item in result["retained_copies"])
 
 
@@ -163,7 +163,7 @@ def test_retry_replaces_moved_live_source_reference_with_verified_retired_copy(s
     assert live_reference in failed["retained_copies"]
     monkeypatch.setattr(stack["index"], "remove_document_shard", original)
     result = stack["docs"].remove_document_details(doc["job"].id, removal_id=failed["removal_id"])
-    assert result["status"] == "complete"
+    assert result["status"] == "complete", result["failures"]
     assert live_reference not in result["retained_copies"]
     assert all(Path(item["path"]).exists() for item in result["retained_copies"])
     assert any(Path(item["path"]).read_bytes() == doc["content"] for item in result["retained_copies"] if item["kind"] == "document_source")
@@ -194,7 +194,7 @@ print(json.dumps(result))
         env=environment, capture_output=True, text=True, timeout=30, check=True,
     )
     result = json.loads(completed.stdout)
-    assert result["status"] == "complete" and result["derived_entities_removed"] == 1
+    assert result["status"] == "complete" and result["derived_entities_removed"] == 1, result["failures"]
     assert not doc["live"].exists() and not doc["raw"].exists()
 
 
@@ -210,7 +210,7 @@ def test_projection_failure_after_entity_commit_retries_cleanup(stack, monkeypat
     assert doc["article"].exists()
     monkeypatch.setattr(kg, "rebuild_fts_index", original_rebuild)
     result = docs.remove_document_details(doc["job"].id, removal_id=failed["removal_id"])
-    assert result["status"] == "complete" and result["derived_entities_removed"] == 1
+    assert result["status"] == "complete" and result["derived_entities_removed"] == 1, result["failures"]
     assert not doc["article"].exists()
 
 
@@ -228,7 +228,7 @@ def test_source_rename_then_receipt_failure_resumes_from_retained_location(stack
     assert not Path(doc["job"].staged_path).exists()
     monkeypatch.setattr(jobs.DocumentJobService, "save_removal_result", original_save)
     result = docs.remove_document_details(doc["job"].id, removal_id=failed["removal_id"])
-    assert result["status"] == "complete"
+    assert result["status"] == "complete", result["failures"]
     assert any(Path(row["path"]).read_bytes() == doc["content"] for row in result["retained_copies"] if row["kind"] == "document_source")
 
 
@@ -250,7 +250,7 @@ def test_interrupted_no_replace_retirement_retains_and_recovers_bytes(stack, mon
     assert any(path.read_bytes() == doc["content"] for path in owner.rglob("*.retiring"))
     monkeypatch.setattr(os, "link", original_link)
     result = docs.remove_document_details(doc["job"].id, removal_id=failed["removal_id"])
-    assert result["status"] == "complete"
+    assert result["status"] == "complete", result["failures"]
 
 
 def test_private_retirement_collision_never_overwrites_existing_file(stack, monkeypatch):
@@ -280,7 +280,7 @@ def test_active_worker_must_acknowledge_cancellation_before_removal(stack):
     assert service.should_cancel(doc["job"].id)
     service.transition_job(doc["job"].id, "cancelled")
     result = docs.remove_document_details(doc["job"].id, removal_id=pending["removal_id"])
-    assert result["status"] == "complete"
+    assert result["status"] == "complete", result["failures"]
     with pytest.raises(stack["jobs"].DocumentCancelled):
         service.transition_job(doc["job"].id, "searchable")
 
@@ -300,7 +300,7 @@ def test_edited_wiki_is_retained_while_authoritative_knowledge_is_removed(stack)
     doc = document(stack)
     doc["article"].write_text("external wiki edit", encoding="utf-8")
     result = stack["docs"].remove_document_details(doc["job"].id)
-    assert result["status"] == "complete"
+    assert result["status"] == "complete", result["failures"]
     assert doc["article"].read_text(encoding="utf-8") == "external wiki edit"
     assert any(row["kind"] == "wiki_external_and_recovery_copies" for row in result["retained_copies"])
 
@@ -327,7 +327,7 @@ def test_legacy_removal_tombstones_without_mutating_index(stack):
     original.write_bytes(b"retained legacy bytes")
     entity = kg.save_entity("fact", "Legacy", "Synthetic legacy knowledge content.", source="document:legacy.txt")
     result = docs.remove_document_details("legacy.txt")
-    assert result["status"] == "complete" and result["removed"]
+    assert result["status"] == "complete" and result["removed"], result["failures"]
     assert original.read_bytes() == b"retained legacy bytes"
     assert kg.get_entity(entity["id"]) is None
     assert docs._strict_names(docs.DOCUMENT_INDEX_DIR / "legacy_tombstones.json") == {"legacy.txt"}
@@ -371,7 +371,7 @@ def test_nothing_removed_comes_back_when_search_is_rebuilt(stack, search):
     mine = stack["wiki"].get_vault_path() / "raw" / "my own notes.txt"
     mine.write_text("Synthetic document the person put there", encoding="utf-8")
     result = stack["docs"].clear_documents_details()
-    assert result["status"] == "complete"
+    assert result["status"] == "complete", result["failures"]
     retired = {Path(row["path"]).read_bytes() for row in result["retained_copies"] if row["kind"] == "raw_copy"}
     assert retired == {first["content"], second["content"]}, "each is kept aside, as removing one does"
     assert owned(stack) == ["my own notes.txt"]
@@ -413,7 +413,7 @@ def test_removing_a_document_finds_the_entry_an_older_rebuild_made(stack, search
 
     result = docs.remove_document_details(leaving["job"].id)
 
-    assert result["status"] == "complete" and search() == [staying["job"].stored_name]
+    assert result["status"] == "complete" and search() == [staying["job"].stored_name], result["failures"]
     assert not list((docs.DOCUMENT_INDEX_DIR / "retired").iterdir()), "its text goes from the index folder too"
 
 
@@ -437,7 +437,7 @@ def test_remove_all_leaves_a_vault_copy_the_person_edited_and_still_finishes(sta
     edited, plain = document(stack, "edited.txt"), document(stack, "plain.txt")
     edited["raw"].write_bytes(b"Synthetic document in the person's own words")
     result = stack["docs"].clear_documents_details()
-    assert result["status"] == "complete" and not stack["service"].list_document_records()
+    assert result["status"] == "complete" and not stack["service"].list_document_records(), result["failures"]
     assert edited["raw"].read_bytes() == b"Synthetic document in the person's own words"
     assert {"kind": "externally_edited_raw", "path": str(edited["raw"])} in result["retained_copies"]
     assert not plain["raw"].exists()
@@ -696,7 +696,7 @@ def test_removing_an_old_document_takes_only_that_one_and_it_stays_out(stack, se
                 for name in OLD}
     others = sorted(set(OLD) - {"manual.pdf"})
     result = docs.remove_document_details("manual.pdf")
-    assert result["status"] == "complete" and result["removed"]
+    assert result["status"] == "complete" and result["removed"], result["failures"]
     (aside,) = [path for path in retained_raw(result) if path.name == "manual.pdf"]
     assert aside.read_bytes() == b"Synthetic bytes of manual.pdf"
     assert aside.relative_to(raw).parts[:2] == (".row-bot-retired", result["removal_id"])
@@ -743,7 +743,7 @@ def test_a_removed_document_stays_out_while_its_shared_copy_stays(stack, search,
     result = docs.remove_document_details(LEASES[0])
     if away:
         raw.with_name("unplugged").rename(raw)
-    assert result["status"] == "complete"
+    assert result["status"] == "complete", result["failures"]
     assert [row["kind"] for row in result["retained_copies"] if "raw" in row["kind"]] == ([] if away else ["shared_raw_copy"])
     assert (raw / "lease.txt").exists()
     assert rebuilt_texts(stack) == {LEASES[1]: ["Synthetic scan"]}
@@ -837,7 +837,7 @@ def test_two_old_documents_that_could_share_a_vault_copy_never_take_each_others(
 def test_removing_everything_takes_old_documents_copies_too(stack, search):
     raw = old_library(stack)
     result = stack["docs"].clear_documents_details()
-    assert result["status"] == "complete"
+    assert result["status"] == "complete", result["failures"]
     assert owned(stack) == ["manual (1).txt", "manual.txt", "old manual.txt"], "the person's own files stay"
     assert {path.name: path.read_bytes() for path in retained_raw(result) if path.name in OLD} == {
         name: f"Synthetic bytes of {name}".encode() for name in OLD}
@@ -848,7 +848,7 @@ def test_removing_everything_leaves_no_shared_copy_behind(stack, search):
     raw = stack["wiki"].get_vault_path() / "raw"
     two_leases(stack, raw)
     result = stack["docs"].clear_documents_details()
-    assert result["status"] == "complete" and not (raw / "lease.txt").exists()
+    assert result["status"] == "complete" and not (raw / "lease.txt").exists(), result["failures"]
     assert "shared_raw_copy" not in {row["kind"] for row in result["retained_copies"]}
     assert "lease.txt" in {path.name for path in retained_raw(result)}
 
@@ -1013,7 +1013,7 @@ def test_remove_all_carries_on_after_a_vault_file_was_in_use(stack, monkeypatch)
     assert second["raw"].read_bytes() == second["content"] and not first["raw"].exists()
     monkeypatch.setattr(os, "rename", rename)
     result = docs.clear_documents_details(removal_id=failed["removal_id"])
-    assert result["status"] == "complete" and owned(stack) == []
+    assert result["status"] == "complete" and owned(stack) == [], result["failures"]
     kept = {Path(row["path"]).read_bytes() for row in result["retained_copies"] if row["kind"] == "raw_copy"}
     assert kept == {first["content"], second["content"]}
 
@@ -1032,7 +1032,7 @@ def test_remove_all_with_the_vault_away_is_safe_to_run_again(stack, search, tmp_
     os.rename(away, vault)
     if enabled:
         result = stack["docs"].clear_documents_details(removal_id=result["removal_id"])
-        assert result["status"] == "complete" and owned(stack) == []
+        assert result["status"] == "complete" and owned(stack) == [], result["failures"]
     else:
         assert len(owned(stack)) == 2, "nobody is told to try again, so a rebuild must leave them out"
     kept = document(stack, "kept.txt")
@@ -1043,7 +1043,7 @@ def test_remove_all_with_the_vault_away_is_safe_to_run_again(stack, search, tmp_
 def test_bulk_clear_moves_the_vault_copies_and_is_retryable(stack):
     first, second = document(stack, "first.txt"), document(stack, "second.txt")
     result = stack["docs"].clear_documents_details()
-    assert result["status"] == "complete"
+    assert result["status"] == "complete", result["failures"]
     assert result["derived_entities_removed"] == 2
     assert not first["raw"].exists() and not second["raw"].exists()
     assert not stack["service"].list_document_records()
@@ -1056,7 +1056,7 @@ def test_bulk_legacy_results_name_actual_retired_path(stack):
     docs.VECTOR_STORE_DIR.mkdir()
     (docs.VECTOR_STORE_DIR / "retained-data").write_bytes(b"legacy")
     result = docs.clear_documents_details()
-    assert result["status"] == "complete"
+    assert result["status"] == "complete", result["failures"]
     assert not docs.VECTOR_STORE_DIR.exists()
     assert all(Path(item["path"]).exists() for item in result["retained_copies"])
 
@@ -1076,7 +1076,7 @@ def test_bulk_partial_failure_retries_remaining_target_and_counts(stack, monkeyp
         Path(row["path"]).read_bytes() for row in failed["retained_copies"] if row["kind"] == "raw_copy"}
     monkeypatch.setattr(kg, "delete_entities_by_source", original_delete)
     result = docs.clear_documents_details(removal_id=failed["removal_id"])
-    assert result["status"] == "complete" and result["derived_entities_removed"] == 2
+    assert result["status"] == "complete" and result["derived_entities_removed"] == 2, result["failures"]
 
 
 def test_bulk_retry_does_not_cancel_or_remove_new_uploads(stack, monkeypatch):
@@ -1089,7 +1089,7 @@ def test_bulk_retry_does_not_cancel_or_remove_new_uploads(stack, monkeypatch):
     fresh = document(stack, "fresh.txt", active=True)
     monkeypatch.setattr(kg, "delete_entities_by_source", original_delete)
     result = docs.clear_documents_details(removal_id=failed["removal_id"])
-    assert result["status"] == "complete"
+    assert result["status"] == "complete", result["failures"]
     assert not original["live"].exists()
     assert fresh["live"].exists() and fresh["raw"].exists()
     assert not service.should_cancel(fresh["job"].id)
@@ -1126,7 +1126,7 @@ def test_failed_cleanup_does_not_remove_reassigned_entity(stack, monkeypatch):
         connection.close()
     monkeypatch.setattr(kg, "rebuild_fts_index", original_rebuild)
     result = docs.remove_document_details(doc["job"].id, removal_id=failed["removal_id"])
-    assert result["status"] == "complete" and result["derived_entities_removed"] == 0
+    assert result["status"] == "complete" and result["derived_entities_removed"] == 0, result["failures"]
     assert kg.get_entity(entity["id"])["source"] == "live"
 
 
@@ -1199,7 +1199,7 @@ def test_post_commit_reassignment_preserves_new_owned_article(stack, monkeypatch
         rebuild()
     monkeypatch.setattr(kg, "rebuild_fts_index", interleave)
     result = stack["docs"].remove_document_details(doc["job"].id)
-    assert result["status"] == "complete" and result["derived_entities_removed"] == 0
+    assert result["status"] == "complete" and result["derived_entities_removed"] == 0, result["failures"]
     assert kg.get_entity(replacement["id"])["source"] == "live"
     assert "Replacement user knowledge survives." in article[0].read_text(encoding="utf-8")
 
@@ -1289,7 +1289,7 @@ def test_late_worker_entity_is_durably_captured_for_projection_retry(stack, monk
     assert captured["entities_captured"] and {entity["id"] for entity in captured["entities"]} == {doc["entity"]["id"], late["id"]}
     monkeypatch.setattr(kg, "rebuild_fts_index", rebuild)
     result = docs.remove_document_details(doc["job"].id, removal_id=pending["removal_id"])
-    assert result["status"] == "complete" and result["derived_entities_removed"] == 2
+    assert result["status"] == "complete" and result["derived_entities_removed"] == 2, result["failures"]
     assert not article.exists() and not doc["article"].exists()
 
 
@@ -1316,7 +1316,7 @@ def test_recalled_entity_removes_unchanged_generated_article(stack):
     assert doc["entity"]["id"] in kg.recall_stamps()
     assert doc["article"].read_bytes() == before
     result = stack["docs"].remove_document_details(doc["job"].id)
-    assert result["status"] == "complete" and result["derived_entities_removed"] == 1
+    assert result["status"] == "complete" and result["derived_entities_removed"] == 1, result["failures"]
     assert not doc["article"].exists()
 
 
@@ -1344,7 +1344,7 @@ def test_bulk_clear_waits_for_unpublished_worker_and_retires_late_generation(sta
         (live / "synthetic-vectors").write_bytes(b"Prepared before cancellation check")
     service.transition_job(job.id, "cancelled")
     result = docs.clear_documents_details(removal_id=pending["removal_id"])
-    assert result["status"] == "complete" and result["removed"]
+    assert result["status"] == "complete" and result["removed"], result["failures"]
     assert not source.exists() and not live.exists()
     assert index.read_corpus_manifest(docs.DOCUMENT_INDEX_DIR)["documents"] == []
     assert service.latest_removal(job.id)["result"]["status"] == "complete"
@@ -1363,13 +1363,13 @@ def test_bulk_default_resumes_after_reload_then_allows_fresh_clear(stack, monkey
     docs = importlib.reload(docs)
     resumed = docs.clear_documents_details()
     assert resumed["removal_id"] == failed["removal_id"]
-    assert resumed["status"] == "complete" and resumed["derived_entities_removed"] == 1
+    assert resumed["status"] == "complete" and resumed["derived_entities_removed"] == 1, resumed["failures"]
     assert not original["live"].exists() and fresh["live"].exists()
     assert docs.clear_documents_details(removal_id=resumed["removal_id"]) == resumed
     assert fresh["live"].exists()
     new_clear = docs.clear_documents_details()
     assert new_clear["removal_id"] != resumed["removal_id"]
-    assert new_clear["status"] == "complete" and new_clear["derived_entities_removed"] == 1
+    assert new_clear["status"] == "complete" and new_clear["derived_entities_removed"] == 1, new_clear["failures"]
     assert not fresh["live"].exists()
     assert docs.clear_documents_details(removal_id=resumed["removal_id"]) == resumed
 
@@ -1399,7 +1399,7 @@ def test_removing_a_document_that_never_reached_search_takes_it_off_the_list(sta
     docs, service = stack["docs"], stack["service"]
     batch, job, staged, _ = never_searchable(stack, status=status)
     result = docs.remove_document_details(job.id)
-    assert result["status"] == "complete" and result["removed"]
+    assert result["status"] == "complete" and result["removed"], result["failures"]
     assert result["stages"] == {"worker": "complete", "queue": "complete"}
     with pytest.raises(KeyError):
         service.get_job(job.id)
@@ -1431,7 +1431,7 @@ def test_only_never_searchable_queue_rows_can_be_forgotten(stack):
 def test_bulk_clear_never_forgets_finished_queue_rows(stack):
     _, job, _, _ = never_searchable(stack)
     result = stack["docs"].clear_documents_details()
-    assert result["status"] == "complete"
+    assert result["status"] == "complete", result["failures"]
     assert stack["service"].get_job(job.id).status == "failed"
 
 
@@ -1455,7 +1455,7 @@ def test_a_document_whose_source_start_up_set_aside_in_5_5_can_be_removed(stack,
     service = stack["jobs"].DocumentJobService(service.data_dir)  # The updated app starts.
     service.recover_unfinished()
     result = docs.remove_document_details(job.id)
-    assert result["status"] == "complete" and result["removed"]
+    assert result["status"] == "complete" and result["removed"], result["failures"]
     assert not service.list_document_records()
     assert not index.read_corpus_manifest(docs.DOCUMENT_INDEX_DIR)["documents"] and not doc["live"].exists()
     assert stack["kg"].get_entity(doc["entity"]["id"]) is None and not doc["article"].exists()

@@ -105,13 +105,14 @@ def test_after_clear_finished_the_page_keeps_the_file_its_summary_and_its_facts(
     service, read, _ = library
     finish(service, read)
     with sqlite3.connect(service.db_path) as conn:
+        conn.execute("DROP TABLE document_sections")
         conn.execute("PRAGMA foreign_keys=ON")
         conn.execute("DELETE FROM document_batches WHERE id=?", (read.batch_id,))
     detail = views.read_document_detail(read.id)
     assert detail.document.record_state == "record_only"
     assert (detail.extension, detail.size_bytes, detail.completed_at) == (".txt", 2048, "2026-12-20T09:00:00+00:00")
     assert detail.summary_id == "hub" and detail.facts.total == 2
-    # Its sections went with the upload: the page says so.
+    # Cleared by a version before 5.6: its sections went with the upload, and the page says so.
     assert detail.sections.items == ()
 
 

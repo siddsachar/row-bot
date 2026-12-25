@@ -11,7 +11,6 @@ import os
 import pathlib
 import pickletools
 import re
-import shutil
 import threading
 from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import dataclass
@@ -380,7 +379,7 @@ def _safe_remove_tree(path: pathlib.Path, owner: pathlib.Path) -> None:
     if resolved == resolved_owner or resolved_owner not in resolved.parents:
         raise ValueError(f"Refusing cleanup outside {resolved_owner}")
     if resolved.exists():
-        shutil.rmtree(resolved)
+        file_replace.remove_tree(resolved)
 
 
 def _segment_parts(
@@ -620,7 +619,7 @@ def replace_corpus(
             with contextlib.suppress(OSError, ValueError):  # Still open for a search: it stays, and nothing names it.
                 source, destination = _document_directory(index_root, entry), _document_directory(backup_root, entry)
                 destination.parent.mkdir(parents=True, exist_ok=True)
-                os.rename(source, destination)
+                file_replace.rename(source, destination)
                 source.parent.rmdir()
         return len(entries)
 
@@ -999,7 +998,7 @@ def remove_document_shard(
             retired.parent.mkdir(parents=True, exist_ok=True)
             if validate is not None:
                 validate()
-            os.rename(live, retired)
+            file_replace.rename(live, retired)
         return removed or retired.exists()
 
 

@@ -220,10 +220,6 @@ export default function KnowledgeDocuments({
   const notify = useNotify();
   const overlay = useOptionalOverlay();
   const settings = useDocumentSettings();
-  // The wiki vault has copies of its own, which Settings › Storage never clears.
-  const vaultKeeps = settings.vault
-    ? ' Your wiki vault keeps its own copy.'
-    : '';
   const session = state.handshake?.client_session_id ?? '';
   const removals = documentRemovalsOwner?.get();
   const queue = documentQueueOwner?.get();
@@ -304,11 +300,10 @@ export default function KnowledgeDocuments({
       kind: 'alert',
       title: `Remove ${label}?`,
       description: listOnly
-        ? 'It never reached search, so it only leaves this list. If Row-Bot has a copy of the file, it stays until you clear it in Settings › Storage.'
+        ? 'It never reached search, so it only leaves this list. If Row-Bot has a copy of the file, it keeps it for 30 days, then deletes it.'
         : id.startsWith('legacy:') // The list's id for one from before 4.6.0.
           ? `It leaves search, and the memories Row-Bot took from it are deleted. If your wiki vault has a copy of the file, Row-Bot moves it to the vault's ${OLD_COPIES} folder, where it stays until you delete it.`
-          : 'It leaves search, and the memories Row-Bot took from it are deleted. Row-Bot keeps a copy of the file until you clear it in Settings › Storage.' +
-            vaultKeeps,
+          : 'It leaves search, and the memories Row-Bot took from it are deleted. Row-Bot keeps a copy for 30 days, then deletes it. Settings › Storage can delete it sooner.',
       confirmLabel: 'Remove',
       onConfirm: () => void removals?.remove(id, label),
     });
@@ -355,9 +350,8 @@ export default function KnowledgeDocuments({
           : 'They leave search, and the memories Row-Bot took from them are deleted.',
         old < count &&
           (count === 1
-            ? 'Row-Bot keeps a copy of the file until you clear it in Settings › Storage.'
-            : 'Row-Bot keeps copies of the files until you clear them in Settings › Storage.') +
-            vaultKeeps,
+            ? 'Row-Bot keeps a copy for 30 days, then deletes it. Settings › Storage can delete it sooner.'
+            : 'Row-Bot keeps copies for 30 days, then deletes them. Settings › Storage can delete them sooner.'),
         old > 0 &&
           `${old === count ? (count === 1 ? 'It is' : 'They are') : old === 1 ? 'One is' : `${old} are`} from before version 4.6.0: ${old === 1 ? 'a copy' : 'copies'} in your wiki vault ${old === 1 ? 'moves' : 'move'} to the vault's ${OLD_COPIES} folder and ${old === 1 ? 'stays' : 'stay'} there until you delete ${old === 1 ? 'it' : 'them'}.`,
       ]

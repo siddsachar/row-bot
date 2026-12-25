@@ -26,8 +26,9 @@ logger = memory_logger(__name__)
 
 KEEP_SECONDS = 30 * 24 * 3600
 FORGOTTEN = "knowledge_forget"  # What was forgotten by chat or document.
+DOCUMENT_REMOVALS = "document_removals"  # When each removed document's files go; the files stay where they are.
 #: Every folder the sweep covers; a profile backup leaves them all out, or it would keep a copy past its date.
-FOLDERS = (FORGOTTEN,)
+FOLDERS = (FORGOTTEN, DOCUMENT_REMOVALS)
 SWEEP_HOURS = 6
 _WRITING = "tmp-"
 _WRITING_SECONDS = 3600  # A copy still being written after this long was cut short.
@@ -93,6 +94,8 @@ def is_far_ahead(held: dict[str, Any] | None, moment: float | None = None) -> bo
 def remove(path: Path) -> bool:
     """Delete one copy: the sweep's way and "Delete the copy now"'s. False, and logged, when it is still there
     (a file held open, say); the next sweep tries again once its time is over."""
+    if path.parent == folder(DOCUMENT_REMOVALS) and not _delete_removed_files(path):
+        return False
     try:
         path.unlink(missing_ok=True)
     except OSError as error:
@@ -100,6 +103,17 @@ def remove(path: Path) -> bool:
         return False
     _drop_wait(path)
     return True
+
+
+def _delete_removed_files(record: Path) -> bool:
+    """A document's removal: its files go first, and the record stays while they do."""
+    try:
+        from row_bot import removed_copies
+
+        return not removed_copies.is_record(record) or removed_copies.delete_files(record)
+    except Exception as error:
+        logger.warning("A removed document's copy couldn't be deleted (%s)", type(error).__name__)
+        return False
 
 
 def _wait_note(path: Path) -> Path:
@@ -142,6 +156,11 @@ def _due(path: Path, moment: float) -> bool:
     if path.name.endswith(_WAITING):  # Left behind by a copy that is gone.
         return path.exists() and not path.with_name(path.name.removesuffix(_WAITING)).exists()
     held = read(path)
+    if goes_at(held) is None and path.parent == folder(DOCUMENT_REMOVALS):
+        from row_bot import removed_copies
+
+        # Without its record nothing would ever delete the files, so it is never just dropped.
+        return not removed_copies.is_record(path) or removed_copies.redate(path, held)
     if goes_at(held) is None:
         logger.warning("The kept copy %s is deleted before its time: %s", path.name,
                        "its content isn't readable" if held is None else "it has no usable date")
@@ -186,6 +205,7 @@ def sweep() -> int:
     _sweep_receipts()
     _sweep_memory_backups()
     _sweep_vault()
+    _sweep_documents()
     from row_bot import knowledge_graph, memory_traces
 
     memory_traces.clean_up()  # Last: what the copies that just went held is gone now.
@@ -223,6 +243,27 @@ def _sweep_vault() -> None:
         wiki_vault.clean_up_vaults()
     except Exception as error:
         logger.warning("The vault's old copies couldn't be cleaned up (%s)", type(error).__name__)
+
+
+def _sweep_documents() -> None:
+    """What was read of a document goes when it is removed; versions before 5.6 kept it. Its files go after 30 days."""
+    try:
+        from row_bot import removed_copies
+
+        removed_copies.sweep()
+    except Exception as error:
+        logger.warning("The copies of removed documents couldn't be checked (%s)", type(error).__name__)
+    try:
+        from row_bot.document_jobs import DocumentJobService
+
+        if not (get_row_bot_data_dir(create=False) / "document_ingestion" / "jobs.db").is_file():
+            return
+        service = DocumentJobService()
+        if not service.read_only:
+            service.clean_up_removed()
+            service.compact_once()
+    except Exception as error:
+        logger.warning("What was read of removed documents couldn't be cleaned up (%s)", type(error).__name__)
 
 
 def schedule(scheduler: Any) -> None:
