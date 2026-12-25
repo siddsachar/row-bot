@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -8,7 +9,9 @@ import {
 } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { LiveUpdates } from '../../api/live-updates';
 import type { ConversationDocuments } from '../../api/types';
+import { provideLive } from '../../live';
 import {
   ChatDocumentChips,
   ChatDocumentPicker,
@@ -107,6 +110,27 @@ it('shows what the chat is about, opens its page, and lets one go', async () => 
     ['manual'],
     false,
   );
+});
+
+it('reads again only when a chat is pointed elsewhere, not whenever chats change', async () => {
+  held = list([guide]);
+  const heard = new Map<string, () => void>();
+  provideLive({
+    subscribe: (topic: string, onChange: () => void) => {
+      heard.set(topic, onChange);
+      return () => heard.delete(topic);
+    },
+  } as unknown as LiveUpdates);
+  show(<Chips />);
+  await screen.findByRole('link', { name: 'Field guide.pdf' });
+  expect([...heard.keys()]).toEqual(['chat_documents']);
+  expect(mock.controller.conversationDocuments).toHaveBeenCalledTimes(1);
+  held = list([]);
+  act(() => heard.get('chat_documents')!());
+  await waitFor(() =>
+    expect(screen.queryByText('Field guide.pdf')).not.toBeInTheDocument(),
+  );
+  provideLive(undefined as unknown as LiveUpdates);
 });
 
 it('keeps the chip and says why when letting one go is refused', async () => {

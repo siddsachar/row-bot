@@ -17556,7 +17556,7 @@ const wireDefs: Record<string, any> = {
 "description": "The live revisions as the window signed in, before any of its screens read.",
 "properties": {
 "revision": {"maximum":9007199254740991,"minimum":0,"title":"Revision","type":"integer"},
-"topics": {"additionalProperties":{"maximum":9007199254740991,"minimum":0,"type":"integer"},"maxProperties":16,"propertyNames":{"enum":["appearance","approvals","conversations","helpers","learning","links","models","monitor","notices","proactive","processes","projects","runs","skill_offers","waits"]},"title":"Topics","type":"object"},
+"topics": {"additionalProperties":{"maximum":9007199254740991,"minimum":0,"type":"integer"},"maxProperties":16,"propertyNames":{"enum":["appearance","approvals","chat_documents","conversations","helpers","learning","links","models","monitor","notices","proactive","processes","projects","runs","skill_offers","waits"]},"title":"Topics","type":"object"},
 },
 "required": ["revision","topics"],
 "title": "LiveBaseline",
@@ -27898,7 +27898,7 @@ const wireSchemas: Record<string, any> = {
 "baseline": {"anyOf":[{"$ref":"#/$defs/LiveBaseline"},{"type":"null"}],"default":null},
 "epoch": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Epoch","type":"string"},
 "revision": {"maximum":9007199254740991,"minimum":0,"title":"Revision","type":"integer"},
-"topics": {"additionalProperties":{"maximum":9007199254740991,"minimum":0,"type":"integer"},"maxProperties":16,"propertyNames":{"enum":["appearance","approvals","conversations","helpers","learning","links","models","monitor","notices","proactive","processes","projects","runs","skill_offers","waits"]},"title":"Topics","type":"object"},
+"topics": {"additionalProperties":{"maximum":9007199254740991,"minimum":0,"type":"integer"},"maxProperties":16,"propertyNames":{"enum":["appearance","approvals","chat_documents","conversations","helpers","learning","links","models","monitor","notices","proactive","processes","projects","runs","skill_offers","waits"]},"title":"Topics","type":"object"},
 },
 "required": ["epoch","revision","topics"],
 "title": "LiveFrame",

@@ -159,6 +159,17 @@ def test_a_fork_keeps_the_pick_a_deleted_chat_drops_it_and_5_5s_bindings_are_unt
     assert conversation_documents.picks(chat) == [] and conversation_documents.picks(target) == ["doc-garden"]
 
 
+def test_pointing_a_chat_never_makes_every_window_read_the_chat_list_again(service, knowledge) -> None:
+    from row_bot import conversation_documents
+    from row_bot.application.live_updates import live_updates
+
+    chat = _chat_in("")
+    before = live_updates.frame()["topics"]
+    conversation_documents.point_at(chat, ["doc-garden"])
+    after = live_updates.frame()["topics"]
+    assert {topic for topic in after if after[topic] != before[topic]} == {"chat_documents"}
+
+
 def test_the_turn_context_says_when_the_chat_is_about_a_document_and_when_it_no_longer_is(service, knowledge) -> None:
     from row_bot import agent, conversation_documents
 

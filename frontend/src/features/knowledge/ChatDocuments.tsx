@@ -75,8 +75,9 @@ export function useChatDocuments(conversation: string | null) {
       );
   }, [controller, conversation]);
   useEffect(() => read(), [read]);
-  // Pointed elsewhere in another window, or by a fork.
-  useLiveUpdate(['conversations'], read);
+  // Pointed elsewhere in another window. A topic of its own: chats change all
+  // the time, and none of that changes what this one is about.
+  useLiveUpdate(['chat_documents'], read);
   return list;
 }
 

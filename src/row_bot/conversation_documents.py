@@ -57,7 +57,7 @@ def picks(conversation_id: str) -> list[str]:
             "SELECT document_id FROM chat_documents WHERE thread_id = ? ORDER BY position", (conversation_id,))]
 
 
-@_publishes_live("conversations")
+@_publishes_live("chat_documents")
 def _save(conversation_id: str, document_ids: list[str]) -> None:
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     with closing(_connect()) as conn, conn:
