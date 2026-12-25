@@ -114,6 +114,8 @@ jobs:
 
       - name: Deterministic tests (one shard)
         env:
+          # The runner has 4 CPUs on 2 cores, and `-n auto` counts the cores.
+          PYTEST_XDIST_AUTO_NUM_WORKERS: "4"
           ROW_BOT_TEST_SHARD: ${{ matrix.shard }}
         run: uv run python scripts/run_test_matrix.py python
 
