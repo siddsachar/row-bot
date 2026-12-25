@@ -8704,6 +8704,17 @@ def _platform_tool_call(request: Any, execute: Any, learning_turn: Any) -> Any:
             args = {**PRESET.get(name, {}), **dict(call.get("args") or {})}
             request = request.override(tool=renamed, tool_call={**call, "args": args})
     if getattr(request, "tool", None) is None:
+        from row_bot.tools.approval_gate import card_was_shown
+
+        if get_approval_mode() == "block" and card_was_shown():
+            # Block leaves changes out of the tool list: the chat was put on it while this call's card waited.
+            call = dict(request.tool_call or {})
+            blocked = ToolMessage(
+                content=(f"{BLOCKED_PREFIX}The chat was put on Block while this waited for an answer, so nothing ran. "
+                         "Don't look for another way to do it: tell the person, who can choose another approval level."),
+                tool_call_id=str(call.get("id") or ""), name=str(call.get("name") or ""))
+            _activity_tool_call(request, [], result=blocked)
+            return blocked
         # A name the model made up runs nothing; the reply names the nearest tool it has (tools audit WP1).
         return _unknown_tool_message(request.tool_call or {})
     if getattr(request, "tool", None) is not None:

@@ -62,6 +62,11 @@ one chat can run a whole project.
   documents you had removed, or keep one you removed afterwards. If you use the wiki vault and rebuilt the document
   index before 5.6, rebuild it once more: documents you removed since then leave search.
 
+### Approvals
+
+- **Your answer decides the card** - an approval card is decided by what you answer, also when you change the chat's
+  approval level while it waits. The new level counts for what comes after, and Block lets nothing through.
+
 ### Apps
 
 - **Old app sign-ins leave your keychain** - signing in to an app again replaces its earlier sign-in. The earlier one

@@ -286,6 +286,32 @@ def test_a_tool_recorded_as_always_asking_asks_whatever_its_hints_and_access_say
             runtime._catalog.pop("Broker", None)
 
 
+@pytest.mark.parametrize("money", [False, True], ids=["a-change", "a-payment"])
+def test_a_yes_never_runs_what_block_refuses(app, monkeypatch, money):
+    """The chat was put on Block while the view's card waited: the yes doesn't get past Block."""
+    monkeypatch.setattr(runtime, "info_moves_money", lambda info: money)
+
+    async def ask(*_args):
+        app.mode["value"] = "block"
+        return True
+    monkeypatch.setattr(views, "_ask", ask)
+    render_id = views.render("chat-1", "call-1")["render_id"]
+    with pytest.raises(views.ViewError, match="view_tool_refused"):
+        call(render_id, "update_counter", {"by": 1})
+    assert app.session.calls == []
+
+
+def test_a_no_from_a_view_stands_after_hands_off_was_turned_on(app, monkeypatch):
+    async def ask(*_args):
+        app.mode["value"] = "full"
+        return False
+    monkeypatch.setattr(views, "_ask", ask)
+    render_id = views.render("chat-1", "call-1")["render_id"]
+    with pytest.raises(views.ViewError, match="view_tool_denied"):
+        call(render_id, "update_counter", {"by": 1})
+    assert app.session.calls == []
+
+
 def test_auto_never_runs_a_routine_change_the_apps_access_asks_about(app, monkeypatch):
     """§3: a routine change asks unless the person chose Full access (or let that tool run): the chat's Auto
     never broadens an app. Under Full access the same change runs without asking."""
