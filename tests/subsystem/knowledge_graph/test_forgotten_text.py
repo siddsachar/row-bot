@@ -6,7 +6,7 @@ log. Destructive on purpose and never past what is gone, so these run in the pul
 # ruff: noqa: F811 -- the Dream Cycle's fixtures.
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from functools import partial
 import json
 import logging
@@ -459,8 +459,54 @@ def saved_meanwhile(kg, work) -> float:
     return time.monotonic() - began
 
 
+def at_once(*work) -> None:
+    threads = [threading.Thread(target=one) for one in work]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+
+def test_no_clean_up_waits_for_a_reader_with_the_lock_a_save_needs(store, monkeypatch):
+    """Counted, not timed: whatever a computer's speed, a save that gives up at once gets in at every pause."""
+    kg, *_ = store
+    boat = learned(kg, "fact", "Boat", "The boat is called zanzibarquux.", 1)
+    connect, tries, saved = kg._get_conn, [], []
+
+    def traced() -> sqlite3.Connection:
+        conn = connect()
+        waits = [5000]  # As sqlite3.connect sets it.
+
+        def ran(statement: str) -> None:
+            if timeout := re.match(r"PRAGMA busy_timeout\s*=\s*(\d+)", statement):
+                waits.append(int(timeout[1]))
+            elif "wal_checkpoint" in statement:
+                tries.append(waits[-1])
+
+        conn.set_trace_callback(ran)
+        return conn
+
+    def pause(_seconds: float) -> None:
+        with closing(sqlite3.connect(kg.DB_PATH, timeout=0)) as writer, writer:
+            writer.execute("UPDATE entities SET updated_at = updated_at")
+        saved.append(True)
+
+    monkeypatch.setattr(kg, "_get_conn", traced)
+    monkeypatch.setattr(kg, "_LOG_WAIT", 0.05)
+    monkeypatch.setattr(kg.time, "sleep", pause)
+    with closing(sqlite3.connect(kg.DB_PATH, isolation_level=None)) as reader:
+        reader.execute("BEGIN")
+        reader.execute("SELECT COUNT(*) FROM entities").fetchone()
+        kg.delete_entity(boat["id"])
+        assert saved and files_with_the_word()
+        after_delete = len(saved)
+        kept_copies.sweep()
+        assert len(saved) > after_delete
+    assert set(tries) == {0}  # None of them waited.
+
+
 @pytest.mark.slow
-@pytest.mark.parametrize("which", ["the delete itself", "the sweep"])
+@pytest.mark.parametrize("which", ["the delete itself", "the sweep", "both at once"])
 def test_a_memory_is_saved_while_a_clean_up_waits_for_a_long_export(store, which):
     kg, *_ = store
     boat = learned(kg, "fact", "Boat", "The boat is called zanzibarquux.", 1)
@@ -469,6 +515,8 @@ def test_a_memory_is_saved_while_a_clean_up_waits_for_a_long_export(store, which
         if which == "the sweep":
             clean_up()
             clean_up = kept_copies.sweep
+        elif which == "both at once":
+            clean_up = partial(at_once, clean_up, kept_copies.sweep)
         assert saved_meanwhile(kg, clean_up) < 5
         assert kg.get_entity(boat["id"]) is None
         assert files_with_the_word()  # In the write-ahead log, for as long as the export reads.
