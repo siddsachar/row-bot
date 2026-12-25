@@ -209,6 +209,8 @@ BROWSER_SMOKE_SPECS = (
     # Knowledge's header and views (5.6 B2): + Add › Memory, Review beside the clean-up suggestions, Activity's
     # Dream Cycle, and Scope to a project or general memory; light and dark. Appended likewise.
     "knowledge-header",
+    # A document's page (5.6 C2): read, being read, removed and failed, light and dark. Appended likewise.
+    "document-page",
 )
 # Nightly at desktop width, in four fixture runs (each run starts a fresh backend).
 BROWSER_NIGHTLY_SPECS = (
@@ -219,7 +221,7 @@ BROWSER_NIGHTLY_SPECS = (
     "memory-guidance", "hosted-settings", "backup-model", "hermes-import", "storage", "conversation-reconnect",
     "home-overview", "learning-jobs", "learning-practice", "learning-runs-in", "library-loading", "local-model-sheet",
     "memory-import", "memory-review", "pasted-keys", "payments", "sandbox-outbox", "voice-cloud-speech",
-    "evidence-safety", "copy-diagnostics", "document-page",
+    "evidence-safety", "copy-diagnostics",
 )
 # Apps in chat connect fake apps and run fake turns: a backend of their own, so no other spec sees them.
 BROWSER_APPS_SPECS = ("apps-in-chat", "app-views")
