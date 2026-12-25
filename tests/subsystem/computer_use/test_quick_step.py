@@ -35,13 +35,13 @@ def settings_app(turn: Turn, desktop: FakeDesktop, computer: ComputerUseService)
 
     computer.FIRST_LOOK_SECONDS, computer.SETTLE_SECONDS = 0.15, 0.5  # The other tests' fixture skips both.
 
-    window = FakeWindow(pid=6001, window_id=6101, process="Tidy.exe", title="Tidy", bounds=(100, 100, 800, 600),
+    window = FakeWindow(pid=6001_0001, window_id=6101, process="Tidy.exe", title="Tidy", bounds=(100, 100, 800, 600),
                         controls=[FakeControl("Button", "Show tip", (20, 40, 120, 30)),
                                   FakeControl("Button", "Load list", (20, 90, 120, 30)),
                                   FakeControl("Button", "Nothing", (20, 140, 120, 30))])
     shown = FakeControl("Text", "Tip of the day", (200, 40, 300, 30))
     window.controls[0].on_click = lambda _desk, win: win.controls.append(shown)
-    desktop.apps[6001] = "Tidy"
+    desktop.apps[6001_0001] = "Tidy"
     desktop.open_window(window)
     turn.mode = "full"
     turn.call("screenshot", app="Tidy")

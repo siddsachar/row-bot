@@ -21,7 +21,7 @@ from tests.subsystem.computer_use.test_aim_by_control import ids
 
 pytestmark = [pytest.mark.subsystem]
 
-EXCEL_PID, BOOK = 9601, 9701
+EXCEL_PID, BOOK = 9601_0001, 9701
 ITEMS = ("Sort A to Z", "Sort Z to A", "Custom Sort...", "Filter", "Clear", "Reapply", 'Sort by "Colour"')
 
 

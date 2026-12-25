@@ -2243,8 +2243,10 @@ export type FromEditor = {
 };
 export type GenerationActivity = {
   "bytes"?: number;
-  "state": "thinking" | "writing";
+  "done"?: number;
+  "state": "thinking" | "writing" | "reading";
   "tool"?: string;
+  "total"?: number;
 };
 export type GenerationActivityEvent = {
   "conversation_id": string;
@@ -15312,8 +15314,10 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "bytes": {"default":0,"minimum":0,"title":"Bytes","type":"integer"},
-"state": {"enum":["thinking","writing"],"title":"State","type":"string"},
+"done": {"default":0,"minimum":0,"title":"Done","type":"integer"},
+"state": {"enum":["reading","thinking","writing"],"title":"State","type":"string"},
 "tool": {"default":"","maxLength":120,"title":"Tool","type":"string"},
+"total": {"default":0,"minimum":0,"title":"Total","type":"integer"},
 },
 "required": ["state"],
 "title": "GenerationActivity",

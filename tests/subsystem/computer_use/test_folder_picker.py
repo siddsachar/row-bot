@@ -22,7 +22,7 @@ from tests.subsystem.computer_use.test_task_suite import questions_asked
 
 pytestmark = [pytest.mark.subsystem]
 
-PHOTOS_PID, PHOTOS, PICKER = 9001, 9101, 9102
+PHOTOS_PID, PHOTOS, PICKER = 9001_0001, 9101, 9102
 QUESTION = "Give Photos the folder D:\\Pictures\\Trip?"
 DESCRIPTION = ('Row-Bot will click "Select Folder" in Photos ("Select Folder"). Folder: D:\\Pictures\\Trip. This '
                "gives the app the folder: it may add it to its library, or sync, watch or change what's in it.")
@@ -205,16 +205,16 @@ def test_hands_off_runs_it_and_block_refuses_it(turn, desktop):
 
 def test_windows_own_picker_in_pickerhost_names_the_app_it_belongs_to(turn, desktop):
     player, hosted = 6101, 6202
-    desktop.apps.update({6001: "Media Player", 6201: "File Picker UI Host"})
+    desktop.apps.update({6001_0001: "Media Player", 6201_0001: "File Picker UI Host"})
     hosted_picker = FakeWindow(
-        pid=6201, window_id=hosted, process="PickerHost.exe", title="Select Folder", bounds=(200, 150, 800, 500),
+        pid=6201_0001, window_id=hosted, process="PickerHost.exe", title="Select Folder", bounds=(200, 150, 800, 500),
         owner=player,
         controls=[FakeControl("Edit", "Folder:", (100, 400, 400, 30), value=""),
                   FakeControl("ToolBar", "Address: D:\\Music", (100, 20, 400, 28)),
                   FakeControl("Button", "Select Folder", (520, 440, 130, 34)),
                   FakeControl("Button", "Cancel", (660, 440, 100, 34))])
     desktop.open_window(FakeWindow(
-        pid=6001, window_id=player, process="Microsoft.Media.Player.exe", title="Media Player",
+        pid=6001_0001, window_id=player, process="Microsoft.Media.Player.exe", title="Media Player",
         bounds=(100, 100, 1000, 700),
         controls=[FakeControl("Button", "Add folder", (20, 60, 160, 40),
                               on_click=lambda desk, _window: desk.open_window(hosted_picker))]))
@@ -334,7 +334,7 @@ def test_the_folder_is_read_from_the_pickers_breadcrumb_buttons(crumbs, field, f
 
 def test_a_picker_the_apps_window_waits_for_is_named_by_that_app_not_by_its_own_title(turn, desktop):
     # A scratch app's own folder picker: same process, owned by its window, which takes no input while it waits.
-    app_pid, app_window, picker_window = 9301, 9311, 9312
+    app_pid, app_window, picker_window = 9301_0001, 9311, 9312
     crumbs = [FakeControl("Button", "DATA (D:)", (60, 20, 70, 20)),
               FakeControl("Button", "\u200eScratch", (140, 20, 70, 20)),
               FakeControl("Button", "Refresh 'Scratch' (F5)", (600, 20, 40, 20))]

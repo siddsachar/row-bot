@@ -18,6 +18,7 @@ from row_bot.application import client_mcp_auth, client_monitor
 from row_bot.integrations import apps, facts, index, plans, presets, sources, upkeep
 from row_bot.mcp_client import auth, config, marketplace
 from row_bot.tools import conversation_setup_tool
+from tests.helpers import install_plans
 from tests.helpers.registry import use_directory, use_registry
 from tests.subsystem.integrations.test_sign_in import CALLBACK, MCP, FakeAuthorizationServer, signed_in, until_waiting
 from tests.subsystem.mcp.test_capability_catalog_controls import owner  # noqa: F401
@@ -74,11 +75,11 @@ def servers():
 def switched(item):
     """Switch, agreed to, as far as choosing what the new one can do; then all of it."""
     plan_id = str(uuid4())
-    paused = api.start_plan(context(), plan_id=plan_id, item_id=item, intent="switch", digest=read(item, intent="switch")[1]["digest"])
+    paused = install_plans.start(context(), plan_id=plan_id, item_id=item, intent="switch", digest=read(item, intent="switch")[1]["digest"])
     assert paused["pause"] == "access", paused
     assert set(servers()) == {"Acme", "Acme 2"} and servers()["Acme"]["enabled"] is True  # Untouched until the new one works.
     digest = next(s for s in paused["steps"] if s["type"] == "access")["access"]["tools_digest"]
-    return plans.resume(context(tools_digest=digest), plan_id)
+    return install_plans.go_on(context(tools_digest=digest), plan_id)
 
 
 def test_an_old_connections_page_says_so_and_names_what_replaces_it(old):
@@ -174,7 +175,7 @@ def test_the_new_one_starts_from_what_the_old_one_may_do(old, state, starts):
     offered(old, state)
     _, plan = read(old, intent="switch")
     assert plan["consent"]["access_preset"] == starts
-    paused = api.start_plan(context(), plan_id=str(uuid4()), item_id=old, intent="switch", digest=plan["digest"])
+    paused = install_plans.start(context(), plan_id=str(uuid4()), item_id=old, intent="switch", digest=plan["digest"])
     access = next(s for s in paused["steps"] if s["type"] == "access")["access"]
     assert paused["pause"] == "access" and access["preset"] == starts
     assert next(t for t in access["tools"] if t["name"] == "delete_record")["state"] == {"read_only": "off"}.get(starts, "ask")
@@ -195,10 +196,10 @@ def test_the_old_one_stays_when_the_new_one_brings_no_tools_to_use(old, owner, t
     kept = servers()["Acme"]
     owner.tools[:] = tools
     plan_id = str(uuid4())
-    done = api.start_plan(context(), plan_id=plan_id, item_id=old, intent="switch", digest=read(old, intent="switch")[1]["digest"])
+    done = install_plans.start(context(), plan_id=plan_id, item_id=old, intent="switch", digest=read(old, intent="switch")[1]["digest"])
     if done["pause"] == "access":
         digest = next(s for s in done["steps"] if s["type"] == "access")["access"]["tools_digest"]
-        done = plans.resume(context(tools_digest=digest), plan_id)
+        done = install_plans.go_on(context(tools_digest=digest), plan_id)
     assert done["state"] == "failed", done
     assert servers()["Acme"] == kept and kept["enabled"] is True
     assert read(old)[0]["entry"]["lifecycle"] == "installed"
@@ -208,8 +209,8 @@ def test_the_old_one_stays_when_row_bot_closes_halfway_and_the_switch_can_be_fin
     kept = servers()["Acme"]
     for finish in (False, True):
         plan_id = str(uuid4())
-        paused = api.start_plan(context(), plan_id=plan_id, item_id=old, intent="switch",
-                                digest=read(old, intent="switch")[1]["digest"])
+        paused = install_plans.start(context(), plan_id=plan_id, item_id=old, intent="switch",
+                                     digest=read(old, intent="switch")[1]["digest"])
         assert paused["pause"] == "access"
         with plans._LOCK:  # Row-Bot closes: what it held in memory is gone, what it saved is not.
             plans._RUNNING.clear(), plans._PLAN_LOCKS.clear(), plans._LOGS.clear()
@@ -229,7 +230,7 @@ def test_the_old_one_stays_when_row_bot_closes_halfway_and_the_switch_can_be_fin
             facts.invalidate()
             continue
         digest = next(s for s in found["steps"] if s["type"] == "access")["access"]["tools_digest"]
-        done = plans.resume(context(tools_digest=digest), plan_id)
+        done = install_plans.go_on(context(tools_digest=digest), plan_id)
         assert done["state"] == "completed" and set(servers()) == {"Acme 2"}, done
 
 

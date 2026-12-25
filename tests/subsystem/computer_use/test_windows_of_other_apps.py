@@ -23,7 +23,7 @@ EXPLORER, PICK = 7101, 7202
 
 
 def pick_an_app(minimized: bool = False, listed: bool = True) -> FakeWindow:
-    return FakeWindow(pid=7201, window_id=PICK, process="OpenWith.exe", title="Pick an app",
+    return FakeWindow(pid=7201_0001, window_id=PICK, process="OpenWith.exe", title="Pick an app",
                       bounds=(600, 200, 500, 600), minimized=minimized, listed=listed,
                       controls=[FakeControl("Button", "Excel", (20, 80, 300, 40)),
                                 FakeControl("Button", "Just once", (20, 520, 200, 40))])
@@ -37,7 +37,7 @@ def explorer(opens: FakeWindow | None) -> FakeWindow:
                 desk.front = EXPLORER
             desk.foreground_lock = math.inf  # From now on Windows keeps the window in front where it is.
 
-    return FakeWindow(pid=7001, window_id=EXPLORER, process="explorer.exe", title="folder - File Explorer",
+    return FakeWindow(pid=7001_0001, window_id=EXPLORER, process="explorer.exe", title="folder - File Explorer",
                       bounds=(100, 100, 1000, 800),
                       controls=[FakeControl("ListItem", "budget-2027.xlsx", (300, 180, 200, 24), on_click=open_file),
                                 FakeControl("ListItem", "notes.txt", (300, 210, 200, 24))])
@@ -47,7 +47,7 @@ def explorer(opens: FakeWindow | None) -> FakeWindow:
 def in_explorer(turn: Turn, desktop: FakeDesktop, monkeypatch):
     def start(opens: FakeWindow | None) -> str:
         monkeypatch.setattr(platform, "system", lambda: "Windows")
-        desktop.apps.update({7001: "File Explorer", 7201: "Pick an app"})
+        desktop.apps.update({7001_0001: "File Explorer", 7201_0001: "Pick an app"})
         desktop.windows.insert(0, explorer(opens))  # Over the other windows, in front.
         desktop.front = EXPLORER
         turn.mode = "full"
@@ -245,7 +245,7 @@ def test_a_minimized_window_that_goes_as_it_is_brought_back_is_never_said_to_hav
 def menu_strip() -> FakeWindow:
     """File Explorer's right-click menu as Windows 11 lists it: a "PopupHost" strip of its own, Delete on it."""
 
-    return FakeWindow(pid=7001, window_id=7103, process="explorer.exe", title="PopupHost", bounds=(380, 250, 524, 119),
+    return FakeWindow(pid=7001_0001, window_id=7103, process="explorer.exe", title="PopupHost", bounds=(380, 250, 524, 119),
                       owner=EXPLORER, popup=True,
                       controls=[FakeControl("MenuItem", "Cut", (40, 30, 50, 36)),
                                 FakeControl("MenuItem", "Delete", (430, 30, 60, 36))])
@@ -350,12 +350,12 @@ def test_asking_for_the_unlisted_window_in_front_by_its_program_says_row_bot_can
 
 PICK_ROOT = 7203
 # The recheck (23 Dec, 22:11): the dialog in front was in another OpenWith process than the listed hidden window.
-ROOT_PIDS = pytest.mark.parametrize("root_pid", [7201, 7204], ids=["same process", "another OpenWith process"])
+ROOT_PIDS = pytest.mark.parametrize("root_pid", [7201_0001, 7204_0001], ids=["same process", "another OpenWith process"])
 
 
-def pick_an_app_as_windows_shows_it(desktop: FakeDesktop, root_pid: int = 7201, root_process: str = "OpenWith.exe",
+def pick_an_app_as_windows_shows_it(desktop: FakeDesktop, root_pid: int = 7201_0001, root_process: str = "OpenWith.exe",
                                     ) -> None:
-    desktop.open_window(FakeWindow(pid=7201, window_id=PICK, process="OpenWith.exe", title="Pick an app",
+    desktop.open_window(FakeWindow(pid=7201_0001, window_id=PICK, process="OpenWith.exe", title="Pick an app",
                                    bounds=(600, 200, 500, 600), minimized=True, controls=[]))
     desktop.open_window(FakeWindow(pid=root_pid, window_id=PICK_ROOT, process=root_process, title="",
                                    bounds=(600, 200, 500, 600), listed=False,
@@ -408,7 +408,7 @@ def test_asking_for_it_by_its_program_or_its_title_says_row_bot_cant_use_it(
 
 def test_a_minimized_window_of_another_program_never_stands_in_for_the_one_in_front(turn, desktop, in_explorer):
     x, y = controls(in_explorer(None))["notes.txt"]
-    pick_an_app_as_windows_shows_it(desktop, 7204, "Setup.exe")
+    pick_an_app_as_windows_shows_it(desktop, 7204_0001, "Setup.exe")
 
     clicked = turn.call("click", x=x, y=y)
 
@@ -419,7 +419,7 @@ def test_a_minimized_window_of_another_program_never_stands_in_for_the_one_in_fr
 def test_a_look_names_an_untitled_window_of_another_program_in_front_once(turn, desktop, in_explorer):
     # The 23 Dec rerun: Windows never titled "Pick an app" while it was in front, and a look said nothing.
     in_explorer(None)
-    desktop.open_window(FakeWindow(pid=7204, window_id=PICK_ROOT, process="OpenWith.exe", title="",
+    desktop.open_window(FakeWindow(pid=7204_0001, window_id=PICK_ROOT, process="OpenWith.exe", title="",
                                    bounds=(600, 200, 500, 600), listed=False, controls=[]))
     desktop.untitled_roots.add(PICK_ROOT)
     desktop.front = PICK_ROOT
@@ -443,7 +443,7 @@ STOPPED = ('"Pick an app" (OpenWith) is still in front after 4 tries, and Row-Bo
 def test_the_same_unusable_window_in_front_through_four_tries_stops_computer_use_for_the_turn(
         turn, desktop, in_explorer, computer):
     x, y = controls(in_explorer(None))["notes.txt"]
-    pick_an_app_as_windows_shows_it(desktop, 7204)
+    pick_an_app_as_windows_shows_it(desktop, 7204_0001)
 
     # Varied tries, as qwen made them, with looks in between that neither count nor start the count again.
     answers = [turn.call("screenshot"), turn.call("click", x=x, y=y), turn.call("screenshot"),
@@ -463,7 +463,7 @@ def test_the_same_unusable_window_in_front_through_four_tries_stops_computer_use
 
 def test_looks_alone_never_stop_it(turn, desktop, in_explorer):
     in_explorer(None)
-    pick_an_app_as_windows_shows_it(desktop, 7204)
+    pick_an_app_as_windows_shows_it(desktop, 7204_0001)
 
     answers = [turn.call("screenshot") for _ in range(8)]
 
@@ -472,7 +472,7 @@ def test_looks_alone_never_stop_it(turn, desktop, in_explorer):
 
 def test_once_that_window_goes_the_count_starts_again_and_work_goes_on(turn, desktop, in_explorer):
     x, y = controls(in_explorer(None))["notes.txt"]
-    pick_an_app_as_windows_shows_it(desktop, 7204)
+    pick_an_app_as_windows_shows_it(desktop, 7204_0001)
     for _ in range(3):
         turn.call("click", x=x, y=y)
 
@@ -492,7 +492,7 @@ def test_the_stop_ends_only_the_turn_it_ran_in_and_the_next_turns_tools_answer_a
 
     stopped = agent_budget.activate_execution_budget(agent_budget.ExecutionBudget(50, "turn-1").to_state())
     x, y = controls(in_explorer(None))["notes.txt"]
-    pick_an_app_as_windows_shows_it(desktop, 7204)
+    pick_an_app_as_windows_shows_it(desktop, 7204_0001)
     for _ in range(5):  # The fourth try stops computer use; the fifth call ends the turn.
         turn.call("click", x=x, y=y)
     with pytest.raises(agent_budget.AgentNoProgress):

@@ -30,7 +30,7 @@ from tests.subsystem.computer_use.test_task_suite import questions_asked
 
 pytestmark = [pytest.mark.subsystem]
 
-EXPLORER_PID, EXPLORER, STRIP, PICK = 9001, 9101, 9102, 9201
+EXPLORER_PID, EXPLORER, STRIP, PICK = 9001_0001, 9101, 9102, 9201
 FILE = "budget-2027.xlsx"
 # The strip's items as T3's picture had them: (label, centre x); every centre at y=48, each box 80×40.
 ITEMS = [("Cut", 65), ("Copy", 164), ("Rename", 262), ("Share", 360), ("Delete", 458)]
@@ -90,7 +90,7 @@ def menu(turn: Turn, desktop: FakeDesktop, monkeypatch) -> str:
 def behind(desktop: FakeDesktop, menu: str) -> None:
     """As in T3: Windows' "Pick an app" is in front and its lock refuses every raise, so input goes behind it."""
 
-    desktop.open_window(FakeWindow(pid=9301, window_id=PICK, process="OpenWith.exe", title="Pick an app",
+    desktop.open_window(FakeWindow(pid=9301_0001, window_id=PICK, process="OpenWith.exe", title="Pick an app",
                                    bounds=(1200, 200, 500, 500)))
     desktop.foreground_lock = math.inf
 
@@ -235,13 +235,13 @@ def test_a_click_where_the_apps_menu_lies_over_the_window_is_judged_by_the_menus
 
 
 def _mail(desktop: FakeDesktop, pressed: list[str]) -> FakeWindow:
-    window = FakeWindow(7001, 7101, "Mailer.exe", "New message - Mailer", (0, 0, 800, 600), controls=[
+    window = FakeWindow(7001_0001, 7101, "Mailer.exe", "New message - Mailer", (0, 0, 800, 600), controls=[
         FakeControl("Edit", "Message body", (20, 100, 600, 300)),
         FakeControl("Button", "Send", (20, 40, 80, 30), on_click=lambda *_: pressed.append("Send")),
         FakeControl("Button", "Attach", (120, 40, 80, 30), on_click=lambda *_: pressed.append("Attach")),
     ])
     desktop.windows = [window]
-    desktop.apps = {7001: "Mailer"}
+    desktop.apps = {7001_0001: "Mailer"}
     return window
 
 
