@@ -4544,6 +4544,7 @@ export type PlanSignedIn = {
 };
 export type PlanStep = {
   "access"?: PlanAccess | null;
+  "can_stop"?: boolean;
   "id": string;
   "inputs"?: Array<PlanInput> | null;
   "local_app"?: PlanLocalApp | null;
@@ -19275,6 +19276,7 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "access": {"anyOf":[{"$ref":"#/$defs/PlanAccess"},{"type":"null"}],"default":null},
+"can_stop": {"default":false,"title":"Can Stop","type":"boolean"},
 "id": {"pattern":"^[a-z_]{1,32}[0-9]{0,2}$","title":"Id","type":"string"},
 "inputs": {"anyOf":[{"items":{"$ref":"#/$defs/PlanInput"},"maxItems":32,"type":"array"},{"type":"null"}],"default":null,"title":"Inputs"},
 "local_app": {"anyOf":[{"$ref":"#/$defs/PlanLocalApp"},{"type":"null"}],"default":null},
@@ -33401,6 +33403,8 @@ export const resolveIntegrationReference = (base: string, proof: SessionProof, b
   jsonRequest(base, '/integrations/items/resolve', 'IntegrationEntryPage', proof, 'POST', validateWire('IntegrationResolveRequest', body), undefined, signal);
 export const settleIntegrationItem = (base: string, proof: SessionProof, body: IntegrationSettleRequest, signal?: AbortSignal): Promise<IntegrationDetail> =>
   jsonRequest(base, '/integrations/items/settle', 'IntegrationDetail', proof, 'POST', validateWire('IntegrationSettleRequest', body), undefined, signal);
+export const stopIntegrationItem = (base: string, proof: SessionProof, body: IntegrationSettleRequest, signal?: AbortSignal): Promise<IntegrationDetail> =>
+  jsonRequest(base, '/integrations/items/stop', 'IntegrationDetail', proof, 'POST', validateWire('IntegrationSettleRequest', body), undefined, signal);
 export async function uploadIntegrationFile(base: string, proof: SessionProof, file: Blob, name: string, signal?: AbortSignal): Promise<IntegrationEntryPage> {
   const response = await fetch(`${base}/api/v1/integrations/uploads`, {
     method: 'POST', credentials: 'same-origin', cache: 'no-store', signal, body: file,

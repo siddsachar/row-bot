@@ -516,7 +516,7 @@ def test_redis_is_started_with_the_host_and_port_the_person_chose_and_its_passwo
 
     assert runtime.sdk_available()
     monkeypatch.setattr(runtime, "StdioServerParameters", start)
-    monkeypatch.setattr(packages, "resolve_launch", lambda _cfg, *, args: ("redis-mcp-server", args))
+    monkeypatch.setattr(packages, "launch_command", lambda _cfg, *, args: ("redis-mcp-server", args))
     for typed, host, port in ((chosen["input_values"], "redis.example.test", "6390"), ({}, "127.0.0.1", "6379")):
         connection = runtime.McpServerRuntime("Redis", {**chosen, "input_values": typed, "environment_mode": "minimal"})
         with pytest.raises(Stopped):

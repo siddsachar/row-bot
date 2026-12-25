@@ -445,6 +445,7 @@
     "mcp_package_recipe_unsupported": 409,
     "mcp_package_source_invalid": 409,
     "mcp_package_too_large": 409,
+    "mcp_package_unreadable": 409,
     "mcp_policy_unavailable": 409,
     "mcp_runtime_disabled": 409,
     "mcp_runtime_identity_changed": 409,

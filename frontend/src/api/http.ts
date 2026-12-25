@@ -2158,6 +2158,9 @@ export class HttpTransport implements ClientTransport {
   settleIntegration(body: wire.IntegrationSettleRequest, signal?: AbortSignal) {
     return wire.settleIntegrationItem(this.base, this.session(), body, signal);
   }
+  stopIntegration(body: wire.IntegrationSettleRequest, signal?: AbortSignal) {
+    return wire.stopIntegrationItem(this.base, this.session(), body, signal);
+  }
   uploadIntegration(file: Blob, name: string, signal?: AbortSignal) {
     return wire.uploadIntegrationFile(
       this.base,

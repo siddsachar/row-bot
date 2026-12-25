@@ -8,7 +8,7 @@ Preparing a package has three parts, and no code from the package runs in any of
 2. The person reviews that lock; the plan pauses with it.
 3. ``inspect``: exactly those bytes are fetched, checked against their integrity and laid out in a
    private folder under the data folder; ``reviewed_launch`` binds the folder to the connection, and
-   ``resolve_launch`` refuses to start a tree that changed since.
+   ``check_launch`` reads every file again before each start and refuses a tree that changed since.
 
 Install scripts never run (npm), only prebuilt wheels are installed with ``--require-hashes`` (PyPI),
 images run by digest and are never pulled again at launch (Docker), and nothing is installed globally:
@@ -37,7 +37,8 @@ from uuid import uuid4
 from row_bot.data_paths import get_row_bot_data_dir
 from row_bot.hosting import on_server, where_row_bot_runs
 from row_bot.integrations.safe import TtlCache, fetch
-from row_bot.package_files import check_package_tree, contained_path, relative_package_path
+from row_bot.mcp_client import package_check
+from row_bot.package_files import contained_path, package_tree, relative_package_path
 from row_bot.windows_start_paths import StartPathTooLong, advice, check_start
 
 if TYPE_CHECKING:
@@ -557,19 +558,27 @@ def _manifest(root: Path) -> dict:
     return data
 
 
-def _site_digest(root: Path) -> str:
-    """A Python install's whole tree; its launches never write byte-code (``PYTHONDONTWRITEBYTECODE``)."""
-    digest = hashlib.sha256()
-    for path in sorted(root.rglob("*")):
-        if path.is_file():
-            digest.update(path.relative_to(root).as_posix().encode() + b"\0" + path.read_bytes() + b"\0")
-    return "sha256:" + digest.hexdigest()
+def _digest_of(kind: str, root: Path, *, entry: str = "", check: Callable[[], None] = lambda: None,
+               progress: Callable[[int, int], None] = lambda done, total: None) -> str:
+    """A laid-out package's digest, every file read. A Python install's whole tree may hold links (to the Python it
+    was made with; what they lead to is read), but never the program that starts (ENTRY); its launches never write
+    byte-code (``PYTHONDONTWRITEBYTECODE``)."""
+    check = package_check.now_and_then(check)
 
+    def site() -> list[package_check.Entry]:
+        found = []
+        if entry:
+            contained_path(root, entry)
+        for number, path in enumerate(sorted((root / "site").rglob("*"))):
+            if number % 256 == 0:
+                check()
+            if path.is_file():
+                found.append((path, path.relative_to(root / "site").as_posix(), path.stat().st_size))
+        return found
 
-def _tree_digest(root: Path) -> str:
-    from row_bot.plugins.devtools import compute_plugin_checksum
-    check_package_tree(root, **_TREE)
-    return compute_plugin_checksum(root)
+    def tree() -> list[package_check.Entry]:
+        return package_tree(root, **_TREE, check=check)
+    return package_check.checksum(site if kind == "pypi" else tree, check=check, progress=progress)
 
 
 def inspect(owner_id: str, cfg: dict, lock: dict | None = None, *, check: Callable[[], None] = lambda: None) -> dict:
@@ -586,10 +595,10 @@ def inspect(owner_id: str, cfg: dict, lock: dict | None = None, *, check: Callab
     try:
         if lock["kind"] == "npm":
             entry = _install_npm(lock, root)
-            digest = _tree_digest(root)
+            digest = _digest_of("npm", root, check=check)
         elif lock["kind"] == "pypi":
             entry = _install_pypi(lock, root, check)
-            digest = _site_digest(root / "site")
+            digest = _digest_of("pypi", root, check=check)
         elif lock["kind"] == "mcpb":
             from row_bot.mcp_client import bundles
             bundle, data = _bundle(cfg)
@@ -698,8 +707,7 @@ def reviewed_launch(owner_id: str, preview_id: str, cfg: dict, digest: str) -> d
     if not value:
         raise ValueError("mcp_package_preview_expired")
     summary = value["summary"]
-    current = (summary["digest"] if summary["kind"] == "oci" else _site_digest(value["root"] / "site")
-               if summary["kind"] == "pypi" else _tree_digest(value["root"]))
+    current = summary["digest"] if summary["kind"] == "oci" else _digest_of(summary["kind"], value["root"])
     if binding("", cfg) != binding("", value["cfg"]) or digest != summary["digest"] or current != digest:
         raise ValueError("mcp_package_integrity_changed")
     return {"id": preview_id, "kind": summary["kind"], "digest": digest, "binding": binding("", cfg), "entry": value["entry"],
@@ -713,9 +721,23 @@ def bundle_root(cfg: dict) -> str:
     return str(_folder(launch["id"])) if kind(cfg) == "mcpb" and _PACKAGE_ID.fullmatch(str(launch.get("id", ""))) else ""
 
 
-def resolve_launch(cfg: dict, *, args: list[str] | None = None) -> tuple[str, list[str]] | None:
-    """Read-only launch gate: never acquire dependencies during a connection. ``args`` are the
-    reviewed arguments with the person's declared inputs filled in."""
+def check_launch(cfg: dict, *, check: Callable[[], None] = lambda: None,
+                 progress: Callable[[int, int], None] = lambda done, total: None) -> None:
+    """The launch gate: read every file of a reviewed package again and refuse one that isn't as reviewed. It comes
+    last, right before the program ``launch_command`` names starts. An image runs by its digest: nothing to read."""
+    found, launch = kind(cfg), cfg.get("managed_launch") or {}
+    if found is None or found == "oci":
+        return
+    if not _PACKAGE_ID.fullmatch(str(launch.get("id", ""))):
+        raise ValueError("mcp_package_preparation_required")
+    if _digest_of(found, _folder(launch["id"]), entry=launch["entry"] if found == "pypi" else "",
+                  check=check, progress=progress) != launch.get("digest"):
+        raise ValueError(package_check.CHANGED)
+
+
+def launch_command(cfg: dict, *, args: list[str] | None = None) -> tuple[str, list[str]] | None:
+    """What starts a reviewed package, once ``check_launch`` has passed: read-only, never acquiring dependencies
+    during a connection. ``args`` are the reviewed arguments with the person's declared inputs filled in."""
     from row_bot.mcp_client.auth import binding
     from row_bot.mcp_client.requirements import managed_command_path
     found = kind(cfg)
@@ -736,8 +758,6 @@ def resolve_launch(cfg: dict, *, args: list[str] | None = None) -> tuple[str, li
         return docker, ["run", "-i", "--rm", "--pull=never", *flags, launch["entry"], *extra]
     root = _folder(launch["id"])
     if found == "mcpb":
-        if _tree_digest(root) != launch.get("digest"):
-            raise ValueError("mcp_package_integrity_changed")
         command = str(cfg.get("command", ""))
         filled = [str(arg).replace("{bundle}", str(root)) for arg in extra]
         if command == "node":
@@ -751,11 +771,7 @@ def resolve_launch(cfg: dict, *, args: list[str] | None = None) -> tuple[str, li
             return str(launch["entry"]), ["-B", "-s", *filled]
         return str(contained_path(root, command.removeprefix("{bundle}/"))), filled
     if found == "pypi":
-        if _site_digest(root / "site") != launch.get("digest"):
-            raise ValueError("mcp_package_integrity_changed")
         return str(contained_path(root, launch["entry"])), list(extra)
-    if _tree_digest(root) != launch.get("digest"):
-        raise ValueError("mcp_package_integrity_changed")
     node = managed_command_path("node", "node") or shutil.which("node")
     if not node:
         raise ValueError("mcp_package_node_required")
