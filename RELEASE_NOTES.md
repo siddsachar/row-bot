@@ -62,6 +62,13 @@ one chat can run a whole project.
   documents you had removed, or keep one you removed afterwards. If you use the wiki vault and rebuilt the document
   index before 5.6, rebuild it once more: documents you removed since then leave search.
 
+### Apps
+
+- **Old app sign-ins leave your keychain** - signing in to an app again replaces its earlier sign-in. The earlier one
+  could stay in your system keychain if Row-Bot closed at that moment. Row-Bot now deletes it the next time it starts,
+  and **Remove…** with **Also delete saved keys and data** deletes every earlier sign-in and key of that app. A
+  sign-in still in use, or one you chose to keep, stays.
+
 ---
 
 ## v5.5.2 - Buddy Shows Where Row-Bot Works, Computer Use That Really Types, And Easier Connections
