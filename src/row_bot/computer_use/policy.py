@@ -399,7 +399,8 @@ _MAIL_SEND_KEYS = frozenset({
 })
 _TO_FIELD = re.compile(r"^(?:to|to:|to recipients|recipients?|add recipients|send to)(?:\W|$)", re.IGNORECASE)
 _SUBJECT_FIELD = re.compile(r"^(?:subject|add a subject)(?:\W|$)", re.IGNORECASE)
-_OTHER_ADDRESS_FIELD = re.compile(r"^(?:cc|bcc)(?:\W|$)", re.IGNORECASE)
+_CC_FIELD = re.compile(r"^(?:cc|carbon copy)(?:\W|$)", re.IGNORECASE)
+_BCC_FIELD = re.compile(r"^(?:bcc|blind carbon copy)(?:\W|$)", re.IGNORECASE)
 _MESSAGE_FIELD = re.compile(r"message|body|reply|compose|write|type a|chat", re.IGNORECASE)
 _FIELD_ROLES = frozenset({"edit", "textfield", "textarea", "combobox", "document", "text"})
 # Who it goes to and what it says are what the person says yes to: whole, up to what a card can hold.
@@ -470,6 +471,8 @@ class Consequence:
     doing: str  # 'click "Confirm and pay £60"', 'press Enter'
     # A send: who it goes to, its subject and its words, as the window shows them (S18); and what couldn't be read.
     to: str = ""
+    cc: str = ""
+    bcc: str = ""
     subject: str = ""
     message: str = ""
     unread: str = ""
@@ -483,6 +486,8 @@ class Consequence:
         where = f'{self.app} ("{_cut(self.window, 200)}")' if self.window else self.app
         sent = "".join([f" Folder: {self.folder}." if self.folder else "",
                         f" To: {self.to}." if self.to else "",
+                        f" Cc: {self.cc}." if self.cc else "",
+                        f" Bcc: {self.bcc}." if self.bcc else "",
                         f' Subject: "{self.subject}".' if self.subject else "",
                         f' It says: "{self.message}".' if self.message else "",
                         f" Row-Bot couldn't read {self.unread}: check the window." if self.unread else ""])
@@ -803,8 +808,8 @@ def _cut(text: str, most: int) -> str:
 
 
 def what_is_sent(app: str, elements: Iterable[Any], *, typed: str = "", field: Control | None = None) -> dict[str, str]:
-    """Who a send goes to, its subject and its words, from the window's own fields (S18): ``to``, ``subject``,
-    ``message`` and ``unread``, for a :class:`Consequence`. *elements* have ``role``, ``label``, ``value`` and
+    """Who a send goes to, its subject and its words, from the window's own fields (S18): ``to``, ``cc``, ``bcc``,
+    ``subject``, ``message`` and ``unread``, for a :class:`Consequence`. *elements* have ``role``, ``label``, ``value`` and
     ``bounds`` (x, y, width, height); *typed* is what Row-Bot is about to type, *field* the field it clicked last.
     A password, code or card field is never read.
     """
@@ -818,15 +823,19 @@ def what_is_sent(app: str, elements: Iterable[Any], *, typed: str = "", field: C
         ix, iy, iw, ih = inner.bounds
         return inner is not outer and ox <= ix and oy <= iy and ix + iw <= ox + ow and iy + ih <= oy + oh
 
-    to = ""
-    for element, label in labelled:
-        if _TO_FIELD.match(label):
-            # A field's text, or the names it shows as items inside it (Outlook's recipients).
-            to = _words(element.value) or "; ".join(
-                _words(item.label) for item in elements
-                if inside(element, item) and _words(item.label) and not secret_field(item.role, item.label))
-            if to:
-                break
+    def people(name: re.Pattern[str]) -> str:
+        """A field's text, or the names it shows as items inside it (Outlook's recipients)."""
+
+        for element, label in labelled:
+            if name.match(label):
+                found = _words(element.value) or "; ".join(
+                    _words(item.label) for item in elements
+                    if inside(element, item) and _words(item.label) and not secret_field(item.role, item.label))
+                if found:
+                    return found
+        return ""
+
+    to, cc, bcc = people(_TO_FIELD), people(_CC_FIELD), people(_BCC_FIELD)
     subject = next((_words(element.value) for element, label in labelled
                     if _SUBJECT_FIELD.match(label) and _words(element.value)), "")
     message = typed.rstrip("\r\n")
@@ -836,12 +845,13 @@ def what_is_sent(app: str, elements: Iterable[Any], *, typed: str = "", field: C
     if not message:
         bodies = [element for element, label in labelled
                   if _MESSAGE_FIELD.search(label) and _words(element.value)
-                  and not (_TO_FIELD.match(label) or _SUBJECT_FIELD.match(label) or _OTHER_ADDRESS_FIELD.match(label))]
+                  and not any(other.match(label) for other in (_TO_FIELD, _CC_FIELD, _BCC_FIELD, _SUBJECT_FIELD))]
         if bodies:
             message = max(bodies, key=lambda element: element.bounds[2] * element.bounds[3]).value
     unread = [part for part, missing in (("who it goes to", _key(app) in _MAIL_APPS and not to),
                                          ("what it says", not _words(message))) if missing]
-    return {"to": _cut(to, _SENT_TO_CHARS), "subject": _cut(subject, _SENT_SUBJECT_CHARS),
+    return {"to": _cut(to, _SENT_TO_CHARS), "cc": _cut(cc, _SENT_TO_CHARS), "bcc": _cut(bcc, _SENT_TO_CHARS),
+            "subject": _cut(subject, _SENT_SUBJECT_CHARS),
             "message": _cut(message, _SENT_MESSAGE_CHARS), "unread": " or ".join(unread)}
 
 
@@ -857,6 +867,7 @@ def approval_request(consequence: Consequence) -> dict[str, Any]:
         "risk_class": "high" if consequence.kind in {"pay", "delete", "settings", "unknown"} else "medium",
         "args": {"app": consequence.app, "window": consequence.window[:160], "action": consequence.doing[:200],
                  **{name: value for name, value in (("folder", consequence.folder), ("to", consequence.to),
+                                                    ("cc", consequence.cc), ("bcc", consequence.bcc),
                                                     ("subject", consequence.subject),
                                                     ("message", consequence.message)) if value}},
     }

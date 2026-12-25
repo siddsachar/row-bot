@@ -85,8 +85,9 @@ one chat can run a whole project.
   **Approve** and **Deny**, clear of what it asks about, and goes back once you answer; one that needs more than a third
   of the screen is approved in Row-Bot. An approval card no longer cuts a long command to one line.
 - **See all of what gets sent** - when Row-Bot is about to send from an app on your computer, its approval shows
-  everyone in the To box and the whole message. Before, it stopped after 160 characters. A very long message says that
-  it was cut, and how long it is.
+  everyone it goes to, in To, Cc and Bcc, and the whole message. When there are more people than it can read, it says
+  so. Before, it named only who was in To and stopped after 160 characters. A very long message says that it was cut,
+  and how long it is.
 
 ### Chats, Tools And Answers
 

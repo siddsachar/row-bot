@@ -81,6 +81,34 @@ def test_the_send_button_card_reads_a_to_box_with_text_and_shows_a_long_message_
     assert f'It says: "{LONG.strip()}".' in card["description"]
 
 
+def test_the_card_names_everyone_in_cc_and_bcc_too(turn, desktop):
+    _outlook(desktop, extra=[
+        FakeControl("Edit", "Cc", (80, 510, 600, 30)),
+        FakeControl("ListItem", "Sam Example <sam@example.test>", (90, 514, 260, 22)),
+        FakeControl("Edit", "Bcc", (80, 545, 600, 30), value="boss@example.test"),
+    ])
+    shot = _ready(turn, "Outlook")
+
+    click(turn, shot, "Send")
+
+    [card] = turn.asked
+    assert ("To: Pat Example <pat@example.test>. Cc: Sam Example <sam@example.test>. Bcc: boss@example.test. "
+            'Subject: "Lunch on Friday".') in card["description"]
+    assert (card["args"]["cc"], card["args"]["bcc"]) == ("Sam Example <sam@example.test>", "boss@example.test")
+
+
+def test_an_empty_cc_field_and_its_button_add_nothing_to_the_card(turn, desktop):
+    _outlook(desktop, extra=[FakeControl("Edit", "Cc", (80, 510, 600, 30)),
+                             FakeControl("Button", "Bcc", (700, 510, 60, 30))])
+    shot = _ready(turn, "Outlook")
+
+    click(turn, shot, "Send")
+
+    [card] = turn.asked
+    assert "Cc:" not in card["description"] and "Bcc:" not in card["description"]
+    assert "cc" not in card["args"] and "bcc" not in card["args"]
+
+
 def test_a_message_too_long_for_a_card_says_how_much_of_it_is_missing(turn, desktop):
     huge = "Thanks for lunch today. " * 400
     _outlook(desktop, to_value="pat@example.test", message=huge)
