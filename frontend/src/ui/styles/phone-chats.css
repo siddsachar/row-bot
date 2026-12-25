@@ -67,7 +67,7 @@
   inset-block: 0;
   right: 0;
   width: var(--phone-tap);
-  height: auto;
+  height: 100%;
   border: 0;
   background: none;
   box-shadow: none;

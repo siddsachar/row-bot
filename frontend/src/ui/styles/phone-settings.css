@@ -24,6 +24,10 @@
 .settings-shell[data-mode] .settings-shell-header .settings-back {
   margin-inline-start: -4px;
 }
+/* The list's name starts at the page's edge, as every tab's does. */
+.settings-shell[data-mode='list'] .settings-shell-header {
+  padding-inline-start: 16px;
+}
 
 /* The lists and a page: the header row, then what scrolls under it. */
 .settings-shell[data-mode='list'],
