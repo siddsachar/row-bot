@@ -83,6 +83,70 @@ def test_a_removed_document_reads_as_removed(library):
     assert views.read_document_detail(read.id).document.record_state == "removed"
 
 
+@pytest.mark.parametrize("target", ["one", "*"])
+def test_sections_are_never_shown_once_removal_was_asked_however_far_it_got(library, target):
+    service, read, _ = library
+    snapshot = {"documents": [read.id]} if target == "*" else {}
+    service.begin_removal("*" if target == "*" else read.id, snapshot, {"status": "partial"}, removal_id="b" * 32)
+    sections = views.read_document_detail(read.id).sections
+    assert (sections.items, sections.total) == ((), 0)
+
+
+def finish(service, job):
+    """As a finished document really is: its record in the library, its upload done."""
+    with sqlite3.connect(service.db_path) as conn:
+        conn.execute("INSERT INTO document_records VALUES(?,?,?,?,?,?,?,?)",
+                     (job.id, job.original_name, job.stored_name, job.staged_path, "a" * 64, 2048,
+                      "2026-12-20T08:00:00+00:00", "2026-12-20T09:00:00+00:00"))
+
+
+def test_after_clear_finished_the_page_keeps_the_file_its_summary_and_its_facts(library):
+    service, read, _ = library
+    finish(service, read)
+    with sqlite3.connect(service.db_path) as conn:
+        conn.execute("PRAGMA foreign_keys=ON")
+        conn.execute("DELETE FROM document_batches WHERE id=?", (read.batch_id,))
+    detail = views.read_document_detail(read.id)
+    assert detail.document.record_state == "record_only"
+    assert (detail.extension, detail.size_bytes, detail.completed_at) == (".txt", 2048, "2026-12-20T09:00:00+00:00")
+    assert detail.summary_id == "hub" and detail.facts.total == 2
+    # Its sections went with the upload: the page says so.
+    assert detail.sections.items == ()
+
+
+def test_a_document_never_shows_the_facts_of_another_with_its_name(library, tmp_path):
+    """Before 4.6.0 a document's memories were named by its file: they are only that old document's."""
+    import hashlib
+
+    from row_bot import knowledge_graph as kg
+
+    service, _, _ = library
+    name = "same.txt"
+    batch = service.create_batch()
+    waiting, recorded = (service.create_staging_job(batch, i, name) for i in range(2))
+    with sqlite3.connect(kg.DB_PATH) as conn:
+        conn.executemany("INSERT INTO entities VALUES(?,?,?,?,?,?,?,?,?,?)", [
+            ("old-hub", "media", name, "What the old one says.", "", "", "{}", "document:" + name, "x", "x"),
+            ("old-fact", "fact", "Old", "From the old one.", "", "", "{}", "document:" + name, "x", "x"),
+            ("own-fact", "fact", "Own", "From the recorded one.", "", "", "{}", "document:" + recorded.id, "x", "x"),
+        ])
+    (tmp_path / "row-bot-data" / "processed_files.json").write_text(json.dumps([name]), encoding="utf-8")
+    old = "legacy:" + hashlib.sha256(name.encode()).hexdigest()
+    detail = views.read_document_detail(old)
+    assert (detail.summary_id, [fact.id for fact in detail.facts.items]) == ("old-hub", ["old-fact"])
+    # Only uploaded, with no record yet.
+    detail = views.read_document_detail(waiting.id)
+    assert detail.document.record_state == "job_only"
+    assert (detail.summary_id, detail.facts.items) == ("", ())
+    # Recorded, its upload cleared.
+    finish(service, recorded)
+    with sqlite3.connect(service.db_path) as conn:
+        conn.execute("DELETE FROM document_jobs WHERE id=?", (recorded.id,))
+    detail = views.read_document_detail(recorded.id)
+    assert detail.document.record_state == "record_only"
+    assert (detail.summary_id, [fact.id for fact in detail.facts.items]) == ("", ["own-fact"])
+
+
 def test_an_unknown_document_is_not_found_and_a_malformed_id_is_refused(library):
     detail = views.read_document_detail("not-in-the-library")
     assert detail.availability == "available" and detail.document is None

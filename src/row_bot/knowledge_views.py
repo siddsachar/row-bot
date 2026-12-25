@@ -17,6 +17,7 @@ import re
 import sqlite3
 import time
 from collections.abc import Collection
+from pathlib import PurePosixPath
 from typing import Any, Literal
 
 from row_bot.data_paths import get_memory_db_path, get_row_bot_data_dir, get_threads_db_path
@@ -205,6 +206,8 @@ class DocumentReader:
     model_ref: str
     provider_id: str
     execution_location: str
+    # The name of the connection it ran through, when that is the person's own (``remote``).
+    connection: str = ""
 
 
 @dataclass(frozen=True)
@@ -2114,7 +2117,24 @@ def _reader(context) -> DocumentReader | None:
     if not (isinstance(model_ref, str) and 1 <= len(model_ref) <= 512 and isinstance(provider, str)
             and 1 <= len(provider) <= 128 and location in _READER_LOCATIONS):
         return None
-    return DocumentReader(model_ref, provider, location)
+    connection = value.get("connection")
+    return DocumentReader(model_ref, provider, location, connection[:128] if isinstance(connection, str) else "")
+
+
+_NOT_REMOVED = """ AND NOT EXISTS (SELECT 1 FROM document_removals d
+    WHERE d.target=s.job_id OR (d.target='*' AND json_valid(d.snapshot) AND EXISTS (
+        SELECT 1 FROM json_each(d.snapshot,'$.documents') WHERE value=s.job_id)))"""
+
+
+def _sections_sql(_conn, ordinary_tables) -> str:
+    """A document's section summaries; none once the person asked to remove it, however far the removal got."""
+    return (
+        f"SELECT window_index, substr(summary,1,{_DETAIL_SECTION_CHARS}) summary,"
+        f" length(summary)>{_DETAIL_SECTION_CHARS} truncated, 1 matched"
+        " FROM document_map_summaries s WHERE s.job_id=?"
+        + (_NOT_REMOVED if "document_removals" in ordinary_tables else "")
+        + " ORDER BY window_index"
+    )
 
 
 def read_document_detail(
@@ -2128,7 +2148,8 @@ def read_document_detail(
 
     Its row as the library shows it, the file, the model that read it (when its processing recorded one),
     the summary Row-Bot wrote (its hub memory), the stored section summaries and the facts found in it,
-    both paged. A document read before sections were stored, or added only, shows what it has.
+    both paged. A document read before sections were stored, or added only, shows what it has; one that was
+    removed never shows its sections. Clear finished takes the job, so its file is then its record's.
     """
     page = list_saved_documents(document_id=document_id, limit=1)
     empty_facts = EntitySummaryPage(1, hashlib.sha256(b"missing").hexdigest(), (), None, None, "missing")
@@ -2162,19 +2183,32 @@ def read_document_detail(
         sections = _read(
             jobs,
             {"document_map_summaries": "job_id window_index summary"},
-            f"SELECT window_index, substr(summary,1,{_DETAIL_SECTION_CHARS}) summary,"
-            f" length(summary)>{_DETAIL_SECTION_CHARS} truncated, 1 matched"
-            " FROM document_map_summaries WHERE job_id=? ORDER BY window_index",
+            _sections_sql,
             (document.id,),
             lambda row: DocumentSection(_number(row["window_index"]) or 0, _text(row["summary"]),
                                         bool(row["truncated"])),
             DocumentSectionPage, key, offset, expected, limit,
         )
+    elif document.record_state == "record_only" and not document.id.startswith("legacy:"):
+        file_page = _read(
+            jobs,
+            {"document_records": "document_id original_name size_bytes completed_at"},
+            "SELECT substr(original_name,-256) name, size_bytes, substr(completed_at,1,64) completed_at, 1 matched"
+            " FROM document_records WHERE document_id=?",
+            (document.id,),
+            lambda row: _RawValue(json.dumps([PurePosixPath(_text(row["name"]).replace("\\", "/")).suffix.lower()[:16],
+                                              _number(row["size_bytes"]), _text(row["completed_at"])])),
+            _RawPage, "document-file:" + document.id, 0, None, 1,
+        )
+        if file_page.items:
+            extension, size, completed = json.loads(file_page.items[0].value)
     # The hub memory carries the summary; every memory Row-Bot took from the document shares its source.
-    sources = ["document:" + document.id]
-    if document.record_state in {"record_only", "job_only"} or document.id.startswith("legacy:"):
-        sources.append("document:" + document.name)
-    marks = ",".join("?" for _ in sources)
+    # Only versions before 4.6.0 named it by the file, which another document may share: never for any other row.
+    source = document.id
+    if document.id.startswith("legacy:"):
+        _, markers = _legacy_document_markers(get_row_bot_data_dir(create=False))
+        source = next((marker["name"] for marker in markers if marker["id"] == document.id), document.id)
+    source = "document:" + source
     memory = get_memory_db_path(create_parent=False)
     hub_page = _read(
         memory,
@@ -2183,8 +2217,8 @@ def read_document_detail(
         f" length(description)>{_DETAIL_SUMMARY_CHARS} truncated,"
         " CASE WHEN json_valid(properties) THEN substr(json_extract(properties,'$.source_context'),1,65536)"
         " END context, 1 matched"
-        f" FROM entities WHERE entity_type='media' AND source IN ({marks}) ORDER BY created_at, id LIMIT 1",
-        tuple(sources),
+        f" FROM entities WHERE entity_type='media' AND source=? ORDER BY created_at, id LIMIT 1",
+        (source,),
         lambda row: _RawValue(json.dumps([_identity(row["id"]), _text(row["description"]),
                                           bool(row["truncated"]), row["context"]])),
         _RawPage, "document-hub:" + document.id, 0, None, 1,
@@ -2204,8 +2238,8 @@ def read_document_detail(
         "SELECT substr(id,1,129) id, substr(entity_type,1,64) entity_type, substr(subject,1,256) subject,"
         " substr(description,1,1000) description, substr(updated_at,1,64) updated_at,"
         " (length(subject)>256 OR length(description)>1000 OR length(entity_type)>64) truncated, 1 matched"
-        f" FROM entities WHERE source IN ({marks}) AND id!=? ORDER BY updated_at DESC, id",
-        (*sources, hub_id),
+        " FROM entities WHERE source=? AND id!=? ORDER BY updated_at DESC, id",
+        (source, hub_id),
         _entity, EntitySummaryPage, key, offset, expected, limit,
     )
     return DocumentDetail(1, "available", document, extension, size, created, completed, reader, hub_id,
