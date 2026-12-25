@@ -542,3 +542,30 @@ it('says where a saved key is kept: this computer’s keychain, or encrypted on 
     ),
   ).toBeVisible();
 });
+
+it('shows a provider’s notice before its key is saved, and only for that provider', async () => {
+  const martllm = {
+    ...snapshot,
+    provider_id: 'martllm',
+    display_name: 'MartLLM',
+    configured: false,
+  };
+  const options = {
+    ...props(),
+    providerId: 'martllm',
+    load: vi.fn().mockResolvedValue(martllm),
+    review: vi.fn().mockResolvedValue(martllm),
+  };
+  const { unmount } = render(<ProviderSettingsEditor {...options} compact />);
+  await screen.findByLabelText('API key');
+  expect(
+    screen.getByText(
+      "MartLLM runs your requests on sellers' provider accounts. A seller may be able to read what you send.",
+    ),
+  ).toHaveAttribute('data-provider-notice', 'true');
+  unmount();
+
+  render(<ProviderSettingsEditor {...props()} compact />);
+  await screen.findByLabelText('API key');
+  expect(document.querySelector('[data-provider-notice]')).toBeNull();
+});
