@@ -92,6 +92,7 @@ class FakeClaudeRelease:
         for name in ("HOME", "USERPROFILE", "APPDATA"):
             monkeypatch.setenv(name, str(self.home))
         monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
+        monkeypatch.delenv(claude_subscription.NOT_OFFERED_ENV, raising=False)  # A run may leave the real plan off.
         claude_subscription.forget_claude_plan_status()
         self.version = version
         self.platform = claude_install.claude_code_platform() or "linux-x64"
