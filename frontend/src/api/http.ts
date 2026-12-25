@@ -1309,6 +1309,14 @@ export class HttpTransport implements ClientTransport {
       signal,
     );
   }
+  knowledgeForgetCopy(command: string, signal?: AbortSignal) {
+    return wire.getKnowledgeForgetCopy(
+      this.base,
+      this.session(),
+      command,
+      signal,
+    );
+  }
   deleteKnowledgeForgetCopy(command: string, signal?: AbortSignal) {
     return wire.deleteKnowledgeForgetCopy(
       this.base,
@@ -2161,6 +2169,9 @@ export class HttpTransport implements ClientTransport {
   }
   settleIntegration(body: wire.IntegrationSettleRequest, signal?: AbortSignal) {
     return wire.settleIntegrationItem(this.base, this.session(), body, signal);
+  }
+  stopIntegration(body: wire.IntegrationSettleRequest, signal?: AbortSignal) {
+    return wire.stopIntegrationItem(this.base, this.session(), body, signal);
   }
   uploadIntegration(file: Blob, name: string, signal?: AbortSignal) {
     return wire.uploadIntegrationFile(

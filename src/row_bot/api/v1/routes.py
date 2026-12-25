@@ -1275,7 +1275,7 @@ _STATUS.update(
 # An MCP Registry listing that changed or went away since the person saw it (B405): a 409 in words, never a 503.
 _STATUS.update(dict.fromkeys(('registry_entry_removed', 'registry_recipe_changed', 'registry_recipe_unsupported',
                               'registry_identity_missing'), 409))
-_STATUS.update(dict.fromkeys(('plan_changed', 'plan_unsupported', 'plan_not_resumable', 'invalid_access_preset', 'invalid_integration_query', 'invalid_mcp_auth', 'invalid_mcp_target', 'mcp_auth_busy', 'mcp_auth_callback_invalid', 'mcp_auth_callback_unavailable', 'mcp_auth_configuration_changed', 'mcp_auth_connection_unavailable', 'mcp_auth_denied', 'mcp_auth_expired', 'mcp_auth_flow_unavailable', 'mcp_auth_not_completed', 'mcp_auth_state_invalid', 'mcp_oauth_http_required', 'mcp_auth_endpoint_invalid', 'mcp_auth_issuer_mismatch', 'mcp_auth_origin_mismatch', 'mcp_auth_redirect_refused', 'mcp_credentials_endpoint_changed', 'mcp_credentials_too_large', 'mcp_credentials_unavailable', 'invalid_credential_reference', 'mcp_durable_storage_required', 'mcp_sign_in_required', 'mcp_package_recipe_unsupported', 'mcp_package_install_scripts_unsupported', 'mcp_package_locked_dependencies_required', 'mcp_package_integrity_required', 'mcp_package_integrity_changed', 'mcp_package_invalid', 'mcp_package_node_required', 'mcp_package_preparation_required', 'mcp_package_preview_capacity', 'mcp_package_preview_expired', 'mcp_package_source_invalid', 'mcp_package_too_large', 'package_link_or_collision', 'unsafe_package_path', 'hermes_recipe_unsupported', 'package_download_too_large', 'package_preview_changed', 'package_preview_expired', 'package_source_not_supported', 'package_source_removed', 'plugin_child_owned', 'plugin_child_parent_owned', 'plugin_child_source_immutable', 'plugin_mcp_state_unavailable', 'plugin_package_state_unavailable'), 409))
+_STATUS.update(dict.fromkeys(('plan_changed', 'plan_unsupported', 'plan_not_resumable', 'invalid_access_preset', 'invalid_integration_query', 'invalid_mcp_auth', 'invalid_mcp_target', 'mcp_auth_busy', 'mcp_auth_callback_invalid', 'mcp_auth_callback_unavailable', 'mcp_auth_configuration_changed', 'mcp_auth_connection_unavailable', 'mcp_auth_denied', 'mcp_auth_expired', 'mcp_auth_flow_unavailable', 'mcp_auth_not_completed', 'mcp_auth_state_invalid', 'mcp_oauth_http_required', 'mcp_auth_endpoint_invalid', 'mcp_auth_issuer_mismatch', 'mcp_auth_origin_mismatch', 'mcp_auth_redirect_refused', 'mcp_credentials_endpoint_changed', 'mcp_credentials_too_large', 'mcp_credentials_unavailable', 'invalid_credential_reference', 'mcp_durable_storage_required', 'mcp_sign_in_required', 'mcp_package_recipe_unsupported', 'mcp_package_install_scripts_unsupported', 'mcp_package_locked_dependencies_required', 'mcp_package_integrity_required', 'mcp_package_integrity_changed', 'mcp_package_invalid', 'mcp_package_node_required', 'mcp_package_preparation_required', 'mcp_package_preview_capacity', 'mcp_package_preview_expired', 'mcp_package_source_invalid', 'mcp_package_too_large', 'mcp_package_unreadable', 'package_link_or_collision', 'unsafe_package_path', 'hermes_recipe_unsupported', 'package_download_too_large', 'package_preview_changed', 'package_preview_expired', 'package_source_not_supported', 'package_source_removed', 'plugin_child_owned', 'plugin_child_parent_owned', 'plugin_child_source_immutable', 'plugin_mcp_state_unavailable', 'plugin_package_state_unavailable'), 409))
 # An address pasted back to finish a sign-in from another device: not that address, another sign-in's, already
 # used, or its sign-in has ended.
 _STATUS.update({"mcp_auth_address_invalid": 422, "mcp_auth_address_other": 409, "mcp_auth_address_used": 409,
@@ -5463,6 +5463,15 @@ def create_router(
         result = await call(settle_item, await plan_context(request, current), item_id=body.item_id)
         return await respond(request, dto.IntegrationDetail, result)
 
+    @router.post("/integrations/items/stop")
+    async def integration_item_stop(request: Request) -> JSONResponse:
+        """Stop an app that is still starting (its files are being checked)."""
+        current = await session(request, lane="control")
+        body = await _body(request, dto.IntegrationSettleRequest, 1024)
+        from row_bot.application.client_integrations import stop_item
+        result = await call(stop_item, await plan_context(request, current), item_id=body.item_id)
+        return await respond(request, dto.IntegrationDetail, result)
+
     @router.post("/integrations/uploads")
     async def integration_upload(request: Request) -> JSONResponse:
         """A picked .zip, .skill or .mcpb file, kept privately and only read."""
@@ -8365,6 +8374,19 @@ def create_router(
             validate=dispatch_validation(request, current),
         )
         return await respond(request, dto.KnowledgeForgetCopies, result)
+
+    @router.get("/knowledge/maintenance/commands/{command_id}/copy")
+    async def knowledge_forget_copy(command_id: UUID, request: Request) -> JSONResponse:
+        """What stays in the wiki vault when a forget's kept copy is deleted now."""
+        current = await session(request, lane="view")
+        from row_bot.application.knowledge_commands import read_forget_copy
+
+        result = await call(
+            read_forget_copy,
+            command_id=str(command_id),
+            validate=dispatch_validation(request, current),
+        )
+        return await respond(request, dto.KnowledgeForgetCopyReview, result)
 
     @router.delete("/knowledge/maintenance/commands/{command_id}/copy")
     async def knowledge_forget_copy_delete(command_id: UUID, request: Request) -> JSONResponse:

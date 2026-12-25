@@ -17,6 +17,7 @@ import { clientError } from '../../api/errors';
 import type { DocumentSummaryPage } from '../../api/types';
 import { useClientState, useRuntime } from '../../runtime';
 import { AppLink } from '../../ui/app-link';
+import { usePhone } from '../../ui/on-your-computer';
 import { useNotify, useOptionalOverlay } from '../../ui/overlays';
 import { Button } from '../../ui/primitives';
 import { plural } from './home-format';
@@ -230,6 +231,7 @@ export default function KnowledgeDocuments({
   // Nothing saved at all (not "nothing matches"), or no library made yet: the
   // intro shows.
   const [empty, setEmpty] = useState(false);
+  const phone = usePhone();
   const root = useRef<HTMLDivElement>(null);
   const mounted = useRef(false);
   useEffect(() => {
@@ -477,7 +479,7 @@ export default function KnowledgeDocuments({
           key={openDocument}
           id={openDocument}
           changes={changes}
-          onBack={closeDocument}
+          onBack={phone ? undefined : closeDocument}
           onRemove={
             removals
               ? (item) => remove(item.id, item.name, listOnlyDocument(item))
@@ -503,6 +505,7 @@ export default function KnowledgeDocuments({
           modelControl={modelControl}
           onAddAndProcess={processing && queue ? processWhenListed : undefined}
           onView={showList}
+          compact={phone && !empty}
         />
       )}
       <div className="knowledge-documents-list" data-documents-list>

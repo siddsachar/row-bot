@@ -1,6 +1,7 @@
 """Declared inputs, one path for every source: what a connection needs from the person, kept as
 templates in its configuration and filled in only when Row-Bot connects. Fakes only."""
 # ruff: noqa: F811 -- shared isolated fixtures
+import asyncio
 import json
 from uuid import uuid4
 
@@ -497,6 +498,32 @@ def test_a_whole_host_is_never_left_open(choices):
         inputs.check_url("https://{site}/mcp", declared)
 
 
+def test_redis_is_started_with_the_host_and_port_the_person_chose_and_its_password_out_of_sight(monkeypatch):
+    """Redis's program ignores its host and port variables: only its command line decides where it connects."""
+    from row_bot.mcp_client import packages, runtime
+    install = next(e.install for e in marketplace.CURATED_STARTER_CATALOG if e.id == "redis-mcp")
+    chosen = {**install, "input_values": {"host": "redis.example.test", "port": "6390"}}
+    filled = inputs.resolve(chosen, {"password": "fixture-password"})
+    assert filled["env"] == {"REDIS_PWD": "fixture-password"} and "fixture-password" not in " ".join(filled["args"])
+    started = []
+
+    class Stopped(Exception):
+        pass
+
+    def start(*, command, args, **_kw):
+        started.append((command, args))
+        raise Stopped
+
+    assert runtime.sdk_available()
+    monkeypatch.setattr(runtime, "StdioServerParameters", start)
+    monkeypatch.setattr(packages, "launch_command", lambda _cfg, *, args: ("redis-mcp-server", args))
+    for typed, host, port in ((chosen["input_values"], "redis.example.test", "6390"), ({}, "127.0.0.1", "6379")):
+        connection = runtime.McpServerRuntime("Redis", {**chosen, "input_values": typed, "environment_mode": "minimal"})
+        with pytest.raises(Stopped):
+            asyncio.run(connection._connect())
+        assert started.pop() == ("redis-mcp-server", ["--host", host, "--port", port])
+
+
 def test_a_password_an_app_can_do_without_is_offered_once_and_never_waited_for(owner, monkeypatch):
     secret_store._set_backend_for_tests(MemoryKeyring())
     try:
@@ -531,6 +558,37 @@ def test_connecting_shows_settings_it_could_do_without_before_it_uses_their_defa
         after = plans.resume(context(), plan_id)  # Continued with the key left empty: it is never asked for twice.
         assert after["pause"] != "inputs"
         assert next(s for s in after["steps"] if s["type"] == "inputs")["state"] == "done"
+    finally:
+        secret_store._set_backend_for_tests(None)
+
+
+def test_continuing_a_setup_that_stopped_before_its_settings_still_shows_them(owner, monkeypatch):
+    """Redis's setup stopped at what it would install. Continue setup called its settings done, then used this
+    computer's own address, which nobody had been shown."""
+    secret_store._set_backend_for_tests(MemoryKeyring())
+    try:
+        facts.invalidate()
+        item = "mcp:curated:redis-mcp"
+        _, plan = api.read_item(owner_id="owner", item_id=item)
+        first = str(uuid4())
+        stopped = api.start_plan(context(), plan_id=first, item_id=item, digest=plan["digest"])
+        assert stopped["pause"] == "digest_changed"
+        plans.cancel(context(), first)
+
+        def carried_on():
+            facts.invalidate()
+            _, again = api.read_item(owner_id="owner", item_id=stopped["installed_id"])
+            return again["intent"], next(s for s in again["steps"] if s["type"] == "inputs")["state"]
+        assert carried_on() == ("fix", "pending")
+        monkeypatch.setitem(plans._HANDLERS, ("mcp", "runtime"), lambda ctx, record, step: "done")
+        _, again = api.read_item(owner_id="owner", item_id=stopped["installed_id"])
+        shown = api.start_plan(context(), plan_id=str(uuid4()), item_id=stopped["installed_id"], digest=again["digest"])
+        step = next(s for s in shown["steps"] if s["type"] == "inputs")
+        assert (shown["pause"], step["message"]) == ("inputs", "Check these settings, then continue.")
+        monkeypatch.setitem(plans._HANDLERS, ("mcp", "test"), lambda ctx, record, step: "sign_in")
+        plans.resume(context(), shown["plan_id"])  # Continued as they are: seen, so never asked for again.
+        plans.cancel(context(), shown["plan_id"])
+        assert carried_on() == ("fix", "done")
     finally:
         secret_store._set_backend_for_tests(None)
 

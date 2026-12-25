@@ -27,7 +27,7 @@ import type {
 } from '../../api/types';
 import { useClientState, useRuntime } from '../../runtime';
 import { useLiveUpdate } from '../../live';
-import { Skeleton, Tabs } from '../../ui/primitives';
+import { Button, Skeleton, Tabs } from '../../ui/primitives';
 import { useOverlay } from '../../ui/overlays';
 import type {
   KnowledgeDreamState,
@@ -60,7 +60,7 @@ import {
   KNOWLEDGE_DOCUMENTS_HREF,
   SEARCH_MODEL_HREF,
 } from '../knowledge/document-words';
-import SearchHealth from '../knowledge/SearchHealth';
+import SearchHealth, { useSearchHealth } from '../knowledge/SearchHealth';
 import { holdsEverything } from '../home/knowledge-scope';
 import { neverUsed, type HomeVoice } from './new-chat';
 import { useAttention } from './needs';
@@ -195,6 +195,16 @@ export default function Home({
   );
   const knowledgeDocument =
     (tab === 'knowledge' && search.get('doc')) || undefined;
+  const showDocument = (id: string | null) =>
+    setSearch(
+      (current) => {
+        const next = new URLSearchParams(current);
+        if (id) next.set('doc', id);
+        else next.delete('doc');
+        return next;
+      },
+      { replace: !id },
+    );
   const projects = useProjects(tab === 'knowledge');
   const projectNames = useMemo(
     () =>
@@ -297,7 +307,7 @@ export default function Home({
     if (!phone || !identity || !backgroundReady || tab !== 'overview') return;
     const abort = new AbortController();
     const count = (
-      key: keyof KnowledgeCounts,
+      key: 'memories' | 'documents',
       read: Promise<{ availability: string; total: number | null }>,
     ) =>
       read.then(
@@ -320,6 +330,12 @@ export default function Home({
     );
     return () => abort.abort();
   }, [backgroundReady, controller, identity, knowledgeReload, phone, tab]);
+  // And when search needs the person: Knowledge itself has the fix.
+  const searchHealth = useSearchHealth(
+    phone && identity && backgroundReady && tab === 'overview'
+      ? controller.searchHealth
+      : undefined,
+  );
   const { value: attention, refresh: refreshAttention } =
     useAttention(loadAttention);
   const reloadMonitor = () => {
@@ -748,10 +764,18 @@ export default function Home({
       {phone && tab === 'knowledge' && (
         // Knowledge opens from Home's own row on a phone (5.6 E1): the way back.
         <header className="phone-home-back">
-          <AppLink to="/" className="button ghost">
-            <ChevronLeft size={20} aria-hidden />
-            Home
-          </AppLink>
+          {knowledgeDocument ? (
+            // A document's own page: back to the documents it came from.
+            <Button variant="ghost" onClick={() => showDocument(null)}>
+              <ChevronLeft size={20} aria-hidden />
+              Documents
+            </Button>
+          ) : (
+            <AppLink to="/" className="button ghost">
+              <ChevronLeft size={20} aria-hidden />
+              Home
+            </AppLink>
+          )}
         </header>
       )}
       <Suspense fallback={<Skeleton label="Opening Home" />}>
@@ -825,7 +849,10 @@ export default function Home({
                     chooseTab('workflows', taskId ? { workflow: taskId } : {})
                   }
                   onOpenTab={(next) => chooseTab(next)}
-                  knowledge={known}
+                  knowledge={{
+                    ...known,
+                    search: searchHealth?.action ? searchHealth.line : '',
+                  }}
                   refreshConversation={refreshConversation}
                   onResumeAgentWork={async (row) => {
                     await controller.intent(
@@ -878,17 +905,7 @@ export default function Home({
                   onScopeChange={setMemoryScope}
                   initialView={knowledgeView}
                   initialDocument={knowledgeDocument}
-                  onDocument={(id) =>
-                    setSearch(
-                      (current) => {
-                        const next = new URLSearchParams(current);
-                        if (id) next.set('doc', id);
-                        else next.delete('doc');
-                        return next;
-                      },
-                      { replace: !id },
-                    )
-                  }
+                  onDocument={showDocument}
                   loading={knowledgeLoading}
                   error={knowledgeError}
                   reload={() => setKnowledgeReload((value) => value + 1)}

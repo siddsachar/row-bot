@@ -265,6 +265,10 @@
     min-height: 48px;
     padding: 4px 4px 4px 16px;
   }
+  /* A title with words under it clears the drag handle; alone it already does. */
+  .dialog.sheet:where(:has(.dialog-description:not(:empty))) > .dialog-header {
+    padding-top: 16px;
+  }
   .dialog.sheet .dialog-title {
     font-size: var(--text-15);
     line-height: 22px;
@@ -726,12 +730,6 @@ html[data-phone-tabs] .pwa-status {
 }
 
 /* A guide Row-Bot cited: a bottom sheet on a phone, a side sheet elsewhere. */
-@media (max-width: 767px) {
-  /* Its title and description clear the sheet's drag handle. */
-  .dialog.sheet.guide-overlay > .dialog-header {
-    padding-top: 16px;
-  }
-}
 @media (min-width: 768px) {
   .dialog.sheet.guide-overlay {
     top: 0;

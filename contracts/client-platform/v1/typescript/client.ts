@@ -4476,6 +4476,7 @@ export type PlanConsent = {
   "makes"?: boolean;
   "permissions"?: Array<PlanPermission>;
   "runs_locally": boolean;
+  "signed_before"?: PlanSignedBefore | null;
   "signed_in"?: PlanSignedIn | null;
   "turns_on_chats"?: boolean;
   "turns_on_mcp"?: boolean;
@@ -4506,7 +4507,7 @@ export type PlanLocalApp = {
   "label": string;
 };
 export type PlanPermission = {
-  "kind": "reads" | "changes" | "spends";
+  "kind": "reads" | "changes" | "spends" | "account";
   "label": string;
   "name": string;
 };
@@ -4533,12 +4534,17 @@ export type PlanSignIn = {
   "method": "oauth_dcr" | "oauth_cimd" | "oauth_preregistered" | "oauth_client" | "api_key";
   "received"?: boolean;
 };
+export type PlanSignedBefore = {
+  "reads_only": boolean;
+  "spends": Array<string>;
+};
 export type PlanSignedIn = {
   "allowed": Array<AppPermission>;
   "limited": boolean;
 };
 export type PlanStep = {
   "access"?: PlanAccess | null;
+  "can_stop"?: boolean;
   "id": string;
   "inputs"?: Array<PlanInput> | null;
   "local_app"?: PlanLocalApp | null;
@@ -8952,8 +8958,16 @@ export type KnowledgeForgetCopies = {
   "schema_version": 1;
 };
 export type KnowledgeForgetCopyDeleted = {
+  "away": Array<string>;
+  "away_count": number;
   "command_id": string;
   "status": "deleted";
+  "stays": Array<string>;
+  "stays_count": number;
+};
+export type KnowledgeForgetCopyReview = {
+  "command_id": string;
+  "vault"?: KnowledgeVaultLeaves | null;
 };
 export type KnowledgeForgetUndoReceipt = {
   "command_id": string;
@@ -19140,6 +19154,7 @@ const wireDefs: Record<string, any> = {
 "makes": {"default":false,"title":"Makes","type":"boolean"},
 "permissions": {"items":{"$ref":"#/$defs/PlanPermission"},"maxItems":64,"title":"Permissions","type":"array"},
 "runs_locally": {"title":"Runs Locally","type":"boolean"},
+"signed_before": {"anyOf":[{"$ref":"#/$defs/PlanSignedBefore"},{"type":"null"}],"default":null},
 "signed_in": {"anyOf":[{"$ref":"#/$defs/PlanSignedIn"},{"type":"null"}],"default":null},
 "turns_on_chats": {"default":false,"title":"Turns On Chats","type":"boolean"},
 "turns_on_mcp": {"default":false,"title":"Turns On Mcp","type":"boolean"},
@@ -19196,7 +19211,7 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "description": "One thing an app's sign-in can allow, in the words of its reviewed way.",
 "properties": {
-"kind": {"enum":["changes","reads","spends"],"title":"Kind","type":"string"},
+"kind": {"enum":["account","changes","reads","spends"],"title":"Kind","type":"string"},
 "label": {"maxLength":128,"title":"Label","type":"string"},
 "name": {"maxLength":256,"title":"Name","type":"string"},
 },
@@ -19252,6 +19267,17 @@ const wireDefs: Record<string, any> = {
 "title": "PlanSignIn",
 "type": "object",
 },
+"PlanSignedBefore": {
+"additionalProperties": false,
+"description": "What the person chose for the sign-in that ended: signing in again starts from it, never from less.",
+"properties": {
+"reads_only": {"title":"Reads Only","type":"boolean"},
+"spends": {"items":{"type":"string"},"maxItems":64,"title":"Spends","type":"array"},
+},
+"required": ["reads_only","spends"],
+"title": "PlanSignedBefore",
+"type": "object",
+},
 "PlanSignedIn": {
 "additionalProperties": false,
 "description": "A sign-in saved before setup finished: what the service allowed, and whether it only looks things up.",
@@ -19267,6 +19293,7 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "access": {"anyOf":[{"$ref":"#/$defs/PlanAccess"},{"type":"null"}],"default":null},
+"can_stop": {"default":false,"title":"Can Stop","type":"boolean"},
 "id": {"pattern":"^[a-z_]{1,32}[0-9]{0,2}$","title":"Id","type":"string"},
 "inputs": {"anyOf":[{"items":{"$ref":"#/$defs/PlanInput"},"maxItems":32,"type":"array"},{"type":"null"}],"default":null,"title":"Inputs"},
 "local_app": {"anyOf":[{"$ref":"#/$defs/PlanLocalApp"},{"type":"null"}],"default":null},
@@ -27418,12 +27445,28 @@ const wireSchemas: Record<string, any> = {
 },
 "KnowledgeForgetCopyDeleted": {
 "additionalProperties": false,
+"description": "The kept copy is gone; by name, the vault's articles that stay for the person to delete, and the vault folders\nthat aren't connected, whose copies go once they are.",
 "properties": {
+"away": {"items":{"maxLength":512,"type":"string"},"maxItems":5,"title":"Away","type":"array"},
+"away_count": {"maximum":9007199254740991,"minimum":0,"title":"Away Count","type":"integer"},
 "command_id": {"format":"uuid","title":"Command Id","type":"string"},
 "status": {"const":"deleted","title":"Status","type":"string"},
+"stays": {"items":{"maxLength":512,"type":"string"},"maxItems":5,"title":"Stays","type":"array"},
+"stays_count": {"maximum":9007199254740991,"minimum":0,"title":"Stays Count","type":"integer"},
 },
-"required": ["command_id","status"],
+"required": ["away","away_count","command_id","status","stays","stays_count"],
 "title": "KnowledgeForgetCopyDeleted",
+"type": "object",
+},
+"KnowledgeForgetCopyReview": {
+"additionalProperties": false,
+"description": "What stays in the wiki vault when a forget's kept copy is deleted now; none when nothing does.",
+"properties": {
+"command_id": {"format":"uuid","title":"Command Id","type":"string"},
+"vault": {"anyOf":[{"$ref":"#/$defs/KnowledgeVaultLeaves"},{"type":"null"}],"default":null},
+},
+"required": ["command_id"],
+"title": "KnowledgeForgetCopyReview",
 "type": "object",
 },
 "KnowledgeForgetUndoReceipt": {
@@ -33306,6 +33349,8 @@ export const undoKnowledgeForget = (base: string, proof: SessionProof, command: 
   jsonRequest(base, `/knowledge/maintenance/commands/${id(command)}/undo`, 'KnowledgeForgetUndoReceipt', proof, 'POST', undefined, undefined, signal);
 export const getKnowledgeForgetCopies = (base: string, proof: SessionProof, source: KnowledgeForgetSource, signal?: AbortSignal): Promise<KnowledgeForgetCopies> =>
   jsonRequest(base, '/knowledge/forget-copies' + query({kind: source.kind, source_id: source.id}), 'KnowledgeForgetCopies', proof, 'GET', undefined, undefined, signal);
+export const getKnowledgeForgetCopy = (base: string, proof: SessionProof, command: string, signal?: AbortSignal): Promise<KnowledgeForgetCopyReview> =>
+  jsonRequest(base, `/knowledge/maintenance/commands/${id(command)}/copy`, 'KnowledgeForgetCopyReview', proof, 'GET', undefined, undefined, signal);
 export const deleteKnowledgeForgetCopy = (base: string, proof: SessionProof, command: string, signal?: AbortSignal): Promise<KnowledgeForgetCopyDeleted> =>
   jsonRequest(base, `/knowledge/maintenance/commands/${id(command)}/copy`, 'KnowledgeForgetCopyDeleted', proof, 'DELETE', undefined, undefined, signal);
 export const getKnowledgeRelations = (base: string, proof: SessionProof, entity: string, cursor?: string, signal?: AbortSignal): Promise<KnowledgeRelationPage> =>
@@ -33414,6 +33459,8 @@ export const resolveIntegrationReference = (base: string, proof: SessionProof, b
   jsonRequest(base, '/integrations/items/resolve', 'IntegrationEntryPage', proof, 'POST', validateWire('IntegrationResolveRequest', body), undefined, signal);
 export const settleIntegrationItem = (base: string, proof: SessionProof, body: IntegrationSettleRequest, signal?: AbortSignal): Promise<IntegrationDetail> =>
   jsonRequest(base, '/integrations/items/settle', 'IntegrationDetail', proof, 'POST', validateWire('IntegrationSettleRequest', body), undefined, signal);
+export const stopIntegrationItem = (base: string, proof: SessionProof, body: IntegrationSettleRequest, signal?: AbortSignal): Promise<IntegrationDetail> =>
+  jsonRequest(base, '/integrations/items/stop', 'IntegrationDetail', proof, 'POST', validateWire('IntegrationSettleRequest', body), undefined, signal);
 export async function uploadIntegrationFile(base: string, proof: SessionProof, file: Blob, name: string, signal?: AbortSignal): Promise<IntegrationEntryPage> {
   const response = await fetch(`${base}/api/v1/integrations/uploads`, {
     method: 'POST', credentials: 'same-origin', cache: 'no-store', signal, body: file,

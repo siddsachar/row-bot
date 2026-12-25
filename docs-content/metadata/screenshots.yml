@@ -409,12 +409,11 @@ screenshots:
     <<: *mobile
     title: Phone Knowledge
     output: mobile-knowledge.png
-    alt: The Knowledge tab on a phone with the graph of demonstration memories and its legend.
+    alt: Knowledge on a phone with a searchable list of demonstration memories and their type chips.
     docs_pages: [/docs/mobile-native/]
     route: /app-v2/?tab=knowledge
     capture_selector: '[data-home-tab="knowledge"]'
-    expected_text: ["36 memories"]
-    settle_ms: 2500
+    expected_text: ["Book Club"]
   mobile-settings:
     <<: *mobile
     title: Phone Settings

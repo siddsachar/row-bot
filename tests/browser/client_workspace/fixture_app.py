@@ -5752,6 +5752,37 @@ def kb2_knowledge(state: str, x_fixture_token: str = Header(default="")) -> dict
     return {"state": state, "project_id": project["id"]}
 
 
+@app.post("/__phone_e2_fixture/graph/{state}")
+def phone_e2_graph(state: str, x_fixture_token: str = Header(default="")) -> dict:
+    """The phone's graph (5.6 E2): the person's own memory, 200 linked to it and 99 linked to those ("seeded"),
+    or none of them ("removed"). Saved without indexing; every id starts "phone-e2-"."""
+    predecessor._authorize(x_fixture_token)
+    if state not in {"seeded", "removed"}:
+        raise HTTPException(status_code=422, detail="Unknown phone graph state")
+    import sqlite3
+    from row_bot import knowledge_graph as kg
+
+    if not Path(kg.DB_PATH).resolve().is_relative_to(predecessor.DATA.resolve()):
+        raise HTTPException(status_code=403, detail="Synthetic data scope required")
+    stamp = "2026-01-01T00:00:00"
+    kinds = ("fact", "project", "preference", "event", "person")
+    with sqlite3.connect(kg.DB_PATH) as conn:
+        conn.execute("DELETE FROM relations WHERE id LIKE 'phone-e2-%'")
+        conn.execute("DELETE FROM entities WHERE id LIKE 'phone-e2-%'")
+        if state == "seeded":
+            conn.executemany(
+                "INSERT INTO entities (id,entity_type,subject,description,aliases,tags,properties,source,created_at,"
+                "updated_at) VALUES (?,?,?,?,'','','{}','manual',?,?)",
+                [(f"phone-e2-{i:03}", "person" if i == 0 else kinds[i % 5], "User" if i == 0 else f"Graph note {i:03}",
+                  "Synthetic memory.", stamp, stamp) for i in range(300)])
+            conn.executemany(
+                "INSERT INTO relations (id,source_id,target_id,relation_type,confidence,properties,source,created_at,"
+                "updated_at) VALUES (?,?,?,'related_to',0.9,'{}','synthetic',?,?)",
+                [(f"phone-e2-r{i:03}", "phone-e2-000" if i <= 200 else f"phone-e2-{i - 200:03}", f"phone-e2-{i:03}",
+                  stamp, stamp) for i in range(1, 300)])
+    return {"state": state, "memories": 300 if state == "seeded" else 0}
+
+
 _C1_PROMPTS = frozenset({"c1 commit fixture", "c1 working fixture"})
 # A "c1 working fixture" turn keeps working until its conversation is released here (or stopped).
 _C1_WORKING: dict[str, threading.Event] = {}

@@ -16,7 +16,7 @@ import re
 import socket
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from types import MappingProxyType
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from uuid import uuid4
@@ -291,6 +291,25 @@ def delete_bound_credentials(ref: str, expected_binding: str) -> bool:
     return True
 
 
+@_serialized
+def delete_replaced(ref: str, *, only: Collection[str] | None = None, keys_of: Collection[str] = ()) -> str:
+    """Delete the entry of a replaced sign-in: "deleted", or "absent". One whose connection isn't in ``only`` is left
+    ("kept"), and so is a key a person pasted for any connection but ``keys_of`` ("key"). An entry whose deletion had
+    already begun is finished."""
+    index = _index(ref)
+    if index is None:
+        return "absent"
+    bound = index.get("cleanup_binding")
+    if not bound:
+        data = read_credentials(ref)
+        bound = data.get("binding")
+        if ("values" in data or not data.get("tokens")) and bound not in keys_of:
+            return "key"
+    if only is not None and bound not in only:
+        return "kept"
+    return "deleted" if delete_bound_credentials(ref, bound) else "kept"
+
+
 
 def _session_end(method: str, address: str, endpoint: str) -> bool:
     """While a connection stops, the one request still sent is the MCP library's DELETE that ends the
@@ -301,7 +320,7 @@ def _session_end(method: str, address: str, endpoint: str) -> bool:
 _READS = {"read", "readonly", "search", "view", "list", "get", "history"}
 # Any of these anywhere in a scope's name and it can change something ("read_write", "view_and_edit:files").
 _CHANGES = {"write", "edit", "manage", "admin", "delete", "create", "update"}
-_ACCOUNT = {"openid", "profile", "email", "offline_access"}
+_ACCOUNT = {"openid", "profile", "email", "offline_access", "refresh_token"}  # Signing in only: they let an app read nothing.
 
 
 def reads_only(name: str, declared: Mapping[str, bool]) -> bool:

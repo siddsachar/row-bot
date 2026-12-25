@@ -298,6 +298,98 @@ def test_a_sign_in_whose_own_wait_runs_out_ends_as_expired_not_failed(hosted):
     assert not config.configuration_recovery_required()
 
 
+@pytest.fixture
+def closing(hosted, monkeypatch):
+    """A sign-in that worked, held at the moment before its record closes: ``(plan_id, flow, release)``."""
+    hosted(dcr=True)
+    _, plan = api.read_item(owner_id="owner", item_id=item_id())
+    plan_id = str(uuid4())
+    api.start_plan(context(), plan_id=plan_id, item_id=item_id(), digest=plan["digest"])
+    waiting = until_waiting(plan_id)
+    flow = waiting_flow()
+    recording, release = threading.Event(), threading.Event()
+    complete = admissions.complete_command
+
+    def slow(owner_id, key, result):
+        if key == flow.command_id and threading.current_thread().name == "mcp-sign-in":
+            recording.set()
+            release.wait(20)
+        return complete(owner_id, key, result)
+    monkeypatch.setattr(admissions, "complete_command", slow)
+    approve(waiting)
+    try:
+        assert recording.wait(5) and flow.state == "signed_in"
+        yield plan_id, flow, release
+    finally:
+        release.set()
+        for _ in range(200):
+            if flow.finished:
+                break
+            time.sleep(0.02)
+
+
+def test_setup_goes_on_only_once_the_sign_ins_record_is_closed(closing):
+    """macOS CI: the page saw "signed in" a moment before the sign-in's record closed and carried on. The connection
+    test was refused as if another app were being signed in to, right after a good sign-in."""
+    plan_id, _, release = closing
+    for plan in (plans.read_plan(context(), plan_id), plans.resume(context(), plan_id)):  # Looking, or pressing on.
+        step = next(s for s in plan["steps"] if s["type"] == "sign_in")
+        assert (plan["state"], plan["pause"]) == ("paused", "sign_in") and step["sign_in"]["received"]
+    release.set()
+    assert signed_in(plan_id)["pause"] == "resume"
+    assert until_access(plan_id)["tools_digest"]
+
+
+def test_a_sign_ins_record_that_never_closes_ends_the_setup_and_trying_again_works(closing):
+    plan_id, flow, _ = closing
+    flow.signed_in_at -= client_mcp_auth._CLOSING + 1
+    stopped = plans.read_plan(context(), plan_id)
+    assert stopped["state"] == "expired" and "wasn't finished in time" in stopped["message"]
+    assert not config.configuration_recovery_required()  # Nothing holds up the next try.
+    _, fresh = api.read_item(owner_id="owner", item_id=item_id())
+    again = str(uuid4())
+    started = api.start_plan(context(), plan_id=again, item_id=item_id(), digest=fresh["digest"])
+    assert started["state"] in {"running", "paused"}, started["message"]
+    plans.cancel(context(), again)
+
+
+def test_stop_works_while_a_sign_ins_record_is_closing(closing):
+    plan_id, flow, release = closing
+    assert plans.cancel(context(), plan_id)["state"] == "cancelled"
+    release.set()
+    for _ in range(200):
+        if flow.finished:
+            break
+        time.sleep(0.02)
+    assert not config.configuration_recovery_required()
+    assert plans.read_plan(context(), plan_id)["state"] == "cancelled"
+
+
+def test_a_sign_in_that_worked_but_could_not_record_it_still_lets_the_setup_go_on(hosted, monkeypatch):
+    hosted(dcr=True)
+    _, plan = api.read_item(owner_id="owner", item_id=item_id())
+    plan_id = str(uuid4())
+    api.start_plan(context(), plan_id=plan_id, item_id=item_id(), digest=plan["digest"])
+    waiting = until_waiting(plan_id)
+    flow = waiting_flow()
+    complete = admissions.complete_command
+
+    def lost(owner_id, key, result):
+        if key == flow.command_id:
+            raise OSError("lost completion")
+        return complete(owner_id, key, result)
+    with monkeypatch.context() as fault:
+        fault.setattr(admissions, "complete_command", lost)
+        approve(waiting)
+        for _ in range(200):
+            if flow.finished:
+                break
+            time.sleep(0.02)
+    assert flow.finished and config.configuration_recovery_required()
+    assert signed_in(plan_id)["pause"] == "resume"
+    assert until_access(plan_id)["tools_digest"]
+
+
 def test_retry_ends_a_sign_in_whose_end_could_not_be_saved(hosted, monkeypatch):
     """B338: a sign-in that ended while its end couldn't be recorded stayed unfinished, and Retry never ended it
     while Row-Bot kept running."""
@@ -879,6 +971,25 @@ def test_signing_in_again_asks_for_changes_that_were_asked_for_and_not_allowed(h
     server.grants = "read:jira write:jira"
     assert sign_in_again() == ["read:jira write:jira"]
     assert missing() == ([], False) and tools() == accepted  # The tools stay as chosen: it still changes nothing.
+
+
+@pytest.mark.parametrize(("before", "now"), [("read_only", "ask"), ("read_only", "read_only"), ("ask", "ask"), ("ask", "read_only")])
+def test_signing_in_after_the_sign_in_ended_starts_from_the_last_choice_and_follows_the_new_one(hosted, before, now):
+    """Found in the acceptance pass: choosing to allow changes there asked for the reads alone again, and then the
+    review of what the app can do came back each time Allow was pressed."""
+    from row_bot.mcp_client import runtime
+    hosted(dcr=True, scopes=["read:jira", "write:jira"])
+    _, plan = api.read_item(owner_id="owner", item_id=item_id())
+    assert plan["consent"].get("signed_before") is None  # Never signed in: nothing to start from.
+    sign_in_and_allow(str(uuid4()), digest=plan["digest"], preset=before)
+    runtime._update_status("Notes", status="failed", last_error="mcp_sign_in_required")
+    facts.invalidate()
+    _, again = api.read_item(owner_id="owner", item_id=item_id())
+    assert again["intent"] == "fix"
+    assert again["consent"]["signed_before"] == {"reads_only": before == "read_only", "spends": []}
+    query, done = sign_in_and_allow(str(uuid4()), digest=again["digest"], preset=now)
+    assert query["scope"] == ["read:jira" if now == "read_only" else "read:jira write:jira"]
+    assert done["state"] == "completed"
 
 
 def test_signing_in_again_asks_for_as_much_when_the_access_was_set_to_read_only_since(hosted):

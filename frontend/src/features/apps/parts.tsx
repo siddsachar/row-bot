@@ -211,6 +211,9 @@ export function statusOf(entry: IntegrationEntry): [Tone, string] | null {
   if (entry.lifecycle === 'data_retained') return ['neutral', 'Removed'];
   if (entry.lifecycle === 'off' && entry.readiness === 'ready')
     return ['neutral', 'Off'];
+  // The person stopped it while it was starting: nothing is wrong with it.
+  if (entry.blockers.some((b) => b.code === 'start_stopped'))
+    return ['neutral', 'Stopped'];
   return readiness[entry.readiness ?? 'ready'] ?? ['neutral', 'Off'];
 }
 
