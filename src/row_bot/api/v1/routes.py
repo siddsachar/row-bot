@@ -1651,17 +1651,19 @@ def create_router(
                 await cleanup
             except asyncio.CancelledError:
                 pass
-            uploads.close()
+            # On a thread: a request may hold what these three wait for while its own check waits for this loop,
+            # and the server then stood still, closing, until that check gave up (15 s).
+            await asyncio.to_thread(uploads.close)
             # Never loaded means no archive was sent to restore from.
             data_backups = sys.modules.get("row_bot.application.client_data_backup")
             if data_backups is not None:
                 data_backups.close_uploads()
             memory_imports = sys.modules.get("row_bot.application.memory_import")
             if memory_imports is not None:
-                memory_imports.close_batches()
+                await asyncio.to_thread(memory_imports.close_batches)
             memory_reviews = sys.modules.get("row_bot.application.memory_review")
             if memory_reviews is not None:
-                memory_reviews.close_runs()
+                await asyncio.to_thread(memory_reviews.close_runs)
             with terminal_clients_lock:
                 closing_terminals = tuple(terminal_clients.values())
                 terminal_clients.clear()
