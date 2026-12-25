@@ -114,7 +114,9 @@ def test_an_app_that_only_looks_things_up_is_offered_to_allow_changes_never_as_a
     monkeypatch.setattr("row_bot.tools.conversation_setup_tool._conversation_id", lambda: "chat")
     answer = json.loads(suggest_apps("Notion zzqx pages", changes=True))
     assert answer["kind"] == "connect_apps" and answer["apps"] == [added["id"]], answer
-    assert "only looks things up" in answer["next"]
+    # It says the app is connected and names the button its card has: Continue comes only once it's allowed.
+    assert "is already connected" in answer["next"] and "press Allow more" in answer["next"]
+    assert "Continue" not in answer["next"]
     # Its card offers to allow changes; an app offered to connect or turn on continues once ready.
     card = specialize_tool_result({"name": "suggest_apps", "content": json.dumps(answer)})
     assert [app.get("allow_changes", False) for app in card.apps] == [True]
@@ -220,3 +222,74 @@ def test_a_turn_names_the_apps_turned_off_everywhere_and_asking_by_name_offers_t
     # 5.4.1 real-user test R5: that rule stopped the model bringing a server still at Finish setup into a sandbox.
     assert ("Copying an MCP server into a sandbox (the sandbox tool's bring, mcp:<name>) doesn't use it, even "
             "while it's off here or in this chat: do it when asked.") in guidance
+
+
+def test_a_chat_knows_which_apps_only_look_things_up_and_what_they_cant_do(local, monkeypatch):
+    """ElevenLabs connected for reading has no tool that speaks: the model is told why, and that a card allows more,
+    instead of saying the tool doesn't exist."""
+    from types import SimpleNamespace
+
+    from row_bot import agent
+    from row_bot.integrations import apps, scope
+    way = apps.Way(kind="hosted", scopes=tuple(
+        apps.Scope(name, label, reads=name == "voices_read", spends=name == "text_to_speech")
+        for name, label in (("agents_write", "Change your agents"), ("voices_read", "See your voices"),
+                            ("text_to_speech", "Make speech"))))
+    monkeypatch.setattr(apps, "way_of", lambda cfg: (SimpleNamespace(name="Notion"), way))
+
+    def connected(**auth):
+        config.CONFIG_PATH.write_text(json.dumps({"version": 1, "enabled": True, "servers": {"Notion MCP": {
+            "transport": "streamable_http", "url": "https://mcp.notion.com/mcp", "enabled": True, "auth": auth,
+            "source": {"marketplace": "curated", "id": "makenotion-notion-mcp-server"},
+            "tools": {"catalog": {"list_voices": {"effect": "read_only"}}, "accepted_names": ["list_voices"],
+                      "enabled": {"list_voices": True}}}}}))
+        config._config_cache = None
+        facts.invalidate()
+
+    def told():
+        fields = agent._runtime_turn_fields(["row_bot_status"])
+        return next(field.text for field in fields if field.key == "apps_reading")
+    off = []
+    monkeypatch.setattr(facts, "mcp_blockers", lambda *a, **k: [])
+    monkeypatch.setattr("row_bot.threads.get_thread_apps_off", lambda conversation_id: off)
+    monkeypatch.setattr("row_bot.tools.conversation_setup_tool._conversation_id", lambda: "chat")
+    connected(mode="oauth", credential_ref="a" * 32)
+    assert scope.looks_up_only("chat") == [] and told() == ""  # It may do everything it offers.
+    connected(mode="oauth", credential_ref="a" * 32, read_only=True)
+    assert scope.looks_up_only("chat") == [
+        "Notion (it only looks things up; it can't make speech or change your agents yet)"]
+    assert told().startswith("APPS THAT CAN'T DO EVERYTHING YET: Notion (it only looks things up; it can't make speech")
+    assert "call suggest_apps (changes: true)" in told()  # Live (qwen3.8:27b): it made the speech another way instead.
+    # Asked without saying it makes something: the answer says how to offer more, not only that the app is on.
+    answer = json.loads(suggest_apps("Notion"))
+    assert answer["kind"] == "apps_added" and "changes: true" in answer["next"] and "Say so" not in answer["next"]
+    answer = json.loads(suggest_apps("Notion", changes=True))
+    assert answer["kind"] == "connect_apps" and len(answer["allow"]) == 1
+    connected(mode="oauth", credential_ref="a" * 32, read_only=True)
+    document = json.loads(config.CONFIG_PATH.read_text())
+    document["servers"]["Notion MCP"]["sign_in_scopes"] = {"credential_ref": "a" * 32, "asked": ["text_to_speech"],
+                                                           "granted": ["text_to_speech"]}
+    config.CONFIG_PATH.write_text(json.dumps(document))
+    config._config_cache = None
+    facts.invalidate()  # Making speech was ticked: said as something it can do.
+    assert scope.looks_up_only("chat") == ["Notion (it can look things up, and make speech; it can't change your agents yet)"]
+    off.append(answer["allow"][0])
+    assert scope.looks_up_only("chat") == []  # Off in this chat is its own reason.
+
+
+def test_an_app_the_person_added_is_found_by_its_name_in_a_sentence(local, monkeypatch):
+    """Live (qwen3.8:27b): "turn text into speech with Voice Lab" found no app, so no card offered to allow more."""
+    config.CONFIG_PATH.write_text(json.dumps({"version": 1, "enabled": True, "servers": {"Voice Lab": {
+        "transport": "streamable_http", "url": "https://voice.example.test/mcp", "enabled": True,
+        "tools": {"catalog": {"list_voices": {"effect": "read_only"}, "make_clip": {"effect": "mutation"}},
+                  "accepted_names": ["list_voices", "make_clip"], "enabled": {"list_voices": True, "make_clip": False}}}}}))
+    config._config_cache = None
+    monkeypatch.setattr(facts, "mcp_blockers", lambda *a, **k: [])
+    facts.invalidate()
+    monkeypatch.setattr("row_bot.threads.get_thread_apps_off", lambda conversation_id: [])
+    monkeypatch.setattr("row_bot.tools.conversation_setup_tool._conversation_id", lambda: "chat")
+    answer = json.loads(suggest_apps("turn text into speech with Voice Lab", changes=True))
+    assert answer["kind"] == "connect_apps" and answer["names"] == ["Voice Lab"] and answer["allow"] == answer["apps"]
+    # An app of the directory named beside it still answers alone.
+    answer = json.loads(suggest_apps("send what Voice Lab says to Notion", changes=True))
+    assert answer["names"] == ["Notion"]

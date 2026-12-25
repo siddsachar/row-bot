@@ -3,7 +3,7 @@
 Row-Bot shows a short code and the service's own page. The person opens that page on any device, enters the
 code and allows access, while Row-Bot asks the service's token endpoint until it answers. Every address Row-Bot
 calls comes from the service's published metadata and is public HTTPS, checked as the browser sign-in checks it;
-no redirect is followed, and nothing the person types or pastes is ever contacted.
+no redirect is followed but one of a metadata read on its own site, and nothing the person types or pastes is ever contacted.
 """
 from __future__ import annotations
 
@@ -22,8 +22,6 @@ from row_bot.mcp_client import auth
 
 _LIMIT = 65536
 _CODE = re.compile(r"[\x21-\x7e](?:[\x20-\x7e]{0,62}[\x21-\x7e])?")
-_INITIALIZE = {"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
-    "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "Row-Bot", "version": "1"}}}
 
 
 class DeviceUnavailable(Exception):
@@ -61,7 +59,7 @@ async def _answer(response: httpx.Response) -> dict:
 
 async def _post(http: httpx.AsyncClient, url: str, **kwargs) -> tuple[int, dict]:
     auth.public_endpoint(url)
-    headers = {"Accept": "application/json", **kwargs.pop("headers", {})}  # GitHub answers JSON only when asked.
+    headers = {**auth.AGENT, "Accept": "application/json", **kwargs.pop("headers", {})}  # GitHub answers JSON only when asked.
     async with http.stream("POST", url, headers=headers, **kwargs) as response:
         if 300 <= response.status_code < 400:
             raise auth.McpAuthError("mcp_auth_redirect_refused")
@@ -79,18 +77,20 @@ def _client_auth(client, form: dict) -> tuple[dict, dict]:
     return form, {}
 
 
-async def _documents(http: httpx.AsyncClient, url: str):
+async def _documents(http: httpx.AsyncClient, url: str, begin: bool = False):
     """The connection's protected resource metadata, its authorization server's metadata, and the scope its
-    first answer named: one unauthenticated request to its own address, then its published documents."""
+    first answer named: one unauthenticated request to its own address, then its published documents. ``begin``:
+    an address the directory says signs in may answer 200 too (see ``auth.oauth_provider``)."""
     from mcp.client.auth import utils
     from mcp.shared.auth import OAuthMetadata, ProtectedResourceMetadata
-    from mcp.shared.auth_utils import check_resource_allowed, resource_url_from_server_url
+    from mcp.shared.auth_utils import resource_url_from_server_url
     auth.public_endpoint(url)
-    async with http.stream("POST", url, json=_INITIALIZE,
-                           headers={"MCP-Protocol-Version": "2025-11-25", "Accept": "application/json, text/event-stream"}) as first:
-        if first.status_code != 401:
+    async with http.stream("POST", url, json=auth.INITIALIZE, headers=auth.OPENING) as first:
+        if first.status_code != 401 and not (begin and first.status_code == 200):
             raise DeviceUnavailable
-        named, scope = utils.extract_resource_metadata_from_www_auth(first), utils.extract_scope_from_www_auth(first)
+        asks = first.status_code == 401  # Only a server that asks says where its metadata is.
+        named = utils.extract_resource_metadata_from_www_auth(first) if asks else None
+        scope = utils.extract_scope_from_www_auth(first) if asks else None
     protected = None
     for candidate in utils.build_protected_resource_metadata_discovery_urls(named, url):
         content = await auth._metadata(http, candidate)
@@ -103,7 +103,7 @@ async def _documents(http: httpx.AsyncClient, url: str):
     if protected is None:
         raise DeviceUnavailable
     resource = resource_url_from_server_url(url)
-    if protected.resource and not check_resource_allowed(requested_resource=resource, configured_resource=str(protected.resource)):
+    if protected.resource and not auth.names_resource(protected, url):
         raise auth.McpAuthError("mcp_auth_issuer_mismatch")
     if protected.resource:
         resource = str(protected.resource)
@@ -127,13 +127,13 @@ async def _documents(http: httpx.AsyncClient, url: str):
 
 async def start(http: httpx.AsyncClient, url: str, storage: auth.TokenStorage, *, callback_uri: str,
                 scope: str = "", read_only: bool = False,
-                declared: Mapping[str, bool] = MappingProxyType({})) -> DeviceStart:
+                declared: Mapping[str, bool] = MappingProxyType({}), begin: bool = False) -> DeviceStart:
     """Ask the service for a code for this connection's sign-in. With no client yet (``storage`` carries the
     person's own), Row-Bot registers one that may use the device grant. ``scope``, ``read_only`` and ``declared`` work as in
     the browser sign-in. Raises ``DeviceUnavailable`` when no code comes, so the browser sign-in is used."""
     from mcp.client.auth import utils
     from mcp.shared.auth import OAuthClientInformationFull, OAuthClientMetadata
-    protected, metadata, raw, issuer, named, resource = await _documents(http, url)
+    protected, metadata, raw, issuer, named, resource = await _documents(http, url, begin and not storage.data.get("tokens"))
     endpoint = auth.device_endpoint(raw)
     if not endpoint:
         raise DeviceUnavailable

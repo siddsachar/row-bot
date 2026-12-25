@@ -362,6 +362,18 @@ def _uv_env() -> dict:
                 UV_PYTHON_PREFERENCE="only-managed", UV_NO_PROGRESS="1", PYTHONDONTWRITEBYTECODE="1")
 
 
+def python_download(cfg: dict) -> str:
+    """What preparing this app downloads besides its package, in words: Row-Bot's own Python, the first time only."""
+    from row_bot.mcp_client.requirements import runtimes_dir
+
+    found = kind(cfg)
+    if found != "pypi" and not (found == "mcpb" and str(cfg.get("command", "")).startswith("python")):
+        return ""
+    if any(runtimes_dir().glob(f"uv-python/cpython-{PYTHON}*")):
+        return ""
+    return f"Python {PYTHON} for apps like this (about {25 if sys.platform in {'win32', 'darwin'} else 35} MB, once)"
+
+
 def _venv_python(venv: Path) -> Path:
     return venv / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
 

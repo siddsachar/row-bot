@@ -441,6 +441,15 @@ def execute_mcp_runtime_command(*, owner_id: str, key: str, command: dict,
 def reconcile_mcp_runtime_operation(*, owner_id: str, command_id: str, validate: Callable[[], None]) -> dict:
     """Inspect the already admitted runtime; never authorize a new launch. ``running``: it is still connecting,
     checking or stopping, and settles by itself."""
+    found = _reconciled(owner_id, command_id, validate)
+    if not found["settled"] and not found["running"]:
+        # It may have ended during that look. A runtime records how it ended before it is let go, so one more look
+        # finds that; only what is still unknown then is unconfirmed.
+        found = _reconciled(owner_id, command_id, validate)
+    return found
+
+
+def _reconciled(owner_id: str, command_id: str, validate: Callable[[], None]) -> dict:
     validate()
     metadata = admissions.read_command_metadata(owner_id, command_id)
     if metadata is None or metadata["type"] != "mcp.runtime.control":
