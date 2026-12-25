@@ -212,6 +212,24 @@ def test_a_watch_stops_at_its_change_cap_and_its_card_offers_a_workflow(waits, p
     assert waits.stop(ended["id"]) is True and waits.ended_watches() == [], "Dismiss puts the card away"
 
 
+def test_a_watch_made_a_workflow_joins_its_chats_project(waits):
+    from row_bot import chat_projects
+
+    _set(kind="watch", label="the counter", command="git status", every_minutes=10)
+
+    def project() -> str:
+        return waits.view(_only(waits))["watch"]["workflow"]["chat_project_id"]
+
+    assert project() == ""
+    garden = chat_projects.create_project("Garden")
+    chat_projects.move_conversations([CHAT], garden["id"])
+    assert project() == garden["id"]
+    # A workflow can't be saved in an archived project, so none is offered.
+    chat_projects.update_project(garden["id"], archived=True,
+                                 expected_revision=chat_projects.get_project(garden["id"])["revision"])
+    assert project() == ""
+
+
 def test_a_busy_chat_gets_one_turn_with_every_change_merged(waits, platform, monkeypatch):  # noqa: F811
     fake = Recording(reply("Two steps on."))
     platform.stream_factory = fake.stream

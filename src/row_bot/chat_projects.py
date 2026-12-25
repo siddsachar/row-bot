@@ -195,6 +195,17 @@ def project_of(conversation_id: str) -> str:
     return str(row[0]) if row else ""
 
 
+def open_project_of(conversation_id: str) -> str:
+    """The project a workflow made from this chat joins (5.6 P7): the chat's, or ``""`` when that is archived."""
+    project_id = project_of(conversation_id)
+    if project_id:
+        try:
+            require_open_project(project_id)
+        except ChatProjectError:
+            return ""
+    return project_id
+
+
 def coordinated_by(conversation_id: str) -> str:
     """The project *conversation_id* coordinates (P9), or ``""``."""
     project_id = project_of(conversation_id)

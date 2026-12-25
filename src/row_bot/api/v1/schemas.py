@@ -7554,6 +7554,8 @@ class WatchWorkflowDraft(WireModel):
     name: str = Field(min_length=1, max_length=80)
     prompt: str = Field(min_length=1, max_length=4000)
     every_minutes: int = Field(ge=1, le=10080)
+    # The project of the watch's chat, or '' outside an open one.
+    chat_project_id: str = Field(default="", max_length=128)
 
 
 class WatchView(WireModel):
