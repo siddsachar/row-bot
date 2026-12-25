@@ -63,6 +63,7 @@ import { SearchResults } from './SearchConversations';
 import { useProjectActions } from '../projects/project-actions';
 import { ProjectDot, ProjectMark } from '../projects/ProjectMark';
 import { useProjects } from '../projects/projects-store';
+import { readFirst } from '../../api/read-place';
 
 type FailedDelete = {
   row: ConversationView;
@@ -370,7 +371,13 @@ export default function ConversationLibrary({
   const overlay = useOverlay();
   const projectActions = useProjectActions();
   const navigate = useNavigate();
-  const [rows, setRows] = useState<ConversationView[] | null>(null);
+  // What this window already knows shows at once, then the read's answer replaces it.
+  const [known] = useState(() => controller.listedLibrary());
+  const [rows, setRows] = useState<ConversationView[] | null>(
+    known.rows.length ? known.rows : null,
+  );
+  // Whether `rows` holds every chat: only then does a count or "nothing here" mean anything.
+  const [whole, setWhole] = useState(known.whole);
   const [error, setError] = useState('');
   const [fresh, setFresh] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -420,14 +427,22 @@ export default function ConversationLibrary({
   const initialSelection = useRef(Boolean(initialSelectedId));
   const headingId = useId();
 
-  async function refresh(signal?: AbortSignal) {
+  async function refresh(signal?: AbortSignal, opening = false) {
     setError('');
     setFresh(false);
     setRefreshing(true);
     try {
-      const result = await controller.readConversationLibrary(signal);
+      const result = await controller.readConversationLibrary(
+        signal,
+        whole
+          ? undefined
+          : (sofar) => {
+              if (mounted.current && !signal?.aborted) setRows(sofar);
+            },
+      );
       if (!mounted.current) return;
       setRows(result);
+      setWhole(true);
       setFresh(true);
       if (initialSelection.current && initialSelectedId) {
         initialSelection.current = false;
@@ -437,7 +452,7 @@ export default function ConversationLibrary({
         ).findIndex((row) => row.id === initialSelectedId);
         setPage(index >= 0 ? Math.floor(index / PAGE_SIZE) : 0);
         setSelected(index >= 0 ? new Set([initialSelectedId]) : new Set());
-      } else {
+      } else if (!opening) {
         setPage(0);
       }
       setSelected((previous) => {
@@ -455,7 +470,7 @@ export default function ConversationLibrary({
   useEffect(() => {
     mounted.current = true;
     const abort = new AbortController();
-    void refresh(abort.signal);
+    void refresh(readFirst(abort.signal), true);
     return () => {
       mounted.current = false;
       cancel.current = true;
@@ -1291,7 +1306,7 @@ export default function ConversationLibrary({
         </div>
       )}
       {recoveryStatus && <p role="status">{recoveryStatus}</p>}
-      {rows && !fresh && (
+      {rows && !fresh && !refreshing && (
         <p role="status">Refresh the library before reviewing deletion.</p>
       )}
       {searching ? (
@@ -1382,7 +1397,9 @@ export default function ConversationLibrary({
               </Toolbar>
             ) : (
               <p className="library-summary">
-                {count(matching.length)} · newest first
+                {whole
+                  ? `${count(matching.length)} · newest first`
+                  : 'Loading conversations…'}
               </p>
             )}
           </div>
@@ -1428,7 +1445,13 @@ export default function ConversationLibrary({
               )}
             </div>
           )}
-          {matching.length === 0 ? (
+          {matching.length === 0 && !whole ? (
+            <ListSkeleton
+              label="Loading all conversations"
+              rows={phone ? 9 : 14}
+              className="library-list-loading"
+            />
+          ) : matching.length === 0 ? (
             <p>Nothing in this filter.</p>
           ) : (
             <div

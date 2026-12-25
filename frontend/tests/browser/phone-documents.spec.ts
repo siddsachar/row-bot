@@ -315,21 +315,26 @@ for (const phone of PHONES)
     test('Home’s Knowledge row says when search needs its model, in full, and still opens Knowledge', async ({
       page,
     }, info) => {
+      const search = {
+        schema_version: 1,
+        state: 'needs_model',
+        line: 'Search needs the rest of its model (671 MB in all).',
+        detail: '',
+        percent: null,
+        action: {
+          kind: 'download',
+          label: 'Download',
+          href: '/settings/models#search-model-files',
+        },
+      };
+      // Home's row reads it with the counts; Knowledge's own header by itself.
+      await page.route('**/api/v1/knowledge/at-a-glance', async (route) => {
+        const response = await route.fetch();
+        const glance = await response.json();
+        await route.fulfill({ response, json: { ...glance, search } });
+      });
       await page.route('**/api/v1/knowledge/search-health', (route) =>
-        route.fulfill({
-          json: {
-            schema_version: 1,
-            state: 'needs_model',
-            line: 'Search needs the rest of its model (671 MB in all).',
-            detail: '',
-            percent: null,
-            action: {
-              kind: 'download',
-              label: 'Download',
-              href: '/settings/models#search-model-files',
-            },
-          },
-        }),
+        route.fulfill({ json: search }),
       );
       await page.goto('/app-v2/');
       const row = page.getByRole('button', {

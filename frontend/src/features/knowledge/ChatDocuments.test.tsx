@@ -112,6 +112,74 @@ it('shows what the chat is about, opens its page, and lets one go', async () => 
   );
 });
 
+it('asks once whether a chat is about documents while it hears of every change', async () => {
+  const heard = new Set<() => void>();
+  const live = {
+    connected: true,
+    subscribe: (_topic: string, onChange: () => void) => {
+      heard.add(onChange);
+      return () => heard.delete(onChange);
+    },
+  };
+  provideLive(live as unknown as LiveUpdates);
+  const asked = mock.controller.conversationDocuments;
+  asked.mockImplementation(async (id: string) => ({
+    ...held,
+    conversation_id: id,
+  }));
+  const { rerender, unmount } = renderHook(({ id }) => useChatDocuments(id), {
+    initialProps: { id: 'a' },
+  });
+  const open = async (id: string) => {
+    rerender({ id });
+    await act(async () => undefined);
+  };
+  await open('b');
+  await open('a');
+  await open('b');
+  expect(asked.mock.calls.map(([id]) => id)).toEqual(['a', 'b']);
+
+  // Pointed elsewhere on another device, or the connection came back: every chat is asked again.
+  await act(async () => heard.forEach((changed) => changed()));
+  await open('a');
+  expect(asked).toHaveBeenCalledTimes(4);
+
+  // An answer on its way while something changed is not trusted.
+  let answer!: (list: ConversationDocuments) => void;
+  asked.mockImplementationOnce(
+    () => new Promise((resolve) => (answer = resolve)),
+  );
+  await open('c');
+  await act(async () => heard.forEach((changed) => changed()));
+  await act(async () => answer({ ...held, conversation_id: 'c' }));
+  asked.mockClear();
+  // Without live updates nothing kept is trusted.
+  live.connected = false;
+  await open('a');
+  await open('c');
+  expect(asked).toHaveBeenCalledTimes(2);
+  unmount();
+  provideLive(undefined as unknown as LiveUpdates);
+});
+
+it('asks again each time for a chat that is about documents: their state changes by itself', async () => {
+  held = list([manual]);
+  provideLive({
+    connected: true,
+    subscribe: () => () => undefined,
+  } as unknown as LiveUpdates);
+  const { rerender, unmount } = renderHook(({ id }) => useChatDocuments(id), {
+    initialProps: { id: 'chat' as string | null },
+  });
+  await act(async () => undefined);
+  rerender({ id: null });
+  rerender({ id: 'chat' });
+  await act(async () => undefined);
+  expect(mock.controller.conversationDocuments).toHaveBeenCalledTimes(2);
+  unmount();
+  provideLive(undefined as unknown as LiveUpdates);
+});
+
 it('reads again only when a chat is pointed elsewhere, not whenever chats change', async () => {
   held = list([guide]);
   const heard = new Map<string, () => void>();

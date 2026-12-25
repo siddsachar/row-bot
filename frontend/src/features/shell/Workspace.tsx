@@ -162,6 +162,7 @@ import { useBackgroundNotices } from './background-notices';
 import { useApprovalNotices } from './InPlaceApproval';
 import type { ProfileSummary } from '../settings/GoalProfileSettings';
 import { rememberOutsideSettings } from '../settings/return-path';
+import { showChat } from '../../api/read-place';
 import '../../ui/styles/phone-shell.css';
 
 const subscriptions = new PanelSubscriptions();
@@ -829,6 +830,12 @@ export default function Workspace() {
     state.status === 'disconnected' &&
     Boolean(state.error) &&
     (homeOpen || !(chatOpening || routeOpen || compact || terminalSheet));
+  // A panel over the chat still shows this chat; Home and the other pages don't.
+  const shownChat = homeOpen || routeOpen ? null : state.selectedConversationId;
+  useLayoutEffect(() => {
+    showChat(shownChat);
+    return () => showChat(undefined);
+  }, [shownChat]);
   useLayoutEffect(() => {
     appPwaClient.showBanner(bannerShown);
     return () => appPwaClient.showBanner(false);

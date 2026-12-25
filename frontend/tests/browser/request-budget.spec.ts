@@ -1,5 +1,7 @@
 import type { Page, Request } from '@playwright/test';
 import { expect, test, writeEvidence } from './evidence';
+import { asPairedPhone, onPhone, PHONES } from './phone-helpers';
+import { fixtureHeaders } from './surface-helpers';
 import {
   composer,
   fixtureState,
@@ -223,4 +225,88 @@ test('opening the app and one reply stay within their request budgets', async ({
   expect(acks, reported).toBeLessThanOrEqual(seconds + resets + 1);
   expect(rest, reported).toBeLessThanOrEqual(REPLY_BUDGET);
   expect(listReads).toBeLessThanOrEqual(REPLY_LIST_BUDGET);
+});
+
+// Reads from 14 taps on a phone, one after the other as fast as each page
+// shows: Chats, five chats and back, Home, Chats, Home. Each chat and Home may
+// read only what it shows: the taps share one allowance, so a read too many on
+// one screen makes the next one wait. Measured 64 (102 before the reads of a
+// chat that was left were held back and Home's Knowledge row became one read).
+const TAPS_BUDGET = 70;
+
+test.describe('a phone tapping on', () => {
+  onPhone(PHONES[1]);
+  test('14 taps stay within their reads, and Chats never waits behind them', async ({
+    page,
+  }, info) => {
+    test.skip(
+      info.project.name !== 'chromium-desktop',
+      'One browser measures the budget.',
+    );
+    test.setTimeout(120_000);
+    const titles = Array.from(
+      { length: 5 },
+      (_, n) => `Tapped ${n + 1} ${info.retry}`,
+    );
+    for (const title of titles) {
+      const made = await page.request.post(
+        `/__p3_fixture/named-conversation/${encodeURIComponent(title)}`,
+        { headers: fixtureHeaders() },
+      );
+      expect(made.ok()).toBe(true);
+    }
+    await asPairedPhone(page);
+    const requests = counter(page);
+    await page.goto('/app-v2/');
+    const main = page.getByRole('navigation', { name: 'Main' });
+    const library = page.getByRole('region', {
+      name: 'Conversation library',
+      exact: true,
+    });
+    const home = page.getByRole('textbox', { name: 'Ask Row-Bot' });
+    await expect(home).toBeVisible();
+    await requests.idle();
+    requests.reset();
+
+    const chats = async (go: () => Promise<unknown>) => {
+      const before = requests.paths.length;
+      await go();
+      await expect(
+        library.getByRole('link', { name: new RegExp(`^${titles[0]}`) }),
+      ).toBeVisible();
+      return before;
+    };
+    await chats(() => main.getByRole('link', { name: 'Chats' }).tap());
+    for (const title of titles) {
+      await library.getByRole('link', { name: new RegExp(`^${title}`) }).tap();
+      await expect(composer(page)).toBeVisible();
+      await chats(() => page.goBack());
+    }
+    await main.getByRole('link', { name: 'Home', exact: true }).tap();
+    await expect(home).toBeVisible();
+    const before = await chats(() =>
+      main.getByRole('link', { name: 'Chats' }).tap(),
+    );
+    // Whatever still waits from the pages before, the list is asked for first.
+    await expect
+      .poll(() => requests.paths.slice(before).includes(LIST))
+      .toBe(true);
+    const ahead = requests.paths
+      .slice(before)
+      .slice(0, requests.paths.slice(before).indexOf(LIST));
+    await main.getByRole('link', { name: 'Home', exact: true }).tap();
+    await expect(home).toBeVisible();
+    await requests.idle();
+    requests.stop();
+    const reads = requests.paths.filter((path) => path.startsWith('GET '));
+    await writeEvidence(info, 'request-budget-taps', {
+      count: reads.length,
+      ahead,
+      paths: tally(reads),
+    });
+    expect(ahead).toEqual([]);
+    expect(reads.length, JSON.stringify(tally(reads))).toBeLessThanOrEqual(
+      TAPS_BUDGET,
+    );
+  });
 });

@@ -1,5 +1,6 @@
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -139,6 +140,11 @@ it('shows loading rows in the list shape while the library is read, then its row
   const controller = new ClientController(transport, () => 1);
   clients.push(controller);
   await controller.start();
+  // Nothing is known yet: the app opened on this page.
+  vi.spyOn(controller, 'listedLibrary').mockReturnValue({
+    rows: [],
+    whole: false,
+  });
   let release!: () => void;
   const read = controller.readConversationLibrary.bind(controller);
   vi.spyOn(controller, 'readConversationLibrary').mockImplementation(
@@ -167,6 +173,101 @@ it('shows loading rows in the list shape while the library is read, then its row
   expect(
     screen.queryByRole('status', { name: 'Loading all conversations' }),
   ).toBeNull();
+});
+
+it('shows the chats it already knows at once, without a count, and the whole library as it comes', async () => {
+  const transport = new FixtureTransport({ conversationCount: 426 });
+  const controller = new ClientController(transport, () => 1);
+  clients.push(controller);
+  await controller.start();
+  const list = transport.listConversations.bind(transport);
+  const waiting: (() => void)[] = [];
+  vi.spyOn(transport, 'listConversations').mockImplementation(
+    async (cursor, signal, group, limit, project) => {
+      if (limit === 200)
+        await new Promise<void>((resolve) => waiting.push(resolve));
+      return list(cursor, signal, group, limit, project);
+    },
+  );
+  renderLibrary(controller);
+
+  const row = controller.getSnapshot().conversations[0];
+  expect(
+    screen.getByRole('checkbox', { name: `Select ${row.title}` }),
+  ).toBeVisible();
+  expect(screen.queryByText(/newest first/)).toBeNull();
+  expect(screen.queryByText(/Refresh the library/)).toBeNull();
+
+  for (let page = 0; page < 3; page++) {
+    await waitFor(() => expect(waiting).toHaveLength(1));
+    await act(async () => waiting.shift()!());
+  }
+  expect(
+    await screen.findByText('426 conversations · newest first'),
+  ).toBeVisible();
+});
+
+it('comes back to the list it had at once; a chat deleted meanwhile goes when the answer is in', async () => {
+  const transport = new FixtureTransport({ conversationCount: 300 });
+  const controller = new ClientController(transport, () => 1);
+  clients.push(controller);
+  await controller.start();
+  renderLibrary(controller);
+  await screen.findByText('300 conversations · newest first');
+  const gone = (await controller.readConversationLibrary()).at(-1)!;
+  cleanup();
+
+  const read = controller.readConversationLibrary.bind(controller);
+  let answer!: () => void;
+  vi.spyOn(controller, 'readConversationLibrary').mockImplementation(
+    async (signal) => {
+      await new Promise<void>((resolve) => {
+        answer = resolve;
+      });
+      return (await read(signal)).filter((row) => row.id !== gone.id);
+    },
+  );
+  renderLibrary(controller);
+  expect(screen.getByText('300 conversations · newest first')).toBeVisible();
+  await act(async () => answer());
+  expect(
+    await screen.findByText('299 conversations · newest first'),
+  ).toBeVisible();
+});
+
+it('keeps no mark of work, no deleted chat, and nothing at all once the sign-in ends', async () => {
+  const transport = new FixtureTransport({ conversationCount: 120 });
+  const controller = new ClientController(transport, () => 1);
+  clients.push(controller);
+  await controller.start();
+  const list = transport.listConversations.bind(transport);
+  vi.spyOn(transport, 'listConversations').mockImplementation(
+    async (...asked) => {
+      const page = await list(...asked);
+      return {
+        ...page,
+        items: page.items.map((row) => ({
+          ...row,
+          activity_state: 'attention' as const,
+        })),
+      };
+    },
+  );
+  const last = (await controller.readConversationLibrary()).at(-1)!;
+  const kept = () =>
+    controller.listedLibrary().rows.find((row) => row.id === last.id);
+  expect(controller.listedLibrary().whole).toBe(true);
+  expect(kept()).toMatchObject({ activity_state: null });
+
+  controller.forgetConversation(last.id);
+  expect(kept()).toBeUndefined();
+  expect(controller.listedLibrary().rows).toHaveLength(119);
+
+  vi.spyOn(transport, 'listConversations').mockRejectedValue({
+    code: 'authentication_required',
+  });
+  await controller.loadMoreConversations(true).catch(() => undefined);
+  expect(controller.listedLibrary().rows).toEqual([]);
 });
 
 it('reads a large library in the server’s largest pages, not fifty at a time', async () => {

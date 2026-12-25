@@ -82,6 +82,35 @@ def test_every_click_opened_route_answers_while_background_reads_wait(service):
     assert {path: status for path, status in refused.items() if status != 429} == {}
 
 
+def test_a_screens_side_reads_are_views_for_the_client_and_the_server(service):
+    """A chat's documents and kept forgets, and Home's Knowledge row: paced as queries they used up the allowance
+    the chat list waits on, while the server never counted them there."""
+    generator = _generator()
+    view = re.compile(generator.screen_side_pattern()[1:-1].replace("\\/", "/"))
+    gets = {path for method, path, _, _ in generator.OPERATIONS if method == "get"}
+    assert {path for path in gets if view.match(_fill(path))} == set(generator.SCREEN_SIDE_READS)
+
+    security = ClientSecurity("fixture-instance", clock=lambda: 10)
+    app = create_client_platform_app(service, security=security, choices=lambda: {"models": [], "capabilities": []},
+                                     session_authenticator=person_window)
+    required = _required_queries(app)
+    with TestClient(app, base_url="http://localhost", client=("127.0.0.1", 1234),
+                    raise_server_exceptions=False) as client:
+        handshake, headers = bootstrap(client)
+        current = security._sessions[handshake["client_session_id"]]
+        _use_up(security, current, "query")
+        answered, refused = {}, {}
+        for path in generator.SCREEN_SIDE_READS:
+            params = dict.fromkeys(required["/api/v1" + path], "1")
+            current.buckets.pop("view", None)
+            answered[path] = client.get("/api/v1" + _fill(path), params=params, headers=headers).status_code
+            _use_up(security, current, "view")
+            refused[path] = client.get("/api/v1" + _fill(path), params=params, headers=headers).status_code
+
+    assert {path: status for path, status in answered.items() if status == 429} == {}
+    assert {path: status for path, status in refused.items() if status != 429} == {}
+
+
 def test_the_client_paces_a_design_panels_reads_in_the_lane_the_server_counts(service):
     """A design's panel reads (its preview, editing state, lifecycle, review…) are views on the server,
     so the client paces them as views too: paced as queries, a design opened again and again sent more

@@ -14,6 +14,12 @@ import { OverlayProvider } from '../../ui/overlays';
 import { Menu } from '../../ui/primitives';
 import { useForgetChatMenu } from './forget-by-source';
 
+// A chat that has been on show for a while; `forget-copies-settle.test.tsx` has the wait.
+vi.mock('../../api/read-place', async (original) => ({
+  ...(await original<typeof import('../../api/read-place')>()),
+  CHAT_SETTLED_MS: 0,
+}));
+
 const DIGEST = 'd'.repeat(64);
 const REVISION = 'r'.repeat(64);
 

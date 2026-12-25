@@ -792,6 +792,7 @@ export class ClientController {
       this.stopObservation();
       this.live.stop();
       this.transport.clearSession();
+      this.keptLibrary = null;
       // Nothing private stays visible without a session. What the person
       // typed and had not saved yet is kept aside and comes back only when
       // a new session opens (a restart, an expired session), never for a
@@ -1346,9 +1347,11 @@ export class ClientController {
    * An explicit library review reads every page without the sidebar's
    * 1,000-row cache cap, in the server's largest pages: each read waits its
    * turn in the paced query lane, so 426 chats are three reads, not nine.
+   * `onPage` gets the chats read so far while more are still to come.
    */
   async readConversationLibrary(
     signal?: AbortSignal,
+    onPage?: (rows: import('./types').ConversationView[]) => void,
   ): Promise<import('./types').ConversationView[]> {
     if (
       this.disposed ||
@@ -1386,8 +1389,50 @@ export class ClientController {
       if (page.has_more && (!page.next_cursor || page.next_cursor === cursor))
         throw clientError({ code: 'cursor_expired' });
       cursor = page.has_more ? (page.next_cursor ?? undefined) : undefined;
+      if (cursor) onPage?.([...rows]);
     } while (cursor);
+    this.keptLibrary = rows;
     return rows;
+  }
+  /** The last whole library read, until this device's sign-in ends. */
+  private keptLibrary: import('./types').ConversationView[] | null = null;
+  /**
+   * The chats this window already knows, for a screen to show at once while it
+   * reads them again: the sidebar's rows, which follow every change, then the
+   * last library's. `whole` says whether that library was ever read. A kept
+   * row says nothing about work or approvals, which may have ended since.
+   */
+  listedLibrary(): {
+    rows: import('./types').ConversationView[];
+    whole: boolean;
+  } {
+    const listed = this.state.conversations;
+    const ids = new Set(listed.map((row) => row.id));
+    // The sidebar holds every chat newer than its last one: a kept one it lacks is gone.
+    // Compared as text, as the server orders them.
+    const oldest = this.state.hasMoreConversations
+      ? listed
+          .filter((row) => !row.pinned)
+          .map((row) => row.updated_at ?? '')
+          .sort()[0]
+      : null;
+    const below = (this.keptLibrary ?? [])
+      .filter(
+        (row) =>
+          !ids.has(row.id) &&
+          (oldest === undefined ||
+            (oldest !== null && (row.updated_at ?? '') <= oldest)),
+      )
+      .map((row) => ({
+        ...row,
+        generation_state: [],
+        activity_state: null,
+        activity_phase: '',
+      }));
+    return {
+      rows: [...listed, ...below],
+      whole: this.keptLibrary !== null || !this.state.hasMoreConversations,
+    };
   }
   /**
    * The sidebar's type filter (B239): list that type from the server with
@@ -1474,6 +1519,7 @@ export class ClientController {
   forgetConversation(id: string): void {
     if (this.disposed) return;
     this.forgetOnDevice(id);
+    this.keptLibrary = this.keptLibrary?.filter((row) => row.id !== id) ?? null;
     const conversations = this.state.conversations.filter(
       (row) => row.id !== id,
     );
@@ -4116,6 +4162,9 @@ export class ClientController {
         throw clientError({ code: 'capability_unavailable' });
       return this.transport.repairLocalModelRuntime(signal);
     });
+  /** How much Knowledge holds and whether its search needs the person, in one read. */
+  knowledgeAtAGlance = (signal?: AbortSignal) =>
+    this.query(() => this.transport.knowledgeAtAGlance?.(signal));
   /** Whether memories and documents can be searched by meaning: one state, its cause first. */
   searchHealth = (signal?: AbortSignal) =>
     this.query(() => this.transport.searchHealth?.(signal));
