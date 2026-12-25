@@ -127,6 +127,8 @@ class ConversationApprovalView(WireModel):
     full_autonomy_confirmed: bool
     # False where other people share the conversation (a channel thread): Auto at most.
     full_autonomy_available: bool
+    # The level the chat's agent works on at most, whatever the chat's own; None when it follows the chat's.
+    agent_level: Literal["block", "approve", "auto", "full"] | None = None
 
 
 class ConversationAppPayload(WireModel):
@@ -10760,9 +10762,12 @@ class ToolActivity(WireModel):
 
 
 class GenerationActivity(WireModel):
-    state: Literal["thinking", "writing"]
+    state: Literal["thinking", "writing", "reading"]
     tool: str = Field(default="", max_length=120)
     bytes: int = Field(default=0, ge=0)
+    # "reading": the section a full read of a document is on (H4).
+    done: int = Field(default=0, ge=0)
+    total: int = Field(default=0, ge=0)
 
 
 class GenerationWait(WireModel):

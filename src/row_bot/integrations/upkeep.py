@@ -27,14 +27,14 @@ def successor(app: apps.App, way: apps.Way) -> apps.Way | None:
 
 def of_way(app: apps.App, way: apps.Way) -> dict | None:
     """A reviewed way's own state. One replaced by the same kind of server moved (a package's new name); one replaced
-    by another kind (a local server by the vendor's hosted one) ended as its vendor says."""
+    by another kind (a local server by the vendor's hosted one), or that someone else made, ended as its record says."""
     if way.lifecycle == "early_access":
         return _state("early_access", way.note, since=way.since)
     if way.lifecycle not in apps.ENDED:
         return None
     after = successor(app, way)
-    return _state("moved" if after is not None and after.kind == way.kind else way.lifecycle, way.note, since=way.since,
-                  no_fixes=way.no_fixes)
+    moved = after is not None and after.kind == way.kind and not way.made_by
+    return _state("moved" if moved else way.lifecycle, way.note, since=way.since, no_fixes=way.no_fixes)
 
 
 def _way_state(way: apps.Way) -> dict | None:

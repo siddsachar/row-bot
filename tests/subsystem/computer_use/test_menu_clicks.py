@@ -26,12 +26,12 @@ def _paint() -> FakeWindow:
             menu_desk.window(PAINT).controls.append(FakeControl("Text", "Saving as…", (400, 300, 200, 30)))
 
         desk.open_window(FakeWindow(
-            pid=5301, window_id=MENU, process="mspaint.exe", title="Pop-upHost", bounds=(110, 150, 420, 400),
+            pid=5301_0001, window_id=MENU, process="mspaint.exe", title="Pop-upHost", bounds=(110, 150, 420, 400),
             owner=PAINT, popup=True,
             controls=[FakeControl("MenuItem", "New", (10, 20, 400, 40)),
                       FakeControl("MenuItem", "Save as", (10, 250, 400, 40), on_click=save_as)]))
 
-    return FakeWindow(pid=5301, window_id=PAINT, process="mspaint.exe", title="Untitled - Paint",
+    return FakeWindow(pid=5301_0001, window_id=PAINT, process="mspaint.exe", title="Untitled - Paint",
                       bounds=(100, 100, 1000, 700),
                       controls=[FakeControl("MenuItem", "File", (10, 30, 40, 24), on_click=file_menu)])
 
@@ -40,7 +40,7 @@ def _paint() -> FakeWindow:
 def menu(turn: Turn, desktop: FakeDesktop) -> str:
     """Paint with its File menu open, and Row-Bot following the menu."""
 
-    desktop.apps[5301] = "Paint"
+    desktop.apps[5301_0001] = "Paint"
     desktop.open_window(_paint())
     turn.mode = "full"
     opened = click(turn, turn.call("screenshot", app="Paint"), "File")

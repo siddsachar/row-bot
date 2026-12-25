@@ -100,7 +100,7 @@ def test_a_click_maps_to_the_right_screen_point_on_any_monitor_and_scale(turn, d
             assert landed["control"] == label and landed["window_id"] == window_id
             assert abs(landed["screen"][0] - expected[0]) <= 2 and abs(landed["screen"][1] - expected[1]) <= 2
     # Edge sits on a monitor left of the main one, at a high resolution: its picture was scaled twice.
-    assert desktop.window(501).bounds[0] < 0 and desktop.ratios[2501] > 1.5
+    assert desktop.window(501).bounds[0] < 0 and desktop.ratios[2501_0001] > 1.5
 
 
 def smoke_notes(left: int) -> FakeWindow:
@@ -112,7 +112,7 @@ def smoke_notes(left: int) -> FakeWindow:
     (288, 392)–(528, 476) on the main monitor, where a click there before the fix never reached it.
     """
 
-    return FakeWindow(pid=5101, window_id=1101, process="python.exe", title="Smoke Notes",
+    return FakeWindow(pid=5101_0001, window_id=1101, process="python.exe", title="Smoke Notes",
                       bounds=(left, 240, 632, 438), window_dpi=96, monitor_dpi=144, border=(11, 0),
                       controls=[FakeControl("Button", "Count", (20, 100, 160, 56), colour=(255, 0, 255)),
                                 FakeControl("Edit", "Notes", (20, 190, 300, 40), colour=(0, 255, 255))])
@@ -259,9 +259,9 @@ def test_real_mouse_input_never_lands_in_a_window_over_the_app(turn, desktop):
     turn.call("screenshot", app="Notepad")
     calculator = desktop.window(801)
     # An always-on-top window over Notepad's text and Calculator's Seven.
-    over = FakeWindow(pid=7001, window_id=990, process="Teams.exe", title="Call", bounds=(150, 250, 1400, 400))
+    over = FakeWindow(pid=7001_0001, window_id=990, process="Teams.exe", title="Call", bounds=(150, 250, 1400, 400))
     desktop.windows.append(over)
-    desktop.apps[7001] = "Teams"
+    desktop.apps[7001_0001] = "Teams"
     desktop.overlays.append((over.window_id, over.pid, over.bounds))
     x, y = _notepad_text(turn, desktop)
 
@@ -305,7 +305,7 @@ def test_typing_is_real_keys_into_the_app_in_front_and_a_terminal_keeps_the_driv
     assert desktop.window(601).control("Email address").value == "me@example.com"
 
     # Another window took the front since: no real keys go to it; Cua types into the app's window.
-    desktop.foreground = lambda: (999, 9999)
+    desktop.foreground = lambda: (999, 9999_0001)
     click(turn, mail, "Message")
     turn.call("type", text="Hi")
     assert desktop.inputs[-1]["delivery"] == "foreground"
@@ -586,10 +586,10 @@ def test_a_window_that_comes_over_the_point_as_a_drag_begins_gets_no_press(turn,
     turn.mode = "full"
     turn.call("screenshot", app="Notepad")
     x, y = _notepad_text(turn, desktop)
-    desktop.apps[7001] = "Teams"
-    desktop.windows.append(FakeWindow(pid=7001, window_id=990, process="Teams.exe", title="Call",
+    desktop.apps[7001_0001] = "Teams"
+    desktop.windows.append(FakeWindow(pid=7001_0001, window_id=990, process="Teams.exe", title="Call",
                                       bounds=(150, 250, 1400, 400)))
-    desktop.cover_on_press = (990, 7001, (150, 250, 1400, 400))
+    desktop.cover_on_press = (990, 7001_0001, (150, 250, 1400, 400))
 
     refused = turn.call("drag", x=x, y=y, to_x=x + 100, to_y=y + 60)
 
@@ -703,7 +703,7 @@ def test_a_save_as_dialog_says_to_type_the_path_and_no_other_window_does(turn, d
 
     turn.mode = "full"
     desktop.windows.append(FakeWindow(
-        pid=3001, window_id=702, process="Notepad.exe", title="Save As", bounds=(300, 250, 900, 600), controls=[
+        pid=3001_0001, window_id=702, process="Notepad.exe", title="Save As", bounds=(300, 250, 900, 600), controls=[
             FakeControl("List", "Items View", (200, 80, 680, 380)),
             FakeControl("Edit", "File name:", (120, 480, 600, 30)),
             FakeControl("Button", "Save", (640, 540, 110, 34)),
@@ -720,7 +720,7 @@ def test_a_save_sheet_inside_its_apps_window_says_it_too(turn, desktop):
 
     turn.mode = "full"
     desktop.windows.append(FakeWindow(
-        pid=3201, window_id=1101, process="TextEdit", title="Untitled", bounds=(300, 250, 900, 600), controls=[
+        pid=3201_0001, window_id=1101, process="TextEdit", title="Untitled", bounds=(300, 250, 900, 600), controls=[
             FakeControl("TextField", "Save As:", (200, 40, 400, 30)),
             FakeControl("Button", "Cancel", (520, 300, 110, 34)),
             FakeControl("Button", "Save", (640, 300, 110, 34)),
@@ -748,7 +748,7 @@ def _edge(desktop, title: str, address: str = "") -> None:
     """Edge, in front, showing *title*; its address bar shows *address* (none: it can't be read)."""
 
     controls = [FakeControl("Edit", "Address and search bar", (300, 4, 900, 36), value=address)] if address else []
-    desktop.windows[0] = FakeWindow(pid=2501, window_id=501, process="msedge.exe", title=title,
+    desktop.windows[0] = FakeWindow(pid=2501_0001, window_id=501, process="msedge.exe", title=title,
                                     bounds=(0, 40, 1400, 900),
                                     controls=[*controls, FakeControl("Button", "Storyboard", (100, 200, 200, 60)),
                                               FakeControl("Button", "Approve", (100, 400, 160, 44))])
@@ -809,11 +809,11 @@ def test_a_row_bot_page_whose_address_cant_be_read_is_seen_but_its_cards_are_nev
 
 def test_a_demo_copys_own_window_is_an_ordinary_app_and_this_row_bots_stays_out(turn, desktop, this_row_bot):
     turn.mode = "full"
-    desktop.windows.append(FakeWindow(pid=5001, window_id=1201, process="Row-Bot.exe", title="Row-Bot",
+    desktop.windows.append(FakeWindow(pid=5001_0001, window_id=1201, process="Row-Bot.exe", title="Row-Bot",
                                       bounds=(100, 100, 1200, 800),
                                       controls=[FakeControl("Button", "New chat", (20, 20, 160, 40))]))
-    desktop.apps[5001] = "Row-Bot"
-    turn.monkeypatch.setattr(turn.service, "_other_instances", lambda: {5001})
+    desktop.apps[5001_0001] = "Row-Bot"
+    turn.monkeypatch.setattr(turn.service, "_other_instances", lambda: {5001_0001})
 
     listed = turn.call("list_apps")
     assert listed.count("- Row-Bot:") == 1  # The demo copy's window; this Row-Bot's own (4001) stays out.
@@ -1209,8 +1209,8 @@ def test_a_yes_for_another_payment_never_clicks_this_one(turn, desktop):
 
 
 @pytest.mark.parametrize(("window", "keys", "question"), [
-    (FakeWindow(7001, 7101, "Mail.exe", "New message – Mail", (0, 0, 800, 600)), "ctrl+enter", "Send from Mail?"),
-    (FakeWindow(7002, 7102, "explorer.exe", "Downloads - File Explorer", (0, 0, 800, 600)), "shift+delete",
+    (FakeWindow(7001_0001, 7101, "Mail.exe", "New message – Mail", (0, 0, 800, 600)), "ctrl+enter", "Send from Mail?"),
+    (FakeWindow(7002_0001, 7102, "explorer.exe", "Downloads - File Explorer", (0, 0, 800, 600)), "shift+delete",
      "Delete in File Explorer?"),
 ])
 def test_keys_that_send_or_delete_files_ask_first(turn, desktop, window, keys, question):
@@ -1227,7 +1227,7 @@ def test_keys_that_send_or_delete_files_ask_first(turn, desktop, window, keys, q
 
 
 def test_changing_a_system_setting_asks_first(turn, desktop):
-    settings = FakeWindow(7201, 7301, "ApplicationFrameHost.exe", "Settings", (0, 0, 1000, 700), controls=[
+    settings = FakeWindow(7201_0001, 7301, "ApplicationFrameHost.exe", "Settings", (0, 0, 1000, 700), controls=[
         FakeControl("Button", "Bluetooth", (600, 200, 80, 40)),
         FakeControl("ListItem", "Bluetooth & devices", (20, 200, 200, 40)),
     ])
@@ -1389,9 +1389,9 @@ def test_keys_scroll_drag_and_other_clicks_map_as_the_model_names_them(turn, des
 
 def test_open_app_opens_an_app_after_asking_and_uses_its_window(turn, desktop):
     desktop.launchable["Paint"] = lambda _desktop: FakeWindow(
-        5001, 5101, "mspaint.exe", "Untitled - Paint", (100, 100, 800, 600),
+        5001_0001, 5101, "mspaint.exe", "Untitled - Paint", (100, 100, 800, 600),
         controls=[FakeControl("Button", "Brushes", (100, 100, 90, 40))])
-    desktop.apps[5001] = "Paint"
+    desktop.apps[5001_0001] = "Paint"
     turn.answers = [True, True]  # Paint, then Mail (open already).
 
     opened = turn.call("open_app", app="Paint")

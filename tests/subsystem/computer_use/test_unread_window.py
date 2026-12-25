@@ -19,12 +19,12 @@ pytestmark = [pytest.mark.subsystem]
 
 
 def _mail(desktop: FakeDesktop, pressed: list[str]) -> FakeWindow:
-    window = FakeWindow(7001, 7101, "Mailer.exe", "New message - Mailer", (0, 0, 800, 600), controls=[
+    window = FakeWindow(7001_0001, 7101, "Mailer.exe", "New message - Mailer", (0, 0, 800, 600), controls=[
         FakeControl("Edit", "Message body", (20, 100, 600, 300)),
         FakeControl("Button", "Send", (20, 40, 80, 30), on_click=lambda *_: pressed.append("Send")),
     ])
     desktop.windows = [window]
-    desktop.apps = {7001: "Mailer"}
+    desktop.apps = {7001_0001: "Mailer"}
     return window
 
 
@@ -53,8 +53,8 @@ def test_a_click_where_send_is_asks_first_when_the_driver_sent_no_controls(turn,
 
 
 def test_enter_and_a_typed_newline_ask_first_in_an_unread_window_but_plain_typing_runs(turn, desktop):
-    desktop.windows = [FakeWindow(7002, 7102, "RemoteView.exe", "Office PC - Remote", (0, 0, 800, 600))]
-    desktop.apps = {7002: "RemoteView"}
+    desktop.windows = [FakeWindow(7002_0001, 7102, "RemoteView.exe", "Office PC - Remote", (0, 0, 800, 600))]
+    desktop.apps = {7002_0001: "RemoteView"}
     _ready(turn, "RemoteView")
     turn.answers = [False, False]
 

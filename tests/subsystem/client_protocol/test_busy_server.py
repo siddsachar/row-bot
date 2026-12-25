@@ -4,14 +4,20 @@ gives no answer is a refusal, and the log says why."""
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import threading
 import time
+from functools import partial
+from uuid import uuid4
 
 import pytest
 
+from row_bot.api.v1 import routes
 from row_bot.api.v1.routes import result_from_loop
-from row_bot.api.v1.security import ProtocolError
+from row_bot.api.v1.security import ClientSecurity, ProtocolError
+from tests.subsystem.client_protocol.test_attachment_thumbnails import _conversation
+from tests.subsystem.client_protocol.test_protocol_application import _client, service  # noqa: F401
 from tests.subsystem.client_protocol.test_protocol_security import bootstrap, client_app
 
 pytestmark = pytest.mark.subsystem
@@ -65,6 +71,46 @@ def test_a_server_that_closes_ends_the_wait(server_loop):
         result_from_loop(asyncio.sleep(60), server_loop, waits=2000, each=0.05)
 
 
+def test_a_server_that_closes_never_waits_for_a_request_that_waits_for_it(service, monkeypatch):  # noqa: F811
+    """The file being attached holds the uploads, and its last check needs the loop that is closing them."""
+    attaching, closing, checked = threading.Event(), threading.Event(), []
+    clear = ClientSecurity.clear_worker_validations
+
+    def close_starts(security):
+        clear(security)
+        closing.set()
+
+    def register_attachment(*, validate, **_file):
+        attaching.set()
+        assert closing.wait(10)
+        try:
+            validate()
+        except TimeoutError as error:  # A refusal is an answer too: the session may be over.
+            checked.append(error)
+        except ProtocolError:
+            checked.append("refused")
+        else:
+            checked.append("allowed")
+        return {}
+
+    monkeypatch.setattr(ClientSecurity, "clear_worker_validations", close_starts)
+    monkeypatch.setattr(routes, "result_from_loop", partial(result_from_loop, waits=20, each=0.05))
+    monkeypatch.setattr(service, "register_attachment", register_attachment)
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        started = client.post("/api/v1/uploads/sessions", headers=headers, json={
+            "conversation_id": _conversation(client, headers), "name": "a.txt", "size_bytes": 1, "batch_id": str(uuid4()),
+            "sha256": hashlib.sha256(b"a").hexdigest()})
+        assert started.status_code == 200, started.text
+        upload = f"/api/v1/uploads/{started.json()['upload_id']}"
+        assert client.put(f"{upload}/chunks?offset=0", headers=headers, content=b"a").status_code == 200
+        finishing = threading.Thread(target=client.post, args=(f"{upload}/complete",), daemon=True, kwargs={
+            "headers": {**headers, "Idempotency-Key": str(uuid4())}, "json": {"command_id": str(uuid4())}})
+        finishing.start()
+        assert attaching.wait(10)
+    assert checked in (["allowed"], ["refused"])
+
+
 def _its_own_cause():
     error = OSError("own")
     raise error from error
@@ -78,8 +124,8 @@ def _each_others_cause():
 
 @pytest.mark.parametrize("fails", [_its_own_cause, _each_others_cause])
 def test_errors_that_name_each_other_as_cause_still_get_an_answer(fails, caplog):
-    client, service, _ = client_app()
-    service.list_conversations = lambda *_args: fails()
+    client, chats, _ = client_app()
+    chats.list_conversations = lambda *_args: fails()
     with client, caplog.at_level(logging.WARNING, logger="row_bot.api.v1.routes"):
         _, headers = bootstrap(client)
         assert client.get("/api/v1/conversations", headers=headers).status_code == 503
@@ -87,12 +133,12 @@ def test_errors_that_name_each_other_as_cause_still_get_an_answer(fails, caplog)
 
 
 def test_an_unexpected_error_names_its_kind_and_place_in_the_log_never_its_words(caplog):
-    client, service, _ = client_app()
+    client, chats, _ = client_app()
 
     def fails(*_args):
         raise OSError("C:/Users/fixture/private.txt")
 
-    service.list_conversations = fails
+    chats.list_conversations = fails
     with client, caplog.at_level(logging.WARNING, logger="row_bot.api.v1.routes"):
         _, headers = bootstrap(client)
         response = client.get("/api/v1/conversations", headers=headers)

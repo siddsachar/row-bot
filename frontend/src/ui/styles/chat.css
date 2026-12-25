@@ -5829,6 +5829,12 @@ a.chat-document-name:hover {
   color: var(--text-muted);
   font-size: var(--text-12);
 }
+.menu-note {
+  max-width: 300px;
+  padding: 6px 10px;
+  color: var(--text-muted);
+  font-size: var(--text-12);
+}
 .menu-separator {
   height: 1px;
   margin: 4px 6px;

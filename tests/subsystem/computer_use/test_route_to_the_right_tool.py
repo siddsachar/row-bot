@@ -29,12 +29,12 @@ def apps(turn: Turn, desktop: FakeDesktop, request, monkeypatch) -> Turn:
     turn.browser_tools = True
     monkeypatch.setattr(registry, "is_enabled",
                         lambda name: turn.browser_tools if name == "browser" else enabled(name))
-    desktop.apps[8001] = "Microsoft Edge"
-    desktop.open_window(FakeWindow(pid=8001, window_id=EDGE, process="msedge.exe",
+    desktop.apps[8001_0001] = "Microsoft Edge"
+    desktop.open_window(FakeWindow(pid=8001_0001, window_id=EDGE, process="msedge.exe",
                                    title="Train times - Personal - Microsoft Edge", bounds=(100, 100, 900, 700),
                                    controls=[FakeControl("Document", "Train times", (20, 80, 800, 500))]))
-    desktop.apps[8002] = "Notepad"
-    desktop.open_window(FakeWindow(pid=8002, window_id=NOTEPAD, process="notepad.exe", title="notes - Notepad",
+    desktop.apps[8002_0001] = "Notepad"
+    desktop.open_window(FakeWindow(pid=8002_0001, window_id=NOTEPAD, process="notepad.exe", title="notes - Notepad",
                                    bounds=(150, 150, 700, 500),
                                    controls=[FakeControl("Edit", "Text editor", (10, 40, 600, 400))]))
     turn.mode = "full"

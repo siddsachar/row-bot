@@ -59,7 +59,7 @@ developer_switch_branch: 322
 developer_update_todos: 699
 developer_workspace_info: 251
 developer_write_file: 795
-documents: 325
+documents: 566
 duckduckgo: 275
 edit_video: 2780
 explore_connections: 474
@@ -129,4 +129,4 @@ workspace_read_file: 628
 workspace_write_file: 680
 youtube_search: 665
 youtube_transcript: 720
-TOTAL (131 tools): 92017
+TOTAL (131 tools): 92258

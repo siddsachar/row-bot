@@ -774,7 +774,7 @@ def _n12b_edge():
         _FakeControl("Hyperlink", "What am I covered for?", (48, 260, 260, 40)),
         _FakeControl("Button", "Make a claim", (48, 330, 220, 60), on_click=_n12b_page("Make a claim", claim)),
     ]
-    return _FakeWindow(pid=2501, window_id=501, process="msedge.exe", title="HomeCover – Your cover - Microsoft Edge",
+    return _FakeWindow(pid=2501_0001, window_id=501, process="msedge.exe", title="HomeCover – Your cover - Microsoft Edge",
                        bounds=(0, 0, 1282, 802), controls=cover)
 
 
@@ -783,7 +783,7 @@ def _n12b_reset() -> None:
     from row_bot.computer_use import service as module
     from row_bot.computer_use.client import CuaClient
 
-    desktop = _N12bDesktop(windows=[_n12b_edge()], apps={2501: "Microsoft Edge"})
+    desktop = _N12bDesktop(windows=[_n12b_edge()], apps={2501_0001: "Microsoft Edge"})
     if _N12B["before"] is None:  # What other specs see, put back by restore.
         _N12B["before"] = _original_tool_enabled("computer_use")
     if module._SERVICE is not None:
@@ -1454,6 +1454,24 @@ def reset_full_autonomy(x_fixture_token: str = Header(default="")) -> dict:
 
     _settings_path().unlink(missing_ok=True)
     return {"reset": True}
+
+
+@app.post("/__a0_fixture/agent-on-ask/{name}")
+def agent_on_ask(name: str, x_fixture_token: str = Header(default="")) -> dict:
+    """An agent whose own approval level is Ask."""
+    predecessor._authorize(x_fixture_token)
+    from row_bot.agent_profiles import save_agent_profile
+
+    return {"id": save_agent_profile(display_name=name, description="Asks before each change.",
+                                     instructions="Ask first.", approval_policy_json={"mode": "approve"})["id"]}
+
+
+@app.delete("/__a0_fixture/agent-on-ask/{profile_id}")
+def no_agent_on_ask(profile_id: str, x_fixture_token: str = Header(default="")) -> dict:
+    predecessor._authorize(x_fixture_token)
+    from row_bot.agent_profiles import delete_agent_profile
+
+    return {"deleted": delete_agent_profile(profile_id)}
 
 
 @app.get("/__p3_fixture/calls")
@@ -2359,6 +2377,53 @@ def _turn_steps_stream(text: str, config: dict):
             yield "output_binding", {"native_message_id": message_id, "segment_id": step,
                                      "checkpoint_revision": get_latest_checkpoint_revision(thread)}
         yield "done", _TURN_STEPS_FINAL
+    finally:
+        call["quiesced"] = True
+
+
+def _document_reading_stream(text: str, config: dict):
+    """5.6 H4: a turn that reads a document in full, held on section 12 of 41."""
+    from row_bot.runtime import admissions
+    from row_bot.threads import append_checkpoint_messages, get_latest_checkpoint_messages, get_latest_checkpoint_revision
+
+    call = predecessor._record("submit", config, "document-reading")
+    thread = call["conversation_id"]
+    identity = f"document-reading:{call['generation_id']}"
+    input_id = call["submission_id"] or fixture_id(identity + ":user")
+    if not any(str(message.id) in {input_id, "user:submission:" + input_id}
+               for message in get_latest_checkpoint_messages(thread)):
+        append_checkpoint_messages(thread, [HumanMessage(content=text, id=input_id)])
+    pass_id = str(config["configurable"].get("platform_pass_id") or "")
+    try:
+        yield "thinking", None
+        segment = admissions.start_segment(pass_id)
+        yield "platform_segment", {"segment_id": segment}
+        args = {"query": "Every deadline in the lease", "mode": "deep_read"}
+        tool_id, result_id, message_id = (fixture_id(f"{identity}:{part}") for part in ("tool", "result", "call"))
+        append_checkpoint_messages(thread, [AIMessage(id=message_id, content="",
+            tool_calls=[{"id": tool_id, "name": "documents", "args": args}])])
+        yield "tool_call", {"tool_call_id": tool_id, "message_id": result_id, "name": "documents", "args": args}
+        # Said again and again: the page opens its stream anew just after sending, and may miss the first.
+        for _ in range(360):
+            yield "tool_progress", {"name": "documents", "done": 12, "total": 41}
+            if predecessor._barriers[call["barrier_id"]].wait(0.5):
+                break
+        else:
+            raise TimeoutError("The document-reading fixture was not released")
+        content = "Notes from all 41 sections of Harbour lease.pdf."
+        append_checkpoint_messages(thread, [ToolMessage(id=result_id, tool_call_id=tool_id, name="documents",
+                                                        content=content)])
+        yield "tool_done", {"tool_call_id": tool_id, "message_id": result_id, "name": "documents", "args": args,
+                            "content": content}
+        final, final_id = "The lease has six deadlines.", fixture_id(identity + ":final")
+        last = admissions.start_segment(pass_id)
+        yield "platform_segment", {"segment_id": last}
+        append_checkpoint_messages(thread, [AIMessage(id=final_id, content=final)])
+        yield "token", final
+        for native, step in ((message_id, segment), (final_id, last)):
+            yield "output_binding", {"native_message_id": native, "segment_id": step,
+                                     "checkpoint_revision": get_latest_checkpoint_revision(thread)}
+        yield "done", final
     finally:
         call["quiesced"] = True
 
@@ -4535,6 +4600,9 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         # Send a file to your devices or a chat app (F7): the real tool, deliveries and cards, with
         # the fake Telegram adapter.
         yield from _s5_stream(text, config)
+        return
+    if text.strip() == "document reading fixture":
+        yield from _document_reading_stream(text, config)
         return
     if text.strip() == "turn steps fixture":
         # A turn of several steps that make videos and a picture (5.3.3): each in the order it happened.
