@@ -926,7 +926,7 @@ class ClientPlatformService:
                 newest: dict[str, tuple[str, str, int]] = {}
                 for thread_id, status, created_at, tokens in conn.execute(
                         f"SELECT thread_id,status,created_at,tokens_used FROM thread_goals "
-                        f"WHERE thread_id IN ({placeholders}) ORDER BY updated_at", conversation_ids):
+                        f"WHERE thread_id IN ({placeholders}) ORDER BY rowid", conversation_ids):
                     newest[str(thread_id)] = (str(status), str(created_at or ""), int(tokens or 0))
         except sqlite3.Error:
             return {}

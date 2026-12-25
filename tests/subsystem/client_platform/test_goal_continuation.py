@@ -545,7 +545,7 @@ def test_a_goal_waiting_on_the_person_marks_its_conversation_as_needing_them(goa
     assert listed["keep_going"]["status"] == "blocked"
 
 
-def test_the_chat_list_shows_each_keep_going_run_until_it_ends(goal_setup):
+def test_the_chat_list_shows_each_keep_going_run_until_it_ends(goal_setup, monkeypatch):
     """5.6 K4: the project board and the phone read a chat's run from the list: going, resting on a wait (a
     watch doesn't rest it), its tokens and when it started; none once it is stopped."""
     from datetime import datetime, timedelta
@@ -569,6 +569,10 @@ def test_the_chat_list_shows_each_keep_going_run_until_it_ends(goal_setup):
     assert platform.get_conversation(CONVERSATION)["keep_going"]["resting"] is True
     goals.clear_goal(CONVERSATION)
     assert row()["keep_going"] is None
+    # The next run shows, though the clock went back since the last one.
+    monkeypatch.setattr(goals, "_now", lambda: "2020-01-01T01:10:00")
+    goals.start_goal(CONVERSATION, "Write the release notes")
+    assert row()["keep_going"]["status"] == "active"
 
 
 def test_a_goal_with_a_check_runs_it_after_the_turn_and_fixes_what_it_reported(goal_setup, monkeypatch):

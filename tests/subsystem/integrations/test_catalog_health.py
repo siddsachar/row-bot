@@ -419,6 +419,23 @@ def test_a_change_is_reported_until_its_patch_is_accepted(week):
     assert "Worth a look (0)" in run()[1]
 
 
+def test_a_record_of_a_sign_in_that_can_not_start_can_be_accepted(week):
+    """Work IQ's is recorded with why; the first record main was offered held it, and could not be read back."""
+    run, accept, seen, _asked = week
+    seen[URL] = {**GOOD, "stops": "its sign-in service calls itself `x`, not `y`"}
+    accept(run()[2])
+    code, report, change = run()
+    assert health.main(["--check"]) == 0 and change
+    assert code == 1 and "can't be signed in to with Row-Bot" in report  # Accepted, and still told.
+
+
+def test_a_record_no_later_run_could_read_is_never_offered(week):
+    run, _accept, seen, _asked = week
+    seen[URL] = {**GOOD, "new_field": "x"}
+    code, report, change = run()
+    assert code == 1 and "can't be accepted" in report and not change
+
+
 def test_an_address_the_person_fills_in_is_listed_for_a_person_and_never_probed_or_a_finding(week, monkeypatch):
     run, accept, _seen, _asked = week
     own = apps.Way(kind="hosted", endpoint="https://{your-site}.example.com/mcp", auth="oauth")
