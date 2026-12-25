@@ -46,12 +46,16 @@ def test_both_copies_are_one_line_and_go_together(stack, monkeypatch):
     assert (vault / "raw" / "mine.pdf").read_bytes() == b"mine"
 
 
-def test_copies_an_earlier_version_left_in_the_vault_stay(stack, monkeypatch):
+def test_copies_an_earlier_version_left_in_the_vault_start_their_30_days_now(stack, monkeypatch):
     _removal_id, copy, _content = _removed(stack)
     shutil.rmtree(kept_copies.folder(kept_copies.DOCUMENT_REMOVALS))
+    stack["wiki"].set_enabled(False)  # On or off, what is there is still Row-Bot's to clean up.
     removed_copies.sweep()
-    _expire(monkeypatch, 400)
-    assert copy.is_file() and removed_copies.kept() == []
+    assert [kept.before_update for kept in removed_copies.kept()] == [True]
+    _expire(monkeypatch, 29.9)
+    assert copy.is_file()
+    _expire(monkeypatch, 30.1)
+    assert not copy.exists()
 
 
 @pytest.mark.parametrize("dated", [True, False])

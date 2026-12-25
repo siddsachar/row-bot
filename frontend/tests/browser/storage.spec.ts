@@ -169,7 +169,7 @@ test('document processing copies are set aside for 30 days and can be put back',
   );
   const removed = check.getByRole('group', { name: 'Removed documents' });
   await expect(removed).toContainText(
-    'Row-Bot keeps a copy for 30 days, then deletes it.',
+    'Row-Bot keeps a copy for 30 days, then deletes it. For documents you removed before this update, the 30 days started with the update.',
   );
   const budget = removed
     .getByRole('listitem')

@@ -3,9 +3,8 @@
 Removing a document moves its saved source to ``document_ingestion/retired/<removal>``; Remove all, and rebuilding
 the search index, set a whole index aside beside the one in use. Each such folder has a record in ``kept_copies``'
 ``document_removals``, named after the folder, that says when it goes: ``kept_copies.sweep`` then deletes the folder
-and the record, and the person can do it sooner in Settings › Storage. A folder without a record, kept by a removal cut
-short, gets one at the next sweep: its 30 days start then. What an earlier version kept has a record without a date,
-and stays.
+and the record, and the person can do it sooner in Settings › Storage. A folder without a record, kept by an earlier
+version or by a removal cut short, gets one at the next sweep: its 30 days start then.
 
 Only a folder with one of Row-Bot's own names for these is ever deleted, found from the record's name and never from
 what the record says. Of a source's folder only the files Row-Bot put there go. A folder stays while its removal
@@ -166,8 +165,7 @@ def _about(copy_id: str, place: Path, library: _Library, *, before_update: bool 
         return None
     return {"schema_version": 1, "copy_id": copy_id, "files": files,
             "name": document_copies._shown(library.names.get(copy_id, ("", ""))[0]) if source else "",
-            "before_update": before_update,
-            "undo_until": None if before_update else kept_copies.now() + kept_copies.KEEP_SECONDS}
+            "before_update": before_update, "undo_until": kept_copies.now() + kept_copies.KEEP_SECONDS}
 
 
 def _set_aside() -> Iterator[tuple[str, Path]]:
@@ -196,7 +194,7 @@ def _date_vault_copy(removal_id: str, library: _Library, *, before_update: bool 
     kept_copies.write(record, {"schema_version": 1, "copy_id": record.stem, **held,
                                "name": document_copies._shown(library.names[removal_id][0]),
                                "before_update": before_update,
-                               "undo_until": None if before_update else kept_copies.now() + kept_copies.KEEP_SECONDS})
+                               "undo_until": kept_copies.now() + kept_copies.KEEP_SECONDS})
 
 
 def keep(removal_id: str) -> None:
@@ -247,9 +245,7 @@ def _delete_left_indexes(library: _Library) -> None:
 
 def redate(record: Path, held: dict[str, Any] | None) -> bool:
     """A record that doesn't say when its folder goes: give it 30 days from now. True when no folder is left, or when
-    the sweep makes the record again from the list of documents. What an earlier version kept has no date."""
-    if held is not None and held.get("before_update") is True:
-        return False
+    the sweep makes the record again from the list of documents."""
     if _in_vault(record):
         if held is None:
             return _library() is not None
