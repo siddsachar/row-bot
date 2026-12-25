@@ -7643,48 +7643,64 @@ def v5_cloud_speech(state: str, x_fixture_token: str = Header(default="")) -> di
 
 
 # ── Narration with ElevenLabs (5.6) ─────────────────────────────────────────
-# ElevenLabs' Sarah is chosen with a synthetic key, and a stand-in for ElevenLabs on loopback answers: the real tools, cards,
-# panel and counts run, and nothing leaves this computer. A spec says what the next lines meet ("ok", "cut", or a
+# ElevenLabs' Sarah is chosen with a synthetic key, and a stand-in for ElevenLabs answers inside this process: the real
+# tools, cards, panel and counts run, and nothing leaves it. A spec says what the next lines meet ("ok", "cut", or a
 # refusal such as "402:insufficient_credits"), "offline" or "no-key"; "off" puts everything back.
 _NARRATION: dict = {}
 _NARRATION_PENDING: dict[str, dict] = {}
 _NARRATION_WORDS = "Welcome to Row-Bot. In the next minute you'll make your first page, share it, and watch it update."
 
 
+def _narration_answer(request):
+    """What ElevenLabs answers now, to each line sent to it."""
+    import httpx
+
+    answer = _NARRATION["answer"]
+    if answer == "offline":
+        raise httpx.ConnectError("offline")
+    _NARRATION["asked"] += 1
+    status, _, code = answer.partition(":")
+    if code:
+        return httpx.Response(int(status), json={"detail": {"code": code}})
+    sound = b"\x00\x10" * 24_000
+
+    def pieces():
+        yield sound[:len(sound) // 2]
+        if answer == "cut":
+            raise httpx.RemoteProtocolError("cut")
+        yield sound[len(sound) // 2:]
+
+    return httpx.Response(200, content=pieces())
+
+
 @app.post("/__narration_fixture/{answer}")
 def narration_fixture(answer: str, x_fixture_token: str = Header(default="")) -> dict:
     predecessor._authorize(x_fixture_token)
-    from row_bot import ffmpeg_runtime
+    import httpx
+
+    from row_bot import api_keys, ffmpeg_runtime
     from row_bot.voice import cloud_tts
     from row_bot.voice.runtime import save_voice_settings
-    from tests.fixtures import elevenlabs
 
     if answer == "off":
         if _NARRATION:
-            _NARRATION["server"].__exit__(None, None, None)
-            cloud_tts.ELEVENLABS_API, ffmpeg_runtime.find = _NARRATION["saved"]
+            cloud_tts.http_client, ffmpeg_runtime.find = _NARRATION["saved"]
             _NARRATION.clear()
         _NARRATION_PENDING.clear()
         v5_cloud_speech("fresh", x_fixture_token)
         return {"asked": 0}
     if not _NARRATION:
-        server = elevenlabs.running()
-        _NARRATION.update(server=server, fake=server.__enter__(),
-                          saved=(cloud_tts.ELEVENLABS_API, ffmpeg_runtime.find))
-        cloud_tts.ELEVENLABS_API = _NARRATION["fake"].url
+        _NARRATION.update(asked=0, saved=(cloud_tts.http_client, ffmpeg_runtime.find))
+        cloud_tts.http_client = lambda: httpx.Client(transport=httpx.MockTransport(_narration_answer))
         # There, so the panel makes the video; these specs stop at its voice, so it never runs.
         ffmpeg_runtime.find = lambda: ffmpeg_runtime.Ffmpeg(executable="fixture-ffmpeg", source="row_bot",
                                                             version="7.1", licence="GPL version 3 or later")
         v5_cloud_speech("keys", x_fixture_token)
         save_voice_settings({"speech_output_provider": "elevenlabs"})
-    from row_bot import api_keys
-
-    cloud_tts.ELEVENLABS_API = "http://127.0.0.1:9/v1" if answer == "offline" else _NARRATION["fake"].url
+    _NARRATION["answer"] = answer
     if answer == "no-key":
         api_keys._session_keys.pop("ELEVENLABS_API_KEY", None)
-    status, _, code = answer.partition(":")
-    _NARRATION["fake"].answers = [(int(status), code)] if code else ["cut"] if answer == "cut" else []
-    return {"asked": len(_NARRATION["fake"].asked)}
+    return {"asked": _NARRATION["asked"]}
 
 
 def _narration_run(config: dict, *, resumes: list):

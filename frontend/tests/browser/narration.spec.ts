@@ -4,7 +4,7 @@ import { composer, dismissNotices, newConversation } from './unified-helpers';
 
 /*
  * 5.6 · voice files and videos in the person's ElevenLabs voice. The real tool,
- * card, panel and counts run; a stand-in on loopback answers for ElevenLabs,
+ * card, panel and counts run; a stand-in in the fixture answers for ElevenLabs,
  * so no account, key or credits are used.
  */
 
