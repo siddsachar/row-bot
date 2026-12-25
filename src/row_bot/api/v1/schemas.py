@@ -12723,6 +12723,28 @@ class ConversationModelStatus(WireModel):
     backup_name: str = Field(default="", max_length=256)
 
 
+class ConversationDocument(WireModel):
+    """A document from Knowledge a chat is pointed at (5.6 H3); its ``documents`` search reads only those."""
+    id: OpaqueId
+    name: str = Field(max_length=256)
+    state: Literal["ready", "reading", "waiting", "failed"]
+
+
+class ConversationDocuments(WireModel):
+    schema_version: Literal[1]
+    conversation_id: OpaqueId
+    # Pointed at every saved document; ``items`` is then empty.
+    all: bool
+    items: list[ConversationDocument] = Field(max_length=20)
+    limit: int = Field(ge=1, le=20)
+
+
+class ConversationDocumentsRequest(WireModel):
+    """Point the chat at exactly these documents, at all of them, or (neither) at none in particular."""
+    document_ids: list[OpaqueId] = Field(default_factory=list, max_length=20)
+    all: bool = False
+
+
 class ConversationWorkspace(WireModel):
     conversation_id: OpaqueId
     revision: Revision

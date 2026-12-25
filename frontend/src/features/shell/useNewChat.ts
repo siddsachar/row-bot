@@ -10,6 +10,7 @@ import {
   unusedChat,
   type HomeVoice,
 } from './new-chat';
+import { pointChatAt } from '../knowledge/ChatDocuments';
 import { primeVoicePlayback } from '../voice/voice-audio';
 
 // Refusals at the door, before any command runs: this window isn't signed in, its address isn't allowed,
@@ -83,7 +84,8 @@ export default function useNewChat() {
    * `incognito` starts one that nothing is read from for memory (N11).
    * `voice` starts dictation or Talk in it once it opens (Home's mic and Talk, D3).
    * `project` starts it in that project (5.6); `coordinator` makes it the
-   * project's coordinator, or opens the one it has (P9).
+   * project's coordinator, or opens the one it has (P9). `documents` points it
+   * at those documents in Knowledge (H3).
    */
   async function newChat(
     firstMessage = '',
@@ -94,12 +96,14 @@ export default function useNewChat() {
       voice,
       project = '',
       coordinator = false,
+      documents = [],
     }: {
       send?: boolean;
       incognito?: boolean;
       voice?: HomeVoice;
       project?: string;
       coordinator?: boolean;
+      documents?: string[];
     } = {},
   ) {
     if (
@@ -133,7 +137,15 @@ export default function useNewChat() {
     let reserved: string | null = null;
     // The receipt this press saved, never one an earlier press left.
     let fresh: string | null = null;
-    const opened = (conversationId: string) => {
+    const opened = async (conversationId: string) => {
+      let problem = '';
+      if (documents.length)
+        await pointChatAt(controller, conversationId, documents).catch(
+          (cause) => {
+            problem = clientError(cause).message;
+          },
+        );
+      if (!current()) return;
       setFocusConversationId(conversationId);
       if (voice) startVoiceOnOpen(conversationId, voice);
       // Typed on Home while the chat was on its way: it waits in the new chat's composer (M12). A message
@@ -172,7 +184,7 @@ export default function useNewChat() {
       if (controller.getSnapshot().selectedConversationId !== conversationId)
         void controller.selectConversation(conversationId);
       navigate(`/conversations/${conversationId}`);
-      setError('');
+      setError(problem);
     };
     try {
       const saved = commandReceipts.read(key);
@@ -199,7 +211,7 @@ export default function useNewChat() {
               (id) => controller.getDraft(id),
             );
       if (unused) {
-        opened(unused);
+        await opened(unused);
         return;
       }
       const identity = saved?.commandId ?? crypto.randomUUID();
@@ -257,7 +269,7 @@ export default function useNewChat() {
         // A coordinator is never reused as an unused new chat.
         if (!profile && !incognito && !coordinator)
           started.current.add(result.conversation_id);
-        opened(result.conversation_id);
+        await opened(result.conversation_id);
       } else if (current()) {
         if (result.status === 'rejected')
           setMissing({ key, commandId: identity });

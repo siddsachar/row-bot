@@ -1,7 +1,8 @@
 /**
  * Knowledge › Documents (C1): the library's home. The drop zone and what
  * reads the files, the uploads being added, the reviewed start, each
- * document's state with Retry and Remove on its row, and Remove all. The
+ * document's state with Retry and Remove on its row, and, while Scope is
+ * Everything, Remove all. The
  * panels are the ones Settings used; this view owns their wiring.
  */
 import {
@@ -123,9 +124,9 @@ function DocumentsIntro() {
   return (
     <div className="knowledge-documents-intro">
       <p>
-        Give Row-Bot whole books, manuals and reports. It reads every page on
-        your computer, writes a summary you can check, links what it learns to
-        your memory, and cites the page when it answers.
+        Give Row-Bot whole books, manuals and reports. It reads every page,
+        writes a summary you can check, links what it learns to your memory, and
+        cites the page when it answers.
       </p>
       <ul aria-label="Ways to use documents">
         <li>
@@ -557,7 +558,8 @@ export default function KnowledgeDocuments({
           />
         </div>
       </div>
-      {removals && !empty && (
+      {/* It removes the whole library's, so it never sits under one project's or General's. */}
+      {removals && !empty && !scope && (
         <div className="knowledge-documents-foot">
           <Button
             variant="ghost"

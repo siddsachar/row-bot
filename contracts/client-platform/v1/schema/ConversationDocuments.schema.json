@@ -1,0 +1,81 @@
+{
+  "$defs": {
+    "ConversationDocument": {
+      "additionalProperties": false,
+      "description": "A document from Knowledge a chat is pointed at (5.6 H3); its ``documents`` search reads only those.",
+      "properties": {
+        "id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9:_-]+$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 256,
+          "title": "Name",
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "ready",
+            "reading",
+            "waiting",
+            "failed"
+          ],
+          "title": "State",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "state"
+      ],
+      "title": "ConversationDocument",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "all": {
+      "title": "All",
+      "type": "boolean"
+    },
+    "conversation_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9:_-]+$",
+      "title": "Conversation Id",
+      "type": "string"
+    },
+    "items": {
+      "items": {
+        "$ref": "#/$defs/ConversationDocument"
+      },
+      "maxItems": 20,
+      "title": "Items",
+      "type": "array"
+    },
+    "limit": {
+      "maximum": 20,
+      "minimum": 1,
+      "title": "Limit",
+      "type": "integer"
+    },
+    "schema_version": {
+      "const": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema_version",
+    "conversation_id",
+    "all",
+    "items",
+    "limit"
+  ],
+  "title": "ConversationDocuments",
+  "type": "object"
+}

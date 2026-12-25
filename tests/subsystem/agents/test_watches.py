@@ -424,6 +424,24 @@ def test_a_judged_watch_asks_the_chats_model_and_a_no_change_check_never_reaches
     assert threads.get_latest_checkpoint_messages(thread), "its own check turn stays in its hidden thread only"
 
 
+def test_a_judged_check_searches_what_its_chat_is_about_now(waits, platform, monkeypatch):  # noqa: F811
+    from row_bot import conversation_documents
+
+    platform.stream_factory = Recording().stream
+    judge = Judge(monkeypatch, waits, "Nothing new.\nNO_CHANGE", "Nothing new.\nNO_CHANGE")
+    conversation_documents.point_at(CHAT, [], all_documents=True)
+    _set(kind="watch", label="the contract", question="Does the contract still renew in March?", every_minutes=15)
+    record = _only(waits)
+    _tick(waits, platform, record["next_at"])
+    thread = judge.seen[0]["config"]["configurable"]["thread_id"]
+    assert conversation_documents.picks(thread) == conversation_documents.picks(CHAT) != []
+
+    conversation_documents.point_at(CHAT, [])
+    _tick(waits, platform, record["next_at"] + 900)
+    assert judge.seen[1]["config"]["configurable"]["thread_id"] == thread
+    assert conversation_documents.picks(thread) == []
+
+
 def test_a_judged_watch_shows_what_its_checks_used(waits, platform, monkeypatch):  # noqa: F811
     from row_bot.prompt_cache import ModelUsage
     from row_bot.providers.usage_ledger import UsageRecord, record_model_usage

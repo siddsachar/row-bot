@@ -59,6 +59,11 @@ import {
   type MenuAction,
 } from '../../ui/primitives';
 import ResourceSetup from './ResourceSetup';
+import {
+  ChatDocumentChips,
+  useChatDocuments,
+  useDocumentMentions,
+} from '../knowledge/ChatDocuments';
 import PhoneNotices from './PhoneNotices';
 export { MediaPreview as Media } from './MediaPreview';
 import ComposerControls from './ComposerControls';
@@ -954,6 +959,17 @@ export default function Conversation({
   const touchFirst = useTouchFirst();
   const slashPaletteRef = useRef<SlashPaletteHandle>(null);
   const mentionPaletteRef = useRef<SlashPaletteHandle>(null);
+  const chatDocuments = useChatDocuments(id);
+  const aboutDocuments = Boolean(
+    chatDocuments && (chatDocuments.all || chatDocuments.items.length),
+  );
+  const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  const documentMentions = useDocumentMentions(
+    id,
+    mentionQuery,
+    chatDocuments,
+    setError,
+  );
   // Keep going (5.6 K1): the ∞ switch makes the next message the aim; while a
   // run goes on its row shows instead.
   const [keepGoing, setKeepGoing] = useState(false);
@@ -2894,14 +2910,20 @@ export default function Conversation({
     });
     composerRef.current?.focus();
   }
-  function setup(opener?: HTMLElement | null) {
+  function setup(opener?: HTMLElement | null, documents = false) {
     overlay.open({
       // Opened from a menu item that disappears: return focus to its trigger.
       returnFocusTo: opener,
       title: 'Add resource',
       description:
-        'Create or add a design or coding workspace to this conversation.',
-      content: <ResourceSetup conversationId={id} onPanel={onPanel} />,
+        'Create or add a design or code folder, or ask about a document.',
+      content: (
+        <ResourceSetup
+          conversationId={id}
+          onPanel={onPanel}
+          startWithDocuments={documents}
+        />
+      ),
     });
   }
   function manageConversation() {
@@ -4052,6 +4074,7 @@ export default function Conversation({
             resource.binding.binding_id,
           ),
       })),
+    ...documentMentions,
     {
       id: 'file',
       group: 'Files',
@@ -4281,7 +4304,8 @@ export default function Conversation({
       onError={setError}
       onAttach={(picker) => void attach(picker)}
       attachDisabled={busy}
-      onAddResource={setup}
+      onAddResource={(opener) => setup(opener)}
+      onAddDocument={(opener) => setup(opener, true)}
       modelPickerOpen={modelPickerOpen}
       onModelPickerOpenChange={setModelPickerOpen}
       singleLine={singleLine}
@@ -5041,6 +5065,7 @@ export default function Conversation({
                 </div>
               )}
               {((!!resources.length && !phone) ||
+                aboutDocuments ||
                 !!draft.attachments.length ||
                 !!pendingUploads.length ||
                 (singleLine && needsModel) ||
@@ -5063,6 +5088,13 @@ export default function Conversation({
                       resources={resources}
                       selected={targetSelection[id] ?? defaultTargetIds}
                       onChange={chooseTarget}
+                    />
+                  )}
+                  {aboutDocuments && chatDocuments && (
+                    <ChatDocumentChips
+                      conversation={id}
+                      list={chatDocuments}
+                      onError={setError}
                     />
                   )}
                   <ComposerAttachments
@@ -5305,6 +5337,7 @@ export default function Conversation({
                 text={draft.text}
                 cursor={composerCursor}
                 items={mentionItems}
+                onQuery={setMentionQuery}
                 disabled={busy || composerBusy}
                 inputRef={composerRef}
                 onConsume={(token, replacement) =>
