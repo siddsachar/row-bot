@@ -435,7 +435,7 @@ def identity(cfg: dict) -> dict | None:
     app = apps.match(refs) or (reviewed[0] if reviewed else None)
     if app is None:
         return None
-    return app.ref(verified=bool(reviewed and reviewed[0] is app) or apps.verified(app, [ref for ref in refs if "{" not in ref]))
+    return app.ref(verified=bool(reviewed and reviewed[0] == app) or apps.verified(app, [ref for ref in refs if "{" not in ref]))
 
 
 def _app(refs: list[str]) -> dict | None:

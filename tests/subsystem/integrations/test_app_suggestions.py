@@ -1,5 +1,6 @@
 """The agent's app suggestions: the local catalogs only, catalog ids only, never an install. Whatever
 asked for them (a person, a web page, a tool result), the card shows each app as the catalog knows it."""
+import functools
 import json
 
 import pytest
@@ -293,3 +294,42 @@ def test_an_app_the_person_added_is_found_by_its_name_in_a_sentence(local, monke
     # An app of the directory named beside it still answers alone.
     answer = json.loads(suggest_apps("send what Voice Lab says to Notion", changes=True))
     assert answer["names"] == ["Notion"]
+
+
+@pytest.fixture
+def another_copy(monkeypatch):
+    """What was worked out from the directory comes from one copy of it, and the directory itself is now another."""
+    from row_bot.integrations import apps
+
+    def swap():
+        apps._name_index(), apps._blanks()
+        monkeypatch.setattr(apps, "catalog", functools.cache(apps.catalog.__wrapped__))
+    yield swap
+    apps.way_at.cache_clear()
+
+
+def test_a_named_app_is_offered_whichever_copy_of_the_directory_its_name_came_from(local, monkeypatch, another_copy):
+    """Two threads could each keep a copy: "connect Notion" said no app, "connect Slack" offered only its channel."""
+    monkeypatch.setattr("row_bot.application.channel_controls.read_channels", lambda **_: {"items": [
+        {"channel_id": "slack", "display_name": "Slack", "configured": False, "running": False, "source": {"kind": "builtin"}}]})
+    from row_bot.integrations import builtin
+    builtin.rows()
+    before = [json.loads(suggest_apps(need))["names"] for need in ("connect Notion", "connect Slack")]
+    another_copy()
+    assert [json.loads(suggest_apps(need))["names"] for need in ("connect Notion", "connect Slack")] == before
+    assert before == [["Notion"], ["Slack", "Slack channel"]]
+
+
+def test_a_connection_is_the_same_app_whichever_copy_of_the_directory_is_read(local, another_copy):
+    from row_bot.integrations import apps
+    # JFrog's own Registry record, with its blank still to fill: the person's to fill, never "a customer's server".
+    theirs = {"url": "https://{platform}.jfrog.io/mcp", "source": {"marketplace": "official", "registry_name": "io.github.jfrog/jfrog-mcp-server"}}
+    config.CONFIG_PATH.write_text(json.dumps({"version": 1, "enabled": True, "servers": {"My notes": {
+        "transport": "streamable_http", "url": "https://mcp.notion.com/mcp", "enabled": False}}}))  # Added by its address.
+    config._config_cache = None
+    facts.invalidate()
+    added = next(row["id"] for row in facts.inventory()[0] if row["name"] == "My notes")
+    assert api.app_ways(apps.catalog()[0]["notion"])[0]["id"] == added
+    another_copy()
+    assert not apps.customers_own(theirs)
+    assert api.app_ways(apps.catalog()[0]["notion"])[0]["id"] == added  # Never offered to add once more.
