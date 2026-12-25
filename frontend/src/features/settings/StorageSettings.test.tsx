@@ -519,7 +519,7 @@ it('leaves an earlier index with a last text out of Delete all, and says so befo
     within(row).getByRole('button', { name: 'Delete the copy now' }),
   );
   expect(row).toHaveTextContent(
-    'Delete this earlier search index (3 MB) now? It may be the only place that has this text. You can’t get it back after this.',
+    'Delete this earlier search index (3 MB) now? It may be the only place that has this text. It can also have text of documents you removed. You can’t get it back after this.',
   );
   await user.click(
     within(row).getByRole('button', { name: 'Delete the copy' }),

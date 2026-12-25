@@ -62,9 +62,10 @@ one chat can run a whole project.
   30 days later, and the copy in your wiki vault unless you edited it. **This also covers documents you removed before
   this update**: earlier versions kept those copies for good, and now their 30 days start when you update. A damaged
   list of your documents that Row-Bot set aside goes the same way, and so does an earlier search index, unless it has
-  the last text of a document you didn't remove: that one stays, and rebuilding the document index brings back the
-  documents it can. To keep a file, copy it somewhere else within those 30 days; to delete copies sooner, use
-  Settings › Storage.
+  the last text of a document you didn't remove. That one stays until you delete it in Settings › Storage, and until
+  then it can also have text of documents you did remove. Rebuilding the document index brings back the documents it
+  can; once they are all back, the old index goes after 30 days too. To keep a file, copy it somewhere else within
+  those 30 days; to delete copies sooner, use Settings › Storage.
 - **Removed documents stay out of search** - with the wiki vault on, rebuilding the document index could bring back
   documents you had removed, or keep one you removed afterwards. If you use the wiki vault and rebuilt the document
   index before 5.6, rebuild it once more: documents you removed since then leave search.

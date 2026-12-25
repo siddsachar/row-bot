@@ -856,7 +856,8 @@ function RemovedCopies({
             ? 'this copy'
             : `all ${going} copies`}{' '}
         ({diskWords(size)}) now?{' '}
-        {lastText && 'It may be the only place that has this text. '}
+        {lastText &&
+          'It may be the only place that has this text. It can also have text of documents you removed. '}
         You can’t get {one ? 'it' : 'them'} back after this.
       </span>
       <Button variant="ghost" onClick={() => setAsked('')}>
