@@ -320,7 +320,12 @@ test('turning incognito on for an existing chat says what stays and links to Kno
     .filter({ hasText: 'Memories already saved from this chat stay.' })
     .getByRole('button', { name: 'Review in Knowledge' })
     .click();
-  await expect(page).toHaveURL(/\/app-v2\/settings\/knowledge/);
+  await expect(page).toHaveURL(/\/app-v2\/?\?tab=knowledge$/);
+  await expect(
+    page
+      .getByRole('radiogroup', { name: 'Knowledge view' })
+      .getByRole('radio', { name: 'Memories' }),
+  ).toBeChecked();
 });
 
 test('in an incognito chat Row-Bot asks before it saves to memory, with the exact text', async ({

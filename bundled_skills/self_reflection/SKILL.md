@@ -44,7 +44,7 @@ When the user asks you to review your memories, check what you know, clean up yo
 5. **Systematic Sweep** - Use `search_memory` with broad category queries such as person, preference, fact, event, project, and place. Use `explore_connections` to visualize relationships and spot gaps.
 6. **Review Quality** - Look for duplicates, stale entries, user-only connections, and missing links.
 7. **Fix With Consent** - Update or `link_memories` during the audit when the user has confirmed the correction. Confirm each change.
-8. **Rebuild After Cleanup** - After bulk updates, tell the person they can rebuild the wiki vault in Settings › Knowledge.
+8. **Rebuild After Cleanup** - After bulk updates, tell the person they can rebuild the wiki vault in Settings › Memory & documents.
 9. **Summarize** - After the audit, give a brief count of memories reviewed, updated, and linked, and flag anything that needs the user's input.
 
 ## Ongoing Awareness

@@ -2,7 +2,7 @@
  * Knowledge › Documents (C1): the library's home. The drop zone and what
  * reads the files, the uploads being added, the reviewed start, each
  * document's state with Retry and Remove on its row, and Remove all. The
- * panels are the ones Settings › Documents used; this view owns their wiring.
+ * panels are the ones Settings used; this view owns their wiring.
  */
 import {
   useCallback,

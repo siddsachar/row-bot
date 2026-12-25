@@ -76,8 +76,8 @@ it('starts with recent conversations and commands, then ranks one search across 
   expect(screen.getByRole('option', { name: 'New chat' })).toBeVisible();
 
   fireEvent.change(field(), { target: { value: 'Open Knowledge settings' } });
-  // A former page name still reaches its new page (Knowledge → Memory) first.
-  expect(options()[0]).toHaveAccessibleName(/^Memory settings/);
+  // A former page name still reaches its new page (Knowledge → Memory & documents) first.
+  expect(options()[0]).toHaveAccessibleName(/^Memory & documents settings/);
   expect(field()).toHaveAttribute('aria-activedescendant', options()[0].id);
   fireEvent.keyDown(field(), { key: 'Enter' });
   expect(onOpenSetting).toHaveBeenCalledWith('/settings/knowledge');

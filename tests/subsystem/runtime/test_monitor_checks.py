@@ -300,7 +300,7 @@ def test_each_kept_warning_or_error_carries_its_one_fix(profile, monkeypatch):
                   "name": "Main model"},
         "tunnel": {"kind": "open", "href": "/settings/access#tunnel", "target": None, "name": "Public link"},
         "wiki-vault": {"kind": "open", "href": "/settings/knowledge#wiki-vault", "target": None,
-                       "name": "Wiki vault"},
+                       "name": "Markdown copy"},
         "disk": {"kind": "check_again", "href": None, "target": None, "name": "Disk"},
         "tools": None,
         "gmail-oauth": {"kind": "reconnect_account", "href": "/settings/apps/google", "target": "google",

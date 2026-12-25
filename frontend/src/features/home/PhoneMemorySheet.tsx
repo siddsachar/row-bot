@@ -174,7 +174,8 @@ export default function PhoneMemorySheet({
               : 'General memory'}
           {value.updated_at && (
             <>
-              , updated <When value={value.updated_at} />
+              {value.project_ids === null ? '. Updated ' : ', updated '}
+              <When value={value.updated_at} />
             </>
           )}
           .

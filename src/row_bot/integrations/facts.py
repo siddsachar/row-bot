@@ -28,6 +28,7 @@ BLOCKING = {
     "sign_in_required": ("needs_sign_in", "sign_in"),
     "expired": ("needs_sign_in", "sign_in"),
     "key_required": ("needs_key", "add_key"),
+    "key_refused": ("needs_key", "add_key"),
     "inputs_required": ("needs_setup", "continue_setup"),
     "tools_changed": ("attention", "fix"),
     "connection_failed": ("attention", "fix"),
@@ -56,6 +57,7 @@ _MESSAGES = {
     "auth_unsupported": "This authentication method is not supported. Review the publisher setup requirements.",
     "sign_in_required": "Connect the account for this connection before testing its tools.",
     "expired": "The saved sign-in no longer works. Sign in again.",
+    "key_refused": "The saved key isn't accepted. Add a new one.",
     "key_required": "Connect the account for this connection before testing its tools.",
     "inputs_required": "Add the settings this connection needs.",
     "connection_failed": "The connection failed or its cleanup needs attention.",
@@ -89,7 +91,8 @@ def status(kind: str, lifecycle: str, blockers: list[dict]) -> dict:
         readiness, action = None, "delete_data"
     else:
         readiness, action = "ready", "turn_on" if lifecycle == "off" else "try"
-    label = "Sign in again" if blocking and blocking[0]["code"] == "expired" else LABELS[action]
+    label = {"expired": "Sign in again", "key_refused": "Change key"}.get(
+        blocking[0]["code"] if blocking else "", LABELS[action])
     return {"lifecycle": lifecycle, "readiness": readiness, "blockers": blocking + [b for b in blockers if b not in blocking],
             "next_action": {"kind": action, "label": label}}
 
@@ -239,7 +242,7 @@ def mcp_blockers(setup: dict, runtime: dict, *, enabled: bool) -> list[dict]:
     elif setup["auth_mode"] in {"oauth", "api_key"} and not setup["credential_configured"]:
         found.append(blocker("sign_in_required" if setup["auth_mode"] == "oauth" else "key_required"))
     elif setup["credential_configured"] and state in _FAILED | {"disconnected"} and runtime.get("sign_in_failed"):
-        found.append(blocker("expired"))
+        found.append(blocker("key_refused" if setup["auth_mode"] == "api_key" else "expired"))
     if setup.get("inputs_missing"):
         found.append(blocker("inputs_required"))
     if state == "error" and runtime.get("tools_changed"):
@@ -432,7 +435,7 @@ def identity(cfg: dict) -> dict | None:
     app = apps.match(refs) or (reviewed[0] if reviewed else None)
     if app is None:
         return None
-    return app.ref(verified=bool(reviewed and reviewed[0] is app) or apps.verified(app, [ref for ref in refs if "{" not in ref]))
+    return app.ref(verified=bool(reviewed and reviewed[0] == app) or apps.verified(app, [ref for ref in refs if "{" not in ref]))
 
 
 def _app(refs: list[str]) -> dict | None:

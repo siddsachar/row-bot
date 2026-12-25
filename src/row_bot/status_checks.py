@@ -466,18 +466,18 @@ def check_memory_extraction() -> CheckResult:
                     return CheckResult(
                         "Knowledge", "ok",
                         f"Last: {dt.strftime('%b %d, %I:%M %p')}",
-                        settings_tab="Memory",
+                        settings_tab="Memory & documents",
                     )
                 return CheckResult(
                     "Knowledge", "warn",
                     f"Overdue — last: {dt.strftime('%b %d')}",
-                    settings_tab="Memory",
+                    settings_tab="Memory & documents",
                 )
             except (ValueError, TypeError):
-                return CheckResult("Knowledge", "ok", f"Last: {last}", settings_tab="Memory")
-        return CheckResult("Knowledge", "ok", "Not yet run", settings_tab="Memory")
+                return CheckResult("Knowledge", "ok", f"Last: {last}", settings_tab="Memory & documents")
+        return CheckResult("Knowledge", "ok", "Not yet run", settings_tab="Memory & documents")
     except Exception as exc:
-        return CheckResult("Knowledge", "error", str(exc), settings_tab="Memory")
+        return CheckResult("Knowledge", "error", str(exc), settings_tab="Memory & documents")
 
 
 def check_disk_space() -> CheckResult:
@@ -538,7 +538,7 @@ def check_dream_cycle() -> CheckResult:
         from row_bot.dream_cycle import get_dream_status
         status = get_dream_status()
         if not status.get("enabled"):
-            return CheckResult("Dream Cycle", "inactive", "Disabled", settings_tab="Memory")
+            return CheckResult("Dream Cycle", "inactive", "Disabled", settings_tab="Memory & documents")
         last = status.get("last_run")
         if last:
             try:
@@ -547,13 +547,13 @@ def check_dream_cycle() -> CheckResult:
                 return CheckResult(
                     "Dream Cycle", "ok",
                     f"{dt.strftime('%b %d, %I:%M %p')} — {summary}",
-                    settings_tab="Memory",
+                    settings_tab="Memory & documents",
                 )
             except (ValueError, TypeError):
-                return CheckResult("Dream Cycle", "ok", f"Last: {last}", settings_tab="Memory")
-        return CheckResult("Dream Cycle", "ok", "Enabled — not yet run", settings_tab="Memory")
+                return CheckResult("Dream Cycle", "ok", f"Last: {last}", settings_tab="Memory & documents")
+        return CheckResult("Dream Cycle", "ok", "Enabled — not yet run", settings_tab="Memory & documents")
     except Exception as exc:
-        return CheckResult("Dream Cycle", "error", str(exc), settings_tab="Memory")
+        return CheckResult("Dream Cycle", "error", str(exc), settings_tab="Memory & documents")
 
 
 def check_tts() -> CheckResult:
@@ -578,7 +578,7 @@ def check_wiki_vault() -> CheckResult:
     try:
         from row_bot.wiki_vault import is_enabled, get_vault_stats, check_vault_sync
         if not is_enabled():
-            return CheckResult("Wiki Vault", "inactive", "Disabled", settings_tab="Memory")
+            return CheckResult("Wiki Vault", "inactive", "Disabled", settings_tab="Memory & documents")
         stats = get_vault_stats()
         articles = stats.get("articles", 0)
         # Check for out-of-sync vault files
@@ -591,15 +591,15 @@ def check_wiki_vault() -> CheckResult:
             return CheckResult(
                 "Wiki Vault", "warn",
                 f"{articles} article{'s' if articles != 1 else ''} · {count} edited in vault",
-                settings_tab="Memory",
+                settings_tab="Memory & documents",
             )
         return CheckResult(
             "Wiki Vault", "ok",
             f"{articles} article{'s' if articles != 1 else ''}",
-            settings_tab="Memory",
+            settings_tab="Memory & documents",
         )
     except Exception as exc:
-        return CheckResult("Wiki Vault", "error", str(exc), settings_tab="Memory")
+        return CheckResult("Wiki Vault", "error", str(exc), settings_tab="Memory & documents")
 
 
 def check_document_store() -> CheckResult:
@@ -625,7 +625,7 @@ def check_document_store() -> CheckResult:
                 "Documents",
                 "error",
                 f"Queue database needs repair · {queue_health.get('error') or 'integrity check failed'}",
-                settings_tab="Documents",
+                settings_tab="Memory & documents",
             )
         partial = int(vector_status.get("partial_documents") or 0)
         interrupted = partial + (
@@ -644,32 +644,32 @@ def check_document_store() -> CheckResult:
                 "warn",
                 f"{label} · {interrupted} interrupted item{'s' if interrupted != 1 else ''} need recovery",
                 # Only the index is behind: its Rebuild is beside the search model, not in the library.
-                settings_tab=SEARCH_MODEL_PAGE[1] if interrupted == partial else "Documents",
+                settings_tab=SEARCH_MODEL_PAGE[1] if interrupted == partial else "Memory & documents",
             )
         if paused and remaining:
             return CheckResult(
                 "Documents",
                 "warn",
                 f"{label} · queue paused · {remaining} remaining",
-                settings_tab="Documents",
+                settings_tab="Memory & documents",
             )
         if remaining:
             return CheckResult(
                 "Documents",
                 "ok",
                 f"{label} · {remaining} processing",
-                settings_tab="Documents",
+                settings_tab="Memory & documents",
             )
         if stale:
             return CheckResult("Documents", "warn", f"{label} · rebuild recommended",
                                settings_tab=SEARCH_MODEL_PAGE[1])
         if doc_count:
-            return CheckResult("Documents", "ok", label, settings_tab="Documents")
+            return CheckResult("Documents", "ok", label, settings_tab="Memory & documents")
         if exists:
-            return CheckResult("Documents", "ok", "Index ready · no docs", settings_tab="Documents")
-        return CheckResult("Documents", "ok", "No documents indexed", settings_tab="Documents")
+            return CheckResult("Documents", "ok", "Index ready · no docs", settings_tab="Memory & documents")
+        return CheckResult("Documents", "ok", "No documents indexed", settings_tab="Memory & documents")
     except Exception as exc:
-        return CheckResult("Documents", "error", str(exc), settings_tab="Documents")
+        return CheckResult("Documents", "error", str(exc), settings_tab="Memory & documents")
 
 
 def check_network() -> CheckResult:

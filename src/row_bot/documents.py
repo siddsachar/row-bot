@@ -1155,7 +1155,7 @@ class DocumentRebuildRefused(ValueError):
         names = sorted({_short_name(name) for name in missing}, key=str.casefold)
         if not vault_found:
             self.detail = "Row-Bot can't find your wiki vault's folder, so search was left as it was."
-            self.fix = "Connect its drive, or choose the folder again in Settings › Memory."
+            self.fix = "Connect its drive, or choose the folder again in Settings › Memory & documents."
         elif not names:
             self.detail = "The wiki vault has no copies Row-Bot can read, so search was left as it was."
             self.fix = "Put readable copies back in the vault's raw folder, then rebuild."

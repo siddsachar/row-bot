@@ -116,6 +116,33 @@ def test_a_self_contained_package_is_locked_installed_exactly_and_bound_to_its_c
     assert len(calls) == 2  # Acceptance never downloads again.
 
 
+def test_a_removed_apps_package_folder_goes_unless_another_connection_starts_from_it(data, tools, monkeypatch):
+    self_contained(monkeypatch)
+    made = [packages.inspect("owner", NPM, packages.resolve(NPM))["preview_id"] for _ in range(2)]
+    folders = [data / "mcp_packages" / name for name in made]
+    packages.forget(made[0], [{"managed_launch": {"id": made[0]}}])
+    assert folders[0].is_dir()
+    packages.forget(made[0], [{"managed_launch": {"id": made[1]}}, {"url": "https://example.test/mcp"}])
+    assert not folders[0].exists() and (folders[1] / "main.js").is_file()
+    assert [path.name for path in (data / "mcp_packages").iterdir()] == [made[1]]  # No half-deleted rest either.
+    for other in ("", "..", "../mcp_servers", made[0]):  # Not a package's folder, or already gone.
+        packages.forget(other, [])
+    assert folders[1].is_dir()
+
+
+def test_a_removed_apps_package_still_in_use_is_left_whole(data, tools, monkeypatch, caplog):
+    self_contained(monkeypatch)
+    made = packages.inspect("owner", NPM, packages.resolve(NPM))["preview_id"]
+
+    def in_use(path, target):
+        raise PermissionError(13, "in use")
+    waits = []
+    monkeypatch.setattr(Path, "rename", in_use)
+    monkeypatch.setattr(packages.time, "sleep", waits.append)
+    packages.forget(made, [])
+    assert (data / "mcp_packages" / made / "main.js").is_file() and len(waits) == 3 and "still in use" in caplog.text
+
+
 def test_install_scripts_are_disclosed_and_never_run_and_changed_bytes_are_refused(data, tools, monkeypatch):
     self_contained(monkeypatch, {"scripts": {"postinstall": "arbitrary-bootstrap"}})
     lock = packages.resolve(NPM)

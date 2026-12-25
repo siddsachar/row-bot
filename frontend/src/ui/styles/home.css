@@ -3181,7 +3181,7 @@
   gap: 4px;
   min-width: 0;
 }
-/* A long fix ("Open Wiki vault settings") wraps inside its tile. */
+/* A long fix ("Open Markdown copy settings") wraps inside its tile. */
 .health-tile-fix .fix-action {
   height: auto;
   padding-block: 4px;

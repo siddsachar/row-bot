@@ -45,17 +45,20 @@ def test_status_has_one_next_action_from_the_first_blocking_reason(lifecycle, co
     assert [b["code"] for b in value["blockers"]] == sorted(codes, key=lambda c: (c not in facts.BLOCKING, list(facts.BLOCKING).index(c) if c in facts.BLOCKING else 0))
 
 
-def test_refused_saved_sign_in_is_expired_without_reading_the_keychain(isolated, monkeypatch):
+@pytest.mark.parametrize(("mode", "code", "readiness", "action"), [
+    ("oauth", "expired", "needs_sign_in", {"kind": "sign_in", "label": "Sign in again"}),
+    ("api_key", "key_refused", "needs_key", {"kind": "add_key", "label": "Change key"})])
+def test_a_refused_sign_in_or_key_says_which_without_reading_the_keychain(isolated, monkeypatch, mode, code, readiness,
+                                                                          action):
     from row_bot import secret_store
     from row_bot.mcp_client import runtime
     monkeypatch.setattr(secret_store, "get_secret", lambda *a, **k: pytest.fail("a read touched the keychain"))
-    _server(tools={"catalog": {}}, enabled=True, source={"auth_mode": "api_key"},
-            auth={"mode": "api_key", "credential_ref": "a" * 32, "binding": "b" * 64, "label": "Work"})
+    _server(tools={"catalog": {}}, enabled=True, source={"auth_mode": mode},
+            auth={"mode": mode, "credential_ref": "a" * 32, "binding": "b" * 64, "label": "Work"})
     monkeypatch.setattr(runtime, "get_passive_server_statuses", lambda names: {"Work": {"status": "failed", "sign_in_failed": True}})
     row = _work()
-    assert row["setup"]["credential_configured"] and row["blockers"][0]["code"] == "expired"
-    assert row["readiness"] == "needs_sign_in"
-    assert row["next_action"] == {"kind": "sign_in", "label": "Sign in again"}
+    assert row["setup"]["credential_configured"] and row["blockers"][0]["code"] == code
+    assert (row["readiness"], row["next_action"]) == (readiness, action)
     monkeypatch.setattr(runtime, "get_passive_server_statuses", lambda names: {"Work": {"status": "failed"}})
     assert _work()["blockers"][0]["code"] == "connection_failed"
 

@@ -318,7 +318,7 @@ def test_wiki_tool_contract_and_removed_search_tool(wiki_stack: dict[str, Any]) 
     langchain_tools = tool.as_langchain_tools()
     names = {t.name for t in langchain_tools}
 
-    # Rebuilding the vault and its numbers are in Settings › Knowledge and row_bot_status 'memory' (D7).
+    # Rebuilding the vault and its numbers are in Settings › Memory & documents and row_bot_status 'memory' (D7).
     assert names == {"wiki_read", "wiki_export_conversation"}
     assert "wiki_search" not in names
     assert "Found" in tool.execute("WikiToolBob")
@@ -328,7 +328,7 @@ def test_wiki_tool_contract_and_removed_search_tool(wiki_stack: dict[str, Any]) 
 
     from row_bot.tools.row_bot_status_tool import _row_bot_status
 
-    assert "- Wiki vault: " in _row_bot_status("memory") and "(rebuilt from Settings › Knowledge)" in \
+    assert "- Wiki vault: " in _row_bot_status("memory") and "(rebuilt from Settings › Memory & documents)" in \
         _row_bot_status("memory")
 
 

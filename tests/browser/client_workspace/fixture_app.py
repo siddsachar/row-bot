@@ -4670,7 +4670,7 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         args = {"setting": "dream_window", "value": "2-6"}
         content = ("Approval: asked; approved by you\nDream cycle window set to 2:00–6:00.\n"
                    'Undo: row_bot_update_setting {"setting": "dream_window", "value": "1-5", "now": "2-6", '
-                   '"label": "Dream Cycle", "where": "Settings › Memory › Dream Cycle", '
+                   '"label": "Dream Cycle", "where": "Settings › Memory & documents › Dream Cycle", '
                    '"href": "/settings/knowledge#dream-cycle", "before": "1:00–5:00", "after": "2:00–6:00"}')
         try:
             # The change itself, saved as Settings saves it, so the card's Undo puts it back for real.
@@ -4793,7 +4793,7 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
             yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"),
                                  "tool": "row_bot_update_setting", "label": "Change the Dream Cycle hours",
                                  "description": "Dream Cycle: 1:00–5:00 → 2:00–6:00", "args": args,
-                                 "change": {"label": "Dream Cycle", "where": "Settings › Memory › Dream Cycle",
+                                 "change": {"label": "Dream Cycle", "where": "Settings › Memory & documents › Dream Cycle",
                                             "href": "/settings/knowledge#dream-cycle", "before": "1:00–5:00",
                                             "after": "2:00–6:00", "tier": "preference"}}]
         finally:
@@ -5708,14 +5708,20 @@ _KB2_MEMORIES = (
     ("preference", "Prefers seed catalogues", "Likes paper catalogues to plan with.", False, False),
     ("person", "Ana Ruiz", "Runs the allotment society.", False, True),
 )
+_KB2_DOCUMENT_PROJECTS: list = []  # The real read of documents' projects, while "unreadable" stands in for it.
 
 
 @app.post("/__kb2_fixture/knowledge/{state}")
 def kb2_knowledge(state: str, x_fixture_token: str = Header(default="")) -> dict:
+    """The state "unreadable" is "seeded" with a document's memory as well, while nobody can read which projects documents are
+    in: the server leaves it out of every project. Any other state ends that."""
     predecessor._authorize(x_fixture_token)
-    if state not in {"seeded", "removed"}:
+    if state not in {"seeded", "unreadable", "removed"}:
         raise HTTPException(status_code=422, detail="Unknown knowledge state")
     from row_bot import chat_projects
+
+    if _KB2_DOCUMENT_PROJECTS:
+        chat_projects.document_projects = _KB2_DOCUMENT_PROJECTS.pop()
     from row_bot import knowledge_graph as kg
     from row_bot.project_memory import KEY
 
@@ -5733,6 +5739,16 @@ def kb2_knowledge(state: str, x_fixture_token: str = Header(default="")) -> dict
             properties |= {"status": "needs_review", "review_reason": "Two chats named a different organiser."}
         kg.save_entity(kind, subject, description, source="manual", entity_id=f"kb2-{index}",
                        properties=properties)
+    if state == "unreadable":
+        import sqlite3
+
+        kg.save_entity("fact", "Shed key", "On the hook by the door.", source="document:kb2", entity_id="kb2-document")
+
+        def locked():
+            raise sqlite3.OperationalError("database is locked")
+
+        _KB2_DOCUMENT_PROJECTS.append(chat_projects.document_projects)
+        chat_projects.document_projects = locked
     return {"state": state, "project_id": project["id"]}
 
 
@@ -6469,7 +6485,7 @@ def p4_document_processing(x_fixture_token: str = Header(default="")) -> dict:
     def forbid(*args, **kwargs):
         raise AssertionError('Uncaptured provider construction is forbidden')
     runtime.create_chat_model = forbid
-    # Settings › Documents processes without a conversation, reading with the
+    # Knowledge › Documents processes without a conversation, reading with the
     # model picked for documents (as a person would pick it there).
     (predecessor.DATA / 'document_processing.json').write_text(
         json.dumps({'model': 'model:openai:gpt-4o'}), encoding='utf-8')

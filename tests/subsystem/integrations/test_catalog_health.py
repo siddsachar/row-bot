@@ -79,11 +79,20 @@ def test_a_sign_in_row_bot_does_not_offer_is_settled_until_it_could_work(monkeyp
 
 
 def test_an_app_that_answers_before_its_sign_in_is_fine_where_row_bot_can_start_one():
-    assert drift({**GOOD, "status": 200}) == []
-    only_recognised = apps.Way(**{**WAY.__dict__, "endpoint": "https://mcp.example.com/new", "also": (URL,)})
-    ((level, what),) = drift({**GOOD, "status": 200}, way=only_recognised)
+    seen = {**GOOD, "status": 200}
+    assert drift(seen) == []
+    ((level, what),) = drift(seen, seen, way=COMMUNITY)  # Told again though it was accepted: its Connect can't work.
     assert level == "change" and "no reviewed way that signs in" in what
-    assert drift({**GOOD, "status": 200}, way=COMMUNITY)[0][0] == "change"
+
+
+def test_a_recognised_address_that_answers_openly_is_told_once():
+    """Apify's addresses with only public tools ask for no sign-in; the app connects at its reviewed one."""
+    recognised = apps.Way(**{**WAY.__dict__, "endpoint": "https://mcp.example.com/new", "also": (URL,)})
+    openly = {"status": 200, "issuer": "", "cimd": False, "dcr": False, "scopes": []}
+    for before in (None, GOOD):  # Never seen, or it asked for a sign-in until now.
+        ((level, what),) = drift(openly, before, way=recognised)
+        assert level == "look" and "without a sign-in" in what
+    assert drift(openly, openly, way=recognised) == []
 
 
 def test_only_an_official_way_turns_the_run_red():

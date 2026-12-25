@@ -251,7 +251,7 @@ const TILES: {
     match: (check) =>
       ['Knowledge', 'Memory Index', 'Wiki Vault', 'Documents'].includes(
         check.name,
-      ) || ['Memory', 'Documents'].includes(check.settings_tab),
+      ) || check.settings_tab === 'Memory & documents',
   },
   {
     key: 'storage',
@@ -261,10 +261,19 @@ const TILES: {
   },
 ];
 
-/** The Settings page a check's link opens, by its name ("/settings/knowledge#dream-cycle" → Memory). */
-function settingsLabel(href: string) {
+/**
+ * What a check's link says: the Settings page it opens ("/settings/knowledge#dream-cycle"
+ * → Open Memory & documents settings), or the place in Home ("/?tab=workflows" → Open Workflows).
+ */
+function checkLinkLabel(href: string) {
+  if (href.startsWith('/?')) {
+    const at = new URLSearchParams(href.slice(2));
+    const place = at.get('view') ?? at.get('tab') ?? 'home';
+    return `Open ${place[0].toUpperCase()}${place.slice(1)}`;
+  }
   const page = href.slice('/settings/'.length).split(/[/?#]/)[0];
-  return settingsLeaves.find((leaf) => leaf.id === page)?.label ?? 'the';
+  const label = settingsLeaves.find((leaf) => leaf.id === page)?.label;
+  return `Open ${label ?? 'the'} settings`;
 }
 
 const CHECK_STATUS: Record<
@@ -1493,7 +1502,7 @@ export default function MonitorHome({
                 {snapshot.dream.availability !== 'available'
                   ? availabilityCopy('Dream Cycle', snapshot.dream.availability)
                   : !snapshot.dream.enabled
-                    ? 'Dream Cycle is off (Settings › Memory).'
+                    ? 'Dream Cycle is off (Settings › Memory & documents).'
                     : `Dream Cycle ${snapshot.dream.window} · ${snapshot.dream.last_run ? `ran ${relativeTime(snapshot.dream.last_run, now)}` : 'not run yet'}`}
                 {snapshot.voice &&
                   ` · Voice replies start in ${(snapshot.voice.first_audio_p50_ms / 1000).toFixed(1)} s (9 in 10 within ${(snapshot.voice.first_audio_p90_ms / 1000).toFixed(1)} s)`}
@@ -1609,7 +1618,7 @@ export default function MonitorHome({
                       ) : (
                         href && (
                           <Link className="overview-section-link" to={href}>
-                            Open {settingsLabel(href)} settings
+                            {checkLinkLabel(href)}
                           </Link>
                         )
                       )}

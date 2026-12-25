@@ -4445,6 +4445,22 @@ def _expand_graph_recall_candidates(
             _merge_recall_candidate(result_by_id, nbr)
 
 
+def _with_room_for(wanted: Callable[[dict], bool], limit: int,
+                   accept: Callable[[dict], bool] | None) -> Callable[[dict], bool]:
+    """An ``accept`` for one step, best first: any *limit* memories, as without *wanted*, then only wanted ones. Given
+    twice the places, the step keeps the best *limit* of both, and the others can still lead to a wanted one by a link."""
+    taken = 0
+
+    def take(entity: dict) -> bool:
+        nonlocal taken
+        if accept is not None and not accept(entity):
+            return False
+        taken += 1
+        return taken <= limit or wanted(entity)
+
+    return take
+
+
 def _is_strong_lexical_seed(candidate: dict) -> bool:
     debug = candidate.get("retrieval_debug", {}) or {}
     matched_field = debug.get("matched_field", "")
@@ -4466,6 +4482,7 @@ def retrieve_memory_candidates(
     include_keyword: bool = True,
     diagnostics: dict[str, object] | None = None,
     accept: Callable[[dict], bool] | None = None,
+    wanted: Callable[[dict], bool] | None = None,
 ) -> list[dict]:
     """Retrieve recall candidates without mutating ``recalled_at``.
 
@@ -4474,7 +4491,15 @@ def retrieve_memory_candidates(
 
     A memory *accept* leaves out is left out of every step before that step keeps its best, so it never takes a
     place, and no link names it. The mean similarity is still taken over every memory.
+
+    With *wanted* (one category, say) only those are returned, and closer memories of other kinds take no place from
+    them in any step. Unlike one *accept* leaves out, another memory may still lead to a wanted one by a link.
     """
+    room = 1 if wanted is None else 2
+
+    def step_accept(limit: int) -> Callable[[dict], bool] | None:
+        return accept if wanted is None else _with_room_for(wanted, limit, accept)
+
     query = (query or "").strip()
     if not query:
         return []
@@ -4495,11 +4520,11 @@ def retrieve_memory_candidates(
         similarity: dict = {}
         seeds = semantic_search(
             query,
-            top_k=top_k,
+            top_k=top_k * room,
             threshold=threshold,
             for_auto_recall=True,
             stats=similarity,
-            accept=accept,
+            accept=step_accept(top_k),
         )
         if diagnostics is not None:
             diagnostics["semantic_status"] = "used" if seeds else "no_matches"
@@ -4542,8 +4567,9 @@ def retrieve_memory_candidates(
             _merge_recall_candidate(result_by_id, seed)
 
     if include_keyword:
+        by_words = max(10, max_results)
         try:
-            for entity in fts_search_entities(query, limit=max(10, max_results), accept=accept):
+            for entity in fts_search_entities(query, limit=by_words * room, accept=step_accept(by_words)):
                 field_score, matched_field = _field_keyword_score(entity, query)
                 bm25_score = float(entity.get("bm25_score", 0) or 0)
                 lexical_score = max(field_score, bm25_score * 0.65)
@@ -4566,7 +4592,7 @@ def retrieve_memory_candidates(
             pass
 
         try:
-            for entity in _keyword_candidate_hits(query, max(10, max_results), stamps, accept):
+            for entity in _keyword_candidate_hits(query, by_words * room, stamps, step_accept(by_words)):
                 _merge_recall_candidate(result_by_id, entity)
         except Exception:
             pass
@@ -4576,14 +4602,12 @@ def retrieve_memory_candidates(
         for candidate in result_by_id.values()
         if candidate.get("via") in {"semantic", "hybrid"} or _is_strong_lexical_seed(candidate)
     ]
-    expansion_seeds = sorted(
-        expansion_seeds,
-        key=lambda s: s.get("score", 0),
-        reverse=True,
-    )[:max(8, top_k)]
+    expansion_seeds.sort(key=lambda s: s.get("score", 0), reverse=True)
+    linked_from = max(8, top_k)
+    expansion_seeds = list(itertools.islice(filter(step_accept(linked_from), expansion_seeds), linked_from * room))
     _expand_graph_recall_candidates(result_by_id, expansion_seeds, hops=hops, stamps=stamps, accept=accept)
 
-    result = sorted(result_by_id.values(), key=lambda m: m.get("score", 0), reverse=True)
+    result = sorted(filter(wanted, result_by_id.values()), key=lambda m: m.get("score", 0), reverse=True)
     return result[:max_results]
 
 def graph_enhanced_recall(
