@@ -466,6 +466,8 @@ def identity(cfg: dict) -> dict | None:
     app = apps.match(refs) or (reviewed[0] if reviewed else None)
     if app is None:
         return None
+    if reviewed and reviewed[1].made_by:  # Known, but someone else's: whatever record it says it was added from.
+        return app.ref()
     return app.ref(verified=bool(reviewed and reviewed[0] == app) or apps.verified(app, [ref for ref in refs if "{" not in ref]))
 
 

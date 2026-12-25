@@ -284,6 +284,17 @@ def test_moved_is_a_new_name_for_the_same_kind_of_server_and_early_access_is_not
     assert [upkeep.ended({"upkeep": state}) for state in states] == [False, True, False]
 
 
+def test_someone_elses_old_server_ended_and_did_not_move_to_the_vendors(local, monkeypatch):
+    from tests.helpers.registry import use_directory
+    from tests.subsystem.mcp.test_switch_to_successor import HOSTED, OLD, acme
+    from row_bot.integrations import apps, upkeep
+    theirs = {**OLD, "lifecycle": "archived", "successor": "npm:@acme/mcp", "made_by": "Someone else"}
+    use_directory(monkeypatch, local, acme(HOSTED, theirs, {**OLD, "package": "npm:@acme/mcp", "lifecycle": "active", "successor": ""}))
+    app = apps.catalog()[0]["acme"]
+    assert upkeep.of_way(app, app.ways[1])["state"] == "archived"
+    assert upkeep.successor(app, app.ways[1]) is app.ways[2]  # Switch still leads to the vendor's own.
+
+
 def test_a_no_fixes_mark_belongs_to_an_ended_way_only(local, monkeypatch):
     from tests.helpers.registry import use_directory
     from tests.subsystem.mcp.test_switch_to_successor import HOSTED, acme

@@ -95,7 +95,7 @@ class Region:
 
 @dataclass(frozen=True)
 class Way:
-    """One of the vendor's own ways to connect, as its documentation describes it."""
+    """One of the vendor's own ways to connect, as its documentation describes it, or an ended one someone else made."""
     kind: str
     auth: str = ""
     name: str = ""  # Its own name, when the app has more than one way worth telling apart ("Zoom Team Chat").
@@ -126,6 +126,7 @@ class Way:
     successor: str = ""  # A reference to the way of the same app that replaces it.
     no_fixes: bool = False  # An ended way whose vendor says it gets no more security fixes.
     note: str = ""
+    made_by: str = ""  # Who made an ended way when it wasn't the app's vendor: it is never shown as the vendor's.
     reviewed: str = ""
 
     def addresses(self) -> tuple[str, ...]:
@@ -249,6 +250,7 @@ def _valid_ways(app: App) -> bool:
                 or (way.lead and (way.lifecycle not in ("active", "beta") or way.audience != "person"))
                 or (way.lifecycle in ENDED and not (way.successor or way.note))
                 or (way.successor and way.successor not in known - set(way.refs()))
+                or (way.made_by and (way.lifecycle not in ENDED or way.recipe or len(way.made_by) > 128))
                 or not _date(way.reviewed) or (way.since and not _date(way.since)) or len(way.note) > 256):
             return False
     return sum(way.lead for way in app.ways) <= 1
