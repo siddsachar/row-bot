@@ -57,7 +57,7 @@ def _snapshot(provider_id: str, model_id: str) -> dict:
 
 
 def test_every_preset_is_a_keyed_provider_with_its_own_key_and_billing():
-    assert len(PRESETS) == 13
+    assert len(PRESETS) == 14
     for preset in PRESETS.values():
         definition = get_provider_definition(preset.id)
         assert definition is not None and definition.display_name == preset.name
@@ -65,7 +65,7 @@ def test_every_preset_is_a_keyed_provider_with_its_own_key_and_billing():
         assert definition.base_url == preset.base_url
         assert PROVIDER_API_KEY_ENV[preset.id] == preset.key_env
         assert provider_billing(preset.id) in {"pay_per_use", "credits"}
-    assert len({preset.key_env for preset in PRESETS.values()}) == 13
+    assert len({preset.key_env for preset in PRESETS.values()}) == 14
 
 
 def test_a_keyed_preset_is_listed_among_configured_providers(monkeypatch):
@@ -163,6 +163,29 @@ def test_orcarouter_lists_the_models_it_serves_through_the_openai_api(monkeypatc
     listed = {key for key in cloud_cache if key.startswith("model:orcarouter:")}
     assert listed == {"model:orcarouter:openai/gpt-5", "model:orcarouter:anthropic/claude-sonnet-4.6"}
     assert get_provider_definition("orcarouter").risk_label == "third_party_router"
+
+
+def test_martllm_reads_its_tools_vision_and_context_fields(monkeypatch, cloud_cache):
+    # The row shape MartLLM's /v1/models answers: every row is "type": "chat", with its own flags.
+    seen = _serve(monkeypatch, "martllm", {"object": "list", "data": [
+        {"id": "google/gemini-3-flash", "object": "model", "type": "chat", "context_length": 1_000_000,
+         "supports_tools": True, "supports_vision": True, "input_modalities": ["text", "image"]},
+        {"id": "nousresearch/hermes-text", "object": "model", "type": "chat", "context_length": 131_072,
+         "supports_tools": False, "supports_vision": False, "input_modalities": ["text"]},
+        {"id": "meta-llama/llama-guard-4-12b", "object": "model", "type": "chat", "context_length": 163_840,
+         "supports_tools": False, "supports_vision": False},
+    ]})
+
+    assert models.fetch_cloud_models("martllm") == 2
+    assert seen["url"] == "https://api.martllm.com/v1/models"
+    assert seen["headers"] == {"Authorization": "Bearer martllm-key"}
+    seeing = _snapshot("martllm", "google/gemini-3-flash")
+    assert seeing["tool_calling"] is True and "image" in seeing["input_modalities"]
+    assert models.get_cloud_model_context("model:martllm:google/gemini-3-flash") == 1_000_000
+    text_only = _snapshot("martllm", "nousresearch/hermes-text")
+    assert text_only["tool_calling"] is False and "image" not in text_only["input_modalities"]
+    assert "model:martllm:meta-llama/llama-guard-4-12b" not in cloud_cache
+    assert get_provider_definition("martllm").risk_label == "third_party_router"
 
 
 def test_a_failed_list_keeps_the_saved_models(monkeypatch, cloud_cache):
