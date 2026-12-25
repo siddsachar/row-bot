@@ -339,3 +339,49 @@ def test_setups_under_way_are_read_from_the_saved_plans(chat, monkeypatch):
     assert plans.being_set_up() == {"canva"}
     assert scope.apps_to_connect("Find my designs in Canva") == [] and scope.apps_not_ready("Find my designs in Canva") == ["Canva"]
     assert scope.apps_to_connect("List the merge requests in GitLab") == ["GitLab"]
+
+
+PACKAGE = "PACKAGE THIS MESSAGE NAMES"
+ENDED = [(app, way, *way.package.split(":", 1)) for app in CATALOG.values() for way in app.ways
+         if way.package and way.lifecycle in apps.ENDED]
+OLD = [pytest.param(app, way, registry, name, id=name) for app, way, registry, name in ENDED]
+
+
+@pytest.mark.parametrize(("app", "way", "registry", "name"), OLD)
+def test_an_old_servers_package_name_brings_what_the_directory_says_of_it(chat, app, way, registry, name):
+    runs = {"npm": f"npx -y {name}@1.2.3", "pypi": f"uvx {name}==1.2.3"}[registry]
+    for message in (f"Install {name} for me.", f"What is `{name}`?", runs, json.dumps({"args": ["-y", name]}), f"add {name}."):
+        [line] = [line for line in chat(message).splitlines() if line.startswith(PACKAGE)]
+        assert line.startswith(f"{PACKAGE}: {name} is {app.name}'s old server (") and way.note.rstrip(".") in line
+        assert ("no more security fixes" in line) == way.no_fixes and f"suggest_apps with {app.name} first" in line
+
+
+@pytest.mark.parametrize(("app", "way", "registry", "name"), OLD)
+def test_only_the_exact_package_name_counts(chat, app, way, registry, name):
+    other = {"npm": "from PyPI", "pypi": "from npm"}[registry]
+    for message in (f"Install {name}-next", f"Install my-{name}", f"Open https://example.com/{name}", f"Fix src/{name}/main.py",
+                    f"Install {name} {other}", f"Install {name.rpartition('/')[2]}-server2"):
+        assert PACKAGE not in chat(message), message
+
+
+def test_a_package_the_directory_doesnt_list_as_old_changes_nothing(chat):
+    kept_up = [way.package.split(":", 1)[1] for app in CATALOG.values() for way in app.ways
+               if way.package and way.lifecycle not in apps.ENDED]
+    assert kept_up
+    for name in [*kept_up, "mcp-server-sqlite", "left-pad", "@example/mcp"]:
+        assert PACKAGE not in chat(f"Install {name} for me."), name
+
+
+def test_after_its_card_the_old_package_is_helped_with(chat):
+    app, _, _, name = ENDED[0]
+    card = ToolMessage(content=json.dumps({"names": [app.name]}), name="suggest_apps", tool_call_id="1")
+    told = chat(f"No, I still want {name}.", [HumanMessage(content=f"Install {name}"), AIMessage(content=""), card])
+    assert "help them add it" in told and "suggest_apps" not in told
+
+
+def test_a_turn_row_bot_starts_is_told_of_no_package(chat):
+    app, _, _, name = ENDED[0]
+    for var, value in ((agent._current_turn_kind_var, "workflow"), (agent._current_runtime_surface_var, "channel")):
+        token = var.set(value)
+        assert chat(f"Install {name}") == ""
+        var.reset(token)

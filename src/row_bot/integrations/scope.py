@@ -173,6 +173,23 @@ def apps_not_ready(message: str, messages: Iterable[Any] = (), conversation_id: 
     return [app.name for app in called.values() if app.id in waiting and app.name not in shown]
 
 
+def packages_ended(message: str, messages: Iterable[Any] = ()) -> list[str]:
+    """What the directory says of each ended package a person's message names, in a line for the model. Its reason is
+    the directory's own note, as search and the app's page give it."""
+    from row_bot.integrations import upkeep
+    shown, lines = _cards_shown(messages), []
+    for app, name, state in upkeep.packages_named(message):
+        lines.append(
+            f"PACKAGE THIS MESSAGE NAMES: {name} is {app.name}'s old server ({'renamed' if state['state'] == 'moved' else state['state']}). "
+            f"{state['note'].rstrip('.')}." + (" It gets no more security fixes." if state["no_fixes"] else "")
+            + (f" This chat has already shown {app.name}'s card. If the person still wants the old one, help them add it"
+               if app.name in shown else
+               f" If the person wants it set up or asks about it, tell them this in one sentence, and to set it up call suggest_apps with "
+               f"{app.name} first: its card offers the current one. Nothing needs looking up before that. If they still want the old one after "
+               "that, help them add it") + " in Settings › Apps as a custom connection; don't refuse.")
+    return lines
+
+
 def _cards_shown(messages: Iterable[Any]) -> set[str]:
     """The names on the app cards a chat has shown so far."""
     names: set[str] = set()
