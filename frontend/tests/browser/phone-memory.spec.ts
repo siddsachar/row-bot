@@ -391,7 +391,9 @@ for (const phone of PHONES)
         page.getByRole('combobox', { name: 'Read documents with' }),
       ).toBeVisible();
       // The row keeps its space inside its card.
-      const words = page.getByText('Your memories and documents');
+      const words = page.getByText('Your memories and documents', {
+        exact: true,
+      });
       const card = page.getByRole('region', { name: 'In Knowledge' });
       expect(
         (await words.boundingBox())!.y - (await card.boundingBox())!.y,
