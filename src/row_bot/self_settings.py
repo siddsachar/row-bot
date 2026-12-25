@@ -1132,6 +1132,65 @@ _TALK_WITH = _choice("voice", "runtime.talk_provider", ("runtime", "talk_provide
                      _snapshot_choices("talk_providers"), check=_cloud_key_check("listen"))
 _SPEAK_WITH = _choice("voice", "runtime.speech_output_provider", ("runtime", "speech_output_provider"),
                       _snapshot_choices("speech_output_providers"), check=_cloud_key_check("speak"))
+_NEXT_LIVE = "It's used the next time Live voice starts with OpenAI Realtime."
+
+
+def _prepare_realtime_voice(setting: Setting, value: str) -> Change:
+    """The voice OpenAI Realtime speaks with in Live voice (Settings › Voice › Live voice)."""
+    choices = _snapshot_choices("realtime_voice_options")()
+    key = _pick(value, choices)
+    if key is None:
+        raise SettingRefused(f"'{value}' isn't one of OpenAI Realtime's voices. Use one of: "
+                             f"{', '.join(choices.values())}.")
+    saved = _checked("voice", "runtime.realtime_voice", key, f"Realtime voice can't be {choices[key]} here.")
+
+    def apply() -> str:
+        _save("voice", "runtime.realtime_voice", saved)
+        return f"Realtime voice is now {choices[key]}. {_NEXT_LIVE}"
+
+    return _named("Realtime voice", _change(setting, _realtime_voice_now(), Value(key, choices[key]), apply,
+                                            title="Change Realtime voice",
+                                            cancelled="Realtime voice wasn't changed."))
+
+
+def _named(label: str, change: Change) -> Change:
+    """*change* called by its own control's name (Live voice's row holds two: Realtime voice and Realtime model)."""
+    from dataclasses import replace
+
+    words = f"{change.before.words} → {change.after.words}" if change.before is not None else change.after.words
+    return replace(change, label=label, description=f"{label}: {words}")
+
+
+def _realtime_voice_now() -> Value:
+    current = str(_field_now("voice", "runtime", "realtime_voice"))
+    return Value(current, _snapshot_choices("realtime_voice_options")().get(current, current))
+
+
+_REALTIME_DEFAULT = "gpt-realtime-2"
+
+
+def _prepare_realtime_model(setting: Setting, value: str) -> Change:
+    """OpenAI Realtime's model in Live voice: a gpt-realtime model name, as Settings' Realtime model takes."""
+    text = value.strip()
+    model = _REALTIME_DEFAULT if text.lower() in {"default", "the default", "reset"} else text
+    saved = _checked("voice", "runtime.realtime_model", model,
+                     f"'{value}' isn't a gpt-realtime model. Use a name like {_REALTIME_DEFAULT} (the default) or "
+                     "gpt-realtime-mini.")
+
+    def apply() -> str:
+        _save("voice", "runtime.realtime_model", saved)
+        return f"Realtime model is now {saved}. {_NEXT_LIVE}"
+
+    return _named("Realtime model", _change(setting, _realtime_model_now(), Value(str(saved), str(saved)), apply,
+                                            title="Change Realtime model",
+                                            cancelled="Realtime model wasn't changed."))
+
+
+def _realtime_model_now() -> Value:
+    current = str(_field_now("voice", "runtime", "realtime_model") or _REALTIME_DEFAULT)
+    return Value(current, current)
+
+
 _READ_ALOUD_VOICE = _choice("voice", "tts.voice", ("tts", "voice"), _snapshot_choices("tts_voice_options"))
 _LANGUAGE = _choice("voice", "runtime.speech_language", ("runtime", "speech_language"), _languages)
 _PAUSE = _choice("voice", "runtime.turn_eagerness", ("runtime", "turn_eagerness"),
@@ -1827,6 +1886,12 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("speak_with", "Speak with", "voice", "Voice", "runtime.speech_output_provider", "preference",
             "who speaks Row-Bot's replies: 'Local' (Kokoro) or a cloud voice whose key is saved",
             _SPEAK_WITH[0], _SPEAK_WITH[1]),
+    Setting("realtime_voice", "Live voice", "voice", "Voice", "live-voice", "preference",
+            "the voice OpenAI Realtime speaks with in Live voice (e.g. 'Marin', 'Cedar')",
+            _prepare_realtime_voice, _realtime_voice_now),
+    Setting("realtime_model", "Live voice", "voice", "Voice", "live-voice", "preference",
+            "OpenAI Realtime's model in Live voice: a gpt-realtime model name, or 'default' (gpt-realtime-2)",
+            _prepare_realtime_model, _realtime_model_now),
     Setting("read_aloud_voice", "Read aloud", "voice", "Voice", "read-aloud", "preference",
             "one of Row-Bot's own voices (row_bot_status 'voice' names the one in use)",
             _READ_ALOUD_VOICE[0], _READ_ALOUD_VOICE[1]),

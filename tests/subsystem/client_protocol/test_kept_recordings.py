@@ -278,3 +278,173 @@ def test_a_recording_doesnt_start_when_the_disk_couldnt_hold_it(chat, monkeypatc
     with pytest.raises(recordings.RecordingError, match="There isn't room on the disk to record. .*50 MB free"):
         _start(chat)
     assert recordings.list_recordings(chat) == []
+
+
+# ── Beside deleting a chat's file, with its Undo ────────────────────────────
+
+
+@pytest.fixture
+def files(monkeypatch):
+    """Deleting a chat's file, with no timer running."""
+    from row_bot import chat_file_delete
+
+    monkeypatch.setattr(chat_file_delete, "_schedule", lambda delay=600.0: None)
+    monkeypatch.setattr(chat_file_delete, "_SEEN", {})
+    return chat_file_delete
+
+
+def _saved(chat: str, parts: int = 1):
+    record, captures = _start(chat)
+    first = recordings.working_path(record)
+    captures[0].parts = [first, *(first.with_name(f"{first.stem}-{n}.mp4") for n in range(2, parts + 1))]
+    for number, part in enumerate(captures[0].parts[1:], start=2):
+        part.write_bytes(_MP4 + bytes([number]))
+    recordings.stop(record.recording_id, by="you")
+    return record
+
+
+def _listed(chat: str) -> list[str]:
+    from row_bot.application.attachments import list_conversation_files
+
+    return sorted(item["name"] for item in list_conversation_files(chat))
+
+
+def test_a_video_the_person_deleted_is_never_one_that_is_kept_and_undo_brings_its_card_back(chat, files, monkeypatch):
+    record = _saved(chat, parts=2)
+    refs = [record.media_ref, *record.later_parts]
+    held = files.delete(refs[1], chat)
+    recordings.working_path(record).write_bytes(_MP4)  # Left behind: it was open elsewhere when it was saved.
+
+    for _start_up in range(2):
+        view = recordings.view(recordings.get(record.recording_id))
+        assert (view["problem"], view["kept_in"], view["kept_bytes"]) == ("deleted", "", 0)
+        assert "kept on this computer" not in recordings.summary(recordings.get(record.recording_id))
+        with pytest.raises(recordings.SaveAgainError, match="not_kept"):
+            recordings.save_again(record.recording_id)
+        files.resume()
+        _restart()
+        assert not recordings.working_path(record).exists(), "a deleted video leaves no copy"
+
+    files.undo(held["hold_id"], chat)
+    view = recordings.view(recordings.get(record.recording_id))
+    assert (view["status"], view["problem"], view["kept_in"]) == ("saved", "", "")
+    assert [view["media_ref"], *view["later_parts"]] == refs
+
+    files.delete(refs[0], chat)
+    monkeypatch.setattr(files, "UNDO_SECONDS", -1.0)  # Its ten minutes are over.
+    files.resume()
+    _restart()
+    view = recordings.view(recordings.get(record.recording_id))
+    assert (view["problem"], view["media_ref"], view["kept_in"], _listed(chat)) == ("deleted", None, "", [])
+
+
+@pytest.mark.parametrize("crash_between", [False, True])
+def test_start_up_finishes_a_delete_cut_short_and_keeps_a_recording_cut_short(chat, files, broken, monkeypatch,
+                                                                              crash_between):
+    deleted, half_moved = _saved(chat, parts=2), _saved(chat, parts=2)
+    files.delete(deleted.media_ref, chat)
+    with monkeypatch.context() as during:  # Row-Bot closes with one of the two files moved.
+        moved, real = [], files.file_replace.rename
+
+        class Closed(BaseException):
+            pass
+
+        def rename(source, target):
+            if len(moved) == 2:
+                raise Closed
+            moved.append(source)
+            real(source, target)
+
+        during.setattr(files.file_replace, "rename", rename)
+        with pytest.raises(Closed):
+            files.delete(half_moved.media_ref, chat)
+    recording, _captures = _start(chat)
+    recordings.working_path(recording).write_bytes(b"cut short")
+    recordings._RECORDS.clear()
+
+    monkeypatch.setattr(recordings, "_LOADED_ROOT", None)
+    files.resume()
+    if crash_between:
+        recordings._RECORDS.clear()
+        monkeypatch.setattr(recordings, "_LOADED_ROOT", None)
+        files.resume()
+    _restart()
+
+    assert recordings.get(deleted.recording_id).problem == "deleted"
+    assert [hold["title"] for hold in files.held(chat)] and len(files.held(chat)) == 1
+    back = recordings.get(half_moved.recording_id)
+    assert (back.status, len(_listed(chat))) == ("saved", 2)
+    kept = recordings.get(recording.recording_id)
+    assert (kept.status, kept.stopped_by, kept.problem) == ("failed", "quit", "not_saved")
+    assert [path.read_bytes() for path in recordings.kept_videos(kept)] == [b"cut short"]
+
+
+@pytest.mark.parametrize("in_chat", [1, 2])
+def test_row_bot_closing_while_a_video_goes_into_its_chat_saves_it_once_or_keeps_it_whole(chat, files, monkeypatch,
+                                                                                        in_chat):
+    from row_bot.application import attachments
+
+    real, saved = attachments.register_attachment, []
+
+    def register(*args, **fields):
+        if len(saved) == in_chat:
+            raise OSError(errno.EIO, "closed")
+        saved.append(real(*args, **fields))
+        return saved[-1]
+
+    with monkeypatch.context() as during:
+        during.setattr(attachments, "register_attachment", register)
+        during.setattr(recordings, "_take_back", lambda _refs: None)
+        during.setattr(recordings, "_ended", lambda record, _problem: record.done.set())
+        record = _saved(chat, parts=2)
+    assert len(_listed(chat)) == in_chat
+    _restart()
+
+    record = recordings.get(record.recording_id)
+    assert files.held(chat) == [] and record.stopped_by == "you"
+    if in_chat == 2:
+        assert record.status == "saved" and len(record.later_parts) == 1 and len(_listed(chat)) == 2
+        assert not recordings.working_path(record).exists()
+    else:
+        assert len(recordings.kept_videos(record)) == 2 and _listed(chat) == []
+        assert record.problem == "not_saved", "Try saving again is offered"
+
+
+def test_parts_taken_back_are_not_files_the_person_deleted(service, chat, files, monkeypatch):  # noqa: F811
+    from row_bot.application import attachments
+
+    real, saved = attachments.register_attachment, []
+
+    def second_fails(*args, **fields):
+        if saved:
+            raise OSError(errno.ENOSPC, "No space left on device")
+        saved.append(real(*args, **fields))
+        return saved[0]
+
+    monkeypatch.setattr(attachments, "register_attachment", second_fails)
+    record = _saved(chat, parts=2)
+
+    assert saved and _listed(chat) == [] and len(recordings.kept_videos(record)) == 2
+    assert files.held(chat) == [] and files.brought_back(chat) == frozenset()
+    assert recordings.view(record)["problem"] == "not_saved"
+
+
+@pytest.mark.parametrize("undo_first", [False, True])
+def test_a_chat_with_a_kept_video_and_a_deleted_file_goes_with_both(chat, files, broken, undo_first):
+    from row_bot import threads
+    from row_bot.thread_cleanup import delete_thread
+
+    deleted = _saved(chat)
+    kept, _mend = _kept(chat, broken)
+    held = files.delete(deleted.media_ref, chat)
+    assert recordings.kept_videos(kept) and recordings.get(kept.recording_id).problem == "not_saved"
+    if undo_first:
+        files.undo(held["hold_id"], chat)
+        assert recordings.kept_videos(kept), "Undo of one file leaves the kept video as it was"
+
+    assert delete_thread(chat).deleted
+    files.finish_due()  # The hold's timer comes after its chat went.
+
+    assert not recordings.working_path(kept).parent.exists()
+    assert not (threads._MEDIA_DIR / chat).exists()
+    assert files.find(held["hold_id"]) is None and recordings.list_recordings(chat) == []

@@ -229,7 +229,10 @@ def register_attachment(conversation_id: str, name: str, data: bytes,
         folder.mkdir(parents=True, exist_ok=True)
         _safe_path(media_root, folder)
         # Under the lock, so two tools finishing at once in one chat never take the same name.
-        name = _numbered(name, {str(item["name"]).casefold() for item in _named_files(conversation_id)
+        # A deleted file that Undo can still bring back keeps its name too.
+        from row_bot.chat_file_delete import held_names
+        name = _numbered(name, {str(item["name"]).casefold()
+                                for item in (*_named_files(conversation_id), *held_names(conversation_id))
                                 if not output_id or item["output_id"] != output_id})
         attachment_id = str(uuid4())
         ref = f"{conversation_id}:{attachment_id}"
@@ -563,24 +566,44 @@ def set_role(reference: str, role: str, *, output_id: str = "", version: int = 0
                            version or metadata.get("version") or 1, metadata.get("made_from") or ())
         record = {**{key: metadata[key] for key in _RECORD_KEYS}, **lineage}
         if record != metadata:
-            path = folder / f"attachment_{attachment_id}.json"
-            _safe_path(root, path)
-            before = path.stat()
-            staged = folder / f"attachment_{attachment_id}.{uuid4().hex}.part"
-            _write(root, staged, json.dumps(record).encode())
-            for attempt in range(5):  # On Windows a record open for reading refuses the replace for a moment.
-                try:
-                    os.replace(staged, path)
-                    break
-                except PermissionError:
-                    time.sleep(0.05 * (attempt + 1))
-                except OSError:
-                    break
-            if staged.exists():
-                staged.unlink(missing_ok=True)
-                raise AttachmentError("resource_unavailable")
-            os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+            _rewrite(root, folder, attachment_id, record)
         return lineage
+
+
+def _rewrite(root: Path, folder: Path, attachment_id: str, record: dict) -> None:
+    """Write a file's record again in place, its time kept."""
+    path = folder / f"attachment_{attachment_id}.json"
+    _safe_path(root, path)
+    before = path.stat()
+    staged = folder / f"attachment_{attachment_id}.{uuid4().hex}.part"
+    _write(root, staged, json.dumps(record).encode())
+    for attempt in range(5):  # On Windows a record open for reading refuses the replace for a moment.
+        try:
+            os.replace(staged, path)
+            break
+        except PermissionError:
+            time.sleep(0.05 * (attempt + 1))
+        except OSError:
+            break
+    if staged.exists():
+        staged.unlink(missing_ok=True)
+        raise AttachmentError("resource_unavailable")
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+
+def keep_names(conversation_id: str) -> None:
+    """Write down the names this chat's files are listed under, where a record says another: files saved before
+    each had its own name are numbered from the newest, so one deleted would give its name to the next."""
+    from row_bot import threads
+    with _LOCK:
+        listed = _named_files(conversation_id)
+        root = _managed_root(threads._MEDIA_DIR)
+        folder = root / conversation_id
+        for item in listed:
+            attachment_id = _reference_parts(item["attachment_ref"])[1]
+            record = _metadata(root, folder, attachment_id, item["attachment_ref"])
+            if record["name"] != item["name"]:
+                _rewrite(root, folder, attachment_id, {**record, "name": item["name"]})
 
 
 def remove_attachment(reference: str) -> bool:

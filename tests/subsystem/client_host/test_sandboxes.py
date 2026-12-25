@@ -41,8 +41,14 @@ _READY = claude_subscription.ClaudePlanStatus("ready", version="2.1.300", plan="
 
 @pytest.fixture
 def home(tmp_path, monkeypatch):
-    """A data folder of its own, outside any sandbox, with no Claude plan set up (``claude`` never runs)."""
+    """A data folder of its own, outside any sandbox, signed in to nothing, with no Claude plan set up (``claude``
+    never runs)."""
+    from row_bot import sandbox_lending
+    from row_bot.providers import config
+
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr(config, "CONFIG_PATH", tmp_path / "data" / "providers.json")  # Fixed when it was imported.
+    monkeypatch.setattr(sandbox_lending, "_TROUBLE", {})
     monkeypatch.delenv(sandboxes.SANDBOX_ENV, raising=False)
     monkeypatch.delenv(sandboxes.SANDBOX_OF_ENV, raising=False)
     monkeypatch.delenv(claude_subscription.NOT_OFFERED_ENV, raising=False)

@@ -26,6 +26,7 @@ conversation, so the chat can still show the result after a restart.
 from __future__ import annotations
 
 import contextvars
+import hashlib
 import json
 import logging
 import os
@@ -55,7 +56,7 @@ _STOPPED_BY = frozenset({"you", "agent", "limit", "size", "disk", "conversation"
 # Who started it: Row-Bot in a turn, or the person.
 StartedBy = Literal["agent", "person"]
 # Why a recording has no video, as the client words it.
-Problem = Literal["", "not_saved", "too_large", "nothing_recorded"]
+Problem = Literal["", "not_saved", "too_large", "nothing_recorded", "deleted"]
 
 KINDS = ("browser", "screen")
 # A screen recording's time limit; also the longest a browser recording Row-Bot started runs.
@@ -179,6 +180,8 @@ class Recording:
 
 _LOCK = threading.RLock()
 _RECORDS: dict[str, Recording] = {}
+# The recordings found cut short when this data folder's were read, until ``sweep_leftovers`` settles them.
+_CUT_SHORT: set[str] = set()
 # The recordings the turn's run going on here started (``run``): a run with no turn id ends exactly these.
 _RUN: contextvars.ContextVar[set[str] | None] = contextvars.ContextVar("row_bot_recordings_run", default=None)
 _LOADED_ROOT: Path | None = None
@@ -252,9 +255,10 @@ def _size(videos: list[Path]) -> int:
 
 def kept_videos(record: Recording) -> list[Path]:
     """The videos of a recording that couldn't be saved to its chat (5.6). They stay where they were recorded,
-    a restart included, until they are saved (``save_again``), the person deletes them or their chat goes."""
+    a restart included, until they are saved (``save_again``), the person deletes them or their chat goes. A saved
+    video the person deleted from the chat (``deleted``) is never one: Undo brings that back."""
 
-    return _videos(record) if record.status == "failed" else []
+    return _videos(record) if record.status == "failed" and record.problem != "deleted" else []
 
 
 def _record_path(record: Recording) -> Path:
@@ -335,6 +339,7 @@ def _ensure_loaded() -> None:
         if _LOADED_ROOT == root:
             return
         _RECORDS.clear()
+        _CUT_SHORT.clear()
         _LOADED_ROOT = root
         if not root.is_dir():
             return
@@ -347,21 +352,82 @@ def _ensure_loaded() -> None:
                 # it is kept, though a video cut short may not play.
                 record.status, record.problem = "failed", "not_saved"
                 record.stopped_by = record.stopped_by or "quit"
-                record.ended_at = record.ended_at or record.started_at
+                record.ended_at = record.ended_at or _last_written(record)
+                record.duration_seconds = record.duration_seconds or max(0.0, record.ended_at - record.started_at)
                 _keep_only_videos(record)
-                _save(record)
+                _CUT_SHORT.add(record.recording_id)  # Its record is written by ``sweep_leftovers``, once settled.
             record.done.set()
             _RECORDS[record.recording_id] = record
 
 
 def sweep_leftovers() -> int:
-    """At start-up: recordings a crash cut short are marked; what they recorded is kept."""
+    """At start-up: recordings a crash cut short are marked; what they recorded is kept. One whose video had
+    already reached its chat is saved. It runs after the deleted files' holds are resumed."""
 
     global _LOADED_ROOT
     with _LOCK:
         _LOADED_ROOT = None
         _ensure_loaded()
+        cut_short = [_RECORDS[recording_id] for recording_id in _CUT_SHORT if recording_id in _RECORDS]
+        _CUT_SHORT.clear()
+    for record in cut_short:  # Not under the lock: a chat's files are read under their own.
+        try:
+            _settle(record)
+        except Exception:  # Its video stays kept.
+            logger.warning("Could not check whether a recording was saved", exc_info=True)
+        _save(record)
+    _remove_saved_leftovers()
+    with _LOCK:
         return sum(1 for record in _RECORDS.values() if record.problem == "not_saved" and record.stopped_by == "quit")
+
+
+def _last_written(record: Recording) -> float:
+    """When a recording Row-Bot closed in the middle of last wrote to its video; when it started, with none."""
+    try:
+        return max([record.started_at, *(video.stat().st_mtime for video in _videos(record))])
+    except OSError:
+        return record.started_at
+
+
+def _part_id(record: Recording, number: int) -> str:
+    """The output one part of a recording is, among its chat's files."""
+    return record.recording_id + (f"-{number}" if number > 1 else "")
+
+
+def _settle(record: Recording) -> None:
+    """A recording Row-Bot closed on while its video went into its chat: saved when the chat has every part, byte
+    for byte; else the parts that got there are taken back, and it is kept whole."""
+    from row_bot.application.attachments import output_versions
+
+    videos = _videos(record)
+    copies: list[dict[str, Any]] = []
+    for number, video in enumerate(videos, start=1):
+        digest = hashlib.sha256(video.read_bytes()).hexdigest()
+        copy = next((file for file in output_versions(record.conversation_id, _part_id(record, number))
+                     if file["mime_type"] == "video/mp4" and file["sha256"] == digest), None)
+        if copy is not None:
+            copies.append(copy)
+    while not videos and (there := output_versions(record.conversation_id, _part_id(record, len(copies) + 1))):
+        copies.append(there[0])  # Its own files had gone already: only its record wasn't written.
+    refs = [str(copy["attachment_ref"]) for copy in copies]
+    if not refs or len(refs) < len(videos):
+        _take_back(refs)
+        return
+    with _LOCK:
+        record.media_ref, record.later_parts = refs[0], refs[1:]
+        record.mime_type, record.size_bytes = "video/mp4", sum(int(copy["size_bytes"]) for copy in copies)
+        record.status, record.problem = "saved", ""
+
+
+def _remove_saved_leftovers() -> None:
+    """Working files of recordings whose video is safe in their chat, or was deleted from it: a stop, or another
+    program holding one open, left them behind."""
+
+    for path in recordings_root().glob("*/rec-*"):
+        record = _RECORDS.get(path.name[:12])
+        if (record is not None and path != _record_path(record) and path.parent == _conversation_folder(record.conversation_id)
+                and (record.status == "saved" or record.problem == "deleted")):
+            _remove(path)
 
 
 def add_listener(callback: Callable[[], None]) -> Callable[[], None]:
@@ -482,6 +548,7 @@ def finished(record: Recording, reason: str, video: Path | None) -> None:
         record.stopped_by = record.stopped_by or _stopped_by(reason)
         record.ended_at = time.time()
         record.duration_seconds = max(0.0, record.ended_at - record.started_at)
+    _save(record)  # Closed before its video is saved, it still says how it ended.
     problem: Problem = "not_saved"
     try:
         if not videos or not videos[0].is_file() or videos[0].stat().st_size == 0:
@@ -499,11 +566,6 @@ def _ended(record: Recording, problem: Problem) -> None:
     or with a chat that was deleted meanwhile."""
 
     gone = bool(problem) and _chat_deleted(record.conversation_id)
-    if not problem or gone:
-        for path in _working_files(record):
-            _remove(path)
-    else:
-        _keep_only_videos(record)
     with _LOCK:
         record.problem = problem
         record.status = "failed" if problem else "saved"
@@ -513,7 +575,12 @@ def _ended(record: Recording, problem: Problem) -> None:
     if gone:
         _remove(_record_path(record))
     else:
-        _save(record)
+        _save(record)  # Before its files go: cut short here, nothing is lost or saved twice (``_settle``).
+    if not problem or gone:
+        for path in _working_files(record):
+            _remove(path)
+    else:
+        _keep_only_videos(record)
     record.done.set()
     _changed()
     logger.info("Recording ended (%s, %s)", record.kind, record.status)
@@ -598,6 +665,7 @@ def save_again(recording_id: str) -> Recording | None:
         elif not all(_plays(video) for video in videos):
             why = "cut_short"
         else:
+            _save(record)  # Closed before it is done, start-up settles it.
             problem = _save_videos(record, videos)
             why = problem
     except OSError:
@@ -633,7 +701,7 @@ def _save_part(record: Recording, video: Path, number: int) -> tuple[Problem, st
     try:
         saved = register_attachment(record.conversation_id, f"{name}{f'-part-{number}' if number > 1 else ''}.mp4",
                                     video.read_bytes(), role="working",
-                                    output_id=record.recording_id + (f"-{number}" if number > 1 else ""))
+                                    output_id=_part_id(record, number))
     except AttachmentError:
         return "not_saved", ""  # The conversation is gone or can't take files now.
     if saved.get("mime_type") != "video/mp4":
@@ -769,6 +837,51 @@ def latest_for(conversation_id: str, kind: Kind) -> Recording | None:
     return next((record for record in list_recordings(conversation_id) if record.kind == kind), None)
 
 
+def in_parts() -> dict[str, tuple[tuple[str, ...], ...]]:
+    """Each conversation's recordings saved in several files: the references of its parts, in order. What joins
+    them is the recording's own record, never the files' names."""
+
+    _ensure_loaded()
+    found: dict[str, tuple[tuple[str, ...], ...]] = {}
+    with _LOCK:
+        for record in _RECORDS.values():
+            if record.status == "saved" and record.media_ref and record.later_parts:
+                found[record.conversation_id] = (*found.get(record.conversation_id, ()),
+                                                 (record.media_ref, *record.later_parts))
+    return found
+
+
+def of_file(ref: str) -> Recording | None:
+    """The saved recording one of whose files this is."""
+
+    return next((record for record in list_recordings(ref.rpartition(":")[0]) if record.status == "saved"
+                 and ref and ref in (record.media_ref, *record.later_parts)), None)
+
+
+def set_deleted(recording_id: str, deleted: bool) -> None:
+    """The person deleted this recording's video, or undid it: its record keeps the files' references until they
+    are gone for good (``forget_video``)."""
+
+    record = get(recording_id)
+    if record is None or not record.media_ref:
+        return
+    with _LOCK:
+        record.status, record.problem = ("failed", "deleted") if deleted else ("saved", "")
+    _save(record)
+    _changed()
+
+
+def forget_video(recording_id: str) -> None:
+    """A deleted recording's files are gone: its record stays, for its card, without them."""
+
+    record = get(recording_id)
+    if record is None or record.problem != "deleted":
+        return
+    with _LOCK:
+        record.media_ref, record.later_parts, record.size_bytes = "", [], 0
+    _save(record)
+
+
 def _forget_old(conversation_id: str) -> None:
     finished_records = [record for record in list_recordings(conversation_id) if not record.active]
     for record in finished_records[KEEP_PER_CONVERSATION:]:
@@ -838,6 +951,7 @@ def view(record: Recording) -> dict[str, Any]:
         "later_parts": record.later_parts,
         "mime_type": record.mime_type or None,
         "size_bytes": record.size_bytes or None,
+        **({"media_ref": None, "later_parts": [], "size_bytes": None} if record.problem == "deleted" else {}),
         "problem": record.problem,
         "kept_in": display_path(kept[0].parent) if kept else "",
         "kept_bytes": _size(kept),
@@ -927,6 +1041,8 @@ def summary(record: Recording) -> str:
                 + (f" Beats: {beats}. The video tool makes scenes from them (recording={record.recording_id})."
                    if beats else f" The video tool makes a scene of each burst of what was done "
                    f"(recording={record.recording_id})." if record.actions else ""))
+    if record.problem == "deleted":
+        return f"Recording {record.recording_id}: its video was deleted."
     reason = {
         "too_large": "the video was too large to save to the chat",
         "nothing_recorded": "nothing was recorded",

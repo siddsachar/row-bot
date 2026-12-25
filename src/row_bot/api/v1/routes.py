@@ -7244,6 +7244,69 @@ def create_router(
             raise ProtocolError("not_found", 404) from None
         return await respond(request, dto.OutputPage, page)
 
+    @router.post("/conversations/{conversation_id}/files/delete-plan")
+    async def chat_file_delete_plan(conversation_id: str, request: Request) -> JSONResponse:
+        """What Delete on one tile of the chat's Files takes, or what uses it: read before the person is asked."""
+        await session(request, lane="view")
+        body = await _body(request, dto.ChatFileRef, 1024)
+        await readable_conversation(conversation_id)
+        from row_bot.chat_file_delete import DeleteError, in_use, item
+
+        def plan() -> dict | None:
+            try:
+                found = item(body.ref, conversation_id)
+            except DeleteError:
+                return None
+            return {"title": found.title[:240], "parts": found.parts, "versions": found.versions,
+                    "size_bytes": found.size_bytes, "why": in_use(found)[:600]}
+
+        planned = await call(plan)
+        if planned is None:
+            raise ProtocolError("not_found", 404)
+        return await respond(request, dto.ChatFileDeletePlan, planned)
+
+    async def _file_delete_call(method: Callable, *args: Any) -> dict:
+        from row_bot.chat_file_delete import DeleteError
+
+        def run() -> dict:
+            try:
+                return {"item": method(*args), "why": ""}
+            except DeleteError as exc:
+                return {"item": None, "why": str(exc)[:600]}
+
+        return await call(run)
+
+    @router.post("/conversations/{conversation_id}/files/delete")
+    async def chat_file_delete(conversation_id: str, request: Request) -> JSONResponse:
+        """The person deletes one tile of the chat's Files: gone in ten minutes, Undo until then."""
+        await session(request, lane="mutation")
+        body = await _body(request, dto.ChatFileRef, 1024)
+        await readable_conversation(conversation_id)
+        from row_bot.chat_file_delete import delete
+
+        return await respond(request, dto.ChatFileDeleteResult,
+                             await _file_delete_call(delete, body.ref, conversation_id))
+
+    @router.get("/deleted-files/{hold_id}")
+    async def deleted_file(hold_id: str, request: Request) -> JSONResponse:
+        """What a step deleted, for its card: no item once it can't be undone any more."""
+        await session(request, lane="view")
+        from row_bot.chat_file_delete import find, undone
+
+        item = await call(find, hold_id[:32])
+        return await respond(request, dto.ChatFileDeleteResult, {
+            "item": item, "why": "", "back": item is None and await call(undone, hold_id[:32])})
+
+    @router.post("/conversations/{conversation_id}/files/undo-delete")
+    async def chat_file_undo_delete(conversation_id: str, request: Request) -> JSONResponse:
+        await session(request, lane="mutation")
+        body = await _body(request, dto.ChatFileUndo, 1024)
+        await readable_conversation(conversation_id)
+        from row_bot.chat_file_delete import undo
+
+        return await respond(request, dto.ChatFileDeleteResult,
+                             await _file_delete_call(undo, body.hold_id, conversation_id))
+
     @router.put("/media/tags")
     async def media_tags(request: Request) -> JSONResponse:
         await session(request, lane="mutation")

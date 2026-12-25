@@ -901,6 +901,25 @@ export interface ClientTransport {
     body: Wire.UsedMemoryHoldRequest,
     signal?: AbortSignal,
   ): Promise<Wire.UsedMemoryHoldResult>;
+  planChatFileDelete?(
+    conversation: string,
+    body: Wire.ChatFileRef,
+    signal?: AbortSignal,
+  ): Promise<Wire.ChatFileDeletePlan>;
+  deleteChatFile?(
+    conversation: string,
+    body: Wire.ChatFileRef,
+    signal?: AbortSignal,
+  ): Promise<Wire.ChatFileDeleteResult>;
+  undoChatFileDelete?(
+    conversation: string,
+    body: Wire.ChatFileUndo,
+    signal?: AbortSignal,
+  ): Promise<Wire.ChatFileDeleteResult>;
+  deletedFile?(
+    hold: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.ChatFileDeleteResult>;
   forgetSavedMemory?(
     conversation: string,
     body: Wire.SavedMemoryForgetRequest,

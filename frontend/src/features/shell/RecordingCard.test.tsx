@@ -12,6 +12,7 @@ import { clientError } from '../../api/errors';
 import type { RecordingView } from '../../api/types';
 import { forgetMediaPreviews } from './MediaPreview';
 import { RecordingCard } from './RecordingCard';
+import { filesChanged } from './deleted-files';
 import { UnlistedRecordings, WorkingFilesRow, cardOf } from './TranscriptCards';
 import {
   RecordingIoContext,
@@ -367,6 +368,28 @@ it('offers only what can work: not saving a too large video again, no folder on 
     ),
   ).toBeInTheDocument();
   expect(screen.queryAllByRole('button')).toHaveLength(0);
+});
+
+it('never offers to save a video the person deleted, and shows it again after Undo', async () => {
+  const current = [
+    view({ status: 'failed', problem: 'deleted', stopped_by: 'you' }),
+  ];
+  const { container } = renderCard(io(current));
+  const card = await screen.findByRole('group', {
+    name: 'Browser recording: Deleted',
+  });
+  expect(within(card).queryAllByRole('button')).toHaveLength(0);
+  expect(within(card).queryByText(/It's kept on/)).not.toBeInTheDocument();
+
+  current[0] = view({
+    status: 'saved',
+    stopped_by: 'you',
+    media_ref: 'conversation-a:4b7c',
+    mime_type: 'video/mp4',
+    size_bytes: 3_250_000,
+  });
+  act(() => filesChanged());
+  await waitFor(() => expect(container.querySelector('video')).not.toBeNull());
 });
 
 it('never folds a kept video away among the working files', async () => {

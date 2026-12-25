@@ -34,6 +34,7 @@ import ChatConnect from '../apps/ChatConnect';
 import { ComputerUseSetupCard } from '../settings/ComputerUseSetupLater';
 import AppViewFrame from '../apps/AppViewFrame';
 import { ProcessCard } from './BackgroundProcess';
+import { DeletedFileCard } from './DeletedFile';
 import { RecordingCard } from './RecordingCard';
 import {
   RecordingIoContext,
@@ -107,6 +108,8 @@ export type TranscriptCard =
   | { kind: 'row_bot_sandbox'; sandboxId: string }
   /** What a sandbox said back to a send or answer, quoted under its name (§5). */
   | { kind: 'sandbox_reply'; callId: string; name: string; reply: string }
+  /** A chat's file a step deleted, with Undo for ten minutes (5.6). */
+  | { kind: 'deleted_file'; holdId: string; title: string }
   /** A page a step made or changed, with Open (N5). */
   | { kind: 'page'; pageId: string }
   /** An interface pinned to Home that board_show named: shown live, as on Home (generative UI). */
@@ -203,6 +206,12 @@ export function cardOf(
       kind: 'process',
       processId: value.process_id,
     } satisfies TranscriptCard;
+  if (value.kind === 'file_deleted' && value.hold_id)
+    return {
+      kind: 'deleted_file',
+      holdId: value.hold_id,
+      title: value.display_name ?? '',
+    } satisfies TranscriptCard;
   if (value.kind === 'recording' && value.recording_id)
     return {
       kind: 'recording',
@@ -277,6 +286,7 @@ export function cardOf(
 export function cardKey(card: TranscriptCard) {
   if (card.kind === 'setting') return `setting:${card.callId}`;
   if (card.kind === 'memory') return `memory:${card.callId}`;
+  if (card.kind === 'deleted_file') return `deleted_file:${card.holdId}`;
   if (card.kind === 'computer_use') return `computer_use:${card.callId}`;
   return card.kind === 'resource'
     ? `resource:${card.bindingId}`
@@ -1035,6 +1045,8 @@ function CardView({
       recordingId={card.recordingId}
       conversationId={conversation}
     />
+  ) : card.kind === 'deleted_file' ? (
+    <DeletedFileCard holdId={card.holdId} title={card.title} live={live} />
   ) : card.kind === 'delivery' ? (
     <DeliveryCard deliveryId={card.deliveryId} />
   ) : card.kind === 'sandbox_job' ? (

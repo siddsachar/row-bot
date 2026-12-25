@@ -305,6 +305,7 @@ const PROBLEM: Record<RecordingView['problem'], string> = {
   nothing_recorded: 'Nothing was recorded.',
   too_large: 'The video was too large to keep in the chat.',
   not_saved: "The video couldn't be saved.",
+  deleted: 'Deleted',
 };
 
 /** Where a video that isn't in the chat is, and what to expect of it. */
@@ -346,7 +347,10 @@ export function recordingStatus(
       };
     default:
       return {
-        tone: view.problem === 'nothing_recorded' ? 'neutral' : 'danger',
+        tone:
+          view.problem === 'nothing_recorded' || view.problem === 'deleted'
+            ? 'neutral'
+            : 'danger',
         label: PROBLEM[view.problem] || "The video couldn't be saved.",
         pulse: false,
       };

@@ -2876,10 +2876,18 @@ export default function Conversation({
         </span>
       </Menu>
     ) : undefined;
-  function useOutputInCode(output: { reference: string; mime: string }) {
+  function useOutputInCode(output: {
+    reference: string;
+    mime: string;
+    laterParts?: readonly string[];
+  }) {
     if (!id) return;
     const current = controller.getDraft(id);
-    const instruction = `Import conversation output ${output.reference} (${output.mime}) into the primary code folder with Developer's media import. Choose an unused workspace-relative filename. Use the existing output; do not generate it again.`;
+    const files = [output.reference, ...(output.laterParts ?? [])];
+    const instruction =
+      files.length > 1
+        ? `Import conversation outputs ${files.join(', ')} (${output.mime}, the parts of one recording, in order) into the primary code folder with Developer's media import. Choose unused workspace-relative filenames. Use the existing outputs; do not generate them again.`
+        : `Import conversation output ${output.reference} (${output.mime}) into the primary code folder with Developer's media import. Choose an unused workspace-relative filename. Use the existing output; do not generate it again.`;
     controller.setDraft(id, {
       ...current,
       text: [current.text.trim(), instruction].filter(Boolean).join('\n\n'),
@@ -3149,6 +3157,7 @@ export default function Conversation({
       )}
       outputs={madeOutputs?.items ?? []}
       workingCount={madeOutputs?.counts?.working ?? 0}
+      deletedFiles={madeOutputs?.deleted ?? []}
       outputsRefresh={outputsRefresh}
       completedDesignId={completedDesignId}
       writerQueued={writerQueued}
@@ -4186,6 +4195,7 @@ export default function Conversation({
     delegatedPage?.own_run ||
     madeOutputs?.items.length ||
     madeOutputs?.counts?.working ||
+    madeOutputs?.deleted?.length ||
     resources.length,
   );
   const detailsFull = detailsSettled && !detailsEmpty;
