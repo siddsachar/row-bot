@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from row_bot import kept_copies, removed_copies
+from row_bot import kept_copies, removed_copies, storage_areas
 from tests.subsystem.knowledge_graph.test_document_removal import document, stack  # noqa: F401
 
 pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
@@ -30,7 +30,10 @@ def test_remove_dates_its_copy_and_only_that_document_goes(stack, monkeypatch):
     assert result["status"] == "complete", result["failures"]
     (source,) = _sources(result)
     (copy,) = removed_copies.kept()
-    assert (copy.copy_id, copy.words) == (result["removal_id"], "Lease.txt")
+    # The removal leaves the file under two names: it is one file, and counts once. So does the vault's copy.
+    assert len(list(source.parent.iterdir())) == 2
+    assert (copy.copy_id, copy.words, copy.size) == (result["removal_id"], "Lease.txt", 2 * len(doc["content"]))
+    assert storage_areas.size_of(removed_copies.places(), []) == 2 * len(doc["content"])
 
     _expire(monkeypatch, 29.9)
     assert source.read_bytes() == doc["content"]
