@@ -894,8 +894,9 @@ def test_generated_entity_columns_are_not_evaluated(tmp_path, monkeypatch):
 
 
 def test_query_deadline_returns_unavailable_without_partial_rows(saved, monkeypatch):
-    readings = iter((0.0, 3.0))
-    monkeypatch.setattr(views.time, "monotonic", lambda: next(readings, 3.0))
+    late = views._QUERY_SECONDS + 1
+    readings = iter((0.0, late))
+    monkeypatch.setattr(views.time, "monotonic", lambda: next(readings, late))
     result = views.list_saved_entities()
     assert (
         result.availability == "unavailable"

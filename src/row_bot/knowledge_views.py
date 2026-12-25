@@ -320,9 +320,9 @@ _STAGES = {
 
 
 _SQLITE_VALUE_LIMIT = 16 * 1024 * 1024
-# A bound on runaway work; the clock (_QUERY_SECONDS) is what stops an honest read. A list of 100,000 memories takes 19M.
+# Bounds on runaway work. A list of 100,000 memories takes 19M steps; their map's first read, from a cold disk, 2 s.
 _SQLITE_STEP_LIMIT = 30_000_000
-_QUERY_SECONDS = 2.0
+_QUERY_SECONDS = 5.0
 # The graph opens on up to 2,000 best-connected memories; "Show all" asks for up
 # to this many, with at most _GRAPH_EDGE_LIMIT links between them (B251).
 _GRAPH_NODE_LIMIT = 5000

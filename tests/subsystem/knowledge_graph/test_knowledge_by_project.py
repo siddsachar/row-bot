@@ -4,6 +4,7 @@ chosen before the read's limit cuts, so "none here" is only said when it is true
 from __future__ import annotations
 
 import sqlite3
+from collections import Counter
 from dataclasses import asdict
 
 import pytest
@@ -118,6 +119,42 @@ def test_the_memory_named_so_comes_before_every_mention_of_it(library):
 
     assert ids[0] == "z-exact" and ids[-2:] == ["z-within", "a-mention"]
     assert ids[1:-2] == sorted(f"truck{number}" for number in range(CROWD))
+
+
+def test_a_memorys_links_are_counted_as_they_are_saved(library):
+    """Archived, deleted and gone memories, links both ways, several links between two, and one to itself."""
+    kg = library["kg"]
+    kg.add_relation("truck1", "truck0", "follows")  # Back the other way.
+    kg.add_relation("truck0", "truck1", "follows")  # A second link of another kind.
+    kg.add_relation("truck2", "general", "parked_in")
+    kg.update_entity("truck3", "Sold.", properties={"status": "archived"})
+    assert kg.delete_entity("truck5")
+    conn = kg._get_conn()
+    # What only an older or damaged file holds: a link to itself, and links whose other memory is gone.
+    conn.execute("PRAGMA foreign_keys=OFF")
+    conn.executemany(
+        "INSERT INTO relations(id,source_id,target_id,relation_type,created_at,updated_at) VALUES(?,?,?,'uses','a','a')",
+        [("own", "truck7", "truck7"), ("gone-to", "truck8", "missing"), ("gone-from", "missing", "truck8")])
+    conn.commit()
+    links = Counter()
+    for source, target in conn.execute("SELECT source_id,target_id FROM relations"):
+        links.update([source, target])
+    saved = {row[0]: row[1] for row in conn.execute("SELECT id,updated_at FROM entities")}
+    conn.close()
+    expected = sorted(sorted(saved), key=lambda entity: (links[entity], saved[entity]), reverse=True)
+
+    graph = views.read_knowledge_graph(limit=1000)
+
+    assert {node.id: node.relation_count for node in graph.nodes} == {entity: links[entity] for entity in saved}
+    assert [node.id for node in graph.nodes] == expected  # The most linked first, then the newest.
+    counted = {node.id: node.relation_count for node in graph.nodes}
+    assert (counted["truck0"], counted["truck4"], counted["truck7"], counted["truck8"]) == (4, 1, 4, 4)
+    assert next(node for node in graph.nodes if node.id == "truck3").status == "archived"
+    assert "truck5" not in counted
+    # The same counts inside a project, and after a cut.
+    fleet = views.read_knowledge_graph(limit=5, project=library["Fleet"])
+    assert [(node.id, node.relation_count) for node in fleet.nodes] == [
+        (entity, links[entity]) for entity in expected if entity.startswith("truck") or entity == "both"][:5]
 
 
 @pytest.mark.slow
