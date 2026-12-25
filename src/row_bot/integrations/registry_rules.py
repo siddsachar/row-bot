@@ -60,9 +60,12 @@ def setup(install: Mapping | None) -> str:
 
 
 def listing_key(entry: MarketplaceEntry) -> bytes:
-    """The same for every record of one publisher that sets up the same thing; empty when nothing can be set up."""
+    """The same for every record of one publisher that sets up the same thing; empty when nothing can be set up.
+    One its publisher ended is no copy of a live one: it must not take that one's place, and it stays so that whoever
+    connected it is told (``upkeep.saved``)."""
     what = setup(entry.install)
-    return hashlib.sha256(f"{entry.publisher.lower()}\n{what}".encode("utf-8")).digest()[:16] if what else b""
+    ended = "\ndeprecated" if (entry.metadata or {}).get("status") == "deprecated" else ""
+    return hashlib.sha256(f"{entry.publisher.lower()}\n{what}{ended}".encode("utf-8")).digest()[:16] if what else b""
 
 
 def connected_as(saved: Mapping, entry: MarketplaceEntry) -> bool:

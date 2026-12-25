@@ -27,6 +27,9 @@ export const DEFINITE_TASK_REFUSALS: ReadonlySet<string> = new Set([
   'invalid_task_graph',
   'invalid_task_schedule',
   'invalid_task_settings',
+  // Its project was deleted, or archived, meanwhile.
+  'not_found',
+  'project_archived',
   'task_advanced_edit_required',
   'task_delivery_review_required',
   'task_graph_cycle',

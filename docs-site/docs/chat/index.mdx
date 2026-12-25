@@ -256,7 +256,7 @@ The details beside a conversation show what it is working on, its outputs and go
 
 A chat can wait for something and carry on by itself when it happens: a background process to finish, a check to pass (a build, a CI run, a deploy, a page showing a word), a time, or another conversation or workflow to finish. Nothing runs while it waits, so it costs nothing.
 
-- **Conversation details** list what it waits for and how often it looks, such as **CI on PR 590 is green · checks every 2 min**, each with **Stop waiting** (with details hidden, one line above the message box says the same). The conversation shows an hourglass in the sidebar, and **Home › Waiting** lists every wait.
+- **Conversation details** list what it waits for and how often it looks, such as **CI on PR 590 is green · checks every 2 minutes**, each with **Stop waiting** (with details hidden, one line above the message box says the same). The conversation shows an hourglass in the sidebar, and **Home › Waiting** lists every wait.
 - When it happens, a turn starts in that chat: **Checked back: …**, with what happened. If the wait runs out first (2 hours unless Row-Bot set longer, at most a day; a time can be up to a week ahead), the turn says so.
 - A check that runs a command asks once, by the chat's approval level, showing the exact command and how often it runs; a read-only command such as `git status` asks nothing. A check never reads Row-Bot's own data.
 - Waits for a time or a check survive a restart. A wait for a background process ends when Row-Bot quits, and says so. A chat waits for at most five things at once.

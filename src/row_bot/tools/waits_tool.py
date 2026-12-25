@@ -74,6 +74,7 @@ def _check_approval(command: str, every_minutes: float, label: str) -> str | Non
     from row_bot.data_paths import workspace_folder
     from row_bot.tools import approval_gate
     from row_bot.tools.shell_tool import classify_command
+    from row_bot.utils.times import interval_words
 
     # A check runs in the person's workspace folder (waits.py): a relative path counts from there (F5).
     kind = classify_command(command, cwd=workspace_folder())
@@ -85,7 +86,7 @@ def _check_approval(command: str, every_minutes: float, label: str) -> str | Non
         return None
     refusal, _line = approval_gate.approval_check(
         {"tool": "wait_for", "label": "Check repeatedly",
-         "description": f"Run `{command}` every {every_minutes:g} min until “{label}”",
+         "description": f"Run `{command}` {interval_words(every_minutes)} until “{label}”",
          "args": {"command": command, "every_minutes": every_minutes}},
         risks=("runs a command repeatedly while it waits",),
         blocked_message=f"{BLOCKED_PREFIX}checking with a command needs approval, and this chat is on Block: {command}",
@@ -108,10 +109,9 @@ def _watch_approval(here: str, command: str, every_minutes: float, hours: float)
         return f"{BLOCKED_PREFIX}{refused.words} {command}", {}
     if approval["classification"].get("read_only"):
         return None, approval
-    every = f"every {every_minutes:g} min" if every_minutes else "every 5–60 min"
     refusal, _line = approval_gate.approval_check(
         {"tool": "wait_for", "label": "Watch with a command",
-         "description": (f"Run `{command}` {every} in {approval['runs_in']} while it watches "
+         "description": (f"Run `{command}` {waits.how_often(every_minutes)} in {approval['runs_in']} while it watches "
                          f"(up to {hours or waits.WATCH_HOURS:g} h)"),
          "args": {"command": command, "every_minutes": every_minutes}},
         risks=("runs a command again and again while it watches",),

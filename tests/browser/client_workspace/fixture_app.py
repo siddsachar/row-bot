@@ -8031,6 +8031,15 @@ def r2_setup_page(state: str, x_fixture_token: str = Header(default="")) -> dict
     return {"html": html, "headers": dict(SETUP_PAGE_HEADERS)}
 
 
+# What a browser that isn't signed in gets at /connect (phone-ask.spec.ts); the fixture's own always is.
+@app.post("/__r2_fixture/connect-page")
+def r2_connect_page(x_fixture_token: str = Header(default="")) -> dict:
+    from row_bot.access.routes import CONNECT_PAGE_HEADERS, _neutral_connect_page
+
+    predecessor._authorize(x_fixture_token)
+    return {"html": _neutral_connect_page(signed_in=False), "headers": dict(CONNECT_PAGE_HEADERS)}
+
+
 # "on" gives the service Railway's IDs, as Railway does every service: its host entry then links the
 # service's own pages (A2). "off" takes them away again.
 @app.post("/__r2_fixture/railway-ids/{state}")
@@ -11824,14 +11833,20 @@ _B4_STATES = {
 }
 
 
+_B4_PROJECT = "Release 5.6"
+
+
 @app.post("/__b4_fixture/watch")
 def b4_watch(payload: dict, x_fixture_token: str = Header(default="")) -> dict:
-    """Seed one watch in a conversation, in a given state: watching, trouble, capped or expired."""
+    """Seed one watch in a conversation, in a given state: watching, trouble, capped or expired.
+    ``project`` puts the conversation in a new project, "Release 5.6"."""
     predecessor._authorize(x_fixture_token)
-    from row_bot import waits
+    from row_bot import chat_projects, waits
 
     waits._read_page = _b4_page
     conversation = str(payload.get("conversation_id") or "")
+    if payload.get("project"):
+        chat_projects.move_conversations([conversation], chat_projects.create_project(_B4_PROJECT)["id"])
     state_name = str(payload.get("state") or "watching")
     mode = str(payload.get("mode") or "judged")
     now = time.time()
@@ -11841,8 +11856,8 @@ def b4_watch(payload: dict, x_fixture_token: str = Header(default="")) -> dict:
              "approval": {"workspace_id": "", "classification": {"shell": "safe", "action": "", "read_only": True},
                           "approved_by": "read_only"}})
     label = "PR 590 is ready to merge" if mode == "judged" else "CI on PR 590"
-    record = waits.create(conversation, "watch", label, spec=spec, every_minutes=30 if mode == "judged" else 10,
-                          now=now - 3600)
+    every = float(payload.get("every_minutes") or (30 if mode == "judged" else 10))
+    record = waits.create(conversation, "watch", label, spec=spec, every_minutes=every, now=now - 3600)
     seeded = dict(_B4_STATES[state_name])
     tokens = seeded.pop("tokens", 0)
     state = {**waits._state(record), **seeded, "checked_at": now - 600}
@@ -11871,7 +11886,7 @@ def b4_reset(x_fixture_token: str = Header(default="")) -> dict:
     """Stop every watch and put their cards away; remove the workflows made from them."""
     predecessor._authorize(x_fixture_token)
     _b4_release_live()
-    from row_bot import tasks, waits
+    from row_bot import chat_projects, tasks, waits
 
     waits._read_page = _b4_page
     with waits.closing(waits._conn()) as conn, conn:
@@ -11879,6 +11894,9 @@ def b4_reset(x_fixture_token: str = Header(default="")) -> dict:
     for task in tasks.list_tasks():
         if str(task["name"]).startswith("Watch: "):
             tasks.delete_task(task["id"])
+    for project in chat_projects.list_projects():
+        if project["name"] == _B4_PROJECT:
+            chat_projects.hold_deletion(project["id"])
     waits._publish()
     return {"ok": True}
 

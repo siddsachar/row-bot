@@ -3,8 +3,9 @@
  * sheet keeps its own visible way out (the scrim, Close, Escape); the swipe is
  * a shortcut for the thumb. It starts on a downward pull from the handle
  * strip, or from anywhere while nothing under the finger is scrolled down, so
- * scrolling a long list back up never closes it. It closes the sheet the way
- * Escape would.
+ * scrolling a long list back up never closes it. It closes the sheet with its
+ * own Close where it has one, since a notice over it takes the first Escape;
+ * otherwise the way Escape would.
  */
 
 import { holdBack } from './back-stack';
@@ -105,7 +106,9 @@ export function installSheetSwipe(doc: Document = document): () => void {
         Math.min(CLOSE_DISTANCE, sheet.offsetHeight / 3 || CLOSE_DISTANCE) ||
       (dy >= FLICK_DISTANCE && speed >= FLICK_SPEED);
     if (closes) {
-      pressEscape(sheet);
+      const button = sheet.querySelector<HTMLElement>('[data-sheet-close]');
+      if (button) button.click();
+      else pressEscape(sheet);
       // A sheet that stays open (a form that refuses to close) settles back.
       if (sheet.isConnected) release(sheet);
       return;

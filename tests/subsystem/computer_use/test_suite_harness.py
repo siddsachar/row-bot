@@ -9,7 +9,6 @@ import re
 import os
 import shutil
 import sys
-import time
 from pathlib import Path
 
 import pytest
@@ -603,6 +602,7 @@ def test_the_child_gets_the_scratch_folder_and_no_other_row_bot_setting(tmp_path
     assert env["ROW_BOT_DATA_DIR"] == str(tmp_path) and env["ROW_BOT_INSTALL_COUNT"] == "0"
     assert "ROW_BOT_RUN_MODEL" not in env
     assert env["ROW_BOT_CLAUDE_PLAN_OFF"] == "1"  # Never the owner's own claude CLI or its updater.
+    assert Path(env["ROW_BOT_WORKSPACE"]).parent == tmp_path  # Nor the owner's Documents/Row-Bot.
 
 
 def test_a_file_a_closing_app_still_holds_is_tried_again_and_the_folder_stays_the_suites(built, tmp_path, monkeypatch):
@@ -634,7 +634,7 @@ def test_a_file_a_closing_app_still_holds_is_tried_again_and_the_folder_stays_th
     assert (folder / "report.txt").exists()
 
 
-def test_after_a_task_only_what_it_opened_is_closed_a_left_open_with_dialog_too(monkeypatch):
+def test_after_a_task_only_what_it_opened_is_closed_a_left_open_with_dialog_too(tmp_path, monkeypatch):
     import psutil
 
     started = 1000.0
@@ -653,16 +653,43 @@ def test_after_a_task_only_what_it_opened_is_closed_a_left_open_with_dialog_too(
 
     monkeypatch.setattr(psutil, "Process", Process)
     monkeypatch.setattr(psutil, "wait_procs", lambda procs, timeout: (procs, []))
-    folders = {101, 102, 103, 104}  # 101 and 102: the person's own folder windows; 103 and 104 opened in the task.
-    monkeypatch.setattr(runner, "explorer_windows", lambda: set(folders))
+    suite = tmp_path / "folder"
+
+    def folder(handle: int, *paths: str, visible: bool = True, tabs: int | None = None) -> runner.FolderWindow:
+        return runner.FolderWindow(handle, visible, len(paths) if tabs is None else tabs, paths)
+
+    monkeypatch.setattr(runner, "folder_windows", lambda: [
+        folder(101, str(suite)),  # Open before the task: the person's own, even on the suite's folder.
+        folder(103, str(suite)), folder(104, str(suite / "notes"), str(suite)),  # Opened in the task: closed.
+        folder(105, str(tmp_path / "Pictures")),  # Opened meanwhile on another folder: maybe the person's.
+        folder(106, str(suite), str(tmp_path)),  # One of its tabs is.
+        folder(107, str(suite), tabs=2),  # A tab the shell doesn't name.
+        folder(108, ""),  # Home.
+        folder(109, str(tmp_path / "folder-2")),  # Only starts with the suite folder's name.
+        folder(110, visible=False, tabs=1),  # The one Windows keeps ready.
+    ])
     closed: list[set[int]] = []
     monkeypatch.setattr(runner, "close_windows", closed.append)
-    monkeypatch.setattr(runner, "top_windows", lambda: {201: "title.pdf - Microsoft Edge", 202: "title.pdf - Paint",
-                                                       203: "notes.txt - Notepad"})
-    runner._close_opened(tasks.BY_ID["T7"], before={12: started - 60}, started=started, folders_before={101, 102},
-                         windows_before={201, 203}, files=("title.pdf",))
+    monkeypatch.setattr(runner, "top_windows", lambda: {
+        201: ("title.pdf - Microsoft Edge", 31), 202: ("title.pdf - Paint", 32), 203: ("notes.txt - Notepad", 33),
+        204: ("title.pdf - Microsoft Edge", 34)})  # A new window of an Edge that was already running.
+    monkeypatch.setattr(runner, "_created", {31: 1.0, 32: started + 3, 33: started + 3, 34: 1.0}.get)
+
+    said = runner._close_opened(tasks.BY_ID["T7"], {12: started - 60}, started, suite, folders_before={101},
+                                windows_before={201, 203}, files=("title.pdf",))
+
     assert sorted(killed) == [11, 13]
     assert closed == [{103, 104}, {202}]  # By their own handles: explorer.exe is never stopped.
+    assert said == "windows left open, maybe the person's: 6"
+
+
+def test_the_folder_window_windows_keeps_ready_counts_as_new_once_a_task_shows_it():
+    """Windows 11 shows its hidden, folderless window for the next folder opened (25 Dec); one that was hidden on a
+    folder is somebody's."""
+
+    assert runner.FolderWindow(1, visible=False, tabs=1, paths=()).spare
+    assert not runner.FolderWindow(2, visible=False, tabs=1, paths=("C:\\x",)).spare
+    assert not runner.FolderWindow(3, visible=True, tabs=1, paths=()).spare
 
 
 def test_a_pdf_a_task_opened_in_a_new_window_is_closed_but_never_a_window_that_was_open_before():
@@ -670,16 +697,16 @@ def test_a_pdf_a_task_opened_in_a_new_window_is_closed_but_never_a_window_that_w
     close; a tab in a window that was already open, or a window showing more pages, never is."""
 
     windows = {
-        201: "title.pdf - Personal - Microsoft\u200b Edge",  # The person's window, open before, the PDF now its tab.
-        202: "title.pdf - Adobe Acrobat Reader (64-bit)",  # Opened during the task: closed.
-        203: "Title.PDF - Microsoft Edge",  # Opened during the task, a new window of its own: closed.
-        204: "title.pdf and 2 more pages - Microsoft Edge",  # New, but holds more pages than the PDF: kept.
-        205: "subtitle.pdf - Microsoft Edge",  # Not one of the suite's files: kept.
-        206: "Quarterly title.pdf notes - Notepad",  # Only mentions it: kept.
+        201: ("title.pdf - Personal - Microsoft\u200b Edge", 31),  # The person's window, open before, the PDF now its tab.
+        202: ("title.pdf - Adobe Acrobat Reader (64-bit)", 32),  # Opened during the task: closed.
+        203: ("Title.PDF - Microsoft Edge", 33),  # Opened during the task, a new window of its own: closed.
+        204: ("title.pdf and 2 more pages - Microsoft Edge", 34),  # New, but holds more pages than the PDF: kept.
+        205: ("subtitle.pdf - Microsoft Edge", 35),  # Not one of the suite's files: kept.
+        206: ("Quarterly title.pdf notes - Notepad", 36),  # Only mentions it: kept.
     }
 
-    assert runner.file_windows(windows, before={201}, files=("title.pdf",)) == {202, 203}
-    assert runner.file_windows(windows, before={201}, files=()) == set()
+    assert runner.file_windows(windows, before={201}, files=("title.pdf",)) == {202: 32, 203: 33}
+    assert runner.file_windows(windows, before={201}, files=()) == {}
 
 
 def test_a_setting_a_task_changes_is_put_back_however_the_task_ends(monkeypatch):
@@ -853,34 +880,15 @@ def test_a_card_is_recorded_with_what_it_asked_so_a_no_can_be_read_with_its_reas
     assert "question" not in second
 
 
-def test_the_runner_sees_the_persons_own_computer_use_in_the_last_15_minutes_and_nothing_else(tmp_path):
-    """A run never shares the screen with the person's own Row-Bot (23 Dec): only the last step's time is read."""
-    log = tmp_path / "row_bot.log"
-    now = time.mktime(time.strptime("2026-12-23 14:00:00", "%Y-%m-%d %H:%M:%S"))
-    log.write_text("2026-12-23 13:40:01,100 INFO row_bot.computer_use.service: computer step 9: click ok in 300 ms\n"
-                   "2026-12-23 13:50:02,200 INFO row_bot.agent: a chat line\n"
-                   "2026-12-23 13:50:05,300 INFO row_bot.computer_use.service: computer step 10: type ok in 90 ms\n"
-                   "2026-12-23 13:58:00,000 INFO row_bot.agent: another line\n", encoding="utf-8")
-
-    assert runner.other_computer_use(log, now=now) == "2026-12-23 13:50:05"
-    assert runner.other_computer_use(log, now=now + 16 * 60) == ""
-    assert runner.other_computer_use(tmp_path / "none.log", now=now) == ""
-
-    # The app's own log is JSON lines.
-    log.write_text('{"ts": "2026-12-23 13:51:07.193", "level": "INFO", "logger": "row_bot.computer_use.service", '
-                   '"msg": "computer step 11: click ok in 80 ms"}\n'
-                   '{"ts": "2026-12-23 13:58:00.000", "level": "INFO", "logger": "row_bot.agent", "msg": "a line"}\n',
-                   encoding="utf-8")
-    assert runner.other_computer_use(log, now=now) == "2026-12-23 13:51:07"
-
-
-def test_a_run_stops_before_a_task_while_the_persons_own_row_bot_uses_the_screen(tmp_path, monkeypatch):
+def test_the_runner_tells_another_row_bots_computer_use_by_its_driver_never_by_the_persons_files(tmp_path, monkeypatch):
+    """A run never shares the screen with the person's own Row-Bot (23 Dec), and never reads that Row-Bot's folder."""
     plan = runner.Plan(build=runner.Build(checkout=tmp_path, python=Path(sys.executable), label="x"),
                        data_dir=tmp_path / "data", suite=tmp_path / "suite", out=tmp_path / "out",
                        model="ollama:qwen3.8:27b")
     monkeypatch.setattr(runner, "safe_data_dir", lambda path: path)
     monkeypatch.setattr(runner.fixtures, "build", lambda suite: None)
-    monkeypatch.setattr(runner, "other_computer_use", lambda: "2026-12-23 13:50:05")
+    monkeypatch.setattr(runner, "_processes", lambda names: {77: 1.0} if "cua-driver.exe" in names else {})
+    monkeypatch.setattr(runner, "screen_taken", lambda: False)
     ran: list[str] = []
     monkeypatch.setattr(runner, "run_task", lambda *args: ran.append("task"))
     said: list[str] = []
@@ -888,8 +896,7 @@ def test_a_run_stops_before_a_task_while_the_persons_own_row_bot_uses_the_screen
     rows = runner.run(plan, [tasks.TASKS[0]], progress=said.append)
 
     assert rows == [] and ran == []
-    assert said[-1].startswith(f"PAUSED before {tasks.TASKS[0].id}: the person's own Row-Bot used computer use at "
-                               "2026-12-23 13:50:05")
+    assert said[-1] == f"PAUSED before {tasks.TASKS[0].id}: another Row-Bot is using the screen; the run stops here"
 
 
 def test_a_run_stops_before_a_task_while_another_row_bot_holds_the_screen(tmp_path, monkeypatch):
@@ -899,7 +906,7 @@ def test_a_run_stops_before_a_task_while_another_row_bot_holds_the_screen(tmp_pa
                        model="ollama:qwen3.8:27b")
     monkeypatch.setattr(runner, "safe_data_dir", lambda path: path)
     monkeypatch.setattr(runner.fixtures, "build", lambda suite: None)
-    monkeypatch.setattr(runner, "other_computer_use", lambda: "")
+    monkeypatch.setattr(runner, "driver_running", lambda: False)
     ran: list[str] = []
     monkeypatch.setattr(runner, "run_task", lambda *args: ran.append("task"))
     monkeypatch.setattr(runner, "screen_taken", lambda: True)
@@ -940,7 +947,7 @@ def test_a_run_skips_a_task_in_the_persons_own_app_and_goes_on(tmp_path, monkeyp
                        model="ollama:qwen3.8:27b")
     monkeypatch.setattr(runner, "safe_data_dir", lambda path: path)
     monkeypatch.setattr(runner.fixtures, "build", lambda suite: None)
-    monkeypatch.setattr(runner, "other_computer_use", lambda: "")
+    monkeypatch.setattr(runner, "driver_running", lambda: False)
     monkeypatch.setattr(runner, "screen_taken", lambda: False)
     photos, files = next(task for task in tasks.TASKS if task.id == "T21"), tasks.TASKS[0]
     monkeypatch.setattr(runner, "not_the_runs", lambda task, since: "theirs" if task is photos else "")

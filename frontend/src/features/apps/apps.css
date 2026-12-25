@@ -90,6 +90,10 @@
   font-size: var(--text-12);
   white-space: nowrap;
 }
+.app-upkeep[data-ended] {
+  background: var(--status-warning-background);
+  color: var(--status-warning-text);
+}
 .apps-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -230,6 +234,11 @@
   border-radius: var(--radius-card);
   background: var(--status-info-background);
   color: var(--status-info-text);
+}
+.app-banner[data-tone='warning'] {
+  border-color: var(--status-warning-border);
+  background: var(--status-warning-background);
+  color: var(--status-warning-text);
 }
 .app-banner > span {
   flex: 1 1 14rem;

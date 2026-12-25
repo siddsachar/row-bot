@@ -217,12 +217,18 @@ it('lists each workflow with its status line and switch, under chips that count 
   expect(
     screen.getByRole('switch', { name: 'Turn on workflow: Weekly Tidy-up' }),
   ).not.toBeChecked();
-  expect(screen.getAllByRole('radio').map((chip) => chip.textContent)).toEqual([
+  const chips = screen.getAllByRole('radio');
+  expect(chips.map((chip) => chip.getAttribute('aria-label'))).toEqual([
     'All 5',
     'Running 1',
     'Failed 1',
     'Off 1',
   ]);
+  // An icon each; what runs or failed shows its count beside it.
+  const counts = () =>
+    chips.map((chip) => chip.querySelector('.phone-chip-count')?.textContent);
+  expect(chips.every((chip) => chip.querySelector('svg'))).toBe(true);
+  expect(counts()).toEqual([undefined, '1', '1', undefined]);
   // The page title is for screen readers; the header names the place.
   expect(
     screen.getByRole('heading', { level: 1, name: 'Workflows' }),
@@ -232,6 +238,8 @@ it('lists each workflow with its status line and switch, under chips that count 
   expect(rows().map((row) => row.textContent)).toEqual([
     expect.stringContaining('Research Digest'),
   ]);
+  // The chosen one says its name and count in words, once.
+  expect(counts()).toEqual([undefined, '1', undefined, undefined]);
   await userEvent.click(screen.getByRole('radio', { name: 'Off 1' }));
   expect(rows().map((row) => row.textContent)).toEqual([
     expect.stringContaining('Weekly Tidy-up'),

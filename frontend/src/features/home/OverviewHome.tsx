@@ -356,7 +356,10 @@ function AskBox({
   const [focused, setFocused] = useState(false);
   useRootMark('phone-asking', Boolean(docked) && focused);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
-  useLayoutEffect(() => fitField(fieldRef.current, 36, 180), [text]);
+  useLayoutEffect(
+    () => fitField(fieldRef.current, docked ? 44 : 36, 180),
+    [docked, text],
+  );
   function submit(event: SyntheticEvent) {
     event.preventDefault();
     const value = text.trim();
@@ -390,17 +393,22 @@ function AskBox({
   );
   if (docked)
     return (
-      <form className="phone-ask" onSubmit={submit}>
+      // One line until there are words, which then get the whole width.
+      <form
+        className="phone-ask"
+        data-draft={text ? 'text' : 'empty'}
+        onSubmit={submit}
+      >
         {field}
-        <div className="phone-ask-controls">
-          <IconButton
-            label="Add photos or files in a new chat"
-            className="phone-ask-plus"
-            disabled={asking}
-            onClick={() => onAsk(text, { send: false })}
-          >
-            <Plus size={20} aria-hidden />
-          </IconButton>
+        <IconButton
+          label="Add photos or files in a new chat"
+          className="phone-ask-plus"
+          disabled={asking}
+          onClick={() => onAsk(text, { send: false })}
+        >
+          <Plus size={20} aria-hidden />
+        </IconButton>
+        <div className="phone-ask-actions">
           {text.trim() ? (
             <IconButton
               label="Start chat"

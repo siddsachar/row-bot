@@ -85,6 +85,24 @@ it('keeps independent bounded task and settings drafts through close and re-open
   owner.dispose();
 });
 
+it('opens an untouched filled-in draft with its new fields, and keeps one the person changed', () => {
+  const { owner } = fixture();
+  const open = (name: string) =>
+    owner.open('task', '', name, {
+      key: 'watch:one',
+      fields: { ...fields, name },
+    })!;
+  open('Before');
+  owner.close();
+  const next = open('After');
+  expect(next.session.seed?.name).toBe('After');
+  next.session.get('fields', fields);
+  next.session.set('fields', { ...fields, name: 'Mine' }, true);
+  owner.close();
+  const kept = open('Later');
+  expect(kept.session.get('fields', fields).name).toBe('Mine');
+});
+
 it('retains one exact promise and original command through response loss and a new selection', async () => {
   const { owner, controller } = fixture();
   const entry = owner.open('task')!;

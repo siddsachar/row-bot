@@ -124,6 +124,7 @@ class Way:
     lifecycle: str = "active"
     since: str = ""  # When this lifecycle began.
     successor: str = ""  # A reference to the way of the same app that replaces it.
+    no_fixes: bool = False  # An ended way whose vendor says it gets no more security fixes.
     note: str = ""
     reviewed: str = ""
 
@@ -241,6 +242,7 @@ def _valid_ways(app: App) -> bool:
                 or len(set(names)) != len(names) or not all(scope.name and 0 < len(scope.label) <= 128 for scope in way.scopes)
                 or any(scope.reads and scope.spends or scope.changes and not scope.spends or type(scope.changes) is not bool
                        for scope in way.scopes) or type(way.lead) is not bool or type(way.makes) is not bool
+                or type(way.no_fixes) is not bool or (way.no_fixes and way.lifecycle not in ENDED)
                 or any(not re.fullmatch(r"[A-Za-z0-9_-]{3,128}", tool) for scope in way.scopes for tool in scope.tools)
                 # A read-only address that differs only in its query can't be told from the full one.
                 or (way.read_endpoint and _place(way.read_endpoint) in map(_place, (way.endpoint, *(r.endpoint for r in way.regions), *way.also)))

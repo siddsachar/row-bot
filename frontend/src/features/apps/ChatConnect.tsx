@@ -9,10 +9,12 @@ import { ConsentSheet, PlanProgress, usePlan } from './SetupFlow';
 import {
   AppIcon,
   idPath,
+  outdated,
   placedName,
   Publisher,
   starting,
   statusOf,
+  UpkeepChip,
 } from './parts';
 
 /** A read that failed is tried again after each of these waits; then the person's Try again does it. */
@@ -139,6 +141,8 @@ function SuggestedApp({
   const action = entry?.next_action;
   // Offered for a change, ready but it only looks things up: the card allows changes (a sign-in made for
   // reads signs in once more). Offered to connect or turn on, a ready app continues the request.
+  // Replaced by its vendor before it was usable here: the card leads to what replaces it, as its page does.
+  const after = detail && outdated(detail) ? detail.about.successor : null;
   const access = ready && app.allow_changes ? detail?.about.access : null;
   const readsOnly =
     access &&
@@ -178,6 +182,7 @@ function SuggestedApp({
                 <span className="app-publisher">by {app.publisher}</span>
               )
             )}
+            {entry && <UpkeepChip entry={entry} />}
             {lost && <span>Row-Bot couldn’t read this app just now.</span>}
             {status && (
               <StatusDot tone={status[0]} label={status[1]} showLabel />
@@ -234,6 +239,18 @@ function SuggestedApp({
             >
               {action.label}
             </Link>
+          ) : after?.installed ? (
+            <Link className={`button ${variant}`} to={idPath('app', after.id)}>
+              {after.ready ? 'Open the current one' : 'Finish the new one'}
+            </Link>
+          ) : after && !control.plan ? (
+            <Button
+              variant={variant}
+              disabled={control.busy}
+              onClick={() => void control.review('switch', 'Switch')}
+            >
+              Switch
+            </Button>
           ) : action &&
             !['none', 'try'].includes(action.kind) &&
             !control.plan ? (

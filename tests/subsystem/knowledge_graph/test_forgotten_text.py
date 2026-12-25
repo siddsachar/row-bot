@@ -20,7 +20,7 @@ from types import SimpleNamespace
 from langchain_core.messages import AIMessage, HumanMessage
 import pytest
 
-from row_bot import kept_copies, memory_backups, memory_traces
+from row_bot import kept_copies, memory_backups, memory_traces, sqlite_cleanup
 from row_bot.application import memory_export
 from row_bot.log_redaction import memory_logger, protect
 from row_bot.logging_config import JsonFormatter
@@ -493,7 +493,7 @@ def test_no_clean_up_waits_for_a_reader_with_the_lock_a_save_needs(store, monkey
 
     monkeypatch.setattr(kg, "_get_conn", traced)
     monkeypatch.setattr(kg, "_LOG_WAIT", 0.05)
-    monkeypatch.setattr(kg.time, "sleep", pause)
+    monkeypatch.setattr(sqlite_cleanup.time, "sleep", pause)
     with closing(sqlite3.connect(kg.DB_PATH, isolation_level=None)) as reader:
         reader.execute("BEGIN")
         reader.execute("SELECT COUNT(*) FROM entities").fetchone()

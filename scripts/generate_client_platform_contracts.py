@@ -764,6 +764,8 @@ OPENED_BY_CLICK = (
     "/outputs",
     # Settings' own page and the screens that open on it: opening one is the person's click.
     "/settings/snapshot",
+    # What chats wait for: a phone reads it again as "Make this a workflow" opens its sheet.
+    "/waits",
 )
 
 

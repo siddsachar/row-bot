@@ -651,7 +651,7 @@ def classify_model_capabilities(
         capabilities = {"text", "embedding"}
         tool_calling = False
     elif any(part in lower for part in ("dall-e", "gpt-image", "imagen", "image-generation")) or (
-        provider_id == "google" and bare.startswith("gemini") and "image" in lower
+        provider_id == "google" and bare.startswith("gemini") and ("image" in lower or "nano-banana" in lower)
     ) or (provider_id in {"xai", "xai_oauth"} and "grok-imagine" in lower and "image" in lower) or (
         # xAI prices image and video models by resolution alike; a video model stays a video model.
         provider_id in {"xai", "xai_oauth"} and isinstance(metadata.get("generation_parameters"), Mapping)

@@ -29,14 +29,21 @@ function onPhone(phone = true) {
   );
 }
 
-/** The workspace's phone header, with the slot a place fills. */
+/** The workspace's phone header, with the slots a place fills. */
 function Shell({ newChat }: { newChat: () => void }) {
   const [slot, setSlot] = useState<HTMLElement | null>(null);
+  const [title, setTitle] = useState<HTMLElement | null>(null);
   return (
     <>
       <header ref={setSlot} aria-label="Phone header" />
+      <div ref={setTitle} role="group" aria-label="Phone title" />
       <WorkspaceActionsContext.Provider
-        value={{ resetLayout: vi.fn(), newChat, phoneHeaderSlot: slot }}
+        value={{
+          resetLayout: vi.fn(),
+          newChat,
+          phoneHeaderSlot: slot,
+          phoneTitleSlot: title,
+        }}
       >
         <LibraryPage />
       </WorkspaceActionsContext.Provider>
@@ -73,7 +80,10 @@ it('a phone shows Chats | Files with New chat and ⋯ in the header; ⋯ › Sel
   const user = userEvent.setup();
   const { newChat } = await renderPage();
   const header = screen.getByRole('banner', { name: 'Phone header' });
-  const show = screen.getByRole('radiogroup', { name: 'Show' });
+  // Chats | Files is the header's title.
+  const show = within(
+    screen.getByRole('group', { name: 'Phone title' }),
+  ).getByRole('radiogroup', { name: 'Show' });
   expect(within(show).getByRole('radio', { name: 'Chats' })).toBeChecked();
   expect(screen.queryByRole('heading', { name: 'Library' })).toBeNull();
   await screen.findAllByRole('link', { name: /^Sample conversation/ });
@@ -154,6 +164,36 @@ it("a phone opened from a project's page keeps to that project, says so, and one
   expect(screen.getByRole('link', { name: 'All projects' })).toBeVisible();
 });
 
+it('a phone keeps every filter an icon with its name, and a chosen one stays the button that was tapped', async () => {
+  onPhone();
+  const user = userEvent.setup();
+  await renderPage();
+  const chats = screen.getByRole('radiogroup', { name: 'Conversation type' });
+  for (const filter of within(chats).getAllByRole('radio')) {
+    expect(filter).toHaveAccessibleName();
+    expect(filter.querySelector('svg')).not.toBeNull();
+  }
+  const designs = within(chats).getByRole('radio', { name: 'Designs' });
+  await user.click(designs);
+  expect(designs).toBeChecked();
+  expect(designs).toHaveFocus();
+
+  await user.click(screen.getByRole('radio', { name: 'Files' }));
+  const files = screen.getByRole('radiogroup', { name: 'Kind of file' });
+  const names = within(files).getAllByRole('radio');
+  expect(names.map((filter) => filter.getAttribute('aria-label'))).toEqual([
+    'All',
+    'Designs',
+    'Pages',
+    'Media',
+    'Folders',
+    'Uploads',
+    'Working files',
+  ]);
+  for (const filter of names)
+    expect(filter.querySelector('svg')).not.toBeNull();
+});
+
 it('desktop keeps the Library title and its three segments, and fills no header slot', async () => {
   await renderPage();
   expect(screen.getByRole('heading', { name: 'Library' })).toBeVisible();
@@ -164,5 +204,8 @@ it('desktop keeps the Library title and its three segments, and fills no header 
   expect(screen.queryByRole('radiogroup', { name: 'Show' })).toBeNull();
   expect(
     screen.getByRole('banner', { name: 'Phone header' }),
+  ).toBeEmptyDOMElement();
+  expect(
+    screen.getByRole('group', { name: 'Phone title' }),
   ).toBeEmptyDOMElement();
 });

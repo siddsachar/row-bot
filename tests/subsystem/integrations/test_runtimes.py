@@ -371,6 +371,21 @@ def test_a_registry_bundle_is_downloaded_after_consent_and_used_only_if_it_match
     assert saved["bundle"]["url"].endswith("notes.mcpb") and saved["source"]["marketplace"] == "official"
 
 
+def test_switching_to_a_bundle_still_ends_by_removing_the_old_connection(bundled, monkeypatch):
+    """A bundle's own steps are known only once it is downloaded: they join the plan before Switch's last step."""
+    from row_bot.integrations import safe
+    from row_bot.mcp_client import registry_snapshot
+    data = bundled()
+    row, reference = _registry_bundle(data)
+    old = facts.finish(facts.entry("mcp", "b" * 64, "Notes", id="mcp:" + "b" * 64, revision="1", lifecycle="off"))
+    plan = plans.compute(row, reference, intent="switch", replaces=old)
+    monkeypatch.setattr(safe, "fetch", lambda url, **kwargs: data)
+    monkeypatch.setattr(registry_snapshot, "revalidate_entry", lambda entry: entry)
+    paused = plans.start(context(), row, reference, intent="switch", replaces=old, digest=plan["digest"], plan_id=str(uuid4()))
+    assert "inputs" in [s["type"] for s in paused["steps"]]
+    assert [(s["id"], s["title"]) for s in paused["steps"]][-1] == ("replace", "Remove the old Notes")
+
+
 def test_a_registry_bundle_that_does_not_match_its_checksum_is_never_used(bundled, tmp_path, monkeypatch):
     from row_bot.integrations import safe
     from row_bot.mcp_client import registry_snapshot

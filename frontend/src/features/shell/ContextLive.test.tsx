@@ -36,7 +36,7 @@ const WAIT: WaitView = {
   conversation_title: 'Release',
   kind: 'check',
   label: 'CI on PR 590 is green',
-  how: 'checks every 2 min',
+  how: 'checks every 2 minutes',
   until: '2026-10-28T15:00',
   status: 'waiting',
 };
@@ -189,7 +189,9 @@ it('lists what the conversation waits for and what runs for it, each with its St
   const { controller, processes } = setup();
 
   const waiting = await screen.findByRole('region', { name: 'Waiting' });
-  expect(waiting).toHaveTextContent('CI on PR 590 is greenchecks every 2 min');
+  expect(waiting).toHaveTextContent(
+    'CI on PR 590 is greenchecks every 2 minutes',
+  );
   const running = await screen.findByRole('region', { name: 'Running' });
   expect(running).toHaveTextContent('Dev serverRunning');
 
