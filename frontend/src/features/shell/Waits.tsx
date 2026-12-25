@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   CalendarPlus,
@@ -266,7 +272,7 @@ export function WatchCard({
     else setProblem(code ? clientError({ code }).message : '');
   };
   const [draft, setDraft] = useState<NewWorkflowDraft | null>(null);
-  const [opening, setOpening] = useState(false);
+  const opening = useRef(false);
   // The person reviews it first; nothing is made until they save, and saving
   // stops the watch.
   const openDraft = (from: WaitView) =>
@@ -278,7 +284,7 @@ export function WatchCard({
     });
   /** A phone has no editor: the same draft in a sheet, here in the chat. */
   const reviewOnPhone = async (): Promise<TaskEditEntry | null> => {
-    setOpening(true);
+    opening.current = true;
     setProblem('');
     try {
       // As it is now: the chat's project and the approval level may have
@@ -297,13 +303,15 @@ export function WatchCard({
     } catch (cause) {
       setProblem(clientError(cause).message);
     } finally {
-      setOpening(false);
+      opening.current = false;
     }
     return null;
   };
   const makeWorkflow = () => {
     if (phone) {
-      void reviewOnPhone();
+      // Never disabled meanwhile: that drops its focus, so the sheet would
+      // open with a focus ring and closing it would lead nowhere.
+      if (!opening.current) void reviewOnPhone();
       return;
     }
     const opened = openDraft(wait);
@@ -381,7 +389,6 @@ export function WatchCard({
           <IconButton
             size="sm"
             label="Make this a workflow"
-            disabled={opening}
             onClick={makeWorkflow}
           >
             <Workflow size={14} aria-hidden />
