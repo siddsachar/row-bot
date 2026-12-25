@@ -453,7 +453,7 @@ it('says before a forget which notes and files stay in the vault, only when some
     /Text synced from the vault into these memories goes too: Harbour\./,
   );
   expect(confirm).toHaveTextContent(
-    /aren’t connected now, so Row-Bot takes the forgotten text out of them once they are back, except from articles with edits you haven’t synced: USB vault\./,
+    /aren’t connected now: USB vault\. Row-Bot takes the forgotten text out of them once they are back, except from articles with edits you haven’t synced\./,
   );
 });
 
@@ -543,7 +543,7 @@ it('never says deleted while a vault folder that isn’t connected has a copy', 
   );
   expect(
     await screen.findByText(
-      /go once it’s back, except from articles with edits you haven’t synced: Notes drive\.$/,
+      /aren’t connected: Notes drive\. The copies there go once they are back, except from articles with edits you haven’t synced\.$/,
     ),
   ).toBeVisible();
   expect(screen.queryByText(/^Deleted/)).toBeNull();

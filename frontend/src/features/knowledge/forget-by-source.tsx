@@ -268,7 +268,7 @@ function KeptCopy({
         done(
           // Never "deleted" while a vault folder that isn't connected still has a copy.
           (away.length > 0
-            ? `The ${what} forgotten ${learned} can’t be brought back now. Copies in a wiki vault folder that isn’t connected go once it’s back, except from articles with edits you haven’t synced: ${named(away, away_count)}.`
+            ? `The ${what} forgotten ${learned} can’t be brought back now. These wiki vault folders aren’t connected: ${named(away, away_count)}. The copies there go once they are back, except from articles with edits you haven’t synced.`
             : `Deleted the copy of ${what} forgotten ${learned}.`) +
             (stays.length > 0
               ? ` Still in your vault: ${named(stays, stays_count)}.`

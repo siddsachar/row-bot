@@ -51,9 +51,10 @@ export function VaultLeaves({
       )}
       {away.length > 0 && (
         <p>
-          These wiki vault folders aren’t connected now, so Row-Bot takes the{' '}
-          {gone} text out of them once they are back, except from articles with
-          edits you haven’t synced: {named(away, leaves.away_count)}.
+          These wiki vault folders aren’t connected now:{' '}
+          {named(away, leaves.away_count)}. Row-Bot takes the {gone} text out of
+          them once they are back, except from articles with edits you haven’t
+          synced.
         </p>
       )}
     </>
