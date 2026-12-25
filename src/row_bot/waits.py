@@ -873,8 +873,8 @@ def check_prompt(record: dict[str, Any], state: dict[str, Any]) -> str:
 
 def _check_thread(record: dict[str, Any], state: dict[str, Any], model: str) -> str:
     """The watch's hidden check thread, with its history cleared: each check starts from nothing, on the documents
-    its chat is about now (5.6 H3)."""
-    from row_bot import conversation_documents, threads
+    its chat is about now (5.6 H3) and in the project the chat is in now: its documents, memories and instructions."""
+    from row_bot import chat_projects, conversation_documents, threads
 
     thread = str(state.get("check_thread") or "")
     if not thread or not threads._thread_exists(thread):
@@ -884,6 +884,10 @@ def _check_thread(record: dict[str, Any], state: dict[str, Any], model: str) -> 
                                        incognito=incognito)
         state["check_thread"] = thread
     conversation_documents.inherit(record["conversation_id"], thread)
+    try:
+        chat_projects.follow_project_of(thread, record["conversation_id"])
+    except Exception as error:  # No check runs then: it could read more than its chat.
+        raise RuntimeError("this chat's project couldn't be read") from error
     _clear_thread(thread)
     return thread
 

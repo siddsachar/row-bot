@@ -9,15 +9,13 @@ import re
 import threading
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass
-from pathlib import Path
 
-from row_bot import profile_restore, secret_store
-from row_bot.mcp_client import auth, config, targets
+from row_bot import secret_store
+from row_bot.mcp_client import auth, config, kept_settings, targets
 from row_bot.runtime import admissions
 
 logger = logging.getLogger(__name__)
 _REF = re.compile(r"[a-f0-9]{32}")
-_COPY_BYTES = 32 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -84,41 +82,13 @@ def _settings(command_id: str = "") -> tuple[dict | None, dict | None] | None:
         return None
 
 
-def _inside(folder: Path, *starts: str) -> list[Path]:
-    """What a folder holds, by how names start; nothing when there is no such folder. One that can't be opened raises."""
-    try:
-        return [path for path in folder.iterdir() if not starts or path.name.startswith(starts)]
-    except (FileNotFoundError, NotADirectoryError):
-        return []
-
-
 def _named_by_copies() -> set[str] | None:
-    """Every sign-in that something besides the settings in use still names: the profile a restore set aside, a restore
-    waiting for the next start, a kept copy of the settings, a setup the person hasn't finished. The person can go back
-    to each. None when one can't be read: then nothing may be deleted."""
-    from row_bot.plugins import state
-    settings = ("mcp_servers", "plugin_state")
-    found: set[str] = set()
+    """Every sign-in that something the person can still go back to names, besides the settings in use. None when one of
+    them can't be read: then nothing may be deleted."""
     try:
-        for text in admissions.read_unfinished_results():
-            found.update(_REF.findall(text))
-        for data in {config.CONFIG_PATH.parent, state._STATE_PATH.parent}:
-            copies = []
-            for profile in (data, data / profile_restore.PENDING_DIR / "files", *_inside(data, profile_restore.ASIDE_PREFIX)):
-                copies += _inside(profile, *settings)
-                for change in _inside(profile / ".row-bot-edit-recovery"):  # What a save of the settings replaced.
-                    copies += _inside(change)
-            for backup in _inside(data / "migration-backups"):  # What an import from another assistant replaced.
-                copies += _inside(backup, *settings)
-            for path in copies:
-                if path.is_dir():
-                    continue
-                if path.stat().st_size > _COPY_BYTES:
-                    return None
-                found.update(_REF.findall(path.read_bytes().decode("utf-8", "replace")))
-    except (OSError, admissions.AdmissionError):
+        return {ref for text in kept_settings.read() for ref in _REF.findall(text)}
+    except kept_settings.Unreadable:
         return None
-    return found
 
 
 def _delete(entries: Iterable[_Recorded], *, command_id: str = "", kept: Collection[str] = (),
