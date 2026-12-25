@@ -101,8 +101,8 @@ def summary(page):
     # No vendor makes Postgres itself: hosts that run it first, then a reviewed connector, then the community.
     ("postgres", "supabase", [("supabase", "official", "name"), ("render", "official", "name"), ("prisma", "official", "name"),
                               ("dbhub", "reviewed", "name"), ("Postgres MCP Pro", "community", "name")]),
-    ("calendar", "google", [("google", "built_in", "name"), ("outlook", "built_in", "name"),
-                            ("akiflow", "official", "name"), ("cal-com", "official", "name"), ("Calendar sync", "community", "name")]),
+    ("calendar", "google", [("google", "built_in", "name"), ("outlook", "built_in", "name"), ("microsoft-365", "official", "name"),
+                            ("akiflow", "official", "name"), ("cal-com", "official", "name")]),
     ("filesystem", "filesystem", [("filesystem", "reviewed", "exact"), ("Filesystem", "community", "exact")]),
 ])
 def test_golden_queries(local, monkeypatch, query, best, first):

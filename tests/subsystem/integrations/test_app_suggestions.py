@@ -144,7 +144,8 @@ def test_an_app_that_only_looks_things_up_is_offered_to_allow_changes_never_as_a
 
 def test_nothing_suitable_says_so_without_pointing_anywhere_else(local):
     answer = json.loads(suggest_apps("zzqx frobnicate"))
-    assert answer["kind"] == "no_apps" and "Don't suggest websites" in answer["next"]
+    assert answer["kind"] == "no_apps" and "Don't suggest downloads" in answer["next"]
+    assert "Row-Bot's browser" in answer["next"]  # A website is still a way when no app can do it.
 
 
 def test_a_card_shows_only_catalog_apps_by_id_whatever_the_tool_text_says(local):

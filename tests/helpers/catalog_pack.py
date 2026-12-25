@@ -10,6 +10,7 @@ import pytest
 
 from row_bot.integrations import pack
 import scripts.catalog_pack as release
+from tests.helpers.registry import remembered
 
 NOW = 1_797_000_000.0  # 11 December 2026.
 
@@ -78,8 +79,7 @@ def refuse(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
 def catalog_readers() -> tuple:
     """What reads a part of the pack once and remembers it."""
     from row_bot.integrations import apps, brokers, icons, sources
-    return (apps.catalog, apps.digest, apps.way_at, apps._name_index, apps._topics, apps._shared_hosts, apps._blanks, apps._app_names,
-            apps._product_names, brokers.app_names, icons.marks, sources.featured_skills)
+    return (*remembered(apps), brokers.app_names, icons.marks, sources.featured_skills)
 
 
 def use_package(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, key) -> Path:

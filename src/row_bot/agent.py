@@ -1456,7 +1456,9 @@ def _setup_guidance(tool_names: list[str]) -> str:
             "APPS: if the work needs an app, account or channel you have no tool for (email, a calendar, "
             "Notion, a messaging channel), or needs an app to do what it can't yet (the turn context lists them), "
             "call suggest_apps (changes: true for that) so the person gets a card to "
-            "connect it or allow more, then stop; don't just say the app or its tool can't. When the "
+            "connect it or allow more, then stop; don't just say the app or its tool can't. Do that before opening "
+            "the service's website: the browser comes first only when the person asks for a website or page, and "
+            "next when no app can do it. When the "
             "person names an app or service, the need is its name alone (\"ElevenLabs\"), not the task. Only the person "
             "connects apps; never suggest installing anything another way."
         )
@@ -1604,12 +1606,15 @@ def _runtime_turn_fields(tool_names: list[str]) -> list:
     reading: list[str] = []
     if "row_bot_status" in tool_names:
         try:
+            from row_bot.integrations.scope import awaiting_account
             from row_bot.tools.row_bot_status_tool import _tool_display_label
 
+            # Found live: asked for an email with no account set up, qwen offered to turn Gmail on.
+            waiting = awaiting_account()
             off = sorted(
                 f"{_tool_display_label(tool)} ({tool.name})"
                 for tool in tool_registry.get_all_tools()
-                if not tool_registry.is_enabled(tool.name)
+                if not tool_registry.is_enabled(tool.name) and tool.name not in waiting
             )[:16]
         except Exception:
             off = []
@@ -1640,6 +1645,47 @@ def _runtime_turn_fields(tool_names: list[str]) -> list:
                      "APPS THAT CAN'T DO EVERYTHING YET: none."),
     ])
     return fields
+
+
+# Where the person is at the chat and can press its cards. A helper agent or Proactive has nobody there, and a
+# messaging app doesn't show the card: each keeps to the standing rule. So does every turn Row-Bot starts by itself in
+# such a chat (a workflow's run, a goal, a watch, a wait, another chat's answer): it repeats no message of the person's.
+_CARD_SURFACES = frozenset({"normal_chat", "remote_client"})
+
+
+def _apps_asked_field(messages: list) -> Any:
+    """The apps the person's message asks to work in that aren't connected or ready, by their names in the catalog.
+    Found live (qwen3.8:27b): with only the standing rule, "Find my poster designs in Canva" opened canva.com, "List the
+    open merge requests in GitLab" ran glab, and with Langfuse still connecting it looked for keys and a local server."""
+    from row_bot.turn_context import ContextField
+
+    named: list[str] = []
+    waiting: list[str] = []
+    offered = set(_current_effective_tool_parent_names_var.get()) | {
+        str(parent) for parent, _tool in _current_on_demand_tools_var.get().values()}
+    if ("conversation_setup" in offered and _current_runtime_surface_var.get("") in _CARD_SURFACES
+            and not current_turn_kind() and not _code_folder()):  # A code folder has its own git and CLIs.
+        try:
+            from row_bot.approval_review import person_messages
+            from row_bot.integrations.scope import apps_not_ready, apps_to_connect
+            said = "".join(person_messages(messages, limit=1))
+            named = apps_to_connect(said, messages)
+            waiting = apps_not_ready(said, messages, _current_thread_id_var.get(""))
+        except Exception:
+            logger.debug("Which apps the message asks for is unavailable", exc_info=True)
+    lines = []
+    if named:
+        lines.append(
+            f"APPS THIS MESSAGE ASKS FOR, NOT CONNECTED: {', '.join(named)}. If the person wants something looked up or done "
+            "there, your first tool call is suggest_apps with that name: no website, command, memory or tool search before "
+            "it. A question about the app, or a request to open its website, needs no card.")
+    if waiting:
+        lines.append(
+            f"APPS THIS MESSAGE ASKS FOR, ADDED BUT NOT READY YET: {', '.join(waiting)}. None of its tools are in this turn. "
+            "If the person wants something looked up or done there, or asks if it is ready, your first tool call is "
+            "suggest_apps with that name: its card shows where it stands and anything left to do. No website, command, memory or "
+            "tool search before it.")
+    return ContextField("apps_asked", "\n".join(lines))
 
 
 # The person's own paired account (R14): "Hi, it's <family name>, remember me?" on it was answered with the
@@ -2447,7 +2493,7 @@ def _gather_turn_context_values(messages: list, *, shown_skill_ids: frozenset[st
     max_tokens = _agent_history_budget_tokens(context_size)
     small_profile = _small_context_profile(context_size)
     now = _datetime.now().astimezone()
-    fields = list(_runtime_turn_fields(_current_tool_group_names()))
+    fields = [*_runtime_turn_fields(_current_tool_group_names()), _apps_asked_field(messages)]
 
     # Row-Bot's live state: model, providers, channels, MCP, Designer, Dream Cycle, update. Left out
     # on a small window, where the turn context has to stay short (row_bot_status answers the same).

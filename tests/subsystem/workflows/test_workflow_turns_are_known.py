@@ -378,3 +378,60 @@ def test_a_run_reads_the_same_instructions_as_the_person_writing_there(runs):
 
     run, person = ([message.content for message in request if message.type == "system"] for request in runs.model.seen)
     assert run and run == person
+
+
+CANVA = "Find my poster designs in Canva."
+
+
+@pytest.fixture
+def told(runs, monkeypatch):
+    """What each turn told its model of the apps its message asks for, where the model can show an app's card."""
+    from row_bot import agent
+
+    graph, field, lines = agent.get_agent_graph, agent._apps_asked_field, []
+
+    def with_setup_tool(*args: Any, **kwargs: Any) -> Any:
+        found = graph(*args, **kwargs)
+        agent._current_effective_tool_parent_names_var.set(("conversation_setup",))
+        return found
+
+    def noted(messages: list) -> Any:
+        found = field(messages)
+        lines.append(found.text)
+        return found
+
+    monkeypatch.setattr(agent, "get_agent_graph", with_setup_tool)
+    monkeypatch.setattr(agent, "_apps_asked_field", noted)
+    monkeypatch.setattr(agent, "_code_folder", lambda: "")
+    return lines
+
+
+@pytest.mark.parametrize("how", ["scheduled", "by hand"])
+def test_a_run_is_never_told_to_show_an_apps_card(runs, told, how):
+    """Nobody is there to press it, even right after the person asked for the app in the workflow's chat."""
+    runs.tasks.update_task(runs.task["id"], prompts=[CANVA])
+    runs.script(says("Nothing found."), says("Here is its card."), says("Nothing found."))
+
+    runs.run(how)
+    assert told and not any(told)
+
+    told.clear()
+    runs.write(CANVA)
+    assert told[-1].startswith("APPS THIS MESSAGE ASKS FOR, NOT CONNECTED: Canva. ")
+
+    told.clear()
+    runs.run(how)
+    assert told and not any(told)
+
+
+@pytest.mark.parametrize("kind", ["watch", "goal", "wait", "resource", "linked"])
+def test_a_turn_row_bot_starts_in_a_chat_isnt_told_the_persons_app(runs, told, kind):
+    runs.use_model("conversation-a")
+    runs.script(says("Here is its card."), says("It changed."))
+
+    runs.write(CANVA, "conversation-a")
+    assert told[-1].startswith("APPS THIS MESSAGE ASKS FOR, NOT CONNECTED: Canva. ")
+
+    told.clear()
+    runs.row_bot_starts(kind, "conversation-a")
+    assert told and not any(told)
