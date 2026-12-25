@@ -574,6 +574,16 @@ def settle_item(ctx: plans.Context, *, item_id: str) -> dict:
     return read_item(owner_id=ctx.owner_id, item_id=item_id, validate=ctx.validate, context=ctx)[0]
 
 
+def stop_item(ctx: plans.Context, *, item_id: str) -> dict:
+    """Stop an app that is starting, as when Row-Bot itself opened, then read it. One already connected stays so."""
+    from row_bot.application.capability_runtime_controls import stop_start
+    ctx.validate()
+    row = facts.read(item_id, ctx.validate)
+    if row is not None and row["kind"] == "mcp":
+        stop_start(row["owner_ref"], validate=ctx.validate)
+    return read_item(owner_id=ctx.owner_id, item_id=item_id, validate=ctx.validate, context=ctx)[0]
+
+
 def start_plan(ctx: plans.Context, *, plan_id: str, item_id: str, revision: str = "", intent: str = "", digest: str,
                preset: str = "", overrides: dict | None = None, spends: list[str] | None = None, cleanup: bool = False,
                background: bool = False) -> dict:

@@ -208,15 +208,15 @@ def test_a_python_package_installs_only_hashed_wheels_into_its_own_environment(d
     root = data / "mcp_packages" / reviewed["preview_id"]
     assert "--hash=sha256:" + "3" * 64 in (root / "requirements.txt").read_text()
     cfg = {**PYPI, "managed_launch": packages.reviewed_launch("owner", reviewed["preview_id"], PYPI, reviewed["digest"])}
-    command, args = packages.resolve_launch(cfg)
+    command, args = packages.launch_command(cfg)
     assert Path(command).is_relative_to(root) and args == ["--fast"]
     (root / "site/Lib/site-packages/fixture/__pycache__").mkdir()
     (root / "site/Lib/site-packages/fixture/__pycache__/x.pyc").write_bytes(b"planted")
     with pytest.raises(ValueError, match="integrity_changed"):  # Launches write no byte-code, so any is a change.
-        packages.resolve_launch(cfg)
+        packages.check_launch(cfg)
     (root / "site/Lib/site-packages/fixture/__init__.py").write_text("SERVER = 2")
     with pytest.raises(ValueError, match="integrity_changed"):
-        packages.resolve_launch(cfg)
+        packages.check_launch(cfg)
 
 
 def test_an_archive_may_list_its_own_top_folder_and_nothing_else_outside_it(data, tools, monkeypatch):
@@ -367,7 +367,7 @@ def test_a_container_runs_by_digest_with_no_access_to_this_computer(data, tools,
     assert lock["items"][0]["integrity"] == "sha256:" + "a" * 64 and [c["argv"][1] for c in tools.calls] == ["pull", "image"]
     reviewed = packages.inspect("owner", oci, lock)
     cfg = {**oci, "managed_launch": packages.reviewed_launch("owner", reviewed["preview_id"], oci, reviewed["digest"])}
-    command, args = packages.resolve_launch(cfg)
+    command, args = packages.launch_command(cfg)
     assert command == "docker" and args == ["run", "-i", "--rm", "--pull=never", "--cap-drop", "ALL", "-e", "TOKEN",
                                             "ghcr.io/example/notes@sha256:" + "a" * 64, "serve"]
     for flags in (["-v", "/:/host"], ["--network", "host"], ["--privileged"], ["-p", "8080:8080"], ["-e", "DOCKER_HOST"]):
@@ -394,7 +394,7 @@ def test_a_docker_sign_in_helper_that_fails_is_named_plainly(data, tools, monkey
 def test_launch_never_fetches_a_package_without_explicit_preparation(data):
     for cfg in (NPM, PYPI, {"transport": "stdio", "command": "docker", "args": ["run", "-i", "--rm", "ghcr.io/x/y:1.0"]}):
         with pytest.raises(ValueError, match="preparation_required"):
-            packages.resolve_launch(cfg)
+            packages.launch_command(cfg)
 
 
 def test_hermes_recipe_maps_https_and_refuses_bootstrap():

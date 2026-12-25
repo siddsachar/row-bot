@@ -3088,3 +3088,142 @@ describe('what a sign-in was allowed', () => {
     expect(screen.getByText('Five')).toBeVisible();
   });
 });
+
+it("setup says how far the check of an app's files is, and Stop ends it", async () => {
+  const said = 'Checking its files before it starts (12,000 of 18,000)';
+  const running = plan({
+    plan_id: 'b1b1b1b1-0000-4000-8000-000000000003',
+    state: 'running',
+    current_step: 'test',
+    steps: [
+      step('consent', 'done'),
+      step('test', 'running', { message: said, can_stop: true }),
+      step('access', 'pending'),
+      step('enable', 'pending'),
+    ],
+    next_action: { kind: 'none', label: '' },
+  });
+  const controller = {
+    integrationDetail: vi.fn(async () => detail({ plan: running })),
+    installPlan: vi.fn(async () => running),
+    reviewInstallPlan: vi.fn(async () => running),
+    cancelInstallPlan: vi.fn(async () => ({
+      ...running,
+      state: 'cancelled' as const,
+      message: 'Stopped. Anything already done is kept.',
+      steps: running.steps.map((item) => ({
+        ...item,
+        message: '',
+        can_stop: false,
+      })),
+    })),
+  };
+  show('/settings/apps/item?id=mcp%3Acurated%3Anotion', controller);
+  expect(await screen.findByText(said)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+  expect(
+    await screen.findByText('Stopped. Anything already done is kept.'),
+  ).toBeVisible();
+  expect(controller.cancelInstallPlan).toHaveBeenCalledWith(running.plan_id);
+  expect(screen.queryByText(said)).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+});
+
+it('a step that ends by itself in a moment offers no Stop', async () => {
+  const running = plan({
+    plan_id: 'b1b1b1b1-0000-4000-8000-000000000004',
+    state: 'running',
+    current_step: 'access',
+    steps: [step('consent', 'done'), step('access', 'running')],
+    next_action: { kind: 'none', label: '' },
+  });
+  show('/settings/apps/item?id=mcp%3Acurated%3Anotion', {
+    integrationDetail: vi.fn(async () => detail({ plan: running })),
+    installPlan: vi.fn(async () => running),
+    reviewInstallPlan: vi.fn(async () => running),
+  });
+  expect(await screen.findByText('Step access')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+});
+
+describe("an app Row-Bot is starting, whose files it's checking", () => {
+  const starting = (done: string) =>
+    entry({
+      id: 'mcp:notion',
+      installed: true,
+      lifecycle: 'installed',
+      readiness: 'working',
+      blockers: [
+        {
+          code: 'checking_files',
+          severity: 'blocking',
+          message: `Checking its files before it starts (${done} of 18,000)`,
+          subject: '',
+        },
+      ],
+      next_action: { kind: 'none', label: '' },
+    });
+  const settled = (fields: Partial<IntegrationEntry>) =>
+    detail({
+      entry: entry({
+        id: 'mcp:notion',
+        installed: true,
+        lifecycle: 'installed',
+        ...fields,
+      }),
+      plan: null,
+    });
+
+  it('shows how far it is on its page, kept up to date until it is ready', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const integrationDetail = vi
+      .fn(async () =>
+        settled({
+          readiness: 'ready',
+          next_action: { kind: 'try', label: 'Try it' },
+        }),
+      )
+      .mockResolvedValueOnce(detail({ entry: starting('4,000'), plan: null }))
+      .mockResolvedValueOnce(detail({ entry: starting('12,000'), plan: null }));
+    show('/settings/apps/item?id=mcp%3Anotion', { integrationDetail });
+    expect(await screen.findByText(/4,000 of 18,000/)).toBeVisible();
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(await screen.findByText(/12,000 of 18,000/)).toBeVisible();
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(await screen.findByRole('button', { name: 'Try it' })).toBeVisible();
+    expect(screen.queryByText(/Checking its files/)).not.toBeInTheDocument();
+    const reads = integrationDetail.mock.calls.length;
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(integrationDetail.mock.calls.length).toBe(reads);
+  });
+
+  it('stops it, says so, and offers to try again', async () => {
+    const stopIntegration = vi.fn(async () =>
+      settled({
+        readiness: 'attention',
+        blockers: [
+          {
+            code: 'start_stopped',
+            severity: 'blocking',
+            message: 'You stopped it before it started.',
+            subject: '',
+          },
+        ],
+        next_action: { kind: 'fix', label: 'Try again' },
+      }),
+    );
+    show('/settings/apps/item?id=mcp%3Anotion', {
+      integrationDetail: vi.fn(async () =>
+        detail({ entry: starting('4,000'), plan: null }),
+      ),
+      stopIntegration,
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop' }));
+    expect(
+      await screen.findByText('You stopped it before it started.'),
+    ).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeVisible();
+    expect(screen.getByText('Stopped')).toBeVisible(); // Not "Needs attention".
+    expect(stopIntegration).toHaveBeenCalledWith({ item_id: 'mcp:notion' });
+  });
+});

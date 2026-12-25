@@ -13520,6 +13520,8 @@ class PlanStep(WireModel):
     log: list[str] = Field(default_factory=list, max_length=40)
     # A key typed here goes to a plain http:// address beyond this computer and its network, unencrypted.
     plain_http: bool = False
+    # It is under way and can be stopped (an app's files are being checked).
+    can_stop: bool = False
 
 
 class PlanPermission(WireModel):

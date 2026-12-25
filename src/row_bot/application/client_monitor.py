@@ -463,9 +463,10 @@ def _mcp_problems() -> list[dict[str, str]]:
         return []
     enabled = int(status.get("enabled_server_count") or 0)
     # Only an app that tried and failed: one still starting or connecting (every app, just after Row-Bot
-    # starts) isn't a problem yet (B400).
+    # starts) isn't a problem yet (B400), and one the person stopped while it started isn't one at all.
     failed = sum(1 for server in (status.get("servers") or {}).values()
-                 if server.get("enabled") and server.get("status") in _MCP_FAILED)
+                 if server.get("enabled") and server.get("status") in _MCP_FAILED
+                 and server.get("start_problem") != "check_stopped")
     if not status.get("enabled") or not enabled or not failed:
         return []
     return [_problem("mcp", "An app isn't connected" if failed == 1 else f"{failed} apps aren't connected",
@@ -500,6 +501,8 @@ def _app_problems() -> list[dict[str, Any]]:
             continue
         name = str((item.get("app") or {}).get("name") or item["name"])
         first = next((b for b in item.get("blockers", ()) if b.get("message")), None)
+        if first and first.get("code") == "start_stopped":
+            continue  # The person stopped it themselves: its page offers it again, nothing calls them to it.
         detail = str(first["message"]) if first else "It can't be used until this is fixed."
         if first and first.get("code") in {"change_unconfirmed", "configuration_recovery"} and item.get("kind") in {"mcp", "skill"}:
             detail = f"Row-Bot couldn't confirm your last change to {name}. Open it to check."

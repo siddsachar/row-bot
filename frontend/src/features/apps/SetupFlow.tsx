@@ -311,7 +311,10 @@ function Stepper({
                 <strong>{step.title}</strong>
                 <span className="visually-hidden">: {step.state}</span>
                 {step.message && step.message !== said && (
-                  <small>{step.message}</small>
+                  // A count that moves every second isn't read out each time.
+                  <small aria-live={step.can_stop ? 'off' : undefined}>
+                    {step.message}
+                  </small>
                 )}
                 {step.log && step.log.length > 0 && (
                   <Disclosure summary="What it wrote">
@@ -584,9 +587,9 @@ export function PlanProgress({
   );
   // Stop sits beside whatever the plan waits for, never apart from it.
   const stop =
-    !done && plan.state !== 'running' ? (
+    !done && (plan.state !== 'running' || step?.can_stop) ? (
       <Button disabled={busy} onClick={() => void control.cancel()}>
-        Stop
+        {busy && plan.state === 'running' ? 'Stopping…' : 'Stop'}
       </Button>
     ) : null;
   const waits =

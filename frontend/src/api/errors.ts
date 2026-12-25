@@ -302,6 +302,11 @@ const CATALOG: Record<string, Entry> = {
     'review',
     MCP,
   ],
+  mcp_package_unreadable: [
+    "One of the package's files couldn't be read, so Row-Bot couldn't check it. Try again.",
+    'review',
+    MCP,
+  ],
   mcp_package_node_required: [
     'Prepare the Node runtime before connecting this package.',
     'review',
