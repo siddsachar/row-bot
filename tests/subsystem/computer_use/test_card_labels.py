@@ -17,8 +17,8 @@ pytestmark = [pytest.mark.subsystem]
 
 
 def _edge(desktop: FakeDesktop, title: str, controls: list[FakeControl]) -> None:
-    desktop.windows = [FakeWindow(9001, 9101, "msedge.exe", title, (0, 0, 1200, 800), controls=controls)]
-    desktop.apps = {9001: "Microsoft Edge"}
+    desktop.windows = [FakeWindow(9001_0001, 9101, "msedge.exe", title, (0, 0, 1200, 800), controls=controls)]
+    desktop.apps = {9001_0001: "Microsoft Edge"}
 
 
 def _clicked(turn: Turn, desktop: FakeDesktop, title: str, label: str, role: str = "Button") -> str:

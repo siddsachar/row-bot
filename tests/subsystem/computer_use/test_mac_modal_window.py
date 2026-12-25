@@ -22,7 +22,7 @@ from tests.subsystem.computer_use.test_new_windows import click
 
 pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
 
-PID, DOC, PANEL = 7300, 7301, 7302
+PID, DOC, PANEL = 7300_0001, 7301, 7302
 REFUSAL = ("Error: Preview is waiting for another of its windows (a dialog) to be answered, so it takes no clicks or "
            "keys now and nothing was done in Preview.")
 

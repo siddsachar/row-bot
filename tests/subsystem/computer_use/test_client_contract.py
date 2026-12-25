@@ -130,7 +130,7 @@ def test_cuas_warnings_reach_the_log_as_their_level_and_code_never_their_text(ca
 
 
 def test_a_window_state_gives_its_picture_and_controls_in_screen_coordinates(desktop) -> None:
-    response = _client(desktop).call("get_window_state", {"pid": 3001, "window_id": 701, "tree_format": "both"})
+    response = _client(desktop).call("get_window_state", {"pid": 3001_0001, "window_id": 701, "tree_format": "both"})
 
     assert response.image_bytes.startswith(b"\x89PNG") and (response.image_width, response.image_height) == (998, 698)
     [editor] = response.elements
@@ -183,7 +183,7 @@ def test_a_lost_driver_is_reported_not_retried(desktop) -> None:
 
     desktop.call_raw = disconnected
     with pytest.raises(ConnectionError):
-        client.call("click", {"pid": 3001, "window_id": 701, "x": 1, "y": 1})
+        client.call("click", {"pid": 3001_0001, "window_id": 701, "x": 1, "y": 1})
 
 
 def test_the_drivers_process_is_the_one_this_client_started(desktop, tmp_path, monkeypatch) -> None:
