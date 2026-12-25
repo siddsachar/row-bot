@@ -1,0 +1,215 @@
+import type { Page, Route, TestInfo } from '@playwright/test';
+import { expect, screenshot, test } from './evidence';
+import { asPairedPhone, onPhone, PHONES, tapPath } from './phone-helpers';
+import { fixtureHeaders } from './surface-helpers';
+import { composer } from './unified-helpers';
+
+// A message asked from Home's box on a phone, over a link that is slow, stale
+// or loses answers: it always starts its own new chat, or stays in the box.
+
+const WORKING = 'c1 working fixture';
+const QUESTION = 'Answer this instant reply fixture';
+
+const ask = (page: Page) => page.getByRole('textbox', { name: 'Ask Row-Bot' });
+const said = (page: Page, text: string) =>
+  page.getByRole('article', { name: 'You message' }).filter({ hasText: text });
+const chatId = (page: Page) =>
+  new URL(page.url()).pathname.split('/').at(-1) ?? '';
+/** `GET` lists the chats and `POST` makes one. */
+const chats = (url: URL) => url.pathname === '/api/v1/conversations';
+
+async function openHome(page: Page) {
+  await page.goto('/app-v2/');
+  await expect(ask(page)).toBeInViewport();
+}
+async function askFromHome(page: Page, text: string) {
+  await ask(page).fill(text);
+  await tapPath(page, ['Start chat']);
+}
+/** The new chat is open and holds this message, once. */
+async function sentInItsOwnChat(page: Page, text: string, not: string) {
+  await expect(page).toHaveURL(/\/conversations\/[^/?]+$/);
+  expect(chatId(page)).not.toBe(not);
+  await expect(said(page, text)).toHaveCount(1);
+  await expect(composer(page)).toHaveValue('');
+}
+async function sendInChat(page: Page, text: string) {
+  await expect(composer(page)).toBeVisible();
+  await composer(page).fill(text);
+  await page.getByRole('button', { name: 'Send', exact: true }).tap();
+  await expect(said(page, text)).toHaveCount(1);
+}
+
+/** The next new chat: made at once on the server, its answer on its way until `answer` runs. */
+async function newChatAnswer(page: Page) {
+  let answer!: (lost?: boolean) => void;
+  const gate = new Promise<boolean>(
+    (resolve) => (answer = (lost = false) => resolve(lost)),
+  );
+  let made!: (id: string) => void;
+  const chat = new Promise<string>((resolve) => (made = resolve));
+  let used = false;
+  await page.route(chats, async (route) => {
+    if (used || route.request().method() !== 'POST') return route.fallback();
+    used = true;
+    const response = await route.fetch();
+    made(
+      ((await response.json()) as { conversation_id: string }).conversation_id,
+    );
+    if (await gate) await route.abort();
+    else await route.fulfill({ response });
+  });
+  return { chat, answer };
+}
+
+/** The phone's lists of chats, which `freeze` keeps as they were last read. */
+async function chatLists(page: Page) {
+  const read = new Map<string, string>();
+  let frozen = false;
+  await page.route(chats, async (route: Route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    const query = new URL(route.request().url()).search;
+    const kept = read.get(query);
+    if (frozen && kept)
+      return route.fulfill({ body: kept, contentType: 'application/json' });
+    const response = await route.fetch();
+    if (response.ok()) read.set(query, await response.text());
+    await route.fulfill({ response });
+  });
+  return { freeze: () => void (frozen = true) };
+}
+
+async function looks(page: Page, info: TestInfo, name: string) {
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+    await screenshot(page, info, `${name}-${colorScheme}`);
+  }
+}
+
+test.afterEach(async ({ page }) => {
+  await page.request.post('/__phone_c1_fixture/release', {
+    headers: fixtureHeaders(),
+  });
+});
+
+test.describe(PHONES[0].name, () => {
+  onPhone(PHONES[0]);
+  test.beforeEach(async ({ page }) => {
+    await asPairedPhone(page);
+  });
+
+  test('a message from Home never lands in the chat an earlier, slow New chat made', async ({
+    page,
+  }) => {
+    await openHome(page);
+    await tapPath(page, ['Chats']);
+    const slow = await newChatAnswer(page);
+    await tapPath(page, ['New chat', 'Home']);
+    const first = await slow.chat;
+    slow.answer();
+    // The chat is found in the list and put to work.
+    await page.goto(`/app-v2/conversations/${first}`);
+    await sendInChat(page, WORKING);
+
+    await openHome(page);
+    await askFromHome(page, QUESTION);
+
+    await sentInItsOwnChat(page, QUESTION, first);
+  });
+
+  test('a message from Home never lands in a chat at work that the phone still lists as new', async ({
+    page,
+  }) => {
+    const lists = await chatLists(page);
+    await openHome(page);
+    await tapPath(page, ['Chats', 'New chat']);
+    await expect(page).toHaveURL(/\/conversations\/[^/?]+$/);
+    const first = chatId(page);
+    lists.freeze();
+    await sendInChat(page, WORKING);
+    // Another chat is looked at, then Home.
+    await tapPath(page, ['Back']);
+    const other = page.locator('a[href$="/conversations/p1-browser-a"]');
+    await other.first().scrollIntoViewIfNeeded();
+    await other.first().tap();
+    await expect(page).toHaveURL(/p1-browser-a$/);
+    await expect(composer(page)).toBeVisible();
+    await tapPath(page, ['Back', 'Home']);
+    await expect(ask(page)).toBeInViewport();
+
+    await askFromHome(page, QUESTION);
+
+    await sentInItsOwnChat(page, QUESTION, first);
+  });
+
+  test('a message whose person goes elsewhere while its chat is made is answered in that chat', async ({
+    page,
+  }, info) => {
+    await openHome(page);
+    const slow = await newChatAnswer(page);
+    await askFromHome(page, QUESTION);
+    const own = await slow.chat;
+    await tapPath(page, ['Chats']);
+    slow.answer();
+
+    const notice = page.getByText('Row-Bot is answering in a new chat');
+    await expect(notice).toBeVisible();
+    await looks(page, info, 'phone-ask-answered-elsewhere');
+    await expect(page).toHaveURL(/\/library/);
+    await tapPath(page, [page.getByRole('button', { name: 'Open' }).last()]);
+    await expect(page).toHaveURL(new RegExp(`/conversations/${own}$`));
+    await expect(said(page, QUESTION)).toHaveCount(1);
+    await openHome(page);
+    await expect(ask(page)).toHaveValue('');
+  });
+
+  test('a message whose new chat can’t be confirmed stays on Home, also over a reload, and Try again makes one chat', async ({
+    page,
+  }, info) => {
+    await openHome(page);
+    const lost = await newChatAnswer(page);
+    await askFromHome(page, QUESTION);
+    const own = await lost.chat;
+    lost.answer(true);
+
+    const line = page
+      .getByRole('alert')
+      .filter({ hasText: 'Your message is kept on Home.' });
+    await expect(line).toBeVisible();
+    await expect(ask(page)).toHaveValue(QUESTION);
+    await looks(page, info, 'phone-ask-kept-on-home');
+    await page.reload();
+    await expect(ask(page)).toHaveValue(QUESTION);
+    await tapPath(page, ['Start chat']);
+
+    await expect(page).toHaveURL(new RegExp(`/conversations/${own}$`));
+    await expect(said(page, QUESTION)).toHaveCount(1);
+    await openHome(page);
+    await expect(ask(page)).toHaveValue('');
+  });
+
+  test('what is written in Home’s box and in a chat Row-Bot can’t be reached from survives the app closing', async ({
+    page,
+  }) => {
+    await openHome(page);
+    await ask(page).fill('Half a thought');
+    await tapPath(page, ['Chats', 'New chat']);
+    await expect(page).toHaveURL(/\/conversations\/[^/?]+$/);
+    // Home's words are Home's: another New chat doesn't take them.
+    await expect(composer(page)).toHaveValue('');
+    const chat = page.url();
+    await page.route('**/api/v1/conversations/*/draft', (route) =>
+      route.request().method() === 'PUT' ? route.abort() : route.fallback(),
+    );
+    await composer(page).fill('Written in a tunnel');
+    await page.goto('about:blank');
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+    await asPairedPhone(page);
+
+    await page.goto(chat);
+    await expect(composer(page)).toHaveValue('Written in a tunnel');
+    await openHome(page);
+    await expect(ask(page)).toHaveValue('Half a thought');
+    await ask(page).fill('');
+  });
+});

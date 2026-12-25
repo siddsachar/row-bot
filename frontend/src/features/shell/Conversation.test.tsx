@@ -28,6 +28,7 @@ import { commandReceipts } from './command-receipts';
 import { sendPrompt } from './composer-bridge';
 import { ContextHostContext, useContextHostOwner } from './context-host';
 import ConversationView, { isNarrowChat, Media } from './Conversation';
+import { homeDraft, setHomeDraft } from './new-chat';
 import useNewChat from './useNewChat';
 import SearchConversations from './SearchConversations';
 
@@ -64,7 +65,7 @@ const mock = vi.hoisted(() => ({
     suggestions: [],
   },
   version: 0,
-  routeKey: 'conversation-route',
+  path: '/conversations/conversation-a',
   navigate: vi.fn(),
   intent: vi.fn(),
   controlsSettled: vi.fn(),
@@ -73,6 +74,7 @@ const mock = vi.hoisted(() => ({
   steering: vi.fn(),
   approval: vi.fn(),
   receipt: vi.fn(),
+  readConversation: vi.fn(),
   showHistory: vi.fn(),
   showLatest: vi.fn(),
   loadEarlier: vi.fn(),
@@ -121,7 +123,7 @@ vi.mock('react-router-dom', () => ({
     children?: import('react').ReactNode;
   }) => <a href={to}>{children}</a>,
   useNavigate: () => mock.navigate,
-  useLocation: () => ({ key: mock.routeKey }),
+  useLocation: () => ({ pathname: mock.path, search: '' }),
   useInRouterContext: () => false,
 }));
 vi.mock('../../runtime', () => {
@@ -175,6 +177,7 @@ vi.mock('../../runtime', () => {
         items: [],
       }),
       receipt: mock.receipt,
+      readConversation: mock.readConversation,
       showHistory: mock.showHistory,
       showLatest: mock.showLatest,
       loadEarlier: mock.loadEarlier,
@@ -240,8 +243,10 @@ vi.mock('../../ui/overlays', () => ({
 beforeEach(() => {
   vi.clearAllMocks();
   sessionStorage.clear();
+  localStorage.clear();
+  setHomeDraft('');
   mock.version = 0;
-  mock.routeKey = 'conversation-route';
+  mock.path = '/conversations/conversation-a';
   mock.state.selectedConversationId = null;
   mock.state.conversation = null;
   mock.state.projection = null;
@@ -269,6 +274,7 @@ beforeEach(() => {
     value: { kind: 'browser', platform: 'browser', capabilities: [] },
   });
   mock.workspaceFor.mockResolvedValue({ writer_status: '' });
+  mock.readConversation.mockImplementation(async (id: string) => chatAs(id));
   mock.pendingApprovals.mockResolvedValue({
     schema_version: 1,
     items: [],
@@ -303,6 +309,33 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
+/** A chat as Row-Bot has it: never used, unless this says otherwise. */
+function chatAs(
+  id: string,
+  { title = 'New conversation', rows = 0, project = '' } = {},
+) {
+  return {
+    conversation: {
+      id,
+      title,
+      revision: '3',
+      pinned: false,
+      ...(project ? { project_id: project } : {}),
+    },
+    history: { rows: Array.from({ length: rows }, () => ({})) },
+    draft: { text: '', attachments: [] },
+    workspace: {
+      resources: [],
+      actions: [{ action: 'send', ready: true }],
+      controls: {
+        model_selection: {
+          provider_id: 'fixture',
+          model_ref: 'fixture/model',
+        },
+      },
+    },
+  };
+}
 function Conversation(props: Parameters<typeof ConversationView>[0]) {
   const owner = useNewChat();
   return (
@@ -311,7 +344,7 @@ function Conversation(props: Parameters<typeof ConversationView>[0]) {
         onClick={() => void owner.newChat()}
         disabled={owner.creatingChat}
       >
-        {owner.pending ? 'Check new chat' : 'New chat'}
+        New chat
       </button>
       <button
         onClick={() =>
@@ -327,9 +360,18 @@ function Conversation(props: Parameters<typeof ConversationView>[0]) {
       >
         New chat with a draft
       </button>
-      {owner.error && <p role="alert">{owner.error}</p>}
-      {owner.canReview && (
-        <button onClick={owner.reviewMissingReceipt}>Stop checking</button>
+      <button
+        onClick={() =>
+          void owner.newChat('Plan my week', undefined, { home: true })
+        }
+      >
+        Ask from Home
+      </button>
+      {owner.error && (
+        <>
+          <p role="alert">{owner.error}</p>
+          <button onClick={() => void owner.tryAgain()}>Try again</button>
+        </>
       )}
       <ConversationView
         {...props}
@@ -3953,34 +3995,6 @@ it.each(['throw', 'discard'] as const)(
   },
 );
 
-it('checks an absent New chat receipt without replay and requires explicit review to clear', async () => {
-  const identity = crypto.randomUUID();
-  sessionStorage.setItem(
-    `row-bot.new-chat.${mock.state.handshake.instance_id}`,
-    identity,
-  );
-  mock.receipt.mockRejectedValue({ code: 'not_found' });
-  await act(async () => {
-    conversation();
-  });
-  await act(async () => {
-    fireEvent.click(screen.getByRole('button', { name: 'Check new chat' }));
-  });
-  expect(mock.intent).not.toHaveBeenCalled();
-  expect(
-    sessionStorage.getItem(
-      `row-bot.new-chat.${mock.state.handshake.instance_id}`,
-    ),
-  ).toBe(identity);
-  fireEvent.click(screen.getByRole('button', { name: 'Stop checking' }));
-  expect(mock.open.mock.calls.at(-1)?.[0].confirmLabel).toBe('Stop checking');
-  await act(async () => {
-    mock.open.mock.calls.at(-1)?.[0].onConfirm();
-  });
-  expect(mock.intent).not.toHaveBeenCalled();
-  expect(screen.getByRole('button', { name: 'New chat' })).toBeInTheDocument();
-});
-
 it('makes the chat after signing in when New chat was refused while signed out (RM2)', async () => {
   const key = `row-bot.new-chat.${mock.state.handshake.instance_id}`;
   mock.intent.mockRejectedValueOnce({ code: 'sign_in_required' });
@@ -3995,7 +4009,6 @@ it('makes the chat after signing in when New chat was refused while signed out (
     "This window isn't signed in, so it can only look.",
   );
   expect(sessionStorage.getItem(key)).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Check new chat' })).toBeNull();
   // Signing in loads the page again in the same tab.
   rendered.unmount();
   mock.intent.mockImplementation(async (...args: unknown[]) => ({
@@ -4028,7 +4041,6 @@ it('keeps nothing to check from a window that can only look, even when its answe
     fireEvent.click(screen.getByRole('button', { name: 'New chat' }));
   });
   expect(sessionStorage.getItem(key)).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Check new chat' })).toBeNull();
   rendered.unmount();
   mock.state.handshake.may_act = true;
   mock.intent.mockImplementation(async (...args: unknown[]) => ({
@@ -4322,7 +4334,7 @@ it('recovers lost New chat response using the saved command ID across remount wi
     conversation();
   });
   await act(async () => {
-    fireEvent.click(screen.getByRole('button', { name: 'Check new chat' }));
+    fireEvent.click(screen.getByRole('button', { name: 'New chat' }));
   });
   expect(mock.receipt).toHaveBeenCalledWith(identity);
   expect(mock.intent).toHaveBeenCalledTimes(1);
@@ -4401,7 +4413,220 @@ it('owns the new draft before navigation while the initial conversation read is 
   expect(mock.intent).toHaveBeenCalledTimes(1);
 });
 
-it('retains late successful New chat receipt without stealing a newer selection', async () => {
+/** An earlier press whose answer never came back to this page. */
+function leftReceipt() {
+  const identity = crypto.randomUUID();
+  const key = `row-bot.new-chat.${mock.state.handshake.instance_id}`;
+  sessionStorage.setItem(key, identity);
+  return { identity, key };
+}
+/** Creates make `made`, and submits are accepted. */
+function answersCommands(made: string) {
+  mock.intent.mockImplementation(
+    async (target, type, payload, _revision, commandId) => ({
+      command_id: commandId,
+      conversation_id: target ?? made,
+      ...(type === 'conversation.submit'
+        ? { submission_id: payload.submission_id, status: 'accepted' }
+        : { status: 'completed' }),
+    }),
+  );
+}
+const created = () =>
+  mock.intent.mock.calls.filter(([, type]) => type === 'conversation.create');
+const press = (name: string) =>
+  act(async () => fireEvent.click(screen.getByRole('button', { name })));
+
+it.each([
+  ['at work', chatAs('old-chat', { rows: 2 })],
+  ['named after its first message', chatAs('old-chat', { title: 'Trip' })],
+])(
+  'a message from Home starts its own chat when the one an earlier press made is %s',
+  async (_how, asRowBotHasIt) => {
+    const { identity, key } = leftReceipt();
+    mock.receipt.mockResolvedValue({
+      command_id: identity,
+      status: 'completed',
+      conversation_id: 'old-chat',
+    });
+    mock.readConversation.mockResolvedValue(asRowBotHasIt);
+    mock.drafts.set('old-chat', { text: '', attachments: [] });
+    answersCommands('own-chat');
+    await act(async () => conversation());
+
+    await press('Ask from Home');
+
+    expect(created()).toHaveLength(1);
+    expect(created()[0][4]).not.toBe(identity);
+    expect(mock.navigate).toHaveBeenCalledExactlyOnceWith(
+      '/conversations/own-chat',
+    );
+    expect(mock.drafts.get('own-chat')?.text).toBe('Plan my week');
+    expect(mock.drafts.get('old-chat')?.text).toBe('');
+    expect(sessionStorage.getItem(key)).toBeNull();
+  },
+);
+
+it('a message from Home starts its own chat when this page’s list still shows a chat at work as new', async () => {
+  mock.state.selectedConversationId = null;
+  answersCommands('first-chat');
+  await act(async () => conversation());
+  await press('New chat');
+  mock.state.selectedConversationId = 'conversation-a';
+  mock.state.conversations = [
+    { id: 'first-chat', title: 'New conversation' } as ConversationRow,
+  ];
+  mock.readConversation.mockResolvedValue(chatAs('first-chat', { rows: 1 }));
+  answersCommands('own-chat');
+
+  await press('Ask from Home');
+
+  expect(created()).toHaveLength(2);
+  expect(mock.navigate).toHaveBeenLastCalledWith('/conversations/own-chat');
+  expect(mock.drafts.has('first-chat')).toBe(false);
+});
+
+it('runs a New chat Row-Bot never got under its own id, so a late one can’t make two', async () => {
+  const { identity, key } = leftReceipt();
+  mock.receipt.mockRejectedValue({ code: 'not_found' });
+  answersCommands('own-chat');
+  await act(async () => conversation());
+
+  await press('Ask from Home');
+
+  expect(created().map((call) => call[4])).toEqual([identity]);
+  expect(mock.navigate).toHaveBeenCalledWith('/conversations/own-chat');
+  expect(sessionStorage.getItem(key)).toBeNull();
+});
+
+it('keeps a message on Home with a clear line when its new chat can’t be confirmed, and Try again makes one chat', async () => {
+  setHomeDraft('Plan my week');
+  mock.intent.mockRejectedValueOnce(new TypeError('Fixture lost response'));
+  await act(async () => conversation());
+
+  await press('Ask from Home');
+
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    "Row-Bot couldn't confirm the new chat was made. Your message is kept on Home.",
+  );
+  expect(mock.navigate).not.toHaveBeenCalled();
+  mock.receipt.mockResolvedValue({
+    command_id: created()[0][4],
+    status: 'completed',
+    conversation_id: 'own-chat',
+  });
+  await press('Try again');
+  expect(created()).toHaveLength(1);
+  expect(mock.navigate).toHaveBeenCalledWith('/conversations/own-chat');
+  expect(mock.drafts.get('own-chat')?.text).toBe('Plan my week');
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+/** Asks from Home, goes elsewhere while the chat is made, then lets its answer come. */
+async function leavesWhileMade() {
+  let finish!: () => void;
+  mock.intent.mockImplementationOnce(
+    (_target, _type, _payload, _revision, commandId) =>
+      new Promise((resolve) => {
+        finish = () =>
+          resolve({
+            command_id: commandId,
+            status: 'completed',
+            conversation_id: 'own-chat',
+          });
+      }),
+  );
+  let rendered!: ReturnType<typeof conversation>;
+  await act(async () => {
+    rendered = conversation();
+  });
+  await press('Ask from Home');
+  mock.path = '/library';
+  await act(async () => rendered.rerender(<Conversation onPanel={vi.fn()} />));
+  await act(async () => finish());
+}
+
+it('sends a message from Home in its own chat when the person goes elsewhere meanwhile, without taking them there', async () => {
+  answersCommands('own-chat');
+  await leavesWhileMade();
+
+  expect(
+    mock.intent.mock.calls.map(([target, type]) => [target, type]),
+  ).toEqual([
+    [null, 'conversation.create'],
+    ['own-chat', 'conversation.submit'],
+  ]);
+  expect(mock.intent.mock.calls[1][2]).toMatchObject({ text: 'Plan my week' });
+  expect(mock.navigate).not.toHaveBeenCalled();
+  expect(mock.notify.mock.calls[0][0]).toBe(
+    'Row-Bot is answering in a new chat',
+  );
+  mock.notify.mock.calls[0][2].onAction();
+  expect(mock.navigate).toHaveBeenCalledWith('/conversations/own-chat');
+  // Nothing is left to open that chat again for a later message.
+  expect(sessionStorage.length).toBe(0);
+});
+
+it('leaves the message waiting in its own chat when it can’t be sent from elsewhere', async () => {
+  const chat = chatAs('own-chat');
+  chat.workspace.actions[0].ready = false;
+  mock.readConversation.mockResolvedValue(chat);
+  answersCommands('own-chat');
+  await leavesWhileMade();
+
+  expect(mock.intent).toHaveBeenCalledTimes(1);
+  expect(mock.drafts.get('own-chat')?.text).toBe('Plan my week');
+  expect(mock.notify.mock.calls[0][0]).toBe(
+    'Your message is waiting in a new chat',
+  );
+});
+
+it('keeps an earlier press’s receipt when Row-Bot can’t say what became of it', async () => {
+  const { identity, key } = leftReceipt();
+  mock.receipt.mockRejectedValue({ code: 'action_denied' });
+  answersCommands('own-chat');
+  await act(async () => conversation());
+  act(() => setHomeDraft('Plan my week'));
+
+  await press('Ask from Home');
+
+  expect(created()).toHaveLength(0);
+  expect(sessionStorage.getItem(key)).toBe(identity);
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'Your message is kept on Home.',
+  );
+  expect(homeDraft()).toBe('Plan my week');
+});
+
+it('a message from elsewhere Row-Bot didn’t confirm is in its own chat’s composer', async () => {
+  setHomeDraft('Plan my week');
+  mock.intent.mockImplementation(async () => {
+    throw new TypeError('Fixture lost response');
+  });
+  await leavesWhileMade();
+
+  expect(mock.drafts.get('own-chat')?.text).toBe('Plan my week');
+  expect(homeDraft()).toBe('');
+  expect(mock.notify.mock.calls[0][0]).toBe(
+    "Row-Bot couldn't confirm your message arrived",
+  );
+});
+
+it('says so when New chat is pressed while Row-Bot is out of reach', async () => {
+  const { status } = mock.state;
+  mock.state.status = 'reconnecting';
+  await act(async () => conversation());
+
+  await press('Ask from Home');
+  mock.state.status = status;
+
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    "Row-Bot isn't connected right now. Your message is kept on Home.",
+  );
+  expect(mock.intent).not.toHaveBeenCalled();
+});
+
+it('opens nothing over the chat the person went to, and New chat opens the one it made next', async () => {
   let finish!: (result: CommandReceipt) => void;
   mock.intent.mockImplementation(
     () =>
@@ -4412,63 +4637,28 @@ it('retains late successful New chat receipt without stealing a newer selection'
   await act(async () => {
     conversation();
   });
-  await act(async () => {
-    fireEvent.click(screen.getByRole('button', { name: 'New chat' }));
-  });
-  const identity = mock.intent.mock.calls[0][4];
+  await press('New chat');
   mock.version += 2;
   mock.state.selectedConversationId = 'conversation-c';
-  await act(async () => {
-    finish({
-      command_id: identity,
-      status: 'completed',
-      conversation_id: 'created-conversation',
-    });
-  });
-  expect(mock.navigate).not.toHaveBeenCalled();
-  expect(mock.intent).toHaveBeenCalledTimes(1);
-  expect(
-    screen.getByRole('button', { name: 'Check new chat' }),
-  ).toBeInTheDocument();
-  expect(
-    sessionStorage.getItem(
-      `row-bot.new-chat.${mock.state.handshake.instance_id}`,
-    ),
-  ).toBe(identity);
-});
-
-it('retains a late New chat receipt after going Home even when conversation selection stays unchanged', async () => {
-  let finish!: (result: CommandReceipt) => void;
-  mock.intent.mockImplementation(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-  );
-  let rendered!: ReturnType<typeof conversation>;
-  await act(async () => {
-    rendered = conversation();
-  });
-  await act(async () => {
-    fireEvent.click(screen.getByRole('button', { name: 'New chat' }));
-  });
-  const identity = mock.intent.mock.calls[0][4];
-  mock.routeKey = 'home-route';
-  await act(async () => rendered.rerender(<Conversation onPanel={vi.fn()} />));
   await act(async () =>
     finish({
-      command_id: identity,
+      command_id: mock.intent.mock.calls[0][4],
       status: 'completed',
       conversation_id: 'created-conversation',
     }),
   );
   expect(mock.navigate).not.toHaveBeenCalled();
-  expect(mock.selectConversation).not.toHaveBeenCalled();
-  expect(
-    commandReceipts.read(`row-bot.new-chat.${mock.state.handshake.instance_id}`)
-      ?.commandId,
-  ).toBe(identity);
-  expect(screen.getByRole('button', { name: 'Check new chat' })).toBeVisible();
+  mock.state.conversations = [
+    {
+      id: 'created-conversation',
+      title: 'New conversation',
+    } as ConversationRow,
+  ];
+  await press('New chat');
+  expect(mock.intent).toHaveBeenCalledTimes(1);
+  expect(mock.navigate).toHaveBeenCalledWith(
+    '/conversations/created-conversation',
+  );
 });
 
 it('admits only one New chat action across rapid shared-owner requests', async () => {

@@ -69,6 +69,15 @@ one chat can run a whole project.
   and **Remove…** with **Also delete saved keys and data** deletes every earlier sign-in and key of that app. A
   sign-in still in use, or one you chose to keep, stays.
 
+### On Your Phone
+
+- **A message from Home always starts its own chat** - over a slow connection, a message sent from Home could open a
+  chat you were already using, and the message was lost. It now always gets a new chat, or stays on Home with a line
+  that says why. If you go elsewhere while the chat is made, the message still goes, and a notice opens it.
+- **Unsent text survives** - what you've written and not sent, on Home or in a chat, is there again after a reload or
+  after your phone closed the app. It's kept only in that browser, never for an incognito chat, and goes when you send
+  it, delete the chat or sign the device out.
+
 ### Privacy
 
 - **Model downloads no longer report usage.** From 4.7.1 to 5.5.2, some downloads, and Learning, told Hugging Face your

@@ -455,6 +455,15 @@ def _where_actions(host: Host | None, *, link_logged: bool) -> str:
     return f'<div class="where-actions">{button}{logs}</div>' if button or logs else ""
 
 
+# A device that isn't signed in keeps nothing its person wrote there (`frontend/src/api/device-drafts.ts`).
+FORGET_UNSENT = """<script>
+try {
+  Object.keys(localStorage).filter((key) => key.startsWith('row-bot:unsent:'))
+    .forEach((key) => localStorage.removeItem(key));
+} catch {}
+</script>"""
+
+
 def render_setup_page(
     *,
     owned: bool,
@@ -525,6 +534,7 @@ def render_setup_page(
 </main>
 <script id="setup-state" type="application/json">{state}</script>
 <script>{_SCRIPT}</script>
+{FORGET_UNSENT}
 </body>
 </html>"""
 

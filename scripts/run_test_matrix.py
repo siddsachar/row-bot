@@ -214,6 +214,9 @@ BROWSER_SMOKE_SPECS = (
     # Knowledge's Documents on a phone (5.6 E2): beside Memories, following Scope, from Review and from an empty
     # library with the file picker; Home's Knowledge row when search needs its model. Appended likewise.
     "phone-documents",
+    # A message from a phone's Home over a slow, stale or lossy link: always its own new chat, or kept in the
+    # box; unsent text survives a reload and the app closing. Appended likewise.
+    "phone-ask",
 )
 # Nightly at desktop width, in four fixture runs (each run starts a fresh backend).
 BROWSER_NIGHTLY_SPECS = (

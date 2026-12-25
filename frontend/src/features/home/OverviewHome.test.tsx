@@ -28,6 +28,7 @@ import { provideLive } from '../../live';
 import { OverlayProvider } from '../../ui/overlays';
 import OverviewHome, { type OverviewHomeProps } from './OverviewHome';
 import AttentionIndicator from '../shell/AttentionIndicator';
+import { setHomeDraft } from '../shell/new-chat';
 import { voiceReasons } from '../shell/voice-reasons';
 
 const runtime = vi.hoisted(() => ({
@@ -337,6 +338,7 @@ function sections() {
 }
 
 beforeEach(() => {
+  setHomeDraft('');
   for (const handler of Object.values(handlers)) handler.mockReset();
   runtime.approval.mockReset().mockResolvedValue({
     id: 'approval-mail',
