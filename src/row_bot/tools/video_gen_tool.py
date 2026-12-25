@@ -57,6 +57,7 @@ from collections.abc import Callable
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
+from row_bot.providers.transports.cancellable_http import sleep_until_stop
 from row_bot.tools.base import BaseTool
 from row_bot.tool_outputs import ConversationLists
 from row_bot.tools import registry
@@ -374,6 +375,12 @@ _video_output_filename_var: contextvars.ContextVar[str | None] = contextvars.Con
 )
 
 
+def _goes_up(error: Exception) -> bool:
+    """Whether a failed call's error goes to the caller instead of becoming the tool's answer: Stop, which is no
+    failure, and any in a strict run."""
+    return isinstance(error, InterruptedError) or _strict_output.get() is not None
+
+
 @contextmanager
 def video_output_override(directory: str | Path, filename: str | None = None) -> Iterator[None]:
     """Temporarily save generated video output to a specific directory.
@@ -488,8 +495,8 @@ def _get_google_client():
             "No Google API key configured. "
             "Please add your Google API key in Settings › Models."
         )
-    from google import genai
-    return genai.Client(api_key=api_key)
+    from row_bot.providers.transports.google_gemini import google_media_client
+    return google_media_client(api_key)
 
 
 def _get_xai_key() -> str:
@@ -657,7 +664,7 @@ def _google_file(client, data: bytes, mime: str) -> str:
     uploaded = client.files.upload(file=io.BytesIO(data), config={"mime_type": mime})
     waited = 0
     while "PROCESSING" in str(getattr(uploaded, "state", "")) and waited < _POLL_TIMEOUT:
-        time.sleep(_GOOGLE_FILE_POLL)
+        sleep_until_stop(_GOOGLE_FILE_POLL)
         waited += _GOOGLE_FILE_POLL
         uploaded = client.files.get(name=uploaded.name)
     _GOOGLE_FILES[key] = (str(uploaded.uri), time.monotonic() + _GOOGLE_FILE_LIFE)
@@ -674,7 +681,7 @@ def _omni_video(client, interaction) -> bytes:
         return b""
     name, waited = found.group(0), 0
     while "PROCESSING" in str(getattr(client.files.get(name=name), "state", "")) and waited < _POLL_TIMEOUT:
-        time.sleep(_GOOGLE_FILE_POLL)
+        sleep_until_stop(_GOOGLE_FILE_POLL)
         waited += _GOOGLE_FILE_POLL
     _validate_generation()
     return client.files.download(file=name)
@@ -712,7 +719,7 @@ def _generate_video_omni(client, model: str, prompt: str, duration: int, aspect_
         _validate_generation()
         video_bytes = _omni_video(client, client.interactions.create(**request))
     except Exception as e:
-        if _strict_output.get() is not None:
+        if _goes_up(e):
             raise
         logger.error("Video generation request failed: %s", e, exc_info=True)
         return f"Video generation failed: {e}{_unlisted_note()}"
@@ -768,7 +775,7 @@ def _generate_video_google(
         _validate_generation()
         operation = client.models.generate_videos(**kwargs)
     except Exception as e:
-        if _strict_output.get() is not None:
+        if _goes_up(e):
             raise
         logger.error("Video generation request failed: %s", e, exc_info=True)
         return f"Video generation failed: {e}{_unlisted_note()}"
@@ -783,13 +790,13 @@ def _generate_video_google(
                 f"Operation: {op_name}. The video may still complete on the "
                 "server — try again shortly."
             )
-        time.sleep(_GOOGLE_POLL_INTERVAL)
+        sleep_until_stop(_GOOGLE_POLL_INTERVAL)
         elapsed += _GOOGLE_POLL_INTERVAL
         try:
             _validate_generation()
             operation = client.operations.get(operation)
         except Exception as e:
-            if _strict_output.get() is not None:
+            if _goes_up(e):
                 raise
             logger.error("Polling failed: %s", e, exc_info=True)
             return f"Video generation polling failed: {e}"
@@ -816,7 +823,7 @@ def _generate_video_google(
         else:
             video_bytes = Path(tmp_path).read_bytes()
     except Exception as e:
-        if _strict_output.get() is not None:
+        if _goes_up(e):
             raise
         logger.error("Video download failed: %s", e, exc_info=True)
         return f"Video generated but download failed: {e}"
@@ -877,7 +884,7 @@ def _generate_video_xai(
         if not request_id:
             return "xAI video generation returned no request_id."
     except Exception as e:
-        if _strict_output.get() is not None:
+        if _goes_up(e):
             raise
         logger.error("%s video generation request failed: %s", provider_label, e, exc_info=True)
         return f"Video generation failed: {e}{_unlisted_note()}"
@@ -892,7 +899,7 @@ def _generate_video_xai(
                 f"Video generation timed out after {_POLL_TIMEOUT}s. "
                 f"Request ID: {request_id}. The video may still be processing."
             )
-        time.sleep(_XAI_POLL_INTERVAL)
+        sleep_until_stop(_XAI_POLL_INTERVAL)
         elapsed += _XAI_POLL_INTERVAL
 
         try:
@@ -904,7 +911,7 @@ def _generate_video_xai(
                 timeout=30,
             )
         except Exception as e:
-            if _strict_output.get() is not None:
+            if _goes_up(e):
                 raise
             logger.error("%s polling failed: %s", provider_label, e, exc_info=True)
             return f"Video generation polling failed: {e}"
@@ -928,7 +935,7 @@ def _generate_video_xai(
         dl_resp = xai_media_get(provider_id, video_url, timeout=120, follow_redirects=True)
         video_bytes = dl_resp.content
     except Exception as e:
-        if _strict_output.get() is not None:
+        if _goes_up(e):
             raise
         logger.error("%s video download failed: %s", provider_label, e, exc_info=True)
         return f"Video generated but download failed: {e}"
@@ -971,13 +978,11 @@ def _settings(duration: int, aspect_ratio: str, resolution: str) -> str:
 def _job_request(provider_id: str, method: str, path: str, *, json: dict | None = None, timeout: float = 30,
                  headers: dict | None = None):
     """Call a video provider's own API with its key, raising its error message."""
-    import httpx
-
-    from row_bot.providers.media import VIDEO_PROVIDER_META, media_api_key, media_error_text
+    from row_bot.providers.media import VIDEO_PROVIDER_META, media_api_key, media_error_text, media_request
 
     meta = VIDEO_PROVIDER_META[provider_id]
     _validate_generation()
-    response = httpx.request(
+    response = media_request(
         method, f"{meta['base_url']}{path}", json=json, timeout=timeout,
         headers={"Authorization": f"Bearer {media_api_key(provider_id)}", **(headers or {})},
     )
@@ -1216,9 +1221,7 @@ def _generate_video_job(
     shot: _Shot | None = None,
 ) -> str:
     """Generate a video on a provider with its own job API.  Blocks until completion or timeout."""
-    import httpx
-
-    from row_bot.providers.media import VIDEO_PROVIDER_META
+    from row_bot.providers.media import VIDEO_PROVIDER_META, media_request
 
     shot = shot or _Shot()
     label, route = VIDEO_PROVIDER_META[provider_id]["label"], _job_route(provider_id)
@@ -1233,6 +1236,8 @@ def _generate_video_job(
                 label, model, duration, aspect_ratio, resolution or "model default")
     try:
         job_id, settings = submit(provider_id, model, prompt, duration, aspect_ratio, resolution, image, shot)
+    except InterruptedError:
+        raise
     except Exception as e:
         logger.error("%s video generation request failed: %s", label, e, exc_info=True)
         return f"Video generation failed: {e}{_unlisted_note()}"
@@ -1244,10 +1249,12 @@ def _generate_video_job(
         if elapsed >= _POLL_TIMEOUT:
             return (f"Video generation timed out after {_POLL_TIMEOUT}s. "
                     f"Job: {job_id}. The video may still be processing.")
-        time.sleep(_JOB_POLL_INTERVAL)
+        sleep_until_stop(_JOB_POLL_INTERVAL)
         elapsed += _JOB_POLL_INTERVAL
         try:
             state, value = poll(provider_id, job_id)
+        except InterruptedError:
+            raise
         except Exception as e:
             logger.error("%s polling failed: %s", label, e, exc_info=True)
             return f"Video generation polling failed: {e}"
@@ -1264,9 +1271,11 @@ def _generate_video_job(
             if not value:
                 return f"Video generation completed but no URL returned. Job: {job_id}"
             _validate_generation()
-            download = httpx.get(value, timeout=120, follow_redirects=True)
+            download = media_request("GET", value, timeout=120, follow_redirects=True)
             download.raise_for_status()
             video_bytes = download.content
+    except InterruptedError:
+        raise
     except Exception as e:
         logger.error("%s video download failed: %s", label, e, exc_info=True)
         return f"Video generated but download failed: {e}"

@@ -1295,7 +1295,7 @@ class DocumentJobService:
     def _clean_file(self, clean: Callable[[sqlite3.Connection], None]) -> bool:
         try:
             with contextlib.closing(self._connect()) as conn:
-                # Nothing can write while this waits for a reader, so it soon leaves the file for the next sweep.
+                # While something reads the store, this tries for a second and leaves the file for the next sweep.
                 conn.execute("PRAGMA busy_timeout=1000")
                 clean(conn)
             return True

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import builtins
 import errno
+import gc
 import importlib
 import io
 import ipaddress
@@ -371,6 +372,22 @@ def _put_back_credential_env(before: dict[str, str]) -> None:
             os.environ[name] = value
 
 
+def _keep_out_of_later_collections() -> None:
+    """Freeze what is alive now, as the app does after its start-up (``stability.freeze_start_up_heap``).
+
+    A full garbage collection stops every thread for as long as it walks the heap. A test process holds millions of
+    objects (the suite's tests, every module they imported), so each one took 1 to 2 s on Linux and up to 35 s on a
+    macOS runner, and a test's own time limit ran out meanwhile. Collected once first, so no garbage is kept.
+    """
+    gc.collect()
+    gc.freeze()
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_collection_finish(session: pytest.Session) -> None:
+    _keep_out_of_later_collections()
+
+
 @pytest.hookimpl(tryfirst=True)
 def pytest_runtest_setup(item: pytest.Item) -> None:
     item.stash[_ROW_BOT_MODULES] = _row_bot_modules()
@@ -389,6 +406,8 @@ def pytest_runtest_teardown(item: pytest.Item, nextitem: pytest.Item | None):
         _put_back_credential_env(item.stash.get(_CREDENTIAL_ENV, _credential_env()))
     if message := _put_back_row_bot_modules(before):
         pytest.fail(message, pytrace=False)
+    if nextitem is None or nextitem.path != item.path:
+        _keep_out_of_later_collections()  # What a file's tests imported stays too.
     return result
 
 
