@@ -1406,6 +1406,26 @@ def test_a_recipe_sets_the_words_a_short_has_big_captions_and_a_youtube_video_op
 
 
 
+def test_a_project_is_there_while_it_is_being_saved(studio):
+    """On Windows a file being replaced is gone for a moment: the project is looked for once the save is done."""
+    from concurrent.futures import ThreadPoolExecutor, wait
+
+    from row_bot import video_projects
+
+    project = video_projects.create("conversation-a", "Plans", [dict(SCENES[0])])
+    path = video_projects._path("conversation-a", project.project_id)
+    looks = (lambda: video_projects.get(project.project_id),
+             lambda: video_projects.get(project.project_id, "conversation-a"),
+             lambda: (video_projects.list_projects("conversation-a") or [None])[0])
+    with ThreadPoolExecutor(len(looks)) as pool:
+        with video_projects._LOCK:  # A save half done.
+            aside = path.rename(path.with_suffix(".part"))
+            found = [pool.submit(look) for look in looks]
+            wait(found, timeout=0.3)
+            aside.rename(path)
+        assert [look.result(timeout=10).project_id for look in found] == [project.project_id] * 3
+
+
 # ── Real footage (C4) ───────────────────────────────────────────────────────
 
 TALKING = ((0.8, 1.0, "So,"), (1.1, 1.4, "um,"), (1.5, 1.9, "today"), (1.9, 2.1, "we"), (2.1, 2.4, "open"),

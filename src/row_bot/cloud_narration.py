@@ -7,17 +7,18 @@ fingerprint of its words, voice, model and speed with the voice file it became: 
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 import hashlib
 import json
 import logging
 import os
 from pathlib import Path
 import threading
+import time
 from typing import Any
 import uuid
 
-from row_bot import sound
+from row_bot import file_replace, sound
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +27,7 @@ LEAST_COVERED = 2_000
 _MAX_LINES = 4_000
 _LOCK = threading.RLock()
 _SAYING: dict[str, threading.Lock] = {}  # A chat's lines are said one at a time, so none is sent twice at once.
+_SENT: dict[tuple[str, str], int] = {}  # What each chat sent since Row-Bot started: true whatever becomes of a file.
 
 
 def _chat(conversation_id: str) -> str:
@@ -49,20 +51,51 @@ def _path(chat: str) -> Path:
 
 
 def _read(chat: str) -> dict[str, Any]:
+    """The chat's record. While it can't be read it counts as empty: the person is asked again, never fewer times."""
     try:
-        data = json.loads(_path(chat).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        data = {}
+        return _load(chat)
+    except OSError:
+        return _shaped({})
+
+
+def _load(chat: str) -> dict[str, Any]:
+    """The chat's record, empty when there is none; OSError when there is one and it can't be read just now."""
+    with _LOCK:  # The lock saves take: on Windows a file open for reading refuses the save's replace.
+        for pause in (0.05, 0.15, 0.3, None):
+            try:
+                return _shaped(json.loads(_path(chat).read_text(encoding="utf-8")))
+            except (FileNotFoundError, ValueError):
+                return _shaped({})
+            except OSError:  # A virus scanner has it for a moment.
+                if pause is None:
+                    raise
+                time.sleep(pause)
+    raise AssertionError("unreachable")
+
+
+def _shaped(data: Any) -> dict[str, Any]:
     data = data if isinstance(data, dict) else {}
     return {name: data[name] if isinstance(data.get(name), dict) else {} for name in ("sent", "covered", "lines")}
 
 
-def _write(chat: str, data: dict[str, Any]) -> None:
+def _change(chat: str, change: Callable[[dict[str, Any]], None]) -> None:
+    """*change* the chat's record and save it. One that can't be read is left as it is, never written over: it holds
+    the lines already paid for. A record that can't be saved never costs the person the voice file they paid for."""
     path = _path(chat)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    partial = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex[:6]}.part")
-    partial.write_text(json.dumps(data), encoding="utf-8")
-    os.replace(partial, path)
+    with _LOCK:
+        partial = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex[:6]}.part")
+        try:
+            data = _load(chat)
+            change(data)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            partial.write_text(json.dumps(data), encoding="utf-8")
+            file_replace.replace(partial, path)
+        except OSError as error:
+            logger.warning("What a chat sent to its cloud voice couldn't be saved (%s)", type(error).__name__)
+            try:
+                partial.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def _number(value: Any) -> int:
@@ -88,8 +121,9 @@ def _paid_file(data: dict[str, Any], key: str) -> str:
 
 
 def sent(conversation_id: str, voice: sound.CloudVoice) -> int:
-    """The characters this chat has sent to *voice*'s company to be said."""
-    return _number(_read(_chat(conversation_id))["sent"].get(voice.provider_id))
+    """The characters this chat has sent to *voice*'s company since Row-Bot started. A result takes it before and
+    after, so what it says went is what went, also when the record couldn't be saved."""
+    return _SENT.get((_chat(conversation_id), voice.provider_id), 0)
 
 
 def to_send(conversation_id: str, voice: sound.CloudVoice, lines: Iterable[tuple[str, float]],
@@ -120,11 +154,10 @@ def agreed(conversation_id: str, voice: sound.CloudVoice, characters: int) -> bo
 
 def agree(conversation_id: str, voice: sound.CloudVoice, characters: int) -> None:
     """The person said yes to sending *characters* (their own answer: never a level's or a reviewer's)."""
-    chat = _chat(conversation_id)
-    with _LOCK:
-        data = _read(chat)
+    def change(data: dict[str, Any]) -> None:
         data["covered"][voice.provider_id] = _number(data["sent"].get(voice.provider_id)) + covers(characters)
-        _write(chat, data)
+
+    _change(_chat(conversation_id), change)
 
 
 def say(conversation_id: str, name: str, text: str, *, voice: sound.CloudVoice, speed: float = 0.0,
@@ -165,11 +198,13 @@ def say(conversation_id: str, name: str, text: str, *, voice: sound.CloudVoice, 
 
 
 def _note(chat: str, voice: sound.CloudVoice, characters: int, key: str = "", reference: str = "") -> None:
-    with _LOCK:
-        data = _read(chat)
+    def change(data: dict[str, Any]) -> None:
         data["sent"][voice.provider_id] = _number(data["sent"].get(voice.provider_id)) + characters
         if key:
             data["lines"].pop(key, None)
             data["lines"][key] = reference
             data["lines"] = dict(list(data["lines"].items())[-_MAX_LINES:])
-        _write(chat, data)
+
+    with _LOCK:
+        _SENT[chat, voice.provider_id] = _SENT.get((chat, voice.provider_id), 0) + characters
+    _change(chat, change)

@@ -5,6 +5,8 @@ A stand-in for ElevenLabs on loopback counts what is sent; the video edit is a f
 from __future__ import annotations
 
 import logging
+import os
+from pathlib import Path
 
 import pytest
 
@@ -227,6 +229,46 @@ def test_the_chats_record_holds_no_words_or_key_and_goes_with_the_chat(chat):
     assert "private" not in kept and elevenlabs.KEY not in kept
     video_projects.delete_conversation(CHAT)
     assert not record.exists()
+
+
+def test_a_record_windows_holds_for_a_moment_is_still_saved_and_never_written_over(chat, monkeypatch):
+    """Something opens the chat's record just as a line is noted: the save is tried again, and a record that can't be
+    read at all is left alone, so the lines already paid for stay paid."""
+    from row_bot import cloud_narration, file_replace
+
+    move, held = os.replace, []
+
+    def replace(source, target):
+        if str(target).endswith("cloud-voice.json") and len(held) < 2:
+            held.append(target)
+            refused = PermissionError("in use")
+            refused.winerror = 5
+            raise refused
+        return move(source, target)
+
+    monkeypatch.setattr(file_replace.os, "replace", replace)
+    _speak(text="Hello there.")
+    assert len(held) == 2
+    _speak(text="Hello there.")
+    assert chat["eleven"].words == ["Hello there."]
+
+    record, read = cloud_narration._path(CHAT), Path.read_text
+    before = record.read_bytes()
+
+    def read_text(path, *args, **options):
+        if path == record:
+            raise PermissionError("in use")
+        return read(path, *args, **options)
+
+    monkeypatch.setattr(cloud_narration.time, "sleep", lambda _seconds: None)
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "read_text", read_text)
+        made = _speak(text="Another line.")
+        assert "voice-2.wav" in made and "13 characters went to ElevenLabs." in made, "handed over, and counted"
+    assert record.read_bytes() == before
+    assert not list(record.parent.glob("*.part"))
+    _speak(text="Hello there.")
+    assert chat["eleven"].words == ["Hello there.", "Another line."]
 
 
 def test_the_panel_saves_a_change_and_waits_for_the_persons_yes(chat, monkeypatch):

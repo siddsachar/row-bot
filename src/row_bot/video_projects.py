@@ -319,23 +319,25 @@ def get(project_id: str, conversation_id: str | None = None) -> Project | None:
     if not PROJECT_ID.fullmatch(str(project_id or "")):
         return None
     root = projects_root()
-    if conversation_id is not None:
-        candidates = [_path(conversation_id, project_id)]
-    else:
-        candidates = list(root.glob(f"*/{project_id}.json")) if root.is_dir() else []
-    for path in candidates:
-        if path.is_file():
-            project = _load(path)
-            if project is not None and (conversation_id is None or project.conversation_id == conversation_id):
-                return project
+    with _LOCK:  # Looked for under the lock too: on Windows a file being replaced isn't there for a moment.
+        if conversation_id is not None:
+            candidates = [_path(conversation_id, project_id)]
+        else:
+            candidates = list(root.glob(f"*/{project_id}.json")) if root.is_dir() else []
+        for path in candidates:
+            if path.is_file():
+                project = _load(path)
+                if project is not None and (conversation_id is None or project.conversation_id == conversation_id):
+                    return project
     return None
 
 
 def list_projects(conversation_id: str) -> list[Project]:
     """A conversation's projects, the most recently changed first."""
     folder = _path(conversation_id, "x").parent
-    found = [project for path in folder.glob("vid-*.json") if (project := _load(path)) is not None] \
-        if folder.is_dir() else []
+    with _LOCK:  # As get: a file being replaced would be left out.
+        found = [project for path in folder.glob("vid-*.json") if (project := _load(path)) is not None] \
+            if folder.is_dir() else []
     return sorted(found, key=lambda project: -project.latest.at)
 
 
