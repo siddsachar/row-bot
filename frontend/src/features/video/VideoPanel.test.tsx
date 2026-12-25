@@ -669,7 +669,7 @@ it('asks before a film’s words go to ElevenLabs, and closing the question send
     name: 'Send the words to ElevenLabs?',
   });
   expect(question).toHaveAccessibleDescription(
-    'George, your ElevenLabs voice, will say 2 scenes. 1,312 characters go to ElevenLabs and use your ElevenLabs credits.',
+    'George, from ElevenLabs, will say 2 scenes. 1,312 characters go to ElevenLabs and use your ElevenLabs credits.',
   );
   await userEvent.click(
     within(question).getByRole('button', { name: 'Close dialog' }),

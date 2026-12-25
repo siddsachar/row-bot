@@ -8,7 +8,7 @@ type VideoVoiceAsk = NonNullable<VideoProjectView['voice_ask']>;
 
 /** What making a video would send to the person's cloud voice, in one sentence. */
 export const voiceAskWords = (ask: VideoVoiceAsk) =>
-  `${ask.voice}, your ${ask.company} voice, will say ${ask.scenes === 1 ? 'one scene' : `${ask.scenes} scenes`}. ${ask.characters.toLocaleString()} characters go to ${ask.company} and use your ${ask.company} credits.`;
+  `${ask.voice}, from ${ask.company}, will say ${ask.scenes === 1 ? 'one scene' : `${ask.scenes} scenes`}. ${ask.characters.toLocaleString()} characters go to ${ask.company} and use your ${ask.company} credits.`;
 
 /**
  * The person's yes before a video's lines go to their cloud voice (5.6), or

@@ -160,6 +160,13 @@ def test_a_film_that_stops_half_way_keeps_its_paid_lines(chat):
     assert len({scene.voiced_as for scene in project.latest.scenes}) == 1 and len(chat["started"]) == 1
 
 
+def test_a_film_whose_first_line_is_refused_says_none_was_said(chat):
+    chat["eleven"].answers = [(401, "invalid_api_key")]
+    made, _project = _film()
+    assert "refused the key saved" in made and "ElevenLabs said none of its lines" in made and "af_heart" in made
+    assert "already made" not in made and "Narrated by" not in made
+
+
 def test_a_film_changed_to_row_bots_own_voice_has_one_narrator(chat, monkeypatch):
     from row_bot import sound
     from row_bot.voice.cloud_tts import wav_bytes

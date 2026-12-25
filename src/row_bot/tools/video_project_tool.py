@@ -287,12 +287,17 @@ def _cloud_result(project, number: int, cloud, before: int) -> str:
     from row_bot import cloud_narration, video_projects
     from row_bot.tools.sound_tool import OWN_VOICE, _sent_words
 
-    voice = cloud.voice
-    text = f"Narrated by {voice.label}. {_sent_words(voice, cloud_narration.sent(project.conversation_id, voice) - before)}"
+    voice, version = cloud.voice, project.version(number)
+    went = cloud_narration.sent(project.conversation_id, voice) - before
+    left = version is not None and version.status == "failed" and video_projects.cloud_lines(project, version) is not None
+    if left and not went:
+        return f"{voice.company} said none of its lines. {OWN_VOICE}"
+    if version is not None and version.status == "voicing":
+        return f"{voice.label} is saying its lines: {went:,} characters went to {voice.company} so far."
+    text = f"{'Partly narrated' if left else 'Narrated'} by {voice.label}. {_sent_words(voice, went)}"
     if any(speed and voice.speed(speed) != speed for _line, speed in cloud.lines):
         text += f" {voice.company} speaks at {voice.speeds[1]:g}× at most, so the lines are at that speed."
-    version = project.version(number)
-    if version is not None and version.status == "failed" and video_projects.cloud_lines(project, version):
+    if left:
         text += f" The lines it said are kept, and making it again sends only the rest. {OWN_VOICE}"
     return text
 

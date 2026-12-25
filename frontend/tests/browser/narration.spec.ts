@@ -102,7 +102,7 @@ test('the Video panel asks before a film’s words go to ElevenLabs, and says wh
     name: 'Send the words to ElevenLabs?',
   });
   await expect(question).toContainText(
-    'George, your ElevenLabs voice, will say 2 scenes.',
+    'George, from ElevenLabs, will say 2 scenes.',
   );
   await views(page, info, 'narration-panel-ask', question);
   // Closing it sends nothing: the change is kept, to make when they like.
