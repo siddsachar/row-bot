@@ -451,7 +451,9 @@
   }
   /* Links keep their line; their hit area grows vertically. A card is already its own target. */
   .settings-page-content
-    a[href]:not(.button):not(.icon-button):not(.app-card):not(.app-way) {
+    a[href]:not(.button):not(.icon-button):not(.app-card):not(.app-way):not(
+      .settings-row-open
+    ) {
     padding-block: 14px;
     margin-block: -14px;
   }

@@ -113,7 +113,7 @@ export type KnowledgeHomeProps = MemoryPanelServices & {
   onAdd?: () => void;
   /** Import memories: what other assistants know, reviewed before it is saved. */
   onImport?: () => void;
-  /** Documents: the files Row-Bot searches and learns from (Settings › Documents). */
+  /** Documents: the files Row-Bot searches and learns from. */
   onDocuments?: () => void;
   /** Review's clean-up suggestions: keep, merge, rewrite or remove, approved in a list. */
   cleanUp?: ReactNode;

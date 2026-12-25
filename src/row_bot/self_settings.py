@@ -88,7 +88,7 @@ class Change:
 
     setting: str
     label: str
-    where: str  # "Settings › Memory › Dream Cycle" ("" when it has no row).
+    where: str  # "Settings › Memory & documents › Dream Cycle" ("" when it has no row).
     href: str  # The row in the app ("" when it has no row).
     before: Value | None  # None for an action (run the Dream Cycle now).
     after: Value
@@ -1519,7 +1519,7 @@ _TOOL_ROWS = {
     "browser": ("system", "System", "browser-computer-use"),
     "computer_use": ("system", "System", "browser-computer-use"),
     "mcp": ("apps", "Apps", ""),
-    "memory": ("knowledge", "Memory", ""),
+    "memory": ("knowledge", "Memory & documents", ""),
     **{name: ("tools", "Tools", "search-tools")
        for name in ("web_search", "duckduckgo", "wolfram_alpha", "arxiv", "wikipedia", "youtube")},
 }
@@ -1873,12 +1873,12 @@ SETTINGS: tuple[Setting, ...] = (
             "'Its own window' or 'Your browser' (from Row-Bot's next start)", _WINDOW[0], _WINDOW[1]),
     Setting("update_channel", "Update channel", "updates", "Updates", "updates.channel", "preference",
             "'Stable' or 'Beta' (only which releases are offered; installing follows their update settings)", _UPDATE_CHANNEL[0], _UPDATE_CHANNEL[1]),
-    Setting("dream_cycle", "Dream Cycle", "knowledge", "Memory", "dream-cycle", "preference", "'on' or 'off'",
+    Setting("dream_cycle", "Dream Cycle", "knowledge", "Memory & documents", "dream-cycle", "preference", "'on' or 'off'",
             _switch_setting("preferences", "dream_cycle.enabled", ("dream_cycle", "enabled"), _dream_switch_result),
             _switch_now("preferences", "dream_cycle", "enabled")),
-    Setting("dream_window", "Dream Cycle", "knowledge", "Memory", "dream-cycle", "preference",
+    Setting("dream_window", "Dream Cycle", "knowledge", "Memory & documents", "dream-cycle", "preference",
             "'START-END' hours, 0–23 (e.g. '1-5')", _prepare_dream_window, _dream_window_now),
-    Setting("run_dream_cycle", "Dream Cycle", "knowledge", "Memory", "dream-cycle", "repair",
+    Setting("run_dream_cycle", "Dream Cycle", "knowledge", "Memory & documents", "dream-cycle", "repair",
             "'now' runs it once", _prepare_run_dream),
     Setting("talk_with", "Talk", "voice", "Voice", "talk", "preference",
             "who listens when the person talks: 'Local' (on this computer) or a cloud service whose key is saved",

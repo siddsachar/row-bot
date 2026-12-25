@@ -150,7 +150,7 @@ BROWSER_SMOKE_SPECS = (
     # Working on, on a phone (B3): a design previewed and paged, a code folder's Changes and Files; Edit, Run
     # and Git say "Open this on your computer". Appended likewise.
     "phone-panels",
-    # Memory on a phone (B4): Settings › Memory › Your memories, search, type chips, open, edit, delete; the
+    # Memory on a phone (B4): Settings › Memory & documents, search, type chips, open, edit, delete; the
     # graph, import, clean-up and Dream Cycle stay on the computer. Appended likewise.
     "phone-memory",
     # Home on a phone (C1): Approve and Deny on Home through the server's gate, the sheet, Now, Recent, Talk

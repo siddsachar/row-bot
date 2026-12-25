@@ -11,22 +11,20 @@ for (const phone of PHONES)
   test.describe(phone.name, () => {
     onPhone(phone);
 
-    test('a paired phone reaches Settings › Documents in three taps and is told Row-Bot runs on a server', async ({
+    test('a paired phone reaches Settings › Memory & documents in two taps and is told Row-Bot runs on a server', async ({
       page,
     }, testInfo) => {
       await asPairedPhone(page);
       await page.goto('/app-v2/');
       const main = page.getByRole('navigation', { name: 'Main' });
 
-      // Documents is in More settings on a phone (C3).
       const taps = await tapPath(page, [
         main.getByRole('link', { name: 'Settings' }),
-        page.getByRole('link', { name: 'More settings' }),
-        page.getByRole('link', { name: /^Documents/ }),
+        page.getByRole('link', { name: 'Memory & documents' }),
       ]);
 
-      expect(taps).toBe(3);
-      await expect(page).toHaveURL(/\/app-v2\/settings\/documents$/);
+      expect(taps).toBe(2);
+      await expect(page).toHaveURL(/\/app-v2\/settings\/knowledge$/);
       // The search model serves memories too: it's set in Models (A1).
       await page.getByRole('link', { name: 'Open in Models' }).click();
       await expect(page).toHaveURL(/\/app-v2\/settings\/models#search-model$/);

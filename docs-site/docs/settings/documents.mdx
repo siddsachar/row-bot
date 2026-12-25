@@ -1,26 +1,23 @@
 ---
-title: "Settings: Documents"
-description: "Manage document ingestion, extraction, and vector indexing."
+title: "Documents: reading and indexing"
+description: "Where document settings are now, and how Row-Bot reads, indexes and stores the documents you add."
 ---
 
 import Screenshot from '@site/src/components/Screenshot';
 
-# Settings: Documents
+# Documents: Reading And Indexing
 
 Documents let Row-Bot search files you add to its local document library. This is different from attaching a file to one chat: indexed documents become reusable context for future questions. Mixedbread Embed Large v1 is the recommended local embedding model; it is separate from the chat model and normal use loads it only from Row-Bot's private cache.
 
-<Screenshot id="settings-documents" alt="Settings: Documents in Row-Bot." caption="The Documents page links to your documents in Knowledge, sets what reads them, and links to the search model in Models." />
+<Screenshot id="settings-documents" alt="Knowledge › Documents in Row-Bot." caption="Add documents, see how far each one is read, and remove them in Knowledge › Documents." />
 
-## Where To Find It
+## Where Things Are
 
-Open **Settings**, then choose **Documents** in the **Knowledge** group, or search for it with **Find a setting**.
+Settings › Documents is part of one page now, and its old links still work:
 
-## Controls
-
-- **Your documents** are in [Home › Knowledge › Documents](/docs/knowledge/#documents): add files, see how far each one is read, and remove them there. **Open Documents** goes straight to it. Row-Bot keeps a removed document's recovery copy until you let it go in **Settings › Storage › Document processing copies**.
-- **Read documents with** chooses the model that reads your documents (your default chat model unless you pick another).
-- The status line says how many documents are searchable, or that the search model has to be downloaded first.
-- **Search model** says how the search model is and opens it in [Settings › Models](/docs/settings/models#search-model). The search model serves your memories as well as your documents, so where search runs, the model, its files and the index health and rebuilds are all there.
+- **Your documents** are in [Home › Knowledge › Documents](/docs/knowledge/#documents): add files, see how far each one is read, and remove them there. Row-Bot keeps a removed document's recovery copy until you let it go in **Settings › Storage › Document processing copies**.
+- **What reads them**, **Read documents with**, is in [Settings › Memory & documents](/docs/settings/knowledge#documents).
+- **The search model**, where search runs, its files, and the index health and rebuilds are in [Settings › Models](/docs/settings/models#search-model). The search model serves your memories as well as your documents.
 
 ## Common Workflow
 
@@ -39,7 +36,7 @@ Review credential, account, channel, provider, or tool settings before enabling 
 
 ## Control-Level Reference
 
-The [generated Settings Controls reference](/docs/reference/generated/settings-controls#documents-controls) lists every searchable setting on this page with its deep link, search keywords, and any dependency or security notes.
+The [generated Settings Controls reference](/docs/reference/generated/settings-controls) lists every searchable setting with its deep link, search keywords, and any dependency or security notes.
 
 ## Troubleshooting
 

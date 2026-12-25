@@ -208,7 +208,7 @@ it('saves the enabled switch in one click without rebuilding the vault', async (
   const { io, session } = setup();
   render(<WikiSettings session={session} />);
   const enabled = await screen.findByRole('switch', {
-    name: 'Publish to a wiki vault',
+    name: 'Keep a Markdown copy',
   });
   // The saved status reflects the completed command.
   const saved = await io.status(new AbortController().signal);
@@ -598,7 +598,7 @@ it('on a phone says the vault is a folder chosen on the computer, and keeps sync
     screen.queryByRole('button', { name: 'Open vault folder' }),
   ).toBeNull();
   expect(
-    await screen.findByRole('switch', { name: 'Publish to a wiki vault' }),
+    await screen.findByRole('switch', { name: 'Keep a Markdown copy' }),
   ).toBeVisible();
   await openVaultMenu();
   expect(

@@ -90,7 +90,7 @@ const notifications = (page: Page) =>
 const ROW_BOT = [
   'Models',
   'Voice',
-  'Memory',
+  'Memory & documents',
   'Apps',
   'Activity',
   'Buddy & Proactive',
@@ -237,7 +237,6 @@ for (const phone of PHONES)
       for (const name of [
         'Preferences',
         'Appearance',
-        'Documents',
         'Tracker',
         'Tools',
         'Skills',
@@ -299,7 +298,7 @@ for (const phone of PHONES)
       page,
     }) => {
       await page.goto('/app-v2/settings/knowledge');
-      await expectOneHeaderRow(page, 'Memory', 'Back to Settings');
+      await expectOneHeaderRow(page, 'Memory & documents', 'Back to Settings');
       await page.goto('/app-v2/settings/access#notifications');
       await expectOneHeaderRow(
         page,

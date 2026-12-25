@@ -4670,7 +4670,7 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         args = {"setting": "dream_window", "value": "2-6"}
         content = ("Approval: asked; approved by you\nDream cycle window set to 2:00–6:00.\n"
                    'Undo: row_bot_update_setting {"setting": "dream_window", "value": "1-5", "now": "2-6", '
-                   '"label": "Dream Cycle", "where": "Settings › Memory › Dream Cycle", '
+                   '"label": "Dream Cycle", "where": "Settings › Memory & documents › Dream Cycle", '
                    '"href": "/settings/knowledge#dream-cycle", "before": "1:00–5:00", "after": "2:00–6:00"}')
         try:
             # The change itself, saved as Settings saves it, so the card's Undo puts it back for real.
@@ -4793,7 +4793,7 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
             yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"),
                                  "tool": "row_bot_update_setting", "label": "Change the Dream Cycle hours",
                                  "description": "Dream Cycle: 1:00–5:00 → 2:00–6:00", "args": args,
-                                 "change": {"label": "Dream Cycle", "where": "Settings › Memory › Dream Cycle",
+                                 "change": {"label": "Dream Cycle", "where": "Settings › Memory & documents › Dream Cycle",
                                             "href": "/settings/knowledge#dream-cycle", "before": "1:00–5:00",
                                             "after": "2:00–6:00", "tier": "preference"}}]
         finally:
@@ -6469,7 +6469,7 @@ def p4_document_processing(x_fixture_token: str = Header(default="")) -> dict:
     def forbid(*args, **kwargs):
         raise AssertionError('Uncaptured provider construction is forbidden')
     runtime.create_chat_model = forbid
-    # Settings › Documents processes without a conversation, reading with the
+    # Knowledge › Documents processes without a conversation, reading with the
     # model picked for documents (as a person would pick it there).
     (predecessor.DATA / 'document_processing.json').write_text(
         json.dumps({'model': 'model:openai:gpt-4o'}), encoding='utf-8')

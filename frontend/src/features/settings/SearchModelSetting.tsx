@@ -15,7 +15,6 @@ import {
   SettingsAdvanced,
   SettingsGroup,
   SettingsItem,
-  SettingsStatus,
   StatusLine,
 } from './anatomy';
 import {
@@ -512,68 +511,32 @@ export default function SearchModelSetting({
 }
 
 /**
- * Where Documents' search settings went: one row that says how search is and opens Models › Search model,
- * under Documents' own status line (documents searchable, or the model to download first).
+ * Where Documents' search settings went: one row that says how the search model is and opens it in Models.
  */
 export function SearchModelMoved({
   snapshot,
 }: {
   snapshot: SettingsSnapshot['documents'];
 }) {
-  const place = usePlace();
   if (snapshot.availability !== 'available') return null;
-  const local = snapshot.embedding.provider === 'local';
-  const runtime = snapshot.local_runtime ?? {
-    state: 'unavailable',
-    detail: "Row-Bot couldn't check the search model.",
-  };
-  const vectors = snapshot.document_vectors ?? {
-    state: 'unavailable',
-    detail: "Row-Bot couldn't read the document index.",
-  };
-  const modelMissing = local && ['missing', 'partial'].includes(runtime.state);
+  const state = snapshot.local_runtime?.state ?? 'unavailable';
   return (
-    <>
-      <SettingsStatus
-        tone={
-          vectors.state === 'current' && !modelMissing ? 'success' : 'warning'
-        }
-        more={[
-          vectors.state === 'current'
-            ? ''
-            : `search index ${healthWords(vectors.state).toLowerCase()}`,
-          local ? `search runs on ${place.name}` : 'search runs in the cloud',
-        ]}
-      >
-        {modelMissing
-          ? runtime.state === 'partial'
-            ? 'Finish downloading the search model to search documents'
-            : 'Download the search model to search documents'
-          : snapshot.indexed_documents == null
-            ? 'Indexed count unavailable'
-            : `${snapshot.indexed_documents.toLocaleString()} searchable`}
-      </SettingsStatus>
-      <SettingsGroup title="Search">
-        <SettingsItem
-          label="Search model"
-          help="Finds your documents and memories. It's set with your other models."
-          icon={<Search size={16} aria-hidden />}
-          tone="6"
-          status={
-            local ? (
-              <StatusLine tone={healthTone(runtime.state)}>
-                {healthWords(runtime.state, true)}
-              </StatusLine>
-            ) : undefined
-          }
-          control={
-            <Link className="settings-link" to={SEARCH_MODEL_HREF}>
-              Open in Models
-            </Link>
-          }
-          bind={false}
-        />
-      </SettingsGroup>
-    </>
+    <SettingsItem
+      label="Search model"
+      help="Finds your memories and documents. It's set with your other models."
+      status={
+        snapshot.embedding.provider === 'local' ? (
+          <StatusLine tone={healthTone(state)}>
+            {healthWords(state, true)}
+          </StatusLine>
+        ) : undefined
+      }
+      control={
+        <Link className="settings-link" to={SEARCH_MODEL_HREF}>
+          Open in Models
+        </Link>
+      }
+      bind={false}
+    />
   );
 }
