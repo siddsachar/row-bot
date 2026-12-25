@@ -208,7 +208,7 @@ def test_deleting_the_copy_now_takes_the_text_out_now(store):
     dreamt(enriched(boat))
     forget(kg)
 
-    assert kg.delete_forgotten_copy(HOLD) == {"status": "deleted"}
+    assert kg.delete_forgotten_copy(HOLD) == {"status": "deleted", "stays": [], "away": []}
 
     # The wiki vault keeps its own copy for 30 days; deleting that now is its own change.
     assert {name for name in files_with_the_word() if not name.startswith("vault/")} == set()

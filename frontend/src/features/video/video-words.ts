@@ -318,7 +318,11 @@ export function statusWords(view: VideoProjectView): {
     case 'stopped':
       return {
         label: 'Stopped',
-        detail: 'Making this version was stopped.',
+        // Before its edit: a line already said is paid for or made, and isn't said again.
+        detail:
+          !view.edit && view.scenes.some((scene) => scene.voiced)
+            ? 'Stopped. The lines already said are kept.'
+            : 'Making this version was stopped.',
         tone: 'neutral',
       };
     default:

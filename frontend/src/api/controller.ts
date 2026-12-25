@@ -28,6 +28,7 @@ import type {
   RowBotSandboxCreate,
   VideoBrand,
   VideoProjectChange,
+  VideoProjectMake,
   VideoSceneApproval,
   VideoProjectExport,
   DictationScope,
@@ -3457,6 +3458,25 @@ export class ClientController {
         signal,
       );
     });
+  /** The documents a chat is pointed at (H3): it searches only those. */
+  conversationDocuments = (conversation: string, signal?: AbortSignal) =>
+    this.query(() =>
+      this.transport.conversationDocuments?.(conversation, signal),
+    );
+  pointConversationAt = (
+    conversation: string,
+    documentIds: string[],
+    all = false,
+  ) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.pointConversationAt)
+        throw clientError({ code: 'capability_unavailable' });
+      return this.transport.pointConversationAt(
+        conversation,
+        { document_ids: documentIds, all },
+        signal,
+      );
+    });
   /** Take a document out of a project; it stays in Knowledge. */
   removeProjectDocument = (project: string, document: string) =>
     this.authenticatedResult((signal) => {
@@ -3599,8 +3619,10 @@ export class ClientController {
     this.query(() => this.transport.changeVideoProject?.(projectId, change));
   restoreVideoProject = (projectId: string, number: number) =>
     this.query(() => this.transport.restoreVideoProject?.(projectId, number));
-  makeVideoProject = (projectId: string) =>
-    this.query(() => this.transport.makeVideoProject?.(projectId));
+  stopVideoProject = (projectId: string, number: number) =>
+    this.query(() => this.transport.stopVideoProject?.(projectId, number));
+  makeVideoProject = (projectId: string, choice?: VideoProjectMake) =>
+    this.query(() => this.transport.makeVideoProject?.(projectId, choice));
   approveVideoScenes = (projectId: string, approval: VideoSceneApproval) =>
     this.query(() => this.transport.approveVideoScenes?.(projectId, approval));
   videoSceneFrame = (
@@ -4100,6 +4122,12 @@ export class ClientController {
       if (!this.transport.knowledgeForgetCopies)
         throw clientError({ code: 'unsupported_command' });
       return this.transport.knowledgeForgetCopies(source, signal);
+    });
+  knowledgeForgetCopy = (command: string) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.knowledgeForgetCopy)
+        throw clientError({ code: 'unsupported_command' });
+      return this.transport.knowledgeForgetCopy(command, signal);
     });
   deleteKnowledgeForgetCopy = (command: string) =>
     this.authenticatedResult((signal) => {

@@ -211,6 +211,13 @@ describe('tool activity', () => {
     expect(
       approvalQuestion('mcp_x', { ...app, name: 'Counter', tool: 'Counter' }),
     ).toBe('Allow Counter to use “Counter”?');
+    // A verb by itself doesn't say what: the action is named, as a sentence.
+    expect(
+      approvalQuestion('mcp_redis_set', {
+        name: 'Redis',
+        tool: 'Set',
+      }),
+    ).toBe('Allow Redis to use “Set”?');
     expect(approvalQuestion('tracker_delete')).toBe('Delete tracker entries?');
     expect(approvalQuestion('task_delete')).toBe('Delete a workflow?');
     expect(approvalAction('workspace_file_delete')).toBe('Delete a file');

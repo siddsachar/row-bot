@@ -90,8 +90,8 @@ MODELS = {name: getattr(schemas, name) for name in (
     "InsightsSnapshot", "InsightCommand", "InsightReceipt",
     "LearningSnapshot", "LearningTraining", "LearningDownload", "LearningHardware", "LearningModelSearch", "LearningConversation", "LearningLessonPage", "LearningCommand", "LearningReceipt", "LearningVersionDetails",
     "KnowledgeEditorState", "KnowledgeReviewRequest", "KnowledgeReview", "KnowledgeReceipt",
-    "KnowledgeGraphSnapshot", "BackgroundProcessView", "BackgroundProcessPage", "BackgroundProcessOutput", "RecordingView", "RecordingPage", "VideoEditView", "VideoEditPage", "VideoScene", "VideoSceneWrite", "VideoVersionView", "VideoBrand", "AppearancePreference", "VideoExportView", "RowBotSandboxView", "RowBotSandboxPage", "WatchWorkflowDraft", "WatchView", "WaitView", "WaitPage", "WatchCreate", "WatchControl", "ProactiveAction", "ProactiveMomentView", "ProactiveMomentPage", "ProactiveEvidence", "ProactiveActivityEntry", "ProactiveMomentDetail", "ProactiveFeedback", "ProactiveActivityPage", "ProactiveLevelView", "ProactiveSourceView", "ProactiveKindView", "ProactiveRuleView", "ProactiveSettingsView", "ProactiveSettingsChange", "ProactiveRuleWrite", "ProactiveDraftView", "ProactiveDraftPage", "ProactiveBoundary", "ProactiveBoundaryNoted", "ProactiveKindCounts", "ProactiveDraftSendCard", "ProactiveDraftEdit", "ProactiveDraftSendAnswer", "ProactiveDraftSendOutcome", "ProactivePreviewItem", "ProactivePreviewLevel", "ProactivePreview", "RowBotSandboxCreate", "RowBotSandboxLink", "RowBotSandboxDiagnostics", "RowBotSandboxItem", "RowBotSandboxItems", "RowBotSandboxBring", "RowBotSandboxBrought", "RowBotSandboxKeepRequest", "RowBotSandboxKeepView", "VideoProjectExport", "VideoProjectView", "VideoProjectChange", "VideoProjectRestore", "VideoSceneApproval", "DeliveryView", "DeliveryPage", "PageDecisionView", "PageView", "PagePage", "MediaItem", "MediaPage", "MediaTagsWrite", "MediaTags", "OutputVersionView", "OutputView", "OutputCounts", "OutputPage", "ChatFileRef", "ChatFileDeletePlan", "DeletedChatFile", "ChatFileUndo", "ChatFileDeleteResult", "PageTheme", "PageFrameRequest", "PageFrame", "AttachmentFrame", "PageStateWrite", "PageDecisionWrite", "WorkspaceFolderPage", "SandboxJobView", "SandboxJobPage", "SandboxStatusView", "SandboxStartPayload", "LocalAddressGrantView", "LocalAddressPage", "MonitorSnapshot", "MonitorLogs", "SystemDiagnosis", "SystemDiagnosisSettings", "DiagnosticsCopy", "InstallCountSnapshot", "InstallCountChoice", "InstallCountDeletion", "UpdateRelease", "UpdateEngineView", "UpdateHostRequest", "UpdateHostView", "UpdateHeldBack", "UpdateSnapshot", "UpdateCommand", "UpdateReceipt", "MigrationScanRequest", "MigrationSource", "MigrationSources", "MigrationPreviewSummary", "MigrationPreviewItem", "MigrationPreview", "MigrationApplyReviewRequest", "MigrationApplyReview", "MigrationApplyCommand", "MigrationFailedItem", "MigrationReplacedKey", "MigrationKeyRestoreRequest", "MigrationApplyReceipt", "OnboardingSnapshot", "OnboardingCommand", "OnboardingReceipt", "LocalRuntimeSnapshot", "LocalModelRuntimeView", "LocalModelInstallRequest", "LocalModelRemoveRequest", "SettingsDownloadsView", "SearchHealthView", "SpeechModelsView", "SpeechModelInstallRequest", "SpeechModelRemoveRequest", "LocalServersSnapshot", "LocalServerConnectRequest", "LocalServerConnection", "ModelTestResult", "ProviderKeyCheckRequest", "ProviderKeyCheck", "DreamRunRequest", "DreamRunReview", "DreamRunCommand", "DreamRunReceipt", "PaymentsLinkView", "PaymentsAllowanceView", "PaymentsRecordView", "PaymentsView", "PaymentsSettingsChange", "PaymentsPause", "PaymentsAllowanceWrite", "PaymentsLinkSignIn",
-    "KnowledgeMaintenanceRequest", "KnowledgeMaintenanceReview", "KnowledgeMaintenanceCommand", "KnowledgeMaintenanceReceipt", "KnowledgeForgetUndoReceipt", "KnowledgeForgetCopies", "KnowledgeForgetCopyDeleted",
+    "KnowledgeGraphSnapshot", "BackgroundProcessView", "BackgroundProcessPage", "BackgroundProcessOutput", "RecordingView", "RecordingPage", "VideoEditView", "VideoEditPage", "VideoScene", "VideoSceneWrite", "VideoVersionView", "VideoBrand", "AppearancePreference", "VideoExportView", "RowBotSandboxView", "RowBotSandboxPage", "WatchWorkflowDraft", "WatchView", "WaitView", "WaitPage", "WatchCreate", "WatchControl", "ProactiveAction", "ProactiveMomentView", "ProactiveMomentPage", "ProactiveEvidence", "ProactiveActivityEntry", "ProactiveMomentDetail", "ProactiveFeedback", "ProactiveActivityPage", "ProactiveLevelView", "ProactiveSourceView", "ProactiveKindView", "ProactiveRuleView", "ProactiveSettingsView", "ProactiveSettingsChange", "ProactiveRuleWrite", "ProactiveDraftView", "ProactiveDraftPage", "ProactiveBoundary", "ProactiveBoundaryNoted", "ProactiveKindCounts", "ProactiveDraftSendCard", "ProactiveDraftEdit", "ProactiveDraftSendAnswer", "ProactiveDraftSendOutcome", "ProactivePreviewItem", "ProactivePreviewLevel", "ProactivePreview", "RowBotSandboxCreate", "RowBotSandboxLink", "RowBotSandboxDiagnostics", "RowBotSandboxItem", "RowBotSandboxItems", "RowBotSandboxBring", "RowBotSandboxBrought", "RowBotSandboxKeepRequest", "RowBotSandboxKeepView", "VideoProjectExport", "VideoProjectView", "VideoProjectChange", "VideoProjectRestore", "VideoProjectStop", "VideoProjectMake", "VideoSceneApproval", "DeliveryView", "DeliveryPage", "PageDecisionView", "PageView", "PagePage", "MediaItem", "MediaPage", "MediaTagsWrite", "MediaTags", "OutputVersionView", "OutputView", "OutputCounts", "OutputPage", "ChatFileRef", "ChatFileDeletePlan", "DeletedChatFile", "ChatFileUndo", "ChatFileDeleteResult", "PageTheme", "PageFrameRequest", "PageFrame", "AttachmentFrame", "PageStateWrite", "PageDecisionWrite", "WorkspaceFolderPage", "SandboxJobView", "SandboxJobPage", "SandboxStatusView", "SandboxStartPayload", "LocalAddressGrantView", "LocalAddressPage", "MonitorSnapshot", "MonitorLogs", "SystemDiagnosis", "SystemDiagnosisSettings", "DiagnosticsCopy", "InstallCountSnapshot", "InstallCountChoice", "InstallCountDeletion", "UpdateRelease", "UpdateEngineView", "UpdateHostRequest", "UpdateHostView", "UpdateHeldBack", "UpdateSnapshot", "UpdateCommand", "UpdateReceipt", "MigrationScanRequest", "MigrationSource", "MigrationSources", "MigrationPreviewSummary", "MigrationPreviewItem", "MigrationPreview", "MigrationApplyReviewRequest", "MigrationApplyReview", "MigrationApplyCommand", "MigrationFailedItem", "MigrationReplacedKey", "MigrationKeyRestoreRequest", "MigrationApplyReceipt", "OnboardingSnapshot", "OnboardingCommand", "OnboardingReceipt", "LocalRuntimeSnapshot", "LocalModelRuntimeView", "LocalModelInstallRequest", "LocalModelRemoveRequest", "SettingsDownloadsView", "SearchHealthView", "SpeechModelsView", "SpeechModelInstallRequest", "SpeechModelRemoveRequest", "LocalServersSnapshot", "LocalServerConnectRequest", "LocalServerConnection", "ModelTestResult", "ProviderKeyCheckRequest", "ProviderKeyCheck", "DreamRunRequest", "DreamRunReview", "DreamRunCommand", "DreamRunReceipt", "PaymentsLinkView", "PaymentsAllowanceView", "PaymentsRecordView", "PaymentsView", "PaymentsSettingsChange", "PaymentsPause", "PaymentsAllowanceWrite", "PaymentsLinkSignIn",
+    "KnowledgeMaintenanceRequest", "KnowledgeMaintenanceReview", "KnowledgeMaintenanceCommand", "KnowledgeMaintenanceReceipt", "KnowledgeForgetUndoReceipt", "KnowledgeForgetCopies", "KnowledgeForgetCopyReview", "KnowledgeForgetCopyDeleted",
     "KnowledgeRelationPage", "KnowledgeRelationReviewRequest", "KnowledgeRelationReview", "KnowledgeRelationReceipt",
     "SubscriptionAccountsSnapshot", "SubscriptionFlowSnapshot", "SubscriptionActionReview",
     "SubscriptionActionRequest", "SubscriptionActionResult", "SubscriptionActionReceipt", "SubscriptionQuiescence", "OpenRouterSignIn",
@@ -121,7 +121,7 @@ MODELS = {name: getattr(schemas, name) for name in (
     "DictationCapability", "DictationStart", "DictationIdentity", "DictationHandle", "DictationSnapshot", "DictationResult",
     "TalkStart", "TalkSnapshot", "TalkStarted", "VoiceTicket", "ReadAloudRequest", "RealtimeSnapshot", "RealtimeStart", "DefaultModelSnapshot",
     "FolderGrantClaim", "FolderGrantView", "DeckSetupOptions", "ArtifactSetupOptions", "ArtifactPreview", "ArtifactEditingState", "ArtifactLifecycleState", "WorkspaceInspector", "WorkspaceChanges",
-    "WorkspaceDirectory", "WorkspaceFile", "WorkspaceDiff", "WorkspaceChangeSetPage", "WorkspaceChangeSetFiles", "DraftView", "DraftSave", "AnswerStateView", "AnswerStateChange", "SkillOfferPage", "SkillDraftRequest", "SkillDemoDraftRequest", "SkillTryResult", "VisualPageRequest", "VisualFrameRequest", "VisualFrame", "SurfaceDataRequest", "SurfaceData", "ProductView", "BoardPinRequest", "BoardView", "ProjectDefaults", "ProjectView", "ProjectList", "ProjectCreateRequest", "ProjectUpdateRequest", "ProjectMoveRequest", "ProjectMoveResult", "ProjectDeleteRequest", "ProjectDeleteResult", "ProjectRestoreResult", "ProjectDocument", "ProjectDocumentList", "ProjectDocumentsAddRequest", "ProjectDocumentUpdateRequest", "ParentSteeringView", "ClientQueueView",
+    "WorkspaceDirectory", "WorkspaceFile", "WorkspaceDiff", "WorkspaceChangeSetPage", "WorkspaceChangeSetFiles", "DraftView", "DraftSave", "AnswerStateView", "AnswerStateChange", "SkillOfferPage", "SkillDraftRequest", "SkillDemoDraftRequest", "SkillTryResult", "VisualPageRequest", "VisualFrameRequest", "VisualFrame", "SurfaceDataRequest", "SurfaceData", "ProductView", "BoardPinRequest", "BoardView", "ProjectDefaults", "ProjectView", "ProjectList", "ProjectCreateRequest", "ProjectUpdateRequest", "ProjectMoveRequest", "ProjectMoveResult", "ProjectDeleteRequest", "ProjectDeleteResult", "ProjectRestoreResult", "ProjectDocument", "ProjectDocumentList", "ProjectDocumentsAddRequest", "ProjectDocumentUpdateRequest", "ConversationDocument", "ConversationDocuments", "ConversationDocumentsRequest", "ParentSteeringView", "ClientQueueView",
     "ConversationLinkPage", "Notice", "NoticePage", "NoticeFrame", "LiveFrame")}
 
 # The protocol's WebSockets: path and what it carries. OpenAPI has no WebSocket
@@ -268,7 +268,8 @@ OPERATIONS = (
     ("get", "/video-projects/{project_id}", None, "VideoProjectView"),
     ("put", "/video-projects/{project_id}", "VideoProjectChange", "VideoProjectView"),
     ("post", "/video-projects/{project_id}/restore", "VideoProjectRestore", "VideoProjectView"),
-    ("post", "/video-projects/{project_id}/make", None, "VideoProjectView"),
+    ("post", "/video-projects/{project_id}/stop", "VideoProjectStop", "VideoProjectView"),
+    ("post", "/video-projects/{project_id}/make", "VideoProjectMake", "VideoProjectView"),
     ("post", "/video-projects/{project_id}/export", "VideoProjectExport", "VideoProjectView"),
     ("post", "/video-projects/{project_id}/approve", "VideoSceneApproval", "VideoProjectView"),
     ("get", "/video-projects/{project_id}/scenes/{scene_id}/frame", None, "bytes"),
@@ -400,6 +401,7 @@ OPERATIONS = (
     ("post", "/knowledge/maintenance/commands", "KnowledgeMaintenanceCommand", "KnowledgeMaintenanceReceipt"),
     ("post", "/knowledge/maintenance/commands/{command_id}/undo", None, "KnowledgeForgetUndoReceipt"),
     ("get", "/knowledge/forget-copies", None, "KnowledgeForgetCopies"),
+    ("get", "/knowledge/maintenance/commands/{command_id}/copy", None, "KnowledgeForgetCopyReview"),
     ("delete", "/knowledge/maintenance/commands/{command_id}/copy", None, "KnowledgeForgetCopyDeleted"),
     ("get", "/knowledge/relations", None, "KnowledgeRelationPage"),
     ("post", "/knowledge/relations/review", "KnowledgeRelationReviewRequest", "KnowledgeRelationReview"),
@@ -707,6 +709,8 @@ OPERATIONS = (
     ("post", "/projects/{project_id}", "ProjectUpdateRequest", "ProjectView"),
     ("post", "/projects/{project_id}/delete", "ProjectDeleteRequest", "ProjectDeleteResult"),
     ("post", "/projects/{project_id}/restore", None, "ProjectRestoreResult"),
+    ("get", "/conversations/{conversation_id}/documents", None, "ConversationDocuments"),
+    ("post", "/conversations/{conversation_id}/documents", "ConversationDocumentsRequest", "ConversationDocuments"),
     ("get", "/projects/{project_id}/documents", None, "ProjectDocumentList"),
     ("post", "/projects/{project_id}/documents", "ProjectDocumentsAddRequest", "ProjectDocumentList"),
     ("post", "/projects/{project_id}/documents/{document_id}", "ProjectDocumentUpdateRequest", "ProjectDocumentList"),
@@ -1009,8 +1013,8 @@ async function pace(proof: SessionProof | undefined, path: string, method: strin
     || method === 'GET' && __OPENED_BY_CLICK__.test(path)
     // What a design's panel reads as it shows: the server counts these as views too (ARTIFACT_PANEL_READS).
     || method === 'GET' && __ARTIFACT_PANEL_READS__.test(path)
-    // A sandbox's card in a chat reads its sandbox, and again while it starts (§5).
-    || method === 'GET' && /^\/(?:deliveries\/[^/?]+|video-edits(?:\/[^/?]+)?|video-projects\/[^/?]+|pages\/page-[0-9a-f]{8}|monitor\/scheduled-posts|row-bot-sandboxes)(?:\?|$)/.test(path)
+    // A sandbox's card in a chat reads its sandbox, and again while it starts (§5). So do an app's card and page.
+    || method === 'GET' && /^\/(?:deliveries\/[^/?]+|video-edits(?:\/[^/?]+)?|video-projects\/[^/?]+|pages\/page-[0-9a-f]{8}|monitor\/scheduled-posts|row-bot-sandboxes|integrations\/detail)(?:\?|$)/.test(path)
     || method === 'GET' && /^(?:\/conversations\/[^/?]+)?\/buddy(?:\/packs(?:\/[^/?]+)?)?(?:\?|$)/.test(path);
   // Reads sent as a POST, read as they show: a surface's values filled in on this computer, and the
   // composer's state (its slash commands, what the draft can do). The server counts them as views, so they
@@ -1188,6 +1192,10 @@ export const deleteProject = (base: string, proof: SessionProof, project: string
 export const restoreProject = (base: string, proof: SessionProof, project: string, signal?: AbortSignal): Promise<ProjectRestoreResult> =>
   jsonRequest(base, `/projects/${id(project)}/restore`, 'ProjectRestoreResult', proof, 'POST', undefined, undefined, signal);
 /** A project's documents (5.6 P4): list, add from Knowledge, Always include on or off, take one out. */
+export const getConversationDocuments = (base: string, proof: SessionProof, conversation: string, signal?: AbortSignal): Promise<ConversationDocuments> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/documents`, 'ConversationDocuments', proof, 'GET', undefined, undefined, signal);
+export const pointConversationAt = (base: string, proof: SessionProof, conversation: string, body: ConversationDocumentsRequest, signal?: AbortSignal): Promise<ConversationDocuments> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/documents`, 'ConversationDocuments', proof, 'POST', body, undefined, signal);
 export const listProjectDocuments = (base: string, proof: SessionProof, project: string, signal?: AbortSignal): Promise<ProjectDocumentList> =>
   jsonRequest(base, `/projects/${id(project)}/documents`, 'ProjectDocumentList', proof, 'GET', undefined, undefined, signal);
 export const addProjectDocuments = (base: string, proof: SessionProof, project: string, body: ProjectDocumentsAddRequest, signal?: AbortSignal): Promise<ProjectDocumentList> =>
@@ -1299,6 +1307,8 @@ export const changeVideoProject = (base: string, proof: SessionProof, project: s
 /** Back to an earlier version, as a new version. */
 export const restoreVideoProject = (base: string, proof: SessionProof, project: string, body: VideoProjectRestore, signal?: AbortSignal): Promise<VideoProjectView> =>
   jsonRequest(base, `/video-projects/${id(project)}/restore`, 'VideoProjectView', proof, 'POST', validateWire('VideoProjectRestore', body), undefined, signal);
+export const stopVideoProject = (base: string, proof: SessionProof, project: string, body: VideoProjectStop, signal?: AbortSignal): Promise<VideoProjectView> =>
+  jsonRequest(base, `/video-projects/${id(project)}/stop`, 'VideoProjectView', proof, 'POST', validateWire('VideoProjectStop', body), undefined, signal);
 /** What conversations wait for (5.3.1); a stopped one starts nothing. */
 export const getWaits = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<WaitPage> =>
   jsonRequest(base, '/waits', 'WaitPage', proof, 'GET', undefined, undefined, signal);
@@ -1420,8 +1430,8 @@ export const saveAppearance = (base: string, proof: SessionProof, body: Appearan
 export const exportVideoProject = (base: string, proof: SessionProof, project: string, body: VideoProjectExport, signal?: AbortSignal): Promise<VideoProjectView> =>
   jsonRequest(base, `/video-projects/${id(project)}/export`, 'VideoProjectView', proof, 'POST', validateWire('VideoProjectExport', body), undefined, signal);
 /** Make the latest version's video again. */
-export const makeVideoProject = (base: string, proof: SessionProof, project: string, signal?: AbortSignal): Promise<VideoProjectView> =>
-  jsonRequest(base, `/video-projects/${id(project)}/make`, 'VideoProjectView', proof, 'POST', undefined, undefined, signal);
+export const makeVideoProject = (base: string, proof: SessionProof, project: string, body: VideoProjectMake, signal?: AbortSignal): Promise<VideoProjectView> =>
+  jsonRequest(base, `/video-projects/${id(project)}/make`, 'VideoProjectView', proof, 'POST', validateWire('VideoProjectMake', body), undefined, signal);
 export const approveVideoScenes = (base: string, proof: SessionProof, project: string, body: VideoSceneApproval, signal?: AbortSignal): Promise<VideoProjectView> =>
   jsonRequest(base, `/video-projects/${id(project)}/approve`, 'VideoProjectView', proof, 'POST', validateWire('VideoSceneApproval', body), undefined, signal);
 /** A product Row-Bot read in this chat (J3), for its card. */
@@ -2168,6 +2178,8 @@ export const undoKnowledgeForget = (base: string, proof: SessionProof, command: 
   jsonRequest(base, `/knowledge/maintenance/commands/${id(command)}/undo`, 'KnowledgeForgetUndoReceipt', proof, 'POST', undefined, undefined, signal);
 export const getKnowledgeForgetCopies = (base: string, proof: SessionProof, source: KnowledgeForgetSource, signal?: AbortSignal): Promise<KnowledgeForgetCopies> =>
   jsonRequest(base, '/knowledge/forget-copies' + query({kind: source.kind, source_id: source.id}), 'KnowledgeForgetCopies', proof, 'GET', undefined, undefined, signal);
+export const getKnowledgeForgetCopy = (base: string, proof: SessionProof, command: string, signal?: AbortSignal): Promise<KnowledgeForgetCopyReview> =>
+  jsonRequest(base, `/knowledge/maintenance/commands/${id(command)}/copy`, 'KnowledgeForgetCopyReview', proof, 'GET', undefined, undefined, signal);
 export const deleteKnowledgeForgetCopy = (base: string, proof: SessionProof, command: string, signal?: AbortSignal): Promise<KnowledgeForgetCopyDeleted> =>
   jsonRequest(base, `/knowledge/maintenance/commands/${id(command)}/copy`, 'KnowledgeForgetCopyDeleted', proof, 'DELETE', undefined, undefined, signal);
 export const getKnowledgeRelations = (base: string, proof: SessionProof, entity: string, cursor?: string, signal?: AbortSignal): Promise<KnowledgeRelationPage> =>

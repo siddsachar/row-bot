@@ -643,6 +643,99 @@ it('shows what a server wrote when it failed to start (F22)', async () => {
   expect(await screen.findByText('Could not reach the database')).toBeVisible();
 });
 
+it('follows an app that is still connecting in the list, through a read that fails', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const notion = (fields: Partial<IntegrationEntry>) =>
+    page([
+      entry({
+        id: 'mcp:notion',
+        installed: true,
+        lifecycle: 'installed',
+        ...fields,
+      }),
+    ]);
+  const settled = notion({
+    readiness: 'ready',
+    next_action: { kind: 'try', label: 'Try it' },
+  });
+  let reads = 0;
+  show('/settings/apps', {
+    integrationItems: vi.fn(async ({ scope }: { scope: string }) => {
+      if (scope !== 'installed') return page([]);
+      reads += 1;
+      if (reads === 2) throw new Error('offline');
+      return reads > 2
+        ? settled
+        : notion({
+            readiness: 'working',
+            blockers: [
+              {
+                code: 'connecting',
+                severity: 'blocking',
+                message: 'Row-Bot is connecting to it.',
+                subject: '',
+              },
+            ],
+            next_action: { kind: 'none', label: '' },
+          });
+    }),
+  });
+  const yours = await screen.findByRole('region', { name: 'Your apps' });
+  expect(await within(yours).findByText('Connecting…')).toBeVisible();
+  expect(within(yours).queryByText(/Continue setup|Finish setup/)).toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(2_000));
+  expect(within(yours).getByText('Connecting…')).toBeVisible();
+  await act(() => vi.advanceTimersByTimeAsync(2_000));
+  expect(await within(yours).findByText('Ready')).toBeVisible();
+  vi.useRealTimers();
+});
+
+it('names the app that is still being set up, and goes to it', async () => {
+  const failed = plan({
+    plan_id: 'b1b1b1b1-0000-4000-8000-000000000011',
+    state: 'failed',
+    current_step: 'test',
+    message:
+      'Linear is still being set up or signed in to. Finish or stop that, then try again.',
+    blocked_by: { item_id: 'mcp:linear', name: 'Linear' },
+    steps: [step('consent', 'done'), step('test', 'failed')],
+  });
+  show('/settings/apps/item?id=mcp%3Acurated%3Anotion', {
+    integrationDetail: vi.fn(async () => detail({ plan: failed })),
+    reviewInstallPlan: vi.fn(async () => failed),
+  });
+  expect(
+    await screen.findByRole('link', { name: 'Go to Linear' }),
+  ).toHaveAttribute('href', expect.stringContaining('mcp%3Alinear'));
+});
+
+it('counts no actions for an app Row-Bot has not looked at yet', async () => {
+  show('/settings/apps/item?id=mcp%3Aabc', {
+    integrationDetail: vi.fn(async () =>
+      detail({
+        entry: entry({
+          id: 'mcp:abc',
+          installed: true,
+          lifecycle: 'installed',
+          readiness: 'needs_sign_in',
+          next_action: { kind: 'sign_in', label: 'Sign in' },
+        }),
+        plan: null,
+        about: {
+          ...detail().about,
+          access: { preset: 'ask', tools: [], tools_digest: '', note: '' },
+        },
+      }),
+    ),
+  });
+  expect(
+    await screen.findByText(
+      'What it can do shows here once Row-Bot has connected to it.',
+    ),
+  ).toBeVisible();
+  expect(screen.queryByText(/0 of 0/)).toBeNull();
+});
+
 it('says a failure once, and Close after it was added shows what was added, not Add again (R4)', async () => {
   const said =
     "Couldn't turn on Notion: it didn't start. Try again; if it happens again, Row-Bot's log has the details.";
@@ -851,7 +944,7 @@ it('connects after one consent, follows the plan, and shows the access chosen th
   // Asked once, in the consent: the sheet shows the tools and that choice, with single tools to adjust.
   expect(within(sheet).queryByRole('radio')).toBeNull();
   expect(
-    within(sheet).getByText(/asks you before every change, as you chose/),
+    within(sheet).getByText(/changes need approval, as you chose/),
   ).toBeVisible();
   fireEvent.click(within(sheet).getByText('Customise'));
   const locked = within(sheet).getByRole('combobox', {
@@ -932,7 +1025,7 @@ it.each([
     const [look, make] = within(consent).getAllByRole('radio');
     expect(look.closest('label')).toHaveTextContent(first);
     expect(make.closest('label')).toHaveTextContent(
-      `${second} Changes always ask you first. Using your Notion credits asks the first time in each chat.`,
+      `${second} Changes need approval. Using your Notion credits asks the first time in each chat.`,
     );
     expect(look).toBeChecked();
     fireEvent.click(within(consent).getByRole('button', { name: 'Connect' }));

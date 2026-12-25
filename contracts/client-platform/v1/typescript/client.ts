@@ -1193,6 +1193,11 @@ export type ConversationDeleteCommand = {
   "payload": DeletePayload;
   "type": "conversation.delete";
 };
+export type ConversationDocument = {
+  "id": string;
+  "name": string;
+  "state": "ready" | "reading" | "waiting" | "failed";
+};
 export type ConversationExportConversationActionCommand = {
   "client_session_id": string;
   "command_id": string;
@@ -2486,6 +2491,7 @@ export type InstallCountSnapshot = {
   "version": string;
 };
 export type InstallPlan = {
+  "blocked_by"?: PlanBlockedBy | null;
   "consent": PlanConsent;
   "consent_token"?: string;
   "current_step": string | null;
@@ -4467,6 +4473,10 @@ export type PlanAccess = {
   "preset": "read_only" | "ask" | "full" | "custom";
   "tools": Array<PlanTool>;
   "tools_digest": string;
+};
+export type PlanBlockedBy = {
+  "item_id": string;
+  "name": string;
 };
 export type PlanConsent = {
   "access_preset": "read_only" | "ask" | "full";
@@ -6914,6 +6924,14 @@ export type VideoVersionView = {
   "note": string;
   "number": number;
 };
+export type VideoVoiceAsk = {
+  "characters": number;
+  "company": string;
+  "covers": number;
+  "others": boolean;
+  "scenes": number;
+  "voice": string;
+};
 export type VideoWatchRouteOption = {
   "available": boolean;
   "hint"?: string;
@@ -8255,6 +8273,17 @@ export type ConversationComposerQuery = {
   "command_query"?: string;
   "draft"?: string;
 };
+export type ConversationDocuments = {
+  "all": boolean;
+  "conversation_id": string;
+  "items": Array<ConversationDocument>;
+  "limit": number;
+  "schema_version": 1;
+};
+export type ConversationDocumentsRequest = {
+  "all"?: boolean;
+  "document_ids"?: Array<string>;
+};
 export type ConversationLinkPage = {
   "items": Array<ConversationLinkView>;
   "messages"?: number;
@@ -8954,8 +8983,16 @@ export type KnowledgeForgetCopies = {
   "schema_version": 1;
 };
 export type KnowledgeForgetCopyDeleted = {
+  "away": Array<string>;
+  "away_count": number;
   "command_id": string;
   "status": "deleted";
+  "stays": Array<string>;
+  "stays_count": number;
+};
+export type KnowledgeForgetCopyReview = {
+  "command_id": string;
+  "vault"?: KnowledgeVaultLeaves | null;
 };
 export type KnowledgeForgetUndoReceipt = {
   "command_id": string;
@@ -10816,7 +10853,14 @@ export type VideoProjectChange = {
 export type VideoProjectExport = {
   "shape": "16:9" | "1:1" | "9:16" | "4:5" | "gif";
 };
+export type VideoProjectMake = {
+  "characters"?: number;
+  "voice"?: "" | "cloud" | "own";
+};
 export type VideoProjectRestore = {
+  "number": number;
+};
+export type VideoProjectStop = {
   "number": number;
 };
 export type VideoProjectView = {
@@ -10845,6 +10889,7 @@ export type VideoProjectView = {
   "narration"?: string;
   "number": number;
   "on_beat"?: boolean;
+  "own_voice_instead"?: boolean;
   "problem": string;
   "project_id": string;
   "publish"?: VideoPublishKit | null;
@@ -10856,6 +10901,7 @@ export type VideoProjectView = {
   "transitions"?: "cut" | "crossfade";
   "versions": Array<VideoVersionView>;
   "voice"?: string;
+  "voice_ask"?: VideoVoiceAsk | null;
   "voice_lines": boolean;
   "voice_speed"?: number;
 };
@@ -13273,6 +13319,18 @@ const wireDefs: Record<string, any> = {
 "title": "ConversationDeleteCommand",
 "type": "object",
 },
+"ConversationDocument": {
+"additionalProperties": false,
+"description": "A document from Knowledge a chat is pointed at (5.6 H3); its ``documents`` search reads only those.",
+"properties": {
+"id": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Id","type":"string"},
+"name": {"maxLength":256,"title":"Name","type":"string"},
+"state": {"enum":["failed","reading","ready","waiting"],"title":"State","type":"string"},
+},
+"required": ["id","name","state"],
+"title": "ConversationDocument",
+"type": "object",
+},
 "ConversationExportConversationActionCommand": {
 "additionalProperties": false,
 "properties": {
@@ -15642,6 +15700,7 @@ const wireDefs: Record<string, any> = {
 "InstallPlan": {
 "additionalProperties": false,
 "properties": {
+"blocked_by": {"anyOf":[{"$ref":"#/$defs/PlanBlockedBy"},{"type":"null"}],"default":null},
 "consent": {"$ref":"#/$defs/PlanConsent"},
 "consent_token": {"default":"","maxLength":256,"title":"Consent Token","type":"string"},
 "current_step": {"anyOf":[{"maxLength":32,"type":"string"},{"type":"null"}],"title":"Current Step"},
@@ -17520,7 +17579,7 @@ const wireDefs: Record<string, any> = {
 "description": "The live revisions as the window signed in, before any of its screens read.",
 "properties": {
 "revision": {"maximum":9007199254740991,"minimum":0,"title":"Revision","type":"integer"},
-"topics": {"additionalProperties":{"maximum":9007199254740991,"minimum":0,"type":"integer"},"maxProperties":16,"propertyNames":{"enum":["appearance","approvals","conversations","helpers","learning","links","models","monitor","notices","proactive","processes","projects","runs","skill_offers","waits"]},"title":"Topics","type":"object"},
+"topics": {"additionalProperties":{"maximum":9007199254740991,"minimum":0,"type":"integer"},"maxProperties":16,"propertyNames":{"enum":["appearance","approvals","chat_documents","conversations","helpers","learning","links","models","monitor","notices","proactive","processes","projects","runs","skill_offers","waits"]},"title":"Topics","type":"object"},
 },
 "required": ["revision","topics"],
 "title": "LiveBaseline",
@@ -19125,6 +19184,17 @@ const wireDefs: Record<string, any> = {
 },
 "required": ["preset","tools","tools_digest"],
 "title": "PlanAccess",
+"type": "object",
+},
+"PlanBlockedBy": {
+"additionalProperties": false,
+"description": "The app whose unfinished setup or sign-in this one has to wait for.",
+"properties": {
+"item_id": {"maxLength":512,"title":"Item Id","type":"string"},
+"name": {"maxLength":128,"title":"Name","type":"string"},
+},
+"required": ["item_id","name"],
+"title": "PlanBlockedBy",
 "type": "object",
 },
 "PlanConsent": {
@@ -23432,6 +23502,21 @@ const wireDefs: Record<string, any> = {
 "title": "VideoVersionView",
 "type": "object",
 },
+"VideoVoiceAsk": {
+"additionalProperties": false,
+"description": "What making a video would send to the person's cloud voice (5.6): its panel asks before it does.",
+"properties": {
+"characters": {"minimum":1,"title":"Characters","type":"integer"},
+"company": {"maxLength":40,"minLength":1,"title":"Company","type":"string"},
+"covers": {"minimum":1,"title":"Covers","type":"integer"},
+"others": {"title":"Others","type":"boolean"},
+"scenes": {"maximum":200,"minimum":1,"title":"Scenes","type":"integer"},
+"voice": {"maxLength":80,"minLength":1,"title":"Voice","type":"string"},
+},
+"required": ["characters","company","covers","others","scenes","voice"],
+"title": "VideoVoiceAsk",
+"type": "object",
+},
 "VideoWatchRouteOption": {
 "additionalProperties": false,
 "description": "One \"Watch videos with\" choice: what it sends and its approximate price, or the key it still needs; *summary*\nis the Settings row's one short line, the hint the whole of it.",
@@ -26069,6 +26154,32 @@ const wireSchemas: Record<string, any> = {
 "title": "ConversationComposerQuery",
 "type": "object",
 },
+"ConversationDocument": {
+"$ref": "#/$defs/ConversationDocument",
+},
+"ConversationDocuments": {
+"additionalProperties": false,
+"properties": {
+"all": {"title":"All","type":"boolean"},
+"conversation_id": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Conversation Id","type":"string"},
+"items": {"items":{"$ref":"#/$defs/ConversationDocument"},"maxItems":20,"title":"Items","type":"array"},
+"limit": {"maximum":20,"minimum":1,"title":"Limit","type":"integer"},
+"schema_version": {"const":1,"title":"Schema Version","type":"integer"},
+},
+"required": ["all","conversation_id","items","limit","schema_version"],
+"title": "ConversationDocuments",
+"type": "object",
+},
+"ConversationDocumentsRequest": {
+"additionalProperties": false,
+"description": "Point the chat at exactly these documents, at all of them, or (neither) at none in particular.",
+"properties": {
+"all": {"default":false,"title":"All","type":"boolean"},
+"document_ids": {"items":{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},"maxItems":20,"title":"Document Ids","type":"array"},
+},
+"title": "ConversationDocumentsRequest",
+"type": "object",
+},
 "ConversationLinkPage": {
 "additionalProperties": false,
 "properties": {
@@ -27417,12 +27528,28 @@ const wireSchemas: Record<string, any> = {
 },
 "KnowledgeForgetCopyDeleted": {
 "additionalProperties": false,
+"description": "The kept copy is gone; by name, the vault's articles that stay for the person to delete, and the vault folders\nthat aren't connected, whose copies go once they are.",
 "properties": {
+"away": {"items":{"maxLength":512,"type":"string"},"maxItems":5,"title":"Away","type":"array"},
+"away_count": {"maximum":9007199254740991,"minimum":0,"title":"Away Count","type":"integer"},
 "command_id": {"format":"uuid","title":"Command Id","type":"string"},
 "status": {"const":"deleted","title":"Status","type":"string"},
+"stays": {"items":{"maxLength":512,"type":"string"},"maxItems":5,"title":"Stays","type":"array"},
+"stays_count": {"maximum":9007199254740991,"minimum":0,"title":"Stays Count","type":"integer"},
 },
-"required": ["command_id","status"],
+"required": ["away","away_count","command_id","status","stays","stays_count"],
 "title": "KnowledgeForgetCopyDeleted",
+"type": "object",
+},
+"KnowledgeForgetCopyReview": {
+"additionalProperties": false,
+"description": "What stays in the wiki vault when a forget's kept copy is deleted now; none when nothing does.",
+"properties": {
+"command_id": {"format":"uuid","title":"Command Id","type":"string"},
+"vault": {"anyOf":[{"$ref":"#/$defs/KnowledgeVaultLeaves"},{"type":"null"}],"default":null},
+},
+"required": ["command_id"],
+"title": "KnowledgeForgetCopyReview",
 "type": "object",
 },
 "KnowledgeForgetUndoReceipt": {
@@ -27820,7 +27947,7 @@ const wireSchemas: Record<string, any> = {
 "baseline": {"anyOf":[{"$ref":"#/$defs/LiveBaseline"},{"type":"null"}],"default":null},
 "epoch": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Epoch","type":"string"},
 "revision": {"maximum":9007199254740991,"minimum":0,"title":"Revision","type":"integer"},
-"topics": {"additionalProperties":{"maximum":9007199254740991,"minimum":0,"type":"integer"},"maxProperties":16,"propertyNames":{"enum":["appearance","approvals","conversations","helpers","learning","links","models","monitor","notices","proactive","processes","projects","runs","skill_offers","waits"]},"title":"Topics","type":"object"},
+"topics": {"additionalProperties":{"maximum":9007199254740991,"minimum":0,"type":"integer"},"maxProperties":16,"propertyNames":{"enum":["appearance","approvals","chat_documents","conversations","helpers","learning","links","models","monitor","notices","proactive","processes","projects","runs","skill_offers","waits"]},"title":"Topics","type":"object"},
 },
 "required": ["epoch","revision","topics"],
 "title": "LiveFrame",
@@ -31387,6 +31514,16 @@ const wireSchemas: Record<string, any> = {
 "title": "VideoProjectExport",
 "type": "object",
 },
+"VideoProjectMake": {
+"additionalProperties": false,
+"description": "Make a version: *voice* \"cloud\" agrees to *characters* going to the person's cloud voice, \"own\" uses Row-Bot's\nown voice for the whole film instead; left out, nothing was asked.",
+"properties": {
+"characters": {"default":0,"maximum":10000000,"minimum":0,"title":"Characters","type":"integer"},
+"voice": {"default":"","enum":["","cloud","own"],"title":"Voice","type":"string"},
+},
+"title": "VideoProjectMake",
+"type": "object",
+},
 "VideoProjectRestore": {
 "additionalProperties": false,
 "description": "Back to an earlier version, as a new version.",
@@ -31395,6 +31532,16 @@ const wireSchemas: Record<string, any> = {
 },
 "required": ["number"],
 "title": "VideoProjectRestore",
+"type": "object",
+},
+"VideoProjectStop": {
+"additionalProperties": false,
+"description": "Stop making a version: its lines still to say, or its edit.",
+"properties": {
+"number": {"minimum":1,"title":"Number","type":"integer"},
+},
+"required": ["number"],
+"title": "VideoProjectStop",
 "type": "object",
 },
 "VideoProjectView": {
@@ -31426,6 +31573,7 @@ const wireSchemas: Record<string, any> = {
 "narration": {"default":"","maxLength":200,"title":"Narration","type":"string"},
 "number": {"minimum":1,"title":"Number","type":"integer"},
 "on_beat": {"default":false,"title":"On Beat","type":"boolean"},
+"own_voice_instead": {"default":false,"title":"Own Voice Instead","type":"boolean"},
 "problem": {"maxLength":400,"title":"Problem","type":"string"},
 "project_id": {"pattern":"^vid-[0-9a-f]{8}$","title":"Project Id","type":"string"},
 "publish": {"anyOf":[{"$ref":"#/$defs/VideoPublishKit"},{"type":"null"}],"default":null},
@@ -31437,6 +31585,7 @@ const wireSchemas: Record<string, any> = {
 "transitions": {"default":"cut","enum":["crossfade","cut"],"title":"Transitions","type":"string"},
 "versions": {"items":{"$ref":"#/$defs/VideoVersionView"},"maxItems":50,"title":"Versions","type":"array"},
 "voice": {"default":"","maxLength":64,"title":"Voice","type":"string"},
+"voice_ask": {"anyOf":[{"$ref":"#/$defs/VideoVoiceAsk"},{"type":"null"}],"default":null},
 "voice_lines": {"title":"Voice Lines","type":"boolean"},
 "voice_speed": {"default":0.0,"maximum":1.25,"minimum":0,"title":"Voice Speed","type":"number"},
 },
@@ -32136,8 +32285,8 @@ async function pace(proof: SessionProof | undefined, path: string, method: strin
     || method === 'GET' && /^(?:\/guides\/page|\/conversations\/[^\/?]+\/text\/[^\/?]+|\/knowledge\/entities\/[^\/?]+|\/knowledge\/entities\/[^\/?]+\/provenance|\/knowledge\/entities\/editor|\/knowledge\/relations|\/knowledge\/review\/overview|\/knowledge\/import\/sources|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/preview|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/directory|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/file|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/diff|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/change\-sets\/[^\/?]+|\/tasks\/[^\/?]+\/run\-review|\/tasks\/[^\/?]+\/runs|\/tasks\/[^\/?]+\/editing|\/tasks\/[^\/?]+\/settings|\/proactive\/moments\/[^\/?]+|\/workspace\-folders|\/settings\/models\/local\-model|\/storage\/areas\/[^\/?]+\/free\-up|\/row\-bot\-sandboxes\/[^\/?]+\/items|\/outputs|\/settings\/snapshot)(?:\?|$)/.test(path)
     // What a design's panel reads as it shows: the server counts these as views too (ARTIFACT_PANEL_READS).
     || method === 'GET' && /^(?:\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/editing|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/palette|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/lifecycle|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/design\-controls|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/design\-review|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/presentation|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/publication)(?:\?|$)/.test(path)
-    // A sandbox's card in a chat reads its sandbox, and again while it starts (§5).
-    || method === 'GET' && /^\/(?:deliveries\/[^/?]+|video-edits(?:\/[^/?]+)?|video-projects\/[^/?]+|pages\/page-[0-9a-f]{8}|monitor\/scheduled-posts|row-bot-sandboxes)(?:\?|$)/.test(path)
+    // A sandbox's card in a chat reads its sandbox, and again while it starts (§5). So do an app's card and page.
+    || method === 'GET' && /^\/(?:deliveries\/[^/?]+|video-edits(?:\/[^/?]+)?|video-projects\/[^/?]+|pages\/page-[0-9a-f]{8}|monitor\/scheduled-posts|row-bot-sandboxes|integrations\/detail)(?:\?|$)/.test(path)
     || method === 'GET' && /^(?:\/conversations\/[^/?]+)?\/buddy(?:\/packs(?:\/[^/?]+)?)?(?:\?|$)/.test(path);
   // Reads sent as a POST, read as they show: a surface's values filled in on this computer, and the
   // composer's state (its slash commands, what the draft can do). The server counts them as views, so they
@@ -32315,6 +32464,10 @@ export const deleteProject = (base: string, proof: SessionProof, project: string
 export const restoreProject = (base: string, proof: SessionProof, project: string, signal?: AbortSignal): Promise<ProjectRestoreResult> =>
   jsonRequest(base, `/projects/${id(project)}/restore`, 'ProjectRestoreResult', proof, 'POST', undefined, undefined, signal);
 /** A project's documents (5.6 P4): list, add from Knowledge, Always include on or off, take one out. */
+export const getConversationDocuments = (base: string, proof: SessionProof, conversation: string, signal?: AbortSignal): Promise<ConversationDocuments> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/documents`, 'ConversationDocuments', proof, 'GET', undefined, undefined, signal);
+export const pointConversationAt = (base: string, proof: SessionProof, conversation: string, body: ConversationDocumentsRequest, signal?: AbortSignal): Promise<ConversationDocuments> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/documents`, 'ConversationDocuments', proof, 'POST', body, undefined, signal);
 export const listProjectDocuments = (base: string, proof: SessionProof, project: string, signal?: AbortSignal): Promise<ProjectDocumentList> =>
   jsonRequest(base, `/projects/${id(project)}/documents`, 'ProjectDocumentList', proof, 'GET', undefined, undefined, signal);
 export const addProjectDocuments = (base: string, proof: SessionProof, project: string, body: ProjectDocumentsAddRequest, signal?: AbortSignal): Promise<ProjectDocumentList> =>
@@ -32426,6 +32579,8 @@ export const changeVideoProject = (base: string, proof: SessionProof, project: s
 /** Back to an earlier version, as a new version. */
 export const restoreVideoProject = (base: string, proof: SessionProof, project: string, body: VideoProjectRestore, signal?: AbortSignal): Promise<VideoProjectView> =>
   jsonRequest(base, `/video-projects/${id(project)}/restore`, 'VideoProjectView', proof, 'POST', validateWire('VideoProjectRestore', body), undefined, signal);
+export const stopVideoProject = (base: string, proof: SessionProof, project: string, body: VideoProjectStop, signal?: AbortSignal): Promise<VideoProjectView> =>
+  jsonRequest(base, `/video-projects/${id(project)}/stop`, 'VideoProjectView', proof, 'POST', validateWire('VideoProjectStop', body), undefined, signal);
 /** What conversations wait for (5.3.1); a stopped one starts nothing. */
 export const getWaits = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<WaitPage> =>
   jsonRequest(base, '/waits', 'WaitPage', proof, 'GET', undefined, undefined, signal);
@@ -32547,8 +32702,8 @@ export const saveAppearance = (base: string, proof: SessionProof, body: Appearan
 export const exportVideoProject = (base: string, proof: SessionProof, project: string, body: VideoProjectExport, signal?: AbortSignal): Promise<VideoProjectView> =>
   jsonRequest(base, `/video-projects/${id(project)}/export`, 'VideoProjectView', proof, 'POST', validateWire('VideoProjectExport', body), undefined, signal);
 /** Make the latest version's video again. */
-export const makeVideoProject = (base: string, proof: SessionProof, project: string, signal?: AbortSignal): Promise<VideoProjectView> =>
-  jsonRequest(base, `/video-projects/${id(project)}/make`, 'VideoProjectView', proof, 'POST', undefined, undefined, signal);
+export const makeVideoProject = (base: string, proof: SessionProof, project: string, body: VideoProjectMake, signal?: AbortSignal): Promise<VideoProjectView> =>
+  jsonRequest(base, `/video-projects/${id(project)}/make`, 'VideoProjectView', proof, 'POST', validateWire('VideoProjectMake', body), undefined, signal);
 export const approveVideoScenes = (base: string, proof: SessionProof, project: string, body: VideoSceneApproval, signal?: AbortSignal): Promise<VideoProjectView> =>
   jsonRequest(base, `/video-projects/${id(project)}/approve`, 'VideoProjectView', proof, 'POST', validateWire('VideoSceneApproval', body), undefined, signal);
 /** A product Row-Bot read in this chat (J3), for its card. */
@@ -33295,6 +33450,8 @@ export const undoKnowledgeForget = (base: string, proof: SessionProof, command: 
   jsonRequest(base, `/knowledge/maintenance/commands/${id(command)}/undo`, 'KnowledgeForgetUndoReceipt', proof, 'POST', undefined, undefined, signal);
 export const getKnowledgeForgetCopies = (base: string, proof: SessionProof, source: KnowledgeForgetSource, signal?: AbortSignal): Promise<KnowledgeForgetCopies> =>
   jsonRequest(base, '/knowledge/forget-copies' + query({kind: source.kind, source_id: source.id}), 'KnowledgeForgetCopies', proof, 'GET', undefined, undefined, signal);
+export const getKnowledgeForgetCopy = (base: string, proof: SessionProof, command: string, signal?: AbortSignal): Promise<KnowledgeForgetCopyReview> =>
+  jsonRequest(base, `/knowledge/maintenance/commands/${id(command)}/copy`, 'KnowledgeForgetCopyReview', proof, 'GET', undefined, undefined, signal);
 export const deleteKnowledgeForgetCopy = (base: string, proof: SessionProof, command: string, signal?: AbortSignal): Promise<KnowledgeForgetCopyDeleted> =>
   jsonRequest(base, `/knowledge/maintenance/commands/${id(command)}/copy`, 'KnowledgeForgetCopyDeleted', proof, 'DELETE', undefined, undefined, signal);
 export const getKnowledgeRelations = (base: string, proof: SessionProof, entity: string, cursor?: string, signal?: AbortSignal): Promise<KnowledgeRelationPage> =>

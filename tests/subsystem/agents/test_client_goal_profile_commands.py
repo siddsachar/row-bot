@@ -234,6 +234,38 @@ def test_stop_ends_the_run_however_far_it_got_since_the_person_saw_it():
     assert goals.get_goal(second["id"])["status"] == "active"
 
 
+def test_stop_leaves_no_run_showing_not_the_one_that_finished_before_it():
+    """The row went back to the last finished run and read "Done" right after Stop."""
+    finished = goals.start_goal("conversation-a", "Make the tests pass")
+    _execute_goal(_goal_request("conversation-a", "complete"), command_id=1)
+    stopped = goals.start_goal("conversation-a", "Write the README")
+    _execute_goal(_goal_request("conversation-a", "clear", reason="Stopped by you."), command_id=2)
+
+    page = commands.read_goals("conversation-a", validate=_valid)
+    assert page["current_goal_id"] is None
+    assert {item["id"]: item["status"] for item in page["items"]} == {
+        finished["id"]: "completed", stopped["id"]: "cleared"}
+
+    # The stopped run's last step ends after the Stop: it counts for no run.
+    goals.after_turn(thread_id="conversation-a", turn_id="turn-1", assistant_text="Half a README.")
+    assert goals.get_goal(finished["id"])["turns_used"] == 0
+
+    # The next run starts as in a chat with none.
+    third = _execute_goal(_goal_request("conversation-a", "start"), command_id=3)
+    page = commands.read_goals("conversation-a", validate=_valid)
+    assert page["current_goal_id"] == third["goal"]["id"]
+
+
+def test_a_run_started_after_the_clock_went_back_is_the_one_that_shows(monkeypatch):
+    goals.start_goal("conversation-a", "Make the tests pass")
+    _execute_goal(_goal_request("conversation-a", "complete"), command_id=1)
+    monkeypatch.setattr(goals, "_now", lambda: "2020-01-01T01:10:00")
+    going = goals.start_goal("conversation-a", "Write the README")
+
+    page = commands.read_goals("conversation-a", validate=_valid)
+    assert page["current_goal_id"] == going["id"]
+
+
 def test_a_goal_reports_when_it_started_and_no_turn_or_time_limit():
     summary = _execute_goal(_goal_request("conversation-a", "start"))["goal"]
     assert (summary["turns_used"], summary["tokens_used"]) == (0, 0)

@@ -39,6 +39,10 @@ export const APPROVAL_DESCRIPTIONS: Record<ApprovalLevel, string> = {
   block: 'Nothing that makes changes runs',
 };
 
+/** What happens when an app needs approval: the chat's level decides, never the app's access alone. */
+export const APP_APPROVALS =
+  'When something needs approval, the chat’s Approvals level decides. Ask: you approve each one. Auto: a reviewer approves what you asked for; the rest asks you. Hands-off: it runs; only payments ask. Block: it doesn’t run.';
+
 export const APPROVAL_ICONS: Record<ApprovalLevel, LucideIcon> = {
   approve: ShieldQuestion,
   auto: ShieldCheck,
@@ -75,8 +79,8 @@ export function FullAutonomyNotice() {
       <p>What it skips:</p>
       <ul>
         <li>
-          Every approval card: commands run, files change, and messages and
-          emails are sent without asking you
+          Every approval card: commands run, files change, messages and emails
+          are sent, and credits on your accounts are used without asking you
         </li>
         <li>
           Actions an app&rsquo;s access says to ask about, even high-impact ones

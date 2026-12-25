@@ -79,6 +79,20 @@ def test_an_app_added_but_turned_off_is_offered_as_itself_never_added_again(loca
     assert "card to connect" not in answer["next"]
 
 
+def test_an_app_still_connecting_is_offered_as_itself_with_nothing_to_set_up(local, monkeypatch):
+    config.CONFIG_PATH.write_text(json.dumps({"version": 1, "enabled": True, "servers": {"Notion MCP": {
+        "transport": "streamable_http", "url": "https://mcp.notion.com/mcp", "enabled": True,
+        "source": {"marketplace": "curated", "id": "makenotion-notion-mcp-server"}}}}))
+    config._config_cache = None
+    facts.invalidate()
+    monkeypatch.setattr(facts, "mcp_blockers", lambda *_a, **_k: [facts.blocker("connecting")])
+    added = next(row for row in facts.inventory()[0] if row["name"] == "Notion MCP")
+    assert added["readiness"] == "working"
+    answer = json.loads(suggest_apps("Notion"))
+    assert answer["apps"] == [added["id"]]
+    assert "still getting it ready" in answer["next"] and "card to connect" not in answer["next"]
+
+
 def test_an_app_added_and_ready_is_never_offered_as_a_lookalike_and_the_answer_says_why(local, monkeypatch):
     """Found live: Stripe switched off in a chat brought three community "Stripe" apps to connect."""
     config.CONFIG_PATH.write_text(json.dumps({"version": 1, "enabled": True, "servers": {"Notion MCP": {

@@ -472,6 +472,27 @@ export class HttpTransport implements ClientTransport {
   restoreProject(project: string, signal?: AbortSignal) {
     return wire.restoreProject(this.base, this.session(), project, signal);
   }
+  conversationDocuments(conversation: string, signal?: AbortSignal) {
+    return wire.getConversationDocuments(
+      this.base,
+      this.session(),
+      conversation,
+      signal,
+    );
+  }
+  pointConversationAt(
+    conversation: string,
+    body: wire.ConversationDocumentsRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.pointConversationAt(
+      this.base,
+      this.session(),
+      conversation,
+      body,
+      signal,
+    );
+  }
   listProjectDocuments(project: string, signal?: AbortSignal) {
     return wire.listProjectDocuments(
       this.base,
@@ -736,8 +757,13 @@ export class HttpTransport implements ClientTransport {
       number,
     });
   }
-  makeVideoProject(projectId: string) {
-    return wire.makeVideoProject(this.base, this.session(), projectId);
+  stopVideoProject(projectId: string, number: number) {
+    return wire.stopVideoProject(this.base, this.session(), projectId, {
+      number,
+    });
+  }
+  makeVideoProject(projectId: string, choice: wire.VideoProjectMake = {}) {
+    return wire.makeVideoProject(this.base, this.session(), projectId, choice);
   }
   approveVideoScenes(projectId: string, approval: wire.VideoSceneApproval) {
     return wire.approveVideoScenes(
@@ -1302,6 +1328,14 @@ export class HttpTransport implements ClientTransport {
       this.base,
       this.session(),
       source,
+      signal,
+    );
+  }
+  knowledgeForgetCopy(command: string, signal?: AbortSignal) {
+    return wire.getKnowledgeForgetCopy(
+      this.base,
+      this.session(),
+      command,
       signal,
     );
   }

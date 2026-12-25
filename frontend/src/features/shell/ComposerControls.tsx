@@ -19,6 +19,7 @@ import {
   File as FileIcon,
   FolderOpen,
   FolderPlus,
+  LibraryBig,
   HatGlasses,
   Image as ImageIcon,
   Paperclip,
@@ -208,6 +209,7 @@ export default function ComposerControls({
   onError,
   onAttach,
   onAddResource,
+  onAddDocument,
   attachDisabled = false,
   modelPickerOpen,
   onModelPickerOpenChange,
@@ -227,6 +229,8 @@ export default function ComposerControls({
   onAttach?: (picker?: FilePickerOptions) => void;
   /** Receives the + trigger so the setup can return focus to it. */
   onAddResource?: (opener: HTMLElement | null) => void;
+  /** Add resource, opened on Document: the phone's + has a row for it. */
+  onAddDocument?: (opener: HTMLElement | null) => void;
   attachDisabled?: boolean;
   modelPickerOpen?: boolean;
   onModelPickerOpenChange?(open: boolean): void;
@@ -734,6 +738,19 @@ export default function ComposerControls({
             Up to {ATTACHMENT_LIMITS.fileMegabytes} MB each
           </Dropdown.Label>
         </>
+      )}
+      {onAddDocument && (
+        <Dropdown.Item
+          className={phoneRow}
+          onSelect={() => onAddDocument(plusRef.current)}
+        >
+          <RowLabel
+            icon={<LibraryBig size={18} />}
+            title="Ask about a document"
+            detail="From Knowledge"
+          />
+          {chevron}
+        </Dropdown.Item>
       )}
       {composer &&
         levelRow(

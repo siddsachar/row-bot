@@ -36,6 +36,42 @@ An incognito chat keeps what you say in it out of Row-Bot's memory.
 - Searching your past conversations never finds an incognito chat.
 - [Learning](/docs/learning/#what-it-records) never records a chat that is or was incognito.
 
+## Memory In A Chat
+
+A chat shows when Row-Bot saves a memory and which saved memories a reply brought in, so you can correct either one on the spot.
+
+- **Remembered** appears when Row-Bot saves a memory while it answers, with the memory's name. **Edit** opens the memory. **Undo** forgets it at once, and **Redo** brings it back for up to 10 minutes, unless Row-Bot restarts.
+- **Updated memory** means the save changed a memory you already had, and **Already remembered** that nothing changed. Both offer **Edit** only, because Undo would remove more than the chat added.
+- **Used 3 memories**, under a reply, opens the list of memories Row-Bot recalled for it. When an earlier reply in the chat had already recalled some, it says **Recalled 3 memories this turn** and lists only the new ones.
+- In that list, **Hold for review** stops a memory being recalled in any chat until you check it in Knowledge › **Review**; the notice offers **Undo**. **Open** shows the memory, so you can edit it.
+
+Row-Bot also reads your chats for useful facts later, while you're away. Those saves show no **Remembered** in the chat; find them in [Knowledge](/docs/knowledge/).
+
+### Forget What A Chat Taught
+
+1. In the chat's header, choose **⋯ › Forget what Row-Bot learned from this chat…**.
+2. Row-Bot counts the memories first and names up to five of them. Nothing has changed yet.
+3. Choose **Forget**. Row-Bot stops recalling them at once, and the notice offers **Undo**.
+
+A copy is kept on this computer for 30 days. Until then, the same menu has **Bring back what Row-Bot forgot from this chat…**, where **Delete the copy now** removes it sooner, and Row-Bot's copies in your wiki vault too. Row-Bot first names what would stay; after that, the memories can't be brought back.
+
+An [incognito](#incognito-chats) chat's menu doesn't offer this. To remove what a chat taught before you make it incognito, forget it first.
+
+### What Stays After You Forget
+
+Forgetting removes the memories. Their words can still be in:
+
+- **The chat itself**, and any other chat where they came up or were used, and any summary Row-Bot made of those chats. It can still find them when it searches your past conversations. Deleting a chat removes its summaries too. **Don't learn from this chat**, in the same menu, deletes what [Learning](/docs/learning/#what-it-records) recorded from it.
+- **Memories first learned somewhere else** that this chat updated, or that Dream Cycle merged one of the chat's memories into. The review counts the ones the chat updated.
+- **Memories from before 5.6 that don't record their chat.** The review counts those too; find them in [Knowledge](/docs/knowledge/).
+- **Backups made before you forgot them.** Row-Bot deletes the ones it makes of your memory, before a clean-up review or the first Dream Cycle, after 30 days. Your own backups stay until you delete them; **Free up** on **Backups** in [Settings › Storage](/docs/settings/storage) deletes the older ones and keeps the newest three. The newest three copies set aside by a [restore](/docs/operations/#restore) stay too; you can delete those folders yourself.
+- **Your [wiki vault](/docs/knowledge/wiki-vault#when-a-memory-is-deleted)**, if you use one. Row-Bot's copy of a memory's article goes after 30 days, or with **Delete the copy now**. These stay until you delete them: your own notes, in the vault's `Kept notes` folder; an article with edits you haven't synced, with the memory's text in it; and a copy in which Row-Bot can't tell your notes from that text. Row-Bot names them before you confirm. A vault folder that isn't connected keeps the text until it's back.
+- **A rule you made about it** in **Settings › Proactive › Your rules**, until you delete it.
+- **Log files written before 5.6**, which can name a memory. Most go within about a week, or once Row-Bot has started twice. A few old ones can stay longer.
+- **What already left this computer**, such as a chat's text sent to a cloud model, or files you exported.
+
+The same goes for **Delete memory** and **Delete all memories**, except that those can't be undone.
+
 ## The Conversation
 
 - **Header**: the conversation's name, **Find** to search it (⌘F / Ctrl+F), **Export**, and **Conversation details** (⌘. / Ctrl+.).
@@ -75,7 +111,7 @@ What a fork does not do:
   - **Block**: nothing that makes changes runs.
 
   See [Approvals](/docs/chat/tools-approvals-and-terminal).
-- The **+** menu (**Add files and more**) holds **Attach file**, **Add resource…** (a design or code folder), **Skills…**, **Apps**, **Agent** (each agent with a line on what it does), and **Mode**: **Agent** uses tools and agents, **Chat only** answers without tools.
+- The **+** menu (**Add files and more**) holds **Attach file**, **Add resource…** (a design, a code folder, or a document from Knowledge), **Skills…**, **Apps**, **Agent** (each agent with a line on what it does), and **Mode**: **Agent** uses tools and agents, **Chat only** answers without tools.
 - **Skills…** (or `/skills`) lists the skills. Row-Bot finds the right one by itself, so you rarely need it. Turn a skill on to use it in every reply of this conversation, or off again: the ones that are on come first. **Find more skills** opens Settings › Skills.
 - **Voice** buttons: the microphone dictates into the draft, and **Talk** opens the voice bar for a spoken conversation (its menu also offers Live voice). One stretch of speech can run up to five minutes. See [Voice And Buddy](/docs/voice-and-buddy/).
 
@@ -91,11 +127,15 @@ The apps you connect in [Settings › Apps](/docs/settings/apps) can be used in 
 
 ### Mention An App Or A Skill
 
-- Type `@` to mention something. The list's **Apps** group shows this chat's apps with their logos ("Use only this app for this message"), beside **Agents**, **Resources** and **Files**. Mentioning an app focuses that message on it: for that turn Row-Bot uses only the apps you mentioned.
+- Type `@` to mention something. The list's **Apps** group shows this chat's apps with their logos ("Use only this app for this message"), beside **Agents**, **Resources**, **Documents** and **Files**. Choosing a document points the chat at it. Mentioning an app focuses that message on it: for that turn Row-Bot uses only the apps you mentioned.
 - Type `/` and choose a skill from the **Skills** group. Chosen while your message has other text, `/skill-name` stays in the message and focuses that turn on the skill. Chosen in an empty message, it turns the skill on for the whole chat, and a notice says so, with **Undo**.
 - A message can mention up to 8 apps and 8 skills.
 
 Switches and mentions only narrow what a chat can use; they never widen it. The chat's agent profile sets the limit. A mention never turns on an app that is off in this chat, not connected, or outside the profile; a mentioned skill must already be on and allowed by the profile; and approvals still apply as usual.
+
+### Ask About A Document
+
+Point a chat at documents in Knowledge with **+ › Add resource… › Document** (on a phone, **+ › Ask about a document**), or type `@` and part of a name. **Ask about this** on a document's page starts a chat that is already pointed at it. Each document shows as a chip above the message box, and Row-Bot then searches only those documents in this chat, instead of everything in Knowledge or in the chat's project. Click a chip to open the document's page, or × to stop asking about it. Choose **All documents** to search everything you've saved. The choice stays with the chat, and a document you remove from Knowledge drops its chip.
 
 ### When No App Can Do It Yet
 

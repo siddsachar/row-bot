@@ -1214,6 +1214,7 @@ _STATUS.update(
         "video_project_invalid": 422,
         "video_project_needs_ffmpeg": 409,
         "video_project_not_made": 409,
+        "video_project_asks_voice": 409,
         "video_brand_invalid": 422,
         "row_bot_sandbox_unavailable": 404,
         "wait_unavailable": 404,
@@ -5492,7 +5493,7 @@ def create_router(
 
     @router.get("/integrations/detail")
     async def integration_detail_v2(request: Request, item_id: str, revision: str = "") -> JSONResponse:
-        current = await session(request)
+        current = await session(request, lane="view")  # An app's card in a chat, and its page, as they show.
         from row_bot.application.client_integrations import read_item
         detail, _plan = await call(read_item, owner_id=await integration_owner(request), item_id=item_id, revision=revision,
             validate=dispatch_validation(request, current), context=await plan_context(request, current))
@@ -7145,7 +7146,20 @@ def create_router(
         await session(request, lane="mutation")
         from row_bot.application.video_project_views import make_video_project
 
-        result = await _project_call(make_video_project, _project_id(project_id))
+        # A page opened before 5.6 sends no body: nothing was asked, so nothing is agreed.
+        body = (await _body(request, dto.VideoProjectMake, 4 * 1024) if request.headers.get("content-type")
+                else dto.VideoProjectMake())
+        result = await _project_call(lambda: make_video_project(_project_id(project_id), voice=body.voice,
+                                                                characters=body.characters))
+        return await respond(request, dto.VideoProjectView, result)
+
+    @router.post("/video-projects/{project_id}/stop")
+    async def stop_video_project_route(request: Request, project_id: str) -> JSONResponse:
+        await session(request, lane="mutation")
+        from row_bot.application.video_project_views import stop_video_project
+
+        body = await _body(request, dto.VideoProjectStop, 4 * 1024)
+        result = await _project_call(stop_video_project, _project_id(project_id), body.number)
         return await respond(request, dto.VideoProjectView, result)
 
     # Files sent to the person's devices or a chat app (F7). Every signed-in device is the owner's,
@@ -8375,6 +8389,19 @@ def create_router(
         )
         return await respond(request, dto.KnowledgeForgetCopies, result)
 
+    @router.get("/knowledge/maintenance/commands/{command_id}/copy")
+    async def knowledge_forget_copy(command_id: UUID, request: Request) -> JSONResponse:
+        """What stays in the wiki vault when a forget's kept copy is deleted now."""
+        current = await session(request, lane="view")
+        from row_bot.application.knowledge_commands import read_forget_copy
+
+        result = await call(
+            read_forget_copy,
+            command_id=str(command_id),
+            validate=dispatch_validation(request, current),
+        )
+        return await respond(request, dto.KnowledgeForgetCopyReview, result)
+
     @router.delete("/knowledge/maintenance/commands/{command_id}/copy")
     async def knowledge_forget_copy_delete(command_id: UUID, request: Request) -> JSONResponse:
         """Delete a forget's kept copy now, before its 30 days (5.6 F2)."""
@@ -9291,6 +9318,25 @@ def create_router(
         )
         policy.validate_admission(proof)
         return policy
+
+    @router.get("/conversations/{conversation_id}/documents")
+    async def conversation_documents_view(conversation_id: str, request: Request) -> JSONResponse:
+        """The documents this chat is pointed at (5.6 H3); removed ones are left out."""
+        await session(request, lane="view")
+        await readable_conversation(conversation_id)
+        from row_bot.conversation_documents import view
+
+        return await respond(request, dto.ConversationDocuments, await call(view, conversation_id))
+
+    @router.post("/conversations/{conversation_id}/documents")
+    async def conversation_documents_point(conversation_id: str, request: Request) -> JSONResponse:
+        await session(request, lane="mutation")
+        body = await _body(request, dto.ConversationDocumentsRequest, 4 * 1024)
+        await readable_conversation(conversation_id)
+        from row_bot.conversation_documents import point_at, view
+
+        await call(lambda: point_at(conversation_id, body.document_ids, all_documents=body.all))
+        return await respond(request, dto.ConversationDocuments, await call(view, conversation_id))
 
     @router.post("/conversations/{conversation_id}/documents/processing/review")
     async def document_processing_review(

@@ -7,7 +7,7 @@ import {
   writeEvidence,
 } from './evidence';
 import { onPhoneWidth, openHomeTab, phoneSettingLink } from './phone-helpers';
-import { blockFixtureServiceWorkers } from './unified-helpers';
+import { blockFixtureServiceWorkers, composer } from './unified-helpers';
 import { installDesktopFolderBridge } from './surface-helpers';
 import type { Locator, Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
@@ -980,6 +980,131 @@ test('Document processing reviews the selected conversation and runs the admitte
     original_receipt_no_repeat: true,
     retained_conversation_review: true,
   });
+});
+
+test('A chat is pointed at a document from + and @, and its chip lets go', async ({
+  page,
+}, info) => {
+  test.setTimeout(120_000);
+  const headers = {
+    'X-Fixture-Token': process.env.ROW_BOT_BROWSER_CONTROL_TOKEN!,
+    Origin: new URL(process.env.ROW_BOT_BROWSER_BASE_URL!).origin,
+  };
+  const processing = await page.request.post(
+    '/__p4_fixture/document-processing',
+    { headers },
+  );
+  expect(processing.ok()).toBe(true);
+  const { conversation_id } = await processing.json();
+  const seed = async () => {
+    const seeded = await page.request.post('/__p4_fixture/document-removal', {
+      headers,
+    });
+    expect(seeded.ok()).toBe(true);
+    return seeded.json();
+  };
+  const target = await seed();
+  const other = await seed();
+  await page.goto(`/app-v2/conversations/${conversation_id}`);
+  // A phone's + has a row for it; elsewhere it is one of the resources.
+  const phoneRow = page.getByRole('menuitem', {
+    name: /^Ask about a document/,
+  });
+  const addResource = page.getByRole('menuitem', {
+    name: 'Add resource…',
+    exact: true,
+  });
+  const dialog = page.getByRole('dialog', { name: 'Add resource' });
+  const openPicker = async () => {
+    await page.getByRole('button', { name: 'Add files and more' }).click();
+    await expect(phoneRow.or(addResource)).toBeVisible();
+    if (await phoneRow.isVisible()) await phoneRow.click();
+    else {
+      await addResource.click();
+      await dialog
+        .getByRole('radio', { name: 'Document', exact: true })
+        .click();
+    }
+  };
+  await openPicker();
+  await dialog.getByLabel('Find a document').fill(target.name);
+  const choice = dialog.getByRole('checkbox', {
+    name: target.name,
+    exact: true,
+  });
+  await choice.check();
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await assertNoOverflow(page);
+    await screenshot(page, info, `chat-document-pick-${appearance}`);
+    await accessibility(page, info, `chat-document-pick-${appearance}`);
+  }
+  await dialog.getByRole('button', { name: 'Add 1', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  const letGo = page.getByRole('button', {
+    name: `Stop asking about ${target.name}`,
+    exact: true,
+  });
+  await expect(letGo).toBeVisible();
+  // Saved on the chat: it is there after a reload.
+  await page.reload();
+  await expect(letGo).toBeVisible();
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await assertNoOverflow(page);
+    await screenshot(page, info, `chat-document-chip-${appearance}`);
+    await accessibility(page, info, `chat-document-chip-${appearance}`);
+  }
+  await letGo.click();
+  await expect(letGo).toHaveCount(0);
+  // "@" and part of its name.
+  const box = composer(page);
+  await box.fill(`@${target.name.split(' ')[0]}`);
+  const option = page
+    .getByRole('listbox', { name: 'Mentions' })
+    .getByRole('option', { name: new RegExp(target.name) });
+  await expect(option).toBeVisible();
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await screenshot(page, info, `chat-document-mention-${appearance}`);
+  }
+  await option.click();
+  await expect(letGo).toBeVisible();
+  await expect(box).toHaveValue('');
+  // At its limit (one here, instead of 20) the picker says so and takes no more ticks, and "@" says the same.
+  await page.route(
+    `**/api/v1/conversations/${conversation_id}/documents`,
+    async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        json: { ...(await response.json()), limit: 1 },
+      });
+    },
+  );
+  await page.reload();
+  await expect(letGo).toBeVisible();
+  await openPicker();
+  const words = 'A chat can be about up to 1 documents.';
+  await expect(dialog.getByText(words)).toBeVisible();
+  await expect(
+    dialog.getByRole('checkbox', { name: other.name, exact: true }),
+  ).toBeDisabled();
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await assertNoOverflow(page);
+    await screenshot(page, info, `chat-document-limit-${appearance}`);
+    await accessibility(page, info, `chat-document-limit-${appearance}`);
+  }
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await box.fill(`@${other.name.split(' ')[0]}`);
+  await page
+    .getByRole('listbox', { name: 'Mentions' })
+    .getByRole('option', { name: new RegExp(other.name) })
+    .click();
+  await expect(page.getByText(words)).toBeVisible();
+  await screenshot(page, info, 'chat-document-limit-mention');
 });
 
 test('Document upload retains selected files and stages exact streamed bytes paused without processing', async ({
@@ -1957,7 +2082,7 @@ test('MCP saved permissions preserve mandatory approval and apply explicit revie
   }
   await sheet
     .getByRole('combobox', { name: 'What Delete record may do', exact: true })
-    .selectOption({ label: 'Ask first' });
+    .selectOption({ label: 'Needs approval' });
   for (const appearance of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: appearance });
     await assertNoOverflow(page);
@@ -1999,7 +2124,7 @@ test('MCP tested tools retain their review and accept the saved catalog without 
   let access = await continueSetup(page);
   const reviewTools = async () => {
     await expect(
-      access.locator('summary', { hasText: 'Always asks first' }),
+      access.locator('summary', { hasText: 'Always needs approval' }),
     ).toBeVisible();
     await access.locator('summary', { hasText: 'Customise' }).click();
     await expect(
@@ -2011,7 +2136,7 @@ test('MCP tested tools retain their review and accept the saved catalog without 
       exact: true,
     });
     await expect(
-      destructive.getByRole('option', { name: 'Ask first', exact: true }),
+      destructive.getByRole('option', { name: 'Needs approval', exact: true }),
     ).toHaveCount(1);
     await expect(
       destructive.getByRole('option', {
@@ -2171,6 +2296,134 @@ test('A document from before 4.6.0 is removed from its row, and says where its v
     { headers },
   );
   expect(await copies.json()).toEqual({ in_raw: false, set_aside: 1 });
+});
+
+test('Remove all documents shows only for Everything, which is where Settings opens Knowledge', async ({
+  page,
+}, info) => {
+  const headers = {
+    'X-Fixture-Token': process.env.ROW_BOT_BROWSER_CONTROL_TOKEN!,
+    Origin: new URL(process.env.ROW_BOT_BROWSER_BASE_URL!).origin,
+  };
+  // Garden club, a project; the list is a stand-in, so no document stays.
+  const seeded = await page.request.post('/__kb2_fixture/knowledge/seeded', {
+    headers,
+  });
+  expect(seeded.ok(), await seeded.text()).toBe(true);
+  const { project_id } = await seeded.json();
+  await page.route('**/api/v1/knowledge/documents?*', (route) => {
+    const project = new URL(route.request().url()).searchParams.get('project');
+    const items = [
+      { id: 'doc-1', name: 'Allotment handbook.pdf', project: project_id },
+      { id: 'doc-2', name: 'Boiler manual.pdf', project: 'general' },
+    ]
+      .filter((item) => !project || item.project === project)
+      .map(({ id, name }) => ({
+        id,
+        name,
+        status: 'completed',
+        stage: 'finalize',
+        record_state: 'saved',
+        index_current: null,
+        index_total: null,
+        extraction_current: null,
+        extraction_total: null,
+        updated_at: '2026-01-01T09:00:00+00:00',
+        truncated: false,
+        searchability: 'unknown',
+        projects: [],
+      }));
+    return route.fulfill({
+      json: {
+        schema_version: 1,
+        revision: 'a'.repeat(64),
+        items,
+        total: items.length,
+        next_cursor: null,
+        availability: 'available',
+      },
+    });
+  });
+  try {
+    const removeAll = page.getByRole('button', {
+      name: 'Remove all documents…',
+      exact: true,
+    });
+    const phone = onPhoneWidth(page);
+    const choose = async (name: string) => {
+      if (phone) {
+        await page.getByRole('button', { name: /^Scope: / }).click();
+        // A project's row says how many memories it taught, too.
+        const row = { name: new RegExp(`^${name}`) };
+        await page
+          .getByRole('menuitem', row)
+          .or(page.getByRole('menuitemradio', row))
+          .click();
+        return;
+      }
+      const scope = page.getByRole('combobox', { name: 'Scope' });
+      const label = await scope
+        .getByRole('option', { name: new RegExp(`^${name}`) })
+        .textContent();
+      await scope.selectOption({ label: label! });
+    };
+    await page.goto(KNOWLEDGE_DOCUMENTS);
+    await expect(removeAll).toBeVisible();
+    for (const [scope, title, held, other] of [
+      [
+        'General, no project',
+        'general memory',
+        'Boiler manual.pdf',
+        'Allotment handbook.pdf',
+      ],
+      [
+        'Garden club',
+        'Garden club',
+        'Allotment handbook.pdf',
+        'Boiler manual.pdf',
+      ],
+    ]) {
+      await choose(scope);
+      await expect(
+        page.getByText(`Documents in ${title}`, { exact: true }),
+      ).toBeVisible();
+      await expect(page.getByText(held, { exact: true })).toBeVisible();
+      await expect(page.getByText(other, { exact: true })).toHaveCount(0);
+      await expect(removeAll).toHaveCount(0);
+    }
+    for (const appearance of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: appearance });
+      await assertNoOverflow(page);
+      await screenshot(page, info, `documents-in-project-${appearance}`);
+    }
+    // With the project still chosen, to Settings and its link, without a reload.
+    await page
+      .getByRole('button', {
+        name: phone ? 'More' : 'More Knowledge actions',
+        exact: true,
+      })
+      .click();
+    await page
+      .getByRole('menuitem', { name: 'Memory & documents settings' })
+      .click();
+    await expect(page).toHaveURL(/\/settings\/knowledge/);
+    await page.locator('.settings-danger-zone summary').click();
+    await page
+      .getByRole('link', { name: 'Open Documents', exact: true })
+      .click();
+    await expect(page).toHaveURL(/tab=knowledge&view=documents$/);
+    for (const name of ['Allotment handbook.pdf', 'Boiler manual.pdf'])
+      await expect(page.getByText(name, { exact: true })).toBeVisible();
+    await expect(removeAll).toBeVisible();
+    await removeAll.scrollIntoViewIfNeeded();
+    for (const appearance of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: appearance });
+      await assertNoOverflow(page);
+      await screenshot(page, info, `documents-everything-${appearance}`);
+    }
+  } finally {
+    await page.request.post('/__kb2_fixture/knowledge/removed', { headers });
+  }
 });
 
 test('A document is removed from its row, and one that stopped part way is finished there', async ({

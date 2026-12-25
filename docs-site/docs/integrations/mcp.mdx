@@ -1,6 +1,6 @@
 ---
 title: "Hosted And Local Apps (MCP)"
-description: "How apps that are hosted or run on this computer connect, which of their actions ask first, Windows connectors, the Composio broker, and turning apps off or removing them."
+description: "How apps that are hosted or run on this computer connect, which of their actions need approval, Windows connectors, the Composio broker, and turning apps off or removing them."
 ---
 
 # Hosted And Local Apps (MCP)
@@ -20,10 +20,10 @@ Use separate connections with their own names for separate accounts, such as Wor
 When you choose what an app can do, Row-Bot groups its actions by effect:
 
 - **Looks things up**: actions that only read. Read only, Ask before changes and Full access all let these run.
-- **Makes changes**: routine changes such as create, add, update, edit, write, set, rename or move. They ask first unless you chose **Full access** or set the action to **Use without asking**.
-- **Always asks first**: high-impact actions. An action is high-impact when the app marks it destructive, or when its name or description says it does something such as delete, send, post, publish, deploy, merge, push, commit, run, execute, pay, transfer, upload, comment, share, invite or change permissions. A routine change to something that reaches people, publishes or grants access is high-impact too, for example creating a release or a pull request, adding a collaborator or setting a password. These ask in every choice and can't be set to run without asking.
+- **Makes changes**: routine changes such as create, add, update, edit, write, set, rename or move. They need approval unless you chose **Full access** or set the action to **Use without asking**.
+- **Always needs approval**: high-impact actions. An action is high-impact when the app marks it destructive, or when its name or description says it does something such as delete, send, post, publish, deploy, merge, push, commit, run, execute, pay, transfer, upload, comment, share, invite or change permissions. A routine change to something that reaches people, publishes or grants access is high-impact too, for example creating a release or a pull request, adding a collaborator or setting a password. These ask in every choice and can't be set to run without asking.
 
-An action whose effect Row-Bot can't determine always asks. An app's own hints can only make an action stricter; the one exception is a read-only hint, and it never outweighs a name that says the action makes a change. Without that hint, an action whose name doesn't say it makes a change but whose description does always asks. Connections set up before this version keep asking before routine changes until you choose otherwise.
+An action whose effect Row-Bot can't determine always needs approval. An app's own hints can only make an action stricter; the one exception is a read-only hint, and it never outweighs a name that says the action makes a change. Without that hint, an action whose name doesn't say it makes a change but whose description does always asks. Connections set up before this version keep asking before routine changes until you choose otherwise.
 
 High-impact actions and actions whose effect Row-Bot can't determine always need approval: under **Auto** the reviewer approves one only when it clearly matches your request and otherwise asks you, and only **Hands-off**, which you choose, runs them without asking. Actions that move money always ask you, even under Hands-off. Approval mode, agent profiles and the model's tool support still apply on top of this. Turning an action off in Row-Bot does not revoke access at the service; use the service's own account controls for that.
 

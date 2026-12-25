@@ -115,6 +115,34 @@ def test_removing_an_app_deletes_the_package_downloaded_for_it(npm_server, tmp_p
     assert removed["state"] == "completed" and not folder.exists() and "_package_folder" not in removed
 
 
+def test_the_clean_up_of_cut_short_installs_leaves_a_removal_its_own_folder(npm_server, tmp_path, monkeypatch):
+    """Between leaving the settings and deleting its package, a removed app's folder is named only by its Remove."""
+    from row_bot.mcp_client import package_leftovers
+    from row_bot.plugins import state
+    monkeypatch.setattr(state, "_STATE_PATH", tmp_path / "plugin_state.json")
+    _, plan = api.read_item(owner_id="owner", item_id=item())
+    plan_id = str(uuid4())
+    paused = api.start_plan(context(), plan_id=plan_id, item_id=item(), digest=plan["digest"])
+    digest = next(s for s in paused["steps"] if s["type"] == "runtime")["review"]["digest"]
+    asked = plans.resume(context(review_digest=digest), plan_id)
+    access = next(s for s in asked["steps"] if s["type"] == "access")["access"]
+    assert plans.resume(context(tools_digest=access["tools_digest"]), plan_id)["state"] == "completed"
+    folder = tmp_path / "mcp_packages" / config.read_saved_configuration().document["servers"]["Synthetic"]["managed_launch"]["id"]
+    leftover = tmp_path / "mcp_packages" / "0123456789ab"
+    leftover.mkdir()
+    forget, seen = packages.forget, []
+
+    def meanwhile(package_id, connections):
+        assert "Synthetic" not in config.read_saved_configuration().document["servers"]
+        seen.append((package_leftovers.clear(now=time.time() + 2 * 24 * 60 * 60)[0], leftover.exists(), folder.is_dir()))
+        forget(package_id, connections)
+    monkeypatch.setattr(packages, "forget", meanwhile)
+    _, remove = api.read_item(owner_id="owner", item_id=item(), intent="remove")
+    removed = api.start_plan(context(), plan_id=str(uuid4()), item_id=item(), intent="remove", digest=remove["digest"])
+    assert seen == [(1, False, True)]  # Another app's leftover went; this one's folder is the Remove's to delete.
+    assert removed["state"] == "completed" and not folder.exists()
+
+
 def test_a_container_app_needs_docker_on_this_computer(owner, monkeypatch):
     document = json.loads(config.CONFIG_PATH.read_text())
     document["servers"]["Synthetic"] = {"transport": "stdio", "command": "docker", "enabled": False,

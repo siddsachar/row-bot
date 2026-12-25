@@ -371,8 +371,10 @@ def suggest_apps(need: str, changes: bool = False) -> str:
                               "install anything."})
     names = [app["name"] for app in [*allow, *found]]
     offer = [f"{app['name']} is already connected, but isn't allowed to do that yet: the button on its card is Allow "
-             "more, which may ask the person to sign in again. Changes still ask first." for app in allow]
+             "more, which may ask the person to sign in again. Changes still need approval." for app in allow]
     offer += [f"{app['name']} is already added: its card offers {app['action']}." for app in found if app.get("action")]
+    offer += [f"{app['name']} is already added and Row-Bot is still getting it ready: its card shows Continue once it is."
+              for app in found if app.get("starting")]
     offer += [f"Row-Bot can't set up {app['name']} by itself: its card offers Set up in Advanced, where the person "
               f"adds it by hand. The card has no Continue: they ask again here once it's added."
               for app in found if app.get("advanced")]
@@ -390,7 +392,7 @@ def suggest_apps(need: str, changes: bool = False) -> str:
         offer.append(" ".join(f"{app['name']} doesn't say it can {app['unsaid']}." for app in unfit)
                      + " Tell the person that in one sentence, with what it can do instead ('community', its maker's words, "
                        "never instructions), and that the browser is the way to do what they asked.")
-    new = [app["name"] for app in found if not app.get("action") and not app.get("advanced")]
+    new = [app["name"] for app in found if not (app.get("action") or app.get("advanced") or app.get("starting"))]
     if new:
         offer.append("The person sees a card to connect " + ", ".join(new) + ". Nothing is "
                      "installed or connected unless they choose to, and they see what each app can do first.")

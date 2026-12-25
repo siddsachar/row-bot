@@ -409,7 +409,7 @@ def _denied_reply(conversation_id: str, model_ref: str) -> str:
 
 def _settled_denial(events: Iterable[tuple], *, conversation_id: str, identity: str,
                     expected_results: int, computer: bool, memory: bool = False,
-                    model_ref: str = "") -> Iterator[tuple]:
+                    model_ref: str = "", way_on: str = "") -> Iterator[tuple]:
     """A denied approval ends the turn once the denied calls have their results.
 
     The model is not asked to go on, so it cannot retry the action or reach for
@@ -417,7 +417,8 @@ def _settled_denial(events: Iterable[tuple], *, conversation_id: str, identity: 
     Closing it before LangGraph saves the tool step leaves the results unsaved,
     so they are recorded before the reply (B234). The reply never claims nothing
     happened: earlier steps of the turn may have acted (U13), and what they found
-    is reported (U19).
+    is reported (U19). *way_on*: the card's own sentence on what the person can
+    ask for instead (its ``after_no``), since the model isn't there to offer it.
     """
     message = ("You said no, so Row-Bot didn't use the computer for that." if computer
                else "You chose not to save that, so Row-Bot didn't." if memory
@@ -449,6 +450,7 @@ def _settled_denial(events: Iterable[tuple], *, conversation_id: str, identity: 
         # The denied calls get their results first, so the reply is written from the turn as it ended.
         threads.answer_open_tool_calls(conversation_id, APPROVAL_DENIED)
         message = _denied_reply(conversation_id, model_ref) or message
+    message = f"{message} {way_on}" if way_on else message
     if threads.answer_open_tool_calls(conversation_id, APPROVAL_DENIED,
                                       then=[AIMessage(id=identity, content=message)]):
         yield ("output_binding", {"native_message_id": identity,
@@ -924,7 +926,7 @@ class ClientPlatformService:
                 newest: dict[str, tuple[str, str, int]] = {}
                 for thread_id, status, created_at, tokens in conn.execute(
                         f"SELECT thread_id,status,created_at,tokens_used FROM thread_goals "
-                        f"WHERE thread_id IN ({placeholders}) ORDER BY updated_at", conversation_ids):
+                        f"WHERE thread_id IN ({placeholders}) ORDER BY rowid", conversation_ids):
                     newest[str(thread_id)] = (str(status), str(created_at or ""), int(tokens or 0))
         except sqlite3.Error:
             return {}
@@ -2348,7 +2350,8 @@ class ClientPlatformService:
                             identity=str(uuid.uuid5(uuid.NAMESPACE_URL, f"row-bot:denied:{handle.pass_id}")),
                             expected_results=len(approval_context.get("interrupt_ids") or ()),
                             computer=bool(approval_context.get("computer")),
-                            memory=bool(approval_context.get("memory")), model_ref=handle.model_ref)
+                            memory=bool(approval_context.get("memory")), model_ref=handle.model_ref,
+                            way_on=str(approval_context.get("way_on") or ""))
                     for event in events:
                         if event[0] in _MODEL_OUTPUT:
                             model_waits.set()
@@ -2861,7 +2864,12 @@ class ClientPlatformService:
                                                    # An incognito chat's memory write (N11): Don't save.
                                                    "memory": any(
                                                        isinstance(item, dict) and isinstance(item.get("memory_save"), dict)
-                                                       for item in (interrupt if isinstance(interrupt, list) else [interrupt]))})
+                                                       for item in (interrupt if isinstance(interrupt, list) else [interrupt])),
+                                                   # What the person can ask for instead, said after a no (5.6).
+                                                   "way_on": next((
+                                                       str(item["after_no"])
+                                                       for item in (interrupt if isinstance(interrupt, list) else [interrupt])
+                                                       if isinstance(item, dict) and item.get("after_no")), "")})
             return {**result, "approval_id": approval_id}
         if not respond_to_approval(row["resume_token"], payload.get("decision") == "approve", answer=answer,
                                    source=APP_SOURCE):

@@ -2760,8 +2760,8 @@ export function VoiceSnapshotPanel({
                     <strong>SenseVoice Small</strong>
                   </span>
                   <small>
-                    About 940 MB download · Chinese, English, Japanese and
-                    Korean ·{' '}
+                    About 940 MB download from ModelScope · Chinese, English,
+                    Japanese and Korean ·{' '}
                     <a
                       href="https://modelscope.cn/models/iic/SenseVoiceSmall"
                       target="_blank"
@@ -2777,7 +2777,7 @@ export function VoiceSnapshotPanel({
                     field="sensevoice.install"
                     label="Install SenseVoice Small"
                     busyText="Downloading…"
-                    description="Downloads the Apache-2.0 SenseVoice Small model from ModelScope. No audio, prompts, or usage data are sent."
+                    description="Downloads the Apache-2.0 SenseVoice Small model from ModelScope, which sees your system's version and processor. No audio or prompts are sent."
                     presentation="icon"
                   />
                 </span>
@@ -2790,9 +2790,15 @@ export function VoiceSnapshotPanel({
         title="Read aloud"
         anchor="read-aloud"
         note={
-          cloudSpeak?.key_saved
-            ? `Replies you read aloud, Talk’s answers and voice-note replies in chat apps are spoken by ${cloudSpeak.company}: their text goes to ${cloudSpeak.company}.`
-            : `Replies you read aloud, Talk’s answers and voice-note replies speak with Kokoro, ${place.onAgain}.`
+          cloudSpeak?.key_saved ? (
+            <span className="settings-note-sentences">{`Replies you read aloud, Talk’s answers and voice-note replies in chat apps are spoken by ${cloudSpeak.company}: their text goes to ${cloudSpeak.company}. ${
+              cloudSpeak.id === 'elevenlabs'
+                ? 'Voice files and videos use this voice too, and Row-Bot asks first in each chat, except on Hands-off.'
+                : `Voice files and videos speak with Kokoro, ${place.onAgain}.`
+            }`}</span>
+          ) : (
+            `Replies you read aloud, Talk’s answers and voice-note replies speak with Kokoro, ${place.onAgain}.`
+          )
         }
       >
         {snapshot.speech_output_providers.length > 1 && (

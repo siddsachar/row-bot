@@ -951,6 +951,8 @@ function withArticle(phrase: string): string {
 /** "Allow Stripe to create a product?" for an app's tool, or "Allow Stripe to use “Balance”?". */
 function appQuestion(app: string, tool: string): string {
   const phrase = midSentence(tool);
+  // A verb alone says nothing about what ("Allow Redis to set?"): the action is named instead.
+  if (!phrase.includes(' ')) return `Allow ${app} to use “${tool}”?`;
   return TOOL_VERBS.has(phrase.split(' ')[0].toLowerCase())
     ? `Allow ${app} to ${withArticle(phrase)}?`
     : `Allow ${app} to use “${tool}”?`;

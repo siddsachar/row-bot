@@ -464,7 +464,7 @@ def next_baseline(before: Mapping, seen: Mapping, watermark: str, misses: Mappin
 
 def baseline_problem(value: object) -> str:
     """What is wrong with a baseline's shape, or "". A patch made from what strangers publish is checked by this."""
-    texts = {"issuer", "moved_to", "version", "deprecated", "repository"}
+    texts = {"issuer", "moved_to", "stops", "version", "deprecated", "repository"}
     if not isinstance(value, dict) or set(value) != {"schema_version", "registry_watermark", "ways", "packages", "unchecked"}:
         return "it does not have a baseline's fields"
     if value["schema_version"] != SCHEMA or not re.fullmatch(r"(\d{4}-\d\d-\d\dT[\d:.]{8,24}Z)?", str(value["registry_watermark"])):
@@ -607,11 +607,14 @@ def main(argv: list[str] | None = None) -> int:
     committed = BASELINE.read_text(encoding="utf-8") if BASELINE.exists() else None
     today = datetime.now(timezone.utc).date()
     findings, baseline, misses, counts, enough = run(token, read_misses(args.misses) if args.misses else {}, today)
+    problem = baseline_problem(baseline)  # A patch that no later run could read is never offered.
+    if problem:
+        findings.append(Finding(ACT, "This check", f"wrote a record that can't be accepted: {problem}"))
     args.output.mkdir(parents=True, exist_ok=True)
     text = report(findings, day=today, counts=counts, new_baseline=committed is None)
     files = {"report.md": text, "findings.json": json.dumps([asdict(f) for f in findings], indent=2) + "\n"}
     old = json.loads(committed) if committed else {}
-    if enough and (any(f.level not in {UNREAD, BY_HAND} for f in findings) or any(old.get(key) != baseline[key] for key in ("ways", "packages"))):
+    if enough and not problem and (any(f.level not in {UNREAD, BY_HAND} for f in findings) or any(old.get(key) != baseline[key] for key in ("ways", "packages"))):
         files["catalog-drift.patch"] = patch(committed, written(baseline))  # Not for the Registry's clock alone.
     for name, value in files.items():
         (args.output / name).write_text(value, encoding="utf-8", newline="\n")

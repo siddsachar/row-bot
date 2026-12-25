@@ -226,6 +226,10 @@ for (const phone of PHONES)
       await expect(
         shown.getByText('Boiler manual.pdf', { exact: true }),
       ).toHaveCount(0);
+      // It removes the whole library's, so it isn't under one project's.
+      await expect(
+        shown.getByRole('button', { name: 'Remove all documents…' }),
+      ).toHaveCount(0);
       await bothLooks(page, info, `phone-documents-project-${width}`);
 
       // Review names the one that couldn't be read, whatever the project.

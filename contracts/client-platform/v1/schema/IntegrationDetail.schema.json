@@ -142,6 +142,17 @@
     "InstallPlan": {
       "additionalProperties": false,
       "properties": {
+        "blocked_by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PlanBlockedBy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "consent": {
           "$ref": "#/$defs/PlanConsent"
         },
@@ -1065,6 +1076,28 @@
         "tools_digest"
       ],
       "title": "PlanAccess",
+      "type": "object"
+    },
+    "PlanBlockedBy": {
+      "additionalProperties": false,
+      "description": "The app whose unfinished setup or sign-in this one has to wait for.",
+      "properties": {
+        "item_id": {
+          "maxLength": 512,
+          "title": "Item Id",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 128,
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "item_id",
+        "name"
+      ],
+      "title": "PlanBlockedBy",
       "type": "object"
     },
     "PlanConsent": {

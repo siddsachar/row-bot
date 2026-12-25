@@ -1542,6 +1542,17 @@ def _device_zone_line() -> str:
             "time\" is that zone's, and a new workflow schedule keeps it.")
 
 
+def _chat_documents_line(searchable: bool) -> str:
+    """The documents the person pointed this chat at (5.6 H3), by name."""
+    try:
+        from row_bot.conversation_documents import turn_line
+
+        return turn_line(get_current_thread_id(), searchable=searchable)
+    except Exception:
+        logger.debug("The chat's documents were left out of the turn context (non-fatal)", exc_info=True)
+        return ""
+
+
 def _runtime_turn_fields(tool_names: list[str]) -> list:
     """The runtime-mode values of the turn context: approval mode, workspace folder, tool groups, what is off."""
     from row_bot.turn_context import ContextField
@@ -1582,6 +1593,8 @@ def _runtime_turn_fields(tool_names: list[str]) -> list:
         ContextField("approval", f"Approval level for this chat: {approval_label(get_approval_mode())}."),
         ContextField("workspace", _workspace_line()),
         ContextField("workspace_skills", _workspace_skills_block(), "No skills in this folder now."),
+        ContextField("documents", _chat_documents_line("documents" in in_turn),
+                     "This chat is no longer about particular documents."),
         ContextField("tools", tool_line),
         ContextField("turn_scope", scope_line, "NOT IN THIS TURN: nothing; every tool listed can be used."),
         ContextField("device_zone", _device_zone_line(), "The person's device is in this computer's time zone."),
