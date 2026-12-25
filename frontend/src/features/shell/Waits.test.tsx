@@ -646,6 +646,44 @@ describe('making a watch a workflow on a phone', () => {
     ).toBeEnabled();
   });
 
+  it.each(['project_archived', 'not_found'])(
+    'offers to make it outside its project when that closed meanwhile (%s), and makes one',
+    async (code) => {
+      const { controller, daily } = await onPhone();
+      const review = await sheet();
+      expect(await within(review).findByText('Garden')).toBeVisible();
+      controller.command.mockRejectedValueOnce(clientError({ code }));
+      vi.mocked(controller.waits).mockResolvedValue({
+        schema_version: 1,
+        items: [
+          {
+            ...daily,
+            watch: {
+              ...daily.watch!,
+              workflow: { ...daily.watch!.workflow, chat_project_id: '' },
+            },
+          },
+        ],
+      });
+      const make = within(review).getByRole('button', {
+        name: 'Create workflow',
+      });
+      await userEvent.click(make);
+      expect(await within(review).findByRole('alert')).toHaveTextContent(
+        'Its project was archived or deleted. You can still create it, outside a project.',
+      );
+      expect(within(review).queryByText('Garden')).toBeNull();
+      expect(controller.stopWait).not.toHaveBeenCalled();
+
+      await userEvent.click(make);
+      await waitFor(() => expect(controller.stopWait).toHaveBeenCalledTimes(1));
+      expect(controller.command.mock.calls[1][1]).toMatchObject({
+        type: 'task.create',
+        payload: { fields: { chat_project_id: '' } },
+      });
+    },
+  );
+
   it('checks the first save again after a lost answer, even from a sheet closed and reopened: never a second workflow', async () => {
     const { controller } = await onPhone();
     controller.command.mockRejectedValueOnce(new Error('network'));

@@ -28,6 +28,7 @@ import { IconButton } from '../../ui/primitives';
 import NewWorkflowSheet, {
   type NewWorkflowDraft,
 } from '../tasks/NewWorkflowSheet';
+import type { TaskEditEntry } from '../tasks/task-edit-sessions';
 
 /** One list for the window: the sidebar, Home and the open chat show the same. */
 class WaitStore {
@@ -275,7 +276,7 @@ export function WatchCard({
       afterCreate: () => stop(from.wait_id, true),
     });
   /** A phone has no editor: the same draft in a sheet, here in the chat. */
-  const reviewOnPhone = async () => {
+  const reviewOnPhone = async (): Promise<TaskEditEntry | null> => {
     setOpening(true);
     setProblem('');
     try {
@@ -287,14 +288,17 @@ export function WatchCard({
       const entry = now?.watch && openDraft(now);
       // Held by the sheet, not by the Workflows page.
       taskEditSessions?.close();
-      if (entry)
+      if (entry) {
         setDraft({ entry, approval: now.watch!.workflow.approval_mode });
-      else setProblem('Couldn’t open this. Try again.');
+        return entry;
+      }
+      setProblem('Couldn’t open this. Try again.');
     } catch (cause) {
       setProblem(clientError(cause).message);
     } finally {
       setOpening(false);
     }
+    return null;
   };
   const makeWorkflow = () => {
     if (phone) {
@@ -395,6 +399,7 @@ export function WatchCard({
           draft={draft}
           description={`It runs on its own until you turn it off${ended ? '' : ', and this watch ends'}.`}
           onClose={() => setDraft(null)}
+          onRefresh={reviewOnPhone}
           onCreated={(taskId) => {
             // Its own sheet, where it can be turned off.
             navigate(`/?tab=workflows&workflow=${encodeURIComponent(taskId)}`);

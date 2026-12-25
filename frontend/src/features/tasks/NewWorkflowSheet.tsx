@@ -30,11 +30,14 @@ export default function NewWorkflowSheet({
   draft,
   description,
   onClose,
+  onRefresh,
   onCreated,
 }: {
   draft: NewWorkflowDraft;
   description: string;
   onClose: () => void;
+  /** Fill it in again from how things are now; null when that failed. */
+  onRefresh: () => Promise<TaskEditEntry | null>;
   onCreated: (taskId: string) => void;
 }) {
   const { entry, approval } = draft;
@@ -65,9 +68,19 @@ export default function NewWorkflowSheet({
         : await session.run(() => entry.edits.create(fields));
       onCreated(saved.task.id);
     } catch (cause) {
+      const refused = clientError(cause);
+      let text = refused.message;
+      if (['project_archived', 'not_found'].includes(refused.code)) {
+        // Its project closed since the sheet opened: nothing was made, and
+        // the rows now show what Create would make.
+        const now = await onRefresh();
+        if (now && !now.session.seed?.chat_project_id)
+          text =
+            'Its project was archived or deleted. You can still create it, outside a project.';
+      }
       pending.current = false;
       setSaving(false);
-      setError(clientError(cause).message);
+      setError(text);
     }
   };
   return (
