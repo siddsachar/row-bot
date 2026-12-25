@@ -163,6 +163,38 @@ def test_an_upload_during_the_compaction_waits_for_it(stack, monkeypatch):
     assert service.get_batch(batch).id == batch
 
 
+@pytest.mark.slow
+@pytest.mark.parametrize("tidy", ["empty_write_ahead_log", "compact_once"])
+def test_a_document_being_read_is_never_refused_by_the_tidy_which_tries_again_later(stack, tidy):
+    """While the tidy waits for a reader nobody else can write, so it gives up long before a write does."""
+    service, stop = stack["service"], threading.Event()
+    job = document(stack, "notes.txt")["job"].id
+    with sqlite3.connect(service.db_path) as conn:
+        conn.execute("PRAGMA user_version=1")
+
+    def read_on():
+        saved = 0
+        while not stop.is_set():
+            service.store_map_summary(job, saved, f"{SECTION} {saved}")
+            saved += 1
+        return saved
+
+    reader = sqlite3.connect(service.db_path)
+    try:
+        reader.execute("BEGIN")
+        reader.execute("SELECT count(*) FROM document_records").fetchone()
+        with ThreadPoolExecutor(1) as pool:
+            writing = pool.submit(read_on)
+            try:
+                assert not getattr(service, tidy)()
+            finally:
+                stop.set()
+            assert writing.result(timeout=30) > 0
+    finally:
+        reader.close()
+    assert getattr(service, tidy)()
+
+
 def test_compacting_keeps_which_of_two_removals_came_last(stack):
     service = stack["service"]
     with sqlite3.connect(service.db_path) as conn:

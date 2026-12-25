@@ -387,7 +387,9 @@ class DocumentJobService:
         if not self.read_only:
             # What was read of a removed document is overwritten, not left in the file's free space.
             conn.execute("PRAGMA secure_delete=ON")
-        conn.execute("PRAGMA busy_timeout=10000")
+        # Compacting a large store (``compact_once``) can hold up a write for longer than usual: it waits, and never
+        # stops an upload or a document being read.
+        conn.execute("PRAGMA busy_timeout=60000")
         return conn
 
     @contextlib.contextmanager
@@ -1285,14 +1287,15 @@ class DocumentJobService:
 
     def compact_once(self) -> bool:
         """Rewrite the store once: versions before 5.6 left deleted text in its unused space. They also set its
-        version back, so it is done again after one of them ran. An upload that starts meanwhile waits for it: on a
-        large store it could take longer than SQLite waits before it calls the store locked."""
+        version back, so it is done again after one of them ran. An upload that starts meanwhile waits for it,
+        however long it takes on a large store."""
         with self._write_lock:
             return self._clean_file(lambda conn: sqlite_cleanup.compact_once(conn, self.db_path, _COMPACTED))
 
     def _clean_file(self, clean: Callable[[sqlite3.Connection], None]) -> bool:
         try:
             with contextlib.closing(self._connect()) as conn:
+                # Nothing can write while this waits for a reader, so it soon leaves the file for the next sweep.
                 conn.execute("PRAGMA busy_timeout=1000")
                 clean(conn)
             return True
