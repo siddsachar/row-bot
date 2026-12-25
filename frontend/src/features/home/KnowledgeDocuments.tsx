@@ -11,6 +11,7 @@ import {
   useEffectEvent,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 import { BookOpen, FileText, FolderOpen } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
@@ -118,6 +119,8 @@ const showList = () =>
   document
     .querySelector('[data-documents-list]')
     ?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+
+const unchanging = () => () => {};
 
 /** The empty library: what documents are for, with three ways to use them. */
 function DocumentsIntro({ memoryOff }: { memoryOff: boolean }) {
@@ -229,6 +232,16 @@ export default function KnowledgeDocuments({
   const uploads = documentUploadOwner?.get();
   const processing = documentProcessingOwner?.get();
   const models = state.handshake?.models ?? [];
+  // The check before anything runs knows memory's state now; this page's
+  // words come from when it opened, so they follow the check.
+  const checkedOff = useSyncExternalStore(
+    processing?.subscribe ?? unchanging,
+    () => processing?.getSnapshot().review?.memory_off,
+  );
+  const heard = useEffectEvent(settings.memoryChecked);
+  useEffect(() => {
+    if (checkedOff !== undefined) heard(checkedOff);
+  }, [checkedOff]);
   const [processingSelectionError, setProcessingSelectionError] = useState('');
   // Counts up when the documents changed, so the list reads itself again.
   const [changes, setChanges] = useState(0);
@@ -390,6 +403,9 @@ export default function KnowledgeDocuments({
   // so wait for that read rather than starting a second one.
   const processWhenListed = (batchId: string) => {
     if (!queue) return;
+    // What the button said when it was pressed. "Add and make searchable" is no
+    // go-ahead to read, also when memory came on elsewhere since: it only asks.
+    const mayRead = !settings.memoryOff;
     const listed = () =>
       queue.session
         .getSnapshot()
@@ -417,7 +433,7 @@ export default function KnowledgeDocuments({
         return false;
       }
       finish();
-      startWhenLocal.current = batch.id;
+      if (mayRead) startWhenLocal.current = batch.id;
       processBatch(batch);
       return true;
     };

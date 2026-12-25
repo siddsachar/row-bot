@@ -315,10 +315,10 @@ export function DocumentUploads({
   };
   // One list: chosen files turn into one "added" line once the upload lands (F26).
   const added = state.receipt?.status === 'completed' ? state.receipt : null;
-  const [processing, setProcessing] = useState(false);
+  const [processing, setProcessing] = useState<'' | 'read' | 'search'>('');
   const add = (andProcess: boolean) =>
     invoke(async () => {
-      setProcessing(andProcess);
+      setProcessing(!andProcess ? '' : memoryOff ? 'search' : 'read');
       await session.start();
       const receipt = session.getSnapshot().receipt;
       if (andProcess && receipt?.status === 'completed' && receipt.batch_id)
@@ -455,11 +455,13 @@ export function DocumentUploads({
               ? processing
                 ? `. Memory is off, so Row-Bot only makes ${one ? 'it' : 'them'} searchable, below.`
                 : `. ${one ? 'It waits' : 'They wait'} until you choose Make searchable.`
-              : processing
-                ? '. Reading starts below, unless a cloud model needs your OK or memory is off.'
-                : one
-                  ? '. It waits until you start reading it.'
-                  : '. They wait until you start reading them.'}
+              : processing === 'search'
+                ? `. Memory is on now, so choose below whether Row-Bot reads ${one ? 'it' : 'them'}.`
+                : processing
+                  ? '. Reading starts below, unless a cloud model needs your OK or memory is off.'
+                  : one
+                    ? '. It waits until you start reading it.'
+                    : '. They wait until you start reading them.'}
           </span>
           {onView && (
             <Button variant="ghost" className="settings-link" onClick={onView}>
