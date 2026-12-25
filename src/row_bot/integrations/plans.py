@@ -238,7 +238,8 @@ def _mcp_steps(row: dict, cfg: dict, intent: str) -> tuple[list[dict], dict, dic
     # Turning a connection on also turns on MCP when it is off, which can wake other connections.
     standalone = row.get("target") in (None, {"kind": "standalone"})
     consent = {"destinations": [setup["destination"]] if hosted else [], "runs_locally": not hosted,
-               "downloads": [s["runtime"]["label"] for s in steps if s["type"] == "runtime" and s["state"] == "pending"],
+               "downloads": [_DOWNLOADS.get(s["runtime"]["id"], s["runtime"]["label"]) for s in steps
+                             if s["type"] == "runtime" and s["state"] == "pending"],
                "access_preset": presets.DEFAULT, "turns_on_mcp": intent != "access" and standalone and not _mcp_on(),
                # Connecting an app is asking to use it: chats can, unless the person later turns that off (B308).
                "turns_on_chats": intent != "access" and standalone and not _chats_on(), "cleanup": False,
@@ -247,7 +248,8 @@ def _mcp_steps(row: dict, cfg: dict, intent: str) -> tuple[list[dict], dict, dic
                "makes": intent != "access" and not signed and permissions.makes(cfg)}
     if setup["package_required"] and any(s["type"] == "runtime" and s["state"] == "pending" for s in steps):
         # Fetched while the package is checked, before its own review: so it is said here, before anything starts.
-        consent["downloads"] += filter(None, [packages.python_download(cfg)])
+        if python := packages.python_download(cfg):
+            consent["downloads"][-1] += f", and {python}"  # Said with the package that needs it.
     if signed and any(s["type"] == "access" and s["state"] == "pending" for s in steps):
         consent["signed_in"] = {"allowed": (permissions.view(cfg) or {}).get("allowed", [])[:200],
                                 "limited": (cfg.get("auth") or {}).get("read_only") is True}
@@ -958,6 +960,9 @@ def _observe_sign_in(ctx: Context, record: dict, step: dict) -> str:
 
 
 PACKAGES = {"npm_package", "pypi_package", "oci_image", "mcpb"}
+# What a runtime step downloads, as the sheet's one sentence says it ("Downloads the uv installer and a Python package.").
+_DOWNLOADS = {"uv": "the uv installer", "npm_package": "an npm package", "pypi_package": "a Python package",
+              "oci_image": "a container image", "mcpb": "a bundle"}
 
 
 def _package_problem(code: str, remote: bool = False) -> str:
