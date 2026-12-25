@@ -104,15 +104,11 @@
 .phone-workflows-note {
   margin: 8px 0 0;
   color: var(--text-muted);
-  font-size: var(--text-13);
-  line-height: var(--leading-13);
+  font-size: var(--phone-meta);
+  line-height: var(--phone-meta-line);
 }
 
 /* The sheet. */
-.dialog.sheet.phone-workflow-sheet .dialog-title {
-  font-size: var(--text-17);
-  font-weight: var(--weight-semibold);
-}
 .phone-workflow-sheet-body {
   display: grid;
   gap: 16px;
@@ -131,8 +127,8 @@
   flex: 1;
   min-width: 0;
   color: var(--text-secondary);
-  font-size: var(--text-14);
-  line-height: var(--leading-14);
+  font-size: var(--phone-body);
+  line-height: var(--phone-row-line);
 }
 /* A new workflow to confirm: what it will do, a row each. */
 .new-workflow-facts {
@@ -144,8 +140,8 @@
   display: grid;
   grid-template-columns: 84px minmax(0, 1fr);
   gap: 12px;
-  font-size: var(--text-14);
-  line-height: var(--leading-14);
+  font-size: var(--phone-body);
+  line-height: var(--phone-row-line);
 }
 .new-workflow-facts dt {
   color: var(--text-muted);
@@ -157,8 +153,8 @@
 .new-workflow-facts small {
   display: block;
   color: var(--text-muted);
-  font-size: var(--text-13);
-  line-height: var(--leading-13);
+  font-size: var(--phone-meta);
+  line-height: var(--phone-meta-line);
 }
 .new-workflow-message {
   white-space: pre-line;
@@ -214,16 +210,28 @@
 .phone-workflow-actions > .button {
   justify-content: center;
   gap: 8px;
-  min-height: 48px;
-  border-radius: 12px;
-  font-size: var(--text-15);
+  /* Drawn 36px, as Home's Approve; a finger has all 44. */
+  min-height: var(--phone-tap);
+  border: 4px solid transparent;
+  border-inline-width: 0;
+  border-radius: 18px / 22px;
+  background-clip: padding-box;
+  box-shadow: none;
+  font-size: var(--phone-body);
+  line-height: var(--phone-row-line);
   font-weight: var(--weight-semibold);
 }
+.phone-workflow-actions > .button:hover:not(:disabled) {
+  background-clip: padding-box;
+}
+.phone-workflow-actions > .button:not(.primary) {
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+}
 .phone-workflow-runs-title {
-  margin: 6px 4px 0;
-  color: var(--text-secondary);
-  font-size: var(--text-13);
-  line-height: var(--leading-13);
+  margin: 4px 0 -8px;
+  color: var(--text-muted);
+  font-size: var(--phone-label);
+  line-height: var(--phone-label-line);
   font-weight: var(--weight-semibold);
 }
 .phone-workflow-run .task-run-row-dot {
@@ -259,8 +267,8 @@
   gap: 8px;
   margin: 0 4px;
   color: var(--text-muted);
-  font-size: var(--text-13);
-  line-height: var(--leading-13);
+  font-size: var(--phone-meta);
+  line-height: var(--phone-meta-line);
 }
 .phone-workflow-note > svg {
   flex: none;

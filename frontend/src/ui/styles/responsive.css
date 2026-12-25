@@ -261,17 +261,40 @@
     animation: sheet-up var(--motion-panel) var(--ease-out);
   }
   .dialog.sheet > .dialog-header {
-    align-items: center;
-    min-height: 48px;
-    padding: 4px 4px 4px 16px;
-  }
-  /* A title with words under it clears the drag handle; alone it already does. */
-  .dialog.sheet:where(:has(.dialog-description:not(:empty))) > .dialog-header {
-    padding-top: 16px;
+    align-items: flex-start;
+    /* Its title clears the drag handle. */
+    padding: 20px 12px 8px 16px;
   }
   .dialog.sheet .dialog-title {
-    font-size: var(--text-15);
-    line-height: 22px;
+    font-size: var(--phone-heading);
+    line-height: var(--phone-heading-line);
+  }
+  .dialog.sheet .dialog-description {
+    margin-top: 2px;
+    font-size: var(--phone-meta);
+    line-height: var(--phone-meta-line);
+  }
+  /* Close is beside the title, a circle drawn 32px in line with the text
+     margin; the see-through border gives a finger all 44. */
+  .dialog.sheet > .dialog-header > .button[data-sheet-close] {
+    width: var(--phone-tap);
+    min-width: var(--phone-tap);
+    height: var(--phone-tap);
+    min-height: var(--phone-tap);
+    margin: calc((var(--phone-heading-line) - var(--phone-tap)) / 2) -2px
+      calc((var(--phone-heading-line) - var(--phone-tap)) / 2) 0;
+    padding: 0;
+    border: 6px solid transparent;
+    border-radius: 50%;
+    background: var(--surface-hover) padding-box;
+    color: var(--text-secondary);
+  }
+  .dialog.sheet > .dialog-header > .button[data-sheet-close]:active {
+    background: var(--surface-pressed) padding-box;
+  }
+  .dialog.sheet > .dialog-header > .button[data-sheet-close] > svg {
+    width: var(--phone-icon);
+    height: var(--phone-icon);
   }
   .dialog.sheet .dialog-description:empty {
     display: none;
@@ -605,13 +628,38 @@
     margin: 0 env(safe-area-inset-right) var(--virtual-keyboard-inset, 0px)
       env(safe-area-inset-left);
     border: 0;
-    border-radius: 14px 14px 0 0;
+    border-radius: var(--phone-radius-sheet) var(--phone-radius-sheet) 0 0;
     padding-top: 20px;
     padding-bottom: calc(8px + env(safe-area-inset-bottom));
     overflow-y: auto;
     box-shadow: var(--shadow-modal);
     animation: sheet-up var(--motion-panel) var(--ease-out);
     touch-action: pan-y;
+  }
+  /* A menu's rows are the app's rows. */
+  [data-radix-popper-content-wrapper] > .menu .menu-item {
+    gap: 12px;
+    min-height: var(--phone-tap);
+    padding: 5px 12px;
+    border-radius: var(--phone-radius-card);
+    font-size: var(--phone-body);
+    line-height: var(--phone-row-line);
+  }
+  [data-radix-popper-content-wrapper] > .menu .menu-item-icon {
+    justify-content: center;
+    width: var(--phone-icon-column);
+  }
+  [data-radix-popper-content-wrapper] > .menu .menu-item-icon > svg {
+    width: var(--phone-icon);
+    height: var(--phone-icon);
+    stroke-width: 1.75;
+  }
+  [data-radix-popper-content-wrapper] > .menu .menu-item-label small {
+    font-size: var(--phone-meta);
+    line-height: var(--phone-meta-line);
+  }
+  [data-radix-popper-content-wrapper] > .menu > .menu-separator {
+    margin: 4px 12px;
   }
   /* The handle: a visual cue for the swipe; the scrim and Escape close too. */
   [data-radix-popper-content-wrapper]
