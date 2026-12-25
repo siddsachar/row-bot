@@ -64,10 +64,10 @@
 }
 .phone-library-search > .icon-action {
   position: absolute;
-  top: 0;
+  inset-block: 0;
   right: 0;
   width: var(--phone-tap);
-  height: var(--phone-tap);
+  height: auto;
   border: 0;
   background: none;
   box-shadow: none;
@@ -147,6 +147,9 @@
 }
 .segmented.phone-chips .segmented-option[aria-checked='true'] svg {
   color: var(--accent-solid);
+}
+.segmented.phone-chips .segmented-option:has(.phone-chip-count) {
+  padding: 0 8px;
 }
 .phone-chip-count {
   font-size: var(--phone-label);

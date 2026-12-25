@@ -24,10 +24,6 @@
 .settings-shell[data-mode] .settings-shell-header .settings-back {
   margin-inline-start: -4px;
 }
-/* The list's name lines up with its rows, as the phone header's does. */
-.settings-shell[data-mode='list'] .settings-shell-header {
-  padding-inline-start: 20px;
-}
 
 /* The lists and a page: the header row, then what scrolls under it. */
 .settings-shell[data-mode='list'],
@@ -64,7 +60,7 @@
   min-width: 0;
 }
 .phone-settings-group > h2 {
-  margin: 0 4px;
+  margin: 0;
   color: var(--text-secondary);
   font-size: var(--text-13);
   line-height: var(--leading-13);

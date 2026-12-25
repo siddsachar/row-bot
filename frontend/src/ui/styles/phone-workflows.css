@@ -75,7 +75,7 @@
 .phone-workflow-switch,
 .phone-workflow-state .toggle-control {
   flex: none;
-  margin: 0 14px 0 6px;
+  margin: 0 8px 0 6px;
 }
 .phone-workflow-switch .toggle-track,
 .phone-workflow-state .toggle-track {
@@ -102,7 +102,7 @@
 }
 
 .phone-workflows-note {
-  margin: 4px 4px 0;
+  margin: 8px 0 0;
   color: var(--text-muted);
   font-size: var(--text-13);
   line-height: var(--leading-13);

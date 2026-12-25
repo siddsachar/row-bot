@@ -666,8 +666,9 @@
   gap: 2px;
   min-height: var(--phone-tab-bar);
   color: var(--text-muted);
-  font-size: var(--phone-label);
-  line-height: var(--phone-label-line);
+  /* Four names side by side: past a point they stop growing, or they meet. */
+  font-size: min(var(--phone-label), 4vw);
+  line-height: 1.34;
   font-weight: var(--weight-medium);
   text-decoration: none;
   -webkit-tap-highlight-color: transparent;

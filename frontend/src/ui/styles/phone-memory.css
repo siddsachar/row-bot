@@ -15,6 +15,12 @@
   padding: 12px 16px 24px;
   background: var(--surface);
 }
+@media (max-width: 767px) {
+  .home-view[data-home-tab='knowledge'],
+  .home-view[data-home-tab='knowledge'] .home-tabs > .tab-content {
+    background: var(--surface);
+  }
+}
 /* The chip row scrolls inside the page instead of widening it. */
 .knowledge-home.phone-memory > * {
   flex: none;
