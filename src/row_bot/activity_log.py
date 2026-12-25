@@ -285,14 +285,14 @@ def record(call: ToolCall) -> None:
         logger.debug("Activity log record skipped", exc_info=True)
 
 
-def level_changed(conversation_id: str, before: Any, after: Any) -> None:
-    """Note that the person changed a chat's approval level. Never raises and never waits."""
+def level_changed(conversation_id: str, before: Any, after: Any, *, by: str = "You changed the approval level") -> None:
+    """Note that a chat's approval level was changed; *by* says who or what did. Never raises and never waits."""
 
     from row_bot.approval_policy import approval_label, normalize_approval_mode
 
     level = normalize_approval_mode(after)
     record(ToolCall(call_id="", tool="approval_level", thread_id=conversation_id, level=level, decisions=({
-        "stage": "decided", "label": "You changed the approval level", "level": level,
+        "stage": "decided", "label": by, "level": level,
         "description": f"{approval_label(before)} to {approval_label(after)}"},)))
 
 

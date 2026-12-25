@@ -69,6 +69,21 @@ export function approvalTag(value: string | null | undefined): string {
   }[level];
 }
 
+const STRICTEST_FIRST: ApprovalLevel[] = ['block', 'approve', 'auto', 'full'];
+
+/** Whether the chat's agent works on a stricter level than *level*, whatever the chat's own (`agent_level`). */
+export function pastAgentsLevel(
+  level: ApprovalLevel,
+  agents: ApprovalLevel | null | undefined,
+): agents is ApprovalLevel {
+  return (
+    !!agents && STRICTEST_FIRST.indexOf(level) > STRICTEST_FIRST.indexOf(agents)
+  );
+}
+
+export const agentLevelNote = (agents: ApprovalLevel) =>
+  `This chat’s agent works on ${APPROVAL_LABELS[agents]} at most.`;
+
 export const SHARED_CONVERSATION_NOTE =
   'Other people share this conversation, so it runs on Auto at most.';
 

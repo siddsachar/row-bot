@@ -61,10 +61,12 @@ A new conversation, workflow or Developer workspace starts at the level you last
 
 **Hands-off** skips every approval, including screen and camera captures, high-impact app actions and reading Row-Bot's own data when that setting is on, and workflows don't pause for approval. The first time you choose it, a dialog lists what it skips; after **Turn on** it doesn't ask again on this computer. While it's on, the Approvals control reads **Hands-off** in a warning colour, and Buddy says so while work runs. Each action that would have asked shows **Hands-off** in the tool steps. A conversation other people share (a Slack or Discord channel thread, or a group chat) runs on **Auto** at most, and Hands-off can only be turned on in the app, not with a channel command.
 
+**An agent can have its own approval level** (**Approval mode** in its profile, in the sidebar's **Agents** dialog), and the stricter of the two counts: in a conversation on Hands-off, an agent on Ask still asks. The Approvals control shows the level Row-Bot really works on, and marks the levels past the agent's as not available. Your own choice for the conversation is kept, and counts again when you choose another agent.
+
 **You can change the level while Row-Bot works.** It counts from its next action; one already running finishes.
 
 - **A stricter level** reaches everything at work in the chat, helper agents and workflows too. **Block** lets no further change through.
-- **A looser level** reaches only the reply to a message you sent in Row-Bot, never past what the chat's agent allows. A workflow, a goal's next step, a helper agent, or Row-Bot going on after its helpers keeps the level it started with, or a stricter one.
+- **A looser level** reaches only the reply to a message you sent in Row-Bot, never past what the chat's agent allows. `/approval` in a chat app never loosens work that is running: a looser level from there counts from the next message. A workflow, a goal's next step, a helper agent, or Row-Bot going on after its helpers keeps the level it started with, or a stricter one.
 - **A reply started on Block** gets the tools that change things with your next message.
 - **A card already waiting** stays, and your answer decides it.
 

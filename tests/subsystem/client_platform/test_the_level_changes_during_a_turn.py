@@ -1,7 +1,8 @@
 """The person changes the chat's approval level while Row-Bot works: the next action uses it.
 
-Stricter reaches everything that works in or for the chat. Looser reaches only a turn the person started there, never
-past what a new turn of the chat could do. The turns go through the service, the Agent's graph and the tools' own
+Stricter reaches everything that works in or for the chat, also from /approval in a chat app. Looser reaches only a
+turn the person started there, from the chat's own control, never past what a new turn of the chat could do. No turn
+goes past its agent's own level. The turns go through the service, the Agent's graph and the tools' own
 approvals (``approval_chat``). Approval behaviour: these stay in the pull request lane.
 """
 # ruff: noqa: F811 -- the imported fixtures are requested by name.
@@ -90,6 +91,226 @@ def test_a_looser_level_never_passes_the_agents_own(chat):
     works(chat, start="approve", change="full", then=(DELETE,))
 
     assert len(chat.waiting()) == 1 and not chat.did(DELETE)
+
+
+def test_an_agent_on_ask_asks_from_the_first_action_in_a_hands_off_chat(chat):
+    careful_agent(chat)
+    chat.works_as(asks(DELETE), says("Done."))
+    chat.level("full")
+    chat.says("Tidy up")
+
+    assert len(chat.waiting()) == 1 and not chat.did(DELETE)
+
+
+def test_after_a_card_the_agents_own_level_still_counts(chat):
+    careful_agent(chat)
+    chat.works_as(asks(DELETE), asks(COMMAND | {"id": "c2"}), says("Done."))
+    chat.says("Tidy up")
+    [_] = chat.waiting()
+    chat.level("full")
+    chat.answer("approve")
+
+    assert chat.did(DELETE) and len(chat.waiting()) == 1
+    assert not chat.did(COMMAND)
+
+
+@pytest.mark.parametrize("names_its_agent", ["snapshot", "id", "chat"])
+def test_a_turn_that_starts_anywhere_keeps_to_its_agents_level(chat, names_its_agent):
+    """A chat app's turn names no agent (the chat's own counts), voice and goals carry it with them."""
+    from row_bot.agent_profiles import get_agent_profile
+
+    careful_agent(chat)
+    chat.works_as(asks(LOOK), asks(DELETE), says("Done."))
+    chat.level("full")
+    named = {"snapshot": {"agent_profile_snapshot": get_agent_profile(chat.profile)},
+             "id": {"agent_profile_id": chat.profile}, "chat": {}}[names_its_agent]
+
+    paused = from_elsewhere(chat, "Tidy up", approval_mode="full", **named)
+
+    assert chat.levels == ["approve", "approve"]
+    assert paused and not chat.did(DELETE)
+
+
+def from_elsewhere(chat, text: str, **configurable) -> list:
+    """A turn started without the app's service (a chat app, a goal); what it waits on."""
+    from row_bot import agent
+
+    return [payload for kind, payload in agent.stream_agent(text, [], {"configurable": {
+        "thread_id": CHAT, "model_override": "fixture/model", "runtime_surface": "normal_chat",
+        "runtime_mode": "agent", **configurable}}) if kind == "interrupt"]
+
+
+def from_telegram(chat, text: str) -> list:
+    """The person's message in the chat's own Telegram conversation; what it waits on."""
+    from row_bot.channels.telegram import build_channel_runtime_config
+
+    config = build_channel_runtime_config({"configurable": {"thread_id": CHAT}}, "message")["configurable"]
+    return from_elsewhere(chat, text, **{**config, "runtime_mode": "agent"})
+
+
+def said_meanwhile(chat, *levels: str) -> None:
+    """While the turn's next look around runs, these are said in the chat app, in this order."""
+    def meanwhile():
+        chat.meanwhile = lambda: None
+        for level in levels:
+            approval(level)
+
+    chat.meanwhile = meanwhile
+
+
+AGAIN = LOOK | {"id": "c-again"}
+
+
+def approval(level: str) -> str:
+    """/approval in the chat app."""
+    from row_bot.channels.commands import cmd_approval
+
+    return cmd_approval("telegram", level, thread_id=CHAT)
+
+
+@ACTIONS
+def test_block_from_a_chat_app_stops_the_next_action(chat, action):
+    chat.works_as(asks(LOOK), asks(action), says("Done."))
+    chat.level("full")
+    chat.meanwhile = lambda: approval("block")
+    chat.says("Tidy up")
+
+    assert chat.waiting() == [] and not chat.did(action)
+
+
+@ACTIONS
+def test_block_from_a_chat_app_stops_that_chat_apps_own_turn(chat, action):
+    chat.works_as(asks(LOOK), asks(action), says("Done."))
+    chat.level("full")
+    chat.meanwhile = lambda: approval("block")
+
+    assert from_telegram(chat, "Tidy up") == [] and not chat.did(action)
+    assert chat.levels == ["full", "full"]
+
+
+@pytest.mark.parametrize("starts", ["app", "telegram"])
+@pytest.mark.parametrize(("start", "said", "runs_on"), [
+    ("approve", ["auto"], "approve"),
+    ("block", ["auto"], "block"),
+    ("full", ["auto"], "auto"),
+    ("full", ["block", "auto"], "block"),
+    ("full", ["block", "ask", "auto"], "block"),
+    ("full", ["auto", "ask", "auto"], "approve"),
+])
+def test_a_chat_app_never_loosens_what_runs(chat, starts, start, said, runs_on):
+    chat.works_as(asks(LOOK), asks(AGAIN), says("Done."))
+    chat.level(start)
+    said_meanwhile(chat, *said)
+    if starts == "app":
+        chat.says("Look around")
+        chat.waiting()
+    else:
+        from_telegram(chat, "Look around")
+
+    assert chat.levels == [start, start, runs_on, runs_on]
+
+
+def test_the_next_message_runs_at_what_the_chat_app_said_last(chat):
+    chat.works_as(asks(LOOK), says("Done."), asks(AGAIN), says("Done."))
+    chat.level("full")
+    said_meanwhile(chat, "block", "auto")
+    chat.says("Look around")
+    chat.waiting()
+    chat.says("Look again")
+    chat.waiting()
+
+    assert chat.levels == ["full", "full", "auto", "auto"]
+
+
+def test_the_persons_own_choice_counts_after_a_chat_apps(chat):
+    chat.works_as(asks(LOOK), asks(DELETE), says("Done."))
+    chat.level("full")
+    chat.meanwhile = lambda: [approval("block"), chat.level("full")]
+    chat.says("Tidy up")
+
+    assert chat.waiting() == [] and chat.did(DELETE)
+
+
+def test_a_card_does_not_let_a_chat_app_loosen_the_turn_it_waits_for(chat):
+    chat.works_as(asks(LOOK), asks(DELETE), asks(AGAIN), says("Done."))
+    chat.level("full")
+    said_meanwhile(chat, "ask")
+    chat.says("Tidy up")
+    [_] = chat.waiting()
+    approval("auto")
+    chat.answer("approve")
+
+    assert chat.did(DELETE) and chat.levels == ["full", "full", "approve", "approve"]
+
+
+def test_a_chat_apps_own_card_does_not_loosen_its_turn(chat):
+    from row_bot.channels.approval import resume_agent_sync
+
+    chat.works_as(asks(LOOK), asks(DELETE), asks(AGAIN), says("Done."))
+    chat.level("full")
+    said_meanwhile(chat, "ask")
+    assert from_telegram(chat, "Tidy up")
+    approval("auto")
+    resume_agent_sync({"configurable": {"thread_id": CHAT, "model_override": "fixture/model"}}, True)
+
+    assert chat.did(DELETE) and chat.levels == ["full", "full", "approve", "approve"]
+
+
+def test_what_a_chat_app_held_back_stays_so_after_a_restart(chat):
+    from row_bot import turn_approval
+
+    chat.works_as(asks(LOOK), asks(DELETE), asks(COMMAND | {"id": "c3"}), says("Done."))
+    chat.level("full")
+    chat.meanwhile = lambda: approval("ask")
+    chat.says("Tidy up")
+    [_] = chat.waiting()
+    approval("block")
+    approval("auto")
+    turn_approval._chosen.clear()  # The app was closed and opened again.
+    chat.answer("approve")
+
+    assert chat.waiting() == [] and not chat.did(COMMAND)
+
+
+def test_a_window_that_still_shows_the_old_level_never_puts_it_back(chat, platform):
+    """It sends the level it shows along with every change of the chat's settings."""
+    from row_bot import threads
+    from row_bot.application.client_platform import ClientPlatformError
+    from tests.contracts.client_platform.test_headless_lifecycle import command
+
+    chat.works_as(says("Done."))
+    chat.level("full")
+    shown = str(threads.get_thread_composer_context(CHAT)["client_revision"])
+    approval("block")
+    with pytest.raises(ClientPlatformError, match="revision_conflict"):
+        platform.execute(owner_id="owner", idempotency_key="stale", target=CHAT, command=command(
+            "conversation.controls", "stale", {"runtime_mode": "chat_only", "profile_id": "", "approval_mode": "full"},
+            shown))
+
+    assert threads._get_thread_approval_mode(CHAT) == "block"
+
+
+def test_the_chat_app_says_the_level_the_chats_agent_works_on(chat):
+    careful_agent(chat)
+    chat.works_as(says("Done."))
+
+    assert approval("auto").startswith("This chat's agent works on Ask at most. Approvals here: **Ask**")
+    assert approval("").startswith("Approvals here: **Ask**")
+    assert approval("block").startswith("Approvals here: **Block**")
+
+
+def test_a_chat_apps_change_is_in_the_activity_log(chat):
+    from row_bot import activity_log
+
+    chat.works_as(says("Done."))
+    chat.level("full")
+    approval("block")
+    approval("block")
+    assert activity_log.flush()
+
+    rows, _ = activity_log.query(conversation=CHAT)
+    changes = [(row["title"], row["summary"], row["level"]) for row in rows if "/approval" in row["title"]]
+    assert changes == [("/approval in a chat app changed the approval level", "Hands-off to Block", "block")]
 
 
 @pytest.mark.parametrize(("start", "change", "agent", "waits", "ran"), [
@@ -286,7 +507,7 @@ def test_a_level_that_cannot_be_read_is_never_looser_than_ask(chat, monkeypatch)
 
     chat.works_as(asks(LOOK), asks(DELETE), says("Done."))
     chat.level("full")
-    chat.meanwhile = lambda: monkeypatch.setattr(turn_approval, "_choice", broken)
+    chat.meanwhile = lambda: monkeypatch.setattr(turn_approval, "_picked", broken)
     chat.says("Tidy up")
 
     assert len(chat.waiting()) == 1 and not chat.did(DELETE)

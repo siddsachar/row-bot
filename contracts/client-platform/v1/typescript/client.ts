@@ -1126,6 +1126,7 @@ export type ConversationAppPayload = {
   "on": boolean;
 };
 export type ConversationApprovalView = {
+  "agent_level"?: "block" | "approve" | "auto" | "full" | null;
   "full_autonomy_available": boolean;
   "full_autonomy_confirmed": boolean;
 };
@@ -13224,6 +13225,7 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "description": "What the chat's approval control needs to offer Hands-off.",
 "properties": {
+"agent_level": {"anyOf":[{"enum":["approve","auto","block","full"],"type":"string"},{"type":"null"}],"default":null,"title":"Agent Level"},
 "full_autonomy_available": {"title":"Full Autonomy Available","type":"boolean"},
 "full_autonomy_confirmed": {"title":"Full Autonomy Confirmed","type":"boolean"},
 },

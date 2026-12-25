@@ -142,7 +142,7 @@ async function submenu(parent: ReturnType<typeof within>, name: RegExp) {
 }
 
 it('shows compact current values with only the exact server-supplied Thinking choices', async () => {
-  render(<ComposerControls onError={vi.fn()} />);
+  render(<ComposerControls onError={vi.fn()} onNotice={vi.fn()} />);
   const controls = within(
     screen.getByRole('group', { name: 'Conversation controls' }),
   );
@@ -178,7 +178,7 @@ it.each([
   'sends the exact %s reasoning choice and capability revision through conversation.controls',
   async (label, selection) => {
     const onError = vi.fn();
-    render(<ComposerControls onError={onError} />);
+    render(<ComposerControls onError={onError} onNotice={vi.fn()} />);
     const models = await picker();
     await act(async () =>
       fireEvent.click(models.getByRole('radio', { name: label })),
@@ -206,7 +206,7 @@ it.each(['unsupported', 'mismatched'] as const)(
     if (mode === 'unsupported')
       mock.state.workspace!.reasoning!.available = false;
     else mock.state.workspace!.reasoning!.model_ref = 'other::stale-model';
-    render(<ComposerControls onError={vi.fn()} />);
+    render(<ComposerControls onError={vi.fn()} onNotice={vi.fn()} />);
     const models = await picker();
     expect(models.queryByRole('radiogroup', { name: 'Thinking' })).toBeNull();
     expect(mock.controller.intent).not.toHaveBeenCalled();
@@ -219,7 +219,7 @@ it('validates budget bounds and integer values before sending the exact numeric 
     budget_min: 256,
     budget_max: 2048,
   });
-  render(<ComposerControls onError={vi.fn()} />);
+  render(<ComposerControls onError={vi.fn()} onNotice={vi.fn()} />);
   const models = await picker();
   const input = models.getByRole('spinbutton', { name: 'Thinking budget' });
   expect(input).toHaveAttribute('placeholder', '256–2048 tokens');
@@ -240,7 +240,7 @@ it('validates budget bounds and integer values before sending the exact numeric 
 
 it('keeps stale capability feedback visible and sends its revision for server revalidation', async () => {
   mock.state.workspace!.reasoning!.stale = true;
-  render(<ComposerControls onError={vi.fn()} />);
+  render(<ComposerControls onError={vi.fn()} onNotice={vi.fn()} />);
   const models = await picker();
   expect(models.getByRole('status')).toHaveTextContent('no longer available');
   await act(async () =>
@@ -257,7 +257,7 @@ it('changes model without forwarding the previous model reasoning setting', asyn
     capability_revision: 'capability-a',
     selection: { kind: 'effort', effort: 'careful-exact-model' },
   };
-  render(<ComposerControls onError={vi.fn()} />);
+  render(<ComposerControls onError={vi.fn()} onNotice={vi.fn()} />);
   const models = await picker();
   const unavailable = models.getByRole('option', {
     name: /^Unavailable model/,
@@ -280,7 +280,7 @@ it('changes model without forwarding the previous model reasoning setting', asyn
 });
 
 it('searches models by name and provider and chooses with the keyboard', async () => {
-  render(<ComposerControls onError={vi.fn()} />);
+  render(<ComposerControls onError={vi.fn()} onNotice={vi.fn()} />);
   const models = await picker();
   const search = models.getByRole('combobox', { name: 'Search models' });
   expect(search).toHaveFocus();
@@ -295,7 +295,9 @@ it('searches models by name and provider and chooses with the keyboard', async (
 });
 
 it('removes old Thinking content immediately after a model switch without sending an old capability', async () => {
-  const view = render(<ComposerControls onError={vi.fn()} />);
+  const view = render(
+    <ComposerControls onError={vi.fn()} onNotice={vi.fn()} />,
+  );
   await picker();
   mock.state.workspace = {
     ...mock.state.workspace!,
@@ -307,13 +309,13 @@ it('removes old Thinking content immediately after a model switch without sendin
       },
     },
   };
-  view.rerender(<ComposerControls onError={vi.fn()} />);
+  view.rerender(<ComposerControls onError={vi.fn()} onNotice={vi.fn()} />);
   expect(screen.queryByRole('radiogroup', { name: 'Thinking' })).toBeNull();
   expect(mock.controller.intent).not.toHaveBeenCalled();
 });
 
 it('keeps approval, runtime and profile distinct in their compact menus', async () => {
-  render(<ComposerControls onError={vi.fn()} />);
+  render(<ComposerControls onError={vi.fn()} onNotice={vi.fn()} />);
   const approvals = await menu('Approvals: Ask');
   // Each choice says what it does.
   expect(approvals.getByRole('menuitem', { name: /^Ask/ })).toHaveAttribute(
@@ -370,7 +372,7 @@ it('says in one line under each agent what it is for', async () => {
       { id: 'custom', label: 'My helper', description: '' },
     ],
   };
-  render(<ComposerControls onError={vi.fn()} />);
+  render(<ComposerControls onError={vi.fn()} onNotice={vi.fn()} />);
   const more = await menu('Add files and more');
   const agents = await submenu(more, /^Agent/);
   const writer = agents.getByRole('menuitemradio', { name: /^Writer/ });
@@ -396,7 +398,7 @@ const WAITS = 'You can change this when Row-Bot is done.';
 
 it('keeps every value on show without a connection, and changes none', () => {
   mock.state.status = 'disconnected';
-  render(<ComposerControls onError={vi.fn()} />);
+  render(<ComposerControls onError={vi.fn()} onNotice={vi.fn()} />);
   for (const button of screen.getAllByRole('button'))
     expect(button).toBeDisabled();
   expect(screen.getByRole('button', { name: 'Model' })).toHaveTextContent(
@@ -407,12 +409,22 @@ it('keeps every value on show without a connection, and changes none', () => {
 
 it('says why the model has to wait when it is pressed while Row-Bot works', async () => {
   const onError = vi.fn();
-  render(<ComposerControls waits={WAITS} working onError={onError} />);
+  const onNotice = vi.fn();
+  render(
+    <ComposerControls
+      waits={WAITS}
+      working
+      onError={onError}
+      onNotice={onNotice}
+    />,
+  );
   const model = screen.getByRole('button', { name: 'Model' });
   expect(model).toBeEnabled();
   await act(async () => fireEvent.click(model));
   expect(screen.queryByRole('dialog')).toBeNull();
-  expect(onError).toHaveBeenLastCalledWith(WAITS);
+  // Nothing went wrong: a notice, not an error.
+  expect(onNotice).toHaveBeenCalledExactlyOnceWith(WAITS);
+  expect(onError).not.toHaveBeenCalled();
   expect(mock.controller.intent).not.toHaveBeenCalled();
 });
 
@@ -427,6 +439,7 @@ it.each([
         waits={WAITS}
         working
         onError={vi.fn()}
+        onNotice={vi.fn()}
         phone={phone}
         singleLine={phone}
       />,
@@ -450,6 +463,7 @@ it("changes the level while Row-Bot works, from the phone's Chat settings, and s
       waits={WAITS}
       working
       onError={vi.fn()}
+      onNotice={vi.fn()}
       phone
       singleLine
     />,
@@ -483,7 +497,9 @@ it("changes the level while Row-Bot works, from the phone's Chat settings, and s
 it("shows a level that couldn't be saved in the phone's sheet too", async () => {
   mock.controller.intent.mockRejectedValue({ code: 'not_found' });
   const onError = vi.fn();
-  render(<ComposerControls onError={onError} phone singleLine />);
+  render(
+    <ComposerControls onError={onError} onNotice={vi.fn()} phone singleLine />,
+  );
   const levels = await below(
     await chatSettings(await menu('Add files and more')),
     /^Approvals/,
@@ -505,7 +521,9 @@ it('saves a second choice after the first, on what the chat is by then', async (
   mock.controller.intent.mockImplementationOnce(
     () => new Promise<void>((resolve) => (done = resolve)),
   );
-  render(<ComposerControls onError={vi.fn()} phone singleLine />);
+  render(
+    <ComposerControls onError={vi.fn()} onNotice={vi.fn()} phone singleLine />,
+  );
   let levels = await below(
     await chatSettings(await menu('Add files and more')),
     /^Approvals/,
@@ -537,7 +555,7 @@ it('saves a choice made on a chat that changed since it was read', async () => {
     mock.state.workspace!.revision = '18';
   });
   const onError = vi.fn();
-  render(<ComposerControls onError={onError} />);
+  render(<ComposerControls onError={onError} onNotice={vi.fn()} />);
   const levels = await menu('Approvals: Ask');
   await act(async () =>
     fireEvent.click(levels.getByRole('menuitem', { name: /^Auto/ })),
@@ -552,7 +570,7 @@ it('saves a choice made on a chat that changed since it was read', async () => {
 it('retains an error on rejected controls and ignores a late failure from another conversation', async () => {
   const onError = vi.fn();
   mock.controller.intent.mockRejectedValueOnce({ code: 'not_found' });
-  render(<ComposerControls onError={onError} />);
+  render(<ComposerControls onError={onError} onNotice={vi.fn()} />);
   const models = await picker();
   await act(async () =>
     fireEvent.click(models.getByRole('radio', { name: 'Careful' })),
@@ -577,7 +595,7 @@ it('retains an error on rejected controls and ignores a late failure from anothe
 
 it('renders no stale controls while the next conversation is loading', () => {
   mock.state.selectedConversationId = 'conversation-b';
-  render(<ComposerControls onError={vi.fn()} />);
+  render(<ComposerControls onError={vi.fn()} onNotice={vi.fn()} />);
   expect(screen.queryByRole('button')).toBeNull();
 });
 
@@ -592,7 +610,7 @@ it.each([
       provider_id: 'fixture',
       model_ref: reference,
     };
-    render(<ComposerControls onError={vi.fn()} />);
+    render(<ComposerControls onError={vi.fn()} onNotice={vi.fn()} />);
     expect(screen.getByRole('button', { name: 'Model' })).toHaveTextContent(
       displayed,
     );
@@ -615,6 +633,7 @@ it('folds the model, approvals and context usage into + on a one-line composer',
   render(
     <ComposerControls
       onError={vi.fn()}
+      onNotice={vi.fn()}
       singleLine
       anchor={anchor}
       contextUsage={null}
@@ -646,6 +665,7 @@ it("opens what fills the context from + on a one-line composer, once there's a m
   render(
     <ComposerControls
       onError={vi.fn()}
+      onNotice={vi.fn()}
       singleLine
       anchor={anchor}
       contextUsage={{
@@ -702,7 +722,7 @@ function withApproval(
 }
 
 it('offers the four levels, each with what it does', async () => {
-  render(<ComposerControls onError={vi.fn()} />);
+  render(<ComposerControls onError={vi.fn()} onNotice={vi.fn()} />);
   const approvals = await menu('Approvals: Ask');
   const levels = approvals.getAllByRole('menuitem');
   ['Ask', 'Auto', 'Hands-off', 'Block'].forEach((label, index) =>
@@ -722,11 +742,54 @@ it('offers the four levels, each with what it does', async () => {
   expect(mock.controller.intent.mock.calls[0][2].approval_mode).toBe('auto');
 });
 
+it.each([
+  ['a computer', false],
+  ['a phone', true],
+])(
+  'shows the levels past the agent’s own as not available, and why, on %s',
+  async (_where, phone) => {
+    mock.state.workspace!.approval = {
+      full_autonomy_confirmed: true,
+      full_autonomy_available: true,
+      agent_level: 'approve',
+    };
+    render(
+      <ComposerControls
+        onError={vi.fn()}
+        onNotice={vi.fn()}
+        phone={phone}
+        singleLine={phone}
+      />,
+    );
+    const levels = phone
+      ? await below(
+          await chatSettings(await menu('Add files and more')),
+          /^Approvals/,
+        )
+      : await menu('Approvals: Ask');
+    const why = 'This chat’s agent works on Ask at most.';
+    const role = phone ? 'menuitemradio' : 'menuitem';
+    for (const name of [/^Auto/, /^Hands-off/]) {
+      const item = levels.getByRole(role, { name });
+      expect(item).toHaveAttribute('aria-disabled', 'true');
+      expect(item).toHaveTextContent(why);
+      await act(async () => fireEvent.click(item));
+    }
+    expect(mock.controller.intent).not.toHaveBeenCalled();
+    for (const name of [/^Ask/, /^Block/])
+      expect(levels.getByRole(role, { name })).not.toHaveTextContent(why);
+    await act(async () =>
+      fireEvent.click(levels.getByRole(role, { name: /^Block/ })),
+    );
+    expect(mock.controller.intent).toHaveBeenCalledTimes(1);
+  },
+);
+
 it('asks once before Hands-off, then turns it on with the confirmation', async () => {
   withApproval('approve');
   render(
     <OverlayProvider>
-      <ComposerControls onError={vi.fn()} />
+      <ComposerControls onError={vi.fn()} onNotice={vi.fn()} />
     </OverlayProvider>,
   );
   const approvals = await menu('Approvals: Ask');
@@ -772,7 +835,7 @@ it('never shows the dialog again once Hands-off was turned on', async () => {
   });
   render(
     <OverlayProvider>
-      <ComposerControls onError={vi.fn()} />
+      <ComposerControls onError={vi.fn()} onNotice={vi.fn()} />
     </OverlayProvider>,
   );
   const approvals = await menu('Approvals: Auto');
@@ -791,7 +854,7 @@ it('reads Hands-off in words while it is on', () => {
     full_autonomy_confirmed: true,
     full_autonomy_available: true,
   });
-  render(<ComposerControls onError={vi.fn()} />);
+  render(<ComposerControls onError={vi.fn()} onNotice={vi.fn()} />);
   const control = screen.getByRole('button', {
     name: 'Approvals: Hands-off',
   });
@@ -807,7 +870,7 @@ it.each([
   'names the level in the approvals button under %s too (U7)',
   (mode, level) => {
     withApproval(mode);
-    render(<ComposerControls onError={vi.fn()} />);
+    render(<ComposerControls onError={vi.fn()} onNotice={vi.fn()} />);
     expect(
       screen.getByRole('button', { name: `Approvals: ${level}` }),
     ).toBeVisible();
@@ -819,7 +882,14 @@ it('keeps Hands-off on view in a one-line composer too, opening the + menu', asy
     full_autonomy_confirmed: true,
     full_autonomy_available: true,
   });
-  render(<ComposerControls onError={vi.fn()} singleLine contextUsage={null} />);
+  render(
+    <ComposerControls
+      onError={vi.fn()}
+      onNotice={vi.fn()}
+      singleLine
+      contextUsage={null}
+    />,
+  );
   const chip = screen.getByRole('button', { name: 'Approvals: Hands-off' });
   expect(chip).toHaveTextContent('Hands-off');
   await act(async () => fireEvent.click(chip));
@@ -835,7 +905,7 @@ it('does not offer Hands-off in a conversation other people share', async () => 
     full_autonomy_confirmed: true,
     full_autonomy_available: false,
   });
-  render(<ComposerControls onError={vi.fn()} />);
+  render(<ComposerControls onError={vi.fn()} onNotice={vi.fn()} />);
   const approvals = await menu('Approvals: Auto');
   const full = approvals.getByRole('menuitem', { name: /^Hands-off/ });
   expect(full).toHaveAttribute('aria-disabled', 'true');
@@ -848,7 +918,13 @@ it('does not offer Hands-off in a conversation other people share', async () => 
 
 it('hands Add resource the + trigger so focus can return to it', async () => {
   const onAddResource = vi.fn();
-  render(<ComposerControls onError={vi.fn()} onAddResource={onAddResource} />);
+  render(
+    <ComposerControls
+      onError={vi.fn()}
+      onNotice={vi.fn()}
+      onAddResource={onAddResource}
+    />,
+  );
   const more = await menu('Add files and more');
   await act(async () =>
     fireEvent.click(more.getByRole('menuitem', { name: 'Add resource…' })),
@@ -909,7 +985,13 @@ it('switches a ready app on or off for this chat, shows why the profile leaves o
       },
     ],
   };
-  render(<ComposerControls composer={composer} onError={vi.fn()} />);
+  render(
+    <ComposerControls
+      composer={composer}
+      onError={vi.fn()}
+      onNotice={vi.fn()}
+    />,
+  );
   const more = await menu('Add files and more');
   expect(more.getByRole('menuitem', { name: /^Apps.*1 on/ })).toBeVisible();
   const apps = await submenu(more, /^Apps/);
@@ -959,7 +1041,13 @@ async function chatSettings(more: ReturnType<typeof within>) {
 it("opens the phone's + on Camera, Photos and Files, then the chat's apps, skills and settings", async () => {
   const onAttach = vi.fn();
   render(
-    <ComposerControls onError={vi.fn()} onAttach={onAttach} phone singleLine />,
+    <ComposerControls
+      onError={vi.fn()}
+      onNotice={vi.fn()}
+      onAttach={onAttach}
+      phone
+      singleLine
+    />,
   );
   const more = await menu('Add files and more');
   // The model is in the header and the context line in the details.
@@ -999,7 +1087,9 @@ it("opens the phone's + on Camera, Photos and Files, then the chat's apps, skill
 });
 
 it('goes one level down to Chat settings and back to + in the same sheet', async () => {
-  render(<ComposerControls onError={vi.fn()} phone singleLine />);
+  render(
+    <ComposerControls onError={vi.fn()} onNotice={vi.fn()} phone singleLine />,
+  );
   const settings = await chatSettings(await menu('Add files and more'));
   expect(
     settings
@@ -1044,7 +1134,7 @@ it("changes Approvals from the phone's Chat settings, asking once before Hands-o
   withApproval('approve');
   render(
     <OverlayProvider>
-      <ComposerControls onError={vi.fn()} phone singleLine />
+      <ComposerControls onError={vi.fn()} onNotice={vi.fn()} phone singleLine />
     </OverlayProvider>,
   );
   let settings = await chatSettings(await menu('Add files and more'));
@@ -1086,7 +1176,9 @@ it("keeps Hands-off on view beside a phone's +, and a tap on it opens the levels
     full_autonomy_confirmed: true,
     full_autonomy_available: true,
   });
-  render(<ComposerControls onError={vi.fn()} phone singleLine />);
+  render(
+    <ComposerControls onError={vi.fn()} onNotice={vi.fn()} phone singleLine />,
+  );
   const chip = screen.getByRole('button', { name: 'Approvals: Hands-off' });
   expect(chip).toHaveTextContent('Hands-off');
   await act(async () => fireEvent.click(chip));
@@ -1113,7 +1205,7 @@ it("switches Incognito in place from the phone's Chat settings", async () => {
   };
   render(
     <OverlayProvider>
-      <ComposerControls onError={vi.fn()} phone singleLine />
+      <ComposerControls onError={vi.fn()} onNotice={vi.fn()} phone singleLine />
     </OverlayProvider>,
   );
   const settings = await chatSettings(await menu('Add files and more'));
@@ -1148,6 +1240,7 @@ it("chooses the design a phone's chat writes to, or adds one, in Chat settings",
   const { rerender } = render(
     <ComposerControls
       onError={vi.fn()}
+      onNotice={vi.fn()}
       phone
       singleLine
       onAddResource={onAddResource}
@@ -1170,6 +1263,7 @@ it("chooses the design a phone's chat writes to, or adds one, in Chat settings",
   rerender(
     <ComposerControls
       onError={vi.fn()}
+      onNotice={vi.fn()}
       phone
       singleLine
       onAddResource={onAddResource}
@@ -1192,6 +1286,7 @@ it("asks about a document from the phone's + (H3)", async () => {
   render(
     <ComposerControls
       onError={vi.fn()}
+      onNotice={vi.fn()}
       onAddDocument={onAddDocument}
       phone
       singleLine

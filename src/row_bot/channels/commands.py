@@ -244,7 +244,7 @@ def cmd_approval(channel_name: str, arg: str = "", *, thread_id: str | None = No
         return f"{channel_name} could not identify the current conversation thread."
     try:
         from row_bot.approval_policy import approval_label, known_approval_mode
-        from row_bot.threads import _get_thread_approval_mode, _set_thread_approval_mode
+        from row_bot.threads import _get_thread_approval_mode, set_approval_mode_elsewhere
         from row_bot.agent import clear_agent_cache
     except Exception as exc:
         return f"Could not inspect approval mode: {exc}"
@@ -260,12 +260,23 @@ def cmd_approval(channel_name: str, arg: str = "", *, thread_id: str | None = No
                 "Here you can use `/approval block`, `/approval ask`, or `/approval auto`.")
     if mode not in {"block", "approve", "auto"}:
         return "Usage: `/approval block`, `/approval ask`, or `/approval auto`."
-    _set_thread_approval_mode(thread_id, mode)
+    before = _get_thread_approval_mode(thread_id)
+    revision = set_approval_mode_elsewhere(thread_id, mode)
+    from row_bot import activity_log, turn_approval
     from row_bot.full_autonomy import remember_level
 
+    turn_approval.held_to(thread_id, mode)  # What works in the chat goes no further than this from its next action.
     remember_level(mode)
     clear_agent_cache()
-    return f"Approvals here: **{approval_label(mode)}**: {_APPROVAL_WORDS[mode]}."
+    if revision:  # A window with the chat open shows the new level.
+        from row_bot.application.client_platform import client_platform_service
+
+        client_platform_service.projection.publish(thread_id, "resource.changed", {"revision": revision})
+    now = _get_thread_approval_mode(thread_id)
+    if now != before:
+        activity_log.level_changed(thread_id, before, now, by="/approval in a chat app changed the approval level")
+    words = f"Approvals here: **{approval_label(now)}**: {_APPROVAL_WORDS[now]}."
+    return words if now == mode else f"This chat's agent works on {approval_label(now)} at most. {words}"
 
 
 INCOGNITO_ON = ("Incognito is on: nothing in this chat is saved to memory unless you say so. "

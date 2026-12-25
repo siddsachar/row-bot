@@ -6002,12 +6002,6 @@ def _set_active_runtime_context(
     _current_prompt_cache_ttl_var.set("")
     _current_requested_runtime_mode_var.set(requested_runtime_mode or "")
     _current_selected_runtime_mode_var.set(selected_runtime_mode or "")
-    from row_bot import turn_approval
-
-    turn = turn_approval.starting(approval_mode, level_from)
-    _approval_mode_var.set(turn.level)
-    _approval_turn_var.set({"since": turn.since, "follows": turn.follows})
-    _approval_action_var.set("")
     _current_runtime_reason_var.set(runtime_reason or "")
     _current_generation_id_var.set(generation_id or "")
     _current_root_objective_var.set(root_objective or "")
@@ -6018,6 +6012,13 @@ def _set_active_runtime_context(
     _current_agent_profile_id_var.set(agent_profile_id or "")
     _current_agent_profile_snapshot_var.set(dict(agent_profile_snapshot or {}))
     _current_agent_profile_frozen_var.set(bool(agent_profile_frozen))
+    from row_bot import turn_approval
+
+    # Every turn starts and resumes here: never past its agent's own level.
+    turn = turn_approval.starting(approval_mode, level_from, _dispatch_profile_snapshot())
+    _approval_mode_var.set(turn.level)
+    _approval_turn_var.set({"since": turn.since, "follows": turn.follows})
+    _approval_action_var.set("")
     from row_bot.providers.reasoning import activate_reasoning_snapshot
     activate_reasoning_snapshot(reasoning_snapshot)
     _current_channel_streaming_var.set(bool(channel_streaming))
@@ -6175,7 +6176,7 @@ def get_approval_mode() -> str:
     from row_bot import turn_approval
 
     return turn_approval.level_now(turn_approval.TurnLevel(level, turn["since"], turn["follows"]),
-                                   _current_thread_id_var.get(""), _current_agent_profile_snapshot_var.get())
+                                   _current_thread_id_var.get(""), _dispatch_profile_snapshot())
 
 
 def get_safety_mode() -> str:

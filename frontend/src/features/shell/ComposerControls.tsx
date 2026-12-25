@@ -70,6 +70,8 @@ import {
   APPROVAL_LABELS,
   APPROVAL_LEVELS,
   SHARED_CONVERSATION_NOTE,
+  agentLevelNote,
+  pastAgentsLevel,
   approvalLevel,
   useConfirmFullAutonomy,
   type ApprovalLevel,
@@ -250,6 +252,7 @@ export default function ComposerControls({
   waits = '',
   working = false,
   onError,
+  onNotice,
   onAttach,
   onAddResource,
   onAddDocument,
@@ -271,6 +274,8 @@ export default function ComposerControls({
   /** Row-Bot is working in this chat: a new level counts from its next action. */
   working?: boolean;
   onError: (error: string) => void;
+  /** Says something where nothing went wrong, such as what has to wait. */
+  onNotice: (text: string) => void;
   /** Opens the file picker; the phone's tiles ask for images or the camera. */
   onAttach?: (picker?: FilePickerOptions) => void;
   /** Receives the + trigger so the setup can return focus to it. */
@@ -454,7 +459,8 @@ export default function ComposerControls({
       setProblem(text);
     };
     if (refusal) {
-      tell(refusal);
+      setProblem(refusal);
+      (refusal === OFFLINE ? onError : onNotice)(refusal);
       return Promise.resolve();
     }
     const send = async () => {
@@ -524,16 +530,19 @@ export default function ComposerControls({
   // instead of running off the screen.
   const submenuOffset = singleLine ? -SUBMENU_OVERLAP : 4;
   const levelActions = APPROVAL_LEVELS.map((value) => {
-    const unavailable = value === 'full' && !fullAvailable;
+    const agents = workspace.approval?.agent_level;
+    const limit = pastAgentsLevel(value, agents)
+      ? agentLevelNote(agents)
+      : value === 'full' && !fullAvailable
+        ? SHARED_CONVERSATION_NOTE
+        : '';
     const Icon = APPROVAL_ICONS[value];
     return {
       label: APPROVAL_LABELS[value],
-      description: unavailable
-        ? SHARED_CONVERSATION_NOTE
-        : APPROVAL_DESCRIPTIONS[value],
+      description: limit || APPROVAL_DESCRIPTIONS[value],
       icon: <Icon size={16} />,
       selected: mode === value,
-      disabled: unavailable,
+      disabled: !!limit,
       // The dialog opens once the menu has let go of focus.
       onSelect: () => {
         if (value === 'full' && !fullConfirmed && mode !== 'full') return;
@@ -1299,7 +1308,7 @@ export default function ComposerControls({
         runtimeMode={controls.runtime_mode}
         disabled={offline}
         waits={waits}
-        onWait={() => onError(waits)}
+        onWait={() => onNotice(waits)}
         open={pickerOpen}
         onOpenChange={(next) => {
           // The list can change after start-up (a provider connected, a new

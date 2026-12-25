@@ -52,6 +52,27 @@ async function keepsWorking(page: Page): Promise<Locator> {
   return stop;
 }
 
+/** An agent whose own approval level is Ask, gone again after the test. */
+async function withAgentOnAsk(
+  page: Page,
+  run: (name: string) => Promise<void>,
+): Promise<void> {
+  const name = `Careful ${randomUUID().slice(0, 4)}`;
+  const made = await page.request.post(`/__a0_fixture/agent-on-ask/${name}`, {
+    headers: fixtureHeaders(),
+  });
+  expect(made.ok()).toBe(true);
+  const { id } = (await made.json()) as { id: string };
+  try {
+    await run(name);
+  } finally {
+    await page.request.delete(`/__a0_fixture/agent-on-ask/${id}`, {
+      headers: fixtureHeaders(),
+    });
+  }
+}
+
+const AGENT_LIMIT = 'This chat’s agent works on Ask at most.';
 const WAITS = 'You can change this when Row-Bot is done.';
 
 /** A microphone and recorder that hand the fixture's dictation a clip. */
@@ -345,9 +366,9 @@ test.describe(`${PHONE.name}: every composer control by touch`, () => {
       await page.keyboard.press('Escape');
       await expect(stop).toBeVisible();
       await page.getByRole('button', { name: /^Model: / }).tap({ force: true });
-      await expect(
-        page.getByRole('alert').filter({ hasText: WAITS }),
-      ).toBeInViewport();
+      // Nothing went wrong: a notice, not an error.
+      await expect(page.getByText(WAITS, { exact: true })).toBeInViewport();
+      await expect(page.locator('.chat-error')).toHaveCount(0);
       await screenshot(page, info, `phone-working-model-${theme}`);
       await stop.tap();
       await expect(stop).toHaveCount(0);
@@ -355,6 +376,42 @@ test.describe(`${PHONE.name}: every composer control by touch`, () => {
       await expect(
         page.getByRole('menuitem', { name: /^Approvals/ }),
       ).toContainText(/Block$/);
+    });
+
+  for (const theme of ['light', 'dark'] as const)
+    test(`an agent on Ask: the levels past it say why they aren't available (${theme})`, async ({
+      page,
+    }, info) => {
+      await freshLevels(page);
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await asPairedPhone(page);
+      await withAgentOnAsk(page, async (name) => {
+        await newConversation(page);
+        await tapPath(page, [
+          plus(page),
+          settingsRow(page),
+          page.getByRole('menuitem', { name: /^Agent/ }),
+        ]);
+        // Last in a long list: it scrolls into view.
+        await page
+          .getByRole('menuitemradio', { name: new RegExp(`^${name}`) })
+          .tap();
+        const approvals = page.getByRole('menuitem', { name: /^Approvals/ });
+        // The chat is on Auto; its turns run on Ask.
+        await expect(approvals).toContainText(/Ask$/);
+        await approvals.tap();
+        const auto = page.getByRole('menuitemradio', { name: /^Auto/ });
+        await expect(auto).toContainText(AGENT_LIMIT);
+        await expect(auto).toHaveAttribute('aria-disabled', 'true');
+        await screenshot(page, info, `phone-agent-limit-${theme}`);
+        await page.getByRole('menuitem', { name: 'Back' }).tap();
+        // Another agent gives the chat's own level back.
+        await tapPath(page, [
+          page.getByRole('menuitem', { name: /^Agent/ }),
+          page.getByRole('menuitemradio', { name: /^Default/ }),
+        ]);
+        await expect(approvals).toContainText(/Auto$/);
+      });
     });
 
   test('Send sits above the keyboard, and Stop stops a running reply', async ({
@@ -435,7 +492,30 @@ test.describe(`${PHONE.name}: every composer control by touch`, () => {
     });
 });
 
-test.describe('on a computer: the same controls while Row-Bot works', () => {
+test.describe('on a computer: the same controls', () => {
+  for (const theme of ['light', 'dark'] as const)
+    test(`an agent on Ask: the levels past it say why they aren't available (${theme})`, async ({
+      page,
+    }, info) => {
+      await freshLevels(page);
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await withAgentOnAsk(page, async (name) => {
+        await newConversation(page);
+        await plus(page).click();
+        await page.getByRole('menuitem', { name: /^Agent/ }).click();
+        await page
+          .getByRole('menuitemradio', { name: new RegExp(`^${name}`) })
+          .click();
+        await page.getByRole('button', { name: 'Approvals: Ask' }).click();
+        for (const level of [/^Auto/, /^Hands-off/]) {
+          const row = page.getByRole('menuitem', { name: level });
+          await expect(row).toContainText(AGENT_LIMIT);
+          await expect(row).toHaveAttribute('aria-disabled', 'true');
+        }
+        await screenshot(page, info, `desktop-agent-limit-${theme}`);
+      });
+    });
+
   for (const theme of ['light', 'dark'] as const)
     test(`the level changes, and the rest says why it waits (${theme})`, async ({
       page,
@@ -460,9 +540,9 @@ test.describe('on a computer: the same controls while Row-Bot works', () => {
       await page
         .getByRole('button', { name: 'Model', exact: true })
         .click({ force: true });
-      await expect(
-        page.getByRole('alert').filter({ hasText: WAITS }),
-      ).toBeVisible();
+      await expect(page.getByText(WAITS, { exact: true })).toBeVisible();
+      await expect(page.locator('.chat-error')).toHaveCount(0);
+      await screenshot(page, info, `desktop-working-model-${theme}`);
       await expect(stop).toBeVisible();
       await stop.click();
       await expect(stop).toHaveCount(0);

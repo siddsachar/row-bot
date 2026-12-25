@@ -4314,6 +4314,7 @@ export default function Conversation({
       waits={controlsWait}
       working={isRunning}
       onError={setError}
+      onNotice={(text) => overlay.notify(text)}
       onAttach={(picker) => void attach(picker)}
       attachDisabled={busy}
       onAddResource={(opener) => setup(opener)}
@@ -4394,7 +4395,7 @@ export default function Conversation({
               id && controls
                 ? () =>
                     controlsWait
-                      ? setError(controlsWait)
+                      ? overlay.notify(controlsWait)
                       : setModelPickerOpen(true)
                 : undefined
             }
@@ -4714,9 +4715,12 @@ export default function Conversation({
                                   : undefined
                               }
                               // Offered under Ask only: Auto and Hands-off
-                              // already decide without the person.
+                              // already decide without the person, and an
+                              // agent on Ask never works on Auto.
                               onAllowInChat={
                                 controls?.approval_mode !== 'approve' ||
+                                state.workspace?.approval?.agent_level ===
+                                  'approve' ||
                                 childThread
                                   ? undefined
                                   : allowInChat

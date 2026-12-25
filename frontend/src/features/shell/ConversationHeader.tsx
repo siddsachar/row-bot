@@ -59,7 +59,6 @@ export default function ConversationHeader({
   model?: string;
   /** Phone layout: the title and the model under it open the model sheet. */
   onModel?: () => void;
-  /** The model can't change now (a reply is running). */
   /** The model can't change right now: *onModel* says why. */
   modelWaits?: boolean;
   /** Phone layout: New chat beside ⋯. */
