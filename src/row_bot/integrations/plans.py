@@ -1222,6 +1222,11 @@ def _save_inputs(ctx: Context, record: dict, step: dict) -> str:
                                                     and not setup["credential_configured"])):
         step["message"] = "Paste your key to continue." if record["intent"] != "settings" else "Enter each key again to replace them."
         return "inputs"
+    if record["intent"] == "connect" and not given and not record.get("_offered"):
+        # Defaults would do (a Redis on this computer with no password), but only the person knows whether they are right.
+        record["_offered"] = True
+        step["message"] = "Check these settings, then continue."
+        return "inputs"
     if plain != (cfg.get("input_values") or {}):
         def build():
             revision = _revision(ctx, record)
