@@ -5,7 +5,8 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
+import concurrent.futures
 from contextlib import asynccontextmanager, nullcontext
 from dataclasses import asdict
 from datetime import datetime, timezone
@@ -16,6 +17,7 @@ from pathlib import Path
 import secrets
 import sys
 import threading
+import traceback
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -1373,6 +1375,15 @@ def _is_sandbox() -> bool:
     return is_sandbox()
 
 
+def _raised_by(exc: BaseException) -> str:
+    """What went wrong and where, for the log: the error's type and its last place in Row-Bot, never its message."""
+    while (cause := exc.__cause__ or exc.__context__) is not None:
+        exc = cause
+    places = traceback.extract_tb(exc.__traceback__)
+    own = [place for place in places if "row_bot" in Path(place.filename).parts] or places
+    return f"{type(exc).__name__} at {Path(own[-1].filename).name}:{own[-1].lineno}" if own else type(exc).__name__
+
+
 def problem(exc: Exception) -> JSONResponse:
     code = getattr(exc, "code", "dependency_unavailable")
     # Retained readers use exact ValueError codes; never expose arbitrary messages.
@@ -1383,6 +1394,8 @@ def problem(exc: Exception) -> JSONResponse:
         # The code alone, never the message: it names the missing mapping.
         logger.warning("Unmapped error code %r from %s", code, type(exc).__name__)
         code = "dependency_unavailable"
+    elif code == "dependency_unavailable":
+        logger.warning("A request ended with %s: %s", code, _raised_by(exc))
     status = getattr(
         exc,
         "status",
@@ -1452,6 +1465,32 @@ async def _body(request: Request, model, maximum: int = JSON_LIMIT):
         return model.model_validate_json(bytes(data))
     except (ValidationError, ValueError):
         raise ProtocolError("invalid_command", 422) from None
+
+
+def result_from_loop(pending: Coroutine[Any, Any, Any], loop: asyncio.AbstractEventLoop, *, waits: int = 30,
+                     each: float = 0.5) -> Any:
+    """What ``pending`` answers on the server's loop, waited for on a worker thread: 15 s of a busy server.
+
+    Counted in short waits rather than by the clock, so a computer that stood still meanwhile (asleep, or out of
+    memory) still gives the loop its time. A server that closes ends the wait at once. No answer is a refusal.
+    """
+    if not loop.is_running():
+        pending.close()
+        raise ProtocolError("authentication_required", 401)
+    try:
+        future = asyncio.run_coroutine_threadsafe(pending, loop)
+    except BaseException:
+        pending.close()
+        raise
+    try:
+        for _ in range(waits):
+            if concurrent.futures.wait([future], timeout=each).done:
+                return future.result()
+            if not loop.is_running():
+                raise ProtocolError("authentication_required", 401)
+        raise TimeoutError("The server's loop gave no answer")
+    finally:
+        future.cancel()  # Nothing, once it has answered.
 
 
 async def _context(request: Request, *, reuse: bool = False) -> AccessContext:
@@ -1705,19 +1744,7 @@ def create_router(
         loop = asyncio.get_running_loop()
 
         def validate() -> None:
-            if not loop.is_running():
-                raise ProtocolError("authentication_required", 401)
-            pending = _context(request)
-            try:
-                future = asyncio.run_coroutine_threadsafe(pending, loop)
-            except BaseException:
-                pending.close()
-                raise
-            try:
-                latest = future.result(timeout=5)
-            except BaseException:
-                future.cancel()
-                raise
+            latest = result_from_loop(_context(request), loop)
             security.session(latest, current.id, current.csrf)
 
         return validate
