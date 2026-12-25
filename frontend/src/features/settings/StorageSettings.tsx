@@ -887,8 +887,8 @@ function RemovedCopies({
                 {item.words} · {diskWords(item.size_bytes)}
                 {item.last_text ? (
                   <small>
-                    Stays until you delete it. Rebuild index in Settings ›
-                    Models brings back the documents it can.
+                    Stays until you delete it. To bring back the documents it
+                    can, use Rebuild in Settings › Models › Search index.
                   </small>
                 ) : (
                   item.deleted_on && (
