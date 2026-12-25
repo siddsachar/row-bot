@@ -80,8 +80,9 @@ export function exportWords(
   projectNames: Readonly<Record<string, string>>,
 ) {
   if (!project) return 'Markdown files, one per memory';
-  const words = scopeWords(project, projectNames);
-  return `Only ${project === GENERAL ? '' : 'memories '}${words}`;
+  return project === GENERAL
+    ? 'Only general memory'
+    : `Only memories ${scopeWords(project, projectNames)}`;
 }
 
 /** What a scope with no memories says, on a computer and a phone. */
