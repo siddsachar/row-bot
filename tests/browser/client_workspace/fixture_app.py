@@ -11946,7 +11946,7 @@ def l33_leftovers(state: str, x_fixture_token: str = Header(default="")) -> dict
 @app.post("/__r11_fixture/document-copies/{state}")
 def r11_document_copies(state: str, x_fixture_token: str = Header(default="")) -> dict:
     """R11: ``old``: a finished document's 6 MB processing copy, and what Row-Bot keeps of two removed documents
-    (4 MB each), one from before the update, the other with a copy in the wiki vault the person edited. ``clear``: none, and nothing set aside. Either way the page's sizes are
+    (4 MB each), one with a copy in the wiki vault the person edited. ``clear``: none, and nothing set aside. Either way the page's sizes are
     summed again."""
     predecessor._authorize(x_fixture_token)
     import hashlib
@@ -12017,8 +12017,6 @@ def r11_document_copies(state: str, x_fixture_token: str = Header(default="")) -
         for removal_id in removals:
             removed_copies.keep(removal_id)
         (in_vault / "old-budget-0123456789.xlsx").write_bytes(b"Edited by the person after the removal")
-        earlier = records / f"{'b2' * 16}.json"
-        kept_copies.write(earlier, {**kept_copies.read(earlier), "before_update": True})
     elif state != "clear":
         raise HTTPException(status_code=404, detail="Unknown state")
     storage_areas.forget_sizes()

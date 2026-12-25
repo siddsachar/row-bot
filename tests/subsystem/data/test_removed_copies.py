@@ -101,35 +101,18 @@ def test_a_removed_documents_copy_goes_after_30_days(kept):
     assert not source.parent.exists() and not _record(source.parent).exists() and removed_copies.kept() == []
 
 
-def test_copies_an_earlier_version_kept_start_their_30_days_at_the_update(kept):
-    from row_bot import removed_copies, storage_areas
+def test_copies_an_earlier_version_kept_stay(kept):
+    from row_bot import removed_copies
 
     service, clock, _notes = kept
     _live_index(service)
-    source, data = _source(service), _data(service)
-    old = [_index(data / name) for name in (
-        f"vector_store.retired-{uuid.uuid4().hex}", "vector_store.legacy-backup-20260101T101010",
-        f"document_index.rebuild-backup-{uuid.uuid4().hex}", "document_index.retired-20260101T101010")]
-    os.utime(source, (START - 400 * DAY,) * 2)
-
+    source, old = _source(service), _index(_data(service) / "vector_store.legacy-backup-20260101T101010")
     _record(source).parent.rmdir()  # This version hasn't swept yet.
     _sweep()
-    plan = storage_areas.free_up_plan(storage_areas.DOCUMENTS)
-    assert plan["removed_before_update"] and plan["removed_bytes"] == 40 + 4 * 60 and plan["goes"] == []
-    assert {item["deleted_on"] for item in plan["removed"]} == {"2027-01-23"}
-    assert sorted(item["words"] for item in plan["removed"]) == ["Earlier search index"] * 4 + [
-        "Lease.pdf"]
-
-    clock[0] = START + 29 * DAY
-    later = _source(service, name="Later.txt")
+    clock[0] = START + 400 * DAY
     _sweep()
-    assert source.exists() and all(folder.is_dir() for folder in old)
-    clock[0] = START + 30 * DAY
-    _sweep()
-    assert not source.exists() and not any(folder.exists() for folder in old)
-    (copy,) = removed_copies.kept()
-    assert later.exists() and not copy.before_update
-    assert (data / "document_index" / "documents" / "index.faiss").is_file()
+    removed_copies.delete_now()
+    assert source.is_file() and old.is_dir() and removed_copies.kept() == []
 
 
 def test_the_index_of_a_removed_document_goes_at_the_next_sweep(kept):

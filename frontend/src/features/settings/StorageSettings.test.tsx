@@ -433,7 +433,7 @@ async function openRemoved(
   return within(row).findByRole('group', { name: 'Removed documents' });
 }
 
-it.each([false, true])(
+it.each([false])(
   'lists what is kept of removed documents, each with the day it goes (kept before the update: %s)',
   async (beforeUpdate) => {
     const removed = await openRemoved(

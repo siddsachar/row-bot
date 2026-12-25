@@ -781,7 +781,6 @@ function DocumentCopies({
           copies={removed}
           count={plan?.removed_count ?? removed.length}
           bytes={plan?.removed_bytes ?? 0}
-          beforeUpdate={!!plan?.removed_before_update}
           busy={busy}
           onDelete={(copyId, after) =>
             void run(
@@ -812,7 +811,6 @@ function RemovedCopies({
   copies,
   count,
   bytes,
-  beforeUpdate,
   busy,
   onDelete,
 }: {
@@ -820,7 +818,6 @@ function RemovedCopies({
   /** All of them: only the first to go are listed when there are many. */
   count: number;
   bytes: number;
-  beforeUpdate: boolean;
   busy: boolean;
   onDelete: (copyId: string | null, after: () => void) => void;
 }) {
@@ -847,11 +844,7 @@ function RemovedCopies({
   return (
     <div className="storage-held" role="group" aria-label="Removed documents">
       <h4>Removed documents · {diskWords(bytes)}</h4>
-      <p>
-        Row-Bot keeps a copy for 30 days, then deletes it.
-        {beforeUpdate &&
-          ' For documents you removed before this update, the 30 days started with the update.'}
-      </p>
+      <p>Row-Bot keeps a copy for 30 days, then deletes it.</p>
       <ul className="storage-copy-list">
         {copies.map((item) => (
           <li key={item.copy_id}>
