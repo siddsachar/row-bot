@@ -1214,6 +1214,7 @@ _STATUS.update(
         "video_project_invalid": 422,
         "video_project_needs_ffmpeg": 409,
         "video_project_not_made": 409,
+        "video_project_asks_voice": 409,
         "video_brand_invalid": 422,
         "row_bot_sandbox_unavailable": 404,
         "wait_unavailable": 404,
@@ -7145,7 +7146,20 @@ def create_router(
         await session(request, lane="mutation")
         from row_bot.application.video_project_views import make_video_project
 
-        result = await _project_call(make_video_project, _project_id(project_id))
+        # A page opened before 5.6 sends no body: nothing was asked, so nothing is agreed.
+        body = (await _body(request, dto.VideoProjectMake, 4 * 1024) if request.headers.get("content-type")
+                else dto.VideoProjectMake())
+        result = await _project_call(lambda: make_video_project(_project_id(project_id), voice=body.voice,
+                                                                characters=body.characters))
+        return await respond(request, dto.VideoProjectView, result)
+
+    @router.post("/video-projects/{project_id}/stop")
+    async def stop_video_project_route(request: Request, project_id: str) -> JSONResponse:
+        await session(request, lane="mutation")
+        from row_bot.application.video_project_views import stop_video_project
+
+        body = await _body(request, dto.VideoProjectStop, 4 * 1024)
+        result = await _project_call(stop_video_project, _project_id(project_id), body.number)
         return await respond(request, dto.VideoProjectView, result)
 
     # Files sent to the person's devices or a chat app (F7). Every signed-in device is the owner's,

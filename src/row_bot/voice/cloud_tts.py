@@ -32,6 +32,18 @@ OUTPUT_RATE = 24_000
 KEY_MISSING = "cloud_key_missing"
 FAILED = "cloud_voice_failed"
 DESIGN_FAILED = "voice_design_failed"
+# Why a cloud voice didn't speak, as far as its answer says ("" it doesn't).
+REASONS = ("key", "credits", "voice", "plan", "busy", "offline", "cut")
+_ELEVENLABS_REASONS = {
+    "invalid_api_key": "key", "missing_api_key": "key", "insufficient_permissions": "key", "missing_permissions": "key",
+    "insufficient_credits": "credits", "quota_exceeded": "credits",
+    "voice_not_found": "voice", "voice_does_not_exist": "voice",
+    "subscription_required": "plan", "feature_not_available": "plan", "voice_access_denied": "plan",
+    "rate_limit_exceeded": "busy", "concurrent_limit_exceeded": "busy", "too_many_concurrent_requests": "busy",
+    "system_busy": "busy",
+}
+_STATUS_REASONS = {401: "key", 402: "credits", 404: "voice", 429: "busy", 500: "busy", 502: "busy", 503: "busy",
+                   504: "busy"}
 ELEVENLABS_API = "https://api.elevenlabs.io/v1"
 ELEVENLABS_MODEL = "eleven_flash_v2_5"
 CARTESIA_URL = "https://api.cartesia.ai/tts/bytes"
@@ -49,10 +61,12 @@ def http_client() -> httpx.Client:
 Request = tuple[str, dict[str, str], dict[str, Any]]
 
 
-def elevenlabs_request(text: str, voice: str, key: str, language: str | None = None) -> Request:
+def elevenlabs_request(text: str, voice: str, key: str, language: str | None = None, speed: float = 0.0) -> Request:
     body: dict[str, Any] = {"text": text, "model_id": ELEVENLABS_MODEL}
     if language:
         body["language_code"] = language
+    if speed and speed != 1:  # Left out at normal speed: the voice's own settings then stand.
+        body["voice_settings"] = {"speed": speed}
     return (f"{ELEVENLABS_API}/text-to-speech/{voice}/stream?output_format=pcm_{OUTPUT_RATE}",
             {"xi-api-key": key}, body)
 
@@ -98,6 +112,18 @@ def _gemini_audio(lines: Iterator[str]) -> Iterator[bytes]:
             yield base64.b64decode(delta["data"])
 
 
+def _refused(status: int, body: bytes) -> str:
+    """Why a request was refused: by its error's own code where it is a known one, else by its status. Nothing else
+    of the answer is read, since it can quote the words."""
+    try:
+        detail = json.loads(body).get("detail")
+        codes = [detail.get("code"), detail.get("status")] if isinstance(detail, dict) else []
+    except (ValueError, AttributeError):
+        codes = []
+    return next((_ELEVENLABS_REASONS[code] for code in codes if isinstance(code, str) and code in _ELEVENLABS_REASONS),
+                _STATUS_REASONS.get(status, ""))
+
+
 def wav_bytes(pcm16: bytes, sample_rate: int = OUTPUT_RATE) -> bytes:
     out = io.BytesIO()
     with wave.open(out, "wb") as writer:
@@ -129,9 +155,9 @@ class CloudSpeechOutput:
                                    "" if ready else f"Needs your {self.option.company} key.",
                                    local=False, unavailable_code=KEY_MISSING)
 
-    def _request(self, text: str, key: str, language: str | None) -> Request:
+    def _request(self, text: str, key: str, language: str | None, speed: float) -> Request:
         if self.option.id == "elevenlabs":
-            return elevenlabs_request(text, self.voice, key, language)
+            return elevenlabs_request(text, self.voice, key, language, speed)
         if self.option.id == "cartesia":
             return cartesia_request(text, self.voice, key, language)
         return gemini_request(text, self.voice, key, self.style)  # Gemini tells the language itself.
@@ -144,10 +170,12 @@ class CloudSpeechOutput:
         found = text_language(text) or hint
         return found, found is None or found in self.option.languages
 
-    def pcm(self, text: str, *, language: str | None = None) -> Iterator[bytes]:
+    def pcm(self, text: str, *, language: str | None = None, speed: float = 0.0,
+            respell: bool = True) -> Iterator[bytes]:
         """*text* said aloud, as 24 kHz PCM pieces while they arrive (whole samples only).
 
-        Closing the iterator closes the request, so a barge-in stops paying for the rest."""
+        Closing the iterator closes the request, so a barge-in stops paying for the rest. *speed* is ElevenLabs'
+        alone (0: normal); *respell* False says the words exactly as given (a voice file's are respelled already)."""
         from row_bot.sound import respelled
 
         clean = str(text or "").strip()
@@ -157,16 +185,18 @@ class CloudSpeechOutput:
         if not key:
             raise VoiceProviderError(KEY_MISSING)
         # Only the voice hears the person's pronunciations; captions and the chat keep the written words.
-        url, headers, body = self._request(respelled(clean), key, language)
+        url, headers, body = self._request(respelled(clean) if respell else clean, key, language, speed)
         if self._client is None:
             self._client = (self._client_factory or http_client)()
         carry = b""
+        answered = False
         try:
             with self._client.stream("POST", url, headers=headers, json=body) as response:
                 if response.status_code != 200:
                     # Only the status: a provider's error text can quote the words.
                     logger.warning("%s speech failed: HTTP %s", self.option.company, response.status_code)
-                    raise VoiceProviderError(FAILED)
+                    raise VoiceProviderError(FAILED, _refused(response.status_code, response.read()))
+                answered = True
                 pieces = (_gemini_audio(response.iter_lines()) if self.option.id == "gemini_tts"
                           else response.iter_bytes())
                 for piece in pieces:
@@ -177,7 +207,9 @@ class CloudSpeechOutput:
                         yield data[:whole]
         except httpx.HTTPError as exc:
             logger.warning("%s speech failed: %s", self.option.company, type(exc).__name__)
-            raise VoiceProviderError(FAILED) from None
+            # Never connected: nothing was sent. Later than that, the words were, and may have been charged.
+            unsent = not answered and isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout))
+            raise VoiceProviderError(FAILED, "offline" if unsent else "cut") from None
 
     def synthesize(self, text: str, *, language: str | None = None) -> SynthesizedSpeech:
         found, speaks = self.language_of(text, language)

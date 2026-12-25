@@ -75,8 +75,8 @@ export function FullAutonomyNotice() {
       <p>What it skips:</p>
       <ul>
         <li>
-          Every approval card: commands run, files change, and messages and
-          emails are sent without asking you
+          Every approval card: commands run, files change, messages and emails
+          are sent, and credits on your accounts are used without asking you
         </li>
         <li>
           Actions an app&rsquo;s access says to ask about, even high-impact ones

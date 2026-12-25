@@ -6919,6 +6919,14 @@ export type VideoVersionView = {
   "note": string;
   "number": number;
 };
+export type VideoVoiceAsk = {
+  "characters": number;
+  "company": string;
+  "covers": number;
+  "others": boolean;
+  "scenes": number;
+  "voice": string;
+};
 export type VideoWatchRouteOption = {
   "available": boolean;
   "hint"?: string;
@@ -10840,7 +10848,14 @@ export type VideoProjectChange = {
 export type VideoProjectExport = {
   "shape": "16:9" | "1:1" | "9:16" | "4:5" | "gif";
 };
+export type VideoProjectMake = {
+  "characters"?: number;
+  "voice"?: "" | "cloud" | "own";
+};
 export type VideoProjectRestore = {
+  "number": number;
+};
+export type VideoProjectStop = {
   "number": number;
 };
 export type VideoProjectView = {
@@ -10869,6 +10884,7 @@ export type VideoProjectView = {
   "narration"?: string;
   "number": number;
   "on_beat"?: boolean;
+  "own_voice_instead"?: boolean;
   "problem": string;
   "project_id": string;
   "publish"?: VideoPublishKit | null;
@@ -10880,6 +10896,7 @@ export type VideoProjectView = {
   "transitions"?: "cut" | "crossfade";
   "versions": Array<VideoVersionView>;
   "voice"?: string;
+  "voice_ask"?: VideoVoiceAsk | null;
   "voice_lines": boolean;
   "voice_speed"?: number;
 };
@@ -23468,6 +23485,21 @@ const wireDefs: Record<string, any> = {
 "title": "VideoVersionView",
 "type": "object",
 },
+"VideoVoiceAsk": {
+"additionalProperties": false,
+"description": "What making a video would send to the person's cloud voice (5.6): its panel asks before it does.",
+"properties": {
+"characters": {"minimum":1,"title":"Characters","type":"integer"},
+"company": {"maxLength":40,"minLength":1,"title":"Company","type":"string"},
+"covers": {"minimum":1,"title":"Covers","type":"integer"},
+"others": {"title":"Others","type":"boolean"},
+"scenes": {"maximum":200,"minimum":1,"title":"Scenes","type":"integer"},
+"voice": {"maxLength":80,"minLength":1,"title":"Voice","type":"string"},
+},
+"required": ["characters","company","covers","others","scenes","voice"],
+"title": "VideoVoiceAsk",
+"type": "object",
+},
 "VideoWatchRouteOption": {
 "additionalProperties": false,
 "description": "One \"Watch videos with\" choice: what it sends and its approximate price, or the key it still needs; *summary*\nis the Settings row's one short line, the hint the whole of it.",
@@ -31465,6 +31497,16 @@ const wireSchemas: Record<string, any> = {
 "title": "VideoProjectExport",
 "type": "object",
 },
+"VideoProjectMake": {
+"additionalProperties": false,
+"description": "Make a version: *voice* \"cloud\" agrees to *characters* going to the person's cloud voice, \"own\" uses Row-Bot's\nown voice for the whole film instead; left out, nothing was asked.",
+"properties": {
+"characters": {"default":0,"maximum":10000000,"minimum":0,"title":"Characters","type":"integer"},
+"voice": {"default":"","enum":["","cloud","own"],"title":"Voice","type":"string"},
+},
+"title": "VideoProjectMake",
+"type": "object",
+},
 "VideoProjectRestore": {
 "additionalProperties": false,
 "description": "Back to an earlier version, as a new version.",
@@ -31473,6 +31515,16 @@ const wireSchemas: Record<string, any> = {
 },
 "required": ["number"],
 "title": "VideoProjectRestore",
+"type": "object",
+},
+"VideoProjectStop": {
+"additionalProperties": false,
+"description": "Stop making a version: its lines still to say, or its edit.",
+"properties": {
+"number": {"minimum":1,"title":"Number","type":"integer"},
+},
+"required": ["number"],
+"title": "VideoProjectStop",
 "type": "object",
 },
 "VideoProjectView": {
@@ -31504,6 +31556,7 @@ const wireSchemas: Record<string, any> = {
 "narration": {"default":"","maxLength":200,"title":"Narration","type":"string"},
 "number": {"minimum":1,"title":"Number","type":"integer"},
 "on_beat": {"default":false,"title":"On Beat","type":"boolean"},
+"own_voice_instead": {"default":false,"title":"Own Voice Instead","type":"boolean"},
 "problem": {"maxLength":400,"title":"Problem","type":"string"},
 "project_id": {"pattern":"^vid-[0-9a-f]{8}$","title":"Project Id","type":"string"},
 "publish": {"anyOf":[{"$ref":"#/$defs/VideoPublishKit"},{"type":"null"}],"default":null},
@@ -31515,6 +31568,7 @@ const wireSchemas: Record<string, any> = {
 "transitions": {"default":"cut","enum":["crossfade","cut"],"title":"Transitions","type":"string"},
 "versions": {"items":{"$ref":"#/$defs/VideoVersionView"},"maxItems":50,"title":"Versions","type":"array"},
 "voice": {"default":"","maxLength":64,"title":"Voice","type":"string"},
+"voice_ask": {"anyOf":[{"$ref":"#/$defs/VideoVoiceAsk"},{"type":"null"}],"default":null},
 "voice_lines": {"title":"Voice Lines","type":"boolean"},
 "voice_speed": {"default":0.0,"maximum":1.25,"minimum":0,"title":"Voice Speed","type":"number"},
 },
@@ -32508,6 +32562,8 @@ export const changeVideoProject = (base: string, proof: SessionProof, project: s
 /** Back to an earlier version, as a new version. */
 export const restoreVideoProject = (base: string, proof: SessionProof, project: string, body: VideoProjectRestore, signal?: AbortSignal): Promise<VideoProjectView> =>
   jsonRequest(base, `/video-projects/${id(project)}/restore`, 'VideoProjectView', proof, 'POST', validateWire('VideoProjectRestore', body), undefined, signal);
+export const stopVideoProject = (base: string, proof: SessionProof, project: string, body: VideoProjectStop, signal?: AbortSignal): Promise<VideoProjectView> =>
+  jsonRequest(base, `/video-projects/${id(project)}/stop`, 'VideoProjectView', proof, 'POST', validateWire('VideoProjectStop', body), undefined, signal);
 /** What conversations wait for (5.3.1); a stopped one starts nothing. */
 export const getWaits = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<WaitPage> =>
   jsonRequest(base, '/waits', 'WaitPage', proof, 'GET', undefined, undefined, signal);
@@ -32629,8 +32685,8 @@ export const saveAppearance = (base: string, proof: SessionProof, body: Appearan
 export const exportVideoProject = (base: string, proof: SessionProof, project: string, body: VideoProjectExport, signal?: AbortSignal): Promise<VideoProjectView> =>
   jsonRequest(base, `/video-projects/${id(project)}/export`, 'VideoProjectView', proof, 'POST', validateWire('VideoProjectExport', body), undefined, signal);
 /** Make the latest version's video again. */
-export const makeVideoProject = (base: string, proof: SessionProof, project: string, signal?: AbortSignal): Promise<VideoProjectView> =>
-  jsonRequest(base, `/video-projects/${id(project)}/make`, 'VideoProjectView', proof, 'POST', undefined, undefined, signal);
+export const makeVideoProject = (base: string, proof: SessionProof, project: string, body: VideoProjectMake, signal?: AbortSignal): Promise<VideoProjectView> =>
+  jsonRequest(base, `/video-projects/${id(project)}/make`, 'VideoProjectView', proof, 'POST', validateWire('VideoProjectMake', body), undefined, signal);
 export const approveVideoScenes = (base: string, proof: SessionProof, project: string, body: VideoSceneApproval, signal?: AbortSignal): Promise<VideoProjectView> =>
   jsonRequest(base, `/video-projects/${id(project)}/approve`, 'VideoProjectView', proof, 'POST', validateWire('VideoSceneApproval', body), undefined, signal);
 /** A product Row-Bot read in this chat (J3), for its card. */

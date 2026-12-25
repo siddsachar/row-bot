@@ -44,6 +44,8 @@ class CloudSpeechOption:
     describe: Describe = ""
     # Speaking: the languages its model speaks (codes), as the company lists them.
     languages: frozenset[str] = frozenset()
+    # Speaking: makes voice files and narrates videos too, at these speeds (none: Talk, Read aloud and voice notes).
+    file_speeds: tuple[float, float] | None = None
 
     @property
     def speaks(self) -> frozenset[str]:
@@ -105,7 +107,7 @@ SPEAK_OPTIONS: tuple[CloudSpeechOption, ...] = (
     # Flash v2.5: $0.04 per 1,000 characters, about a minute of speech.
     CloudSpeechOption("elevenlabs", "speak", "ElevenLabs Flash", "ElevenLabs", "about $0.04 a minute of speech",
                       key_env="ELEVENLABS_API_KEY", key_field="elevenlabs.credential", voices=ELEVENLABS_VOICES,
-                      describe="design", languages=ELEVENLABS_LANGUAGES),
+                      describe="design", languages=ELEVENLABS_LANGUAGES, file_speeds=(0.7, 1.2)),
     # Sonic 3.6: 1 credit a character, about $0.05 per 1,000 characters on the cheapest plan.
     CloudSpeechOption("cartesia", "speak", "Cartesia Sonic", "Cartesia", "about $0.04 a minute of speech",
                       key_env="CARTESIA_API_KEY", key_field="cartesia.credential", voices=CARTESIA_VOICES,

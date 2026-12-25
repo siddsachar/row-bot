@@ -786,6 +786,7 @@
     "use_workspace_setup": 409,
     "video_brand_invalid": 422,
     "video_edit_unavailable": 404,
+    "video_project_asks_voice": 409,
     "video_project_invalid": 422,
     "video_project_needs_ffmpeg": 409,
     "video_project_not_made": 409,

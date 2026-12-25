@@ -63,6 +63,7 @@ class WaitError(ValueError):
 class Outcome:
     met: bool
     words: str  # What happened, for the turn it starts.
+    quiet: bool = False  # It ends without a turn: the person stopped it, or Row-Bot closed.
 
 
 # --- Storage -----------------------------------------------------------------------------------------------
@@ -333,7 +334,9 @@ def _check_video(record: dict[str, Any]) -> Outcome:
         return Outcome(True, "That video isn't kept any more.")
     if not video_projects.render_of(version, str(spec.get("shape") or ""))[1]:
         return Outcome(False, "")
-    return Outcome(True, video_projects.summary(project, version.number))
+    # Stopped before its edit: nothing starts it again (its lines may cost credits) but the person.
+    quiet = version.status == "stopped" and not spec.get("shape")
+    return Outcome(True, "It was stopped." if quiet else video_projects.summary(project, version.number), quiet)
 
 
 def check(record: dict[str, Any], now: float) -> Outcome:
@@ -398,6 +401,9 @@ def tick(now: float | None = None) -> int:
                     if not outcome.met and not ran_out:
                         _update(record["id"], next_at=now + (record["every"] or TICK_SECONDS))
                         continue
+                    if outcome.quiet:
+                        _update(record["id"], status="stopped", result=words, ended_at=now)
+                        continue
                 if _start_turn(record, words, ran_out=ran_out):
                     _update(record["id"], status="ran_out" if ran_out else "done", result=words, ended_at=now)
                     started += 1
@@ -430,6 +436,9 @@ def next_turn(conversation_id: str, now: float | None = None) -> tuple[str, dict
         if not outcome.met and not ran_out:
             if record["every"]:
                 _update(record["id"], next_at=now + record["every"])
+            continue
+        if outcome.quiet:
+            _update(record["id"], status="stopped", result=outcome.words, ended_at=now)
             continue
         _update(record["id"], status="ran_out" if ran_out else "done", result=outcome.words, ended_at=now)
         return _prompt(record, outcome.words, ran_out=ran_out)[0], get(record["id"]) or record

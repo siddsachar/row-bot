@@ -145,6 +145,21 @@ def test_after_a_no_the_reply_says_what_the_turn_already_found(platform, monkeyp
     assert "Revenue by region: North 120, South 80." in json.dumps(last)
 
 
+def test_after_a_no_the_reply_says_what_the_card_offers_instead(platform):
+    """5.6: the model isn't asked to go on after a no, so a card with another way names it in the reply itself."""
+    card = {**APPROVAL, "tool": "speak", "after_no": "To have it in Row-Bot's own voice, say so."}
+    fake = ScriptedAgentStream(
+        (("interrupt", card),),
+        (("tool_done", {"name": "speak", "tool_call_id": "call-1", "content": "The person said no."}),
+         ("done", "Trying another way")))
+    first = _waiting(platform, fake, "narration-denial")
+
+    resumed = platform.registry.get(_resolve(platform, first.approval_id, "deny", "deny-voice")["execution_id"])
+    assert resumed.producer_done.wait(10)
+    last = json.dumps(platform.transcript("conversation-a")["rows"][-1])
+    assert "You said no, so Row-Bot stopped there. To have it in Row-Bot's own voice, say so." in last
+
+
 def test_a_new_message_withdraws_the_approval_its_turn_was_waiting_on(platform):
     """R14: a message sent while a card waited left that card pending for good: approving it later failed."""
     from row_bot.application.client_platform import ClientPlatformError
