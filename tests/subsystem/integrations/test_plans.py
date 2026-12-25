@@ -71,6 +71,25 @@ def test_every_curated_recipe_has_a_valid_plan_and_only_supported_ones_can_start
     assert review("mcp:curated:makenotion-notion-mcp-server")[1]["digest"] == notion["digest"]
 
 
+@pytest.mark.parametrize(("command", "args", "fetches"), [
+    ("uvx", ["--from", "fixture-mcp==1.0.0", "fixture-mcp"], True), ("npx", ["-y", "fixture-mcp@1.0.0"], False)])
+def test_an_app_that_needs_row_bots_own_python_says_so_and_how_big_it_is_until_it_is_there(item, monkeypatch, tmp_path, command, args, fetches):
+    """It is fetched while the package is checked, before the package's own review, so the first sheet says it."""
+    from row_bot.mcp_client import requirements
+    monkeypatch.setattr(facts, "_requirements", lambda cfg: [])
+    monkeypatch.setattr(requirements, "runtimes_dir", lambda: tmp_path)
+    row = next(row for row in facts.inventory()[0] if row["id"] == item)
+    cfg = {"transport": "stdio", "command": command, "args": args, "environment_mode": "minimal"}
+
+    def downloads():
+        return plans.compute({**row, "lifecycle": "available"}, {"cfg": cfg})["consent"]["downloads"]
+    said = downloads()[1:]
+    assert len(said) == (1 if fetches else 0)
+    assert all("Python 3.12" in line and " MB" in line and "once" in line for line in said)
+    (tmp_path / "uv-python" / "cpython-3.12.15-fixture").mkdir(parents=True)
+    assert len(downloads()) == 1  # Only its package from then on.
+
+
 def test_an_app_row_bot_cannot_sign_in_to_says_so_before_anything_starts_and_one_that_needs_your_own_app_asks_for_it():
     """Microsoft 365's own server can't be signed in to safely; BigQuery takes only the person's own Google app."""
     first = search_catalog(kind="app", query="microsoft 365")["items"][0]

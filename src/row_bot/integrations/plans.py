@@ -245,6 +245,9 @@ def _mcp_steps(row: dict, cfg: dict, intent: str) -> tuple[list[dict], dict, dic
                # What its sign-in can allow, in the reviewed way's words: agreed to before signing in.
                "permissions": permissions.offered(cfg) if choosing else [],
                "makes": intent != "access" and not signed and permissions.makes(cfg)}
+    if setup["package_required"] and any(s["type"] == "runtime" and s["state"] == "pending" for s in steps):
+        # Fetched while the package is checked, before its own review: so it is said here, before anything starts.
+        consent["downloads"] += filter(None, [packages.python_download(cfg)])
     if signed and any(s["type"] == "access" and s["state"] == "pending" for s in steps):
         consent["signed_in"] = {"allowed": (permissions.view(cfg) or {}).get("allowed", [])[:200],
                                 "limited": (cfg.get("auth") or {}).get("read_only") is True}
