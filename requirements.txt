@@ -220,7 +220,7 @@ rfc3986==1.5.0
 rich==15.0.0
 rpds-py==2026.5.1
 safetensors==0.8.0
-scikit-learn==1.9.0
+scikit-learn==1.10.0
 scipy==1.18.0
 secretstorage==3.5.0 ; sys_platform == 'linux'
 segments==2.4.0
