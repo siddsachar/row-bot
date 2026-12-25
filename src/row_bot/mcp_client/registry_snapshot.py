@@ -248,7 +248,9 @@ def revalidate_entry(entry: MarketplaceEntry) -> MarketplaceEntry:
     # One request the person is already waiting on (not a search as they type): a slow Registry still answers.
     data = _fetch_json(SOURCE + "/" + quote(name, safe="") + "/versions/" + quote(version, safe=""), timeout=15)
     current = registry_entries({"servers": [data]})
-    if not current or current[0].id != entry.id or (current[0].metadata or {}).get("status") != "active":
+    # Deprecated is allowed only for a person who was told so before agreeing: one deprecated since asks again.
+    allowed = {"active", "deprecated"} if metadata.get("status") == "deprecated" else {"active"}
+    if not current or current[0].id != entry.id or (current[0].metadata or {}).get("status") not in allowed:
         raise ValueError("registry_entry_removed")
     if (not metadata.get("setup_digest") or metadata["setup_digest"] != (current[0].metadata or {}).get("setup_digest")
             or current[0].install != entry.install or current[0].requires_auth != entry.requires_auth):
@@ -273,5 +275,5 @@ def revalidate_configuration(cfg: dict) -> None:
     entry = MarketplaceEntry(id=source.get("id", ""), name=source.get("name", ""), description="", source="official",
         install=install, requires_auth=source.get("requires_auth", False),
         metadata={"canonical_name": source.get("registry_name"), "version": source.get("registry_version"),
-                  "setup_digest": source.get("registry_setup_digest")})
+                  "setup_digest": source.get("registry_setup_digest"), "status": source.get("registry_status")})
     revalidate_entry(entry)

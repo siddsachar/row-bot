@@ -383,7 +383,7 @@ def suggestions(need: str, message: str = "") -> list[dict]:
     words don't cover what the need or the person's ``message`` asks for, what is missing (``unsaid``); it is left
     out when another one covers it. Only ids come back; nothing is installed."""
     from row_bot.application.client_integrations import app_ways, read_items
-    from row_bot.integrations import apps
+    from row_bot.integrations import apps, upkeep
     need = " ".join(str(need or "").split())[:200]
     if not need:
         return []
@@ -395,7 +395,7 @@ def suggestions(need: str, message: str = "") -> list[dict]:
     def own(app: apps.App) -> list[dict]:
         """The app's own way (its card opens it; the others are on its page) and its channel: talking to
         Row-Bot from the app is its own card beside it ("connect Slack" can mean either)."""
-        ways = app_ways(app)
+        ways = [way for way in app_ways(app) if not upkeep.ended(way)]
         ids = [way["id"] for way in ways]
         chosen = ids[:1] + [id_ for id_ in ids[1:] if id_.startswith("builtin:channel:")][:1]
         supported = {way["id"]: way["supported"] for way in ways}
@@ -415,7 +415,8 @@ def suggestions(need: str, message: str = "") -> list[dict]:
     sure = [] if called else apps.doing(need, sure=True)
     found, satisfied, seen = [], set(), set()
     for query in dict.fromkeys([need, *(app.name for app in called or sure), *added]):
-        for row in search(query, "installed"):
+        # An old server its vendor ended comes after what replaced it, unless it is the one that works.
+        for row in sorted(search(query, "installed"), key=lambda row: upkeep.ended(row) and row["readiness"] != "ready"):
             app = (row.get("app") or {}).get("id") or ""
             if query not in {need, *added} and not called and app not in {a.id for a in sure}:
                 continue
@@ -431,7 +432,7 @@ def suggestions(need: str, message: str = "") -> list[dict]:
                 ready = row["lifecycle"] == "installed" and row["readiness"] == "ready"
                 # Added but off or unfinished: its card offers what it needs ("Turn on"), never to connect again.
                 found.append({**card, "ready": True} if ready else {**card, "starting": True} if row["readiness"] == "working"
-                             else {**card, "action": row["next_action"]["label"]})
+                             else {**card, "action": row["next_action"]["label"], **_replaced(row)})
                 channel = next((ref for ref in getattr(apps.catalog()[0].get(app), "refs", ())
                                 if ref.startswith("channel:") and "builtin:" + ref != row["id"]), "")
                 found += filter(None, [app_card("builtin:" + channel)] if channel else [])
@@ -445,7 +446,7 @@ def suggestions(need: str, message: str = "") -> list[dict]:
     guessed = apps.named(need, loosely=True)
     if does := working(sure):
         return _fitting(_once([*(card for app in guessed if apps.on_topic(app, need) for card in own(app)), *does], *asked))
-    listed = [row for row in search(need, "catalog") if row["compatibility"] != "unsupported"]
+    listed = [row for row in search(need, "catalog") if row["compatibility"] != "unsupported" and not upkeep.ended(row)]
     plain = {app.id for app in apps.only_words(need)} - {app.id for app in guessed}
     listed = [row for row in listed if (row.get("app") or {}).get("id") not in plain]  # "A sanity check" isn't Sanity.
     backed = [row for row in listed if row["label"] != "community"]
@@ -506,6 +507,17 @@ def unsaid(says: str, *asked: str) -> str:
     return ""
 
 
+def _replaced(row: dict) -> dict:
+    """For an added server its vendor ended before it was usable here: its card offers what replaces it, as its page
+    does, not to finish the old one."""
+    from row_bot.application.client_integrations import read_item
+    from row_bot.integrations import upkeep
+    if not upkeep.ended(row) or row["next_action"]["kind"] not in upkeep.FINISHES:
+        return {}
+    after = read_item(owner_id="chat-suggestions", item_id=row["id"])[0]["about"]["successor"]
+    return {"action": "Switch", "ended": row["upkeep"]["state"]} if after and not after["installed"] else {}
+
+
 def _claims(card: dict, *asked: str) -> dict:
     """What an app to add that nobody stands behind says it does (its maker's words), and what it doesn't."""
     from row_bot.integrations import sources
@@ -531,11 +543,12 @@ def _fitting(cards: list[dict]) -> list[dict]:
 
 def _community(need: str, vendor: App | None = None, name: str = "", *, texts: tuple[str, ...] = ()) -> list[dict]:
     """At most two community servers, when no vendor or reviewed way does the work, whose words cover what the
-    ``texts`` ask for before others: well kept (as a community best match must be) and not archived, or published from the domain of the name asked for. For a ``vendor``
+    ``texts`` ask for before others: well kept (as a community best match must be) and neither archived nor
+    deprecated, or published from the domain of the name asked for. For a ``vendor``
     with no app of its own, only ones named after it; for a ``name`` the catalog doesn't know, only what is
     published from that name's own domain. Never for money, email, files or accounts."""
     from row_bot.application.client_integrations import read_items
-    from row_bot.integrations import apps, index, sources
+    from row_bot.integrations import apps, index, sources, upkeep
     about = [need, *((vendor.name, *vendor.synonyms) if vendor else ())]
     if vendor and vendor.category == "finance" or facts.words(" ".join(about)) & _SENSITIVE:
         return []
@@ -545,7 +558,7 @@ def _community(need: str, vendor: App | None = None, name: str = "", *, texts: t
     for row in read_items(owner_id="chat-suggestions", query=query, kind="app", scope="catalog", labels=["community"],
                           limit=24)["items"]:
         listed = sources.catalog_entry(row["id"]) if row["compatibility"] != "unsupported" else None
-        if listed is None or listed[0]["archived"] or facts.words(row["name"]) & _SENSITIVE:
+        if listed is None or upkeep.ended(listed[0]) or facts.words(row["name"]) & _SENSITIVE:
             continue
         claimed = known.get(listed[0]["not_made_by"])
         if claimed is not vendor if vendor else claimed is not None and claimed.refs:
