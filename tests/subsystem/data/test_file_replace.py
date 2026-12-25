@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import sys
 import time
 from pathlib import Path
 
@@ -121,3 +122,48 @@ def test_a_file_or_folder_held_for_a_moment_is_deleted_once_it_is_free(tmp_path,
 
     assert not list(tmp_path.iterdir())
     assert tries.count("two") == tries.count("file") == 2
+
+
+def _link_folder(link: Path, target: Path) -> None:
+    """A folder link: a junction on Windows, which needs no rights, and a symlink elsewhere."""
+    if sys.platform == "win32":
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
+
+
+@pytest.mark.parametrize("held_first", [False, True])
+def test_deleting_a_folder_never_follows_a_link_out_of_it(tmp_path, monkeypatch, waited, held_first):
+    outside, folder = tmp_path / "outside", tmp_path / "folder"
+    (outside / "deep").mkdir(parents=True)
+    (outside / "deep" / "kept").write_text("the person's own", encoding="utf-8")
+    (folder / "inner").mkdir(parents=True)
+    (folder / "inner" / "gone").write_bytes(b"x")
+    _link_folder(folder / "link", outside)
+    _link_folder(folder / "inner" / "link", outside / "deep")
+    real, tries = os.unlink, []
+
+    def refuse(path, *args, **kwargs):
+        if Path(path).name == "gone":
+            tries.append(path)
+            if held_first and len(tries) == 1:
+                raise _error(32)
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "unlink", refuse)
+    file_replace.remove_tree(folder)
+
+    assert len(tries) == 1 + held_first and not folder.exists()
+    assert (outside / "deep" / "kept").read_text(encoding="utf-8") == "the person's own"
+
+
+def test_a_link_given_as_the_folder_is_refused_and_what_it_points_to_stays(tmp_path, waited):
+    (tmp_path / "outside").mkdir()
+    (tmp_path / "outside" / "kept").write_bytes(b"x")
+    _link_folder(tmp_path / "link", tmp_path / "outside")
+
+    with pytest.raises(OSError):
+        file_replace.remove_tree(tmp_path / "link")
+
+    assert (tmp_path / "outside" / "kept").read_bytes() == b"x" and not waited
