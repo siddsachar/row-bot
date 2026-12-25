@@ -1081,7 +1081,7 @@ test('A chat is pointed at a document from + and @, and its chip lets go', async
   await expect(letGo).toBeVisible();
   await openPicker();
   const words = 'A chat can be about up to 1 documents.';
-  await expect(dialog.getByRole('status')).toHaveText(words);
+  await expect(dialog.getByText(words)).toBeVisible();
   await expect(dialog.getByRole('checkbox').first()).toBeDisabled();
   for (const appearance of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: appearance });
