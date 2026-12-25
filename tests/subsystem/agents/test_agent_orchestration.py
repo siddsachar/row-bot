@@ -26,13 +26,13 @@ def _fresh_modules(tmp_path, reload_for_data_dir):
     return tasks, agent_runs, orchestrator
 
 
-def _orchestration(orchestrator, *, generation="generation-1", version=1):
+def _orchestration(orchestrator, *, generation="generation-1", version=1, level="block"):
     return orchestrator.create_or_get_orchestration(
         parent_thread_id="parent-thread",
         parent_generation_id=generation,
         root_objective="Compare the implementations and report one recommendation.",
         model_ref="provider:model",
-        approval_mode="block",
+        approval_mode=level,
         runtime_surface="normal_chat",
         orchestration_version=version,
     )
@@ -1111,7 +1111,7 @@ def test_v2_parent_approval_resume_applies_decision_to_regenerated_interrupt_gro
     reload_for_data_dir,
 ):
     tasks, agent_runs, orchestrator = _fresh_modules(tmp_path, reload_for_data_dir)
-    orchestration = _orchestration(orchestrator, version=2)
+    orchestration = _orchestration(orchestrator, version=2, level="allow_all")
     child = _run(agent_runs, "approval-source")
     orchestrator.register_member(orchestration["id"], child["id"], required=True)
     agent_runs.finish_agent_run(
@@ -1183,6 +1183,8 @@ def test_v2_parent_approval_resume_applies_decision_to_regenerated_interrupt_gro
         "row_bot.agent.get_invoke_agent_interrupts",
         lambda _enabled_tools, _config: regenerated,
     )
+    from row_bot import threads
+    threads.create_thread("Parent", thread_id="parent-thread", approval_mode="block")
 
     final = orchestrator.resume_parent_orchestration(
         orchestration["id"],
@@ -1192,6 +1194,8 @@ def test_v2_parent_approval_resume_applies_decision_to_regenerated_interrupt_gro
 
     assert final["status"] == "completed"
     assert captured["approved"] is True
+    # The chat was put on Block while the card waited: what goes on runs under Block.
+    assert captured["config"]["configurable"]["approval_mode"] == "block"
     assert captured["interrupt_ids"] == [
         f"regenerated-parent-interrupt-{index}" for index in range(4)
     ]

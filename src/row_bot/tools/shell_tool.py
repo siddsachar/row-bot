@@ -809,7 +809,8 @@ _UNREAD_DELETE_LINE = "\nRow-Bot can't tell which folder this deletes."
 def _unread_delete_refusal(unread: bool) -> str:
     """A recursive delete whose target can't be read is refused on Hands-off, where nobody is asked; on Ask and
     Auto it asks, and the card says the target couldn't be read (5.6 Shell-b)."""
-    if unread and normalize_approval_mode(approval_gate.current_approval_mode()) == "full":
+    if (unread and normalize_approval_mode(approval_gate.current_approval_mode()) == "full"
+            and not approval_gate.card_was_shown()):  # Asked on Ask or Auto: the person's answer decides.
         return UNREAD_DELETE_REFUSAL
     return ""
 

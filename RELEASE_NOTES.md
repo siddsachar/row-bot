@@ -64,6 +64,11 @@ one chat can run a whole project.
   documents you had removed, or keep one you removed afterwards. If you use the wiki vault and rebuilt the document
   index before 5.6, rebuild it once more: documents you removed since then leave search.
 
+### Approvals
+
+- **Your answer decides the card** - an approval card is decided by what you answer, also when you change the chat's
+  approval level while it waits. The new level counts for what comes after, and Block lets nothing through.
+
 ### Apps
 
 - **Old app sign-ins leave your keychain** - signing in to an app again replaces its earlier sign-in. The earlier one
@@ -189,6 +194,10 @@ once.
   connect, never look-alikes from other people. If a service has no app of its own, the card says so and offers at most
   two well-kept community servers, marked "Not made by" that service, and none for money, email, files or accounts.
   Everyday words stay words: "send a plain text email" offers your email, not the app called Plain.
+- **Ask in your own words** - "what's on my calendar tomorrow", "post an update in our team chat" or "email Sam
+  the invoice" finds the apps that do it, and "upload the report to box" means Box however you type it. Ask for
+  something in an app you haven't connected and its card comes first, before its website or a command. While an app
+  is still connecting or waits for your sign-in, the chat says so and shows its card.
 - **Setup steps first** - a Google account that isn't connected shows only its setup steps; what Row-Bot may do with
   Gmail and Calendar comes once you're signed in. An app you can also chat from, such as Slack, says which way is which.
 - **Outlook in one step** - Outlook signs in with Row-Bot's own Microsoft app, so there's nothing to register first.

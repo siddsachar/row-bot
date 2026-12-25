@@ -1357,7 +1357,7 @@ def resume_agent_run(
     the question asks again for itself. A card only the person answers (an incognito memory write, N11) is
     answered for itself the same way when other actions wait beside it.
     """
-    from row_bot.agent_runs import append_agent_event, finish_agent_run, get_agent_run
+    from row_bot.agent_runs import append_agent_event, finish_agent_run, get_agent_run, level_to_resume_on
     from row_bot.tools.approval_gate import asked_alone, bound_answer
 
     run = get_agent_run(run_id)
@@ -1439,6 +1439,8 @@ def resume_agent_run(
     configurable["external_discovery_active"] = bool(
         resume_state.get("external_discovery_active")
     )
+    configurable["approval_mode"] = level_to_resume_on(
+        str(run.get("parent_thread_id") or ""), configurable.get("approval_mode"))
     config["configurable"] = configurable
     append_agent_event(
         run_id,

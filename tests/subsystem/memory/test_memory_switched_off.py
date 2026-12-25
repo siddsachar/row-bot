@@ -552,6 +552,41 @@ def test_with_memory_off_the_model_reads_it_in_a_chats_request(world) -> None:
     assert "MEMORY IS OFF" in str(turn.request()[0].content)
 
 
+def test_what_a_turn_says_of_memory_off_an_app_and_a_deleted_memory_stand_together(world, monkeypatch) -> None:
+    """The note on a deleted memory stays while memory is off: it explains earlier answers and recalls nothing."""
+    from row_bot import agent, memory_policy, turn_context
+
+    recall, begin = memory_policy.build_auto_recall, agent._set_active_runtime_context
+
+    def in_a_chat_with_the_setup_tool(**kwargs):
+        begin(**{**kwargs, "enabled_tool_names": ("filesystem", "conversation_setup", "row_bot_status")})
+        agent._current_effective_tool_parent_names_var.set(("filesystem", "conversation_setup", "row_bot_status"))
+
+    monkeypatch.setattr(agent, "_set_active_runtime_context", in_a_chat_with_the_setup_tool)
+    monkeypatch.setattr(agent, "_code_folder", lambda: "")
+    turn = AgentConversation(agent, monkeypatch)
+    monkeypatch.setattr(memory_policy, "build_auto_recall", recall)
+    turn.say(QUESTION)
+    assert THEME in str(turn.request())
+    turn.answer("The dark one.")
+
+    world.switch(False)
+    assert world.kg.delete_entity(world.theme["id"])
+    turn.say("Find my poster designs in Canva")
+    system, *_earlier, last = turn.request()
+    now = str(last.content)
+
+    assert "MEMORY IS OFF" in str(system.content)
+    assert "APPS THIS MESSAGE ASKS FOR, NOT CONNECTED: Canva" in now
+    assert now.count(turn_context.DELETED_NOTE) == 1
+    assert "(memory)" not in now  # Not also listed as a tool that's off: the system prompt says it.
+    assert THEME not in str([system, *_earlier, last])
+
+    turn.answer("Here is the card.")
+    turn.say("Thanks")
+    assert turn_context.DELETED_NOTE not in str(turn.request()[-1].content)  # Said once.
+
+
 def test_the_wiki_says_memory_is_off_instead_of_that_nothing_is_there(world) -> None:
     from row_bot import memory_switch
 

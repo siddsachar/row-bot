@@ -2997,6 +2997,8 @@ def resume_parent_orchestration(
     ``answer``: the parent asked a question (N4); only that question's interrupt goes on with it.
     """
 
+    from row_bot.agent_runs import level_to_resume_on
+
     orchestration = get_orchestration(orchestration_id)
     if not _is_unified_parent(orchestration):
         return None
@@ -3024,7 +3026,8 @@ def resume_parent_orchestration(
             "generation_id": str(orchestration["parent_generation_id"]),
             "root_objective": str(orchestration["root_objective"]),
             "model_override": str(orchestration["model_ref"]),
-            "approval_mode": str(orchestration["approval_mode"]),
+            "approval_mode": level_to_resume_on(
+                str(orchestration["parent_thread_id"]), orchestration["approval_mode"]),
             "runtime_surface": str(orchestration.get("runtime_surface") or "normal_chat"),
             "orchestration_id": str(orchestration_id),
             "orchestration_internal_wake": True,

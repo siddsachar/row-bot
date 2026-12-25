@@ -196,7 +196,8 @@ def _one_call_asking_twice(questions, mode):
 
     def node(_state):
         with approval_gate.collect_decisions() as lines:
-            outcomes = [approval_gate.resolve_approval_line(dict(question), approval_mode=mode)[0]
+            outcomes = [approval_gate.resolve_approval_line(dict(question),
+                                                            approval_mode=mode() if callable(mode) else mode)[0]
                         for question in questions()]
         return {"results": [(outcomes, list(lines))]}
 
@@ -279,6 +280,49 @@ def test_each_answer_in_one_tool_call_goes_to_the_question_it_answers(
                                 f". The reviewer asked you: You didn't ask for this")
         assert lines == expected  # The reviewer's reasons survive the pause with the decisions.
 
+
+def test_an_action_changed_while_its_card_waited_is_asked_again_under_hands_off(reviewer):
+    """The turn goes on, but what it would do now isn't what the card said (a script it runs was edited, say).
+    Hands-off turned on meanwhile never runs it: the person answered about something else."""
+    from langgraph.types import Command
+
+    level = {"mode": "approve"}
+    asked = [dict(_WRITE)]
+    graph = _one_call_asking_twice(lambda: asked, lambda: level["mode"])
+    config = {"configurable": {"thread_id": "changed-under-hands-off"}}
+    graph.invoke({"results": []}, config)
+    level["mode"] = "full"
+    asked[0]["description"] = "Write notes/other.md"
+
+    [again] = graph.invoke(Command(resume=False), config)["__interrupt__"]
+    assert again.value["description"] == "Write notes/other.md"
+    [(outcomes, _lines)] = graph.invoke(Command(resume=False), config)["results"]
+    assert outcomes == ["deny"]
+
+
+@pytest.mark.parametrize("by_id", [False, True], ids=["answer", "answer-by-interrupt-id"])
+@pytest.mark.parametrize("asked_under", ["approve", "auto"])
+@pytest.mark.parametrize(("answer", "outcome"), [(False, "deny"), (True, "allow")])
+def test_the_persons_answer_stands_when_they_turned_on_hands_off_while_the_card_waited(
+        reviewer, by_id, asked_under, answer, outcome):
+    """The level can change while a card waits. Hands-off then covers what comes next, never the card: a "no" on
+    it is a no."""
+    from langgraph.types import Command
+
+    reviewer["verdict"] = ReviewVerdict("ask", "Not what you asked for.")
+    level = {"mode": asked_under}
+    graph = _one_call_asking_twice(lambda: (_WRITE, _PUSH), lambda: level["mode"])
+    config = {"configurable": {"thread_id": f"hands-off-{asked_under}-{answer}-{by_id}"}}
+
+    [pending] = graph.invoke({"results": []}, config)["__interrupt__"]
+    assert pending.value["label"] == "Write a file"
+    level["mode"] = "full"
+    final = graph.invoke(Command(resume={pending.id: answer} if by_id else answer), config)
+
+    [(outcomes, lines)] = final["results"]
+    assert outcomes == [outcome, "allow"]
+    assert lines == [approval_gate.APPROVAL_GIVEN if answer else approval_gate.APPROVAL_DENIED,
+                     approval_gate.APPROVAL_FULL_AUTONOMY]
 
 @pytest.mark.parametrize("by_id", [False, True], ids=["answer", "answer-by-interrupt-id"])
 def test_an_answer_is_never_used_for_a_question_that_changed_while_it_waited(reviewer, by_id):

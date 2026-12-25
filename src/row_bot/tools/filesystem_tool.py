@@ -360,11 +360,14 @@ def change_refusal(change: _Change) -> str | None:
     from row_bot.approval_policy import normalize_approval_mode
     from row_bot.tools import approval_gate
 
-    if change.kind == "new" and normalize_approval_mode(approval_gate.current_approval_mode()) in {"auto", "full"}:
+    card = _change_card(change)
+    # Unless its card was shown on Ask before the level was changed: then the person's answer decides.
+    if (change.kind == "new" and not approval_gate.card_was_shown(card)
+            and normalize_approval_mode(approval_gate.current_approval_mode()) in {"auto", "full"}):
         return None
     doing, asked, left = _CHANGE_WORDS[change.kind]
     refusal, _line = approval_gate.approval_check(
-        _change_card(change),
+        card,
         risks=() if change.kind == "new" else (REPLACE_RISK if change.kind == "replace" else CHANGE_RISK,),
         blocked_message=(f"{BLOCKED_PREFIX}{doing} {change.path} needs approval, and this chat is on Block; {left}. "
                          f"{_NO_WAY_ROUND}"),
