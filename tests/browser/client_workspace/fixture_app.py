@@ -435,7 +435,11 @@ def _n12_resume(enabled_tools: list[str], config: dict, approved: bool, *, inter
         yield from _pay4_resume(config, approved)
         return
     if thread in _NARRATION_PENDING:
-        yield from _narration_run(config, resumes=[next(iter((resume_values or {}).values()), approved)])
+        from row_bot.tools.approval_gate import bound_answer
+
+        # The person's yes counts for exactly what the card showed, as the agent's own resume binds it.
+        binding = _NARRATION_PENDING[thread]["binding"]
+        yield from _narration_run(config, resumes=[bound_answer(True, binding) if approved else False])
         return
     pending = _N12_PENDING.pop(thread, None)
     if pending is None:
@@ -7722,7 +7726,7 @@ def _narration_run(config: dict, *, resumes: list):
             with _n12b_turn(thread, call["generation_id"], resumes):
                 content = _narration_in_thread(thread, lambda: _speak(**args))
         except _N12bAsked as asked:
-            _NARRATION_PENDING[thread] = state
+            _NARRATION_PENDING[thread] = {**state, "binding": asked.payload["binding"]}
             yield "interrupt", [{"__interrupt_id": fixture_id(f"{tool_id}:approval"), **asked.payload}]
             return
         append_checkpoint_messages(thread, [ToolMessage(id=f"{tool_id}-result", tool_call_id=tool_id, name="speak",
