@@ -3,9 +3,19 @@
     "DocumentProcessingChat": {
       "additionalProperties": false,
       "properties": {
+        "connection": {
+          "default": "",
+          "maxLength": 128,
+          "title": "Connection",
+          "type": "string"
+        },
         "execution_location": {
-          "maxLength": 32,
-          "minLength": 1,
+          "enum": [
+            "local",
+            "remote",
+            "cloud",
+            "unknown"
+          ],
           "title": "Execution Location",
           "type": "string"
         },

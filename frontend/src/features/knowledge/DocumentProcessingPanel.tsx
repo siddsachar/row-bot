@@ -2,12 +2,13 @@ import { useEffect, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import { humanizeToken } from '../../ui/format';
 import type { ClientController } from '../../api/controller';
 import { clientError } from '../../api/errors';
-import { usePlace, type PlaceWords } from '../../api/place';
+import { currentPlace, usePlace } from '../../api/place';
 import type { ErrorAction } from '../../api/types';
 import { Button, ErrorState, Hint } from '../../ui/primitives';
 import ErrorFix from '../shell/ErrorFix';
 import type { DocumentQueuePage } from './DocumentJobs';
 import { finishedBatch } from './document-words';
+import { whereItReads, whoGetsIt, type ReadingModel } from './reading-place';
 
 /**
  * The processing scope Settings › Documents uses instead of a conversation:
@@ -27,7 +28,7 @@ export type DocumentProcessingReview = {
   knowledge_projection_scope: 'saved_knowledge';
   /** "search" only makes the documents searchable: no model reads them. */
   depth?: 'read' | 'search';
-  chat: { provider_id: string; model_ref: string; execution_location: string };
+  chat: ReadingModel & { model_ref: string };
   embedding: { provider: string; execution_location: string };
   review_id: string;
 };
@@ -358,10 +359,24 @@ export type DocumentProcessingOwner = ReturnType<
 >;
 
 // Stable ids stay in the review; people read titles, models and places.
-function location(value: string, place: PlaceWords) {
-  if (value === 'remote') return 'cloud';
-  if (value !== 'local') return value;
-  return place.kind === 'this_computer' ? 'on this device' : `on ${place.name}`;
+function readerWords(chat: DocumentProcessingReview['chat']) {
+  const words = [modelName(chat.model_ref)];
+  if (chat.execution_location !== 'remote')
+    words.push(humanizeToken(chat.provider_id));
+  return [...words, whereItReads(chat)].filter(Boolean).join(' · ');
+}
+/** Who gets the documents before anything is sent: names, never "the cloud" for the person's own server. */
+function leavingWords({ chat, embedding }: DocumentProcessingReview) {
+  const names = new Set([
+    whoGetsIt(chat),
+    embedding.execution_location === 'local'
+      ? ''
+      : humanizeToken(embedding.provider),
+  ]);
+  names.delete('');
+  return names.size
+    ? `Processing sends the content of these documents to ${[...names].join(' and ')}.`
+    : `Everything runs ${currentPlace().on}.`;
 }
 function modelName(ref: string) {
   return ref.replace(/^model:[^:]+:/, '');
@@ -460,19 +475,16 @@ export function DocumentProcessingPanel({
       {state.review && (
         <div>
           <p title={state.review.chat.model_ref}>
-            Chat model: {modelName(state.review.chat.model_ref)} ·{' '}
-            {humanizeToken(state.review.chat.provider_id)} ·{' '}
-            {location(state.review.chat.execution_location, place)}
+            Chat model: {readerWords(state.review.chat)}
           </p>
           <p>
             Embeddings: {humanizeToken(state.review.embedding.provider)} ·{' '}
-            {location(state.review.embedding.execution_location, place)}
+            {state.review.embedding.execution_location === 'local'
+              ? place.on
+              : 'in the cloud'}
           </p>
           <p>
-            {state.review.chat.execution_location === 'local' &&
-            state.review.embedding.execution_location === 'local'
-              ? `Everything runs ${place.kind === 'this_computer' ? 'on this device' : place.on}. Results update your saved knowledge.`
-              : 'Processing sends the content of these documents to the cloud models above. Results update your saved knowledge.'}
+            {leavingWords(state.review)} Results update your saved knowledge.
           </p>
         </div>
       )}

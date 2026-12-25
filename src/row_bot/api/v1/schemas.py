@@ -3880,7 +3880,9 @@ class DocumentProcessingReviewRequest(WireModel):
 class DocumentProcessingChat(WireModel):
     provider_id: str = Field(min_length=1, max_length=128)
     model_ref: str = Field(min_length=1, max_length=512)
-    execution_location: str = Field(min_length=1, max_length=32)
+    # "remote" is a server the person connected, by its name; "cloud" a known cloud provider.
+    execution_location: Literal["local", "remote", "cloud", "unknown"]
+    connection: str = Field(default="", max_length=128)
 
 
 class DocumentProcessingEmbedding(WireModel):

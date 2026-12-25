@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { LibraryBig } from 'lucide-react';
 import { clientError } from '../../api/errors';
-import { currentPlace } from '../../api/place';
 import type {
   DocumentKeepReceipt,
   DocumentKeepReview,
@@ -17,6 +16,7 @@ import { Button, ErrorState, IconButton } from '../../ui/primitives';
 import ErrorFix from '../shell/ErrorFix';
 import { modelRefName } from '../shell/model-choices';
 import { KNOWLEDGE_DOCUMENTS_HREF } from './document-words';
+import { whereItReads, whoGetsIt } from './reading-place';
 
 /** The files Knowledge can keep: the server refuses any other. */
 const KEEPABLE = /\.(pdf|docx|txt|md|html?|epub)$/i;
@@ -28,19 +28,19 @@ type Depth = 'read' | 'search';
 
 /**
  * What keeping it takes, before anything starts (H2): "About 40 reads with
- * qwen3.8:27b on this computer." Then, for a cloud model, where it goes.
+ * qwen3.8:27b on this computer." Then, when it leaves here, who gets it.
  */
 export function keepCostWords(review: DocumentKeepReview) {
   if (!review.chat || !review.embedding) return [];
-  const place = currentPlace();
-  const local = review.chat.execution_location === 'local';
+  const where = whereItReads(review.chat);
+  const reader = whoGetsIt(review.chat);
   const reads = review.reads ?? 0;
   const lines = [
-    `About ${reads.toLocaleString('en-US')} ${reads === 1 ? 'read' : 'reads'} with ${modelRefName(review.chat.model_ref)} ${local ? place.on : 'in the cloud'}.`,
+    `About ${reads.toLocaleString('en-US')} ${reads === 1 ? 'read' : 'reads'} with ${modelRefName(review.chat.model_ref)}${where && ` ${where}`}.`,
   ];
-  if (!local)
+  if (reader)
     lines.push(
-      `Reading it all sends the document to ${humanizeToken(review.chat.provider_id)}, and may cost money.`,
+      `Reading it all sends the document to ${reader}${review.chat.execution_location === 'remote' ? '' : ', and may cost money'}.`,
     );
   if (review.embedding.execution_location !== 'local')
     lines.push(

@@ -109,7 +109,8 @@ def test_review_reads_canonical_conversation_selection_and_constructs_no_provide
         batch, _ = uploaded(client, headers)
         review, _ = reviewed(client, headers, identifier, batch)
         assert review["conversation_id"] == identifier
-        assert review["chat"]["model_ref"] == "model:openai:gpt-4o"
+        assert review["chat"] == {"provider_id": "openai", "model_ref": "model:openai:gpt-4o",
+                                  "execution_location": "cloud"}
         assert review["knowledge_projection_scope"] == "saved_knowledge"
         assert review["provider_work"] and review["embedding"]["execution_location"] == "remote"
         assert providers["factory"] == providers["start"] == []

@@ -97,7 +97,7 @@ it('says where a cloud model takes the document', async () => {
     chat: {
       provider_id: 'openai',
       model_ref: 'model:openai:gpt-4o',
-      execution_location: 'remote',
+      execution_location: 'cloud',
     },
     embedding: { provider: 'openai', execution_location: 'remote' },
   });
@@ -105,6 +105,23 @@ it('says where a cloud model takes the document', async () => {
   expect(
     await screen.findByText(/reads with gpt-4o in the cloud\..*may cost money/),
   ).toHaveTextContent(/Making it searchable sends its text to/);
+});
+
+it("names the person's own server, and never calls it the cloud or paid", async () => {
+  mock.reviewDocumentKeep.mockResolvedValue({
+    ...review,
+    chat: {
+      provider_id: 'custom_openai_rack',
+      model_ref: 'model:custom_openai_rack:qwen3.8',
+      execution_location: 'remote',
+      connection: 'Rack server',
+    },
+  });
+  show();
+  expect(
+    await screen.findByText(/reads with qwen3.8 through Rack server\./),
+  ).toHaveTextContent(/sends the document to Rack server\./);
+  expect(screen.queryByText(/cloud|cost money/)).not.toBeInTheDocument();
 });
 
 it.each([

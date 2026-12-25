@@ -2001,7 +2001,8 @@ export type DocumentKeepPayload = {
   "review_id": string;
 };
 export type DocumentProcessingChat = {
-  "execution_location": string;
+  "connection"?: string;
+  "execution_location": "local" | "remote" | "cloud" | "unknown";
   "model_ref": string;
   "provider_id": string;
 };
@@ -14727,7 +14728,8 @@ const wireDefs: Record<string, any> = {
 "DocumentProcessingChat": {
 "additionalProperties": false,
 "properties": {
-"execution_location": {"maxLength":32,"minLength":1,"title":"Execution Location","type":"string"},
+"connection": {"default":"","maxLength":128,"title":"Connection","type":"string"},
+"execution_location": {"enum":["cloud","local","remote","unknown"],"title":"Execution Location","type":"string"},
 "model_ref": {"maxLength":512,"minLength":1,"title":"Model Ref","type":"string"},
 "provider_id": {"maxLength":128,"minLength":1,"title":"Provider Id","type":"string"},
 },

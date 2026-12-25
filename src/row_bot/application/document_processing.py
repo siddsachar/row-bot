@@ -60,8 +60,10 @@ def _where_it_reads(resolved: Any) -> str:
     location = str(getattr(location, "value", location) or "")
     provider = str(getattr(resolved, "provider_id", "") or "")
     if provider.startswith("custom_openai_"):
-        # Marked local means private, which may be another computer on the person's network.
-        return "local" if url_host_kind(getattr(resolved, "base_url", "")) == "this_computer" else "remote"
+        # Marked local means private, which may be another computer on the person's network; an address here
+        # that the person marked remote passes documents on.
+        here = url_host_kind(getattr(resolved, "base_url", "")) == "this_computer"
+        return "local" if here and location == "local" else "remote"
     if location == "local" and provider == "ollama":
         from row_bot.hosting import docker_host
         from row_bot.models import _ollama_endpoint_parts
@@ -76,7 +78,7 @@ def _where_it_reads(resolved: Any) -> str:
 
 
 def _read_with(chat: Any) -> dict | None:
-    """Which model reads, in words the document's page can show: never a key, a URL or a path."""
+    """Which model reads and where, in words a review and the document's page show: never a key, a URL or a path."""
     resolved = getattr(chat, "resolved", None)
     model_ref, provider = getattr(resolved, "selection_ref", None), getattr(resolved, "provider_id", None)
     if not (isinstance(model_ref, str) and isinstance(provider, str) and model_ref and provider):
@@ -111,9 +113,7 @@ def search_model_missing(captured: _Capture) -> bool:
 
 def reading_models(captured: _Capture) -> dict:
     """Which models would read and index, and where they run: what a review shows before anything starts."""
-    resolved = captured.chat.resolved
-    return {"chat":{"provider_id":resolved.provider_id,"model_ref":resolved.selection_ref,
-                    "execution_location":resolved.execution_location},
+    return {"chat":_read_with(captured.chat),
             "embedding":{"provider":captured.embedding.provider,
                          "execution_location":"local" if captured.embedding.provider == "local" else "remote"}}
 

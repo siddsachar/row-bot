@@ -69,7 +69,7 @@ function fixture() {
       chat: {
         provider_id: 'openai',
         model_ref: 'model:openai:synthetic',
-        execution_location: 'remote',
+        execution_location: 'cloud',
       },
       embedding: { provider: 'local', execution_location: 'local' },
     })),
@@ -108,11 +108,11 @@ it('shows where the content goes before it starts, then starts in one click with
   const f = fixture();
   const admitted = vi.fn();
   render(<DocumentProcessingPanel owner={f.owner} onAdmitted={admitted} />);
-  // Choosing a batch checks it at once (no provider work): the cloud note
+  // Choosing a batch checks it at once (no provider work): who gets it
   // shows before anything starts.
   expect(
     await screen.findByText(
-      /sends the content of these documents to the cloud/,
+      /sends the content of these documents to OpenAI\./i,
     ),
   ).toBeVisible();
   expect(f.controller.reviewDocumentProcessing).toHaveBeenCalledTimes(1);
@@ -388,13 +388,15 @@ it('processes from Settings without any conversation and says a refusal in words
   expect(
     await screen.findByRole('button', { name: 'Start reading' }),
   ).toBeVisible();
-  expect(screen.getByText(/runs on this device|cloud models/)).toBeVisible();
+  expect(
+    screen.getByText(/runs on this computer|sends the content/),
+  ).toBeVisible();
   f.owner.dispose();
 });
 
 afterEach(() => setPlace(null));
 
-it('says where local processing runs: this device here, the Row-Bot server elsewhere (U7)', async () => {
+it('says where local processing runs: this computer here, the Row-Bot server elsewhere (U7)', async () => {
   const local = async () => {
     const f = fixture();
     f.controller.reviewDocumentProcessing.mockImplementationOnce(
@@ -416,9 +418,9 @@ it('says where local processing runs: this device here, the Row-Bot server elsew
   };
   let shown = await local();
   expect(
-    await screen.findByText(/^Everything runs on this device\./),
+    await screen.findByText(/^Everything runs on this computer\./),
   ).toBeVisible();
-  expect(screen.getByText(/^Embeddings: .* · on this device$/)).toBeVisible();
+  expect(screen.getByText(/^Embeddings: .* · on this computer$/)).toBeVisible();
   shown.view.unmount();
   shown.owner.dispose();
   setPlace({ kind: 'hosted', host_name: 'PikaPods' });
@@ -429,10 +431,40 @@ it('says where local processing runs: this device here, the Row-Bot server elsew
     ),
   ).toBeVisible();
   expect(
-    screen.getByText(/^Embeddings: .* · on your Row-Bot server$/),
+    screen.getByText(/^Embeddings: .* · on your Row-Bot server at PikaPods$/),
   ).toBeVisible();
   shown.view.unmount();
   shown.owner.dispose();
+});
+
+it("names the person's own server before anything is sent to it, never the cloud", async () => {
+  const f = fixture();
+  f.controller.reviewDocumentProcessing.mockImplementationOnce(
+    async (conversation_id, batch_id) => ({
+      ...(await fixture().controller.reviewDocumentProcessing(
+        conversation_id,
+        batch_id,
+        'row-revision',
+      )),
+      chat: {
+        provider_id: 'custom_openai_rack',
+        model_ref: 'model:custom_openai_rack:qwen3.8',
+        execution_location: 'remote',
+        connection: 'Rack server',
+      },
+    }),
+  );
+  render(<DocumentProcessingPanel owner={f.owner} />);
+  expect(
+    await screen.findByText('Chat model: qwen3.8 · through Rack server'),
+  ).toBeVisible();
+  expect(
+    screen.getByText(
+      /^Processing sends the content of these documents to Rack server\./,
+    ),
+  ).toBeVisible();
+  expect(screen.queryByText(/cloud/)).not.toBeInTheDocument();
+  f.owner.dispose();
 });
 
 const queued = (patch: Partial<DocumentQueueItem>): DocumentQueuePage => ({
