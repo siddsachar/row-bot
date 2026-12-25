@@ -964,8 +964,13 @@ test('a long error in a Settings row leaves its description readable', async ({
     [390, 844],
   ] as const) {
     await page.setViewportSize({ width, height });
-    const text = await row.locator('.settings-row-text').boundingBox();
-    expect(text!.width).toBeGreaterThan(240);
+    // The page changes to its phone layout just after the resize.
+    await expect
+      .poll(async () => {
+        const text = await row.locator('.settings-row-text').boundingBox();
+        return text!.width;
+      })
+      .toBeGreaterThan(240);
     await assertNoOverflow(page);
     for (const colorScheme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme });
