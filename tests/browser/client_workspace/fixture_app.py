@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import json
 import base64
 import functools
@@ -1720,6 +1721,25 @@ class _S3Capture:
         recordings.finished(self.record, reason, self.path)
 
 
+@_contextlib.contextmanager
+def _s3_disk_full(thread: str):
+    """Saving a file to *thread* fails as on a full disk; other chats save as ever."""
+    from row_bot.application import attachments
+
+    real = attachments.register_attachment
+
+    def full(conversation, *args, **fields):
+        if conversation == thread:
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return real(conversation, *args, **fields)
+
+    attachments.register_attachment = full
+    try:
+        yield
+    finally:
+        attachments.register_attachment = real
+
+
 def _s3_steps(thread: str, identity: str, steps):
     """Each scripted step: its call, then its result (with any media), as the real tool wrapper saves them."""
     from row_bot.threads import append_checkpoint_messages
@@ -1806,7 +1826,9 @@ def _s3_stream(text: str, config: dict):
         else:  # Recording Row-Bot's browser.
             # "... ends with the reply": the turn ends without stopping it, and the agent's turn seam stops it;
             # "... no change": stopped as the recorder stops one after 10 minutes of the same page (5.6).
-            ended = "turn" if "ends with the reply" in text else "idle" if "no change" in text else ""
+            # "unsaved ...": its video can't be saved to the chat as the turn ends (the disk is full), so it's kept.
+            ended = ("turn" if "ends with the reply" in text or "unsaved" in text else
+                     "idle" if "no change" in text else "")
 
             def start():
                 record = recordings.start(thread, "browser", max_minutes=None, turn=call["generation_id"],
@@ -1828,7 +1850,9 @@ def _s3_stream(text: str, config: dict):
             if ended == "idle":
                 recordings.stop(made[0].recording_id, by="idle")
             else:
-                recordings.end_turn(thread, call["generation_id"])
+                with _s3_disk_full(thread) if "unsaved" in text else _contextlib.nullcontext():
+                    recordings.end_turn(thread, call["generation_id"])
+                    recordings.wait(made[0], 10)
             recordings.wait(made[0], 10)
         yield from _natural_final(call, thread, final, "s3")
     finally:
