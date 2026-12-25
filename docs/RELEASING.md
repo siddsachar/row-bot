@@ -26,7 +26,13 @@ Row-Bot uses semantic versioning:
   on Linux, Windows and macOS, the browser nightly set at desktop and phone
   width, and a Linux package build and install smoke.
   Weekly (or `weekly: true` on a manual run): Installer Verify on Windows and
-  macOS and the browser smoke on Firefox and WebKit.
+  macOS and the browser smoke on Firefox and WebKit. A manual run on a branch
+  can leave parts out (`without_linux`, `without_windows`, `without_macos`,
+  `without_browser`, `without_package`), for example
+  `gh workflow run nightly.yml --ref <branch> -f without_macos=true`. It is
+  then called "Nightly, in part", and the release gate doesn't count it.
+  Changes to deleting or moving files, installers and other OS-sensitive code
+  keep Windows and macOS.
 - **Pull requests that touch the image, and every release** (`container.yml`):
   native `linux/amd64` and `linux/arm64` images, each smoked in the Compose
   shape (`scripts/smoke_docker_server.py`) and as a hosting service runs it
@@ -206,8 +212,8 @@ Node 24.15.0, `npm ci --ignore-scripts`), and the build scripts stage it into
    `/readyz` and `/`, which must redirect to the React client at `/app-v2/`.
 8. Open the release-prep PR, merge it once `CI / ci-ok` passes, and wait for CI
    on the merge commit. To avoid running the nightly suite inside the release,
-   dispatch `gh workflow run nightly.yml --ref main` on that commit first (or
-   wait for the scheduled run).
+   dispatch `gh workflow run nightly.yml --ref main` on that commit first, with
+   every part (or wait for the scheduled run).
 
 ### Sign the app catalog
 

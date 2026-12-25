@@ -140,6 +140,19 @@ def test_the_nightlys_installer_calls_and_a_run_by_hand_never_share_a_concurrenc
     assert len({*groups, by_hand}) == 3
 
 
+def test_a_nightly_leaves_a_part_out_only_when_a_person_asks() -> None:
+    """The daily run and a release's set no input: a part asked for by name would silently not run there."""
+    nightly = _load(Path(".github/workflows/nightly.yml"))
+    inputs = nightly["on"]["workflow_dispatch"]["inputs"]
+    leave_out = {name for name in inputs if name.startswith("without_")}
+    daily = [str(job["if"]) for job in nightly["jobs"].values() if "schedule != " in str(job["if"])]
+
+    assert all(inputs[name]["default"] == "false" for name in inputs)
+    assert {re.search(r"&& !inputs\.(\w+) }}$", condition)[1] for condition in daily} == leave_out
+    assert not nightly["on"]["workflow_call"]
+    assert "with" not in _load(Path(".github/workflows/release.yml"))["jobs"]["nightly"]
+
+
 def test_browser_evidence_is_kept_when_a_run_fails_or_is_cancelled_at_its_limit() -> None:
     """A weekly engine job cancelled at its time limit left no record of which specs ran (L4F)."""
     uploads = [step for name in ("ci.yml", "nightly.yml")
