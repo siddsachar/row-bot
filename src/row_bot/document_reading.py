@@ -5,19 +5,22 @@ instant. ``deep_read`` reads every section against one question with the chat's 
 keeps notes only where a section helps, and returns the notes: the chat's model answers from them. Notes too long
 to return are condensed first.
 
-A stop keeps the notes made so far (``chat_document_reads`` in threads.db, removed with the chat), so asking the
-same question again carries on. On a cloud model the first full read of a document in a chat asks once, with the
-number of reads: it sends the whole text and may cost money. On a local model it runs as any turn does.
+A stop keeps the notes made so far (``chat_document_reads`` in threads.db, removed with the chat or the document),
+so asking the same question again carries on. A model that isn't on this computer asks once per chat, document and
+model, with the number of reads: it is sent the whole text, and a cloud model may cost money. One on this computer
+runs as any turn does.
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import closing
 from dataclasses import dataclass
+from pathlib import Path
 
 
 logger = logging.getLogger(__name__)
@@ -58,6 +61,14 @@ NOTES:
 {notes}
 
 Merged notes:"""
+
+
+class _Stopped(Exception):
+    """The person pressed Stop: what is read stays read."""
+
+
+class _Removed(Exception):
+    """The document was removed from Knowledge while it was being read."""
 
 
 @dataclass(frozen=True)
@@ -109,14 +120,21 @@ def find(name: str, document_ids: frozenset[str] | None) -> Found:
 
 
 def outline(document: Choice) -> str:
-    """The document's summary and its sections, a few lines each, from what Row-Bot saved when it read it."""
+    """The document's summary and its sections, a few lines each, from what Row-Bot saved when it read it.
+
+    The summary is a memory, so it is left out while memory is off; the sections are the document's own notes."""
+    from row_bot import memory_switch
     from row_bot.knowledge_views import read_document_detail
 
     detail = read_document_detail(document.id, limit=100)
     lines = [f"Outline of {document.name}."]
-    if detail.summary:
-        lines += ["", "Summary:", detail.summary]
-    cursor, room, shown = None, OUTLINE_CHARS - len(detail.summary), 0
+    summary = detail.summary
+    if summary and (off := memory_switch.off_this_turn()):
+        summary = ""
+        lines += ["", f"Its summary is a memory, so it is left out. {off}"]
+    if summary:
+        lines += ["", "Summary:", summary]
+    cursor, room, shown = None, OUTLINE_CHARS - len(summary), 0
     page = detail.sections
     while page.items and room > 0:
         if not shown:
@@ -180,7 +198,19 @@ def _connect() -> sqlite3.Connection:
     from row_bot import threads
 
     threads._ensure_thread_db()  # noqa: SLF001
-    return sqlite3.connect(threads.DB_PATH, timeout=30)
+    conn = sqlite3.connect(threads.DB_PATH, timeout=30)
+    conn.execute("PRAGMA secure_delete=ON")  # Notes that go take their words along.
+    return conn
+
+
+def _in_knowledge() -> set[str]:
+    """The documents that can be read now. A list that can't be read raises: nothing is taken for removed by it."""
+    from row_bot import document_index
+
+    path = document_index.DOCUMENT_INDEX_DIR / document_index.CORPUS_MANIFEST_NAME
+    if not path.exists():
+        return set()
+    return {str(item["document_id"]) for item in json.loads(path.read_text(encoding="utf-8"))["documents"]}
 
 
 def _saved(thread_id: str, document_id: str, read_key: str) -> dict[int, str]:
@@ -193,8 +223,23 @@ def _saved(thread_id: str, document_id: str, read_key: str) -> dict[int, str]:
 
 
 def _save(thread_id: str, document_id: str, read_key: str, section: int, notes: str) -> None:
-    if not thread_id:
-        return
+    """Keep one section's notes. Raises ``_Removed`` once the document is gone: a removal deletes its rows under the
+    same lock, so none is written after it."""
+    from row_bot import documents
+
+    with documents._removal_lock:  # noqa: SLF001
+        try:
+            there = document_id in _in_knowledge()
+        except (OSError, ValueError, KeyError, TypeError):
+            logger.debug("The document list can't be read now; this section's notes aren't kept", exc_info=True)
+            return
+        if not there:
+            raise _Removed
+        if thread_id:
+            _insert(thread_id, document_id, read_key, section, notes)
+
+
+def _insert(thread_id: str, document_id: str, read_key: str, section: int, notes: str) -> None:
     with closing(_connect()) as conn, conn:
         # Never for a chat deleted while it was read.
         conn.execute("INSERT OR REPLACE INTO chat_document_reads (thread_id, document_id, read_key, section, notes) "
@@ -210,36 +255,82 @@ def _forget(thread_id: str, document_id: str, read_key: str) -> None:
                      (thread_id, document_id, read_key))
 
 
+def forget_document(document_id: str) -> None:
+    """Delete what every chat keeps of a document that is being removed."""
+    _forget_where(lambda kept: kept & {document_id})
+
+
+def forget_removed() -> None:
+    """Delete what chats keep of documents that are gone: 5.5 removes a document without knowing of these."""
+    from row_bot import documents
+
+    with documents._removal_lock:  # noqa: SLF001
+        _forget_where(lambda kept: kept - _in_knowledge() if kept else kept)
+
+
+def _forget_where(gone: Callable[[set[str]], set[str]]) -> None:
+    from row_bot import threads
+
+    if not Path(threads.DB_PATH).is_file():
+        return
+    with closing(_connect()) as conn, conn:
+        kept = {str(row[0]) for row in conn.execute("SELECT DISTINCT document_id FROM chat_document_reads")}
+        conn.executemany("DELETE FROM chat_document_reads WHERE document_id = ?", [(item,) for item in gone(kept)])
+
+
 # ── Reading all of it ────────────────────────────────────────────────────────
 
 
-def _reader() -> tuple[str, bool, int | None]:
-    """The chat's model, whether it runs on this computer, and how much it takes in."""
+@dataclass(frozen=True)
+class _Reader:
+    """The chat's model: where it runs (``where_it_runs``), the person's name for a server of theirs, and how much
+    it takes in."""
+
+    model_ref: str
+    where: str
+    connection: str = ""
+    usable: int | None = None
+
+
+def _reader() -> _Reader:
     from row_bot.models import get_context_policy
-    from row_bot.providers.background import _is_local, background_model_ref
+    from row_bot.providers.background import background_model_ref
+    from row_bot.providers.resolution import resolve_provider_config, where_it_runs
 
     model_ref = background_model_ref(PURPOSE)
-    local = _is_local(model_ref)
-    if not local:
-        try:
-            from row_bot.providers.resolution import resolve_provider_config
-
-            local = resolve_provider_config(model_ref, allow_legacy_local=True).execution_location == "local"
-        except Exception:
-            logger.debug("Couldn't tell where the reading model runs; asking as for the cloud", exc_info=True)
+    where, connection = "unknown", ""
+    try:
+        resolved = resolve_provider_config(model_ref, allow_legacy_local=True)
+        where, connection = where_it_runs(resolved), str(resolved.provider_display_name or "")[:128]
+    except Exception:
+        logger.debug("Couldn't tell where the reading model runs; the person is asked", exc_info=True)
     try:
         usable = get_context_policy(model_ref, allow_probe=False).usable_input_tokens
     except Exception:
         usable = None
-    return model_ref, local, usable
+    return _Reader(model_ref, where, connection, usable)
 
 
 def _ask(prompt: str) -> str:
+    """One reply of the reading model. A Stop raises ``_Stopped``, whether the call ended by an error or with what it
+    had so far: a cut-off reply is never kept as a section's notes."""
     from langchain_core.messages import HumanMessage
 
     from row_bot.providers.background import invoke_background
 
-    return invoke_background(PURPOSE, [HumanMessage(content=prompt)]).strip()
+    if _stopped():
+        raise _Stopped
+    try:
+        reply = invoke_background(PURPOSE, [HumanMessage(content=prompt)]).strip()
+    except InterruptedError as exc:
+        raise _Stopped from exc
+    except Exception as exc:
+        if _stopped():
+            raise _Stopped from exc
+        raise
+    if _stopped():
+        raise _Stopped
+    return reply
 
 
 def _progress(done: int, total: int) -> None:
@@ -260,35 +351,51 @@ def _stopped() -> bool:
     return scope is not None and scope.is_cancelled()
 
 
-def _refusal(document: Choice, reads: int, model_ref: str, thread_id: str) -> str | None:
-    """Ask once a chat before a cloud model reads this document in full; None when it may."""
-    if thread_id and _saved(thread_id, document.id, "allowed"):
+def _key(*parts: object) -> str:
+    return hashlib.sha256("\0".join(map(str, parts)).encode("utf-8")).hexdigest()
+
+
+def _refusal(document: Choice, reads: int, reader: _Reader, thread_id: str) -> str | None:
+    """Ask before a model that isn't on this computer reads this document in full, once a chat for each model; None
+    when it may."""
+    allowed = _key("allowed", reader.model_ref, reader.where)
+    if thread_id and _saved(thread_id, document.id, allowed):
         return None
     from row_bot.providers.selection import parse_model_ref
     from row_bot.tools.approval_gate import approval_check
 
-    parsed = parse_model_ref(model_ref)
-    model = parsed[1] if parsed else model_ref
+    parsed = parse_model_ref(reader.model_ref)
+    model = parsed[1] if parsed else reader.model_ref
+    if reader.where == "cloud":
+        there, what = " in the cloud", "It sends the document's text there and may cost money."
+        risk = "sends a whole document to a cloud model, which may cost money"
+    elif reader.where == "remote":
+        there, what = "", (f"It sends the document's text to {reader.connection or 'a server'}, which isn't on this "
+                           "computer.")
+        risk = "sends a whole document to a model that isn't on this computer"
+    else:
+        there, what = "", "It sends the document's text to that model, and Row-Bot doesn't know where it runs."
+        risk = "sends a whole document to a model, and where it runs isn't known"
     refusal, _line = approval_check(
         {
             "tool": "documents",
             "label": "Read a whole document",
-            "description": f"Read all of {document.name} with {model} in the cloud: about {reads} "
-                           f"read{'' if reads == 1 else 's'}. It sends the document's text there and may cost money.",
+            "description": f"Read all of {document.name} with {model}{there}: about {reads} "
+                           f"read{'' if reads == 1 else 's'}. {what}",
             "args": {"document": document.name, "reads": reads, "model": model},
         },
-        risks=("sends a whole document to a cloud model, which may cost money",),
+        risks=(risk,),
         cancelled_message=(f"The person said no to reading all of {document.name}. Use search or outline, or answer "
                            "with what you have."),
     )
     if refusal is None:
-        _save(thread_id, document.id, "allowed", 0, "")
+        _save(thread_id, document.id, allowed, 0, "")
     return refusal
 
 
 def _condensed(question: str, notes: list[str]) -> list[str]:
     """Notes short enough to return together, merged a group at a time in the document's order."""
-    while sum(map(len, notes)) > NOTES_CHARS and not _stopped():
+    while sum(map(len, notes)) > NOTES_CHARS:
         groups: list[list[str]] = [[]]
         for note in notes:
             if groups[-1] and sum(map(len, groups[-1])) + len(note) > NOTES_CHARS:
@@ -303,42 +410,50 @@ def _condensed(question: str, notes: list[str]) -> list[str]:
 
 def deep_read(question: str, document: Choice, *, thread_id: str = "") -> str:
     """Read every section of *document* for *question*; the notes to answer from."""
+    try:
+        return _read_all(question, document, thread_id)
+    except _Removed:
+        return f"{document.name} was removed from Knowledge while it was being read, so nothing of it was kept."
+
+
+def _read_all(question: str, document: Choice, thread_id: str) -> str:
     from row_bot.document_extraction import map_window_for
 
-    model_ref, local, usable = _reader()
-    window, overlap = map_window_for(usable)
+    reader = _reader()
+    window, overlap = map_window_for(reader.usable)
     sections = _sections(document, window, overlap)
     if not sections:
         return f"Row-Bot couldn't read the text of {document.name}. Nothing was read."
     cut = len(sections) > MAX_SECTIONS
     sections = sections[:MAX_SECTIONS]
     total = len(sections)
-    if not local:
-        refusal = _refusal(document, total, model_ref, thread_id)
+    if reader.where != "local":
+        refusal = _refusal(document, total, reader, thread_id)
         if refusal is not None:
             return refusal
-    read_key = hashlib.sha256(f"{question.strip()}\0{model_ref}\0{window}\0{total}".encode("utf-8")).hexdigest()
+    read_key = _key(question.strip(), reader.model_ref, window, total)
     notes = _saved(thread_id, document.id, read_key)
-    for index, text in enumerate(sections):
-        if index in notes:
-            continue
-        if _stopped():
-            return (f"Stopped after {len(notes)} of {total} sections of {document.name}. The notes are kept: the "
-                    "same question carries on from there.")
-        _progress(index + 1, total)
-        found = _ask(_MAP_PROMPT.format(question=question.strip(), name=document.name, number=index + 1, total=total,
-                                        text=text, nothing=_NOTHING))
-        if found.strip(" .*\"'").upper() == _NOTHING:
-            found = ""
-        notes[index] = found
-        _save(thread_id, document.id, read_key, index, found)
-    kept = [f"[Section {index + 1}]\n{notes[index]}" for index in range(total) if notes.get(index)]
+    try:
+        for index, text in enumerate(sections):
+            if index in notes:
+                continue
+            _progress(index + 1, total)
+            found = _ask(_MAP_PROMPT.format(question=question.strip(), name=document.name, number=index + 1,
+                                            total=total, text=text, nothing=_NOTHING))
+            if found.strip(" .*\"'").upper() == _NOTHING:
+                found = ""
+            _save(thread_id, document.id, read_key, index, found)
+            notes[index] = found
+        kept = [f"[Section {index + 1}]\n{notes[index]}" for index in range(total) if notes.get(index)]
+        body = "\n\n".join(_condensed(question, kept))
+    except _Stopped:
+        return (f"Stopped after {len(notes)} of {total} sections of {document.name}. The notes are kept: the same "
+                "question carries on from there.")
     whole = (f"the first {total} sections of {document.name} (it is longer)" if cut
              else f"all {total} sections of {document.name}" if total > 1 else f"all of {document.name}")
     if not kept:
         _forget(thread_id, document.id, read_key)
         return f"Read {whole}: nothing in it answers this question.\n\nSOURCE_URL: {document.name}"
-    body = "\n\n".join(_condensed(question, kept))
     if len(body) > 2 * NOTES_CHARS:
         body = body[: 2 * NOTES_CHARS].rsplit("\n", 1)[0] + "\n(More notes were left out: ask about one part.)"
     _forget(thread_id, document.id, read_key)
@@ -355,4 +470,4 @@ def names_line(found: Found, *, asked: str = "") -> str:
     return f"{lead} Documents here: {listed}."
 
 
-__all__ = ["Choice", "Found", "deep_read", "find", "names_line", "outline"]
+__all__ = ["Choice", "Found", "deep_read", "find", "forget_document", "forget_removed", "names_line", "outline"]

@@ -280,9 +280,9 @@ Row-Bot answers in one of three ways, and picks by your question:
 
 - **A passage**: "What does the lease say about pets?" searches the documents and answers from the closest passages.
 - **What it's about**: "What does this book cover?" uses the summary and sections Row-Bot wrote when it read the document.
-- **All of it**: "List every deadline in the contract" reads the whole document for your question, one section after another, and says which one it's on (**Reading section 12 of 41**). **Stop** keeps what it has found: ask the same question again to carry on. This takes a while with a model on this computer. With a cloud model, Row-Bot asks once in each chat before it reads a document, with the number of reads, because the whole text goes to the provider and may cost money. **Hands-off** doesn't ask.
+- **All of it**: "List every deadline in the contract" reads the whole document for your question, one section after another, and says which one it's on (**Reading section 12 of 41**). **Stop** keeps what it has found: ask the same question again to carry on. This takes a while with a model on this computer. If the model isn't on this computer, Row-Bot asks before it reads, with the number of reads, because the whole text goes there. With a cloud model that may cost money. It asks once for each chat, document and model. **Hands-off** doesn't ask.
 
-Reading all of a document saves nothing to memory, so it also works while **Remember and recall** is off. If you stop it, what it has found so far is kept with the chat until the read is finished or you delete the chat.
+Reading all of a document saves nothing to memory, so it also works while **Remember and recall** is off. What a document is about then comes from its sections only, because its summary is one of Row-Bot's memories. If you stop a read, what it has found so far is kept with the chat until the read is finished, or you delete the chat or remove the document.
 
 ## Context And Usage
 

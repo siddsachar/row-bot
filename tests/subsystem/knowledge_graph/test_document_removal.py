@@ -85,6 +85,24 @@ def test_complete_removal_deletes_its_index_and_keeps_the_document_copies(stack)
     assert docs.remove_document_details(doc["job"].id, removal_id=result["removal_id"]) == result
 
 
+def test_removal_deletes_what_chats_keep_of_the_document(stack, tmp_path, reload_for_data_dir):
+    """A chat keeps the notes of a full read that was stopped, and the yes to one (document_reading.py)."""
+    (threads,) = reload_for_data_dir(tmp_path / "data", "row_bot.threads")
+    (reading,) = reload_for_data_dir(tmp_path / "data", "row_bot.document_reading")
+    doc, other = document(stack), document(stack, "other.txt")
+    chat = threads.create_thread("Ask", seed_default_skills=False)
+    for each in (doc, other):
+        reading._save(chat, each["job"].id, "key", 0, "Rent is due in March.")
+
+    result = stack["docs"].remove_document_details(doc["job"].id)
+
+    assert result["status"] == "complete", result["failures"]
+    with sqlite3.connect(threads.DB_PATH) as conn:
+        kept = conn.execute("SELECT document_id FROM chat_document_reads").fetchall()
+    conn.close()
+    assert kept == [(other["job"].id,)]
+
+
 def test_a_removed_document_is_no_longer_being_added(stack):
     """S5 (5.5.1 real-user test): after Removal complete, Being added still listed the document as Completed."""
     from row_bot.application.document_job_commands import read_document_queue
