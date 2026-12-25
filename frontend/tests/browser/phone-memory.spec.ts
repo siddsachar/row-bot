@@ -482,6 +482,11 @@ for (const phone of PHONES)
         await bothLooks(page, info, `phone-memory-graph-large-${width}`);
         await tapPath(page, ['Show more']);
         await expect(count).toContainText('Showing 300 of 6,500 memories');
+        // The new memories spread out from the ones they link to first.
+        await expect(page.locator('.knowledge-network-shell')).toHaveAttribute(
+          'data-layout',
+          'settling',
+        );
         await expect(settled).toBeVisible({ timeout: 30_000 });
         await bothLooks(page, info, `phone-memory-graph-large-more-${width}`);
         // Every loaded memory is drawn: the next tap reads more of the library.
