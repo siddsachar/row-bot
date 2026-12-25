@@ -643,6 +643,89 @@ it('a storyboard with all its footage is made from the panel, and its scenes are
   expect(await screen.findByText('Voicing')).toBeVisible();
 });
 
+const ask = {
+  company: 'ElevenLabs',
+  voice: 'George',
+  characters: 1312,
+  scenes: 2,
+  covers: 2624,
+  others: false,
+};
+
+it('asks before a film’s words go to ElevenLabs, and closing the question sends nothing', async () => {
+  const waiting = view({
+    number: 21,
+    latest: 21,
+    status: 'draft',
+    edit: null,
+    voice_ask: ask,
+  });
+  const { controller } = setup(waiting);
+  controller.makeVideoProject = vi.fn(async () => view({ status: 'voicing' }));
+  await userEvent.click(
+    await screen.findByRole('button', { name: 'Make video' }),
+  );
+  const question = await screen.findByRole('dialog', {
+    name: 'Send the words to ElevenLabs?',
+  });
+  expect(question).toHaveAccessibleDescription(
+    'George, your ElevenLabs voice, will say 2 scenes. 1,312 characters go to ElevenLabs and use your ElevenLabs credits.',
+  );
+  await userEvent.click(
+    within(question).getByRole('button', { name: 'Close dialog' }),
+  );
+  expect(controller.makeVideoProject).not.toHaveBeenCalled();
+
+  await userEvent.click(screen.getByRole('button', { name: 'Make video' }));
+  await userEvent.click(
+    await screen.findByRole('button', { name: 'Send and make' }),
+  );
+  expect(controller.makeVideoProject).toHaveBeenCalledWith('vid-1a2b3c4d', {
+    voice: 'cloud',
+    characters: 1312,
+  });
+});
+
+it('asks at once when a change to a made film waits for that yes, with Row-Bot’s own voice as the other way on', async () => {
+  const { controller } = setup(view({ number: 22, latest: 22 }));
+  controller.restoreVideoProject = vi.fn(async () =>
+    view({
+      number: 23,
+      latest: 23,
+      status: 'draft',
+      edit: null,
+      voice_ask: ask,
+    }),
+  );
+  controller.makeVideoProject = vi.fn(async () => view({ status: 'voicing' }));
+  await userEvent.click(
+    await screen.findByRole('button', { name: 'Back to the version before' }),
+  );
+  await userEvent.click(
+    await screen.findByRole('button', { name: 'Use Row-Bot’s voice' }),
+  );
+  expect(controller.makeVideoProject).toHaveBeenCalledWith('vid-1a2b3c4d', {
+    voice: 'own',
+  });
+});
+
+it('a film that failed says why and can be tried again', async () => {
+  const { controller } = setup(
+    view({
+      number: 24,
+      latest: 24,
+      status: 'failed',
+      edit: null,
+      problem:
+        'Your ElevenLabs account doesn’t have enough credits left for this.',
+    }),
+  );
+  controller.makeVideoProject = vi.fn(async () => view({ status: 'voicing' }));
+  expect(await screen.findByText(/enough credits left/)).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  expect(controller.makeVideoProject).toHaveBeenCalledWith('vid-1a2b3c4d');
+});
+
 function dialogue(): VideoProjectView {
   const made = view({
     number: 9,

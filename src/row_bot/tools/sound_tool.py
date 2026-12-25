@@ -1,4 +1,5 @@
-"""Voice files, music and transcripts for video work (5.3.1 B), all made on this computer.
+"""Voice files, music and transcripts for video work (5.3.1 B), made on this computer. Only the words of a voice file
+may leave it: to ElevenLabs, when the person chose it in Settings › Voice, and after they agreed (5.6).
 
 Each result is saved in the chat's files under its name, so the video tools and send_file use it by that name.
 """
@@ -60,8 +61,9 @@ def _name(value: str, default: str, suffix: str) -> str:
 class _SpeakInput(BaseModel):
     text: str = Field(description="The words to say, all of them (a scene's line or a whole script).")
     name: str = Field(default="", description="The voice file's name, e.g. scene-1.")
-    voice: str = Field(default="", description="A Row-Bot voice id (empty: the one in Settings › Voice).")
-    speed: float = Field(default=0.0, description="0.9 to 1.5; 0 keeps the saved speed. Never slow a voice to "
+    voice: str = Field(default="", description="One of Row-Bot's own voices, on this computer, e.g. af_heart (empty: "
+                                                "the one in Settings › Voice).")
+    speed: float = Field(default=0.0, description="0.9 to 1.5 (ElevenLabs: 1.2 at most); 0 keeps the saved speed. Never slow a voice to "
                                                 "fill time: write more words or cut the video shorter.")
     pronunciations: dict[str, str] = Field(
         default_factory=dict, description='How to say words, e.g. {"Qwen": "Kwen"}: only the voice hears them; '
@@ -366,7 +368,8 @@ class SoundTool(BaseTool):
         return [
             StructuredTool.from_function(
                 func=_speak, name="speak", args_schema=_SpeakInput,
-                description="Make a voice file of text in Row-Bot's local voice (all of it). Returns its length."),
+                description="Make a voice file of text (all of it) in the voice chosen in Settings › Voice: Row-Bot's own, "
+                            "or ElevenLabs (asks before using credits). Returns its length."),
             StructuredTool.from_function(
                 func=_make_music, name="make_music", args_schema=_MusicInput,
                 description="Make original, royalty-free background music for a video's length and beats."),

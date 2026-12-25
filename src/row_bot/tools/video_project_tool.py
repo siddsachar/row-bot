@@ -79,7 +79,8 @@ class _VideoInput(BaseModel):
     voice_lines: bool | None = None
     aspect: Literal["", "16:9", "1:1", "9:16", "4:5"] | None = None
     brand: bool | None = Field(default=None, description="Use the brand kit (default true).")
-    voice: str | None = None
+    voice: str | None = Field(default=None, description="One of Row-Bot's own voices, e.g. af_heart; '' the kit's, "
+                                                        "else Settings'.")
     voice_speed: float | None = Field(default=None, description="0.9-1.25 (0: the kit's).")
     cast: dict[str, str] | None = Field(default=None, description='Voices the person chose, e.g. {"Maya": '
                                                                   '"bf_emma"}.')

@@ -239,11 +239,24 @@ For a video with several parts, such as a demo, a tutorial or a reel, Row-Bot ma
 
 ### Voice, Music And Transcripts
 
-Three tools make the pieces a video needs, on this computer, and save each in the chat's files by name, so a video edit or **Send to my phone** uses it.
+Three tools make the pieces a video needs and save each in the chat's files by name, so a video edit or **Send to my phone** uses it. They work on this computer. Only a voice file's words may leave it, when you choose ElevenLabs as the voice.
 
-- **Voice files** (`speak`): Row-Bot's local voice reads a script whole, never cut short like a spoken reply. Choose a voice and a speed, and say how to pronounce words (for example "Qwen" as "Kwen"). It needs the Kokoro voice from **Settings › Voice**.
+- **Voice files** (`speak`): the voice chosen in **Settings › Voice** reads a script whole, never cut short like a spoken reply. That is Kokoro, on this computer, unless you choose **ElevenLabs Flash** (see [Narration With ElevenLabs](#narration-with-elevenlabs)). Name another Kokoro voice or a speed, and say how to pronounce words (for example "Qwen" as "Kwen").
 - **Music** (`make_music`): original, royalty-free background music for a video's length, made on this computer from no samples. Pick a mood (calm, upbeat, focused or warm) and the moments it should build.
 - **Transcripts** (`transcribe`): local Whisper writes down what's said in a recording or a clip, with each line's time, and saves subtitles (`.srt`). It needs the Whisper model: Row-Bot asks to download it the first time, or install it in **Settings › Voice**. It doesn't need ffmpeg.
+
+### Narration With ElevenLabs
+
+With **ElevenLabs Flash** chosen under **Speak with** in **Settings › Voice** and your key saved, voice files and a video's lines use your ElevenLabs voice. The words go to ElevenLabs and use your ElevenLabs credits. Cartesia and Gemini voices don't make voice files or videos yet: those use Kokoro, on this computer.
+
+- **Row-Bot asks first.** The first time in each chat, under **Ask** and **Auto**, a card says how many characters go to ElevenLabs, in which voice and for what: one card for a whole video. Your yes covers the chat until about twice that many characters (at least 2,000) have gone; then it asks again. **Hands-off** runs it without asking, **Block** refuses it, and a workflow that would have to ask stops and says why. The result always says how many characters went.
+- **In the Video panel**, **Make video** asks the same thing. A change you save there is kept but not made until you answer.
+- **If you say no**, nothing is sent. Row-Bot can use one of its own voices instead, and never changes voice by itself.
+- **Nothing is paid for twice.** A line with the same words, voice and speed is reused in that chat, also after a restart. Exports in other shapes use the made video's own sound.
+- **If ElevenLabs can't finish**, Row-Bot says why: your key was refused, your credits ran out, the voice is gone, it's busy or you're offline. Lines already made are kept, so making the video again sends only the rest. ElevenLabs may use credits for a line that is cut off half way.
+- **Speed** goes up to 1.2×, the fastest ElevenLabs speaks; Row-Bot says so when you asked for more.
+- **Characters** in a video keep their own Kokoro voices. To narrate one video with Kokoro, choose a voice for it in the Video panel, or ask Row-Bot.
+- **Before you publish**, check your ElevenLabs plan. ElevenLabs says audio made on its free plan isn't for commercial use and needs "elevenlabs.io" or "11.ai" in the title, also if you upgrade later: see [ElevenLabs on publishing](https://elevenlabs.io/docs/help-center/legal/can-i-publish-the-content-i-generate-on-the-platform).
 
 ### ffmpeg
 

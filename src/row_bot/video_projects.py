@@ -1094,6 +1094,28 @@ def cloud_lines(project: Project, version: Version) -> CloudLines | None:
                       any(scene.speaker and scene.speaker in version.cast for scene in version.scenes))
 
 
+def voice_ask(project: Project, version: Version) -> CloudLines | None:
+    """What the person must agree to before *version* is made in the Video panel; None when nothing: no line goes to a
+    cloud voice, all are paid for, an earlier yes covers them, or it couldn't speak anyway (making it says why)."""
+    from row_bot import cloud_narration, sound
+
+    cloud = cloud_lines(project, version)
+    if (cloud is None or not cloud.characters
+            or cloud_narration.agreed(project.conversation_id, cloud.voice, cloud.characters)
+            or sound.cloud_problem(cloud.voice, [text for text, _speed in cloud.lines])):
+        return None
+    return cloud
+
+
+def _voice_ask_view(project: Project, version: Version) -> dict[str, Any] | None:
+    from row_bot import cloud_narration
+
+    asked = voice_ask(project, version)
+    return None if asked is None else {
+        "company": asked.voice.company, "voice": asked.voice.voice_name, "characters": asked.characters,
+        "scenes": len(asked.lines), "covers": cloud_narration.covers(asked.characters), "others": asked.others}
+
+
 def own_voice_lines(version: Version) -> bool:
     """Whether a line of *version* still to voice is said by one of Row-Bot's own voices, on this computer."""
     from row_bot import sound
@@ -1764,6 +1786,9 @@ def view(project: Project, number: int | None = None) -> dict[str, Any]:
         "brand": version.brand,
         "voice": version.voice,
         "voice_speed": version.voice_speed,
+        # What making it would send to the person's cloud voice, for their yes first (5.6); None nothing to ask.
+        "voice_ask": (_voice_ask_view(project, version) if _status(version, edit) in {"draft", "failed", "stopped"}
+                      else None),
         # Its look as it's made (C5): its own choices, else its recipe's.
         "recipe": version.recipe,
         "grade": finish.grade,

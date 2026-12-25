@@ -217,3 +217,48 @@ def test_the_chats_record_holds_no_words_or_key_and_goes_with_the_chat(chat):
     assert "private" not in kept and elevenlabs.KEY not in kept
     video_projects.delete_conversation(CHAT)
     assert not record.exists()
+
+
+def test_the_panel_saves_a_change_and_waits_for_the_persons_yes(chat, monkeypatch):
+    from row_bot import ffmpeg_runtime, video_projects
+    from row_bot.application import video_project_views as panel
+
+    monkeypatch.setattr(ffmpeg_runtime, "find", lambda: "ffmpeg")
+    project = video_projects.create(CHAT, "Plans", SCENES, by="row-bot")
+    asked = panel.read_video_project(project.project_id)["voice_ask"]
+    assert asked == {"company": "ElevenLabs", "voice": "George", "characters": 32, "scenes": 2, "covers": 2000,
+                     "others": False}
+    for refused in ({}, {"voice": "cloud", "characters": 31}):  # No yes, or one for less than would go.
+        with pytest.raises(panel.ProjectRefused, match="video_project_asks_voice"):
+            panel.make_video_project(project.project_id, **refused)
+    assert chat["eleven"].asked == [] and chat["started"] == []
+
+    assert panel.make_video_project(project.project_id, voice="cloud", characters=32)["voice_ask"] is None
+    made = _wait(project.project_id, 1)
+    assert len(chat["eleven"].asked) == 2
+    # A small change is covered by that yes: made at once. A much bigger one is saved and waits.
+    scenes = [{"scene_id": scene.scene_id, "source": scene.source, "line": scene.line} for scene in made.scenes]
+    scenes[0]["line"] = "Sign up first."
+    panel.change_video_project(project.project_id, {"base": 1, "scenes": scenes})
+    _wait(project.project_id, 2)
+    assert len(chat["eleven"].asked) == 3
+    scenes += [{"source": "pricing.mp4", "line": f"Scene {number}. " + "word " * 55} for number in range(8)]
+    waiting = panel.change_video_project(project.project_id, {"base": 2, "scenes": scenes})
+    assert (waiting["number"], waiting["status"], waiting["voice_ask"]["scenes"]) == (3, "draft", 8)
+    assert len(chat["eleven"].asked) == 3
+
+
+def test_the_panel_can_use_row_bots_own_voice_for_the_whole_film(chat, monkeypatch):
+    from row_bot import ffmpeg_runtime, sound, video_projects
+    from row_bot.application import video_project_views as panel
+    from row_bot.voice.cloud_tts import wav_bytes
+
+    monkeypatch.setattr(ffmpeg_runtime, "find", lambda: "ffmpeg")
+    monkeypatch.setattr(sound, "speak", lambda text, *, voice="", **_o: sound.Speech(wav_bytes(b"\0\0" * 24000), 1.0,
+                                                                                     voice))
+    project = video_projects.create(CHAT, "Plans", SCENES, by="row-bot")
+    view = panel.make_video_project(project.project_id, voice="own")
+    made = _wait(project.project_id, view["number"])
+    assert view["number"] == 2 and view["voice"] and view["voice_ask"] is None
+    assert {scene.voiced_as.split("@")[0] for scene in made.scenes} == {view["voice"]}
+    assert chat["eleven"].asked == [] and chat["cards"] == []
