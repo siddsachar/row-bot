@@ -2760,8 +2760,8 @@ export function VoiceSnapshotPanel({
                     <strong>SenseVoice Small</strong>
                   </span>
                   <small>
-                    About 940 MB download · Chinese, English, Japanese and
-                    Korean ·{' '}
+                    About 940 MB download from ModelScope · Chinese, English,
+                    Japanese and Korean ·{' '}
                     <a
                       href="https://modelscope.cn/models/iic/SenseVoiceSmall"
                       target="_blank"
@@ -2777,7 +2777,7 @@ export function VoiceSnapshotPanel({
                     field="sensevoice.install"
                     label="Install SenseVoice Small"
                     busyText="Downloading…"
-                    description="Downloads the Apache-2.0 SenseVoice Small model from ModelScope. No audio, prompts, or usage data are sent."
+                    description="Downloads the Apache-2.0 SenseVoice Small model from ModelScope, which sees your system's version and processor. No audio or prompts are sent."
                     presentation="icon"
                   />
                 </span>

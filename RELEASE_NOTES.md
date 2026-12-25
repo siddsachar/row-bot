@@ -69,6 +69,12 @@ one chat can run a whole project.
   and **Remove…** with **Also delete saved keys and data** deletes every earlier sign-in and key of that app. A
   sign-in still in use, or one you chose to keep, stays.
 
+### Privacy
+
+- **Model downloads no longer report usage.** From 4.7.1 to 5.5.2, some downloads, and Learning, told Hugging Face your
+  PyTorch version and which AI coding agent had started Row-Bot, if any. ModelScope got an ID that stayed the same on
+  your computer. None of this included your chats, files or memories.
+
 ---
 
 ## v5.5.2 - Buddy Shows Where Row-Bot Works, Computer Use That Really Types, And Easier Connections
