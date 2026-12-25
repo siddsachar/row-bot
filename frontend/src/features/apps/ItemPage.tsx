@@ -128,7 +128,9 @@ function settingValue(input: PlanInput) {
     return input.saved ? 'Saved in your system keychain' : 'Not added yet';
   if (input.format === 'boolean')
     return { true: 'Yes', false: 'No' }[input.default] ?? 'Not set';
-  return input.default || 'Not set';
+  // A choice reads as its list calls it ("EU"), not as the address part it stands for.
+  const named = input.choice_labels?.[input.choices.indexOf(input.default)];
+  return named || input.default || 'Not set';
 }
 
 /** The chat command for a skill, as the composer names it. */
