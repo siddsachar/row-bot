@@ -47,7 +47,8 @@ _MIN_MATCH_CHARS = 1_000  # a match with less room left than this is not shown
 _MARKER_ROOM = 80  # the two cut markers of one message
 _SEPARATOR = "\n\n---\n\n"
 # Said once per result, not in the tool's description: it costs nothing until a chat is named.
-_LINK_NOTE = "Each chat's name is a link that opens it; use it as it is to point the person to a chat."
+_LINK_NOTE = ("Each chat's name here is a link: when the person is looking for a chat, answer with it exactly as "
+              "written. When they only want what was said, leave it out.")
 _FENCE_SOURCE = "search_conversations"
 _FENCE_ROOM = len(fence(_FENCE_SOURCE, "", tuple(KNOWN_CATEGORIES)))  # the fence and its longest warning
 _FENCE_TAG = re.compile(r"</?\s*EXTERNAL_CONTENT\b[^>\n]*>?", re.IGNORECASE)  # as developer/project_notes.py
