@@ -157,6 +157,28 @@ def test_an_ordinary_failure_keeps_the_notes_too(chat) -> None:
     assert len(_kept()) == 2
 
 
+def test_a_full_read_in_an_incognito_chat_saves_no_memory_and_its_notes_go_with_the_chat(chat, monkeypatch) -> None:
+    from row_bot import cancellation, knowledge_graph, threads
+    from row_bot.providers.transports.cancellable_http import RequestStopped
+
+    _, reader, _ = chat
+    saved: list[object] = []
+    for name in ("save_entity", "update_entity", "add_relation"):
+        monkeypatch.setattr(knowledge_graph, name, lambda *args, **_: saved.append(args))
+    private = threads.create_thread("Private", seed_default_skills=False, incognito=True)
+    assert "March" in _call(private, query=QUESTION, mode="deep_read", document="Lease.pdf")
+    reader.prompts.clear()
+    scope = cancellation.CancellationScope()
+    _stop_at(reader, scope, 3, RequestStopped("execution_cancelled"))
+    with cancellation.use_cancellation_scope(scope):
+        _call(private, query=QUESTION, mode="deep_read", document="Lease.pdf")
+    assert saved == [] and _kept() == [(private, "doc-lease")] * 2
+
+    threads._delete_thread(private)
+
+    assert _kept() == [] and saved == []
+
+
 def test_a_document_removed_while_it_is_read_leaves_nothing_behind(chat, knowledge) -> None:
     from row_bot import document_reading
 
