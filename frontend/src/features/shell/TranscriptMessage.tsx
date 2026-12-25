@@ -72,6 +72,7 @@ import {
 } from './read-aloud';
 import TranscriptTrace, { type HeldTurn } from './TranscriptTrace';
 import { publicBlockText, TranscriptBlocks } from './TranscriptBlocks';
+import { chatLinksAsWords } from './chat-links';
 import { KEPT_OUT_TARGET } from './chat-parity-markdown';
 import {
   TranscriptCards,
@@ -635,7 +636,9 @@ export const TranscriptMessage = memo(function TranscriptMessage({
   useEffect(() => () => stopReading(speechOwner), [speechOwner]);
   async function copy() {
     try {
-      const result = await platform.writeClipboard(copyText || text);
+      const result = await platform.writeClipboard(
+        chatLinksAsWords(copyText || text, controller, conversationId),
+      );
       if (result.status !== 'ok') {
         setCopied(false);
         setError(copyUnavailableMessage());

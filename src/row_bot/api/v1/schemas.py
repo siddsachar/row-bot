@@ -11965,6 +11965,19 @@ class ConversationLinkView(WireModel):
     waiting: int = Field(default=0, ge=0)
 
 
+class LinkedChatName(WireModel):
+    """A chat an answer links to, as the chat it is read in may know it."""
+
+    id: OpaqueId
+    # "unknown" for an id that is no chat here and for one that chat may not see, an incognito one say: the same answer.
+    state: Literal["present", "deleted", "unknown"]
+    name: str = Field(max_length=256)
+
+
+class LinkedChatNames(WireModel):
+    items: list[LinkedChatName] = Field(max_length=20)
+
+
 class ConversationLinkPage(WireModel):
     schema_version: Literal[1] = 1
     items: list[ConversationLinkView] = Field(max_length=50)

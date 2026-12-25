@@ -78,6 +78,35 @@ test('a how-to links each setting to its row, cites its guide, and Row-Bot’s c
   await bothThemes(page, testInfo, 'self-chip-opened');
 });
 
+test('a chat Row-Bot found is a link with its own name that opens it, and nothing else is one', async ({
+  page,
+}, testInfo) => {
+  await newConversation(page);
+  await send(page, 'Which chat was the kitchen one? find a chat fixture');
+
+  const link = page.getByRole('link', {
+    name: 'Kitchen renovation, final plan',
+    exact: true,
+  });
+  const answer = page
+    .locator('.message-text')
+    .filter({ hasText: 'You planned it in' });
+  await expect(answer.locator('a')).toHaveCount(1);
+  await expect(answer).toContainText('Boat trip to Hven (deleted)');
+  await expect(answer).toContainText('the other one');
+  await expect(answer).toContainText('Approve everything');
+  await expect(answer).not.toContainText('Surprise party');
+  await assertNoOverflow(page);
+  await bothThemes(page, testInfo, 'chat-link-answer');
+
+  await link.click();
+  await expect(page).toHaveURL(/\/app-v2\/conversations\/[^/?#]+$/);
+  await expect(
+    page.getByRole('heading', { name: 'Kitchen renovation, final plan' }),
+  ).toBeVisible();
+  await bothThemes(page, testInfo, 'chat-link-opened');
+});
+
 test('a cited guide opens at once while the page is busy with background reads', async ({
   page,
 }) => {

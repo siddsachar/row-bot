@@ -122,7 +122,7 @@ MODELS = {name: getattr(schemas, name) for name in (
     "TalkStart", "TalkSnapshot", "TalkStarted", "VoiceTicket", "ReadAloudRequest", "RealtimeSnapshot", "RealtimeStart", "DefaultModelSnapshot",
     "FolderGrantClaim", "FolderGrantView", "DeckSetupOptions", "ArtifactSetupOptions", "ArtifactPreview", "ArtifactEditingState", "ArtifactLifecycleState", "WorkspaceInspector", "WorkspaceChanges",
     "WorkspaceDirectory", "WorkspaceFile", "WorkspaceDiff", "WorkspaceChangeSetPage", "WorkspaceChangeSetFiles", "DraftView", "DraftSave", "AnswerStateView", "AnswerStateChange", "SkillOfferPage", "SkillDraftRequest", "SkillDemoDraftRequest", "SkillTryResult", "VisualPageRequest", "VisualFrameRequest", "VisualFrame", "SurfaceDataRequest", "SurfaceData", "ProductView", "BoardPinRequest", "BoardView", "ProjectDefaults", "ProjectView", "ProjectList", "ProjectCreateRequest", "ProjectUpdateRequest", "ProjectMoveRequest", "ProjectMoveResult", "ProjectDeleteRequest", "ProjectDeleteResult", "ProjectRestoreResult", "ProjectDocument", "ProjectDocumentList", "ProjectDocumentsAddRequest", "ProjectDocumentUpdateRequest", "ConversationDocument", "ConversationDocuments", "ConversationDocumentsRequest", "ParentSteeringView", "ClientQueueView",
-    "ConversationLinkPage", "Notice", "NoticePage", "NoticeFrame", "LiveFrame")}
+    "ConversationLinkPage", "LinkedChatNames", "Notice", "NoticePage", "NoticeFrame", "LiveFrame")}
 
 # The protocol's WebSockets: path and what it carries. OpenAPI has no WebSocket
 # operation, so they are listed under its ``x-websockets`` extension; the contract
@@ -689,6 +689,7 @@ OPERATIONS = (
     ("get", "/conversations/{conversation_id}/steering", None, "ParentSteeringView"),
     ("get", "/conversations/{conversation_id}/queue", None, "ClientQueueView"),
     ("get", "/conversations/{conversation_id}/links", None, "ConversationLinkPage"),
+    ("get", "/conversations/{conversation_id}/linked-chats", None, "LinkedChatNames"),
     ("put", "/conversations/{conversation_id}/draft", "DraftSave", "DraftView"),
     ("get", "/conversations/{conversation_id}/answer-state", None, "AnswerStateView"),
     ("put", "/conversations/{conversation_id}/answer-state", "AnswerStateChange", "AnswerStateView"),
@@ -1144,6 +1145,9 @@ export const getQueue = (base: string, proof: SessionProof, conversation: string
 /** The conversations this one started or proposed, with their state (5.3.1 C). */
 export const getConversationLinks = (base: string, proof: SessionProof, conversation: string, signal?: AbortSignal): Promise<ConversationLinkPage> =>
   jsonRequest(base, `/conversations/${id(conversation)}/links`, 'ConversationLinkPage', proof, 'GET', undefined, undefined, signal);
+/** The names of the chats an answer in this one links to. */
+export const getLinkedChats = (base: string, proof: SessionProof, conversation: string, ids: string[], signal?: AbortSignal): Promise<LinkedChatNames> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/linked-chats` + query({ids: ids.join(',')}), 'LinkedChatNames', proof, 'GET', undefined, undefined, signal);
 /** Messages that have not been sent or discarded yet, oldest first, in one page. */
 export const getWaitingMessages = (base: string, proof: SessionProof, conversation: string, signal?: AbortSignal): Promise<ClientQueueView> =>
   jsonRequest(base, `/conversations/${id(conversation)}/queue` + query({waiting:'true',limit:256}), 'ClientQueueView', proof, 'GET', undefined, undefined, signal);
@@ -2838,6 +2842,8 @@ def outputs() -> dict[Path, str]:
                                 ("project", False, {"type": "string", "maxLength": 64})]
         elif suffix == "/monitor/logs":
             query_parameters = [("limit", False, {"type": "integer", "minimum": 1, "maximum": 200})]
+        elif suffix.endswith("/linked-chats"):
+            query_parameters = [("ids", True, {"type": "string", "minLength": 1, "maxLength": 2579})]
         elif suffix == "/guides/page":
             query_parameters = [("route", True, {"type": "string", "minLength": 1, "maxLength": 256})]
         elif "/content/" in suffix:

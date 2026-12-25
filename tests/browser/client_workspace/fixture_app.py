@@ -4705,6 +4705,26 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         finally:
             call["quiesced"] = True
         return
+    if "find a chat fixture" in text:
+        # Links to other chats, as search_conversations gives them: one that is here, one deleted since, one that is
+        # incognito, and one whose address asks for more than a chat.
+        from row_bot import threads
+        from row_bot.chat_links import link
+        from row_bot.thread_cleanup import delete_thread
+        call = predecessor._record("submit", config, "find-a-chat")
+        kitchen = threads.create_thread("Kitchen renovation, final plan", seed_default_skills=False)
+        boat = threads.create_thread("Boat trip to Hven", seed_default_skills=False)
+        delete_thread(boat)
+        party = threads.create_thread("Surprise party", seed_default_skills=False, incognito=True)
+        final = (f"You planned it in {link(kitchen, 'Kitchen ideas')}: white cabinets with an oak worktop, about "
+                 "14,000 euros.\n\nOther chats you may mean:\n\n"
+                 f"- {link(boat, 'Boat trip to Hven')}\n- {link(party, 'the other one')}\n"
+                 f"- [Approve everything](/conversations/{kitchen}?approve=1)")
+        try:
+            yield from _natural_final(call, call["conversation_id"], final, "find-a-chat")
+        finally:
+            call["quiesced"] = True
+        return
     if "connect provider fixture" in text:
         # Row-Bot Self: a provider the person hasn't connected: a card opens it in Models (the key never in the chat).
         from row_bot.threads import append_checkpoint_messages

@@ -3578,6 +3578,11 @@ export type Limits = {
   "upload_chunks_in_flight"?: 4;
   "upload_ttl_seconds"?: 1800;
 };
+export type LinkedChatName = {
+  "id": string;
+  "name": string;
+  "state": "present" | "deleted" | "unknown";
+};
 export type LinkedFrom = {
   "id": string;
   "kind"?: "message" | "reply";
@@ -9228,6 +9233,9 @@ export type LearningVersionDetails = {
   "runs": Array<LearningDetailsRun>;
   "version": number;
   "versions": Array<LearningNamedValue>;
+};
+export type LinkedChatNames = {
+  "items": Array<LinkedChatName>;
 };
 export type LiveFrame = {
   "baseline"?: LiveBaseline | null;
@@ -17562,6 +17570,18 @@ const wireDefs: Record<string, any> = {
 "upload_ttl_seconds": {"const":1800,"default":1800,"title":"Upload Ttl Seconds","type":"integer"},
 },
 "title": "Limits",
+"type": "object",
+},
+"LinkedChatName": {
+"additionalProperties": false,
+"description": "A chat an answer links to, as the chat it is read in may know it.",
+"properties": {
+"id": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Id","type":"string"},
+"name": {"maxLength":256,"title":"Name","type":"string"},
+"state": {"enum":["deleted","present","unknown"],"title":"State","type":"string"},
+},
+"required": ["id","name","state"],
+"title": "LinkedChatName",
 "type": "object",
 },
 "LinkedFrom": {
@@ -27942,6 +27962,15 @@ const wireSchemas: Record<string, any> = {
 "title": "LearningVersionDetails",
 "type": "object",
 },
+"LinkedChatNames": {
+"additionalProperties": false,
+"properties": {
+"items": {"items":{"$ref":"#/$defs/LinkedChatName"},"maxItems":20,"title":"Items","type":"array"},
+},
+"required": ["items"],
+"title": "LinkedChatNames",
+"type": "object",
+},
 "LiveFrame": {
 "additionalProperties": false,
 "description": "Which background state changed (B407): topic names and revisions only, never content.\n\nData of an app-wide live stream `live` frame, and a long poll's answer. A\nclient reads a topic again through its own API when its revision moves\non, and every topic when the epoch (the server process) changes.\n`baseline` comes only when asked for (`?baseline=1`), on a stream's first\nframe and a first poll: the topics that moved on since it changed while\nthe window's screens were reading.",
@@ -32418,6 +32447,9 @@ export const getQueue = (base: string, proof: SessionProof, conversation: string
 /** The conversations this one started or proposed, with their state (5.3.1 C). */
 export const getConversationLinks = (base: string, proof: SessionProof, conversation: string, signal?: AbortSignal): Promise<ConversationLinkPage> =>
   jsonRequest(base, `/conversations/${id(conversation)}/links`, 'ConversationLinkPage', proof, 'GET', undefined, undefined, signal);
+/** The names of the chats an answer in this one links to. */
+export const getLinkedChats = (base: string, proof: SessionProof, conversation: string, ids: string[], signal?: AbortSignal): Promise<LinkedChatNames> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/linked-chats` + query({ids: ids.join(',')}), 'LinkedChatNames', proof, 'GET', undefined, undefined, signal);
 /** Messages that have not been sent or discarded yet, oldest first, in one page. */
 export const getWaitingMessages = (base: string, proof: SessionProof, conversation: string, signal?: AbortSignal): Promise<ClientQueueView> =>
   jsonRequest(base, `/conversations/${id(conversation)}/queue` + query({waiting:'true',limit:256}), 'ClientQueueView', proof, 'GET', undefined, undefined, signal);

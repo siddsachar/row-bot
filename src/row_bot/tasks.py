@@ -3070,8 +3070,10 @@ def _deliver_to_channel(task: dict, text: str, *, validate: Callable[[], None] |
         written = sandbox_outbox.write(sandbox_outbox.label(str(channel)), "you", task["name"], text)
         return "delivered", sandbox_outbox.sent_line(written)
     try:
+        from row_bot.application.client_self import channel_words
         from row_bot.channels import registry as _ch_reg
         prefix = f"📋 {task['name']}\n\n"
+        text = channel_words(text)
         ch = _ch_reg.get(channel)
         if ch is None:
             raise RuntimeError(f"Unknown channel: {channel}")
@@ -3145,6 +3147,8 @@ def _deliver_to_channels(task: dict, text: str, *, validate: Callable[[], None] 
             delivered_to.append(sandbox_outbox.sent_line(written))
         return "delivered", "; ".join(delivered_to)
 
+    from row_bot.application.client_self import channel_words
+    text = channel_words(text)
     for ch in channels:
         try:
             # Resolve target per channel type

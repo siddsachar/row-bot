@@ -3431,6 +3431,9 @@ export class ClientController {
     this.query(() =>
       this.transport.conversationLinks?.(conversationId, signal),
     );
+  /** The names of the chats an answer in this one links to. */
+  linkedChats = (conversationId: string, ids: string[], signal?: AbortSignal) =>
+    this.query(() => this.transport.linkedChats?.(conversationId, ids, signal));
   /** Stop a chat that isn't the open one: read first, as its revision moves while it works. */
   stopOther = async (conversationId: string) => {
     const { revision } = await this.query(() =>

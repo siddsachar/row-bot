@@ -1200,6 +1200,12 @@ export interface ClientTransport {
     conversationId: string,
     signal?: AbortSignal,
   ): Promise<Wire.ConversationLinkPage>;
+  /** The names of the chats an answer in this one links to. */
+  linkedChats?(
+    conversationId: string,
+    ids: string[],
+    signal?: AbortSignal,
+  ): Promise<Wire.LinkedChatNames>;
   /** The person's ticks and sent choices on a chat's answer components (F3). */
   answerState?(
     conversationId: string,
