@@ -390,6 +390,37 @@ def test_a_sign_in_that_worked_but_could_not_record_it_still_lets_the_setup_go_o
     assert until_access(plan_id)["tools_digest"]
 
 
+def test_an_old_sign_in_that_stayed_behind_when_signing_in_again_is_gone_after_the_next_start(hosted, monkeypatch):
+    """Row-Bot stopped, or the keychain refused, right after the new sign-in was saved and before the old one was deleted."""
+    from row_bot.application import left_sign_ins
+    from row_bot.mcp_client import secret_migration
+    from row_bot.plugins import state
+    monkeypatch.setattr(state, "_environment_state_document", lambda: {})
+    hosted(dcr=True)
+
+    def sign_in(intent=""):
+        _, plan = api.read_item(owner_id="owner", item_id=item_id(), intent=intent)
+        plan_id = str(uuid4())
+        api.start_plan(context(), plan_id=plan_id, item_id=item_id(), intent=intent, digest=plan["digest"])
+        approve(until_waiting(plan_id))
+        signed_in(plan_id)
+        plans.cancel(context(), plan_id)
+        return config.read_saved_configuration().document["servers"]["Notes"]["auth"]["credential_ref"]
+
+    def refused(*_args):
+        raise secret_store.SecretStoreError("secure_storage_delete_failed")
+    old = sign_in()
+    with monkeypatch.context() as fault:
+        fault.setattr(auth, "delete_bound_credentials", refused)
+        new = sign_in("sign_in")
+    assert old != new and auth.read_credentials(old)["tokens"]
+    secret_migration.migrate()  # The next start: it first lets go of the settings each save replaced.
+    assert left_sign_ins.clear_replaced() == 1
+    with pytest.raises(auth.McpAuthError, match="mcp_sign_in_required"):
+        auth.read_credentials(old)
+    assert auth.read_credentials(new)["tokens"]
+
+
 def test_retry_ends_a_sign_in_whose_end_could_not_be_saved(hosted, monkeypatch):
     """B338: a sign-in that ended while its end couldn't be recorded stayed unfinished, and Retry never ended it
     while Row-Bot kept running."""

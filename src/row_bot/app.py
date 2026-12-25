@@ -1339,6 +1339,11 @@ async def _run_startup_sequence():
     _schedule_local_embedding_prewarm()
     _schedule_background_task(_prewarm_voice_background(), name="row-bot-voice-prewarm")
     _schedule_auto_start_channels(auto_start_channels)
+    try:
+        from row_bot.application.left_sign_ins import clear_replaced_in_background
+        clear_replaced_in_background()
+    except Exception as exc:
+        logger.warning("Replaced app sign-ins were not checked (%s)", type(exc).__name__)
     # What an app install cut short left on disk goes, in the background, once Row-Bot has been up a minute.
     try:
         from row_bot.mcp_client import package_leftovers
