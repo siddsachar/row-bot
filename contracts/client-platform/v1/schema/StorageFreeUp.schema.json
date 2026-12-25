@@ -171,7 +171,7 @@
       "items": {
         "$ref": "#/$defs/StorageRemovedCopy"
       },
-      "maxItems": 2000,
+      "maxItems": 500,
       "title": "Removed",
       "type": "array"
     },
@@ -184,6 +184,12 @@
       "default": 0,
       "minimum": 0,
       "title": "Removed Bytes",
+      "type": "integer"
+    },
+    "removed_count": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Removed Count",
       "type": "integer"
     },
     "sets_aside": {

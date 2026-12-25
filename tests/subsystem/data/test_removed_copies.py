@@ -356,6 +356,23 @@ def test_delete_the_copy_now_takes_one_or_all_and_says_so(kept):
     assert "2 copies of removed documents" in notes[-1]["description"]
 
 
+def test_a_remove_all_of_many_documents_is_listed_in_part_and_counted_and_deleted_whole(kept, monkeypatch):
+    from row_bot import removed_copies, storage_areas
+
+    service, _clock, _notes = kept
+    monkeypatch.setattr(storage_areas, "MOST_LISTED", 3)
+    sources = [_source(service, name=f"Note {number}.txt") for number in range(5)]
+    _sweep()
+    reads = []
+    library = removed_copies._library
+    monkeypatch.setattr(removed_copies, "_library", lambda removal="": reads.append(removal) or library(removal))
+    plan = storage_areas.free_up_plan(storage_areas.DOCUMENTS)
+    assert len(plan["removed"]) == 3 and plan["removed_count"] == 5 and plan["removed_bytes"] == 5 * 40
+    storage_areas.delete_removed(None)
+    assert not any(source.exists() for source in sources)
+    assert sorted(reads) == sorted(source.parent.name for source in sources), "each looks up its own removal only"
+
+
 def test_the_storage_area_counts_what_is_kept(kept):
     from row_bot import removed_copies, storage_areas
 

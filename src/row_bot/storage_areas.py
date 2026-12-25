@@ -154,6 +154,7 @@ AREAS: tuple[Area, ...] = (
     Area("duplicates", "Duplicate received files", "Second copies Row-Bot kept of files sent to you in chat apps.",
          "free_up", _duplicates),
 )
+MOST_LISTED = 500  # Removed documents, the first to go first; Delete all copies now takes every one.
 FREE_UP_AREAS = frozenset(area.area_id for area in AREAS if area.action == "free_up")
 
 
@@ -263,8 +264,8 @@ def _documents_plan(goes: list, size: int, *, outcome: str = "") -> dict:
                       "size_bytes": item.size, "deleted_on": item.deleted_on} for item in held],
             "held_bytes": sum(item.size for item in held),
             "removed": [{"copy_id": item.copy_id, "words": item.words, "size_bytes": item.size,
-                         "deleted_on": item.deleted_on} for item in removed],
-            "removed_bytes": sum(item.size for item in removed),
+                         "deleted_on": item.deleted_on} for item in removed[:MOST_LISTED]],
+            "removed_count": len(removed), "removed_bytes": sum(item.size for item in removed),
             "removed_before_update": any(item.before_update for item in removed), "outcome": outcome}
 
 

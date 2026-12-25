@@ -777,6 +777,7 @@ function DocumentCopies({
       {removed.length > 0 && (
         <RemovedCopies
           copies={removed}
+          count={plan?.removed_count ?? removed.length}
           bytes={plan?.removed_bytes ?? 0}
           beforeUpdate={!!plan?.removed_before_update}
           busy={busy}
@@ -799,12 +800,15 @@ function DocumentCopies({
  */
 function RemovedCopies({
   copies,
+  count,
   bytes,
   beforeUpdate,
   busy,
   onDelete,
 }: {
   copies: NonNullable<StorageFreeUp['removed']>;
+  /** All of them: only the first to go are listed when there are many. */
+  count: number;
   bytes: number;
   beforeUpdate: boolean;
   busy: boolean;
@@ -815,9 +819,8 @@ function RemovedCopies({
   const confirm = (copyId: string | null, size: number, one: boolean) => (
     <div className="downloads-location-plan-actions storage-held-confirm">
       <span>
-        Delete {one ? 'this copy' : `all ${copies.length} copies`} (
-        {diskWords(size)}) now? You can’t get {one ? 'it' : 'them'} back after
-        this.
+        Delete {one ? 'this copy' : `all ${count} copies`} ({diskWords(size)})
+        now? You can’t get {one ? 'it' : 'them'} back after this.
       </span>
       <Button variant="ghost" onClick={() => setAsked('')}>
         {one ? 'Keep it' : 'Keep them'}
@@ -864,7 +867,10 @@ function RemovedCopies({
           </li>
         ))}
       </ul>
-      {copies.length > 1 &&
+      {count > copies.length && (
+        <p>And {(count - copies.length).toLocaleString()} more.</p>
+      )}
+      {count > 1 &&
         (asked === 'all' ? (
           confirm(null, bytes, false)
         ) : (

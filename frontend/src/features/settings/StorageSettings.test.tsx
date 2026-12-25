@@ -417,10 +417,12 @@ async function openRemoved(
   controller: ReturnType<typeof setupCopies>,
   removed: NonNullable<StorageFreeUp['removed']>,
   beforeUpdate = false,
+  count = removed.length,
 ) {
   vi.mocked(controller.planStorageFreeUp).mockResolvedValue({
     ...copiesPlan([], false),
     removed,
+    removed_count: count,
     removed_bytes: removed.reduce((sum, item) => sum + item.size_bytes, 0),
     removed_before_update: beforeUpdate,
   });
@@ -481,6 +483,16 @@ it('deletes one removed document’s copy only after asking in its row', async (
   expect(removed).not.toBeInTheDocument();
 });
 
+it('says how many more there are than it lists, and that all of them go', async () => {
+  const user = userEvent.setup();
+  const removed = await openRemoved(setupCopies(), [LEASE, BUDGET], false, 502);
+  expect(removed).toHaveTextContent('And 500 more.');
+  await user.click(
+    within(removed).getByRole('button', { name: 'Delete all copies now' }),
+  );
+  expect(removed).toHaveTextContent('Delete all 502 copies');
+});
+
 it('deletes all of them after asking once, and says when one is still in use', async () => {
   const user = userEvent.setup();
   const controller = setupCopies();
@@ -488,6 +500,7 @@ it('deletes all of them after asking once, and says when one is still in use', a
   vi.mocked(controller.deleteStorageRemoved).mockResolvedValue({
     ...copiesPlan([], false, 'in_use'),
     removed: [BUDGET],
+    removed_count: 1,
     removed_bytes: BUDGET.size_bytes,
   });
 

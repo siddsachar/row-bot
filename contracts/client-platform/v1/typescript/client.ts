@@ -10497,6 +10497,7 @@ export type StorageFreeUp = {
   "removed"?: Array<StorageRemovedCopy>;
   "removed_before_update"?: boolean;
   "removed_bytes"?: number;
+  "removed_count"?: number;
   "sets_aside"?: boolean;
   "size_bytes": number;
 };
@@ -30675,9 +30676,10 @@ const wireSchemas: Record<string, any> = {
 "held": {"items":{"$ref":"#/$defs/StorageHeldItem"},"maxItems":2000,"title":"Held","type":"array"},
 "held_bytes": {"default":0,"minimum":0,"title":"Held Bytes","type":"integer"},
 "outcome": {"default":"","enum":["","deleted","gone","in_use","restored","taken"],"title":"Outcome","type":"string"},
-"removed": {"items":{"$ref":"#/$defs/StorageRemovedCopy"},"maxItems":2000,"title":"Removed","type":"array"},
+"removed": {"items":{"$ref":"#/$defs/StorageRemovedCopy"},"maxItems":500,"title":"Removed","type":"array"},
 "removed_before_update": {"default":false,"title":"Removed Before Update","type":"boolean"},
 "removed_bytes": {"default":0,"minimum":0,"title":"Removed Bytes","type":"integer"},
+"removed_count": {"default":0,"minimum":0,"title":"Removed Count","type":"integer"},
 "sets_aside": {"default":false,"title":"Sets Aside","type":"boolean"},
 "size_bytes": {"minimum":0,"title":"Size Bytes","type":"integer"},
 },
