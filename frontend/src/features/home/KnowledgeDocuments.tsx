@@ -178,6 +178,7 @@ export function useStartWhenLocal(
         return;
       armed.current = '';
       if (
+        !review.memory_off && // It won't be read, so the person is told first.
         review.chat.execution_location === 'local' &&
         review.embedding.execution_location === 'local'
       )

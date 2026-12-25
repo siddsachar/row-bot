@@ -795,6 +795,9 @@ def _write_tool_setting(root: Path, page: str, field: str, value: Any) -> None:
         if page == "tracker" and field == "enabled":
             tools["tracker"] = value
         elif page == "knowledge" and field == "memory_enabled":
+            from row_bot import memory_switch
+
+            memory_switch.note_switch(document, value)
             tools["memory"] = value
         elif page == "utilities" and field.endswith(".enabled"):
             tools[field.removesuffix(".enabled")] = value

@@ -9284,7 +9284,7 @@ def create_router(
                 "model_override": selection,
                 "approval_mode": normalize_approval_mode(row.get("approval_mode")),
                 "agent_profile_id": row.get("agent_profile_id") or "",
-                "policy_revision": security.policy_revision,
+                "policy_revision": security.policy_but_memory,
             }
             freeze_profile(value)
             freeze_reasoning(value, "" if settings_scope else conversation)

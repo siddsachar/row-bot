@@ -12,6 +12,8 @@ approval level decides who approves it (``tools.approval_gate``):
 - **repair** (running the Dream Cycle now): as a preference.
 - **download** (setting up voice, Row-Bot's browser, the search model): only the person approves it, under every
   level, Hands-off included; Block refuses. Nothing is undone by Undo: removing a download stays in Settings.
+- **memory on again**: only the person approves it, under every level, and only in their own chat: refused in an
+  incognito or shared chat, a workflow's run, a helper and background work (``memory_switch.not_from_here``).
 
 Everything else (approval levels apart from making a chat stricter, keys and sign-ins, devices and remote access
 apart from whether phone notifications show details, install stats, Learning apart from pausing or turning it off,
@@ -104,6 +106,9 @@ class Change:
     action: Action | None = None
     # False: the card shows before → after, but only the person puts it back (a chat's looser approval level).
     undoable: bool = True
+    # Why only the person approves it, on a card of its own, whatever the approval level ("": the tier's rules).
+    persons_own: str = ""
+    not_here: Callable[[], str] | None = None  # Why it can't even be asked for here, or "".
 
 
 @dataclass(frozen=True)
@@ -1527,8 +1532,24 @@ _TOOL_ROWS = {
 
 # What turning a tool off means, in one line on its card, where it isn't plain from its name.
 _OFF_MEANS = {
-    "memory": ". Row-Bot stops remembering what it learns and recalling it; what it remembers now is kept.",
+    "memory": ". Row-Bot stops recalling memories and saving new ones; what it remembers now is kept. What you say "
+              "while it's off is never read for memories later.",
 }
+# What the model tells the person comes from here, not from its own guess.
+MEMORY_TURNED_OFF = (
+    "Memory is off. From the next message on, Row-Bot recalls no memories and saves no new ones, in any chat. What it "
+    "remembered before is kept, and what is said while memory is off is never read for memories later. Memories already "
+    "recalled in this chat are still in it. Tell the person this in a sentence or two; memory is turned on again in "
+    "[Settings › Memory & documents](/settings/knowledge)."
+)
+
+
+MEMORY_TURNED_ON = (
+    "Memory is on from the person's next message. This turn still runs without it, and nothing said while memory was "
+    "off, this turn included, is saved or read for memories: don't save any of it later unless they ask again. Tell "
+    "them in a sentence or two that memory is on, and that anything from meanwhile they want remembered they say "
+    "again. It is turned off again in [Settings › Memory & documents](/settings/knowledge)."
+)
 
 
 def _tool_row(name: str) -> tuple[str, str, str]:
@@ -1602,6 +1623,8 @@ def tool_change(name: str, label: str, on: bool, *, why: str = "") -> Change:
             actual = registry.is_enabled(name)
         if actual != on:
             return f"Failed to {'enable' if on else 'disable'} tool '{label}'. The setting did not take effect."
+        if name == "memory":
+            return MEMORY_TURNED_ON if on else MEMORY_TURNED_OFF
         if on:
             return _turned_on(name, label)
         return f"MCP client and tool '{label}' disabled." if name == "mcp" else f"Tool '{label}' disabled."
@@ -1613,14 +1636,23 @@ def tool_change(name: str, label: str, on: bool, *, why: str = "") -> Change:
         description = (why or f"Row-Bot needs {label} for this.") + \
             f" You can turn it off again in Settings › {page_title}."
         title = f"Turn on {label}"
+        if name == "memory":
+            description = ("From your next message, Row-Bot remembers what it learns and recalls it, in every chat. "
+                           "Nothing said while memory was off is read. You can turn it off again in "
+                           "Settings › Memory & documents.")
     else:
         cancelled, description, title = "Tool toggle cancelled.", f"{label}: On → Off", f"Turn off {label}"
         description += _OFF_MEANS.get(name, "")
     was = _tool_is_on(name)
+    gate: dict = {}
+    if on and name == "memory":
+        from row_bot.memory_switch import not_from_here
+
+        gate = {"persons_own": "Only you can turn memory on again.", "not_here": not_from_here}
     return Change("tool_toggle", label, f"Settings › {page_title}", href,
                   Value(f"{name}:{'on' if was else 'off'}", "On" if was else "Off"),
                   Value(f"{name}:{'on' if on else 'off'}", "On" if on else "Off"), tier, title, description, apply,
-                  cancelled, setup={"kind": "tool", "label": label} if on else None)
+                  cancelled, setup={"kind": "tool", "label": label} if on else None, **gate)
 
 
 def _prepare_tool_toggle(setting: Setting, value: str) -> Change:
@@ -2084,8 +2116,16 @@ def approval_payload(change: Change) -> dict:
 
 def approve(change: Change) -> str | None:
     """None when the change may be saved; else what the model hears (blocked, or not approved)."""
-    from row_bot.tools.approval_gate import approval_check
+    from row_bot.approval_policy import decision_for_action
+    from row_bot.tools.approval_gate import approval_check, call_binding, current_approval_mode, person_approval
 
+    if change.not_here is not None and (refused := change.not_here()):
+        return refused
+    if change.persons_own and decision_for_action(current_approval_mode()) != "block":
+        payload = approval_payload(change)
+        approved, _line = person_approval(payload, binding=call_binding(TOOL, payload["args"]),
+                                          reason=change.persons_own)
+        return None if approved else change.cancelled
     refusal, _line = approval_check(approval_payload(change), risks=_risks(change.tier), blocked_message=BLOCKED,
                                     cancelled_message="")
     if refusal is None:

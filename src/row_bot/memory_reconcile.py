@@ -397,8 +397,9 @@ def _add_subject(memory: NewMemory, suggested: str) -> str:
 
 
 def apply(planned: list[tuple[str, NewMemory, dict | None, str]], *, actor: str = "extraction",
-          validate: Callable[[], None] | None = None) -> list[Outcome]:
-    """Write what ``plan`` decided. A replaced memory is kept, marked superseded by the new one."""
+          validate: Callable[[], None] | None = None, stop: Callable[[], bool] | None = None) -> list[Outcome]:
+    """Write what ``plan`` decided. A replaced memory is kept, marked superseded by the new one. Once *stop*
+    says so, nothing more is written."""
     import row_bot.memory as memory_db
     import row_bot.memory_evolution as memory_evo
     from row_bot import project_memory
@@ -406,6 +407,8 @@ def apply(planned: list[tuple[str, NewMemory, dict | None, str]], *, actor: str 
     strict = {"validate": validate} if validate is not None else {}
     outcomes: list[Outcome] = []
     for action, memory, target, value in planned:
+        if stop is not None and stop():
+            break
         if validate is not None:
             validate()
         if action == "supersede" and target is not None:
@@ -458,6 +461,7 @@ def _merged_aliases(old: str, new: str) -> str:
 
 def reconcile(memories: list[NewMemory], *, actor: str = "extraction", invoke: Callable[[str], str] | None = None,
               purpose: str = "memory_reconcile", validate: Callable[[], None] | None = None,
-              today: date | None = None) -> list[Outcome]:
+              today: date | None = None, stop: Callable[[], bool] | None = None) -> list[Outcome]:
     """Decide and write: ``plan`` then ``apply``."""
-    return apply(plan(memories, invoke=invoke, purpose=purpose, today=today), actor=actor, validate=validate)
+    return apply(plan(memories, invoke=invoke, purpose=purpose, today=today), actor=actor, validate=validate,
+                 stop=stop)

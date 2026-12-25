@@ -103,6 +103,11 @@
       "title": "Knowledge Projection Scope",
       "type": "string"
     },
+    "memory_off": {
+      "default": false,
+      "title": "Memory Off",
+      "type": "boolean"
+    },
     "policy_digest": {
       "pattern": "^[0-9a-f]{64}$",
       "title": "Policy Digest",

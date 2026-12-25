@@ -10,7 +10,8 @@ from uuid import uuid4
 import pytest
 
 from row_bot.runtime import admissions
-from tests.subsystem.client_protocol.test_document_processing_api import conversation, providers
+from tests.subsystem.client_protocol.test_document_processing_api import conversation, providers, uploaded
+from tests.subsystem.client_protocol.test_document_processing_api import reviewed as process_reviewed
 from tests.subsystem.client_protocol.test_document_processing_api import review_response as process_review
 from tests.subsystem.client_protocol.test_document_queue_api import isolated_queue_environment, queue
 from tests.subsystem.client_protocol.test_document_upload_api import fake_disk_capacity
@@ -154,6 +155,110 @@ def test_the_worker_refuses_a_model_call_for_a_search_only_document(service, que
             with pytest.raises(Exception, match="document_processing_denied"):
                 policy.invoke("read this")
     assert providers["chat"] == []
+
+
+# ── While memory is off ──────────────────────────────────────────────────────
+
+def memory(on):
+    import row_bot.tools.memory_tool  # noqa: F401 - registers the switch
+    from row_bot.tools import registry
+    registry.set_enabled("memory", on)
+
+
+def listed(client, headers, document_id):
+    rows = client.get("/api/v1/knowledge/documents", headers=headers).json()["items"]
+    return next(row["status"] for row in rows if row["id"] == document_id)
+
+
+def test_a_chats_file_kept_while_memory_is_off_is_only_made_searchable(service, queue, providers):
+    chat = conversation()
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        reference = attach(chat)
+        memory(False)
+        assert review(client, headers, chat, reference).json()["memory_off"] is True
+        receipt = keep(client, headers, chat, reference, depth="read")[1].json()  # Whatever is asked.
+        assert receipt["processing"] == "admitted"
+        memory(True)  # What the press said holds: nothing reads it by itself afterwards.
+        work(queue.service)
+        assert listed(client, headers, receipt["document_id"]) == "searchable"
+    assert providers["embed"] and providers["chat"] == []
+
+
+def test_an_upload_read_while_memory_is_off_is_only_made_searchable(service, queue, providers):
+    chat = conversation()
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        batch, _ = uploaded(client, headers)
+        shown = process_review(client, headers, chat, batch).json()
+        assert (shown["depth"], shown["memory_off"]) == ("read", False)
+        memory(False)
+        shown, command = process_reviewed(client, headers, chat, batch)
+        assert (shown["depth"], shown["memory_off"]) == ("search", True)
+        command["payload"]["depth"] = shown["depth"]
+        path = f"/api/v1/conversations/{chat}/documents/processing/commands"
+        sent = client.post(path, json=command, headers={**headers, "Idempotency-Key": command["command_id"]})
+        assert sent.json()["processing"] == "admitted"
+        work(queue.service)
+        document = next(job.id for job in queue.service.list_jobs() if job.batch_id == batch)
+        assert listed(client, headers, document) == "searchable"
+    assert providers["chat"] == []
+
+
+def test_a_press_shown_while_memory_was_on_does_not_cover_memory_off(service, queue, providers):
+    chat = conversation()
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        reference = attach(chat)
+        shown = review(client, headers, chat, reference).json()["review_id"]
+        memory(False)
+        assert keep(client, headers, chat, reference, review_id=shown)[1].status_code in {403, 409}
+        assert all(job.original_name != "manual.txt" for job in queue.service.list_jobs())
+
+
+@pytest.mark.parametrize("reads", [0, 1, 2, 3])
+def test_a_document_part_way_when_memory_goes_off_never_says_it_was_read_in_full(service, queue, providers, reads):
+    """Off before any of the model's three reads, or during one: the section, its summary, its facts."""
+    memory(True)  # Its switch is loaded, as it is in a running Row-Bot.
+    chat = conversation()
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        receipt = keep(client, headers, chat, attach(chat))[1].json()
+        if reads == 0:
+            memory(False)
+        else:
+            providers["chat"] = AtRead(reads, lambda: memory(False))
+        work(queue.service)
+        assert len(providers["chat"]) == reads
+        assert queue.service.get_job(receipt["document_id"]).status == "completed"
+        assert queue.service.get_batch(receipt["batch_id"]).status == "completed"
+        assert listed(client, headers, receipt["document_id"]) == "searchable"
+
+
+class AtRead(list):
+    """The model's calls so far: *then* runs during the *number*th."""
+
+    def __init__(self, number, then):
+        super().__init__()
+        self.number, self.then = number, then
+
+    def append(self, call):
+        super().append(call)
+        if len(self) == self.number:
+            self.then()
+
+
+def test_a_document_left_then_read_after_all_says_it_was_read_in_full(service, queue, providers, monkeypatch):
+    """Row-Bot stopped after leaving it searchable and before finishing it; memory is on when it starts again."""
+    chat = conversation()
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        receipt = keep(client, headers, chat, attach(chat))[1].json()
+        document, mark = receipt["document_id"], queue.service.mark_searchable
+        monkeypatch.setattr(queue.service, "mark_searchable", lambda job_id, **kwargs: (
+            mark(job_id, **kwargs), queue.service.leave_searchable(job_id)))
+        work(queue.service)
+        assert len(providers["chat"]) == 3 and listed(client, headers, document) == "completed"
 
 
 def test_another_chat_can_neither_name_the_file_nor_process_its_copy(service, queue, providers, monkeypatch):

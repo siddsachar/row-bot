@@ -900,6 +900,35 @@ def test_policy_snapshot_observes_real_owner_enablement_and_registration_epochs(
     assert security.policy_revision != after
 
 
+def test_the_policy_for_reading_documents_leaves_out_the_memory_switch_and_nothing_else(tmp_path, monkeypatch):
+    from row_bot import tool_configuration
+    from row_bot.api.v1.security import current_policy_snapshot
+    from row_bot.tools import registry as tool_registry
+    from row_bot.application.settings_commands import _write_tool_setting
+    import row_bot.tools.calculator_tool  # noqa: F401 - registers it
+    import row_bot.tools.filesystem_tool  # noqa: F401 - registers it
+    import row_bot.tools.memory_tool  # noqa: F401 - registers the switch
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "policy"))
+    tool_registry.reload_saved_config()
+    # Its other options are filled in from their defaults in memory only, until the settings are next loaded.
+    tool_registry.set_tool_config("filesystem", "workspace_root", str(tmp_path))
+    security = ClientSecurity("fixture", policy=current_policy_snapshot)
+
+    def changed_by(change):
+        before = security.policy_revision, security.policy_but_memory
+        change()
+        return security.policy_revision != before[0], security.policy_but_memory != before[1]
+
+    for on in (False, True, False):  # In Settings, which loads the tool settings again, then in a chat.
+        assert changed_by(lambda on=on: _write_tool_setting(
+            tmp_path / "policy", "knowledge", "memory_enabled", on)) == (True, False)
+    for on in (True, False):
+        assert changed_by(lambda on=on: tool_registry.set_enabled("memory", on)) == (True, False)
+    assert changed_by(lambda: tool_registry.set_enabled("calculator", False)) == (True, True)
+    assert changed_by(lambda: tool_registry.set_tool_config("calculator", "fixture_policy", True)) == (True, True)
+    assert changed_by(lambda: tool_configuration.configuration_path().write_text("{", encoding="utf-8")) == (True, True)
+
+
 def test_cookie_scheme_and_instance_are_not_interchangeable():
     from row_bot.access.cookies import AccessCookieManager
     first, second = AccessCookieManager("fixture-a"), AccessCookieManager("fixture-b")

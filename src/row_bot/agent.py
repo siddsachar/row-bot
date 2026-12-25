@@ -1614,7 +1614,8 @@ def _runtime_turn_fields(tool_names: list[str]) -> list:
             off = sorted(
                 f"{_tool_display_label(tool)} ({tool.name})"
                 for tool in tool_registry.get_all_tools()
-                if not tool_registry.is_enabled(tool.name) and tool.name not in waiting
+                if not tool_registry.is_enabled(tool.name)
+                and tool.name not in {*waiting, "memory"}  # The prompt says when memory is off.
             )[:16]
         except Exception:
             off = []

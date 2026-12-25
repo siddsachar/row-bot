@@ -1523,6 +1523,12 @@ class DocumentJobService:
             return self._publish_job_record(job, "searchable", pathlib.Path(job.staged_path),
                 **({"validate":validate} if validate is not None else {}))
 
+    def leave_searchable(self, job_id: str, left: bool = True) -> None:
+        """Memory went off before the document was read in full: it ends as one only made searchable (H2).
+        *left* False: it is being read after all."""
+        with self._write_lock, contextlib.closing(self._connect()) as conn, conn:
+            conn.execute("UPDATE document_records SET read_depth=? WHERE document_id=?", ("search" if left else "", job_id))
+
     def _publish_job_record(self, job: DocumentJob, status: str, source: pathlib.Path, *,
                             validate: Callable[[], None] | None = None) -> DocumentJob:
         """Commit searchable/completed state and its matching record together."""
@@ -1573,9 +1579,9 @@ class DocumentJobService:
                  job.size_bytes, searchable_at, completed_at),
             )
             # Its list says "Searchable", never "Read in full", for as long as it is kept (H2).
-            conn.execute("""UPDATE document_records SET read_depth=COALESCE(
-                    (SELECT read_depth FROM document_batch_admissions WHERE batch_id=?),'') WHERE document_id=?""",
-                (job.batch_id, job.id))
+            conn.execute("""UPDATE document_records SET read_depth=CASE WHEN ?='completed' AND read_depth='search' THEN 'search'
+                    ELSE COALESCE((SELECT read_depth FROM document_batch_admissions WHERE batch_id=?),'') END
+                    WHERE document_id=?""", (status, job.batch_id, job.id))
             conn.execute(
                 """UPDATE document_jobs SET status=?, stage=?, staged_path=?, searchable_at=?,
                     completed_at=?, updated_at=?, error_code='', error_message='' WHERE id=?""",
