@@ -150,8 +150,8 @@ BROWSER_SMOKE_SPECS = (
     # Working on, on a phone (B3): a design previewed and paged, a code folder's Changes and Files; Edit, Run
     # and Git say "Open this on your computer". Appended likewise.
     "phone-panels",
-    # Memory on a phone (B4): Settings › Memory & documents, search, type chips, open, edit, delete; the
-    # graph, import, clean-up and Dream Cycle stay on the computer. Appended likewise.
+    # Knowledge on a phone (B4, 5.6 E1 and E2): Home's row, search, type chips, a memory's sheet, edit, delete,
+    # import, clean-up and Activity from the menu, and the graph on the person's own links. Appended likewise.
     "phone-memory",
     # Home on a phone (C1): Approve and Deny on Home through the server's gate, the sheet, Now, Recent, Talk
     # from the docked Ask box, the notifications card, and the deep links. Appended likewise.
@@ -211,6 +211,9 @@ BROWSER_SMOKE_SPECS = (
     "knowledge-header",
     # A document's page (5.6 C2): read, being read, removed and failed, light and dark. Appended likewise.
     "document-page",
+    # Knowledge's Documents on a phone (5.6 E2): beside Memories, following Scope, from Review and from an empty
+    # library with the file picker; Home's Knowledge row when search needs its model. Appended likewise.
+    "phone-documents",
 )
 # Nightly at desktop width, in four fixture runs (each run starts a fresh backend).
 BROWSER_NIGHTLY_SPECS = (
@@ -252,7 +255,8 @@ BROWSER_PHONE_SPECS = (
     "document-page",
 )
 # Performance budgets and pixel baselines (recorded on Windows): a quiet local machine only.
-BROWSER_BUDGET_SPECS = ("unified-startup", "unified-memory", "unified-performance", "polish-snapshots", "buddy-stage-budget")
+BROWSER_BUDGET_SPECS = ("unified-startup", "unified-memory", "unified-performance", "polish-snapshots", "buddy-stage-budget",
+                        "phone-graph-budget")
 
 
 # The nightly sets run long against one shared fixture backend: a test that

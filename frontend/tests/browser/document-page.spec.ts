@@ -152,16 +152,15 @@ for (const state of ['read', 'reading', 'removed', 'failed'] as const)
     }
     if (state === 'failed')
       await expect(document.getByText(/couldn't read this file/)).toBeVisible();
-    // The way back sits just under Knowledge's own header, with no empty band.
+    // The page sits just under its one way back, Home's bar, with no empty band.
     if (width < 700) {
-      const above = await page.evaluate(() => {
-        const view = window.document.querySelector('.knowledge-documents')!;
-        const back = window.document.querySelector('.document-page-back')!;
-        return (
-          back.getBoundingClientRect().top - view.getBoundingClientRect().top
-        );
-      });
-      expect(above).toBeLessThan(8);
+      const back = page.getByRole('button', { name: 'Documents', exact: true });
+      await expect(back).toHaveCount(1);
+      const bar = (await back.boundingBox())!;
+      const heading = (await document
+        .getByRole('heading', { name: base.name, exact: true })
+        .boundingBox())!;
+      expect(heading.y - bar.y - bar.height).toBeLessThan(24);
     }
     for (const appearance of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme: appearance });

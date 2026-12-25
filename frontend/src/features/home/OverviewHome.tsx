@@ -101,7 +101,12 @@ import { daysAhead, forYouLead } from '../proactive/words';
 import { voiceReasons } from '../shell/voice-reasons';
 
 /** How much Knowledge holds; a number not read (yet) is left out. */
-export type KnowledgeCounts = { memories?: number; documents?: number };
+export type KnowledgeCounts = {
+  memories?: number;
+  documents?: number;
+  /** Search needs the person: what it says, in a line. */
+  search?: string;
+};
 
 export type OverviewHomeProps = {
   conversations: readonly ConversationView[];
@@ -231,12 +236,14 @@ function slotWords(at: string, now: Date) {
     : `${when.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}, ${time}`;
 }
 
-/** "240 memories · 3 documents", or what Knowledge is until they are counted. */
-function knowledgeWords({ memories, documents }: KnowledgeCounts) {
+/** "240 memories · 3 documents", then what search needs; what Knowledge is until they are counted. */
+function knowledgeWords({ memories, documents, search }: KnowledgeCounts) {
   return (
     [
       memories === undefined ? '' : plural(memories, 'memory', 'memories'),
       documents ? plural(documents, 'document') : '',
+      // Its first sentence; Knowledge says the rest and has the fix.
+      search ? search.split('. ')[0].replace(/\.$/, '') : '',
     ]
       .filter(Boolean)
       .join(' · ') || 'What Row-Bot remembers'

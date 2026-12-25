@@ -485,6 +485,23 @@ const KnowledgeGraphCanvas = forwardRef<
           link(edge.target_id, edge.source_id);
         }
         neighbours.current = links;
+        // One that joins memories already at rest (a phone's graph grows as
+        // it is explored) starts beside the one it links to.
+        const beside = new Set<string>();
+        for (const node of nodes) {
+          if (restingPlaces.has(node.id)) continue;
+          const peer = [...(links.get(node.id) ?? [])].find((id) =>
+            restingPlaces.has(id),
+          );
+          const place = peer && restingPlaces.get(peer);
+          if (!place) continue;
+          const { x, y } = graph.getNodeAttributes(node.id);
+          graph.mergeNodeAttributes(node.id, {
+            x: place.x + x * 0.02,
+            y: place.y + y * 0.02,
+          });
+          beside.add(node.id);
+        }
         const rest = (laidOut: boolean) => {
           if (laidOut)
             graph.forEachNode((key, { x, y }) =>
@@ -515,7 +532,7 @@ const KnowledgeGraphCanvas = forwardRef<
         } else
           graph.updateEachNodeAttributes(
             (key, attributes) =>
-              restingPlaces.has(key)
+              restingPlaces.has(key) || beside.has(key)
                 ? attributes
                 : {
                     ...attributes,

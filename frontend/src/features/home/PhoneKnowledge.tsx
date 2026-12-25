@@ -1,18 +1,20 @@
 import { useMemo, useState } from 'react';
 import {
   Download,
-  FileText,
   Folder,
   FolderMinus,
   History,
   Import,
   Layers,
   MoreVertical,
+  Network,
+  Rows3,
   Settings,
   Sparkles,
 } from 'lucide-react';
 import {
   Button,
+  IconButton,
   Menu,
   Segmented,
   type MenuAction,
@@ -22,7 +24,6 @@ import KnowledgeActivity from './KnowledgeActivity';
 import { dreamSays } from './activity-words';
 import KnowledgeDocuments, {
   KnowledgeDocumentsReview,
-  knowledgeDocumentsReady,
 } from './KnowledgeDocuments';
 import { PhoneMemoryList } from './KnowledgeList';
 import KnowledgeReview from './KnowledgeReview';
@@ -41,6 +42,7 @@ import {
   nothingInScope,
   useProjectChoices,
 } from './MemoriesView';
+import PhoneMemoryGraph from './PhoneMemoryGraph';
 import PhoneMemorySheet from './PhoneMemorySheet';
 import { scopeTotals } from './knowledge-scope';
 
@@ -79,6 +81,10 @@ export default function PhoneKnowledge(
     onViewChange: (view: PhoneView) => void;
     /** Review has been opened: its clean-up stays, hidden, behind the rest. */
     reviewOpened: boolean;
+    /** Grows by one each time adding documents is asked for: the file picker opens. */
+    documentAdds: number;
+    /** The document last opened: its row shows again on the way back. */
+    documentFocus?: string | null;
   },
 ) {
   const {
@@ -115,11 +121,15 @@ export default function PhoneKnowledge(
     view: shellView,
     onViewChange: setView,
     reviewOpened,
+    documentAdds,
+    documentFocus,
   } = props;
   const view = phoneView(shellView);
   const [dreamError, setDreamError] = useState('');
   // A run that ended is Activity's first row: its words are said, not repeated.
   const says = dreamSays(dream, dreamRuns);
+  // Memories open as a list; the graph is one tap away.
+  const [graph, setGraph] = useState(false);
   const [opened, setOpened] = useState<MemorySummary | null>(null);
   const available = snapshot?.availability === 'available';
   const nodes = snapshot?.nodes ?? NO_NODES;
@@ -158,9 +168,7 @@ export default function PhoneKnowledge(
   const waiting = snapshot?.status_counts.needs_review ?? 0;
   const views: SegmentedOption<PhoneView>[] = [
     { value: 'memories', label: 'Memories' },
-    ...(knowledgeDocumentsReady
-      ? [{ value: 'documents' as const, label: 'Documents' }]
-      : []),
+    { value: 'documents', label: 'Documents' },
     ...(reviewable
       ? [
           {
@@ -171,6 +179,10 @@ export default function PhoneKnowledge(
       : []),
   ];
   const reviewShown = available && view === 'review';
+  // Documents need no memories: what these say of themselves stays off them.
+  const documentsShown = view === 'documents';
+  // A document's own page fills the screen: Home's bar is the one way back.
+  const documentOpen = documentsShown && Boolean(initialDocument);
   const more: MenuAction[] = [
     ...(onImport
       ? [
@@ -188,16 +200,6 @@ export default function PhoneKnowledge(
             icon: <Download size={16} aria-hidden />,
             description: exportWords(project, projectNames),
             onSelect: () => onExportMemories(project),
-          },
-        ]
-      : []),
-    // Until Knowledge has its own documents view, they are in Settings.
-    ...(onDocuments && !knowledgeDocumentsReady
-      ? [
-          {
-            label: 'Documents',
-            icon: <FileText size={16} aria-hidden />,
-            onSelect: () => onDocuments(),
           },
         ]
       : []),
@@ -238,65 +240,78 @@ export default function PhoneKnowledge(
   }
 
   return (
-    <section
-      className="knowledge-home phone-memory"
-      aria-labelledby="knowledge-home-title"
-    >
-      <header className="phone-knowledge-head">
-        <h2 id="knowledge-home-title">Knowledge</h2>
-        {projects.offered && (view === 'memories' || view === 'documents') && (
-          <Menu
-            // The whole name, however much of it the button has room for.
-            label={`Scope: ${projects.current}`}
-            hint="Show everything, general memory or one project"
-            variant="secondary"
-            className={
-              project ? 'phone-knowledge-scope scoped' : 'phone-knowledge-scope'
-            }
-            actions={projects.choices.map((choice, index) => ({
-              label: choice.label,
-              icon:
-                choice.value === '' ? (
-                  <Layers size={16} />
-                ) : choice.value === GENERAL ? (
-                  <FolderMinus size={16} />
-                ) : (
-                  <Folder size={16} />
-                ),
-              selected: choice.value === project,
-              separatorBefore: index === 2,
-              onSelect: () => onProjectChange(choice.value),
-            }))}
-          >
-            <span>{projects.current}</span>
-          </Menu>
-        )}
-        {available && more.length > 0 && (
-          <Menu label="More" iconOnly variant="ghost" actions={more}>
-            <MoreVertical size={20} aria-hidden />
-          </Menu>
-        )}
-      </header>
-      {error && (
+    <section className="knowledge-home phone-memory" aria-label="Knowledge">
+      {!documentOpen && (
+        <header className="phone-knowledge-head">
+          <h2>Knowledge</h2>
+          {projects.offered && (view === 'memories' || documentsShown) && (
+            <Menu
+              // The whole name, however much of it the button has room for.
+              label={`Scope: ${projects.current}`}
+              hint="Show everything, general memory or one project"
+              variant="secondary"
+              className={
+                project
+                  ? 'phone-knowledge-scope scoped'
+                  : 'phone-knowledge-scope'
+              }
+              actions={projects.choices.map((choice, index) => ({
+                label: choice.label,
+                icon:
+                  choice.value === '' ? (
+                    <Layers size={16} />
+                  ) : choice.value === GENERAL ? (
+                    <FolderMinus size={16} />
+                  ) : (
+                    <Folder size={16} />
+                  ),
+                selected: choice.value === project,
+                separatorBefore: index === 2,
+                onSelect: () => onProjectChange(choice.value),
+              }))}
+            >
+              <span>{projects.current}</span>
+            </Menu>
+          )}
+          {available && view === 'memories' && shown.length > 0 && (
+            <IconButton
+              label={graph ? 'Show as a list' : 'Show as a graph'}
+              onClick={() => setGraph(!graph)}
+            >
+              {graph ? (
+                <Rows3 size={20} aria-hidden />
+              ) : (
+                <Network size={20} aria-hidden />
+              )}
+            </IconButton>
+          )}
+          {available && more.length > 0 && (
+            <Menu label="More" iconOnly variant="ghost" actions={more}>
+              <MoreVertical size={20} aria-hidden />
+            </Menu>
+          )}
+        </header>
+      )}
+      {!documentsShown && error && (
         <div className="phone-memory-empty" role="alert">
           <strong>Memories could not be refreshed</strong>
           <p>{error}</p>
           <Button onClick={reload}>Try again</Button>
         </div>
       )}
-      {loading && !snapshot && !error && (
+      {!documentsShown && loading && !snapshot && !error && (
         <p className="phone-memory-empty" role="status">
           Loading memories…
         </p>
       )}
-      {snapshot && !available && (
+      {!documentsShown && snapshot && !available && (
         <div className="phone-memory-empty">
           <strong>Memories unavailable</strong>
           <p>{availabilityCopy(snapshot.availability)}</p>
           <Button onClick={reload}>Try again</Button>
         </div>
       )}
-      {available && (views.length > 1 || view === 'activity') && (
+      {(snapshot || documentsShown) && !documentOpen && (
         <Segmented
           className="phone-knowledge-views"
           label="Knowledge view"
@@ -307,13 +322,28 @@ export default function PhoneKnowledge(
           options={views}
         />
       )}
-      {available &&
-        (view === 'memories' || view === 'documents') &&
+      {((available && view === 'memories') || documentsShown) &&
+        !documentOpen &&
         searchStatus}
       {available && view === 'memories' && leftOut && shown.length > 0 && (
         <p className="phone-memory-note">{leftOut}</p>
       )}
-      {available && view === 'memories' && (
+      {available && view === 'memories' && graph && shown.length > 0 && (
+        <PhoneMemoryGraph
+          // Another scope starts again from its own middle.
+          key={project}
+          nodes={shown}
+          edges={snapshot.edges}
+          selectedId={opened?.id ?? null}
+          total={totals?.memories ?? shown.length}
+          onOpen={(id) =>
+            setOpened(nodes.find((node) => node.id === id) ?? null)
+          }
+          onShowAll={snapshot.truncated && !showingAll ? onShowAll : undefined}
+          onList={() => setGraph(false)}
+        />
+      )}
+      {available && view === 'memories' && !(graph && shown.length > 0) && (
         <PhoneMemoryList
           nodes={shown}
           total={totals?.memories ?? shown.length}
@@ -338,11 +368,12 @@ export default function PhoneKnowledge(
           onShowAll={snapshot.truncated && !showingAll ? onShowAll : undefined}
         />
       )}
-      {available && view === 'documents' && (
+      {documentsShown && (
         <KnowledgeDocuments
           scope={project}
           projectNames={projectNames}
-          focusId={initialDocument}
+          focusId={documentFocus}
+          addRequest={documentAdds}
         />
       )}
       {(reviewShown || reviewOpened) && (
@@ -360,7 +391,11 @@ export default function PhoneKnowledge(
           )}
           {cleanUp}
           {reviewShown && (
-            <KnowledgeDocumentsReview scope="" projectNames={projectNames} />
+            <KnowledgeDocumentsReview
+              scope=""
+              projectNames={projectNames}
+              onOpen={() => setView('documents')}
+            />
           )}
         </div>
       )}
