@@ -17,7 +17,10 @@ every cache and configuration the tools use lives in Row-Bot's own data folder.
 from __future__ import annotations
 
 import base64
+from collections import deque
 from collections.abc import Callable, Iterable
+import concurrent.futures
+from functools import partial
 import hashlib
 import io
 import json
@@ -29,6 +32,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import threading
 import time
 from typing import TYPE_CHECKING
 from urllib.parse import quote
@@ -51,6 +55,7 @@ _PROGRAM = r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}"
 _NPM_VERSION = r"\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?"
 _PREVIEWS = TtlCache(1200, 32, full="mcp_package_preview_capacity")
 _MAX = 64 * 1024 * 1024
+_DOWNLOADS = 6  # At once, for one app.
 _TREE = {"max_files": 60000, "max_bytes": 1024 * 1024 * 1024}  # A locked dependency tree, not one archive.
 NPM_REGISTRY = "https://registry.npmjs.org/"
 PYPI_INDEX = "https://pypi.org/simple"
@@ -160,8 +165,8 @@ def launch_environment(cfg: dict, env: dict) -> dict:
                           or key in forwarded}}
 
 
-def _fetch(url: str, *, maximum: int = _MAX) -> bytes:
-    return fetch(url, hosts={"registry.npmjs.org"}, max_bytes=maximum, timeout=30,
+def _fetch(url: str, *, maximum: int = _MAX, check: Callable[[], None] | None = None) -> bytes:
+    return fetch(url, hosts={"registry.npmjs.org"}, max_bytes=maximum, timeout=30, check=check,
         refused="mcp_package_source_invalid", too_large="mcp_package_too_large")
 
 
@@ -281,7 +286,7 @@ def _has_scripts(manifest: dict) -> bool:
 def _shrinkwrap(root: dict) -> list[dict]:
     raw = _verified(root["resolved"], root["integrity"])
     with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as archive:
-        member = next((m for m in archive if m.name.removeprefix("./") == "package/npm-shrinkwrap.json" and m.isfile()), None)
+        member = next((m for m in archive if _member_name(m) == "package/npm-shrinkwrap.json" and m.isfile()), None)
         content = archive.extractfile(member) if member is not None and member.size <= 4 * 1024 * 1024 else None
         if content is None:
             raise ValueError("mcp_package_locked_dependencies_required")
@@ -505,47 +510,98 @@ def review(lock: dict, *, remote: bool = False) -> dict:
 
 # --- Install exactly the lock --------------------------------------------------------------------------
 
-def _verified(url: str, integrity: str) -> bytes:
+def _intact(raw: bytes, integrity: str) -> bytes:
+    """RAW, if it is exactly what INTEGRITY names."""
     if not re.fullmatch(r"sha512-[A-Za-z0-9+/]{86}==", integrity):
         raise ValueError("mcp_package_integrity_required")
-    raw = _fetch(url)
     if base64.b64encode(hashlib.sha512(raw).digest()).decode() != integrity.removeprefix("sha512-"):
         raise ValueError("mcp_package_integrity_changed")
     return raw
 
 
-def _archive(url: str, integrity: str, root: Path) -> None:
-    raw = _verified(url, integrity)
+def _verified(url: str, integrity: str, check: Callable[[], None] | None = None) -> bytes:
+    return _intact(_fetch(url, check=check), integrity)
+
+
+def _download(archives: list[tuple[str, str]], folder: Path, check: Callable[[], None]) -> None:
+    """Fetch every (address, integrity) into FOLDER, named by its place in the list, a few at a time. Each is checked
+    before it is written; the first that fails, or CHECK raising, ends them all. Only this thread writes, so FOLDER
+    can be deleted at once."""
+    over = threading.Event()
+
+    def going_on() -> None:
+        if over.is_set():
+            raise package_check.Stopped
+    left, running, held = deque(enumerate(archives)), {}, 0
+    try:
+        while left or running:
+            check()
+            while left and len(running) < _DOWNLOADS:
+                number, (url, integrity) = left.popleft()
+                running[package_check.apart(partial(_verified, url, integrity, going_on))] = number
+            for found in concurrent.futures.wait(running, timeout=0.2, return_when=concurrent.futures.FIRST_COMPLETED).done:
+                raw, number = found.result(), running.pop(found)
+                held += len(raw)
+                if held > _TREE["max_bytes"]:
+                    raise ValueError("mcp_package_too_large")
+                (folder / str(number)).write_bytes(raw)
+    finally:
+        over.set()
+
+
+def _member_name(member: tarfile.TarInfo) -> str:
+    """An archive member's name without its "." parts, which mean nothing: "./package/./a.js" is "package/a.js"."""
+    return "/".join(part for part in member.name.split("/") if part != ".")
+
+
+def _unpack(raw: bytes, root: Path, check: Callable[[], None]) -> None:
+    """Lay out one archive under ROOT. A file may be listed twice only as the very same file: the same name, case
+    included, and the same bytes. Anything else that would land on something already there is refused."""
     total = count = 0
-    seen = set()
+    seen: dict[str, tuple[str, str]] = {}  # By name whatever its case: its exact name, and its bytes' hash (a folder: "").
     root.mkdir(parents=True, exist_ok=True)
     with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as archive:
         for member in archive:
+            check()
             count += 1
             total += member.size
             if count > 8192 or total > _MAX:
                 raise ValueError("mcp_package_too_large")
-            parts = member.name.removeprefix("./").split("/", 1)
+            parts = _member_name(member).split("/", 1)
             if member.isdir() and len(parts) == 1:
                 continue  # The archive's own top folder, listed by itself (@types/trusted-types): nothing to write.
-            if len(parts) != 2 or not parts[0]:
+            if len(parts) != 2 or parts[0] in {"", ".."}:
                 raise ValueError("unsafe_package_path")
             path = parts[1].rstrip("/") if member.isdir() else parts[1]
             if not path:
                 continue
             relative_package_path(path)
-            if path.casefold() in seen or not (member.isfile() or member.isdir()):
+            if not (member.isfile() or member.isdir()):
                 raise ValueError("package_link_or_collision")
-            seen.add(path.casefold())
-            destination = contained_path(root, path)
-            if member.isdir():
-                destination.mkdir(parents=True, exist_ok=True)
-            else:
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                content = archive.extractfile(member)
-                if content is None:
+            content = b""
+            if member.isfile():
+                file = archive.extractfile(member)
+                if file is None:
                     raise ValueError("mcp_package_invalid")
-                destination.write_bytes(content.read(_MAX + 1))
+                content = file.read(_MAX + 1)
+            this = path, hashlib.sha256(content).hexdigest() if member.isfile() else ""
+            before = seen.setdefault(path.casefold(), this)
+            if before is not this:
+                if member.isdir() or before != this:
+                    raise ValueError("package_link_or_collision")
+                continue  # The same file once more: it is there already.
+            destination = contained_path(root, path)
+            try:
+                if member.isdir():
+                    destination.mkdir(parents=True, exist_ok=True)
+                else:
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    if destination.exists():
+                        raise FileExistsError
+                    with destination.open("xb") as made:  # Never onto a file another name already made.
+                        made.write(content)
+            except (FileExistsError, NotADirectoryError):
+                raise ValueError("package_link_or_collision") from None
 
 
 def _manifest(root: Path) -> dict:
@@ -594,7 +650,7 @@ def inspect(owner_id: str, cfg: dict, lock: dict | None = None, *, check: Callab
     root.mkdir(parents=True)
     try:
         if lock["kind"] == "npm":
-            entry = _install_npm(lock, root)
+            entry = _install_npm(lock, root, check)
             digest = _digest_of("npm", root, check=check)
         elif lock["kind"] == "pypi":
             entry = _install_pypi(lock, root, check)
@@ -648,12 +704,23 @@ def arguments(cfg: dict) -> list[str]:
     return (requirement(cfg) or ("", "", []))[2] if found == "npm" else _pypi(cfg)[2] if found == "pypi" else _oci(cfg)[2]
 
 
-def _install_npm(lock: dict, root: Path) -> str:
-    for item in sorted(lock["items"], key=lambda item: item["path"].count("node_modules/")):
-        target = root if not item["path"] else contained_path(root, item["path"])
-        if item["path"] and target.exists():
-            raise ValueError("mcp_package_recipe_unsupported")  # Bundled files must not mix with the locked graph.
-        _archive(item["resolved"], item["integrity"], target)
+def _install_npm(lock: dict, root: Path, check: Callable[[], None]) -> str:
+    """Download and check every archive of the lock, and only then unpack them, outer packages first."""
+    check = package_check.now_and_then(check)
+    archives = list(dict.fromkeys((item["resolved"], item["integrity"]) for item in lock["items"]))
+    staging = _staging_folder()
+    staging.mkdir(parents=True)
+    try:
+        _download(archives, staging, check)
+        for item in sorted(lock["items"], key=lambda item: item["path"].count("node_modules/")):
+            check()
+            target = root if not item["path"] else contained_path(root, item["path"])
+            if item["path"] and target.exists():
+                raise ValueError("mcp_package_recipe_unsupported")  # Bundled files must not mix with the locked graph.
+            kept = staging / str(archives.index((item["resolved"], item["integrity"])))
+            _unpack(_intact(kept.read_bytes(), item["integrity"]), target, check)  # What is unpacked is what was checked.
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
     home = root if lock["layout"] == "package" else contained_path(root, "node_modules/" + lock["name"])
     manifest = _manifest(home)
     if manifest.get("name") != lock["name"] or manifest.get("version") != lock["version"]:

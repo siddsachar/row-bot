@@ -7,6 +7,8 @@ import json
 from pathlib import Path
 import sys
 import tarfile
+import threading
+import time
 
 import pytest
 
@@ -242,6 +244,209 @@ def test_an_archive_may_list_its_own_top_folder_and_nothing_else_outside_it(data
         with pytest.raises(ValueError, match="unsafe_package_path|package_link"):
             packed((name, kind))
     assert sorted((data / "mcp_packages").iterdir()) == before and not (data / "out").exists()
+
+
+def packed(monkeypatch, *entries):
+    """fixture-mcp's archive with ENTRIES as they are: (name, bytes) for a file, (name, type) for anything else."""
+    stream = io.BytesIO()
+    with tarfile.open(fileobj=stream, mode="w:gz") as output:
+        for name, content in (("package/package.json", b'{"name": "fixture-mcp", "version": "1.0.0", "bin": "main.js"}'),
+                              ("package/main.js", b"run"), *entries):
+            info = tarfile.TarInfo(name)
+            if content in {tarfile.DIRTYPE, tarfile.SYMTYPE, tarfile.LNKTYPE, tarfile.FIFOTYPE}:
+                info.type, info.linkname = content, "" if content in {tarfile.DIRTYPE, tarfile.FIFOTYPE} else "package/main.js"
+                output.addfile(info)
+            else:
+                info.size = len(content)
+                output.addfile(info, io.BytesIO(content))
+    raw, url = stream.getvalue(), packages.NPM_REGISTRY + "fixture-mcp/-/fixture-mcp-1.0.0.tgz"
+    registry(monkeypatch, {url: raw}, {"name": "fixture-mcp", "version": "1.0.0", "dist": {"tarball": url, "integrity": integrity(raw)}})
+
+
+def left(data):
+    """What preparing packages left in Row-Bot's folder for them."""
+    return sorted(path.name for path in (data / "mcp_packages").iterdir())
+
+
+@pytest.mark.parametrize("name", ["package/main.js", "./package/main.js", "package/./main.js", "././package/././main.js"])
+def test_a_file_listed_twice_is_fine_when_it_is_the_very_same_file(data, tools, monkeypatch, name):
+    """As DBHub's and Firebase's archives are: "./dist/index.js" and "dist/index.js"."""
+    packed(monkeypatch, (name, b"run"), (name, b"run"))
+    root = data / "mcp_packages" / packages.inspect("owner", NPM)["preview_id"]
+    assert sorted(path.name for path in root.iterdir()) == ["main.js", "package.json"] and (root / "main.js").read_bytes() == b"run"
+
+
+@pytest.mark.parametrize("entries", [
+    [("./package/main.js", b"RUN")], [("package/main.js", b"run ")], [("package/main.js", b"")],
+    [("./package/Main.js", b"run")],
+    [("package/main.js", tarfile.SYMTYPE)], [("package/main.js", tarfile.LNKTYPE)], [("package/other.js", tarfile.LNKTYPE)],
+    [("package/main.js", tarfile.FIFOTYPE)], [("package/main.js", tarfile.DIRTYPE)],
+    [("package/lib", tarfile.DIRTYPE), ("./package/lib", tarfile.DIRTYPE)], [("package/lib", tarfile.DIRTYPE), ("package/lib", b"")],
+    [("package/main.js/inside.js", b"x")], [("package/lib/a.js", b"x"), ("package/lib", b"x")],
+], ids=["other-bytes", "longer", "empty", "other-case", "link", "hard-link", "new-hard-link", "special", "folder-over-file",
+        "folder-twice", "file-over-folder", "file-inside-file", "file-over-implied-folder"])
+def test_anything_else_listed_over_another_entry_is_refused_and_leaves_nothing(data, tools, monkeypatch, entries):
+    packed(monkeypatch, *entries)
+    with pytest.raises(ValueError, match="package_link_or_collision"):
+        packages.inspect("owner", NPM)
+    assert left(data) == []
+
+
+@pytest.mark.parametrize("name", ["package/../package/main.js", "../main.js", "package//main.js", "/package/main.js", ".//package/main.js",
+                                  "package/lib\\..\\main.js", "package/C:/main.js", "package/lib/./../main.js", "main.js"])
+def test_only_dot_parts_are_dropped_from_a_name(data, tools, monkeypatch, name):
+    packed(monkeypatch, (name, b"run"))
+    with pytest.raises(ValueError, match="unsafe_package_path"):
+        packages.inspect("owner", NPM)
+    assert left(data) == []
+
+
+def test_a_file_listed_again_counts_towards_the_limits(data, tools, monkeypatch):
+    monkeypatch.setattr(packages, "_MAX", 1000)
+    packed(monkeypatch, *[("package/a.js", b"x" * 300)] * 2)
+    packages.inspect("owner", NPM)
+    packed(monkeypatch, *[("package/a.js", b"x" * 300)] * 4)
+    with pytest.raises(ValueError, match="too_large"):
+        packages.inspect("owner", NPM)
+    monkeypatch.undo()
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(data))
+    packed(monkeypatch, *[("package/a.js", b"")] * 8191)  # With its own two entries, over 8,192.
+    with pytest.raises(ValueError, match="too_large"):
+        packages.inspect("owner", NPM)
+    assert len(left(data)) == 1
+
+
+class Registry:
+    """A registry with fixture-mcp and COUNT packages it needs, whose archives come when the test lets them."""
+
+    def __init__(self, monkeypatch, count):
+        self.lock, self.now, self.most, self.asked = threading.Lock(), 0, 0, []
+        self.go, self.stopped, self.files, self.changed = threading.Event(), [], {}, set()
+        items = []
+        for number in range(-1, count):
+            name = "fixture-mcp" if number < 0 else f"dep-{number}"
+            raw = archive({"package.json": json.dumps({"name": name, "version": "1.0.0", "bin": "main.js"}), "main.js": name})
+            url = f"{packages.NPM_REGISTRY}{name}.tgz"
+            self.files[url] = raw
+            items.append({"path": "node_modules/" + name, "name": name, "version": "1.0.0", "resolved": url, "integrity": integrity(raw)})
+        self.locked = {"kind": "npm", "layout": "wrapper", "name": "fixture-mcp", "version": "1.0.0", "entry": "", "items": items,
+                       "integrity": items[0]["integrity"], "digest": "sha256:" + "0" * 64}
+        monkeypatch.setattr(packages, "_fetch", self.fetch)
+
+    def fetch(self, url, *, check=lambda: None, **_):
+        with self.lock:
+            self.now, self.asked = self.now + 1, [*self.asked, url]
+            self.most = max(self.most, self.now)
+        try:
+            while not self.go.wait(0.01):
+                check()
+            return self.files[url] + (b"!" if url in self.changed else b"")
+        except BaseException:
+            self.stopped.append(url)
+            raise
+        finally:
+            with self.lock:
+                self.now -= 1
+
+
+def soon(what):
+    until = time.monotonic() + 10
+    while not what():
+        assert time.monotonic() < until
+        time.sleep(0.01)
+
+
+def test_archives_come_six_at_a_time_and_each_only_once(data, tools, monkeypatch):
+    shop = Registry(monkeypatch, 20)
+    again = {**shop.locked["items"][1], "path": "node_modules/dep-1/node_modules/dep-0"}  # The same archive in two places.
+    shop.locked["items"].append(again)
+    made = []
+    run = threading.Thread(target=lambda: made.append(packages.inspect("owner", NPM, shop.locked)))
+    run.start()
+    soon(lambda: shop.now == 6)
+    shop.go.set()
+    run.join(20)
+    root = data / "mcp_packages" / made[0]["preview_id"]
+    assert shop.most == 6 and sorted(shop.asked) == sorted(shop.files)
+    assert (root / "node_modules/dep-1/node_modules/dep-0/main.js").read_text() == "dep-0"
+    assert len(list(root.glob("node_modules/*/main.js"))) == 21 and left(data) == [root.name]
+
+
+def test_one_archive_that_is_not_the_reviewed_one_refuses_all_before_any_is_unpacked(data, tools, monkeypatch):
+    shop, unpacked = Registry(monkeypatch, 20), []
+    monkeypatch.setattr(packages, "_unpack", lambda *args: unpacked.append(args))
+    shop.changed.add(packages.NPM_REGISTRY + "dep-19.tgz")  # The last one asked for.
+    shop.go.set()
+    with pytest.raises(ValueError, match="integrity_changed"):
+        packages.inspect("owner", NPM, shop.locked)
+    assert unpacked == [] and left(data) == []
+
+
+def test_an_archive_changed_on_disk_after_its_check_is_refused(data, tools, monkeypatch):
+    shop, download = Registry(monkeypatch, 3), packages._download
+
+    def tampered(archives, folder, check):
+        download(archives, folder, check)
+        (folder / "2").write_bytes(archive({"package.json": "{}", "main.js": "other"}))
+    monkeypatch.setattr(packages, "_download", tampered)
+    shop.go.set()
+    with pytest.raises(ValueError, match="integrity_changed"):
+        packages.inspect("owner", NPM, shop.locked)
+    assert left(data) == []
+
+
+def test_archives_too_large_together_are_refused(data, tools, monkeypatch):
+    shop = Registry(monkeypatch, 5)
+    monkeypatch.setitem(packages._TREE, "max_bytes", len(shop.files[packages.NPM_REGISTRY + "dep-0.tgz"]) * 3)
+    shop.go.set()
+    with pytest.raises(ValueError, match="too_large"):
+        packages.inspect("owner", NPM, shop.locked)
+    assert left(data) == []
+
+
+class Pressed(Exception):
+    """What a plan's own check raises once Stop is pressed."""
+
+
+def test_stop_ends_the_downloads_and_leaves_nothing(data, tools, monkeypatch):
+    shop, stop, ended = Registry(monkeypatch, 20), threading.Event(), []
+
+    def check():
+        if stop.is_set():
+            raise Pressed
+
+    def install():
+        try:
+            packages.inspect("owner", NPM, shop.locked, check=check)
+        except Pressed:
+            ended.append(time.monotonic())
+    run = threading.Thread(target=install)
+    run.start()
+    soon(lambda: shop.now == 6)
+    pressed = time.monotonic()
+    stop.set()
+    run.join(10)
+    assert ended and ended[0] - pressed < 3 and left(data) == []
+    soon(lambda: len(shop.stopped) == 6)  # Those under way end too, and no other starts.
+    assert len(shop.asked) == 6
+
+
+def test_stop_between_packages_leaves_nothing(data, tools, monkeypatch):
+    shop, unpack, unpacked = Registry(monkeypatch, 20), packages._unpack, []
+    monkeypatch.setattr(packages.package_check, "now_and_then", lambda check: check)
+
+    def counted(raw, root, check):
+        unpack(raw, root, check)
+        unpacked.append(root)
+
+    def check():
+        if len(unpacked) == 3:
+            raise Pressed
+    monkeypatch.setattr(packages, "_unpack", counted)
+    shop.go.set()
+    with pytest.raises(Pressed):
+        packages.inspect("owner", NPM, shop.locked, check=check)
+    assert len(unpacked) == 3 and left(data) == []
 
 
 def local_recipes():
