@@ -793,6 +793,7 @@ export class ClientController {
       this.live.stop();
       this.transport.clearSession();
       this.keptLibrary = null;
+      this.sidebarRead = false;
       // Nothing private stays visible without a session. What the person
       // typed and had not saved yet is kept aside and comes back only when
       // a new session opens (a restart, an expired session), never for a
@@ -1185,6 +1186,7 @@ export class ClientController {
         (reset ? [] : this.state.conversations).map((row) => [row.id, row]),
       );
       page.items.forEach((row) => rows.set(row.id, row));
+      this.sidebarRead = true;
       this.update({
         conversations: [...rows.values()].slice(-1000),
         hasMoreConversations: page.has_more,
@@ -1257,6 +1259,7 @@ export class ClientController {
             ? this.state.conversations.filter((row) => !listed.has(row.id))
             : [];
           this.conversationCursor = page.next_cursor ?? undefined;
+          this.sidebarRead = true;
           this.update({
             conversations: [...page.items, ...below].slice(0, 1000),
             hasMoreConversations: page.has_more,
@@ -1396,10 +1399,12 @@ export class ClientController {
   }
   /** The last whole library read, until this device's sign-in ends. */
   private keptLibrary: import('./types').ConversationView[] | null = null;
+  /** Whether the sidebar's list was read: before that, an empty one says nothing. */
+  private sidebarRead = false;
   /**
    * The chats this window already knows, for a screen to show at once while it
    * reads them again: the sidebar's rows, which follow every change, then the
-   * last library's. `whole` says whether that library was ever read. A kept
+   * last library's. `whole` says whether every chat was ever read. A kept
    * row says nothing about work or approvals, which may have ended since.
    */
   listedLibrary(): {
@@ -1431,7 +1436,9 @@ export class ClientController {
       }));
     return {
       rows: [...listed, ...below],
-      whole: this.keptLibrary !== null || !this.state.hasMoreConversations,
+      whole:
+        this.keptLibrary !== null ||
+        (this.sidebarRead && !this.state.hasMoreConversations),
     };
   }
   /**

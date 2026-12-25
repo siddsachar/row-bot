@@ -9,7 +9,9 @@ import {
 } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { getConversationDocuments } from '../../../../contracts/client-platform/v1/typescript/client';
 import type { LiveUpdates } from '../../api/live-updates';
+import { showChat } from '../../api/read-place';
 import type { ConversationDocuments } from '../../api/types';
 import { provideLive } from '../../live';
 import {
@@ -130,6 +132,7 @@ it('asks once whether a chat is about documents while it hears of every change',
   const { rerender, unmount } = renderHook(({ id }) => useChatDocuments(id), {
     initialProps: { id: 'a' },
   });
+  await act(async () => undefined);
   const open = async (id: string) => {
     rerender({ id });
     await act(async () => undefined);
@@ -160,6 +163,73 @@ it('asks once whether a chat is about documents while it hears of every change',
   expect(asked).toHaveBeenCalledTimes(2);
   unmount();
   provideLive(undefined as unknown as LiveUpdates);
+});
+
+it('keeps one read waiting for a chat behind Home, however often it changes, and none once it is left', async () => {
+  const heard = new Set<() => void>();
+  provideLive({
+    connected: true,
+    subscribe: (_topic: string, onChange: () => void) => {
+      heard.add(onChange);
+      return () => heard.delete(onChange);
+    },
+  } as unknown as LiveUpdates);
+  // The real reads, in the line they wait in; the server never answers.
+  const proof = {
+    client_session_id: crypto.randomUUID(),
+    csrf_token: 'synthetic'.repeat(8),
+  };
+  const sent: string[] = [];
+  vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
+    sent.push(url);
+    return new Promise((_, reject) =>
+      init.signal!.addEventListener('abort', () =>
+        reject(new DOMException('Cancelled', 'AbortError')),
+      ),
+    );
+  });
+  let waiting = 0;
+  mock.controller.conversationDocuments.mockImplementation(
+    (id: string, signal: AbortSignal) => {
+      waiting += 1;
+      return getConversationDocuments('', proof, id, signal).finally(
+        () => (waiting -= 1),
+      );
+    },
+  );
+  const settle = () => act(() => new Promise((done) => setTimeout(done, 0)));
+  try {
+    showChat(null);
+    const { rerender, unmount } = renderHook(({ id }) => useChatDocuments(id), {
+      initialProps: { id: 'a' },
+    });
+    for (let change = 0; change < 20; change++) {
+      heard.forEach((changed) => changed());
+      await settle();
+    }
+    expect([waiting, sent.length]).toEqual([1, 0]);
+    showChat('a');
+    await settle();
+    expect(sent).toHaveLength(1);
+
+    // Chats passed through, and then the last one: nothing of them waits.
+    showChat(null);
+    for (const id of ['b', 'c', 'd']) {
+      rerender({ id });
+      await settle();
+    }
+    expect(waiting).toBe(1);
+    unmount();
+    await settle();
+    expect(waiting).toBe(0);
+    showChat('d');
+    await settle();
+    expect(sent).toHaveLength(1);
+  } finally {
+    showChat(undefined);
+    provideLive(undefined as unknown as LiveUpdates);
+    vi.unstubAllGlobals();
+  }
 });
 
 it('asks again each time for a chat that is about documents: their state changes by itself', async () => {

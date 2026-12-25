@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { Link } from 'react-router-dom';
 import { FileText, LibraryBig, X } from 'lucide-react';
 import type {
@@ -84,20 +90,26 @@ export function useChatDocuments(conversation: string | null) {
     ),
     () => (conversation ? lists.get(conversation) : undefined),
   );
+  // One read at a time: behind another page it waits for its chat to show, so
+  // a newer one, another chat and the end of this one each call it off.
+  const reading = useRef<AbortController | null>(null);
   const read = useCallback(() => {
+    reading.current?.abort();
     if (!conversation) return;
+    const abort = new AbortController();
+    reading.current = abort;
     const change = known.change;
     const heard = live?.connected;
     Promise.resolve()
       .then(() =>
         controller.conversationDocuments(
           conversation,
-          besideChat(conversation),
+          besideChat(conversation, abort.signal),
         ),
       )
       .then(
         (next) => {
-          if (!next) return;
+          if (!next || abort.signal.aborted) return;
           keep(controller, next);
           if (
             heard &&
@@ -113,8 +125,9 @@ export function useChatDocuments(conversation: string | null) {
       );
   }, [controller, conversation, known, live]);
   useEffect(() => {
-    if (conversation && live?.connected && known.none.has(conversation)) return;
-    read();
+    if (!(conversation && live?.connected && known.none.has(conversation)))
+      read();
+    return () => reading.current?.abort();
   }, [conversation, known, live, read]);
   // Pointed elsewhere in another window. A topic of its own: chats change all
   // the time, and none of that changes what this one is about.

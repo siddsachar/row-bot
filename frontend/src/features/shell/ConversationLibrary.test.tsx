@@ -139,12 +139,11 @@ it('shows loading rows in the list shape while the library is read, then its row
   const transport = new FixtureTransport({ conversationCount: 3 });
   const controller = new ClientController(transport, () => 1);
   clients.push(controller);
-  await controller.start();
-  // Nothing is known yet: the app opened on this page.
-  vi.spyOn(controller, 'listedLibrary').mockReturnValue({
-    rows: [],
-    whole: false,
+  // Nothing is known yet: the app opened on this page, and the sidebar's own read failed.
+  vi.spyOn(transport, 'listConversations').mockRejectedValueOnce({
+    code: 'unavailable',
   });
+  await controller.start();
   let release!: () => void;
   const read = controller.readConversationLibrary.bind(controller);
   vi.spyOn(controller, 'readConversationLibrary').mockImplementation(
@@ -173,6 +172,51 @@ it('shows loading rows in the list shape while the library is read, then its row
   expect(
     screen.queryByRole('status', { name: 'Loading all conversations' }),
   ).toBeNull();
+});
+
+it('opened straight on Chats, draws the first page as it comes: an unread sidebar is no whole list', async () => {
+  const transport = new FixtureTransport({ conversationCount: 426 });
+  const controller = new ClientController(transport, () => 1);
+  clients.push(controller);
+  const list = transport.listConversations.bind(transport);
+  const waiting: (() => void)[] = [];
+  let sidebar!: () => void;
+  vi.spyOn(transport, 'listConversations').mockImplementation(
+    async (cursor, signal, group, limit, project) => {
+      await new Promise<void>((resolve) => {
+        if (limit === 200) waiting.push(resolve);
+        else sidebar = resolve;
+      });
+      return list(cursor, signal, group, limit, project);
+    },
+  );
+  const started = controller.start();
+  await waitFor(() => expect(sidebar).toBeDefined());
+  expect(controller.getSnapshot().status).toBe('ready');
+  expect(controller.listedLibrary()).toEqual({ rows: [], whole: false });
+  renderLibrary(controller);
+  expect(
+    screen.getByRole('status', { name: 'Loading all conversations' }),
+  ).toBeVisible();
+
+  await waitFor(() => expect(waiting).toHaveLength(1));
+  await act(async () => waiting.shift()!());
+  // The first page shows while the others are still read, with no count yet.
+  await waitFor(() =>
+    expect(
+      screen.getAllByRole('checkbox', { name: /^Select / }).length,
+    ).toBeGreaterThan(90),
+  );
+  expect(screen.queryByText(/newest first/)).toBeNull();
+  for (let page = 1; page < 3; page++) {
+    await waitFor(() => expect(waiting).toHaveLength(1));
+    await act(async () => waiting.shift()!());
+  }
+  expect(
+    await screen.findByText('426 conversations · newest first'),
+  ).toBeVisible();
+  await act(async () => sidebar());
+  await act(() => started);
 });
 
 it('shows the chats it already knows at once, without a count, and the whole library as it comes', async () => {
