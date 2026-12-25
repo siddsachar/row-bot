@@ -555,7 +555,7 @@ function Detail({
         ? `Chat with Row-Bot from ${entry.app.name}`
         : `Row-Bot works in ${entry.app.name} for you`;
   const others = (about.ways ?? []).filter((way) => way.id !== entry.id);
-  // The app its note points to ("For one mailbox, use Outlook").
+  // The app its note points to ("For your mail and calendar, use Outlook").
   const seeAlso = app?.see_also ? catalog.get(app.see_also) : undefined;
   // An account says whether you're signed in, and as whom: "Ready" would say neither.
   const account = entry.id.startsWith('builtin:account:');
@@ -610,10 +610,15 @@ function Detail({
     else if (action.kind === 'delete_data') void control.review('remove');
     else void control.review('', action.label);
   };
-  const plannable =
-    !detail.plan || detail.plan.supported || detail.plan.plan_id;
+  const refused =
+    detail.plan && !detail.plan.supported && !detail.plan.plan_id
+      ? detail.plan.unsupported_reason
+      : undefined;
   const primary =
-    action.kind !== 'none' && plannable && !recovering && !control.plan ? (
+    action.kind !== 'none' &&
+    refused === undefined &&
+    !recovering &&
+    !control.plan ? (
       <Button
         variant="primary"
         aria-disabled={control.busy}
@@ -762,9 +767,9 @@ function Detail({
         </p>
       )}
       {error && <p role="alert">{error}</p>}
-      {detail.plan && !detail.plan.supported && !detail.plan.plan_id && (
+      {refused !== undefined && (
         <p className="settings-help" role="status">
-          {detail.plan.unsupported_reason}
+          {refused}
         </p>
       )}
       {control.error && <p role="alert">{control.error}</p>}
@@ -821,17 +826,20 @@ function Detail({
               {appState[1]}
             </StatusLine>
           )}
-          <StatusLine>
-            {entry.kind === 'skill'
-              ? `Instructions stay ${place.on}.`
-              : builtIn
-                ? builtInLine(entry.id, entry.app?.name || name)
-                : about.destination
-                  ? `What you ask goes to ${hostOf(about.destination)}.`
-                  : about.runs_locally
-                    ? `Runs ${place.on}.`
-                    : 'Hosted by its publisher.'}
-          </StatusLine>
+          {/* Nothing goes anywhere for one Row-Bot can't set up. */}
+          {(refused === undefined || entry.installed) && (
+            <StatusLine>
+              {entry.kind === 'skill'
+                ? `Instructions stay ${place.on}.`
+                : builtIn
+                  ? builtInLine(entry.id, entry.app?.name || name)
+                  : about.destination
+                    ? `What you ask goes to ${hostOf(about.destination)}.`
+                    : about.runs_locally
+                      ? `Runs ${place.on}.`
+                      : 'Hosted by its publisher.'}
+            </StatusLine>
+          )}
         </div>
       </SettingsGroup>
       {about.access && (

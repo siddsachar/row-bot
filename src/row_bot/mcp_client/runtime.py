@@ -37,7 +37,7 @@ from row_bot.mcp_client.results import normalize_call_result
 from row_bot.integrations import permissions
 from row_bot.integrations.presets import locked as recorded_locked
 from row_bot.mcp_client.safety import (asks_first, classify_tool_effect, hints, is_destructive_tool, moves_money,
-                                       prefixed_tool_name,
+                                       prefixed_tool_name, saved_hints,
                                        sanitize_name_component, saved_schema_digest, schema_digest, server_title)
 
 logger = logging.getLogger(__name__)
@@ -631,8 +631,12 @@ def _accepted_tool_matches(server_cfg: dict, info: McpToolInfo) -> bool:
     if type(names) is not list or info.name not in names:
         return False
     old = accepted.get(info.name)
-    return (isinstance(old, dict) and old.get("description") == info.description and old.get("effect") == info.effect
-            and saved_schema_digest(old) == schema_digest(info.input_schema))
+    if not (isinstance(old, dict) and old.get("description") == info.description
+            and saved_schema_digest(old) == schema_digest(info.input_schema)):
+        return False
+    # The server says exactly what it said then, so only Row-Bot's own reading of the tool may differ (an update taught
+    # it GitLab's merge requests): the same tool. Today's reading and what was recorded both still make it ask.
+    return old.get("effect") == info.effect or saved_hints(old.get("annotations", {})) == info.annotations
 
 
 def _gate(server_cfg: dict, info: McpToolInfo, effect: str) -> None:
