@@ -3,7 +3,7 @@
 A run's Stop cancels its cancellation scope. Each request registers with the scope as it starts and Stop shuts the
 request's socket down: on Linux closing it doesn't wake a read blocked in another thread and the provider never
 sees the client go, so a turn stayed "stopping" until the provider answered (before headers nothing was registered
-at all, on any OS). These drive each transport family, the provider SDKs on Row-Bot's HTTP clients (built as the
+at all, on any OS). Between a failed request and the next try none is open: Stop ends that wait. These drive each transport family, the provider SDKs on Row-Bot's HTTP clients (built as the
 runtime builds them) and Row-Bot's own transports, against a provider on loopback that holds the request open,
 sending nothing or only part of the answer, and read what reached it.
 """
@@ -31,6 +31,8 @@ pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
 PROMPT = [HumanMessage(content="What is 2 + 2?")]
 # Stop ends the call at once; the bound only keeps a broken test from hanging.
 PROMPTLY = 2.0
+# Overloaded, and says to try again in a minute.
+BUSY = Reply(body=b"{}", status=503, keep_alive=True, retry_after=60)
 
 
 def _sse(*events: dict, named: bool = False, done: bool = False) -> bytes:
@@ -231,6 +233,25 @@ def test_stop_ends_a_stream_mid_answer_and_passes_nothing_more_on(name: str, mon
         assert held.hung_up.wait(PROMPTLY)
         assert received == ["Hel"]
         assert len(server.seen) == 1
+
+
+@pytest.mark.parametrize("name", ["openai", "anthropic", "openrouter", "openai_compatible"])
+def test_stop_ends_the_wait_before_a_failed_request_is_sent_again(name: str, monkeypatch) -> None:
+    family = FAMILIES[name]
+    with fake_provider_http([BUSY]) as server:
+        model = family.build(server.url, monkeypatch)
+        received: list[str] = []
+        scope = CancellationScope()
+        worker, outcome = _under_scope(lambda: _streamed(model, received), scope)
+        assert server.arrived(0).hung_up.wait(10)  # the answer is read: what follows is the wait
+        scope.cancel("user")
+        worker.join(PROMPTLY)
+
+        assert not worker.is_alive()
+        if family.sdk:
+            assert isinstance(outcome.get("error"), RequestStopped), outcome
+        assert len(server.seen) == 1
+        assert received == []
 
 
 @pytest.mark.parametrize("name", FAMILIES)

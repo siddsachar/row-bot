@@ -27,6 +27,7 @@ from row_bot.providers.transports.openrouter_errors import described_failure, ov
 from row_bot.providers.transports.cancellable_http import (
     cancellable_async_http_client,
     cancellable_http_client,
+    stop_ends_retry_waits,
 )
 
 # OpenRouter credits usage, in its public app rankings, to the app these name:
@@ -183,7 +184,9 @@ class CancellableChatOpenRouter(ChatOpenRouter):
 
     def _build_client(self) -> Any:
         import openrouter
-        from openrouter.utils import BackoffStrategy, RetryConfig
+        from openrouter.utils import BackoffStrategy, RetryConfig, retries
+
+        stop_ends_retry_waits(retries)
 
         client_kwargs: dict[str, Any] = {
             "api_key": self.openrouter_api_key.get_secret_value(),  # type: ignore[union-attr]

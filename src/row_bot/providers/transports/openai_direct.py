@@ -34,6 +34,7 @@ import logging
 from typing import Any, AsyncIterator, Iterator
 
 import openai
+from openai import _base_client as openai_requests
 from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.outputs import ChatGenerationChunk, ChatResult
 from langchain_openai import ChatOpenAI
@@ -41,7 +42,7 @@ from pydantic import model_validator
 from typing_extensions import Self
 
 from row_bot.providers.cache_affinity import shared_prefix_cache_key
-from row_bot.providers.transports.cancellable_http import RequestStopped
+from row_bot.providers.transports.cancellable_http import RequestStopped, stop_ends_retry_waits
 from row_bot.providers.transports.responses_reasoning import (
     ENCRYPTED_REASONING_INCLUDE,
     is_encrypted_reasoning_rejection,
@@ -55,6 +56,9 @@ OPENAI_DIRECT_SCOPE = "openai"
 class OpenAIRequestStopped(RequestStopped, openai.OpenAIError):
     """Stop ended the request. The OpenAI SDK (also behind xAI and OpenCode) passes its own errors on without
     retrying them."""
+
+
+stop_ends_retry_waits(openai_requests, stopped=OpenAIRequestStopped)
 
 
 def stateless_responses_kwargs(model_name: str) -> dict[str, Any]:
