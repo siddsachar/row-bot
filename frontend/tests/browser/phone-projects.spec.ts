@@ -83,6 +83,10 @@ for (const phone of PHONES)
         .getByRole('button', { name: 'Create project', exact: true })
         .tap();
       await expect(made).toHaveCount(0);
+      // It opens the project: leaving while that page's code still loads is an error in the console (WebKit).
+      await expect(
+        page.getByRole('heading', { level: 1, name, exact: true }),
+      ).toBeVisible();
 
       // The Library: a button beside the search, the line above to clear it.
       await page.goto('/app-v2/library');
