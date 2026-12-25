@@ -71,6 +71,25 @@ def test_remove_binds_exact_target_and_retains_canonical_recovery_copies(service
         assert next(row for row in current.json()["items"] if row["id"] == saved["job"].id)["record_state"] == "partial"
 
 
+@pytest.mark.parametrize("everything", [False, True])
+def test_a_removed_documents_page_never_shows_what_row_bot_wrote_of_it(service, stack, everything):
+    saved = document(stack)
+    job = saved["job"].id
+    for index in range(3):
+        stack["service"].store_map_summary(job, index, f"Zanzibar section {index}")
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        before = client.get(BASE + "/" + job, headers=headers).json()
+        assert before["sections"]["total"] == 3 and before["facts"]["total"] == 1
+        result = send(client, headers, review(client, headers, None if everything else job))
+        assert result.status_code == 200 and result.json()["removal"]["status"] == "complete", result.text
+        page = client.get(BASE + "/" + job, headers=headers)
+        assert page.status_code == 200, page.text
+        assert not page.json()["sections"]["items"] and not page.json()["sections"]["total"]
+        assert not page.json()["facts"]["items"] and "Zanzibar" not in page.text
+        assert page.json()["document"]["record_state"] == "removed"
+
+
 @pytest.mark.slow
 def test_partial_receipt_and_duplicate_do_not_retry_until_explicit_same_operation_review(service, stack, monkeypatch):
     saved = document(stack)

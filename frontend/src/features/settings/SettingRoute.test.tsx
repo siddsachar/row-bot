@@ -76,6 +76,7 @@ function appsController(extra: Record<string, unknown> = {}) {
     })),
     integrationApps: vi.fn(async () => ({ schema_version: 1, items: [] })),
     integrationIcons: vi.fn(async () => ({ schema_version: 1, items: [] })),
+    savedEntities: () => new Promise(() => {}),
     ...extra,
   } as unknown as ClientController;
 }
@@ -364,8 +365,14 @@ it.each([
     '/settings/documents#embedding.auto_unload',
     '/settings/models#search-model',
   ],
+  ['/settings/documents', '/settings/knowledge#documents'],
+  [
+    '/settings/documents#processing_model',
+    '/settings/knowledge#processing_model',
+  ],
+  ['/settings/memory', '/settings/knowledge'],
 ])(
-  'an old link to the search model on Documents opens it in Models (A1): %s',
+  'an old link to Documents or Memory opens where it is now (A1, D1): %s',
   async (path, row) => {
     const controller = appsController();
     render(
@@ -392,9 +399,10 @@ it.each([
 );
 
 it.each([
-  '/settings/documents#document-upload',
-  '/settings/documents#your-documents',
-])('the old %s link lands on Knowledge › Documents (C1)', async (path) => {
+  ['/settings/documents#document-upload', 'documents'],
+  ['/settings/documents#your-documents', 'documents'],
+  ['/settings/knowledge#memory-graph', 'activity'],
+])('the old %s link lands on Knowledge › %s (C1, D1)', async (path, view) => {
   const state = { conversations: [], selectedConversationId: null };
   const controller = {
     getSnapshot: () => state,
@@ -414,6 +422,6 @@ it.each([
     </RuntimeContext.Provider>,
   );
   expect(await screen.findByLabelText('Location')).toHaveTextContent(
-    '/?tab=knowledge&view=documents',
+    `/?tab=knowledge&view=${view}`,
   );
 });

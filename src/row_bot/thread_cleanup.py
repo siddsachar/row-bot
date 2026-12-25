@@ -180,7 +180,7 @@ def _purge_thread_files(thread_id: str) -> int:
     removed += delete_conversation_logs(thread_id)  # Its background processes' logs.
     from row_bot.recordings import delete_conversation as delete_recordings
 
-    removed += delete_recordings(thread_id)  # Its recordings' records (the videos are its media).
+    removed += delete_recordings(thread_id)  # Its recordings' records, and videos not saved to it.
     from row_bot.video_edits import delete_conversation as delete_video_edits
 
     removed += delete_video_edits(thread_id)  # Its video edits' records (the results are its media).
@@ -1300,6 +1300,12 @@ def sweep_orphaned_thread_artifacts(
         stats["tool_outputs"] = sweep_orphaned_outputs(owners, older_than=cutoff.timestamp())
     except Exception:
         logger.debug("Could not clean orphaned tool outputs", exc_info=True)
+    try:
+        from row_bot.recordings import sweep_orphaned
+
+        stats["recordings"] = sweep_orphaned(owners, older_than=cutoff.timestamp())
+    except Exception:
+        logger.warning("Could not clean recordings of deleted conversations", exc_info=True)
     stats["temp_files"] = _remove_stale_temp_files(
         (
             PROJECTS_DIR,

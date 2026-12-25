@@ -15,6 +15,7 @@ from typing import Any
 from uuid import UUID, uuid5
 
 from row_bot.application.client_platform import _COMMAND_LOCK
+from row_bot.log_redaction import what_failed
 from row_bot.runtime import admissions
 from row_bot.voice.client_transport import DictationError, DictationOwner, TalkSpeechSource
 
@@ -413,8 +414,8 @@ def _recalled(person_texts: list[str], conversation_id: str) -> list[str]:
     try:
         decision = build_auto_recall(person_texts[0], person_texts[1:], thread_id=conversation_id,
                                      runtime_surface="live_voice")
-    except Exception:
-        logger.warning("Live voice started without memories: recall failed", exc_info=True)
+    except Exception as error:
+        logger.warning("Live voice started without memories: recall failed (%s)", what_failed(error))
         return []
     if not decision.allowed:
         return []

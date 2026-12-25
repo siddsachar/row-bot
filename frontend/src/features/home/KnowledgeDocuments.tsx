@@ -2,7 +2,7 @@
  * Knowledge › Documents (C1): the library's home. The drop zone and what
  * reads the files, the uploads being added, the reviewed start, each
  * document's state with Retry and Remove on its row, and Remove all. The
- * panels are the ones Settings › Documents used; this view owns their wiring.
+ * panels are the ones Settings used; this view owns their wiring.
  */
 import {
   useCallback,
@@ -12,6 +12,7 @@ import {
   useState,
 } from 'react';
 import { BookOpen, FileText, FolderOpen } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
 import { clientError } from '../../api/errors';
 import type { DocumentSummaryPage } from '../../api/types';
 import { useClientState, useRuntime } from '../../runtime';
@@ -29,7 +30,11 @@ import UnfinishedRemovals, {
   type DocumentRemoved,
 } from '../knowledge/DocumentRemovals';
 import { DocumentUploadPanel } from '../knowledge/DocumentUploadPanel';
-import DocumentsCatalog, { documentState } from '../knowledge/DocumentsCatalog';
+import DocumentsCatalog, {
+  documentState,
+  listOnlyDocument,
+} from '../knowledge/DocumentsCatalog';
+import DocumentPage from './DocumentPage';
 import {
   batchTitle,
   KNOWLEDGE_DOCUMENTS_HREF,
@@ -44,7 +49,7 @@ export type KnowledgeDocumentsProps = {
   scope: string;
   /** Project names by id. */
   projectNames: Readonly<Record<string, string>>;
-  /** The document chosen in the header search, to show first. */
+  /** The document opened last: its row is in view when its page closes. */
   focusId?: string | null;
   /** Grows by one each time + Add › Documents is chosen, from 0: open the file picker. */
   addRequest?: number;
@@ -195,6 +200,20 @@ export default function KnowledgeDocuments({
     documentProcessingOwner,
   } = useRuntime();
   const state = useClientState('handshake', 'conversations');
+  // A document's own page (C2) opens in place of the list, in the address.
+  const [search, setSearch] = useSearchParams();
+  const openDocument = search.get('doc');
+  const pageOf = (item: Summary) => {
+    const next = new URLSearchParams(search);
+    next.set('doc', item.id);
+    return `?${next}`;
+  };
+  const closeDocument = () =>
+    setSearch((current) => {
+      const next = new URLSearchParams(current);
+      next.delete('doc');
+      return next;
+    });
   const notify = useNotify();
   const overlay = useOptionalOverlay();
   const settings = useDocumentSettings();
@@ -227,29 +246,29 @@ export default function KnowledgeDocuments({
   // + Add › Documents: open the file picker, also when it opened this view.
   const seenRequest = useRef(0);
   useEffect(() => {
-    if (addRequest === seenRequest.current) return;
+    // A document's page is closing: the list has the picker.
+    if (openDocument || addRequest === seenRequest.current) return;
     seenRequest.current = addRequest;
     if (!addRequest) return;
     root.current
       ?.querySelector<HTMLInputElement>('.document-dropzone-input')
       ?.click();
-  }, [addRequest]);
+  }, [addRequest, openDocument]);
 
-  // The document chosen in the header search: bring its row into view, open,
-  // once the list has it. Only once: a list that reads itself again stays put.
+  // Back from a document's page: bring its row into view once the list has
+  // it. Only once: a list that reads itself again stays put.
   const [reads, setReads] = useState(0);
   const focused = useRef<string | null>(null);
   useEffect(() => {
-    if (!focusId) focused.current = null;
-    if (!focusId || focused.current === focusId) return;
+    if (!focusId || openDocument) focused.current = null;
+    if (!focusId || openDocument || focused.current === focusId) return;
     const row = root.current?.querySelector<HTMLElement>(
       `[data-document-id="${CSS.escape(focusId)}"]`,
     );
     if (!row) return;
     focused.current = focusId;
     row.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
-    row.querySelector('details')?.setAttribute('open', '');
-  }, [focusId, reads]);
+  }, [focusId, openDocument, reads]);
 
   const queueMoved = useEffectEvent(readAgain);
   useEffect(() => {
@@ -444,6 +463,36 @@ export default function KnowledgeDocuments({
       : scope
         ? projectNames[scope] || 'this project'
         : '';
+  // A removal that stopped, and the one just made, report here on the page too.
+  const removalsPanel = removals && (
+    <UnfinishedRemovals
+      owner={removals}
+      onRemoveAll={() => void removeAll()}
+      onRemoved={(removed) => {
+        notify(removedWords(removed));
+        loadQueue();
+        readAgain();
+      }}
+    />
+  );
+  if (openDocument)
+    return (
+      <div ref={root} className="knowledge-documents settings-page-content">
+        {removalsPanel}
+        <DocumentPage
+          key={openDocument}
+          id={openDocument}
+          changes={changes}
+          onBack={closeDocument}
+          onRemove={
+            removals
+              ? (item) => remove(item.id, item.name, listOnlyDocument(item))
+              : undefined
+          }
+          onRetry={queue ? retry : undefined}
+        />
+      </div>
+    );
   return (
     <div
       ref={root}
@@ -489,17 +538,7 @@ export default function KnowledgeDocuments({
             }
           />
         )}
-        {removals && (
-          <UnfinishedRemovals
-            owner={removals}
-            onRemoveAll={() => void removeAll()}
-            onRemoved={(removed) => {
-              notify(removedWords(removed));
-              loadQueue();
-              readAgain();
-            }}
-          />
-        )}
+        {removalsPanel}
         {scopeName && (
           <p className="knowledge-documents-scope">Documents in {scopeName}</p>
         )}
@@ -512,6 +551,7 @@ export default function KnowledgeDocuments({
             onLoaded={loaded}
             onRemove={(id, label, { listOnly }) => remove(id, label, listOnly)}
             onRetry={queue ? retry : undefined}
+            pageOf={pageOf}
             searchModel={
               <AppLink className="settings-link" to={SEARCH_MODEL_HREF}>
                 Get the search model

@@ -29,6 +29,8 @@ type BrowserEvidence = {
     path: string;
     status?: number;
     method?: string;
+    /** Why a failed request failed, in the browser's words. */
+    error?: string;
   }[];
   /** The steps a spec names, by their screenshots. */
   marks: { at: number; name: string }[];
@@ -191,6 +193,7 @@ export const test = base.extend<{
   evidence: BrowserEvidence;
   nativeNetwork: boolean;
   localSinks: string[];
+  consoleJudged: boolean;
 }>({
   // WebKit reports routed, same-origin requests cancelled by an intentional
   // document navigation as access-control page exceptions. Exercise its
@@ -204,9 +207,20 @@ export const test = base.extend<{
   // route (an address that doesn't load on another device, F27): they are
   // fulfilled locally, never fetched, so they aren't external requests.
   localSinks: [[], { option: true }],
+  // Off for a test that keeps one of the app's files from loading: every
+  // engine logs that in its own words. What the page shows is judged instead.
+  consoleJudged: [true, { option: true }],
   evidence: [
     async (
-      { context, page, baseURL, browserName, nativeNetwork, localSinks },
+      {
+        context,
+        page,
+        baseURL,
+        browserName,
+        nativeNetwork,
+        localSinks,
+        consoleJudged,
+      },
       use,
       testInfo,
     ) => {
@@ -389,6 +403,7 @@ export const test = base.extend<{
             event: 'failed',
             path: publicPath(request.url()),
             method: request.method(),
+            error: safeText(request.failure()?.errorText ?? ''),
           }),
         );
         observed.on('websocket', (socket) => {
@@ -429,7 +444,7 @@ export const test = base.extend<{
         ),
         'The client uses authenticated SSE; its only WebSockets are the voice sockets (Row-Bot Voice, Live voice)',
       ).toEqual([]);
-      assertConsoleEvidence(evidence, testInfo);
+      if (consoleJudged) assertConsoleEvidence(evidence, testInfo);
       expect(
         evidence.blockedExternal,
         'New client must use local assets only',

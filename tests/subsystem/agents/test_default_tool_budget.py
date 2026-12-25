@@ -41,7 +41,7 @@ pytestmark = pytest.mark.subsystem
 # (22 Dec 2026, 5.6, tools audit WP3), +142: one web_search(query, source) is bound where duckduckgo was, and
 # wikipedia, arxiv and youtube_search (on demand, 1,894 characters) are its sources.
 # Lowered to 34,750 (22 Dec 2026, tools audit WP3b), -200: row_bot_status 'docs' replaced row_bot_docs; the agent's
-# wiki_rebuild and wiki_stats are gone (Settings › Knowledge, and the vault's numbers in 'memory').
+# wiki_rebuild and wiki_stats are gone (Settings › Memory & documents, and the vault's numbers in 'memory').
 # Lowered to 34,640 (22 Dec 2026, tools audit WP3c), -110: code_folder(action=create|use|clone) replaced
 # create_code_folder and use_code_folder (bound) and clone_repository (on demand).
 # Raised to 34,750 (23 Dec 2026, tools audit WP3d b), +110: read_url reads a YouTube link as its transcript (a

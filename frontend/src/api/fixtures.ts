@@ -134,7 +134,7 @@ export class FixtureTransport implements ClientTransport {
   private subscriptions = new Map<string, string>();
   /** Projects (5.6), as the server keeps them; a deleted one is held for Undo. */
   projectsData: wire.ProjectView[] = [];
-  /** Knowledge's saved documents, as Settings › Documents lists them. */
+  /** Knowledge's saved documents, as Knowledge › Documents lists them. */
   knowledgeDocuments: wire.DocumentSummary[] = [
     'Field notes.md',
     'Budget 2027.pdf',

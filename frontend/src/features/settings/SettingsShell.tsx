@@ -39,8 +39,7 @@ const descriptions: Record<string, string> = {
   models: 'What Row-Bot thinks with, and where it comes from.',
   voice: 'Talk, dictation and read-aloud.',
   knowledge:
-    'Whether Row-Bot remembers, how your memories link, the overnight tidy-up and the wiki vault.',
-  documents: 'Files Row-Bot can search and learn from.',
+    'Whether Row-Bot remembers, what reads your documents, and the overnight tidy-up.',
   tracker: 'Habits, symptoms and health events you track.',
   tools: 'Search, research and built-in tools the assistant can use.',
   apps: 'Services Row-Bot can work in for you. Connect one in about a minute.',
@@ -59,7 +58,6 @@ const descriptions: Record<string, string> = {
 /** A phone's words where its page differs from the computer's (C3). */
 const phoneDescriptions: Record<string, string> = {
   buddy: 'Your companion, and when Row-Bot brings something up before you ask.',
-  knowledge: 'What Row-Bot remembers about you, and how it remembers.',
 };
 
 function typingTarget(target: EventTarget | null) {

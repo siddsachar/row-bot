@@ -429,6 +429,30 @@ def test_your_own_oauth_app_is_asked_for_when_nothing_else_works_and_its_secret_
     assert SECRET not in json.dumps([admissions.receipt("owner", plan_id), plans.read_plan(context(), plan_id)])
 
 
+def test_a_sign_in_that_was_refused_says_who_refused_it_and_what_to_do(hosted, monkeypatch):
+    """Found in the acceptance pass: "Sign-in failed; existing credentials were kept." said neither, whether the person
+    had said no or had pasted the wrong client secret."""
+    server = hosted()  # It needs the person's own OAuth app.
+
+    def refuses(request):
+        if str(request.url).startswith(ISSUER + "/token"):
+            return httpx.Response(401, json={"error": "invalid_client", "error_description": "No client " + SECRET})
+        return server.handle(request)
+
+    def ended(**answer):
+        _, plan = api.read_item(owner_id="owner", item_id=item_id())
+        plan_id = str(uuid4())
+        api.start_plan(context(), plan_id=plan_id, item_id=item_id(), digest=plan["digest"])
+        plans.resume(context(inputs={"client_id": "my-own-app", "client_secret": SECRET}), plan_id)
+        client_mcp_auth.accept_callback(state=asks(until_waiting(plan_id))["state"][0], **answer)
+        stopped = signed_in(plan_id)
+        assert stopped["state"] == "failed" and SECRET not in json.dumps(stopped)
+        return next(s for s in stopped["steps"] if s["type"] == "sign_in")["message"]
+    assert "wasn't allowed" in ended(error="access_denied")
+    monkeypatch.setattr(auth, "PublicTransport", lambda: httpx.MockTransport(refuses))
+    assert "didn't accept that client ID and secret" in ended(code="synthetic-code")
+
+
 def test_a_reviewed_recipe_asks_only_for_its_own_scopes(hosted):
     hosted(cimd=True, scopes=["repo", "read:user", "delete_repo", "admin:org"])  # Everything GitHub-like servers list.
     document = json.loads(config.CONFIG_PATH.read_text())

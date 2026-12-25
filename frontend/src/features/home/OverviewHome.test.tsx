@@ -1270,7 +1270,7 @@ it('shows only the facts that exist under Today, each opening its tab', async ()
         detail: 'rebuild recommended',
         fix: fix({
           kind: 'open',
-          href: '/settings/documents',
+          href: '/?tab=knowledge&view=documents',
           name: 'Documents',
         }),
       }),
@@ -1291,8 +1291,8 @@ it('shows only the facts that exist under Today, each opening its tab', async ()
     '12 memories saved this week',
   ]);
   expect(
-    within(today).getByRole('link', { name: 'Open Documents settings' }),
-  ).toHaveAttribute('href', '/settings/documents');
+    within(today).getByRole('link', { name: 'Open Documents' }),
+  ).toHaveAttribute('href', '/?tab=knowledge&view=documents');
   fireEvent.click(
     within(today).getByRole('button', {
       name: 'Open Workflows: Morning digest',

@@ -42,7 +42,7 @@ def test_document_status_uses_processed_file_count(monkeypatch, tmp_path):
     assert result.name == "Documents"
     assert result.status == "ok"
     assert result.detail == "3 docs indexed"
-    assert result.settings_tab == "Documents"
+    assert result.settings_tab == "Memory & documents"
 
 
 def test_monitor_says_how_the_memory_index_really_is(tmp_path, monkeypatch):

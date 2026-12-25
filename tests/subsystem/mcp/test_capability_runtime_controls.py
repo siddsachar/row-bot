@@ -481,6 +481,46 @@ def test_admitted_approval_expiry_after_handshake_blocks_discovery(owner, monkey
     assert result["mcp_runtime"]["session_quiesced"] is True and calls == ["connect"]
 
 
+@pytest.mark.parametrize(("change", "refused"), [
+    (lambda document: document["servers"].update(Other={"enabled": True, "command": "other"}), ""),
+    (lambda document: document["servers"]["Synthetic"].update(tools={"include": ["read_note"]}, tool_timeout=60), ""),
+    (lambda document: document["servers"]["Synthetic"].update(command="another"), "mcp_runtime_review_stale"),
+    (lambda document: document["servers"]["Synthetic"].update(env={"VALUE": "changed"}), "mcp_runtime_review_stale"),
+    (lambda document: document["servers"]["Synthetic"].update(enabled=False), "mcp_runtime_disabled"),
+    (lambda document: document["servers"].pop("Synthetic"), "mcp_runtime_disabled"),
+    (lambda document: document.update(enabled=False), "mcp_runtime_disabled")])
+def test_an_open_connection_outlives_a_change_that_is_not_its_own(owner, monkeypatch, change, refused):
+    """Found in the acceptance pass: allowing an app more, or connecting a second one, ended every hosted app
+    connected since Row-Bot started at its next call; the chat waited two minutes and got no reason."""
+    runtime, _calls = owner
+
+    async def nothing(*_args, **_kwargs):
+        return SimpleNamespace(tools=[])
+
+    async def connect(server):
+        async def call(name, arguments):
+            server._validate_launch()  # As its transport does before every request.
+            return SimpleNamespace(content=[SimpleNamespace(type="text", text="Two notes")], isError=False, structuredContent=None)
+        server.session = SimpleNamespace(list_tools=nothing, call_tool=call)
+    monkeypatch.setattr(runtime.McpServerRuntime, "_connect", connect)
+    allowed = [True]
+
+    def reviewed(_review):
+        if not allowed[0]:
+            raise PermissionError("the approval that started it is over")
+    result = execute(request("connect"), validate_review=reviewed)
+    assert result["mcp_runtime"]["state"] == "connected", result
+    allowed[0] = False
+    document = json.loads(config.CONFIG_PATH.read_text(encoding="utf-8"))
+    change(document)
+    config.CONFIG_PATH.write_text(json.dumps(document), encoding="utf-8")
+    if refused:
+        with pytest.raises(controls.CapabilityRuntimeError, match=refused):
+            runtime._call_tool_sync("Synthetic", "read_note", {})
+    else:
+        assert "Two notes" in runtime._call_tool_sync("Synthetic", "read_note", {})
+
+
 def test_recovery_by_retained_id_completes_without_repeating_test(owner, monkeypatch):
     runtime, calls = owner
     persist = controls._persist_progress

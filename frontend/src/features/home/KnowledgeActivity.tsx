@@ -8,6 +8,7 @@ import { clientError } from '../../api/errors';
 import { Button } from '../../ui/primitives';
 import type { KnowledgeDreamState } from './KnowledgeHome';
 import { humanizeToken, relativeTime } from '../../ui/format';
+import MemoryLinks from '../knowledge/MemoryLinks';
 import { When } from './home-format';
 import {
   dreamRunWords,
@@ -243,7 +244,7 @@ function DreamCycle({
 
 /**
  * What changed in memory, what recall used and what Dream Cycle tidied,
- * newest first (B264: moved from Settings › Memory).
+ * newest first (B264: moved from Settings).
  */
 export default function KnowledgeActivity({
   loadChanges,
@@ -341,6 +342,7 @@ export default function KnowledgeActivity({
           }
         />
       )}
+      <MemoryLinks refreshKey={refreshKey} />
     </section>
   );
 }

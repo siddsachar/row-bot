@@ -23,6 +23,17 @@ const PRESETS: [AccessPresetId, string, string][] = [
     'Makes routine changes without asking. Risky actions still ask.',
   ],
 ];
+/** Offered only while it is what the app has, so picking a preset is always a change the person made. */
+const CUSTOM: ['custom', string, string] = [
+  'custom',
+  'Custom',
+  'Keeps each tool as it is now.',
+];
+
+const asSet = (access: PlanAccess) =>
+  access.preset === 'custom'
+    ? Object.fromEntries(access.tools.map((tool) => [tool.name, tool.state]))
+    : {};
 
 /** Which group a tool belongs to; the groups do not depend on the preset. */
 function groupOf(tool: PlanTool) {
@@ -83,21 +94,15 @@ export default function AccessSheet({
   onAllow: (choice: PlanContinueRequest) => void;
   onCancel: () => void;
 }) {
-  const [preset, setPreset] = useState<AccessPresetId>('ask');
+  const [preset, setPreset] = useState<AccessPresetId | 'custom'>('ask');
   const [overrides, setOverrides] = useState<Record<string, PlanTool['state']>>(
     {},
   );
   useEffect(() => {
     if (open && access) {
-      setPreset(access.preset === 'custom' ? 'ask' : access.preset);
+      setPreset(access.preset);
       // A custom policy stays as it is until the person changes a tool.
-      setOverrides(
-        access.preset === 'custom'
-          ? Object.fromEntries(
-              access.tools.map((tool) => [tool.name, tool.state]),
-            )
-          : {},
-      );
+      setOverrides(asSet(access));
     }
   }, [open, access]);
   const tools = access?.tools ?? [];
@@ -138,31 +143,35 @@ export default function AccessSheet({
         {choosing && (
           <fieldset className="access-presets">
             <legend className="visually-hidden">Access</legend>
-            {PRESETS.map(([id, label, description]) => (
-              <label
-                key={id}
-                className="access-preset"
-                data-selected={preset === id}
-              >
-                <input
-                  type="radio"
-                  name="access-preset"
-                  value={id}
-                  checked={preset === id}
-                  disabled={readsOnly && id !== 'read_only'}
-                  onChange={() => {
-                    // Picking a preset sets every tool from it; Customise can then adjust single tools.
-                    setPreset(id);
-                    setOverrides({});
-                  }}
-                  data-initial-focus={preset === id ? true : undefined}
-                />
-                <span>
-                  <strong>{label}</strong>
-                  <small>{description}</small>
-                </span>
-              </label>
-            ))}
+            {(access?.preset === 'custom' ? [CUSTOM, ...PRESETS] : PRESETS).map(
+              ([id, label, description]) => (
+                <label
+                  key={id}
+                  className="access-preset"
+                  data-selected={preset === id}
+                >
+                  <input
+                    type="radio"
+                    name="access-preset"
+                    value={id}
+                    checked={preset === id}
+                    disabled={readsOnly && id !== 'read_only'}
+                    onChange={() => {
+                      // Picking a preset sets every tool from it; Customise can then adjust single tools.
+                      setPreset(id);
+                      setOverrides(
+                        id === 'custom' && access ? asSet(access) : {},
+                      );
+                    }}
+                    data-initial-focus={preset === id ? true : undefined}
+                  />
+                  <span>
+                    <strong>{label}</strong>
+                    <small>{description}</small>
+                  </span>
+                </label>
+              ),
+            )}
           </fieldset>
         )}
         {choosing && tools.some((tool) => tool.effect === 'spends') && (
@@ -211,7 +220,9 @@ export default function AccessSheet({
                       setOverrides(next);
                     }}
                   >
-                    <option value="">As chosen above</option>
+                    {preset !== 'custom' && (
+                      <option value="">As chosen above</option>
+                    )}
                     {!tool.always_asks && (
                       <option
                         value="use"
@@ -250,7 +261,17 @@ export default function AccessSheet({
             disabled={busy || !access}
             onClick={() =>
               access &&
-              onAllow({ preset, overrides, tools_digest: access.tools_digest })
+              onAllow({
+                // Every tool says its own state; only one its sign-in doesn't cover signs in again.
+                preset:
+                  preset !== 'custom'
+                    ? preset
+                    : access.limited
+                      ? 'read_only'
+                      : 'ask',
+                overrides,
+                tools_digest: access.tools_digest,
+              })
             }
           >
             {change ? 'Save' : 'Allow'}

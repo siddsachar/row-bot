@@ -765,6 +765,8 @@ function asksAccess(plan: InstallPlan) {
   );
 }
 
+const LIST = new Intl.ListFormat('en');
+
 function facts(plan: InstallPlan, name: string, place: PlaceWords) {
   const types = new Map(plan.steps.map((step) => [step.id, step.state]));
   const consent = plan.consent;
@@ -788,7 +790,7 @@ function facts(plan: InstallPlan, name: string, place: PlaceWords) {
     if (consent.runs_locally && plan.kind !== 'skill')
       lines.push(`Runs ${place.on}.`);
     if (consent.downloads.length && plan.intent !== 'turn_on')
-      lines.push(`Downloads ${consent.downloads.join(', ')}.`);
+      lines.push(`Downloads ${LIST.format(consent.downloads)}.`);
     if (types.get('sign_in') === 'pending')
       lines.push(`You sign in to ${name} in your browser.`);
     else if (types.get('sign_in') === 'skipped')

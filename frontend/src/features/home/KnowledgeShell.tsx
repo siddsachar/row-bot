@@ -56,11 +56,13 @@ import MemoriesView, {
   useNarrowStage,
   useProjectChoices,
 } from './MemoriesView';
+import { scopeTotals } from './knowledge-scope';
 import MemoryPanel, { type MemoryDetailRecord } from './MemoryPanel';
 import PhoneKnowledge from './PhoneKnowledge';
 import { plural } from './home-format';
 
 const NO_NAMES: Readonly<Record<string, string>> = {};
+const NO_COUNTS: Readonly<Record<string, number>> = {};
 
 const VIEWS: readonly KnowledgeView[] = [
   'graph',
@@ -94,15 +96,15 @@ function errorMessage(cause: unknown) {
 function ScopePicker({
   value,
   onChange,
-  nodes,
+  counts,
   projectNames,
 }: {
   value: string;
   onChange: (value: string) => void;
-  nodes: readonly KnowledgeGraphNode[];
+  counts: Readonly<Record<string, number>>;
   projectNames: Readonly<Record<string, string>>;
 }) {
-  const { offered, choices } = useProjectChoices(nodes, value, projectNames);
+  const { offered, choices } = useProjectChoices(counts, value, projectNames);
   // Without projects there is nothing to scope to.
   if (!offered) return null;
   return (
@@ -142,8 +144,10 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
     snapshot,
     projectNames = NO_NAMES,
     initialProject = '',
+    onScopeChange,
     initialView,
     initialDocument,
+    onDocument,
     loading,
     error,
     reload,
@@ -188,7 +192,7 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
     if (initialView === 'graph' || initialView === 'list')
       setMemoriesAs(initialView);
   }, [initialView]);
-  const setView = useCallback((next: KnowledgeView) => {
+  const showView = useCallback((next: KnowledgeView) => {
     setViewState(next);
     if (next === 'graph' || next === 'list') setMemoriesAs(next);
     try {
@@ -197,9 +201,22 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
       // A private window may refuse storage; the view still changes.
     }
   }, []);
+  // Choosing a view or a scope leaves the document's page that was open.
+  const closeDocument = () => {
+    if (initialDocument) onDocument?.(null);
+  };
+  const setView = (next: KnowledgeView) => {
+    showView(next);
+    closeDocument();
+  };
   // '' everything, GENERAL general memory only, or one project's id.
   const [project, setProject] = useState(initialProject);
   useEffect(() => setProject(initialProject), [initialProject]);
+  useEffect(() => onScopeChange?.(project), [onScopeChange, project]);
+  const chooseProject = (next: string) => {
+    setProject(next);
+    closeDocument();
+  };
   const [checked, setChecked] = useState<ReadonlySet<string>>(() => new Set());
   const [selectedId, setSelectedId] = useState<string | null>(null);
   // A memory opened from the library search or the review queue that the
@@ -279,6 +296,10 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
 
   const allNodes = useMemo(() => snapshot?.nodes ?? [], [snapshot?.nodes]);
   const filters = useMemoryFilters(allNodes, project, setAnnouncement);
+  const totals = useMemo(
+    () => scopeTotals(snapshot, project),
+    [project, snapshot],
+  );
   const selectedNode: KnowledgeGraphNode | null =
     allNodes.find((node) => node.id === selectedId) ??
     (outside && outside.id === selectedId
@@ -340,8 +361,8 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
     () =>
       listMemories &&
       ((query: string, signal: AbortSignal) =>
-        listMemories({ query }, undefined, signal)),
-    [listMemories],
+        listMemories({ query, project }, undefined, signal)),
+    [listMemories, project],
   );
   const loadReview = useMemo(
     () =>
@@ -383,7 +404,8 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
 
   function openDocument(id: string) {
     setDocumentFocus(id);
-    setView('documents');
+    showView('documents');
+    onDocument?.(id);
   }
 
   function toggleChecked(id: string) {
@@ -496,23 +518,22 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
           cleanUp={cleanUpSlot}
           projectNames={projectNames}
           project={project}
-          onProjectChange={setProject}
+          onProjectChange={chooseProject}
           view={shownView}
           // The desktop alone remembers the view it opens on.
-          onViewChange={(next) =>
-            setViewState(next === 'memories' ? memoriesAs : next)
-          }
+          onViewChange={(next) => {
+            setViewState(next === 'memories' ? memoriesAs : next);
+            closeDocument();
+          }}
           reviewOpened={reviewOpened}
         />
         {cleanUpOnce}
       </>
     );
 
-  const hasGraph = available && snapshot.total_entities > 0;
+  const hasGraph = available && snapshot.saved_entities > 0;
   // Documents need no memories: what the map says of itself stays off them.
   const documentsShown = shownView === 'documents';
-  const scopedOut =
-    hasGraph && !filters.filtered && filters.visibleNodes.length === 0;
 
   return (
     <>
@@ -529,8 +550,8 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
           <div className="knowledge-header-row">
             <ScopePicker
               value={project}
-              onChange={setProject}
-              nodes={allNodes}
+              onChange={chooseProject}
+              counts={snapshot?.project_counts ?? NO_COUNTS}
               projectNames={projectNames}
             />
             {hasGraph && (
@@ -538,7 +559,7 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
                 nodes={allNodes}
                 scope={project}
                 onChoose={(node) => focusMemory(node.id)}
-                total={snapshot.total_entities}
+                total={totals?.memories}
                 onSearchAll={
                   snapshot.truncated && !showingAll ? onShowAll : undefined
                 }
@@ -640,7 +661,7 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
               </Button>
             </div>
           )}
-          {available && browsing && snapshot.total_entities === 0 && (
+          {available && browsing && snapshot.saved_entities === 0 && (
             <EmptyMemories
               onAdd={onAdd}
               onImport={onImport}
@@ -718,7 +739,8 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
               showingAll={showingAll}
               onShowAll={onShowAll}
               announce={setAnnouncement}
-              scopedOut={scopedOut}
+              totals={totals}
+              loading={loading}
               onShowEverything={() => setProject('')}
             />
           )}

@@ -127,32 +127,6 @@
   gap: 8px;
 }
 
-/* Settings › Memory: the row that opens the list. */
-.settings-row.phone-memory-link {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-height: 52px;
-  color: var(--text-primary);
-  text-decoration: none;
-}
-.phone-memory-link > .settings-row-label {
-  flex: 1;
-}
-.phone-memory-link-count {
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-}
-.phone-memory-link > svg {
-  flex: none;
-  color: var(--text-muted);
-}
-/* "Open this on your computer" where the graph's numbers would be. */
-.phone-memory-notice {
-  display: grid;
-  justify-items: center;
-}
-
 /* Its name, what it shows (a project's memories), and ⋯. */
 .phone-knowledge-head {
   display: flex;

@@ -24,6 +24,9 @@ PROBLEMS = {  # Why a sign-in stopped, for the reasons a person can understand.
     "mcp_sign_in_not_published": ("This service doesn't publish how to sign in at its address, so Row-Bot can't sign in to it. "
                                   "Its documentation may offer another way to connect."),
     "mcp_auth_redirect_refused": "This service sent the sign-in to another address, so Row-Bot stopped. Existing sign-ins were kept.",
+    "mcp_auth_denied": "The sign-in wasn't allowed, so nothing changed. Try again when you're ready.",
+    "mcp_auth_client_refused": ("The service didn't accept that client ID and secret, so nothing changed. Copy both again from "
+                                "its page, then try again."),
 }
 _FLOWS: dict[tuple[str, str], "Flow"] = {}
 _TTL = 300
@@ -131,7 +134,7 @@ def _receipt(flow: Flow, *, message: str = "") -> dict:
             "signed_in": "Signed in; test the connection and review its tools.",
             "uncertain": "Local binding cleared; owned runtime or credential cleanup is incomplete. Use Cancel or clear sign-in to retry cleanup of the original operation.",
             "disconnected": "Local account binding cleared. Remote revocation was not verified; revoke the app or token in the service's account security controls. Configuration and tool permissions are retained.", "cancelled": "Sign-in cancelled.",
-            "expired": "Sign-in expired. Start a new sign-in.", "failed": "Sign-in failed; existing credentials were kept."}.get(flow.state, "Inspect connection setup."),
+            "expired": "Sign-in expired. Start a new sign-in.", "failed": "The sign-in didn't finish, so nothing changed. Try again."}.get(flow.state, "Inspect connection setup."),
         "authorization_url": (flow.authorization_url or None) if flow.state == "waiting" else None,
         "delivery": flow.delivery,
         # While it waits: when its link or code stops working, whether its answer came (it is finishing), its code.
@@ -296,7 +299,10 @@ def _finish_oauth(flow: Flow, label: str, client: dict | None):
             auth.delete_bound_credentials(old, auth.binding(flow.name, flow.held))
         _persist(flow, complete=True)
     except Exception as error:
-        flow.problem = PROBLEMS.get(getattr(error, "code", ""), "")
+        code = getattr(error, "code", "")
+        if client and "invalid_client" in str(error):  # The person's own app; only the service's error code is read.
+            code = "mcp_auth_client_refused"
+        flow.problem = PROBLEMS.get(code, "") or flow.problem
         # Publication can succeed before a state/receipt failure. Never remove
         # potentially active credentials or overwrite the retained edit proof.
         try:
@@ -505,6 +511,7 @@ def _answer(flow: Flow, state: str, code: str, error: str) -> None:
     flow.callback_used, flow.answered = True, _digest(state)
     if error or not code:
         flow.state = "failed"
+        flow.problem = PROBLEMS["mcp_auth_denied"] if error == "access_denied" else ""
     else:
         flow.code = code
     flow.event.set()
