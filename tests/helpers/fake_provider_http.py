@@ -12,7 +12,8 @@ Each request is read in full and answered by the next reply in the script (the l
   its answer does;
 - ``Hold(chunks=(...))`` sends a streamed response's headers and these chunks, then holds the connection open;
 - ``Reply(body=...)`` answers in full and closes the connection (``keep_alive=True``: keeps it for the next
-  request).
+  request; its ``hung_up`` says the client has read the answer and closed the connection). ``retry_after`` asks the
+  client to wait that many seconds before it tries again.
 
 A held request's ``hung_up`` is set once its client has gone: it shut its connection down or closed it. A client
 that only drops a read it is blocked in never gets there, and neither does the provider: it goes on answering.
@@ -46,6 +47,7 @@ class Reply:
     content_type: str = "application/json"
     status: int = 200
     keep_alive: bool = False
+    retry_after: int | None = None
 
 
 HOLD = Hold()
@@ -88,8 +90,8 @@ class FakeProviderServer:
         self._accepted = 0
         self._handshake_errors: list[str] = []
 
-    def held(self, index: int = 0, timeout: float = 10.0) -> SeenRequest:
-        """The ``index``-th request, once the server holds it (it fails if that doesn't happen in ``timeout``).
+    def arrived(self, index: int = 0, timeout: float = 10.0) -> SeenRequest:
+        """The ``index``-th request, once the server has read it (it fails if that doesn't happen in ``timeout``).
 
         Getting the request here is set-up, not what a test measures: a busy CI runner can take over 2 s to
         connect, more over TLS (B395), so the bound only keeps a broken test from hanging.
@@ -100,7 +102,11 @@ class FakeProviderServer:
                     f"request {index} never arrived: {self._accepted} connection(s) accepted, "
                     f"TLS handshake errors: {self._handshake_errors or 'none'}"
                 )
-            request = self.seen[index]
+            return self.seen[index]
+
+    def held(self, index: int = 0, timeout: float = 10.0) -> SeenRequest:
+        """The ``index``-th request, once the server holds it (see ``arrived``)."""
+        request = self.arrived(index, timeout)
         if not request.held.wait(timeout):
             raise AssertionError(f"request {index} was never held")
         return request
@@ -148,9 +154,12 @@ class FakeProviderServer:
             self._connections.append(connection)
         with connection:
             reader = connection.makefile("rb")
+            answered: SeenRequest | None = None
             while not self._closed:
                 request = _read_request(reader)
                 if request is None:
+                    if answered is not None:
+                        answered.hung_up.set()
                     return
                 request.connection = number
                 with self._arrived:
@@ -161,6 +170,7 @@ class FakeProviderServer:
                     if isinstance(reply, Reply):
                         connection.sendall(_complete(reply))
                         if reply.keep_alive:
+                            answered = request
                             continue
                         return
                     request._connection, request._content_type = connection, reply.content_type
@@ -219,7 +229,8 @@ def _streamed_head(content_type: str) -> bytes:
 
 def _complete(reply: Reply) -> bytes:
     connection = "keep-alive" if reply.keep_alive else "close"
-    return (f"HTTP/1.1 {reply.status} OK\r\nContent-Type: {reply.content_type}\r\n"
+    retry_after = "" if reply.retry_after is None else f"Retry-After: {reply.retry_after}\r\n"
+    return (f"HTTP/1.1 {reply.status} OK\r\nContent-Type: {reply.content_type}\r\n{retry_after}"
             f"Content-Length: {len(reply.body)}\r\nConnection: {connection}\r\n\r\n").encode() + reply.body
 
 

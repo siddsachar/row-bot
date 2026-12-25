@@ -17,6 +17,8 @@ the provider answered (and before headers nothing was registered at all, on any 
 - A request Stop ended raises ``RequestStopped``. Provider SDKs retry a request that failed to connect or read;
   given their own subclass (``stopped=``), which the SDK passes on as one of its own errors, they don't send it
   again.
+- After a failure an SDK waits before it sends the request again, for up to a minute, or as long as the provider
+  asks. No request is open then, so that wait has its own end: ``stop_ends_retry_waits``.
 
 Row-Bot's own transports (``openai_compatible.py``, ``codex_responses.py``, ...) send through these clients, and
 SDK chat models get them as their caller-owned HTTP clients.
@@ -26,7 +28,9 @@ from __future__ import annotations
 
 import socket
 import threading
+import time
 from collections.abc import Callable, Mapping
+from types import ModuleType
 from typing import Any
 
 import httpx
@@ -54,6 +58,31 @@ def _shut(sock: Any) -> None:
             sock.shutdown(socket.SHUT_RDWR)
     except (AttributeError, OSError):
         pass  # already closed
+
+
+class _TimeUntilStop:
+    """``time``, but a sleep ends when the run it is in is stopped."""
+
+    def __init__(self, stopped: type[RequestStopped]) -> None:
+        self._stopped = stopped
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(time, name)
+
+    def sleep(self, seconds: float) -> None:
+        scope = current_cancellation_scope()
+        if scope is None:
+            time.sleep(seconds)
+        elif scope.stop_event.wait(seconds):
+            raise self._stopped("execution_cancelled")
+
+
+def stop_ends_retry_waits(sdk: ModuleType, *, stopped: type[RequestStopped] = RequestStopped) -> None:
+    """Make Stop end the waits of a provider SDK between its tries, as it ends its requests.
+
+    ``sdk`` is the SDK's module that waits; no SDK takes a wait of the caller's own. Outside a run it waits as before.
+    """
+    sdk.time = _TimeUntilStop(stopped)  # type: ignore[attr-defined]
 
 
 class _Request:

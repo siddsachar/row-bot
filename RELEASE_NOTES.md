@@ -314,6 +314,12 @@ once.
 
 ### Fixes
 
+- **Stop ends a Gemini reply at once** - with a Gemini model, Stop did nothing until Google answered. It now ends the
+  request straight away, as with the other providers.
+- **Stop while a provider is busy** - when a provider is overloaded, Row-Bot waits before it tries again. Stop now ends
+  that wait too, which could last a minute.
+- **Slow OpenRouter models are asked once** - when OpenRouter sent nothing for 5 seconds, Row-Bot sent the request again,
+  and each one may be paid for. It now waits up to 10 minutes for the answer.
 - **Computer use on a Claude API key caches the chat again** - each step with a picture of the window sent the whole
   chat at full price; it is cached again, so each step costs less and starts sooner. (#1647)
 - **Apps you switched off stay off** - a chat that another chat starts now keeps the apps you switched off in the first

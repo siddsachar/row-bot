@@ -43,6 +43,14 @@ def _anthropic(url: str, monkeypatch):
     return runtime.create_chat_model("claude-sonnet-4-5", provider_id="anthropic")
 
 
+def _gemini(url: str, monkeypatch):
+    from row_bot.providers import runtime
+
+    monkeypatch.setattr(runtime, "get_provider_secret", lambda *_args, **_kwargs: "test-key")
+    monkeypatch.setenv("GOOGLE_GEMINI_BASE_URL", url)
+    return runtime.create_chat_model("gemini-2.5-flash", provider_id="google")
+
+
 def _openai_compatible(url: str, _monkeypatch):
     from row_bot.providers.transports.openai_compatible import ChatOpenAICompatible
 
@@ -50,7 +58,7 @@ def _openai_compatible(url: str, _monkeypatch):
     return ChatOpenAICompatible(model_name="m", api_key="k", base_url=f"{url}/v1", endpoint=endpoint)
 
 
-MODELS = {"anthropic": _anthropic, "openai_compatible": _openai_compatible}
+MODELS = {"anthropic": _anthropic, "gemini": _gemini, "openai_compatible": _openai_compatible}
 
 
 @pytest.fixture
