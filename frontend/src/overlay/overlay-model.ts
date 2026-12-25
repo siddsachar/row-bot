@@ -4,7 +4,11 @@ import type {
   TranscriptRow,
 } from '../api/types';
 import type { BuddySnapshot } from '../features/shell/BuddyControls';
-import { keyArgument, stepVerb } from '../features/shell/tool-activity';
+import {
+  keyArgument,
+  readingLabel,
+  stepVerb,
+} from '../features/shell/tool-activity';
 
 type Block = TranscriptRow['blocks'][number];
 
@@ -147,7 +151,10 @@ type Activity = ClientState['activity'];
 export function progressLabel(activity: Activity): string {
   for (let index = activity.length - 1; index >= 0; index -= 1) {
     const event = activity[index].event;
-    if (event.type === 'generation.activity') return 'Thinking…';
+    if (event.type === 'generation.activity')
+      return event.payload.state === 'reading'
+        ? `${readingLabel(event.payload.done, event.payload.total)}…`
+        : 'Thinking…';
     if (event.type !== 'tool.activity') continue;
     const status = event.payload.status ?? 'pending';
     if (status !== 'pending') return 'Thinking…';

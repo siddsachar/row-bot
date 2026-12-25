@@ -119,7 +119,7 @@ import {
 import SafeMarkdown from './chat-parity-markdown';
 import { SkillOfferContext, useChatSkillOffers } from '../skills/skill-offers';
 import TranscriptTrace, { type HeldTurn } from './TranscriptTrace';
-import { writingLabel } from './tool-activity';
+import { readingLabel, writingLabel } from './tool-activity';
 import SlashPalette, { type SlashPaletteHandle } from './SlashPalette';
 import MentionPalette, { type MentionItem } from './MentionPalette';
 import { AppIcon } from '../apps/parts';
@@ -1328,7 +1328,15 @@ export default function Conversation({
           : '';
   const lastActivity = state.activity.at(-1)?.event;
   const thinkingActive =
-    Boolean(running) && lastActivity?.type === 'generation.activity';
+    Boolean(running) &&
+    lastActivity?.type === 'generation.activity' &&
+    lastActivity.payload.state !== 'reading';
+  const readingDocument =
+    running &&
+    lastActivity?.type === 'generation.activity' &&
+    lastActivity.payload.state === 'reading'
+      ? readingLabel(lastActivity.payload.done, lastActivity.payload.total)
+      : undefined;
   const writingTool =
     thinkingActive &&
     lastActivity?.type === 'generation.activity' &&
@@ -4653,6 +4661,7 @@ export default function Conversation({
                           running: isRunning,
                           thinking: thinkingActive,
                           writing: writingTool,
+                          reading: readingDocument,
                           waiting:
                             generation?.status === 'waiting_approval' &&
                             !computerPause,

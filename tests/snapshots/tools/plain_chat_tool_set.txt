@@ -14,7 +14,7 @@ code_folder: 735
 create_design: 606
 delegate_work: 1606
 delete_memory: 304
-documents: 325
+documents: 566
 page_create: 779
 present: 878
 read_tool_output: 442
@@ -43,5 +43,5 @@ workspace_edit_file: 644
 workspace_find: 408
 workspace_read_file: 628
 workspace_write_file: 680
-TOTAL (45 tools): 34626
+TOTAL (45 tools): 34867
 ON DEMAND (65 tools): agent_message, agent_profile_save, agent_profiles, agent_promote, agent_retry, agent_status, agent_stop, agent_wait, board_show, browser_download, browser_mouse, browser_record, browser_select, browser_upload, browser_viewport, check_process, conversation_links, conversation_read, conversation_send, conversation_start, conversation_stop, create_chart, custom_tool_builder, edit_video, explore_connections, export_to_pdf, get_system_info, goal_status, goal_update, link_memories, list_memories, make_music, media_bring, media_delete, media_find, media_tag, page_read, page_update, read_terminal, row_bot_check_for_updates, row_bot_create_skill, row_bot_fix, row_bot_install_update, row_bot_patch_skill, row_bot_proposal, row_bot_review_skill_library, row_bot_send_feedback, row_bot_update_setting, send_file, speak, stop_process, task_delete, task_run_now, tracker_delete, tracker_log, tracker_query, transcribe, video, wait_stop, waits, weather, wiki_export_conversation, wiki_read, workspace_copy_file, workspace_move_file

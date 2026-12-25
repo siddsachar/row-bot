@@ -630,6 +630,13 @@ export function writingLabel(name: string, bytes: number): string {
   return `${describe(name)?.running ?? 'Preparing the next step'} · ${size}`;
 }
 
+/** A document read in full, section by section (H4): "Reading section 12 of 41". */
+export function readingLabel(done = 0, total = 0): string {
+  return total > 1
+    ? `Reading section ${done} of ${total}`
+    : 'Reading the document';
+}
+
 export function stepIcon(name: string): LucideIcon {
   return describe(name)?.icon ?? Wrench;
 }

@@ -250,6 +250,16 @@ def _init_thread_db(*, raise_on_error: bool = False):
                 "added_at TEXT NOT NULL, "
                 "PRIMARY KEY (project_id, document_id))"
             )
+            # Notes of a document being read in full for a question, and the person's yes to it (document_reading.py).
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS chat_document_reads ("
+                "thread_id TEXT NOT NULL, "
+                "document_id TEXT NOT NULL, "
+                "read_key TEXT NOT NULL, "
+                "section INTEGER NOT NULL, "
+                "notes TEXT NOT NULL DEFAULT '', "
+                "PRIMARY KEY (thread_id, document_id, read_key, section))"
+            )
             # The documents a chat is pointed at (conversation_documents.py); '*' is every one.
             conn.execute(
                 "CREATE TABLE IF NOT EXISTS chat_documents ("
@@ -1231,6 +1241,8 @@ def _purge_thread_rows(thread_id: str) -> int:
             cleanup_conn.execute("DELETE FROM checkpoints WHERE thread_id = ?", (thread_id,))
         if "writes" in tables:
             cleanup_conn.execute("DELETE FROM writes WHERE thread_id = ?", (thread_id,))
+        if "chat_document_reads" in tables:
+            cleanup_conn.execute("DELETE FROM chat_document_reads WHERE thread_id = ?", (thread_id,))
         if "chat_documents" in tables:
             cleanup_conn.execute("DELETE FROM chat_documents WHERE thread_id = ?", (thread_id,))
         cleanup_conn.execute("DELETE FROM thread_meta WHERE thread_id = ?", (thread_id,))

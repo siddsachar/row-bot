@@ -10739,6 +10739,7 @@ def _stream_graph(agent, input_data, config: dict,
                     "compaction_succeeded",
                     "compaction_failed",
                     "tool_writing",
+                    "tool_progress",
                 }:
                     yield (event_type, data.get("payload") or {})
             continue
