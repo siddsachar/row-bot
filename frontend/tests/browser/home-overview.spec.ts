@@ -409,6 +409,19 @@ test('empty profile: the greeting, "All quiet", the Ask box and quick starts', a
         availability: 'available',
       })),
     );
+  // The row says when search needs the person; this server has no search model.
+  await page.route('**/api/v1/knowledge/search-health', (route) =>
+    route.fulfill({
+      json: {
+        schema_version: 1,
+        state: 'ready',
+        line: 'Search ready · on this computer',
+        detail: '',
+        percent: null,
+        action: null,
+      },
+    }),
+  );
   const { home, summary } = await openHome(page);
   await expect(summary).toHaveText('All quiet.');
   await expect(
