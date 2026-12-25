@@ -150,7 +150,7 @@ describe('knowledge states', () => {
     );
     expect(screen.getByText('Knowledge unavailable')).toBeVisible();
     expect(
-      screen.getByText('The knowledge graph has not been created yet.'),
+      screen.getByText('Row-Bot hasn’t saved any memories yet.'),
     ).toBeVisible();
     expect(screen.queryByText('No memories yet')).not.toBeInTheDocument();
 
@@ -164,7 +164,7 @@ describe('knowledge states', () => {
       />,
     );
     expect(
-      screen.getByText('The knowledge graph could not be read safely.'),
+      screen.getByText(/couldn’t read your memories safely/),
     ).toBeVisible();
     const more = await openMenu(user, 'More Knowledge actions');
     expect(

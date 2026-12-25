@@ -320,7 +320,8 @@ _STAGES = {
 
 
 _SQLITE_VALUE_LIMIT = 16 * 1024 * 1024
-_SQLITE_STEP_LIMIT = 10_000_000
+# A bound on runaway work; the clock (_QUERY_SECONDS) is what stops an honest read. A list of 100,000 memories takes 19M.
+_SQLITE_STEP_LIMIT = 30_000_000
 _QUERY_SECONDS = 2.0
 # The graph opens on up to 2,000 best-connected memories; "Show all" asks for up
 # to this many, with at most _GRAPH_EDGE_LIMIT links between them (B251).
@@ -1955,21 +1956,22 @@ def read_knowledge_graph(*, limit: int = 250, project: str = "") -> KnowledgeGra
             ).fetchone()[0])
             rows = conn.execute(
                 """
-                WITH degree AS (
-                  SELECT entity_id,COUNT(*) relation_count FROM (
-                    SELECT source_id entity_id FROM relations
-                    UNION ALL SELECT target_id entity_id FROM relations
-                  ) GROUP BY entity_id
+                WITH linked AS (
+                  -- Counted through the relations' own indexes: grouping every link took most of this read's work.
+                  SELECT id, (SELECT COUNT(*) FROM relations WHERE source_id=entities.id)
+                    + (SELECT COUNT(*) FROM relations WHERE target_id=entities.id) relation_count
+                  FROM entities WHERE ?='' OR in_scope(id)
+                ), chosen AS (
+                  SELECT e.rowid,l.relation_count FROM linked l JOIN entities e ON e.id=l.id
+                  ORDER BY (lower(trim(e.subject))='user') DESC,l.relation_count DESC,e.updated_at DESC,e.id LIMIT ?
                 )
                 SELECT substr(e.id,1,129) id,substr(e.entity_type,1,65) entity_type,
                   substr(e.subject,1,257) subject,substr(e.description,1,1025) description,
                   substr(e.aliases,1,4097) aliases,substr(e.properties,1,65537) properties,
                   substr(e.source,1,4097) source,substr(e.updated_at,1,129) updated_at,
-                  COALESCE(d.relation_count,0) relation_count
-                FROM entities e LEFT JOIN degree d ON d.entity_id=e.id
-                WHERE ?='' OR in_scope(e.id)
-                ORDER BY (lower(trim(e.subject))='user') DESC,
-                  COALESCE(d.relation_count,0) DESC,e.updated_at DESC,e.id LIMIT ?
+                  c.relation_count
+                FROM chosen c JOIN entities e ON e.rowid=c.rowid
+                ORDER BY (lower(trim(e.subject))='user') DESC,c.relation_count DESC,e.updated_at DESC,e.id
                 """,
                 (project, limit + 1),
             ).fetchall()

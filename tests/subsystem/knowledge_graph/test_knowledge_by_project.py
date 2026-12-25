@@ -120,6 +120,34 @@ def test_the_memory_named_so_comes_before_every_mention_of_it(library):
     assert ids[1:-2] == sorted(f"truck{number}" for number in range(CROWD))
 
 
+@pytest.mark.slow
+def test_a_very_large_library_still_has_its_map_its_list_and_its_search(library, monkeypatch):
+    """60,000 memories and their links: the map, the list and the search all stopped working before that."""
+    monkeypatch.setattr(views, "_QUERY_SECONDS", 60)  # The work is what counts here, not a busy computer's clock.
+    size = 60_000
+    conn = library["kg"]._get_conn()
+    conn.executemany(
+        "INSERT INTO entities(id,entity_type,subject,description,properties,source,created_at,updated_at) "
+        "VALUES(?,'fact',?,?,'{}','manual','a','a')",
+        [(f"n{n}", f"Note {n}", "One of very many notes. " * 12) for n in range(size)])
+    conn.executemany(
+        "INSERT INTO relations(id,source_id,target_id,relation_type,created_at,updated_at) VALUES(?,?,?,'uses','a','a')",
+        [(f"l{n}-{step}", f"n{n}", f"n{(n + step) % size}") for n in range(size) for step in (1, 7, 13)])
+    conn.commit()
+    conn.close()
+
+    everything = views.read_knowledge_graph(limit=2000)
+    assert (everything.availability, everything.total_entities) == ("available", size + CROWD + 4)
+    assert len(everything.nodes) == 2000 and everything.nodes[0].relation_count == 6 and everything.edges
+    orchard = views.read_knowledge_graph(limit=2000, project=library["Orchard"])
+    assert {node.id for node in orchard.nodes} == {"pump", "manual", "both"}
+
+    assert views.list_saved_entities().total == size + CROWD + 4
+    assert [item.id for item in views.list_saved_entities(query="Note 59999").items] == ["n59999"]
+    assert [item.id for item in views.list_saved_entities(query="valve", project=library["Orchard"]).items] == [
+        "manual", "pump"]
+
+
 def test_the_client_reads_one_project(library):
     client, _service, _ = client_app()
     with client:
