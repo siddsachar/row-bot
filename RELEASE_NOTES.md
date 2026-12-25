@@ -76,6 +76,9 @@ one chat can run a whole project.
 
 - **Your answer decides the card** - an approval card is decided by what you answer, also when you change the chat's
   approval level while it waits. The new level counts for what comes after, and Block lets nothing through.
+- **Downloads ask in plain words** - when Row-Bot needs to download something once, its card says what for and how big,
+  such as "To transcribe this, Row-Bot needs a one-time 486 MB speech download.", with **Download** and **Not now**.
+  Where it comes from and its licence are still on the card. Cards in chat apps keep Approve and Deny.
 
 ### Chats, Tools And Answers
 

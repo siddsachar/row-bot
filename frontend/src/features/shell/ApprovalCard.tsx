@@ -50,6 +50,8 @@ import { requestBrowserPane } from '../browser/open-pane';
 import QuestionCard, { ChangedNote } from './QuestionCard';
 import {
   actionWords,
+  answeredWords,
+  answerWords,
   LONG_REASON,
   settingChangeTitle,
 } from './approval-inline';
@@ -301,10 +303,12 @@ function ActionList({ actions }: { actions: string[] }) {
 function ApprovalDetails({
   view,
   approveLabel = 'Approve',
+  rejectLabel = 'Deny',
   decide,
 }: {
   view: ApprovalView;
   approveLabel?: string;
+  rejectLabel?: string;
   /** On a phone the details answer too, so reading them never means going back. */
   decide?: (decision: 'approve' | 'reject') => void;
 }) {
@@ -399,7 +403,7 @@ function ApprovalDetails({
       </dl>
       {decide && (
         <div className="approval-card-decide">
-          <Button onClick={() => decide('reject')}>Deny</Button>
+          <Button onClick={() => decide('reject')}>{rejectLabel}</Button>
           <Button variant="primary" onClick={() => decide('approve')}>
             {approveLabel}
           </Button>
@@ -511,7 +515,12 @@ export default function ApprovalCard({
         scope === 'chat' ? { decision, scope } : { decision },
       );
       setResolution(
-        decision === 'approve' ? 'Approval submitted.' : 'Denial submitted.',
+        answeredWords(
+          view,
+          decision,
+          'Approval submitted.',
+          'Denial submitted.',
+        ),
       );
       readPendingApprovalsNow(controller.pendingApprovals);
       onResolved?.();
@@ -677,17 +686,18 @@ export default function ApprovalCard({
   // A payment's button says what it does: "Pay £60.00". When an earlier
   // payment may have gone through, the person says they checked.
   const payment = view?.payment ?? null;
+  const answers = answerWords(view);
   const approveLabel = payment
     ? payment.warning
       ? 'I’ve checked, pay again'
       : `Pay ${payment.total}`
     : post?.post_at
       ? 'Approve for then'
-      : 'Approve';
+      : answers.approve;
   const canEditPost = Boolean(post && post.action !== 'delete' && !notice);
   const deny = (
     <Button disabled={settled} onClick={() => void resolve('reject')}>
-      Deny
+      {answers.reject}
     </Button>
   );
   const approve = (
@@ -720,6 +730,7 @@ export default function ApprovalCard({
             <ApprovalDetails
               view={view}
               approveLabel={approveLabel}
+              rejectLabel={answers.reject}
               decide={
                 phone
                   ? (decision) => {
@@ -743,7 +754,8 @@ export default function ApprovalCard({
     ...(onLater
       ? [
           {
-            label: 'Not now',
+            // A download's own No reads "Not now"; setting it aside is then "Later".
+            label: answers.reject === 'Not now' ? 'Later' : 'Not now',
             icon: <Clock size={16} />,
             description: 'It keeps waiting under Needs you',
             onSelect: onLater,
