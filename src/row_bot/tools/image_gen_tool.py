@@ -10,12 +10,8 @@ The user picks a provider+model combination in Settings › Models (e.g.
 each connected provider's own model list offers, so new models appear without
 a Row-Bot change.
 
-Google providers:
-  - **Nano Banana** models use the ``generate_content`` API (same endpoint as
-    chat) with ``response_modalities=['IMAGE']``.  They support both
-    generation and editing.
-  - **Imagen** models (any ``imagen-*``) use the dedicated ``generate_images``
-    API.  They support generation only (no editing).
+Google's **Nano Banana** models use the ``generate_content`` API (same endpoint as
+chat) with ``response_modalities=['IMAGE']``.  They support both generation and editing.
 
 Both tools take ``references`` (pictures to hold to: a character, a product, a style), and a saved
 ``character`` or ``style`` from Library › Media, where the provider's API takes several input pictures; the
@@ -123,8 +119,6 @@ _NEW_IMAGES_ONLY = {"together", "minimax", "zai", "atlascloud"}
 _ZAI_SIZES = {"1024x1024": "1280x1280", "1536x1024": "1568x1056", "1024x1536": "1056x1568",
               "1536x864": "1536x864", "864x1536": "864x1536", "1024x1280": "1024x1280"}
 
-# Imagen aspect ratios (subset supported by the API)
-_IMAGEN_ASPECT_RATIOS = ["1:1", "3:4", "4:3", "9:16", "16:9"]
 
 
 def _map_google_params(size: str, quality: str) -> tuple[str, str | None]:
@@ -672,11 +666,6 @@ def _get_configured_selection() -> str:
     return on_plan("image", val, _cloud_model_cache)  # The person's plan before a metered key (V10).
 
 
-def _is_imagen(model: str) -> bool:
-    """Imagen models take the generate_images API; Gemini image models take generate_content."""
-    return model.startswith("imagen-")
-
-
 def _unlisted_note() -> str:
     """Why a request may have failed: the chosen model's provider no longer lists it."""
     from row_bot.models import _cloud_model_cache
@@ -1000,41 +989,29 @@ def _xai_image(provider_id: str, label: str, model: str, prompt: str, size: str,
 
 def _google_image(client, label: str, model: str, prompt: str, size: str, quality: str,
                   pictures: list[bytes], *, editing: bool) -> str:
-    """Google: Imagen's generate_images, or a Nano Banana model's generate_content with any input pictures."""
+    """Google: a Nano Banana model's generate_content with any input pictures."""
     from google.genai import types
-
-    from row_bot.providers.media import nearest_aspect_ratio
 
     verb, prefix = ("edit", "edit") if editing else ("generation", "gen")
     aspect_ratio, resolution = _map_google_params(size, quality)
     try:
-        if _is_imagen(model):
-            # Imagen — dedicated generate_images endpoint, its nearest shape
-            aspect_ratio = nearest_aspect_ratio(aspect_ratio, _IMAGEN_ASPECT_RATIOS) or "1:1"
-            cfg = types.GenerateImagesConfig(number_of_images=1, aspect_ratio=aspect_ratio)
-            _validate_generation()
-            response = client.models.generate_images(model=model, prompt=prompt, config=cfg)
-            if not response.generated_images:
-                return "Image generation returned no images."
-            img_bytes = response.generated_images[0].image.image_bytes
-        else:
-            # Nano Banana — generate_content with IMAGE modality, the prompt then its pictures
-            img_cfg_kwargs: dict = {}
-            if not editing or size != "auto":
-                img_cfg_kwargs["aspect_ratio"] = aspect_ratio
-            if resolution and not editing:
-                img_cfg_kwargs["image_size"] = resolution
-            cfg = types.GenerateContentConfig(
-                response_modalities=["IMAGE"],
-                **({"image_config": types.ImageConfig(**img_cfg_kwargs)} if img_cfg_kwargs else {}),
-            )
-            parts = [types.Part.from_bytes(data=data, mime_type=_detect_mime(data)) for data in pictures]
-            _validate_generation()
-            response = client.models.generate_content(model=model, contents=[prompt, *parts], config=cfg)
-            img_bytes = next((part.inline_data.data for part in (response.parts or [])
-                              if part.inline_data and part.inline_data.data), None)
-            if not img_bytes:
-                return f"Image {verb} returned no image data."
+        # The prompt, then its pictures.
+        img_cfg_kwargs: dict = {}
+        if not editing or size != "auto":
+            img_cfg_kwargs["aspect_ratio"] = aspect_ratio
+        if resolution and not editing:
+            img_cfg_kwargs["image_size"] = resolution
+        cfg = types.GenerateContentConfig(
+            response_modalities=["IMAGE"],
+            **({"image_config": types.ImageConfig(**img_cfg_kwargs)} if img_cfg_kwargs else {}),
+        )
+        parts = [types.Part.from_bytes(data=data, mime_type=_detect_mime(data)) for data in pictures]
+        _validate_generation()
+        response = client.models.generate_content(model=model, contents=[prompt, *parts], config=cfg)
+        img_bytes = next((part.inline_data.data for part in (response.parts or [])
+                          if part.inline_data and part.inline_data.data), None)
+        if not img_bytes:
+            return f"Image {verb} returned no image data."
     except Exception as e:
         if _goes_up(e):
             raise
@@ -1065,7 +1042,7 @@ def _make_image(prompt: str, size: str, quality: str, image_bytes: bytes | None,
     if _route(provider_id) in _DIRECT_IMAGE:
         return _direct_image(provider_id, provider_label, model, prompt, size, quality, image_bytes, references)
     notes: list[str] = []
-    limit = 0 if _is_imagen(model) else _MAX_PICTURES.get(_route(provider_id), _ANY_PICTURES)
+    limit = _MAX_PICTURES.get(_route(provider_id), _ANY_PICTURES)
     pictures = _fit_pictures(([image_bytes] if image_bytes is not None else []) + list(references or []), limit,
                              provider_label, model, editing=editing, notes=notes)
     if provider_id == "google":
@@ -1107,14 +1084,6 @@ def _edit_image(
     picture as *image_bytes*, found by ``reference_picture``; in-app callers name an *image_source*."""
     if not _get_configured_selection():
         return NO_IMAGE_MODEL
-    model = _get_configured_model()
-    # Imagen 4 does not support editing
-    if _is_imagen(model):
-        return (
-            f"Image editing is not supported by {model}. "
-            "Imagen 4 models can only generate new images. "
-            "Please switch to a Nano Banana or OpenAI model for editing."
-        )
     try:
         image_bytes = image_bytes if image_bytes is not None else _resolve_image_source(image_source)
     except ValueError as e:
@@ -1198,8 +1167,8 @@ def _cannot_edit(selection: str) -> bool:
     """The chosen model makes new pictures only, so an edit says so without a request."""
     from row_bot.providers.media import IMAGE_PROVIDER_META
 
-    provider_id, _, model = selection.partition("/")
-    return _is_imagen(model) or (provider_id in IMAGE_PROVIDER_META and _route(provider_id) in _NEW_IMAGES_ONLY)
+    provider_id = selection.partition("/")[0]
+    return provider_id in IMAGE_PROVIDER_META and _route(provider_id) in _NEW_IMAGES_ONLY
 
 
 def _generate_image_tool(prompt: str, size: str = "auto", quality: str = "auto", references: list[str] | None = None,
