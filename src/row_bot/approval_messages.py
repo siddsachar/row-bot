@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any
 
 _SECRET_VALUE_RE = re.compile(
@@ -225,8 +226,154 @@ def compact_message(payload: Mapping[str, Any] | None, *, max_chars: int = 420) 
     return _truncate("\n".join(parts), max_chars)
 
 
-def channel_message(payload: Mapping[str, Any] | None, *, max_chars: int = 420) -> str:
-    return compact_message(payload, max_chars=max_chars)
+@dataclass(frozen=True)
+class ApprovalText:
+    """All a request says, line by line, for a place outside its own card (a chat app). ``whole``: nothing of it was
+    cut on the way here. Only a request that is shown whole may be approved there."""
+
+    lines: tuple[tuple[str, str], ...]  # ("lead" or "said", its words)
+    whole: bool = True
+
+    @property
+    def text(self) -> str:
+        return "\n".join(words if kind == "lead" else f"  {words}" for kind, words in self.lines)
+
+
+def _flat(text: object) -> str:
+    return " ".join(str(text or "").replace("\\n", " ").split()).casefold()
+
+
+def _names(text: str, words: str) -> bool:
+    """Whether *text* names these words by themselves, not as part of a longer word, name or path ("notes.txt" in
+    "notes.txt.bak"). The app's rule for what an approval says (``approvalSays``)."""
+    wanted = _flat(words)
+    return bool(wanted) and re.search(
+        r"(?:^|[\s\"'“”‘’`()\[\]{},;:=])" + re.escape(wanted)
+        + r"(?:[.?!…]*$|[.?!…]*[\s\"'“”‘’`()\[\]{},;:])", _flat(text)) is not None
+
+
+# Row-Bot's own signs that a text went on past what it kept.
+_CUT = re.compile(r"\s*(?:…|\.{3})?\s*\((?:cut here: )?[\d,]+ characters in all\)|…|\.{3}")
+_BY_NAME_ONLY = re.compile(r"^Also sent: |^And \d+ more actions that don't fit", re.MULTILINE)
+
+
+def _strings(value: object) -> list[str]:
+    if isinstance(value, Mapping):
+        return [text for item in value.values() for text in _strings(item)]
+    if isinstance(value, (list, tuple, set)):
+        return [text for item in value for text in _strings(item)]
+    return [value] if isinstance(value, str) and value.strip() else []
+
+
+def _cut_text(said: str, args: Mapping[str, object]) -> bool:
+    """Whether *said* was cut where nothing else shows the rest. What an argument holds isn't a cut (its own "…"),
+    and an argument that was cut there is listed whole beside it."""
+    values = sorted(_strings(args), key=len, reverse=True)
+    rest = said
+    for value in values:
+        rest = rest.replace(value, " ")
+    if _BY_NAME_ONLY.search(rest) and not args:
+        return True
+    held = [_flat(value) for value in values]
+    for mark in _CUT.finditer(rest):
+        before = _flat(rest[:mark.start()])[-24:]
+        if not before or not any(before in value for value in held):
+            return True
+    return False
+
+
+def _unnamed(said: str, args: Mapping[str, object]) -> list[str]:
+    """The settings a request carries that *said* doesn't name, whole, one labelled entry each; a secret stays hidden,
+    and one left empty isn't said."""
+    lines = []
+    for key, value in args.items():
+        if value is None or value in ("", [], {}, ()):
+            continue
+        shown, label = _field_value(key, value), _field_label(key)
+        flat = _flat(said)
+        if f"{_flat(label)}: {_flat(shown)}" in flat or f"{key}={value!r}".casefold() in flat:
+            continue
+        if isinstance(value, str) and _names(said, value):
+            continue
+        if isinstance(value, (list, tuple, set)) and all(isinstance(item, str) and _names(said, item)
+                                                         for item in value):
+            continue
+        block = "\n" in shown or len(shown) > _BLOCK
+        lines.append(f"{label}:\n{shown}" if block else f"{label}: {shown}")
+    return lines
+
+
+def _item_words(item: Mapping[str, Any]) -> tuple[list[str], bool]:
+    """What one action does, in all its words, and whether they are all there."""
+    raw = item.get("args")
+    args: Mapping[str, object] = raw if isinstance(raw, Mapping) else {"input": raw} if raw else {}
+    said = str(item.get("description") or "").strip()
+    if args and (short := approval_fields(args)) and short in said:  # An app's call: every field, none shortened.
+        said = said.replace(short, approval_fields(args, max_chars=sum(map(len, _strings(args))) * 2 + 100_000))
+    question = str(item.get("question") or "").strip()
+    lines = [question] if question and not _names(said, question) else []
+    if said:
+        lines.append(said)
+    lines.extend(_unnamed("\n".join(lines), args))
+    more = [str(entry) for entry in item.get("actions") or [] if str(entry or "").strip()]
+    lines.extend(entry for entry in more if not _names("\n".join(lines), entry))
+    folder = re.split(r"[\\/]", str(item.get("folder") or "").rstrip("\\/"))[-1]
+    if folder:
+        lines.append(f"Runs in {folder}")
+    risk = str(item.get("risk_class") or item.get("risk") or "").casefold()
+    if risk in {"high", "critical"}:
+        lines.append(f"{risk.capitalize()} risk")
+    return lines, not _cut_text("\n".join([question, said, *more]), args)
+
+
+def approval_words(items: object) -> ApprovalText:
+    """All that the actions asked together say, each in full (``ApprovalText``)."""
+    lines: list[tuple[str, str]] = []
+    whole = True
+    for item in items if isinstance(items, list) else [items]:
+        if not isinstance(item, Mapping):
+            lines.append(("lead", str(item)))
+            whole = whole and not _cut_text(str(item), {})
+            continue
+        memory = item.get("memory_save")
+        if isinstance(memory, Mapping) and memory.get("text"):
+            # A memory write in an incognito chat (N11): the exact text, the person's alone to save.
+            lines += [("lead", str(item.get("question") or "Save to memory?")), ("said", str(memory["text"]))]
+            continue
+        lines.append(("lead", f"⚠️ {item.get('tool', item.get('name', 'Unknown tool'))} needs your approval:"))
+        words, all_there = _item_words(item)
+        lines += [("said", line) for line in words]
+        whole = whole and all_there
+        # Under Auto: why the reviewer asked rather than approving it.
+        if note := reviewer_note(item):
+            lines.append(("said", note))
+    return ApprovalText(tuple(lines), whole)
+
+
+def helper_words(payload: Mapping[str, Any] | None) -> ApprovalText:
+    """All that a helper's (or a parent agent's) request says, from its stored payload, with secrets hidden: never
+    the short notice ``compact_message`` writes."""
+    data = dict(payload or {})
+    items = _interrupt_items(data.get("interrupts")) if data.get("interrupts") else []
+    lines = [("lead", _redact(str(data.get("title") or "Approval required.")))]
+    whole = True
+    if not items:  # A request that kept only its short notice.
+        kept = [str(data.get(key) or "") for key in ("reason", "raw_action")]
+        lines += [("said", _redact(f"{label}: {words}")) for label, words in zip(("Reason", "Action"), kept) if words]
+        return ApprovalText(tuple(lines), not any(words.endswith(("...", "…")) for words in kept))
+    for item in items:
+        if len(items) > 1:
+            lines.append(("lead", f"⚠️ {item.get('tool') or item.get('name') or 'An action'}:"))
+        words, all_there = _item_words(item)
+        whole = whole and all_there
+        why = next((str(source[key]).strip() for source in (item, item.get("args")) if isinstance(source, Mapping)
+                    for key in ("approval_reason", "reason") if str(source.get(key) or "").strip()), "")
+        if why and not _names("\n".join(words), why):
+            words.append(f"Reason: {why}")
+        if note := reviewer_note(item):
+            words.append(note)
+        lines += [("said", _redact(line)) for line in words]
+    return ApprovalText(tuple(lines), whole)
 
 
 def readable_value(value: object, nested: bool = False) -> str:

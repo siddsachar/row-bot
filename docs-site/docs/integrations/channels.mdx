@@ -81,6 +81,10 @@ Messages sent through a channel leave the local app. Do not enable a channel unt
 
 When work starts from a channel and a child agent asks for approval, Row-Bot sends the approval back to that parent channel conversation when the channel supports approval messages. The same approval stays visible in the parent conversation, the sidebar's attention indicator and Overview's **Needs you**, and an answer in any of them resolves it everywhere.
 
+A chat app shows all of a request before you can approve it. A long one comes in several messages, and only the last has **Approve** and **Deny** (or asks for YES or NO). A request has only **Deny** when it needs more than 3 SMS or 8 messages elsewhere, or when part of it couldn't be sent. Approve a helper agent's request in Row-Bot instead. If you asked for it in the chat app itself, deny it, then ask for it again in Row-Bot.
+
+A button answers only its own request. When you answer in words and more than one request is waiting, or it came in several messages, reply with its code, such as **YES 47**. Row-Bot tells you the code. A plain **no** always works: it denies every request waiting in that chat.
+
 ## Troubleshooting
 
 - If Telegram encounters one transient network failure during initialization, Row-Bot cleans up the partial runtime and retries once. Persistent network failures remain stopped with an actionable diagnostic; invalid bot tokens are not retried.

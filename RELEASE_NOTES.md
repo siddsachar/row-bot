@@ -90,6 +90,12 @@ one chat can run a whole project.
 - **Downloads ask in plain words** - when Row-Bot needs to download something once, its card says what for and how big,
   such as "To transcribe this, Row-Bot needs a one-time 486 MB speech download.", with **Download** and **Not now**.
   Where it comes from and its licence are still on the card. Cards in chat apps keep Approve and Deny.
+- **Chat apps show the whole request too** - in Telegram, Slack, Discord, WhatsApp and SMS, a long request comes in
+  several messages, with **Approve** only under the last one. One that is too long (more than 3 SMS, or 8 messages
+  elsewhere) or didn't all get through has only **Deny**, and says what to do.
+- **Each answer goes to its own request** - in Telegram, Slack and Discord, the buttons on an earlier request no longer
+  answer a newer one. Where a plain "yes" could mean another request, Row-Bot asks for a short code, like YES 47. A
+  plain "no" denies whatever waits in that chat.
 
 ### Chats, Tools And Answers
 
