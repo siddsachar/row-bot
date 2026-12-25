@@ -254,6 +254,12 @@ def _sweep_documents() -> None:
     except Exception as error:
         logger.warning("The copies of removed documents couldn't be checked (%s)", type(error).__name__)
     try:
+        from row_bot import document_reading
+
+        document_reading.forget_removed()
+    except Exception as error:
+        logger.warning("What chats keep of removed documents couldn't be cleaned up (%s)", type(error).__name__)
+    try:
         from row_bot.document_jobs import DocumentJobService
 
         if not (get_row_bot_data_dir(create=False) / "document_ingestion" / "jobs.db").is_file():

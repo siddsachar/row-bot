@@ -2,8 +2,22 @@
 
 from __future__ import annotations
 
-from row_bot.tools.base import BaseTool
+import logging
+from typing import Literal
+
+from langchain_core.tools import StructuredTool
+from pydantic import Field
+
 from row_bot.tools import registry
+from row_bot.tools.base import BaseTool, NullMeansUnset
+
+logger = logging.getLogger(__name__)
+
+
+class DocumentsInput(NullMeansUnset):
+    query: str
+    mode: Literal["search", "outline", "deep_read"] = "search"
+    document: str = Field(default="", description="its name")
 
 
 class DocumentsTool(BaseTool):
@@ -20,7 +34,8 @@ class DocumentsTool(BaseTool):
     def description(self) -> str:
         return (
             "Search the person's uploaded documents and files: their notes, reports, manuals. "
-            "Check here first when a question could be about their own materials."
+            "Check here first when a question could be about their own materials. outline: a document's summary "
+            "and sections; deep_read: reads all of one to answer query."
         )
 
     @property
@@ -36,7 +51,22 @@ class DocumentsTool(BaseTool):
         # Uploaded files hold whatever their authors wrote.
         return {self.name}
 
-    def execute(self, query: str) -> str:
+    def as_langchain_tool(self) -> StructuredTool:
+        def _run(query: str, mode: str = "search", document: str = "") -> str:
+            from langgraph.errors import GraphBubbleUp
+
+            try:
+                return self.execute(query, mode=mode, document=document)
+            except GraphBubbleUp:
+                raise  # The question a cloud deep read asks.
+            except Exception as exc:
+                logger.error("Tool '%s' execute error: %s", self.name, exc, exc_info=True)
+                return f"Error in {self.display_name}: {exc}"
+
+        return StructuredTool.from_function(func=_run, name=self.name, description=self.description,
+                                            args_schema=DocumentsInput)
+
+    def execute(self, query: str, mode: str = "search", document: str = "") -> str:
         from row_bot.document_index import DocumentSearchUnavailable
         from row_bot.embedding_providers import LocalEmbeddingUnavailable, SearchModelError
         from row_bot.memory_policy import fallback_next_action
@@ -54,6 +84,20 @@ class DocumentsTool(BaseTool):
             if not scope.unread:
                 return f"Nothing was searched: {whose} are no longer in Knowledge, or couldn't be read. {only}"
             return f"Nothing was searched, so what {whose} say isn't known. {_unread(scope.unread)} {only}"
+        if mode in {"outline", "deep_read"}:
+            from row_bot import document_reading
+            from row_bot.chat_project_prompt import current_conversation_id
+
+            found = document_reading.find(document, document_ids)
+            if found.document is None:
+                # The one asked for may be here and not read yet: say so, as a search does.
+                unread = f" {_unread(scope.unread)}" if scope.unread else ""
+                return document_reading.names_line(found, asked=document) + unread
+            if mode == "outline":
+                return document_reading.outline(found.document)
+            if not query.strip():
+                return "Nothing was read: deep_read needs the question as its query."
+            return document_reading.deep_read(query, found.document, thread_id=current_conversation_id())
         try:
             docs = self.post_process(self.get_retriever(document_ids=document_ids).invoke(query))
         except (DocumentSearchUnavailable, LocalEmbeddingUnavailable, SearchModelError) as exc:

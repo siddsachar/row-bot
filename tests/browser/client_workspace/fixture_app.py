@@ -2363,6 +2363,53 @@ def _turn_steps_stream(text: str, config: dict):
         call["quiesced"] = True
 
 
+def _document_reading_stream(text: str, config: dict):
+    """5.6 H4: a turn that reads a document in full, held on section 12 of 41."""
+    from row_bot.runtime import admissions
+    from row_bot.threads import append_checkpoint_messages, get_latest_checkpoint_messages, get_latest_checkpoint_revision
+
+    call = predecessor._record("submit", config, "document-reading")
+    thread = call["conversation_id"]
+    identity = f"document-reading:{call['generation_id']}"
+    input_id = call["submission_id"] or fixture_id(identity + ":user")
+    if not any(str(message.id) in {input_id, "user:submission:" + input_id}
+               for message in get_latest_checkpoint_messages(thread)):
+        append_checkpoint_messages(thread, [HumanMessage(content=text, id=input_id)])
+    pass_id = str(config["configurable"].get("platform_pass_id") or "")
+    try:
+        yield "thinking", None
+        segment = admissions.start_segment(pass_id)
+        yield "platform_segment", {"segment_id": segment}
+        args = {"query": "Every deadline in the lease", "mode": "deep_read"}
+        tool_id, result_id, message_id = (fixture_id(f"{identity}:{part}") for part in ("tool", "result", "call"))
+        append_checkpoint_messages(thread, [AIMessage(id=message_id, content="",
+            tool_calls=[{"id": tool_id, "name": "documents", "args": args}])])
+        yield "tool_call", {"tool_call_id": tool_id, "message_id": result_id, "name": "documents", "args": args}
+        # Said again and again: the page opens its stream anew just after sending, and may miss the first.
+        for _ in range(360):
+            yield "tool_progress", {"name": "documents", "done": 12, "total": 41}
+            if predecessor._barriers[call["barrier_id"]].wait(0.5):
+                break
+        else:
+            raise TimeoutError("The document-reading fixture was not released")
+        content = "Notes from all 41 sections of Harbour lease.pdf."
+        append_checkpoint_messages(thread, [ToolMessage(id=result_id, tool_call_id=tool_id, name="documents",
+                                                        content=content)])
+        yield "tool_done", {"tool_call_id": tool_id, "message_id": result_id, "name": "documents", "args": args,
+                            "content": content}
+        final, final_id = "The lease has six deadlines.", fixture_id(identity + ":final")
+        last = admissions.start_segment(pass_id)
+        yield "platform_segment", {"segment_id": last}
+        append_checkpoint_messages(thread, [AIMessage(id=final_id, content=final)])
+        yield "token", final
+        for native, step in ((message_id, segment), (final_id, last)):
+            yield "output_binding", {"native_message_id": native, "segment_id": step,
+                                     "checkpoint_revision": get_latest_checkpoint_revision(thread)}
+        yield "done", final
+    finally:
+        call["quiesced"] = True
+
+
 @app.post("/__s4_fixture/reset")
 def s4_reset(x_fixture_token: str = Header(default="")) -> dict:
     """Stop every video edit and put ffmpeg back (a spec's clean-up)."""
@@ -4535,6 +4582,9 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         # Send a file to your devices or a chat app (F7): the real tool, deliveries and cards, with
         # the fake Telegram adapter.
         yield from _s5_stream(text, config)
+        return
+    if text.strip() == "document reading fixture":
+        yield from _document_reading_stream(text, config)
         return
     if text.strip() == "turn steps fixture":
         # A turn of several steps that make videos and a picture (5.3.3): each in the order it happened.

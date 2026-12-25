@@ -60,6 +60,10 @@ one chat can run a whole project.
 
 ### Documents
 
+- **Answers from a whole document** - ask Row-Bot to list every deadline in a contract, and it reads all of it for your
+  question, one section after another, and shows which one it's on. **Stop** keeps what it has found, so the same
+  question carries on from there. If the model isn't on this computer, Row-Bot asks first, once for each chat, document
+  and model. Ask what a document covers, and it answers from the summary and sections it already has.
 - **Removed documents are really gone after 30 days** - when you remove a document, Row-Bot deletes its copy of the file
   30 days later, and the copy in your wiki vault unless you edited it. **This also covers documents you removed before
   this update**: earlier versions kept those copies for good, and now their 30 days start when you update. A damaged
