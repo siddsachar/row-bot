@@ -29,7 +29,8 @@
           "enum": [
             "reads",
             "changes",
-            "spends"
+            "spends",
+            "account"
           ],
           "title": "Kind",
           "type": "string"

@@ -962,6 +962,12 @@ it('never says an app can’t do what the only permission it has covers', async 
             label: 'Use Notion tools as you',
             kind: 'changes' as const,
           },
+          // Staying signed in lets an app read nothing (Salesforce).
+          {
+            name: 'refresh_token',
+            label: 'Stay signed in',
+            kind: 'account' as const,
+          },
         ],
       },
     })),
@@ -979,7 +985,44 @@ it('never says an app can’t do what the only permission it has covers', async 
     expect(
       within(consent).getByText('Use Notion tools as you').closest('li'),
     ).toHaveTextContent('Makes changes');
+    expect(within(consent).getByText('Stay signed in')).toBeInTheDocument();
   }
+});
+
+it('asks to stay signed in while looking things up, without calling that reading', async () => {
+  const reviewed = plan();
+  const permission = (
+    name: string,
+    kind: 'reads' | 'changes' | 'spends' | 'account',
+  ) => ({ name, label: name, kind });
+  const controller = {
+    integrationDetail: vi.fn(async () => detail()),
+    reviewInstallPlan: vi.fn(async () => ({
+      ...reviewed,
+      consent: {
+        ...reviewed.consent,
+        permissions: [
+          permission('Stay signed in', 'account'),
+          permission('Read pages', 'reads'),
+          permission('Edit pages', 'changes'),
+        ],
+      },
+    })),
+  };
+  show('/settings/apps/item?id=mcp%3Acurated%3Anotion', controller);
+  fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
+  const consent = await screen.findByRole('dialog', { name: 'Connect Notion' });
+  const [look] = within(consent).getAllByRole('radio');
+  fireEvent.click(look);
+  expect(look.closest('label')).toHaveTextContent(
+    'Look things upRead pages. It can’t edit pages.',
+  );
+  const asked = within(consent)
+    .getAllByRole('listitem', { hidden: true })
+    .map((item) => item.textContent);
+  expect(asked).toContain('Stay signed in');
+  expect(asked).toContain('Read pages');
+  expect(asked).not.toContain('Edit pagesMakes changes');
 });
 
 it.each([

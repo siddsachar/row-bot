@@ -13579,7 +13579,8 @@ class PlanPermission(WireModel):
 
     name: str = Field(max_length=256)
     label: str = Field(max_length=128)
-    kind: Literal["reads", "changes", "spends"]
+    # ``account``: only about signing in (who you are, staying signed in), so it lets the app read nothing.
+    kind: Literal["reads", "changes", "spends", "account"]
 
 
 class AppPermission(WireModel):

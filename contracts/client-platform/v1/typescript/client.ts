@@ -4507,7 +4507,7 @@ export type PlanLocalApp = {
   "label": string;
 };
 export type PlanPermission = {
-  "kind": "reads" | "changes" | "spends";
+  "kind": "reads" | "changes" | "spends" | "account";
   "label": string;
   "name": string;
 };
@@ -19193,7 +19193,7 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "description": "One thing an app's sign-in can allow, in the words of its reviewed way.",
 "properties": {
-"kind": {"enum":["changes","reads","spends"],"title":"Kind","type":"string"},
+"kind": {"enum":["account","changes","reads","spends"],"title":"Kind","type":"string"},
 "label": {"maxLength":128,"title":"Label","type":"string"},
 "name": {"maxLength":256,"title":"Name","type":"string"},
 },
