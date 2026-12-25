@@ -83,7 +83,7 @@ Before opening a pull request, run what the Linux PR lane runs:
 uv run python scripts/run_test_matrix.py pr
 ```
 
-It records coverage of `src/row_bot` (report only). OS-sensitive changes also
+The nightly records coverage of `src/row_bot`, not this run. OS-sensitive changes also
 need `uv run python scripts/run_test_matrix.py platform` on your OS; the
 Windows and macOS runs happen in CI.
 
