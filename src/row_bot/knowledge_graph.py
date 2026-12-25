@@ -2934,6 +2934,7 @@ def compact_once() -> bool:
             # The new copy is written beside the old one before it replaces it.
             if shutil.disk_usage(os.path.dirname(DB_PATH)).free < 3 * os.path.getsize(DB_PATH):
                 raise OSError(errno.ENOSPC, "not enough free space")
+            _empty_write_ahead_log(conn)  # With a reader there now, the rewrite would only be done again.
             conn.execute("VACUUM")
             conn.execute("BEGIN IMMEDIATE")
             if _has_table(conn, _FTS_TABLE) and not _fts_rows_match(conn):
@@ -2949,10 +2950,26 @@ def compact_once() -> bool:
         return False
 
 
+#: How long to try for, in seconds.
+_LOG_WAIT = 1.0
+
+
 def _empty_write_ahead_log(conn: sqlite3.Connection) -> None:
-    """The write-ahead log still holds the pages as they were, for as long as anything has the database open."""
-    if conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
-        raise sqlite3.OperationalError("memory.db is being read")
+    """The write-ahead log still holds the pages as they were, for as long as anything has the database open.
+
+    SQLite waits for a reader (a memory export reads in one piece) with the lock that keeps everyone else from writing,
+    and a memory save gives up after 5 s. So no try waits: the pauses are between them, when anyone can write. The next
+    sweep tries again."""
+    patience = conn.execute("PRAGMA busy_timeout").fetchone()[0]
+    conn.execute("PRAGMA busy_timeout=0")
+    try:
+        until = time.monotonic() + _LOG_WAIT
+        while conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
+            if time.monotonic() >= until:
+                raise sqlite3.OperationalError("memory.db is being read")
+            time.sleep(0.1)
+    finally:
+        conn.execute(f"PRAGMA busy_timeout={patience}")
 
 
 def _empty_old_table(conn: sqlite3.Connection) -> None:
