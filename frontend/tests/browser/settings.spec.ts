@@ -985,6 +985,7 @@ test('Document processing reviews the selected conversation and runs the admitte
 test('A chat is pointed at a document from + and @, and its chip lets go', async ({
   page,
 }, info) => {
+  test.setTimeout(120_000);
   const headers = {
     'X-Fixture-Token': process.env.ROW_BOT_BROWSER_CONTROL_TOKEN!,
     Origin: new URL(process.env.ROW_BOT_BROWSER_BASE_URL!).origin,
@@ -995,11 +996,15 @@ test('A chat is pointed at a document from + and @, and its chip lets go', async
   );
   expect(processing.ok()).toBe(true);
   const { conversation_id } = await processing.json();
-  const seeded = await page.request.post('/__p4_fixture/document-removal', {
-    headers,
-  });
-  expect(seeded.ok()).toBe(true);
-  const target = await seeded.json();
+  const seed = async () => {
+    const seeded = await page.request.post('/__p4_fixture/document-removal', {
+      headers,
+    });
+    expect(seeded.ok()).toBe(true);
+    return seeded.json();
+  };
+  const target = await seed();
+  const other = await seed();
   await page.goto(`/app-v2/conversations/${conversation_id}`);
   // A phone's + has a row for it; elsewhere it is one of the resources.
   const phoneRow = page.getByRole('menuitem', {
@@ -1082,7 +1087,9 @@ test('A chat is pointed at a document from + and @, and its chip lets go', async
   await openPicker();
   const words = 'A chat can be about up to 1 documents.';
   await expect(dialog.getByText(words)).toBeVisible();
-  await expect(dialog.getByRole('checkbox').first()).toBeDisabled();
+  await expect(
+    dialog.getByRole('checkbox', { name: other.name, exact: true }),
+  ).toBeDisabled();
   for (const appearance of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: appearance });
     await assertNoOverflow(page);
@@ -1091,12 +1098,10 @@ test('A chat is pointed at a document from + and @, and its chip lets go', async
   }
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
-  await box.fill('@');
+  await box.fill(`@${other.name.split(' ')[0]}`);
   await page
     .getByRole('listbox', { name: 'Mentions' })
-    .getByRole('option', { name: /Ask about this document/ })
-    .filter({ hasNotText: target.name })
-    .first()
+    .getByRole('option', { name: new RegExp(other.name) })
     .click();
   await expect(page.getByText(words)).toBeVisible();
   await screenshot(page, info, 'chat-document-limit-mention');
