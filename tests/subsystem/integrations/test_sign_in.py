@@ -827,6 +827,8 @@ def test_an_app_that_answers_slowly_still_reaches_its_access(hosted, owner, monk
         waiting = plans.resume(context(), plan_id)
         assert (waiting["state"], waiting["pause"], waiting["current_step"], waiting["message"]) == ("running", None, "test", "")
         assert plans.read_plan(context(), plan_id)["state"] == "running"
+        again = plans.resume(context(), plan_id)  # Continued early, from a second tab: the check isn't stopped by it.
+        assert (again["state"], again["message"]) == ("running", "")
     finally:
         answer.set()
     monkeypatch.setattr(lifecycle, "execute_mcp_runtime_command", sent)

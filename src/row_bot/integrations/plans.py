@@ -1496,7 +1496,8 @@ def _stepped_up(record: dict) -> bool:
 
 
 def _mcp_test(ctx: Context, record: dict, step: dict) -> str:
-    if _disconnect(ctx, record, "test:disconnect") == "running":
+    # Once the check is sent, what is live is the check itself: continued early (from a second tab), it is left to end.
+    if "test:probe" not in record["_commands"] and _disconnect(ctx, record, "test:disconnect") == "running":
         # A live session holds the app's connection, so a check beside it is refused (B350), and it may still use
         # old settings or an old sign-in. It ends before the check; the last step connects it again.
         return "running"
