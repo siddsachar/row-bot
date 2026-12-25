@@ -59,7 +59,7 @@ def _paint(desktop: FakeDesktop, *, last_type: str = "JPEG (*.jpg;*.jpeg;*.jpe;*
                 item for item in choices if item not in window.controls)
         name = FakeControl("Edit", "File name:", (120, 420, 500, 28))
         boxes = [kind, name] if type_first else [name, kind]
-        return FakeWindow(6001, DIALOG, "mspaint.exe", "Save as", (150, 150, 800, 620), owner=PAINT, controls=[
+        return FakeWindow(6001_0001, DIALOG, "mspaint.exe", "Save as", (150, 150, 800, 620), owner=PAINT, controls=[
             *(FakeControl("ListItem", f"Picture {n}.png", (200, 80 + 30 * n, 300, 24)) for n in range(4)),
             *(boxes if type_box else [name]),
             *(choices if type_box and listed else []),
@@ -67,10 +67,10 @@ def _paint(desktop: FakeDesktop, *, last_type: str = "JPEG (*.jpg;*.jpeg;*.jpe;*
             FakeControl("Button", "Cancel", (640, 570, 100, 30)),
         ], on_keys={"return": save})
 
-    desktop.windows = [FakeWindow(6001, PAINT, "mspaint.exe", "Untitled - Paint", (100, 100, 900, 700), controls=[
+    desktop.windows = [FakeWindow(6001_0001, PAINT, "mspaint.exe", "Untitled - Paint", (100, 100, 900, 700), controls=[
         FakeControl("Pane", "Canvas", (10, 120, 860, 520))],
         on_keys={"ctrl+shift+s": lambda desk, _w: desk.open_window(dialog())})]
-    desktop.apps = {6001: "Paint"}
+    desktop.apps = {6001_0001: "Paint"}
 
 
 def _ready(turn: Turn) -> None:

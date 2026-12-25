@@ -26,9 +26,9 @@ def _studio(desktop: FakeDesktop) -> tuple[FakeScrollArea, FakeScrollArea]:
     show_more = FakeControl("Button", "Show more", (440, 140 + 40 * 9, 200, 30), dialog=True)
     page = FakeScrollArea((0, 40, 798, 558), rows=page_rows, page=True)
     dialog = FakeScrollArea((420, 120, 260, 300), rows=[*dialog_rows, show_more], end=6)
-    desktop.windows = [FakeWindow(9001, 9101, "msedge.exe", "Channel content - Studio", (0, 0, 800, 600),
+    desktop.windows = [FakeWindow(9001_0001, 9101, "msedge.exe", "Channel content - Studio", (0, 0, 800, 600),
                                   controls=[*page_rows, *dialog_rows, show_more], scroll_areas=[page, dialog])]
-    desktop.apps = {9001: "Microsoft Edge"}
+    desktop.apps = {9001_0001: "Microsoft Edge"}
     return page, dialog
 
 
@@ -61,9 +61,9 @@ def test_a_scroll_that_moves_nothing_says_the_view_didnt_move(turn, desktop):
 
 
 def test_a_scroll_with_no_point_that_moves_nothing_asks_for_a_point(turn, desktop):
-    desktop.windows = [FakeWindow(9002, 9102, "Viewer.exe", "Report - Viewer", (0, 0, 800, 600), controls=[
+    desktop.windows = [FakeWindow(9002_0001, 9102, "Viewer.exe", "Report - Viewer", (0, 0, 800, 600), controls=[
         FakeControl("Text", "Page 1 of 1", (20, 60, 300, 30))])]
-    desktop.apps = {9002: "Viewer"}
+    desktop.apps = {9002_0001: "Viewer"}
     _ready(turn, "Viewer")
 
     said = turn.call("scroll", scroll="down")
@@ -75,9 +75,9 @@ def test_a_scroll_with_no_point_that_moves_nothing_asks_for_a_point(turn, deskto
 def test_a_list_that_swaps_its_items_in_place_counts_as_moved(turn, desktop):
     rows = [FakeControl("Button", f"Item {n}", (20, 60 + 40 * n, 300, 30)) for n in range(6)]
     listing = FakeScrollArea((0, 40, 400, 300), rows=rows, swaps=True)
-    desktop.windows = [FakeWindow(9003, 9103, "Explorer.exe", "Downloads", (0, 0, 800, 600), controls=rows,
+    desktop.windows = [FakeWindow(9003_0001, 9103, "Explorer.exe", "Downloads", (0, 0, 800, 600), controls=rows,
                                   scroll_areas=[listing])]
-    desktop.apps = {9003: "File Explorer"}
+    desktop.apps = {9003_0001: "File Explorer"}
     _ready(turn, "File Explorer")
 
     said = turn.call("scroll", x=100, y=150, scroll="down 2")
@@ -102,7 +102,7 @@ def test_a_scroll_with_no_point_still_goes_to_the_window(turn, desktop):
 def test_a_window_over_the_point_as_the_scroll_begins_gets_no_turn_of_the_wheel(turn, desktop):
     _page, dialog = _studio(desktop)
     _ready(turn, "Microsoft Edge")
-    desktop.overlays.append((9999, 9998, (500, 200, 200, 200)))  # A notification over the dialog's list.
+    desktop.overlays.append((9999, 9998_0001, (500, 200, 200, 200)))  # A notification over the dialog's list.
 
     said = turn.call("scroll", x=550, y=250, scroll="down")
 

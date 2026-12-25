@@ -38,16 +38,16 @@ def _page(desktop: FakeDesktop) -> dict[str, list[str]]:
             got["files"] = [str(Path(here["folder"]) / name) if here["folder"] else name for name in names]
             desk.close_window(PICKER)
 
-        desk.open_window(FakeWindow(7300, PICKER, "msedge.exe", "Open", (150, 150, 800, 520), owner=PAGE,
+        desk.open_window(FakeWindow(7300_0001, PICKER, "msedge.exe", "Open", (150, 150, 800, 520), owner=PAGE,
                                     controls=[FakeControl("ListItem", "Videos", (200, 80, 300, 24)),
                                               FakeControl("Edit", "File name:", (120, 420, 500, 28)),
                                               FakeControl("Button", "Open", (640, 470, 90, 30))],
                                     on_keys={"return": enter}))
 
-    desktop.windows = [FakeWindow(7300, PAGE, "msedge.exe", "Upload videos - Studio - Microsoft Edge",
+    desktop.windows = [FakeWindow(7300_0001, PAGE, "msedge.exe", "Upload videos - Studio - Microsoft Edge",
                                   (0, 0, 1200, 800), controls=[
                                       FakeControl("Button", "Select files", (500, 400, 160, 40), on_click=pick)])]
-    desktop.apps = {7300: "Microsoft Edge"}
+    desktop.apps = {7300_0001: "Microsoft Edge"}
     return got
 
 

@@ -29,7 +29,7 @@ PAINT, MENU = 5101, 5105
 def _menu(*, listed: bool = True) -> FakeWindow:
     """Paint's flyout menu: a popup over Paint's window, never the window in front."""
 
-    return FakeWindow(pid=5001, window_id=MENU, process="mspaint.exe", title="Pop-upHost" if listed else "",
+    return FakeWindow(pid=5001_0001, window_id=MENU, process="mspaint.exe", title="Pop-upHost" if listed else "",
                       bounds=(100, 100, 600, 500), popup=True, listed=listed,
                       controls=[FakeControl("MenuItem", "PNG picture", (10, 10, 300, 40)),
                                 FakeControl("MenuItem", "JPEG picture", (10, 60, 300, 40))])
@@ -40,12 +40,12 @@ def painting(turn: Turn, desktop: FakeDesktop) -> str:
     """Paint, whose window Windows' own capture can't picture, in front and chosen."""
 
     paint = FakeWindow(
-        pid=5001, window_id=PAINT, process="mspaint.exe", title="Untitled - Paint", bounds=(100, 100, 1000, 700),
+        pid=5001_0001, window_id=PAINT, process="mspaint.exe", title="Untitled - Paint", bounds=(100, 100, 1000, 700),
         wgc_fails=True,
         controls=[FakeControl("MenuItem", "File", (10, 30, 40, 24))],
         on_keys={"escape": lambda desk, _window: MENU in [item.window_id for item in desk.windows]
                  and desk.close_window(MENU)})
-    desktop.apps[5001] = "Paint"
+    desktop.apps[5001_0001] = "Paint"
     desktop.open_window(paint)
     turn.mode = "full"
     result = turn.call("screenshot", app="Paint")
@@ -97,7 +97,7 @@ def test_a_window_over_paint_for_a_moment_costs_one_more_read_not_a_step(turn, d
     """Another app's notice lies over Paint as the picture is taken, and is gone a moment later."""
 
     caplog.set_level(logging.INFO, logger="row_bot.computer_use.service")
-    desktop.overlays.append((7001, 6001, (100, 100, 1000, 700)))
+    desktop.overlays.append((7001, 6001_0001, (100, 100, 1000, 700)))
     read = desktop._get_window_state
 
     def read_then_clear(args):
@@ -128,7 +128,7 @@ def test_another_apps_window_over_paint_is_never_answered_with_escape(turn, desk
 def test_paints_own_dialog_in_front_is_pictured_and_escape_is_never_suggested(turn, desktop, painting):
     """A dialog may hold what the person typed (a Save As name): it's pictured, never closed with Escape."""
 
-    desktop.open_window(FakeWindow(pid=5001, window_id=5103, process="mspaint.exe", title="Save as",
+    desktop.open_window(FakeWindow(pid=5001_0001, window_id=5103, process="mspaint.exe", title="Save as",
                                    bounds=(100, 100, 800, 600), owner=PAINT,
                                    controls=[FakeControl("Edit", "File name:", (120, 480, 500, 30))]))
 
@@ -150,7 +150,7 @@ GREEN, MAGENTA = (30, 160, 60), (255, 0, 255)
 def _file_menu(bounds: tuple[int, int, int, int] = (110, 140, 320, 260)) -> FakeWindow:
     """Paint's File menu: a WinUI popup ("Pop-upHost") that Paint owns, of which every way Cua has fails."""
 
-    return FakeWindow(pid=5001, window_id=FILE_MENU, process="mspaint.exe", title="Pop-upHost", bounds=bounds,
+    return FakeWindow(pid=5001_0001, window_id=FILE_MENU, process="mspaint.exe", title="Pop-upHost", bounds=bounds,
                       popup=True, owner=PAINT, capture_fails=True,
                       controls=[FakeControl("MenuItem", "New", (10, 10, 280, 36)),
                                 FakeControl("MenuItem", "Save as", (10, 60, 280, 36), colour=GREEN),
@@ -160,12 +160,12 @@ def _file_menu(bounds: tuple[int, int, int, int] = (110, 140, 320, 260)) -> Fake
 def _open_paint(turn: Turn, desktop: FakeDesktop, bounds: tuple[int, int, int, int] = (100, 100, 1000, 700),
                 menu: tuple[int, int, int, int] = (110, 140, 320, 260)) -> str:
     paint = FakeWindow(
-        pid=5001, window_id=PAINT, process="mspaint.exe", title="Untitled - Paint", bounds=bounds,
+        pid=5001_0001, window_id=PAINT, process="mspaint.exe", title="Untitled - Paint", bounds=bounds,
         controls=[FakeControl("MenuItem", "File", (10, 30, 40, 24),
                               on_click=lambda desk, _paint: desk.open_window(_file_menu(menu)))],
         on_keys={"escape": lambda desk, _window: FILE_MENU in [item.window_id for item in desk.windows]
                  and desk.close_window(FILE_MENU)})
-    desktop.apps[5001] = "Paint"
+    desktop.apps[5001_0001] = "Paint"
     desktop.open_window(paint)
     turn.mode = "full"
     result = turn.call("screenshot", app="Paint")
@@ -236,7 +236,7 @@ def test_a_menu_cut_from_paint_shows_paint_where_the_menu_is_on_screen(turn, des
 def test_paints_own_dialog_cua_cant_picture_is_cut_from_paint_and_never_answered_with_escape(
         turn, desktop, paint_with_file):
     desktop.window(PAINT).control("File").on_click = lambda desk, _paint: desk.open_window(FakeWindow(
-        pid=5001, window_id=5109, process="mspaint.exe", title="Image properties", bounds=(300, 200, 500, 400),
+        pid=5001_0001, window_id=5109, process="mspaint.exe", title="Image properties", bounds=(300, 200, 500, 400),
         owner=PAINT, capture_fails=True, controls=[FakeControl("Edit", "Width", (20, 60, 200, 30))]))
 
     opened = click(turn, paint_with_file, "File")
@@ -285,7 +285,7 @@ def test_another_apps_window_over_the_menu_means_no_picture_of_row_bots_own(turn
     """A notice of another app's over the menu: on a sampled point, or in front of it between them."""
 
     desktop.screen_copies = True
-    desktop.overlays.append((7001, 6001, cover))
+    desktop.overlays.append((7001, 6001_0001, cover))
 
     opened = click(turn, paint_with_file, "File")
 
@@ -313,7 +313,7 @@ def test_a_menu_reaching_past_paint_never_copies_the_app_under_it(turn, desktop)
     """A menu's see-through shadow would show what's under it: only where it lies over Paint is copied."""
 
     desktop.screen_copies = True
-    desktop.beneath.append((9001, 9002, (0, 0, 1920, 1080)))  # Another app's window under them both.
+    desktop.beneath.append((9001, 9002_0001, (0, 0, 1920, 1080)))  # Another app's window under them both.
     opened = click(turn, _open_paint(turn, desktop, menu=(60, 140, 320, 260)), "File")
 
     shot = turn.service.ids_now().shot
@@ -343,14 +343,14 @@ def test_another_apps_window_over_paint_still_gets_no_picture_of_row_bots_own(tu
     assert "Escape" not in result
 
 
-@pytest.mark.parametrize(("pid", "own"), [(6001, False), (4242, True)],
+@pytest.mark.parametrize(("pid", "own"), [(6001_0001, False), (4242_0001, True)],
                          ids=["another program's window titled as Row-Bot's stage", "Row-Bot's own stage"])
 def test_a_window_titled_as_row_bots_stage_is_allowed_only_from_row_bots_own_process(
         turn, desktop, paint_with_file, pid, own):
     """Any program can call its window "Row-Bot stage": only Row-Bot's own process makes it Row-Bot's layer."""
 
     desktop.screen_copies = True
-    desktop.row_bot_pids.add(4242)
+    desktop.row_bot_pids.add(4242_0001)
     desktop.overlays.append((7101, pid, (150, 200, 30, 30)))  # Over the menu, between the nine points.
     desktop.titles[7101] = "Row-Bot stage"
 
