@@ -464,7 +464,7 @@ class DocumentJobService:
             if (getattr(exc, "sqlite_errorcode", 0) & 0xFF) in _PASSING_ERRORS:
                 raise
             corrupt = self.db_path.with_name(
-                f"jobs.corrupt-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S')}.db"
+                f"jobs.corrupt-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S')}-{uuid.uuid4().hex[:8]}.db"
             )
             logger.error("Recovering corrupt document-ingestion DB to %s: %s", corrupt, exc)
             if self.db_path.exists():

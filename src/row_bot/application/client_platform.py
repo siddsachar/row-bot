@@ -2731,7 +2731,11 @@ class ClientPlatformService:
             fallback_reason=str((context.get("reason") if agent_request else "") or row["message"] or ""),
         )
         from row_bot.application.approval_grants import approval_kinds
-        repeatable = row["resume_kind"] == "conversation" and approval_kinds(context.get("interrupt")) is not None
+        asked = context.get("interrupt")
+        # Approving an app tool that uses credits already covers it for the chat: there is nothing more to allow.
+        once = all(isinstance(item, dict) and item.get("first_in_chat") is True
+                   for item in (asked if isinstance(asked, list) else [asked]))
+        repeatable = row["resume_kind"] == "conversation" and not once and approval_kinds(asked) is not None
         # "Always allow…" (D1): one action whose card the gate gave a rule scope, still one a rule may cover.
         from row_bot import approval_rules
         rule_eligible = row["status"] == "pending" and approval_rules.from_interrupt(

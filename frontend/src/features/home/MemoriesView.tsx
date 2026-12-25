@@ -90,6 +90,16 @@ export function scopeWords(
     : `learned in ${projectNames[project] ?? 'this project'}`;
 }
 
+/** What Export memories will hold, said in the menu before it is chosen. */
+export function exportWords(
+  project: string,
+  projectNames: Readonly<Record<string, string>>,
+) {
+  if (!project) return 'Markdown files, one per memory';
+  const words = scopeWords(project, projectNames);
+  return `Only ${project === GENERAL ? '' : 'memories '}${words}`;
+}
+
 /** What a scope with no memories says, on a computer and a phone. */
 export function nothingInScope(
   project: string,

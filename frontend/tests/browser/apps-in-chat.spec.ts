@@ -163,9 +163,19 @@ test('an app found in the chat connects there, names itself on its steps, and fo
   await screenshot(page, testInfo, 'home-needs-you');
   await needs.getByRole('link', { name: 'Open Granola settings' }).click();
   await expect(page).toHaveURL(/\/settings\/apps\/item\?id=/);
-  await expect(
-    page.getByRole('dialog', { name: /Sign in again|Fix Granola/ }),
-  ).toBeVisible();
+  const fix = page.getByRole('dialog', { name: /Sign in again|Fix Granola/ });
+  await expect(fix).toBeVisible();
+
+  // Leave no app behind: other specs connect Granola on this same server.
+  await page.keyboard.press('Escape');
+  await expect(fix).toHaveCount(0);
+  await page.getByRole('button', { name: 'More for Granola' }).click();
+  await page.getByRole('menuitem', { name: 'Remove…' }).click();
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: 'Remove', exact: true })
+    .click();
+  await expect(page).toHaveURL(/settings\/apps$/);
 });
 
 test('accounts, channels and key tools are apps, set up in their own scoped settings', async ({

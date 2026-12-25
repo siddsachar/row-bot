@@ -192,6 +192,144 @@ def test_a_python_package_installs_only_hashed_wheels_into_its_own_environment(d
         packages.resolve_launch(cfg)
 
 
+def test_an_archive_may_list_its_own_top_folder_and_nothing_else_outside_it(data, tools, monkeypatch):
+    def packed(*extra):
+        stream = io.BytesIO()
+        with tarfile.open(fileobj=stream, mode="w:gz") as output:
+            for name, kind in (*extra, ("kit/package.json", b'{"name": "fixture-mcp", "version": "1.0.0", "bin": "main.js"}'),
+                               ("kit/main.js", b"")):
+                info = tarfile.TarInfo(name)
+                if kind in {tarfile.DIRTYPE, tarfile.SYMTYPE}:
+                    info.type, info.linkname = kind, "../outside" if kind == tarfile.SYMTYPE else ""
+                    output.addfile(info)
+                else:
+                    info.size = len(kind)
+                    output.addfile(info, io.BytesIO(kind))
+        raw, url = stream.getvalue(), packages.NPM_REGISTRY + "fixture-mcp/-/fixture-mcp-1.0.0.tgz"
+        registry(monkeypatch, {url: raw}, {"name": "fixture-mcp", "version": "1.0.0", "dist": {"tarball": url, "integrity": integrity(raw)}})
+        return packages.inspect("owner", NPM)
+    root = data / "mcp_packages" / packed(("kit", tarfile.DIRTYPE))["preview_id"]
+    assert sorted(path.name for path in root.iterdir()) == ["main.js", "package.json"]
+    before = sorted((data / "mcp_packages").iterdir())
+    for name, kind in (("kit", tarfile.SYMTYPE), ("loose.js", b"x"), ("kit/../../out", tarfile.DIRTYPE), ("kit/../out.js", b"x"), ("/out.js", b"x")):
+        with pytest.raises(ValueError, match="unsafe_package_path|package_link"):
+            packed((name, kind))
+    assert sorted((data / "mcp_packages").iterdir()) == before and not (data / "out").exists()
+
+
+def local_recipes():
+    """Every way in the Apps directory that runs a program here: the package it says it is, and its command."""
+    from row_bot.integrations import apps
+    return [pytest.param(way.package, way.command, id=way.recipe or f"{app.id}-{way.package}")
+            for app in apps.catalog()[0].values() for way in app.ways if way.kind == "local" and way.command]
+
+
+def prepared(monkeypatch, tools, cfg, programs):
+    """The lock for a recipe, from a registry that knows any package at the version asked for and, for npm, gives it
+    ``programs``; and the file its connection would start."""
+    if packages.kind(cfg) == "pypi":
+        monkeypatch.setattr(tools, "compiled", "")
+        run = tools.run
+
+        def compiled(argv, **options):
+            if argv[:3] == ["uv", "pip", "compile"]:
+                return "helper==9.9 --hash=sha256:".replace(" ", "\n") + "2" * 64 + "\n" + options["stdin"] + "--hash=sha256:" + "1" * 64
+            return run(argv, **options)
+        monkeypatch.setattr(packages, "_run", compiled)
+        lock = packages.resolve(cfg)
+        return lock, lock["entry"]
+    files = {}
+
+    def fetch(url, **_):
+        if url in files:
+            return files[url]
+        name, version = url.removeprefix(packages.NPM_REGISTRY).replace("%2F", "/").rsplit("/", 1)
+        manifest = {"name": name, "version": version, "bin": {program: program + ".js" for program in programs}}
+        raw = archive({"package.json": json.dumps(manifest), **{program + ".js": "" for program in programs}})
+        tarball = f"{packages.NPM_REGISTRY}{name}/-/fixture.tgz"
+        files[tarball] = raw
+        return json.dumps({**manifest, "dist": {"tarball": tarball, "integrity": integrity(raw)}}).encode()
+    monkeypatch.setattr(packages, "_fetch", fetch)
+    lock = packages.resolve(cfg)
+    shown = packages.inspect("owner", cfg, lock)
+    launch = packages.reviewed_launch("owner", shown["preview_id"], cfg, shown["digest"])
+    return lock, launch["entry"].removesuffix(".js")
+
+
+@pytest.mark.parametrize(("package", "command"), local_recipes())
+def test_every_local_app_in_the_directory_can_be_prepared(data, tools, monkeypatch, package, command):
+    """A form Row-Bot can't read, or reads as another package, version or program, fails here before anyone meets it."""
+    from row_bot.integrations import apps
+    source, _, name = package.partition(":")
+    place, spec = next((at, arg) for at, arg in enumerate(command) if arg.lower().startswith(name))
+    version = spec[len(name):].lstrip("@=")
+    assert version[:1].isdigit(), "the recipe names one exact version"
+    separate = command[place - 1] in {"-p", "--package", "--from"}
+    program, rest = (command[place + 1], command[place + 2:]) if separate else (name.rsplit("/", 1)[-1], command[place + 1:])
+    cfg = {"transport": "stdio", "command": command[0], "args": list(command[1:]), "environment_mode": "minimal"}
+    assert packages.kind(cfg) == source and apps.recipe_refs(cfg) == [package]
+    lock, started = prepared(monkeypatch, tools, cfg, ["another", program])
+    assert (lock["name"], lock["version"], started) == (name, version, program)
+    assert packages.arguments(cfg) == list(rest)
+
+
+@pytest.mark.parametrize("args", [
+    ["-p", "@vendor/kit@1.2.3", "kit-mcp", "--fast"], ["-y", "--package", "@vendor/kit@1.2.3", "kit-mcp", "--fast"],
+    ["--yes", "--package=@vendor/kit@1.2.3", "kit-mcp", "--fast"]])
+def test_npx_runs_the_program_it_names_from_the_package_it_names(data, tools, monkeypatch, args):
+    from row_bot.integrations import apps
+    cfg = {**NPM, "args": args}
+    lock, started = prepared(monkeypatch, tools, cfg, ["kit", "kit-mcp"])
+    assert (lock["name"], lock["version"], started, packages.arguments(cfg)) == ("@vendor/kit", "1.2.3", "kit-mcp", ["--fast"])
+    assert apps.recipe_refs(cfg) == ["npm:@vendor/kit"]  # The app it is shown as is the package that is installed.
+    with pytest.raises(ValueError, match="entry_missing"):  # Never another program of that package instead.
+        prepared(monkeypatch, tools, cfg, ["kit"])
+
+
+def test_a_program_named_like_an_app_never_makes_another_package_that_app():
+    from row_bot.integrations import apps
+    for command, args, package in (("npx", ["--package=@someone/x@1.0.0", "@todoist/mcp"], "npm:@someone/x"),
+                                   ("uvx", ["--from=someone-x==1.0", "redis-mcp-server"], "pypi:someone-x")):
+        assert apps.recipe_refs({"command": command, "args": args}) == [package]
+
+
+@pytest.mark.parametrize(("command", "args"), [
+    *(("npx", ["-y", "-p", spec, "kit-mcp"]) for spec in (
+        "kit", "kit@latest", "kit@^1.2.3", "kit@1", "kit@1.x", "kit@>=1.0.0", "kit@npm:other@1.2.3", "./kit", "..", "../kit@1.2.3",
+        "https://example.test/kit.tgz", "git+https://example.test/kit.git", "vendor/kit", "-p")),
+    ("npx", ["-p", "kit@1.2.3"]), ("npx", ["-p"]), ("npx", ["--package="]), ("npx", []), ("npx", ["-y"]),
+    ("npx", ["-p", "kit@1.2.3", "-p", "other@1.2.3", "kit-mcp"]), ("npx", ["-p", "kit@1.2.3", "--package=other@1.2.3", "kit-mcp"]),
+    ("npx", ["-p", "kit@1.2.3", "-c", "kit-mcp"]), ("npx", ["-p", "kit@1.2.3", "../kit-mcp"]), ("npx", ["-p", "kit@1.2.3", "-y", "kit-mcp"]),
+    ("npx", ["-c", "kit-mcp"]), ("npx", ["-y", "-q", "kit@1.2.3"]), ("npx", ["--registry=https://example.test", "kit@1.2.3"]),
+    *(("uvx", [spec]) for spec in (
+        "kit@latest", "kit@", "kit@>=1.0", "kit>=1.0", "kit@1.*", "kit@1.0@2.0", "kit@https://example.test/kit.whl", "kit@1.0 other",
+        "kit@1.0\nother==1.0", "./kit", "https://example.test/kit.whl", "git+https://example.test/kit", "-", "")),
+    ("uvx", ["--with", "other==1.0", "kit@1.0"]), ("uvx", ["--from", "kit@latest", "kit-mcp"]), ("uvx", ["--from", "kit==1.0"]),
+    ("uvx", ["--from", "kit==1.0", "--with", "other"]), ("uvx", ["--index-url", "https://example.test", "kit@1.0"])])
+def test_anything_but_one_package_at_one_exact_version_is_refused_before_a_registry_is_asked(data, tools, monkeypatch, command, args):
+    calls = registry(monkeypatch, {}, {})
+    with pytest.raises(ValueError, match="mcp_package_recipe_unsupported"):
+        packages.resolve({"transport": "stdio", "command": command, "args": args, "environment_mode": "minimal"})
+    assert not calls and not tools.calls
+
+
+def test_a_registry_that_answers_with_another_version_or_package_is_refused(data, tools, monkeypatch):
+    manifest = {"name": "kit", "version": "1.2.4", "bin": {"kit-mcp": "main.js"}}
+    raw = archive({"package.json": json.dumps(manifest), "main.js": ""})
+    url = packages.NPM_REGISTRY + "kit/-/kit-1.2.4.tgz"
+    registry(monkeypatch, {url: raw}, {**manifest, "dist": {"tarball": url, "integrity": integrity(raw)}})
+    for args in (["-p", "kit@1.2.3", "kit-mcp"], ["kit@1.2.3"]):
+        with pytest.raises(ValueError, match="mcp_package_invalid"):
+            packages.resolve({**NPM, "args": args})
+    uvx = {**PYPI, "args": ["Notes_MCP@1.0.0"]}
+    tools.compiled = "other==1.0.0\n--hash=sha256:" + "1" * 64
+    with pytest.raises(ValueError, match="mcp_package_lock_invalid"):
+        packages.resolve(uvx)
+    tools.compiled = "helper==2.0\n--hash=sha256:" + "1" * 64 + "\nnotes-mcp==1.0.0\n--hash=sha256:" + "2" * 64
+    lock = packages.resolve(uvx)  # PyPI's own spelling of the same name.
+    assert (lock["version"], lock["integrity"], lock["entry"]) == ("1.0.0", "sha256:" + "2" * 64, "Notes_MCP")
+
+
 def test_a_container_runs_by_digest_with_no_access_to_this_computer(data, tools, monkeypatch):
     monkeypatch.setenv("APPDATA", "C:/Users/fixture/AppData/Roaming")
     for name in ("LOCALAPPDATA", "PROGRAMDATA", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"):

@@ -301,11 +301,12 @@ def test_saving_settings_never_turns_mcp_back_on(owner, declared_server):
     assert json.loads(config.CONFIG_PATH.read_text())["enabled"] is False
 
 
-# A Microsoft 365 (Work IQ) server as the MCP Registry lists it: its address needs the tenant's ID (B398).
+# A server as the MCP Registry lists it, whose address needs the person's Microsoft tenant ID (B398). Microsoft's own
+# (Work IQ) are listed like this, but Row-Bot can't sign in to those, so this one is at another host.
 WORK_IQ = {"server": {"name": "com.microsoft/workiq-admintools", "title": "Admin MCP Server", "version": "1.0.0",
                       "description": "Admin tools for Microsoft 365", "remotes": [{
                           "type": "streamable-http",
-                          "url": "https://agent365.svc.cloud.microsoft/agents/tenants/{tenant_id}/servers/mcp_AdminTools",
+                          "url": "https://tenants.example.test/agents/tenants/{tenant_id}/servers/mcp_AdminTools",
                           "variables": {"tenant_id": {"description": "Microsoft Entra tenant ID", "isRequired": True}}}]},
            "_meta": {"io.modelcontextprotocol.registry/official": {"status": "active"}}}
 TENANT = "1a2b3c4d-1a2b-1a2b-1a2b-1a2b3c4d5e6f"
@@ -320,7 +321,7 @@ def work_iq(owner, monkeypatch, tmp_path):
     monkeypatch.setattr(marketplace, "_fetch_json", lambda url, timeout=0: listed)
     discovered = []
     monkeypatch.setattr(auth_module, "discover_sign_in",
-                        lambda url: discovered.append(url) or {"required": False, "metadata": True, "dcr": True})
+                        lambda url, **_: discovered.append(url) or {"required": False, "metadata": True, "dcr": True})
     use_registry(monkeypatch, tmp_path, marketplace.registry_entries({"servers": [WORK_IQ]}))
     secret_store._set_backend_for_tests(MemoryKeyring())
     facts.invalidate()
@@ -340,7 +341,7 @@ def test_a_server_added_from_a_record_a_release_leaves_out_opens_from_the_one_it
                 "_meta": {"io.modelcontextprotocol.registry/official": {"status": "active"}}}
     servers = {name: listed(name, host) for name, host in (("first", "jobs"), ("again", "jobs"), ("other", "video"))}
     monkeypatch.setattr(marketplace, "_fetch_json", lambda url, timeout=0: servers["again"])
-    monkeypatch.setattr(auth, "discover_sign_in", lambda url: {"required": False, "metadata": False, "dcr": False})
+    monkeypatch.setattr(auth, "discover_sign_in", lambda url, **_: {"required": False, "metadata": False, "dcr": False})
     use_registry(monkeypatch, tmp_path, marketplace.registry_entries({"servers": list(servers.values())}),
                  records={"org.hub/first": (10, 1), "org.hub/again": (20, 1), "org.hub/other": (30, 1)})
     secret_store._set_backend_for_tests(MemoryKeyring())
@@ -382,8 +383,22 @@ def test_an_address_variable_is_asked_for_by_name_checked_and_fills_the_address(
     saved = next(cfg for cfg in config.read_saved_configuration().document["servers"].values()
                  if (cfg.get("source") or {}).get("registry_name") == "com.microsoft/workiq-admintools")
     assert saved["input_values"] == {"tenant_id": TENANT}
-    filled = f"https://agent365.svc.cloud.microsoft/agents/tenants/{TENANT}/servers/mcp_AdminTools"
+    filled = f"https://tenants.example.test/agents/tenants/{TENANT}/servers/mcp_AdminTools"
     assert inputs.resolve(saved, {})["url"] == filled and discovered[-1] == filled
+
+
+@pytest.mark.parametrize("keyed", [False, True])
+def test_microsofts_own_servers_say_row_bot_cannot_sign_in_before_anything_starts(owner, monkeypatch, tmp_path, keyed):
+    """Its sign-in can't be checked safely, whoever lists the server; a key the listing asks for still connects."""
+    from tests.helpers.registry import use_registry
+    listed = json.loads(json.dumps(WORK_IQ).replace("tenants.example.test", "agent365.svc.cloud.microsoft"))
+    if keyed:
+        listed["server"]["remotes"][0]["headers"] = [{"name": "X-Key", "description": "Your key", "isRequired": True, "isSecret": True}]
+    use_registry(monkeypatch, tmp_path, marketplace.registry_entries({"servers": [listed]}))
+    facts.invalidate()
+    item, plan = api.read_item(owner_id="owner", item_id="mcp:official:com.microsoft/workiq-admintools@1.0.0")
+    assert (plan["supported"], item["entry"]["compatibility"] != "unsupported") == (keyed, keyed)
+    assert plan["unsupported_reason"] == ("" if keyed else "Row-Bot can't sign in to this app yet.")
 
 
 @pytest.mark.parametrize(("answer", "says"), [
@@ -427,7 +442,7 @@ def test_a_region_is_chosen_by_name_and_only_that_address_is_signed_in_to(owner,
     from row_bot.mcp_client import auth as auth_module
     asked = []
     monkeypatch.setattr(auth_module, "discover_sign_in",
-                        lambda url: asked.append(url) or {"required": True, "metadata": True, "cimd": True, "dcr": False})
+                        lambda url, **_: asked.append(url) or {"required": True, "metadata": True, "cimd": True, "dcr": False})
 
     def start_sign_in(**fields):
         admissions.claim_command(fields["owner_id"], fields["command_id"], {"command_id": fields["command_id"], "type": "mcp.auth.start"}, "fixture")

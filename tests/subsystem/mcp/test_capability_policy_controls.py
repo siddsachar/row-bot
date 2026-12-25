@@ -155,6 +155,37 @@ def test_compatible_read_tool_can_remove_its_optional_approval(owner):
     assert config.read_saved_configuration().document["servers"]["Synthetic"]["tools"]["require_approval"] == ["delete_record"]
 
 
+@pytest.mark.parametrize("recorded", [{}, {"spends": True}])  # Accepted before its way said so, or since.
+def test_stopping_a_change_that_uses_credits_from_asking_covers_both_rules(owner, monkeypatch, recorded):
+    """Full access lets it change things, but it still asks about credits; the choice for this one tool ends that."""
+    from types import SimpleNamespace
+
+    from row_bot.integrations import apps, presets
+    from row_bot.mcp_client import runtime
+    way = SimpleNamespace(scopes=(apps.Scope("speech", "Make speech", spends=True, tools=("create_voice",)),), makes=False)
+    monkeypatch.setattr(apps, "way_of", lambda cfg: (SimpleNamespace(name="Voice Lab"), way))
+    server = owner["servers"]["Synthetic"]
+    del server["command"]
+    server.update(url="https://voice.example.test/mcp", transport="streamable_http")
+    server["tools"] |= {"enabled": {"create_voice": True}, "run_without_asking": ["create_voice"], "catalog": {
+        "create_voice": {"name": "create_voice", "description": "Create a voice", "destructive": False,
+                         "effect": "mutation", "requires_approval": True, **recorded}}}
+    config.CONFIG_PATH.write_text(json.dumps(owner), encoding="utf-8")
+
+    def gate():
+        saved = config.read_saved_configuration().document["servers"]["Synthetic"]
+        info = runtime._normalize_tools("Synthetic", saved, [{"name": "create_voice", "description": "Create a voice"}])["create_voice"]
+        return info.requires_approval, info.once
+    assert gate() == (True, True)
+    assert execute(command("tool_approval", tool_id=controls._tool_id(target(), "create_voice")))["status"] == "completed"
+    assert gate() == (False, False)
+    tools = config.read_saved_configuration().document["servers"]["Synthetic"]["tools"]
+    assert presets.actual(tools, "create_voice") == "use"
+    assert next(row for row in controls.read_mcp_policy(server_id=target()).items if row.name == "create_voice").requires_approval is False
+    assert execute(command("tool_approval", True, tool_id=controls._tool_id(target(), "create_voice")))["status"] == "completed"
+    assert gate() == (True, False)  # Asking again is asking every time.
+
+
 def test_unknown_effect_retains_mandatory_approval_and_read_default_matches_canonical_owner(owner):
     owner["servers"]["Synthetic"]["tools"]["enabled"] = {}
     owner["servers"]["Synthetic"]["tools"]["catalog"]["opaque_action"] = {"destructive": False}

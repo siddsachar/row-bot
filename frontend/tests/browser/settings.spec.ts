@@ -1515,7 +1515,10 @@ test('Buddy keeps appearance edits through navigation and serves bundled media w
       .getByRole('button', { name: 'Toggle navigation', exact: true })
       .click();
   // Buddy's avatar opens its peek; Settings is there on every device.
-  await navigation.getByRole('button', { name: /^Open / }).click();
+  await navigation
+    .getByLabel('Buddy companion', { exact: true })
+    .getByRole('button', { name: /^Open / })
+    .click();
   await activateRoute(
     page,
     page.getByRole('dialog').getByRole('button', {
