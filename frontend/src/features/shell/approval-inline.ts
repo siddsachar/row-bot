@@ -94,8 +94,14 @@ function names(text: string, words: string): boolean {
   return false;
 }
 
-/** The server's own sign that a text goes on past what it sent (approval_projection.py). */
-const CUT_HERE = /\(cut here: [\d,]+ characters in all\)/;
+/**
+ * The server's signs that there is more than it sent: how long a text is in
+ * all, a line that ends in dots, an app's arguments given by name only
+ * (approval_projection.py, approval_messages.py). Dots of the person's own
+ * only mean one tap more.
+ */
+const CUT_HERE =
+  /[\d,]+ characters in all\)|(?:…|\.{3})["”')]?\.?\s*$|^Also sent: /m;
 
 /** Whether the server had to cut what this approval says: it is never approved outside its card. */
 export function approvalCut(view: ApprovalView): boolean {

@@ -24,6 +24,16 @@ it('answers a yes or no outside the card, never what only the card shows', () =>
       view({ reason: 'echo aaa… (cut here: 20,000 characters in all)' }),
     ),
   ).toBe(false);
+  // The other ways the server says there is more, also in the middle of the text.
+  for (const reason of [
+    'Body:\nDear all… (1,234 characters in all)\nCc: ana@example.com',
+    'It says: "aaa… (cut here: 9,000 characters in all)". It can\'t be unsent.',
+    'Dear all,\nthe plan is…',
+    'Dear all, the plan is...',
+    'Title: Plan\nAlso sent: Body, Cc',
+  ])
+    expect(answersInline(view({ reason })), reason).toBe(false);
+  expect(answersInline(view({ reason: 'Wait… then send it.' }))).toBe(true);
   // Also a question or a setting that the server had to cut.
   const cut = 'aaa… (cut here: 300 characters in all)';
   for (const words of [
