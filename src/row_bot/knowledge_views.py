@@ -2122,17 +2122,21 @@ def _reader(context) -> DocumentReader | None:
 
 
 _NOT_REMOVED = """ AND NOT EXISTS (SELECT 1 FROM document_removals d
-    WHERE d.target=s.job_id OR (d.target='*' AND json_valid(d.snapshot) AND EXISTS (
-        SELECT 1 FROM json_each(d.snapshot,'$.documents') WHERE value=s.job_id)))"""
+    WHERE d.target={owner} OR (d.target='*' AND json_valid(d.snapshot) AND EXISTS (
+        SELECT 1 FROM json_each(d.snapshot,'$.documents') WHERE value={owner})))"""
 
 
-def _sections_sql(_conn, ordinary_tables) -> str:
+def _section(row) -> DocumentSection:
+    return DocumentSection(_number(row["window_index"]) or 0, _text(row["summary"]), bool(row["truncated"]))
+
+
+def _sections_sql(_conn, ordinary_tables, table="document_map_summaries", owner="job_id") -> str:
     """A document's section summaries; none once the person asked to remove it, however far the removal got."""
     return (
         f"SELECT window_index, substr(summary,1,{_DETAIL_SECTION_CHARS}) summary,"
         f" length(summary)>{_DETAIL_SECTION_CHARS} truncated, 1 matched"
-        " FROM document_map_summaries s WHERE s.job_id=?"
-        + (_NOT_REMOVED if "document_removals" in ordinary_tables else "")
+        f" FROM {table} s WHERE s.{owner}=?"
+        + (_NOT_REMOVED.format(owner=f"s.{owner}") if "document_removals" in ordinary_tables else "")
         + " ORDER BY window_index"
     )
 
@@ -2149,7 +2153,7 @@ def read_document_detail(
     Its row as the library shows it, the file, the model that read it (when its processing recorded one),
     the summary Row-Bot wrote (its hub memory), the stored section summaries and the facts found in it,
     both paged. A document read before sections were stored, or added only, shows what it has; one that was
-    removed never shows its sections. Clear finished takes the job, so its file is then its record's.
+    removed never shows its sections. Clear finished takes the job, so its file and sections are then its record's.
     """
     page = list_saved_documents(document_id=document_id, limit=1)
     empty_facts = EntitySummaryPage(1, hashlib.sha256(b"missing").hexdigest(), (), None, None, "missing")
@@ -2185,8 +2189,7 @@ def read_document_detail(
             {"document_map_summaries": "job_id window_index summary"},
             _sections_sql,
             (document.id,),
-            lambda row: DocumentSection(_number(row["window_index"]) or 0, _text(row["summary"]),
-                                        bool(row["truncated"])),
+            _section,
             DocumentSectionPage, key, offset, expected, limit,
         )
     elif document.record_state == "record_only" and not document.id.startswith("legacy:"):
@@ -2202,6 +2205,15 @@ def read_document_detail(
         )
         if file_page.items:
             extension, size, completed = json.loads(file_page.items[0].value)
+        _, key, offset, expected = _parameters("document-sections:" + document.id, "", None, sections_cursor, limit)
+        sections = _read(
+            jobs,
+            {},
+            lambda _conn, tables: _sections_sql(_conn, tables, "document_sections", "document_id")
+            if "document_sections" in tables
+            else "SELECT 0 window_index, '' summary, 0 truncated, 0 matched WHERE ?=''",
+            (document.id,), _section, DocumentSectionPage, key, offset, expected, limit,
+        )
     # The hub memory carries the summary; every memory Row-Bot took from the document shares its source.
     # Only versions before 4.6.0 named it by the file, which another document may share: never for any other row.
     source = document.id

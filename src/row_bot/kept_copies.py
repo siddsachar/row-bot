@@ -178,6 +178,7 @@ def sweep() -> int:
             if due and remove(entry):
                 removed += 1
     _sweep_vault()
+    _sweep_documents()
     return removed
 
 
@@ -190,6 +191,21 @@ def _sweep_vault() -> None:
         wiki_vault.clean_up_vaults()
     except Exception as error:
         logger.warning("The vault's old copies couldn't be cleaned up (%s)", type(error).__name__)
+
+
+def _sweep_documents() -> None:
+    """What was read of a document goes when it is removed; versions before 5.6 kept it."""
+    try:
+        from row_bot.document_jobs import DocumentJobService
+
+        if not (get_row_bot_data_dir(create=False) / "document_ingestion" / "jobs.db").is_file():
+            return
+        service = DocumentJobService()
+        if not service.read_only:
+            service.clean_up_removed()
+            service.compact_once()
+    except Exception as error:
+        logger.warning("What was read of removed documents couldn't be cleaned up (%s)", type(error).__name__)
 
 
 def schedule(scheduler: Any) -> None:
