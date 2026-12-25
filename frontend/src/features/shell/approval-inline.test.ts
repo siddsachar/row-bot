@@ -24,6 +24,30 @@ it('answers a yes or no outside the card, never what only the card shows', () =>
       view({ reason: 'echo aaa… (cut here: 20,000 characters in all)' }),
     ),
   ).toBe(false);
+  // Also a question or a setting that the server had to cut.
+  const cut = 'aaa… (cut here: 300 characters in all)';
+  for (const words of [
+    { question: `Edit ${cut}` },
+    {
+      setting_change: {
+        label: 'x',
+        where: '',
+        href: '',
+        before: cut,
+        after: 'y',
+      },
+    },
+    {
+      setting_change: {
+        label: 'x',
+        where: '',
+        href: '',
+        before: '',
+        after: cut,
+      },
+    },
+  ])
+    expect(answersInline(view(words)), JSON.stringify(words)).toBe(false);
   for (const more of [
     { memory_text: 'Ana likes trams' },
     { changed: true },
@@ -93,6 +117,28 @@ it('says everything the card says, so nothing is approved unseen', () => {
   expect(
     approvalSays(view({ safe_argument_summary: '{"command":"npm test"}' })),
   ).toBe('Run shell command: npm test');
+  // Only as words of their own: a part of another word doesn't name it.
+  for (const [reason, name] of [
+    ['Confirm the change in the latest draft', 'test'],
+    ['Delete notes.txt.bak', 'notes.txt'],
+    ['Delete old/notes.txt', 'notes.txt'],
+    ['Delete test-results', 'test'],
+  ])
+    expect(
+      approvalSays(
+        view({ reason, safe_argument_summary: JSON.stringify({ name }) }),
+      ),
+    ).toBe(`${reason}\n${name}`);
+  for (const reason of [
+    'Delete "notes.txt".',
+    'Delete notes.txt?',
+    'File: notes.txt, for good',
+  ])
+    expect(
+      approvalSays(
+        view({ reason, safe_argument_summary: '{"path":"notes.txt"}' }),
+      ),
+    ).toBe(reason);
   const path = `/srv/${'reports/'.repeat(40)}q3.txt`;
   expect(
     approvalSays(

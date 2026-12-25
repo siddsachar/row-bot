@@ -74,6 +74,30 @@ export function reasonWords(view: ApprovalView): string {
 const flat = (words: string) => words.replace(/\s+/g, ' ').trim().toLowerCase();
 
 /**
+ * Whether a text names these words by themselves: not as a part of a longer
+ * word, name or path ("test" in "latest", "notes.txt" in "notes.txt.bak").
+ */
+function names(text: string, words: string): boolean {
+  const [within, wanted] = [flat(text), flat(words)];
+  for (
+    let at = within.indexOf(wanted);
+    at >= 0;
+    at = within.indexOf(wanted, at + 1)
+  )
+    if (
+      /(^|[\s"'“”‘’`()[\]{},;:=])$/.test(within.slice(0, at)) &&
+      /^([.?!…]*$|[.?!…]*[\s"'“”‘’`()[\]{},;:])/.test(
+        within.slice(at + wanted.length),
+      )
+    )
+      return true;
+  return false;
+}
+
+/** The server's own sign that a text goes on past what it sent (approval_projection.py). */
+const CUT_HERE = /\(cut here: [\d,]+ characters in all\)/;
+
+/**
  * All an approval says beside its question (`actionWords`), line by line, for
  * a place that offers Approve outside its own card. Approve belongs there only
  * while every word of it is on screen (`useWholeText`); otherwise the person
@@ -90,9 +114,9 @@ export function approvalSays(view: ApprovalView): string {
       : [change.before, change.after].filter(Boolean).join(' → ')
     : view.memory_text || reasonWords(view);
   const lines = said.trim() && flat(said) !== flat(title) ? [said.trim()] : [];
-  const add = (words: string, line = words) => {
-    if (words && !flat([title, ...lines].join(' ')).includes(flat(words)))
-      lines.push(line);
+  const add = (words: string) => {
+    if (words && ![title, ...lines].some((line) => names(line, words)))
+      lines.push(words);
   };
   if (view.app?.name) add(view.app.name);
   if (!fieldsWritten(view) && !change && !view.memory_text)
@@ -122,7 +146,12 @@ export function answersInline(view: ApprovalView): boolean {
     !view.memory_text &&
     !view.changed &&
     !view.app_only &&
-    !/\(cut here: [\d,]+ characters in all\)/.test(view.reason ?? '') &&
+    ![
+      view.question,
+      view.reason,
+      view.setting_change?.before,
+      view.setting_change?.after,
+    ].some((words) => CUT_HERE.test(words ?? '')) &&
     view.setup?.kind !== 'folder' &&
     view.setup?.kind !== 'clone' &&
     !view.x_post &&
