@@ -1220,18 +1220,18 @@
       "sketches"
     ],
     "overlaps_native": [],
-    "last_reviewed": "2026-10-04",
+    "last_reviewed": "2026-12-25",
     "notes": [
       "Requests and the data you choose go to Excalidraw under its terms."
     ],
     "install": {
       "transport": "streamable_http",
-      "url": "https://mcp.excalidraw.com"
+      "url": "https://mcp.excalidraw.com/mcp"
     },
     "metadata": {
       "version_policy": "Vendor-managed HTTPS endpoint; re-test and accept tools after changes.",
       "license": "Hosted service terms apply",
-      "evidence": "Vendor documentation reviewed 2026-10-04; live account untested.",
+      "evidence": "Vendor documentation reviewed 2026-12-25; live account untested.",
       "auth_mode": "none"
     }
   },

@@ -1,6 +1,7 @@
 """Declared inputs, one path for every source: what a connection needs from the person, kept as
 templates in its configuration and filled in only when Row-Bot connects. Fakes only."""
 # ruff: noqa: F811 -- shared isolated fixtures
+import asyncio
 import json
 from uuid import uuid4
 
@@ -495,6 +496,32 @@ def test_a_whole_host_is_never_left_open(choices):
                  "secret": False, "default": "", "choices": choices}]
     with pytest.raises(inputs.InputError):
         inputs.check_url("https://{site}/mcp", declared)
+
+
+def test_redis_is_started_with_the_host_and_port_the_person_chose_and_its_password_out_of_sight(monkeypatch):
+    """Redis's program ignores its host and port variables: only its command line decides where it connects."""
+    from row_bot.mcp_client import packages, runtime
+    install = next(e.install for e in marketplace.CURATED_STARTER_CATALOG if e.id == "redis-mcp")
+    chosen = {**install, "input_values": {"host": "redis.example.test", "port": "6390"}}
+    filled = inputs.resolve(chosen, {"password": "fixture-password"})
+    assert filled["env"] == {"REDIS_PWD": "fixture-password"} and "fixture-password" not in " ".join(filled["args"])
+    started = []
+
+    class Stopped(Exception):
+        pass
+
+    def start(*, command, args, **_kw):
+        started.append((command, args))
+        raise Stopped
+
+    assert runtime.sdk_available()
+    monkeypatch.setattr(runtime, "StdioServerParameters", start)
+    monkeypatch.setattr(packages, "resolve_launch", lambda _cfg, *, args: ("redis-mcp-server", args))
+    for typed, host, port in ((chosen["input_values"], "redis.example.test", "6390"), ({}, "127.0.0.1", "6379")):
+        connection = runtime.McpServerRuntime("Redis", {**chosen, "input_values": typed, "environment_mode": "minimal"})
+        with pytest.raises(Stopped):
+            asyncio.run(connection._connect())
+        assert started.pop() == ("redis-mcp-server", ["--host", host, "--port", port])
 
 
 def test_a_password_an_app_can_do_without_is_offered_once_and_never_waited_for(owner, monkeypatch):
