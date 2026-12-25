@@ -54,7 +54,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from row_bot import learning as gate
+from row_bot import learning as gate, sqlite_cleanup
 from row_bot.learning import contracts
 from row_bot.learning.contracts import (
     Attempt,
@@ -426,13 +426,16 @@ class LearningStore:
                 connection.close()
 
     def _checkpoint(self) -> None:
-        """Fold the WAL back so purged pages don't linger in it."""
+        """Fold the WAL back so purged pages don't linger in it. While something reads the store this tries for a
+        second and no longer, as every other use of it waits meanwhile: the sweep of kept copies does it later,
+        with Learning off or paused too."""
 
         try:
             with _LOCK:
                 connection = self._open()
                 try:
-                    connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                    connection.execute("PRAGMA busy_timeout = 1000")
+                    sqlite_cleanup.empty_log(connection)
                 finally:
                     connection.close()
         except (sqlite3.Error, LearningStoreError):
