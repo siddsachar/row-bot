@@ -580,6 +580,7 @@ def _build_child_config(
     profile_snapshot: Mapping[str, Any],
     app_scope: Mapping[str, Any] | None = None,
     person_rules: Mapping[str, Any] | None = None,
+    turn_kind: str = "",
 ) -> dict[str, Any]:
     configurable = {
         "thread_id": child_thread_id,
@@ -602,6 +603,8 @@ def _build_child_config(
         configurable["app_scope"] = dict(app_scope)
     if person_rules:  # A workflow's "Always ask me" goes with every agent it starts (N9).
         configurable["person_rules"] = dict(person_rules)
+    if turn_kind:  # What a workflow's run starts is the run's too: nobody is there.
+        configurable["turn_kind"] = turn_kind
     return {"configurable": configurable}
 
 
@@ -611,6 +614,14 @@ def _delegating_person_rules(given: Mapping[str, Any] | None) -> dict | None:
         return dict(given) if given else None
     reader = getattr(sys.modules.get("row_bot.agent"), "current_person_rules", None)
     return reader() if callable(reader) else None
+
+
+def _delegating_turn_kind(given: str | None) -> str:
+    """What started the turn an agent works for: the one given (a retry's own turn), else the running turn's."""
+    if given is not None:
+        return str(given)
+    reader = getattr(sys.modules.get("row_bot.agent"), "current_turn_kind", None)
+    return str(reader() or "") if callable(reader) else ""
 
 
 def spawn_agent_run(
@@ -640,9 +651,11 @@ def spawn_agent_run(
     wait: bool = False,
     timeout: float | None = None,
     person_rules: Mapping[str, Any] | None = None,
+    turn_kind: str | None = None,
 ) -> dict[str, Any]:
     """Create and start a single child Agent run. ``app_scope``: what an earlier run of this work left out
-    of the apps (a retry or resume), kept as well as anything the chat leaves out now."""
+    of the apps (a retry or resume), kept as well as anything the chat leaves out now. ``person_rules`` and
+    ``turn_kind``: the rules and the kind of the turn it works for, when that isn't the one running now."""
     objective = str(objective or "").strip()
     if not objective:
         raise AgentRunnerError("Child Agent objective cannot be empty.")
@@ -851,6 +864,7 @@ def spawn_agent_run(
         profile_snapshot=profile_snapshot,
         app_scope=app_scope,
         person_rules=_delegating_person_rules(person_rules),
+        turn_kind=_delegating_turn_kind(turn_kind),
     )
     run = create_agent_run(
         run_id=run_id,

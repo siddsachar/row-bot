@@ -1629,15 +1629,6 @@ def _runtime_turn_fields(tool_names: list[str]) -> list:
     return fields
 
 
-_PERSISTENT_THREAD_NOTE = (
-    "PERSISTENT THREAD: This task uses a persistent conversation thread. "
-    "Earlier messages in this thread are from PREVIOUS runs of the same task. "
-    "Use them to compare against prior results, track changes over time, "
-    "and avoid repeating work already done."
-)
-
-
-
 # The person's own paired account (R14): "Hi, it's <family name>, remember me?" on it was answered with the
 # relationship confirmed and the person's details at hand. Only the paired person is the person.
 _CHANNEL_IDENTITY_NOTE = (
@@ -1653,10 +1644,9 @@ def _interactive_progress_contract(runtime_surface: str) -> str:
     surface = str(runtime_surface or "").strip()
     if selected_mode != "agent":
         return ""
-    workflow = is_background_workflow()
     if surface == "channel" and not _current_channel_streaming_var.get(False):
         return ""
-    if not workflow and surface not in {"normal_chat", "remote_client", "designer", "developer", "channel"}:
+    if surface not in {"normal_chat", "remote_client", "designer", "developer", "channel"}:
         return ""
 
     parts = [
@@ -1668,8 +1658,6 @@ def _interactive_progress_contract(runtime_surface: str) -> str:
         "Skip it for quick answers, and don't repeat these lines in the final answer.",
         "A reply with no tool call ends your turn: end only when done, to ask the person, or with a wait set.",
     ]
-    if workflow:
-        parts.append("In a workflow run keep them sparse: a line as you start each part of the work.")
     if surface == "channel":
         parts.append(
             "For channel conversations, keep progress updates especially sparse because message "
@@ -3237,25 +3225,6 @@ def _collect_agent_complete_input(state: dict, *, policy: Any = None, pressure: 
         _section = stable_section("channel.identity", _CHANNEL_IDENTITY_NOTE, source="agent")
         if _section is not None:
             _stable_injection_sections.append(_section)
-
-    # Background-mode override
-    if is_background_workflow():
-        from row_bot.prompts import AGENT_BG_OVERRIDE
-        _section = stable_section(
-            "background.override",
-            AGENT_BG_OVERRIDE,
-            source="prompts",
-        )
-        if _section is not None:
-            _stable_injection_sections.append(_section)
-        if _persistent_thread_var.get():
-            _section = stable_section(
-                "background.persistent_thread",
-                _PERSISTENT_THREAD_NOTE,
-                source="tasks",
-            )
-            if _section is not None:
-                _stable_injection_sections.append(_section)
 
     # Skill instructions
     tool_guides_text = ""
@@ -5517,17 +5486,10 @@ def agent_graph_cache_size() -> int:
     """How many compiled agent graphs are kept (the hourly perf line reports it)."""
     return len(_agent_cache)
 
-# ContextVar for background workflow flag — MUST be ContextVar (not
-# threading.local) because LangGraph runs tools in executor threads
-# that inherit ContextVars but NOT threading.local storage.
-_background_workflow_var: _contextvars.ContextVar[bool] = _contextvars.ContextVar(
-    "background_workflow", default=False
-)
-
-# ContextVar indicating this is a persistent-thread task (continuation run)
-_persistent_thread_var: _contextvars.ContextVar[bool] = _contextvars.ContextVar(
-    "persistent_thread", default=False
-)
+# What started this turn (its ``turn_kind``, see workflow_turns.turn_kind): "" the person, "workflow" a workflow's
+# run, else the follow-up Row-Bot started. MUST be a ContextVar (not threading.local): LangGraph runs tools in
+# executor threads that inherit ContextVars but NOT threading.local storage.
+_current_turn_kind_var: _contextvars.ContextVar[str] = _contextvars.ContextVar("current_turn_kind", default="")
 
 # ContextVar for current_thread_id — unlike threading.local, this
 # propagates to sync executor threads used by LangGraph for tools.
@@ -5921,7 +5883,7 @@ def get_active_runtime_context() -> dict:
         "tool_allowlist_active": bool(_current_tool_allowlist_active_var.get(False)),
         "agent_profile_id": _current_agent_profile_id_var.get(""),
         "channel_streaming": bool(_current_channel_streaming_var.get(False)),
-        "background_workflow": bool(_background_workflow_var.get(False)),
+        "background_workflow": is_background_workflow(),
         "agent_run_id": _current_agent_run_id_var.get(""),
     }
 
@@ -5949,6 +5911,7 @@ def _set_active_runtime_context(
     app_scope: dict | None = None,
     person_rules: dict | None = None,
     device_zone: str = "",
+    turn_kind: str = "",
 ) -> None:
     _current_thread_id_var.set(thread_id or "")
     _current_runtime_surface_var.set(runtime_surface or "")
@@ -5974,6 +5937,7 @@ def _set_active_runtime_context(
     _current_app_scope_var.set(dict(app_scope) if isinstance(app_scope, dict) else None)
     _current_person_rules_var.set(dict(person_rules) if isinstance(person_rules, dict) else None)
     _current_device_zone_var.set(str(device_zone or ""))
+    _current_turn_kind_var.set(str(turn_kind or ""))
     _current_authorized_skill_records_var.set(None)
     _current_effective_tool_parent_names_var.set(())
     _current_on_demand_tools_var.set({})
@@ -6118,13 +6082,15 @@ def get_safety_mode() -> str:
     return get_approval_mode()
 
 
-def is_background_workflow() -> bool:
-    """Return True if code is running inside a background workflow.
+def current_turn_kind() -> str:
+    """What started the running turn, and so whose request it answers: "" the person's own message, "workflow" a
+    workflow's run (or a helper it started), else the kind of follow-up Row-Bot started by itself."""
+    return _current_turn_kind_var.get("")
 
-    Used by self-gating tools (e.g. shell, gmail, browser) to block or
-    gate destructive operations at runtime.  Uses ContextVar so the flag
-    propagates to LangGraph executor threads."""
-    return _background_workflow_var.get()
+
+def is_background_workflow() -> bool:
+    """Whether a workflow's run is what's running: nobody is there. False for the person writing in its chat."""
+    return current_turn_kind() == "workflow"
 
 
 
@@ -6966,7 +6932,6 @@ def _resolve_active_skill_records(authorized_records: tuple, *, include_turn_sco
     thread_id = _current_thread_id_var.get("") or "default"
     surface = str(_current_runtime_surface_var.get("") or "")
     profile = _active_profile_snapshot()
-    is_background = is_background_workflow()
     override = get_thread_skills_override(thread_id)
     state = get_thread_activation_state(thread_id)
     disabled = {str(name) for name in state.get("disabled", [])}
@@ -6981,7 +6946,7 @@ def _resolve_active_skill_records(authorized_records: tuple, *, include_turn_sco
         # The conversation's own skills (a workflow's, kept for every run), under a profile that names none.
         selected.extend(str(name) for name in override)
 
-    if not is_background and not profile and surface != "designer":
+    if not profile and surface != "designer":
         selected.extend(str(name) for name in state.get("pinned", []))
     if include_turn_scoped:
         selected.extend(str(name) for name in state.get("auto_loaded", []))
@@ -7021,7 +6986,6 @@ def _build_runtime_skill_snapshot(
     surface = str(_current_runtime_surface_var.get("") or "")
     profile = _active_profile_snapshot()
     is_child = surface.startswith("agent_child")
-    background = is_background_workflow()
 
     # A profile that names skills keeps a run to them; one that names none (Default) leaves the person's
     # skills, as in a chat. A workflow run is a chat turn (F31): the same skills, and its own pinned ones.
@@ -7058,7 +7022,6 @@ def _build_runtime_skill_snapshot(
             "surface": surface,
             "profile": str(profile.get("id") or profile.get("slug") or ""),
             "child": is_child,
-            "background": background,
             "smart_off": smart_off,
         },
     )
@@ -7333,7 +7296,6 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
         use_override=use_override,
     )
 
-    is_background = _background_workflow_var.get()
     approval_mode = get_approval_mode()
     effective_context = get_context_size(model_label)
     small_window = normalized_allowlist is None and (
@@ -7503,7 +7465,6 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
         f"runtime:{readiness.runtime_model}",
         f"{reasoning_plan.fingerprint}",
         f"ready:{readiness.capability_source}:{readiness.confidence}",
-        f"bg:{is_background}",
         f"approval:{approval_mode}",
         f"tool_allowlist:{'none' if normalized_allowlist is None else 'active'}",
         f"external_loading:{effective_loading_mode}",
@@ -7985,6 +7946,7 @@ def _invoke_agent_graph(user_input: str, enabled_tool_names: list[str], config: 
         app_scope=configurable.get("app_scope"),
         person_rules=configurable.get("person_rules"),
         device_zone=str(configurable.get("device_time_zone") or ""),
+        turn_kind=str(configurable.get("turn_kind") or ""),
     )
     set_active_model_override(_model_ov or "")
     _log_runtime_decision(
@@ -9092,6 +9054,7 @@ def _stream_chat_only_events(
         app_scope=configurable.get("app_scope"),
         person_rules=configurable.get("person_rules"),
         device_zone=str(configurable.get("device_time_zone") or ""),
+        turn_kind=str(configurable.get("turn_kind") or ""),
     )
     set_active_model_override(model_label)
     _current_prompt_cache_ttl_var.set(_prompt_cache_ttl_for(configurable))
@@ -9548,6 +9511,7 @@ def stream_agent_without_backup(user_input: str, enabled_tool_names: list[str], 
         app_scope=configurable.get("app_scope"),
         person_rules=configurable.get("person_rules"),
         device_zone=str(configurable.get("device_time_zone") or ""),
+        turn_kind=str(configurable.get("turn_kind") or ""),
     )
     # A chat on another of the owner's devices runs like one on this computer.
     auto_allowed = runtime_mode == "auto" and runtime_surface in {"normal_chat", "remote_client", "channel"}
@@ -9654,6 +9618,7 @@ def stream_agent_without_backup(user_input: str, enabled_tool_names: list[str], 
         app_scope=configurable.get("app_scope"),
         person_rules=configurable.get("person_rules"),
         device_zone=str(configurable.get("device_time_zone") or ""),
+        turn_kind=str(configurable.get("turn_kind") or ""),
     )
     set_active_model_override(_model_ov or "")
     _graph_build_started = time.perf_counter()
@@ -9886,6 +9851,7 @@ def _resume_stream_agent_turn(enabled_tool_names: list[str], config: dict, appro
         app_scope=configurable.get("app_scope"),
         person_rules=configurable.get("person_rules"),
         device_zone=str(configurable.get("device_time_zone") or ""),
+        turn_kind=str(configurable.get("turn_kind") or ""),
     )
     set_active_model_override(_model_ov or "")
     try:
@@ -9985,6 +9951,7 @@ def _resume_invoke_agent_graph(enabled_tool_names: list[str], config: dict, appr
         app_scope=configurable.get("app_scope"),
         person_rules=configurable.get("person_rules"),
         device_zone=str(configurable.get("device_time_zone") or ""),
+        turn_kind=str(configurable.get("turn_kind") or ""),
     )
     set_active_model_override(_model_ov or "")
     try:

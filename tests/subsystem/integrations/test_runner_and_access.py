@@ -1132,10 +1132,13 @@ def test_a_shared_conversation_asks_about_credits_every_time(grants, monkeypatch
 def test_a_workflow_in_a_chat_never_uses_that_chats_yes(grants, monkeypatch):
     from row_bot import agent
     assert len(speak(monkeypatch, "approve")[1]) == 1  # The person said yes for this chat.
-    monkeypatch.setattr(agent, "is_background_workflow", lambda: True)
-    for _ in range(2):
-        _, [card] = speak(monkeypatch, "approve")
-        assert "won't ask again" not in card["description"]
+    token = agent._current_turn_kind_var.set("workflow")
+    try:
+        for _ in range(2):
+            _, [card] = speak(monkeypatch, "approve")
+            assert "won't ask again" not in card["description"]
+    finally:
+        agent._current_turn_kind_var.reset(token)
 
 
 def test_block_leaves_out_a_tool_that_uses_credits(monkeypatch):
