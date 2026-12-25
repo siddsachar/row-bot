@@ -39,20 +39,34 @@ def read() -> list[str]:
 def _copies(data: Path) -> Iterator[Path]:
     for profile in (data, data / profile_restore.PENDING_DIR / "files", *_named(data, profile_restore.ASIDE_PREFIX)):
         yield from _files(_named(profile, *_SETTINGS))
-        for change in _named(profile / ".row-bot-edit-recovery"):  # What a save of the settings replaced.
-            yield from _files([change, *_named(change)])
+        yield from _files(_named(profile / ".row-bot-edit-recovery"))  # What a save of the settings replaced.
     for backup in _named(data / "migration-backups"):  # What an import from another assistant replaced.
         yield from _files(_named(backup, *_SETTINGS))
 
 
-def _files(paths: list[Path]) -> list[Path]:
-    """All but the folders. A link that leads nowhere is given too: what it stood for can't be read."""
-    return [path for path in paths if not path.is_dir()]
+def _files(waiting: list[Path]) -> Iterator[Path]:
+    """Every file among them and in their folders, however deep. A link to a folder isn't followed, so it counts as
+    unreadable, as one that leads nowhere does."""
+    while waiting:
+        path = waiting.pop()
+        if not path.is_dir():
+            yield path
+        elif _link(path):
+            raise Unreadable
+        else:
+            waiting += path.iterdir()
+
+
+def _link(path: Path) -> bool:
+    return path.is_symlink() or path.is_junction()
 
 
 def _named(folder: Path, *starts: str) -> list[Path]:
-    """What a folder holds, by how names start; nothing when there is no such folder. One that can't be opened raises."""
+    """What a folder holds, by how names start; nothing when there is no such folder. One that can't be opened raises
+    (``Path.glob`` would give nothing for it), and so does a link that leads nowhere."""
     try:
         return [path for path in folder.iterdir() if not starts or path.name.startswith(starts)]
     except (FileNotFoundError, NotADirectoryError):
+        if _link(folder):
+            raise
         return []

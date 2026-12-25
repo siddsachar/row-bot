@@ -14,7 +14,7 @@ from uuid import uuid4
 
 import pytest
 
-from row_bot.mcp_client import config, package_leftovers, packages
+from row_bot.mcp_client import config, kept_settings, package_leftovers, packages
 from row_bot.plugins import state
 from row_bot.runtime import admissions
 from tests.subsystem.mcp.test_capability_catalog_controls import owner  # noqa: F401
@@ -164,6 +164,7 @@ def test_a_plugins_app_keeps_its_package_even_while_the_plugin_is_off(data):
 @pytest.mark.parametrize("copy", [".row-bot-edit-recovery/{id}/previous", "migration-backups/20261201/mcp_servers.json",
                                   "before-restore-20261201/mcp_servers.json", "before-restore-20261201/plugin_state.json",
                                   "before-restore-20261201/.row-bot-edit-recovery/{id}/candidate",
+                                  ".row-bot-edit-recovery/{id}/deeper/still/previous",
                                   ".restore-pending/files/mcp_servers.json", "mcp_servers.json.bak", "plugin_state-old.json"])
 def test_a_package_named_in_anything_the_person_can_go_back_to_stays(data, copy):
     folder(data, PACKAGE)
@@ -187,41 +188,79 @@ def test_a_package_an_unfinished_command_names_stays_until_the_command_ends(data
     assert package_leftovers.clear() == (1, 1000)
 
 
-def unreadable_settings(data):
+def unreadable_settings(data, monkeypatch):
     config.CONFIG_PATH.write_text('{"version": 1, "servers": {"Notes"')
 
 
-def missing_settings(data):
+def missing_settings(data, monkeypatch):
     config.CONFIG_PATH.unlink()
 
 
-def unreadable_plugins(data):
+def unreadable_plugins(data, monkeypatch):
     (data / "plugin_state.json").write_text("{")
 
 
-def unreadable_copy(data):
+def a_copy_behind_a_link(data, monkeypatch):
     (data / ".row-bot-edit-recovery").mkdir()
-    (data / "gone").mkdir()
-    link(data / ".row-bot-edit-recovery" / str(uuid4()), data / "gone")
-    (data / "gone").rmdir()
+    (data / "elsewhere").mkdir()
+    link(data / ".row-bot-edit-recovery" / str(uuid4()), data / "elsewhere")
 
 
-def recovering_settings(data):
+def a_link_that_leads_nowhere(data, monkeypatch):
+    a_copy_behind_a_link(data, monkeypatch)
+    (data / "elsewhere").rmdir()
+
+
+def a_restores_profile_that_is_gone(data, monkeypatch):
+    (data / "elsewhere").mkdir()
+    link(data / "before-restore-20261201", data / "elsewhere")
+    (data / "elsewhere").rmdir()
+
+
+def set_aside(data):
+    aside = data / "before-restore-20261201"
+    aside.mkdir()
+    (aside / "mcp_servers.json").write_text("{}")
+
+
+def a_copy_that_is_refused(data, monkeypatch, method="read_bytes"):
+    set_aside(data)
+    real = getattr(Path, method)
+
+    def refused(path):
+        if "before-restore" in str(path):
+            raise PermissionError("synthetic")
+        return real(path)
+    monkeypatch.setattr(Path, method, refused)
+
+
+def a_folder_that_is_refused(data, monkeypatch):
+    a_copy_that_is_refused(data, monkeypatch, "iterdir")
+
+
+def a_copy_that_is_far_too_big(data, monkeypatch):
+    set_aside(data)
+    monkeypatch.setattr(kept_settings, "_COPY_BYTES", 1)
+
+
+def recovering_settings(data, monkeypatch):
     change = str(uuid4())
     admissions.claim_command("owner", change, {"command_id": change, "type": "mcp.configuration.save"}, "settings:mcp")
 
 
-def unreadable_setups(data):
+def unreadable_setups(data, monkeypatch):
     from row_bot import tasks
     Path(tasks._DB_PATH).write_bytes(b"not a database" * 200)
 
 
-@pytest.mark.parametrize("trouble", [unreadable_settings, missing_settings, unreadable_plugins, unreadable_copy,
-                                     recovering_settings, unreadable_setups])
-def test_no_package_goes_while_something_that_may_name_it_cannot_be_read(data, trouble, caplog):
+@pytest.mark.parametrize("trouble", [unreadable_settings, missing_settings, unreadable_plugins, recovering_settings,
+                                     unreadable_setups, a_copy_behind_a_link, a_link_that_leads_nowhere,
+                                     a_restores_profile_that_is_gone, a_copy_that_is_refused, a_folder_that_is_refused,
+                                     a_copy_that_is_far_too_big])
+def test_no_package_goes_while_something_that_may_name_it_cannot_be_read(data, monkeypatch, trouble, caplog):
     folder(data, PACKAGE)
     folder(data, STAGING)
-    trouble(data)
+    trouble(data, monkeypatch)
     with caplog.at_level(logging.INFO, logger=package_leftovers.logger.name):
         assert package_leftovers.clear() == (1, 1000) and left(data) == [PACKAGE]  # Nothing ever names the other.
     assert str(data) not in caplog.text and PACKAGE not in caplog.text
