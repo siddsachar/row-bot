@@ -497,8 +497,9 @@ def _app_problems() -> list[dict[str, Any]]:
     listed = {problem["id"] for problem in _plugin_problems()}
     for item in (item for row in rows for item in (row, *row.get("children", ()))):
         words = _APP_NEEDS.get(item.get("readiness") or "")
-        unsafe = words is None and bool((item.get("upkeep") or {}).get("no_fixes"))
+        unsafe = item.get("readiness") == "ready" and bool((item.get("upkeep") or {}).get("no_fixes"))
         if unsafe:  # It works, but its vendor stopped fixing its security problems: its page offers what replaces it.
+            # One that was never set up runs nothing, so it needs nobody.
             words = "{} gets no more security fixes"
         if item.get("lifecycle") != "installed" or words is None or _bounded(str(item["id"]), 64) in listed:
             continue

@@ -12,7 +12,6 @@ import copy
 import hashlib
 import os
 import re
-import sqlite3
 import threading
 from urllib.parse import urlsplit
 
@@ -323,7 +322,7 @@ def _at_its_record(cfg: dict) -> bool:
     if source.get("marketplace") == "official":
         try:
             record = index.record(str(source.get("registry_name") or ""))
-        except (OSError, ValueError, sqlite3.Error):
+        except index.UNREADABLE:
             record = None  # The local copy of the Registry can't be read: what it says is unknown.
     else:
         name = str(source.get("id") or "").lower()

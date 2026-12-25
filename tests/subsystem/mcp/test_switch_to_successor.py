@@ -3,6 +3,8 @@ its own consent, then removes the old one only once the new one is connected. Fa
 # ruff: noqa: F811 -- shared isolated fixtures
 import functools
 import json
+import sqlite3
+import zlib
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
@@ -13,10 +15,10 @@ from row_bot import secret_store
 from row_bot.api.v1 import schemas as dto
 from row_bot.application import client_integrations as api
 from row_bot.application import client_mcp_auth, client_monitor
-from row_bot.integrations import apps, facts, plans, presets, sources, upkeep
+from row_bot.integrations import apps, facts, index, plans, presets, sources, upkeep
 from row_bot.mcp_client import auth, config, marketplace
 from row_bot.tools import conversation_setup_tool
-from tests.helpers.registry import use_directory
+from tests.helpers.registry import use_directory, use_registry
 from tests.subsystem.integrations.test_sign_in import CALLBACK, MCP, FakeAuthorizationServer, signed_in, until_waiting
 from tests.subsystem.mcp.test_capability_catalog_controls import owner  # noqa: F401
 from tests.subsystem.plugins.conftest import MemoryKeyring
@@ -306,6 +308,59 @@ def test_home_needs_you_only_when_an_old_server_gets_no_security_fixes(old, tmp_
     assert [(p["title"], p["detail"]) for p in found] == (
         [("Acme gets no more security fixes", "Acme says to use its hosted server.")] if no_fixes else [])
     assert all("fix=1" not in json.dumps(p) for p in found)  # Its page, never a fix started by itself.
+
+
+@pytest.mark.parametrize("state", ["never finished", "off"])
+def test_home_leaves_an_old_server_that_isnt_in_use_alone(old, tmp_path, monkeypatch, state):
+    """Nothing of it runs, so its missing security fixes need nobody; its card and its page still say so."""
+    use_directory(monkeypatch, tmp_path, acme(HOSTED, {**OLD, "no_fixes": True}))
+    if state == "off":
+        document = config.read_saved_configuration().document
+        document["servers"]["Acme"]["enabled"] = False
+        config.CONFIG_PATH.write_text(json.dumps(document), encoding="utf-8")
+        config._config_cache = None
+    facts.invalidate()
+    row = facts.read(old)
+    assert row["upkeep"]["no_fixes"] is True and row["lifecycle"] == ("off" if state == "off" else "installed")
+    assert client_monitor._app_problems() == []
+
+
+def _rows_say(value):
+    def harm(path):
+        db = sqlite3.connect(path)
+        db.execute("UPDATE entries SET row = ?", (value,))
+        db.commit()
+        db.close()
+    return harm
+
+
+@pytest.mark.parametrize("harm", [
+    lambda path: path.write_bytes(b"not a database" * 400), lambda path: path.write_bytes(b""), _rows_say(b"torn"),
+    _rows_say(zlib.compress(b"{")), _rows_say(zlib.compress(b"[]")), _rows_say(zlib.compress(b"{}"))],
+    ids=["garbage", "empty", "torn record", "bad json", "a list", "nothing in it"])
+def test_a_damaged_app_list_never_hides_the_persons_own_connections(owner, tmp_path, monkeypatch, harm):
+    """What the list says about a server is lost until start-up makes it again; the connection itself is not."""
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
+    name, address = "io.github.someone/notes", "https://notes.example/mcp"
+    use_registry(monkeypatch, tmp_path, [marketplace.MarketplaceEntry(f"{name}@1.0.0", "Notes", "Keeps notes.", "official",
+        transport="streamable_http", install={"transport": "streamable_http", "url": address},
+        metadata={"canonical_name": name, "version": "1.0.0", "status": "deprecated"})])
+    config.CONFIG_PATH.write_text(json.dumps({"enabled": True, "servers": {"Notes": {
+        "enabled": True, "transport": "streamable_http", "url": address,
+        "source": {"marketplace": "official", "id": f"{name}@1.0.0", "registry_name": name}}}}), encoding="utf-8")
+    config._config_cache = None
+    facts.invalidate()
+    mine = lambda: next(row for row in facts.inventory()[0] if row["kind"] == "mcp")  # noqa: E731
+    before = mine()
+    assert before["upkeep"]["state"] == "deprecated"
+    harm(index.folder() / index.current()["file"])
+    facts.invalidate()
+    rows, errors = facts.inventory()
+    after = next(row for row in rows if row["kind"] == "mcp")
+    assert errors == [] and after == {**before, "upkeep": None}
+    assert read(after["id"])[0]["entry"]["name"] == "Notes"
+    assert client_monitor._app_problems() == []
+    assert after["id"] in ask_for("Notes")["apps"]
 
 
 def ask_for(need="Acme"):
