@@ -736,6 +736,11 @@ export class HttpTransport implements ClientTransport {
       number,
     });
   }
+  stopVideoProject(projectId: string, number: number) {
+    return wire.stopVideoProject(this.base, this.session(), projectId, {
+      number,
+    });
+  }
   makeVideoProject(projectId: string, choice: wire.VideoProjectMake = {}) {
     return wire.makeVideoProject(this.base, this.session(), projectId, choice);
   }

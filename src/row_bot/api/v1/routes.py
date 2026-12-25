@@ -7153,6 +7153,15 @@ def create_router(
                                                                 characters=body.characters))
         return await respond(request, dto.VideoProjectView, result)
 
+    @router.post("/video-projects/{project_id}/stop")
+    async def stop_video_project_route(request: Request, project_id: str) -> JSONResponse:
+        await session(request, lane="mutation")
+        from row_bot.application.video_project_views import stop_video_project
+
+        body = await _body(request, dto.VideoProjectStop, 4 * 1024)
+        result = await _project_call(stop_video_project, _project_id(project_id), body.number)
+        return await respond(request, dto.VideoProjectView, result)
+
     # Files sent to the person's devices or a chat app (F7). Every signed-in device is the owner's,
     # so each sees every delivery; a download needs the session and ends when its copy expires.
     def _delivery(value: str, index: str | None = None) -> tuple[str, int]:

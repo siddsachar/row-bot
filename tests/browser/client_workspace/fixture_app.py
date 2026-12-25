@@ -7720,7 +7720,8 @@ def v5_cloud_speech(state: str, x_fixture_token: str = Header(default="")) -> di
 # ── Narration with ElevenLabs (5.6) ─────────────────────────────────────────
 # ElevenLabs' Sarah is chosen with a synthetic key, and a stand-in for ElevenLabs answers inside this process: the real
 # tools, cards, panel and counts run, and nothing leaves it. A spec says what the next lines meet ("ok", "cut", or a
-# refusal such as "402:insufficient_credits"), "offline" or "no-key"; "off" puts everything back.
+# refusal such as "402:insufficient_credits"), "offline", "no-key" or "hold" (a line is being said until the next
+# answer); "off" puts everything back.
 _NARRATION: dict = {}
 _NARRATION_PENDING: dict[str, dict] = {}
 _NARRATION_WORDS = "Welcome to Row-Bot. In the next minute you'll make your first page, share it, and watch it update."
@@ -7741,6 +7742,9 @@ def _narration_answer(request):
 
     def pieces():
         yield sound[:len(sound) // 2]
+        until = time.monotonic() + 60
+        while answer == "hold" and _NARRATION.get("answer") == "hold" and time.monotonic() < until:
+            time.sleep(0.05)
         if answer == "cut":
             raise httpx.RemoteProtocolError("cut")
         yield sound[len(sound) // 2:]

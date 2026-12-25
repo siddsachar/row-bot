@@ -10831,6 +10831,9 @@ export type VideoProjectMake = {
 export type VideoProjectRestore = {
   "number": number;
 };
+export type VideoProjectStop = {
+  "number": number;
+};
 export type VideoProjectView = {
   "aspect": "" | "16:9" | "1:1" | "9:16" | "4:5";
   "brand": boolean;
@@ -31436,6 +31439,16 @@ const wireSchemas: Record<string, any> = {
 "title": "VideoProjectRestore",
 "type": "object",
 },
+"VideoProjectStop": {
+"additionalProperties": false,
+"description": "Stop making a version: its lines still to say, or its edit.",
+"properties": {
+"number": {"minimum":1,"title":"Number","type":"integer"},
+},
+"required": ["number"],
+"title": "VideoProjectStop",
+"type": "object",
+},
 "VideoProjectView": {
 "additionalProperties": false,
 "description": "A video project at one version (5.3.1 B3), shared by the Video panel and Row-Bot.",
@@ -32467,6 +32480,8 @@ export const changeVideoProject = (base: string, proof: SessionProof, project: s
 /** Back to an earlier version, as a new version. */
 export const restoreVideoProject = (base: string, proof: SessionProof, project: string, body: VideoProjectRestore, signal?: AbortSignal): Promise<VideoProjectView> =>
   jsonRequest(base, `/video-projects/${id(project)}/restore`, 'VideoProjectView', proof, 'POST', validateWire('VideoProjectRestore', body), undefined, signal);
+export const stopVideoProject = (base: string, proof: SessionProof, project: string, body: VideoProjectStop, signal?: AbortSignal): Promise<VideoProjectView> =>
+  jsonRequest(base, `/video-projects/${id(project)}/stop`, 'VideoProjectView', proof, 'POST', validateWire('VideoProjectStop', body), undefined, signal);
 /** What conversations wait for (5.3.1); a stopped one starts nothing. */
 export const getWaits = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<WaitPage> =>
   jsonRequest(base, '/waits', 'WaitPage', proof, 'GET', undefined, undefined, signal);

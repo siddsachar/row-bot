@@ -7459,6 +7459,11 @@ class VideoProjectRestore(WireModel):
     number: int = Field(ge=1)
 
 
+class VideoProjectStop(WireModel):
+    """Stop making a version: its lines still to say, or its edit."""
+    number: int = Field(ge=1)
+
+
 RowBotSandboxId = Annotated[str, StringConstraints(pattern=r"^box-[0-9a-f]{8}$")]
 SandboxPack = Literal["empty", "shop", "charity", "paperwork", "code"]
 

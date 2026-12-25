@@ -80,9 +80,14 @@ def _shaped(data: Any) -> dict[str, Any]:
 
 def _change(chat: str, change: Callable[[dict[str, Any]], None]) -> None:
     """*change* the chat's record and save it. One that can't be read is left as it is, never written over: it holds
-    the lines already paid for. A record that can't be saved never costs the person the voice file they paid for."""
+    the lines already paid for. A record that can't be saved never costs the person the voice file they paid for, and
+    a chat deleted meanwhile isn't put back."""
+    from row_bot.application.attachments import conversation_open
+
     path = _path(chat)
     with _LOCK:
+        if not conversation_open(chat):
+            return
         partial = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex[:6]}.part")
         try:
             data = _load(chat)
@@ -156,6 +161,14 @@ def agree(conversation_id: str, voice: sound.CloudVoice, characters: int) -> Non
     """The person said yes to sending *characters* (their own answer: never a level's or a reviewer's)."""
     def change(data: dict[str, Any]) -> None:
         data["covered"][voice.provider_id] = _number(data["sent"].get(voice.provider_id)) + covers(characters)
+
+    _change(_chat(conversation_id), change)
+
+
+def take_back(conversation_id: str, voice: sound.CloudVoice) -> None:
+    """The person stopped lines being said: what is still to send is asked about again."""
+    def change(data: dict[str, Any]) -> None:
+        data["covered"].pop(voice.provider_id, None)
 
     _change(_chat(conversation_id), change)
 

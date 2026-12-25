@@ -503,3 +503,48 @@ def test_the_panel_agrees_before_a_films_words_go_to_elevenlabs(service, studio,
             assert agreed.status_code == 200, agreed.text
             made = _made(client, headers, project.project_id)
         assert (made["status"], made["voice_ask"], eleven.words) == ("made", None, ["First, sign up."])
+
+
+def test_the_panel_stops_a_film_while_its_lines_are_said(service, studio, monkeypatch, tmp_path):  # noqa: F811
+    """5.6: the panel's Stop. The line being said is the last one sent, and it isn't sent again."""
+    from row_bot import cloud_narration, sound, threads, video_projects
+    from row_bot.application.attachments import register_attachment
+    from tests.fixtures import elevenlabs
+
+    monkeypatch.setattr(sound, "_pronunciations_path", lambda: tmp_path / "pronunciations.json")
+    monkeypatch.setattr(sound, "speak", _REAL_SPEAK)
+    chat = threads.create_thread("Launch", seed_default_skills=False)
+    register_attachment(chat, "signup.mp4", _MP4)
+    lines = ["First, sign up.", "Then pick a plan.", "Now you're ready."]
+    with elevenlabs.chosen(monkeypatch) as eleven:
+        project = video_projects.create(chat, "Launch", [{"source": "signup.mp4", "line": line} for line in lines])
+        path = f"/api/v1/video-projects/{project.project_id}"
+        with _client(service) as client:
+            _, headers = bootstrap(client)
+            monkeypatch.setattr(video_projects, "LINE_SECONDS", 0.1)  # The line outlasts the Stop here.
+            eleven.speaking.clear()
+            client.post(f"{path}/make", headers=headers, json={"voice": "cloud", "characters": 49})
+            for _ in range(500):
+                if eleven.asked:
+                    break
+                time.sleep(0.01)
+            stopped = client.post(f"{path}/stop", headers=headers, json={"number": 1})
+            assert (stopped.status_code, stopped.json()["status"]) == (200, "stopped"), stopped.text
+            eleven.speaking.set()
+            for _ in range(500):
+                if not video_projects.finishing(project, 1):
+                    break
+                time.sleep(0.01)
+            assert eleven.words == lines[:1]
+            seen = client.get(path, headers=headers).json()
+            assert [scene["voiced"] for scene in seen["scenes"]] == [True, False, False]
+            # Its Stop took their yes back: the rest is asked about, for its own count.
+            assert seen["voice_ask"]["characters"] == 34
+            client.post(f"{path}/make", headers=headers, json={"voice": "cloud", "characters": 34})
+            assert _made(client, headers, project.project_id)["status"] == "made"
+        assert eleven.words == lines and cloud_narration.sent(chat, sound.cloud_voice()) == 49
+        for missing in ("vid-00000000", project.project_id):
+            with _client(service) as client:
+                _, headers = bootstrap(client)
+                assert client.post(f"/api/v1/video-projects/{missing}/stop", headers=headers,
+                                   json={"number": 9}).status_code == 404

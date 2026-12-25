@@ -11,6 +11,7 @@ import {
   Download,
   Repeat,
   RotateCcw,
+  Square,
   StepBack,
   StepForward,
 } from 'lucide-react';
@@ -609,6 +610,17 @@ export default function VideoPanel({
                         value={view.edit.progress}
                       />
                     )}
+                  <Button
+                    disabled={busy}
+                    onClick={() =>
+                      void act(() =>
+                        controller.stopVideoProject(projectId, view.number),
+                      )
+                    }
+                  >
+                    <Square size={12} aria-hidden />
+                    {busy ? 'Stopping…' : 'Stop'}
+                  </Button>
                 </>
               ) : (
                 <>
@@ -628,6 +640,12 @@ export default function VideoPanel({
                         Try again
                       </Button>
                     </div>
+                  )}
+                  {status === 'stopped' && latest && !planned && (
+                    <Button disabled={busy} onClick={make}>
+                      <Clapperboard size={16} aria-hidden />
+                      Make video
+                    </Button>
                   )}
                 </>
               )}

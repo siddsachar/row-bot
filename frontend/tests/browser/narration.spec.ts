@@ -150,6 +150,43 @@ test('the Video panel asks before a film’s words go to ElevenLabs, and says wh
   }
 });
 
+test('Stop in the Video panel ends a film whose lines are being said, and only the rest is asked about', async ({
+  page,
+}, info) => {
+  await newConversation(page);
+  await composer(page).fill('b3 video fixture');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await page
+    .getByRole('log', { name: 'Conversation' })
+    .getByRole('group', { name: 'Launch demo · video' })
+    .getByRole('button', { name: 'Open' })
+    .click();
+  const panel = page.getByRole('region', { name: 'Launch demo video' });
+  await panel.getByLabel('Scene 2 line').fill('Then pick your plan.');
+  await panel.getByRole('button', { name: 'Save and make' }).click();
+  await narration(page, 'hold');
+  const question = page.getByRole('dialog', {
+    name: 'Send the words to ElevenLabs?',
+  });
+  await expect(question).toContainText('will say 2 scenes');
+  await question.getByRole('button', { name: 'Send and make' }).click();
+  const stop = panel.getByRole('button', { name: 'Stop', exact: true });
+  await expect(stop).toBeVisible();
+  await expect.poll(async () => (await narration(page, 'hold')).asked).toBe(1);
+  await views(page, info, 'narration-voicing', stop);
+
+  await stop.click();
+  await expect(panel.getByRole('button', { name: 'Stopping…' })).toBeVisible();
+  // The line being said ends and is kept; the other never goes.
+  await narration(page, 'ok');
+  const make = panel.getByRole('button', { name: 'Make video' });
+  await make.click();
+  await expect(question).toContainText('will say one scene.');
+  await question.getByRole('button', { name: 'Close dialog' }).click();
+  expect((await narration(page, 'ok')).asked).toBe(1);
+  await views(page, info, 'narration-stopped', make);
+});
+
 test('Settings › Voice says who speaks voice files and videos', async ({
   page,
 }, info) => {

@@ -20,6 +20,11 @@ class FakeElevenLabs:
     asked: list[dict[str, Any]] = field(default_factory=list)
     # The next answers, one each: (status, its error code), or "cut" for a sound that stops half way. Then it speaks.
     answers: list[Any] = field(default_factory=list)
+    # Clear it, and what is asked next is answered only once it's set again: a line being said meanwhile.
+    speaking: threading.Event = field(default_factory=threading.Event)
+
+    def __post_init__(self) -> None:
+        self.speaking.set()
 
     @property
     def words(self) -> list[str]:
@@ -66,6 +71,7 @@ def running() -> Iterator[FakeElevenLabs]:
                                "model": body["model_id"], "speed": (body.get("voice_settings") or {}).get("speed", 1),
                                "key": self.headers.get("xi-api-key")})
             answer = fake.answers.pop(0) if fake.answers else None
+            fake.speaking.wait(20)
             if isinstance(answer, tuple):
                 error = json.dumps({"detail": {"code": answer[1], "message": f"no: {body['text']}"}}).encode()
                 self.send_response(answer[0])
@@ -89,6 +95,7 @@ def running() -> Iterator[FakeElevenLabs]:
     try:
         yield fake
     finally:
+        fake.speaking.set()
         server.shutdown()
         server.server_close()
         thread.join(5)

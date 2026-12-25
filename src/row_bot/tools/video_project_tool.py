@@ -138,8 +138,8 @@ def _wait_for(project_id: str, conversation: str, number: int, seconds: float, s
             if version is None:
                 return True
             edit, done = video_projects.render_of(version, shape)
-            if stopped.is_set() and edit is not None:
-                video_edits.stop(edit.edit_id, by="you")
+            if stopped.is_set():  # Its lines too: at most the one being said is still sent, then counted here.
+                video_projects.stop(project, number, shape=shape, wait=video_projects.LINE_SECONDS)
             left = deadline - time.monotonic()
             if done or stopped.is_set():
                 return True
@@ -290,6 +290,11 @@ def _cloud_result(project, number: int, cloud, before: int) -> str:
     voice, version = cloud.voice, project.version(number)
     went = cloud_narration.sent(project.conversation_id, voice) - before
     left = version is not None and version.status == "failed" and video_projects.cloud_lines(project, version) is not None
+    if version is not None and version.status == "stopped":
+        text = f"{went:,} characters went to {voice.company}" if went else f"Nothing went to {voice.company}"
+        if video_projects.finishing(project, number):
+            return f"{text} so far; the line being said is let finish, and kept."
+        return text + ("; making it again sends only the rest." if went and version.scenes else ".")
     if left and not went:
         return f"{voice.company} said none of its lines. {OWN_VOICE}"
     if version is not None and version.status == "voicing":

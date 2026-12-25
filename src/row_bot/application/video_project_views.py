@@ -129,6 +129,20 @@ def restore_video_project(project_id: str, number: int) -> dict[str, Any] | None
     return video_projects.view(_stored(project), version.number)
 
 
+def stop_video_project(project_id: str, number: int) -> dict[str, Any] | None:
+    """The person's Stop: no approval. No line is said after the one under way. That one, or its edit, is waited for
+    briefly, so what the panel asks next is only the rest."""
+    from row_bot import video_edits
+
+    project = _project(project_id)
+    if project is None or project.version(number) is None:
+        return None
+    edit = video_projects.stop(project, number, wait=video_projects.LINE_SECONDS)
+    if edit is not None:
+        video_edits.wait(edit, 15)
+    return video_projects.view(_stored(project), number)
+
+
 def export_video_project(project_id: str, shape: str) -> dict[str, Any] | None:
     project = _project(project_id)
     if project is None:

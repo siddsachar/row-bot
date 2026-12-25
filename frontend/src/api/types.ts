@@ -1359,6 +1359,11 @@ export interface ClientTransport {
     projectId: string,
     number: number,
   ): Promise<Wire.VideoProjectView>;
+  /** Stop making a version: its lines still to say, or its edit. */
+  stopVideoProject?(
+    projectId: string,
+    number: number,
+  ): Promise<Wire.VideoProjectView>;
   makeVideoProject?(
     projectId: string,
     choice?: Wire.VideoProjectMake,

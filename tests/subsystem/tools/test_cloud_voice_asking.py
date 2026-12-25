@@ -31,6 +31,7 @@ def chat(studio, monkeypatch, tmp_path):  # noqa: F811
     monkeypatch.setattr(sound, "_pronunciations_path", lambda: tmp_path / "pronunciations.json")
     monkeypatch.setattr(tool_outputs, "current_thread_id", lambda: CHAT)
     monkeypatch.setattr(video_editing_tool, "ffmpeg_consent", lambda *_a: ("", "", False))
+    waits_for = video_project_tool._wait_for  # The turn's own wait, for what a Stop does.
     monkeypatch.setattr(video_project_tool, "_wait_for", lambda project, _chat, number, *_a: bool(_wait(project, number)))
     cards: list[dict] = []
     answers: list[bool] = []
@@ -43,7 +44,8 @@ def chat(studio, monkeypatch, tmp_path):  # noqa: F811
     level = {"mode": "approve"}
     monkeypatch.setattr(agent, "get_approval_mode", lambda: level["mode"])
     with elevenlabs.chosen(monkeypatch) as fake:
-        yield {"eleven": fake, "cards": cards, "answers": answers, "level": level, "started": studio["started"]}
+        yield {"eleven": fake, "cards": cards, "answers": answers, "level": level, "started": studio["started"],
+               "waits_for": waits_for}
 
 
 def _speak(**options) -> str:

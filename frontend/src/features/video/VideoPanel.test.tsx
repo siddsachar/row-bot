@@ -727,6 +727,22 @@ it('a film that failed says why and can be tried again', async () => {
   expect(controller.makeVideoProject).toHaveBeenCalledWith('vid-1a2b3c4d');
 });
 
+it('a film being voiced or made can be stopped, and made again from there', async () => {
+  const { controller } = setup(
+    view({ number: 26, latest: 26, status: 'voicing', edit: null }),
+  );
+  controller.stopVideoProject = vi.fn(async () =>
+    view({ number: 26, latest: 26, status: 'stopped', edit: null }),
+  );
+  controller.makeVideoProject = vi.fn(async () => view({ status: 'voicing' }));
+  await userEvent.click(await screen.findByRole('button', { name: 'Stop' }));
+  expect(controller.stopVideoProject).toHaveBeenCalledWith('vid-1a2b3c4d', 26);
+  await userEvent.click(
+    await screen.findByRole('button', { name: 'Make video' }),
+  );
+  expect(controller.makeVideoProject).toHaveBeenCalledWith('vid-1a2b3c4d');
+});
+
 it('a film its cloud voice could not say can use Row-Bot’s own voice in one click', async () => {
   const { controller } = setup(
     view({
