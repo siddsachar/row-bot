@@ -792,7 +792,7 @@ function DocumentCopies({
       )}
       {note && <p role="status">{note}</p>}
       {plan?.edited_in_vault?.length ? (
-        <p role="status">
+        <p role="status" className="downloads-location-path">
           You edited {plan.edited_in_vault.length === 1 ? 'a copy' : 'copies'}{' '}
           in your wiki vault, so{' '}
           {plan.edited_in_vault.length === 1 ? 'it stays' : 'they stay'} there:{' '}
