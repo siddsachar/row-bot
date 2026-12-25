@@ -7350,7 +7350,7 @@ export function PreferencesSnapshotPanel({
   return <PreferencesPage snapshot={snapshot} mutation={mutation} />;
 }
 
-/** Memory › Overnight tidy-up: the Dream Cycle's switch and hours (preferences fields, shown on Memory). */
+/** Memory & documents › Overnight tidy-up: the Dream Cycle's switch and hours (preferences fields, shown there). */
 export function DreamCycleGroup({
   dream,
   mutation,

@@ -4493,7 +4493,7 @@ a.settings-row-open:hover {
 .settings-row[data-layout='stacked'] > .settings-row-control {
   justify-content: stretch;
 }
-/* A read-only value in a row's control column (Memory › Graph health). */
+/* A read-only value in a row's control column. */
 .settings-row-value {
   color: var(--text-secondary);
   font-size: var(--text-13);
@@ -4620,7 +4620,7 @@ a.settings-row-open:hover {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* Memory › Wiki vault: the folder chip, Change… and ⋯, one height apart. */
+/* Memory & documents › Markdown copy: the folder chip, Change… and ⋯, one height apart. */
 .settings-wiki-folder-actions {
   display: inline-flex;
   flex-wrap: wrap;
