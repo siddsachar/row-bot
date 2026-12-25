@@ -120,7 +120,6 @@ class AgentConversation:
         monkeypatch.setattr(agent, "get_current_model", lambda: MODEL_REF)
         monkeypatch.setattr(agent, "is_cloud_model", lambda model: True)
         monkeypatch.setattr(agent, "get_cloud_provider", lambda model: "openai")
-        monkeypatch.setattr(agent, "is_background_workflow", lambda: False)
         monkeypatch.setattr(agent, "_compaction_model", lambda inputs, output_tokens: self.summarizer)
         monkeypatch.setattr("row_bot.self_knowledge.build_static_self_knowledge_block", lambda: "SELF KNOWLEDGE")
         monkeypatch.setattr("row_bot.self_knowledge.build_dynamic_self_knowledge_block", lambda: "STATE")
