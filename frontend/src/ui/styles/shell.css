@@ -1719,6 +1719,39 @@
 .context-output-more svg[data-open] {
   transform: rotate(180deg);
 }
+/* What was deleted from the chat, while Undo still brings it back. */
+.context-output-deletions {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.context-output-deleted {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 4px 6px 10px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-control);
+  color: var(--text-muted);
+  font-size: var(--text-12);
+  line-height: var(--leading-12);
+}
+.context-output-deleted > svg {
+  flex: none;
+}
+.context-output-deleted-text {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.context-output-deleted-title {
+  overflow: hidden;
+  color: var(--text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .context-output-note {
   margin: 6px 0 0;
   color: var(--text-muted);

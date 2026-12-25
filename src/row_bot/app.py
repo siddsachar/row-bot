@@ -761,6 +761,14 @@ async def _run_startup_sequence():
     except Exception:
         logger.exception("Held conversation deletes could not be resumed")
 
+    # A chat's deleted files still offering Undo keep their time; a move or a delete cut short is finished.
+    try:
+        from row_bot.chat_file_delete import resume as resume_file_deletes
+        with _startup_phase("held_file_deletes"):
+            await asyncio.to_thread(resume_file_deletes)
+    except Exception:
+        logger.exception("Deleted files kept for Undo could not be checked")
+
     # Recordings a crash cut short are marked, and their working files removed (F2).
     try:
         from row_bot.recordings import sweep_leftovers

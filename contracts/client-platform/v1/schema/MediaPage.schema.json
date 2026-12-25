@@ -41,6 +41,13 @@
           "title": "Name",
           "type": "string"
         },
+        "parts": {
+          "default": 1,
+          "maximum": 1001,
+          "minimum": 1,
+          "title": "Parts",
+          "type": "integer"
+        },
         "ref": {
           "maxLength": 300,
           "minLength": 3,

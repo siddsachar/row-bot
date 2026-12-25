@@ -93,6 +93,8 @@ class VideoEdit:
     # or not known): its subtitles and publish kit (C10).
     words: list[tuple[float, float, str]] = field(default_factory=list)
     shape: str = ""
+    # The chat's files it is being made from, while it runs (never saved): none of them may be deleted.
+    reads: frozenset[str] = frozenset()
     done: threading.Event = field(default_factory=threading.Event)
     stop_event: threading.Event = field(default_factory=threading.Event)
 
@@ -313,6 +315,8 @@ def start(request: Request) -> VideoEdit:
             output_name=request.output_name,
             started_at=time.time(),
             status="getting_ffmpeg" if request.download else "preparing",
+            reads=frozenset(ref for media in (*request.sources, *request.covers.values())
+                            for ref in (getattr(media, "ref", ""), *getattr(media, "later_parts", ())) if ref),
         )
         _RECORDS[edit.edit_id] = edit
     _save(edit)

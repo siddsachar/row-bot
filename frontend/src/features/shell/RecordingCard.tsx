@@ -1,9 +1,10 @@
-import { useContext, useEffect, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { Monitor, Square, Video } from 'lucide-react';
 import { clientError } from '../../api/errors';
 import { Button, Skeleton, StatusDot } from '../../ui/primitives';
 import { MediaPreview } from './MediaPreview';
 import { useNow } from './background-processes';
+import { useFileChanges } from './deleted-files';
 import {
   RecordingIoContext,
   clockWords,
@@ -29,8 +30,16 @@ export function RecordingCard({
 }) {
   const io = useContext(RecordingIoContext);
   const feed = useRecordings(io, conversationId ?? undefined);
-  const { want } = feed;
+  const { want, refresh } = feed;
   useEffect(() => want(recordingId), [want, recordingId]);
+  // Its video deleted, or brought back: the card says so at once.
+  const changes = useFileChanges();
+  const seen = useRef(changes);
+  useEffect(() => {
+    if (seen.current === changes) return;
+    seen.current = changes;
+    refresh();
+  }, [changes, refresh]);
   const view = feed.items.find((item) => item.recording_id === recordingId);
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState('');
