@@ -481,8 +481,60 @@ it('deletes one removed document’s copy only after asking in its row', async (
   expect(controller.deleteStorageRemoved).toHaveBeenCalledWith(
     'documents',
     LEASE.copy_id,
+    false,
   );
   expect(removed).not.toBeInTheDocument();
+});
+
+const EARLIER = {
+  copy_id: 'vector_store.legacy-backup-20260301T101010',
+  words:
+    'Earlier search index: has the text of 3 documents that are no longer in search',
+  size_bytes: 3_000_000,
+  deleted_on: '',
+  last_text: true,
+};
+
+it('leaves an earlier index with a last text out of Delete all, and says so before deleting it', async () => {
+  const user = userEvent.setup();
+  const controller = setupCopies();
+  const removed = await openRemoved(controller, [EARLIER, LEASE, BUDGET]);
+  const row = within(removed).getAllByRole('listitem')[0];
+  expect(row).toHaveTextContent('Stays until you delete it.');
+  expect(row).not.toHaveTextContent('Will be deleted on');
+
+  await user.click(
+    within(removed).getByRole('button', { name: 'Delete all copies now' }),
+  );
+  expect(removed).toHaveTextContent('Delete all 2 copies (10 MB) now?');
+  await user.click(within(removed).getByRole('button', { name: 'Keep them' }));
+
+  vi.mocked(controller.deleteStorageRemoved).mockResolvedValue({
+    ...copiesPlan([], false, 'last_text'),
+    removed: [EARLIER],
+    removed_count: 1,
+    removed_bytes: EARLIER.size_bytes,
+  });
+  await user.click(
+    within(row).getByRole('button', { name: 'Delete the copy now' }),
+  );
+  expect(row).toHaveTextContent(
+    'Delete this earlier search index (3 MB) now? It may be the only place that has this text. You can’t get it back after this.',
+  );
+  await user.click(
+    within(row).getByRole('button', { name: 'Delete the copy' }),
+  );
+  expect(controller.deleteStorageRemoved).toHaveBeenCalledWith(
+    'documents',
+    EARLIER.copy_id,
+    true,
+  );
+  expect(await screen.findByRole('status')).toHaveTextContent(
+    'It stays: Row-Bot found text in it that may be nowhere else.',
+  );
+  expect(
+    within(removed).queryByRole('button', { name: 'Delete all copies now' }),
+  ).toBeNull();
 });
 
 it('says how many more there are than it lists, and that all of them go', async () => {
@@ -518,6 +570,7 @@ it('deletes all of them after asking once, and says when one is still in use', a
   expect(controller.deleteStorageRemoved).toHaveBeenCalledWith(
     'documents',
     null,
+    false,
   );
   expect(await screen.findByRole('status')).toHaveTextContent(
     'Not everything could be deleted: something is using it.',

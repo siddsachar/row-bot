@@ -203,6 +203,22 @@ test('document processing copies are set aside for 30 days and can be put back',
   await expect(ours).toHaveCount(0);
 
   // A removed document's copy: asked about in its row, and only it goes.
+  // An earlier search index with text that is nowhere else has no day, and
+  // says so before it asks.
+  const index = removed.getByRole('listitem').first();
+  await expect(index).toContainText(
+    'Earlier search index: has the text of 3 documents that are no longer in search',
+  );
+  await expect(index).toContainText('Stays until you delete it.');
+  await index.getByRole('button', { name: 'Delete the copy now' }).click();
+  await expect(index).toContainText(
+    'It may be the only place that has this text.',
+  );
+  await index.scrollIntoViewIfNeeded();
+  await shoot(page, info, 'storage-earlier-index-confirm');
+  await index.getByRole('button', { name: 'Keep it' }).click();
+  await expect(index).toHaveCount(1);
+
   await budget.getByRole('button', { name: 'Delete the copy now' }).click();
   await expect(budget).toContainText('You can’t get it back after this.');
   await budget.scrollIntoViewIfNeeded();

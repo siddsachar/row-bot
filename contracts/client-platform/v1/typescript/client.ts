@@ -6085,6 +6085,7 @@ export type StorageHeldItem = {
 export type StorageRemovedCopy = {
   "copy_id": string;
   "deleted_on"?: string;
+  "last_text"?: boolean;
   "size_bytes": number;
   "words": string;
 };
@@ -10528,7 +10529,7 @@ export type StorageFreeUp = {
   "goes": Array<StorageFreeUpItem>;
   "held"?: Array<StorageHeldItem>;
   "held_bytes"?: number;
-  "outcome"?: "" | "restored" | "taken" | "gone" | "deleted" | "in_use" | "vault_away";
+  "outcome"?: "" | "restored" | "taken" | "gone" | "deleted" | "in_use" | "vault_away" | "last_text";
   "removed"?: Array<StorageRemovedCopy>;
   "removed_before_update"?: boolean;
   "removed_bytes"?: number;
@@ -10544,6 +10545,7 @@ export type StorageOpenResult = {
 };
 export type StorageRemovedRequest = {
   "copy_id"?: string | null;
+  "last_text"?: boolean;
 };
 export type StorageView = {
   "areas": Array<StorageAreaView>;
@@ -22064,10 +22066,11 @@ const wireDefs: Record<string, any> = {
 },
 "StorageRemovedCopy": {
 "additionalProperties": false,
-"description": "What Row-Bot keeps of a document the person removed, until ``deleted_on`` (\"\" while no clock agrees).",
+"description": "What Row-Bot keeps of a document the person removed, until ``deleted_on`` (\"\" while no clock agrees). An\nearlier search index with ``last_text`` may have text that is nowhere else: it stays until the person deletes it.",
 "properties": {
-"copy_id": {"pattern":"^([a-f0-9]{32}|vector_store\\.(retired-[a-f0-9]{32}|legacy-backup-\\d{8}T\\d{6})|document_index\\.(retired-\\d{8}T\\d{6}|rebuild-backup-[a-f0-9]{32})|jobs\\.corrupt-\\d{8}T\\d{6}(-[a-f0-9]{8})?)$","title":"Copy Id","type":"string"},
+"copy_id": {"pattern":"^([a-f0-9]{32}|vector_store\\.(retired-[a-f0-9]{32}|(retired|legacy-backup)-\\d{8}T\\d{6})|document_index\\.(retired-\\d{8}T\\d{6}|rebuild-backup-[a-f0-9]{32})|jobs\\.corrupt-\\d{8}T\\d{6}(-[a-f0-9]{8})?)$","title":"Copy Id","type":"string"},
 "deleted_on": {"default":"","pattern":"^(\\d{4}-\\d{2}-\\d{2})?$","title":"Deleted On","type":"string"},
+"last_text": {"default":false,"title":"Last Text","type":"boolean"},
 "size_bytes": {"minimum":0,"title":"Size Bytes","type":"integer"},
 "words": {"maxLength":200,"title":"Words","type":"string"},
 },
@@ -30782,7 +30785,7 @@ const wireSchemas: Record<string, any> = {
 "goes": {"items":{"$ref":"#/$defs/StorageFreeUpItem"},"maxItems":20,"title":"Goes","type":"array"},
 "held": {"items":{"$ref":"#/$defs/StorageHeldItem"},"maxItems":2000,"title":"Held","type":"array"},
 "held_bytes": {"default":0,"minimum":0,"title":"Held Bytes","type":"integer"},
-"outcome": {"default":"","enum":["","deleted","gone","in_use","restored","taken","vault_away"],"title":"Outcome","type":"string"},
+"outcome": {"default":"","enum":["","deleted","gone","in_use","last_text","restored","taken","vault_away"],"title":"Outcome","type":"string"},
 "removed": {"items":{"$ref":"#/$defs/StorageRemovedCopy"},"maxItems":500,"title":"Removed","type":"array"},
 "removed_before_update": {"default":false,"title":"Removed Before Update","type":"boolean"},
 "removed_bytes": {"default":0,"minimum":0,"title":"Removed Bytes","type":"integer"},
@@ -30823,9 +30826,10 @@ const wireSchemas: Record<string, any> = {
 },
 "StorageRemovedRequest": {
 "additionalProperties": false,
-"description": "Delete the copy now: one removed document's, or all of them without an id.",
+"description": "Delete the copy now: one removed document's, or all of them without an id. ``last_text``: the person was told\nthis earlier search index may have text that is nowhere else.",
 "properties": {
-"copy_id": {"anyOf":[{"pattern":"^([a-f0-9]{32}|vector_store\\.(retired-[a-f0-9]{32}|legacy-backup-\\d{8}T\\d{6})|document_index\\.(retired-\\d{8}T\\d{6}|rebuild-backup-[a-f0-9]{32})|jobs\\.corrupt-\\d{8}T\\d{6}(-[a-f0-9]{8})?)$","type":"string"},{"type":"null"}],"default":null,"title":"Copy Id"},
+"copy_id": {"anyOf":[{"pattern":"^([a-f0-9]{32}|vector_store\\.(retired-[a-f0-9]{32}|(retired|legacy-backup)-\\d{8}T\\d{6})|document_index\\.(retired-\\d{8}T\\d{6}|rebuild-backup-[a-f0-9]{32})|jobs\\.corrupt-\\d{8}T\\d{6}(-[a-f0-9]{8})?)$","type":"string"},{"type":"null"}],"default":null,"title":"Copy Id"},
+"last_text": {"default":false,"title":"Last Text","type":"boolean"},
 },
 "title": "StorageRemovedRequest",
 "type": "object",

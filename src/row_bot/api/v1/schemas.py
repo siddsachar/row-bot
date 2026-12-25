@@ -5190,7 +5190,7 @@ class StorageView(WireModel):
 
 StorageCopyKind = Literal["finished", "removed", "interrupted", "recovery"]
 StorageRemovedCopyId = Annotated[str, StringConstraints(pattern=(
-    r"^([a-f0-9]{32}|vector_store\.(retired-[a-f0-9]{32}|legacy-backup-\d{8}T\d{6})"
+    r"^([a-f0-9]{32}|vector_store\.(retired-[a-f0-9]{32}|(retired|legacy-backup)-\d{8}T\d{6})"
     r"|document_index\.(retired-\d{8}T\d{6}|rebuild-backup-[a-f0-9]{32})"
     r"|jobs\.corrupt-\d{8}T\d{6}(-[a-f0-9]{8})?)$"))]
 StorageHoldId = Annotated[str, StringConstraints(
@@ -5212,11 +5212,13 @@ class StorageHeldItem(WireModel):
 
 
 class StorageRemovedCopy(WireModel):
-    """What Row-Bot keeps of a document the person removed, until ``deleted_on`` ("" while no clock agrees)."""
+    """What Row-Bot keeps of a document the person removed, until ``deleted_on`` ("" while no clock agrees). An
+    earlier search index with ``last_text`` may have text that is nowhere else: it stays until the person deletes it."""
     copy_id: StorageRemovedCopyId
     words: str = Field(max_length=200)
     size_bytes: int = Field(ge=0)
     deleted_on: str = Field(default="", pattern=r"^(\d{4}-\d{2}-\d{2})?$")
+    last_text: bool = False
 
 
 class StorageFreeUp(WireModel):
@@ -5233,18 +5235,20 @@ class StorageFreeUp(WireModel):
     held: list[StorageHeldItem] = Field(default_factory=list, max_length=2000)
     held_bytes: int = Field(default=0, ge=0)
     removed: list[StorageRemovedCopy] = Field(default_factory=list, max_length=500)  # The first to go.
-    removed_count: int = Field(default=0, ge=0)  # All of them.
+    removed_count: int = Field(default=0, ge=0)  # All of them. Those with ``last_text`` are listed first.
     removed_bytes: int = Field(default=0, ge=0)
     removed_before_update: bool = False
-    outcome: Literal["", "restored", "taken", "gone", "deleted", "in_use", "vault_away"] = ""
+    outcome: Literal["", "restored", "taken", "gone", "deleted", "in_use", "vault_away", "last_text"] = ""
     # Copies in the wiki vault the person edited: Delete the copy now leaves them, and says where they are.
     edited_in_vault: list[Annotated[str, StringConstraints(max_length=400)]] = Field(default_factory=list,
                                                                                      max_length=20)
 
 
 class StorageRemovedRequest(WireModel):
-    """Delete the copy now: one removed document's, or all of them without an id."""
+    """Delete the copy now: one removed document's, or all of them without an id. ``last_text``: the person was told
+    this earlier search index may have text that is nowhere else."""
     copy_id: StorageRemovedCopyId | None = None
+    last_text: bool = False
 
 
 class StorageHeldRequest(WireModel):

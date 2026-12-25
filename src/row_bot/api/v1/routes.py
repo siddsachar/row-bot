@@ -12392,7 +12392,8 @@ def create_router(
         await call(dispatch_validation(request, current))
         from row_bot import storage_areas
 
-        return await respond(request, dto.StorageFreeUp, await call(storage_areas.delete_removed, body.copy_id))
+        return await respond(request, dto.StorageFreeUp,
+                             await call(storage_areas.delete_removed, body.copy_id, last_text=body.last_text))
 
     @router.post("/storage/areas/{area_id}/open")
     async def storage_open(area_id: str, request: Request) -> JSONResponse:

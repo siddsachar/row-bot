@@ -580,6 +580,8 @@ function outcomeNote(plan: StorageFreeUp): string {
     return 'The copy in your wiki vault goes as soon as Row-Bot finds the vault’s folder again.';
   if (plan.outcome === 'taken')
     return 'It couldn’t be put back: something else has its place now. It stays set aside.';
+  if (plan.outcome === 'last_text')
+    return 'It stays: Row-Bot found text in it that may be nowhere else.';
   if (plan.outcome === 'gone') return 'It was already gone.';
   return '';
 }
@@ -783,9 +785,10 @@ function DocumentCopies({
           bytes={plan?.removed_bytes ?? 0}
           beforeUpdate={!!plan?.removed_before_update}
           busy={busy}
-          onDelete={(copyId, after) =>
+          onDelete={(copyId, lastText, after) =>
             void run(
-              () => controller.deleteStorageRemoved(area.area_id, copyId),
+              () =>
+                controller.deleteStorageRemoved(area.area_id, copyId, lastText),
               after,
             )
           }
@@ -806,7 +809,9 @@ function DocumentCopies({
 
 /**
  * What Row-Bot keeps of documents the person removed: each with the day it's
- * deleted, and a way to delete it, or all of them, now.
+ * deleted, and a way to delete it, or all of them, now. An earlier search index
+ * that may be the last to have a document's text has no day: it goes only by
+ * itself, once the person has read that.
  */
 function RemovedCopies({
   copies,
@@ -822,15 +827,37 @@ function RemovedCopies({
   bytes: number;
   beforeUpdate: boolean;
   busy: boolean;
-  onDelete: (copyId: string | null, after: () => void) => void;
+  onDelete: (
+    copyId: string | null,
+    lastText: boolean,
+    after: () => void,
+  ) => void;
 }) {
   // Which one is being asked about: a copy's id, 'all', or none.
   const [asked, setAsked] = useState('');
-  const confirm = (copyId: string | null, size: number, one: boolean) => (
+  const staying = copies.filter((item) => item.last_text);
+  const going = count - staying.length;
+  const goingBytes = staying.reduce(
+    (sum, item) => sum - item.size_bytes,
+    bytes,
+  );
+  const confirm = (
+    copyId: string | null,
+    size: number,
+    one: boolean,
+    lastText = false,
+  ) => (
     <div className="downloads-location-plan-actions storage-held-confirm">
       <span>
-        Delete {one ? 'this copy' : `all ${count} copies`} ({diskWords(size)})
-        now? You can’t get {one ? 'it' : 'them'} back after this.
+        Delete{' '}
+        {lastText
+          ? 'this earlier search index'
+          : one
+            ? 'this copy'
+            : `all ${going} copies`}{' '}
+        ({diskWords(size)}) now?{' '}
+        {lastText && 'It may be the only place that has this text. '}
+        You can’t get {one ? 'it' : 'them'} back after this.
       </span>
       <Button variant="ghost" onClick={() => setAsked('')}>
         {one ? 'Keep it' : 'Keep them'}
@@ -838,7 +865,7 @@ function RemovedCopies({
       <Button
         variant="danger"
         disabled={busy}
-        onClick={() => onDelete(copyId, () => setAsked(''))}
+        onClick={() => onDelete(copyId, lastText, () => setAsked(''))}
       >
         {one ? 'Delete the copy' : 'Delete the copies'}
       </Button>
@@ -852,14 +879,23 @@ function RemovedCopies({
         {beforeUpdate &&
           ' For documents you removed before this update, the 30 days started with the update.'}
       </p>
-      <ul className="storage-copy-list">
+      <ul className="storage-copy-list storage-removed-list">
         {copies.map((item) => (
           <li key={item.copy_id}>
             <div className="storage-held-item storage-removed-item">
               <span>
                 {item.words} · {diskWords(item.size_bytes)}
-                {item.deleted_on && (
-                  <small>Will be deleted on {dateWords(item.deleted_on)}</small>
+                {item.last_text ? (
+                  <small>
+                    Stays until you delete it. Rebuild index in Settings ›
+                    Models brings back the documents it can.
+                  </small>
+                ) : (
+                  item.deleted_on && (
+                    <small>
+                      Will be deleted on {dateWords(item.deleted_on)}
+                    </small>
+                  )
                 )}
               </span>
               {asked !== item.copy_id && (
@@ -873,16 +909,16 @@ function RemovedCopies({
               )}
             </div>
             {asked === item.copy_id &&
-              confirm(item.copy_id, item.size_bytes, true)}
+              confirm(item.copy_id, item.size_bytes, true, item.last_text)}
           </li>
         ))}
       </ul>
       {count > copies.length && (
         <p>And {(count - copies.length).toLocaleString()} more.</p>
       )}
-      {count > 1 &&
+      {going > 1 &&
         (asked === 'all' ? (
-          confirm(null, bytes, false)
+          confirm(null, goingBytes, false)
         ) : (
           <div className="downloads-location-plan-actions">
             <Button

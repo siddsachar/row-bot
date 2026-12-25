@@ -3,6 +3,8 @@
 import json
 import shutil
 import sqlite3
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import pytest
@@ -133,6 +135,32 @@ def test_the_store_is_compacted_once_and_again_only_when_it_could_not_be(stack, 
         conn.execute("PRAGMA user_version=1")
     monkeypatch.setattr("row_bot.sqlite_cleanup.shutil.disk_usage", real)
     assert service.compact_once() and version() == 2
+
+
+def test_an_upload_during_the_compaction_waits_for_it(stack, monkeypatch):
+    """On a large store it can take longer than SQLite waits before it calls the store locked."""
+    service = stack["service"]
+    connect, compacting = service._connect, threading.Event()
+
+    def impatient():
+        conn = connect()
+        conn.execute("PRAGMA busy_timeout=20")
+        return conn
+
+    def compact(conn, _path, _version):
+        conn.execute("BEGIN EXCLUSIVE")
+        compacting.set()
+        threading.Event().wait(0.3)  # Many times the 20 ms.
+        conn.rollback()
+
+    monkeypatch.setattr(service, "_connect", impatient)
+    monkeypatch.setattr("row_bot.sqlite_cleanup.compact_once", compact)
+    with ThreadPoolExecutor(2) as pool:
+        done = pool.submit(service.compact_once)
+        assert compacting.wait(10)
+        batch = pool.submit(service.create_batch).result(timeout=10)
+        assert done.result(timeout=10)
+    assert service.get_batch(batch).id == batch
 
 
 def test_compacting_keeps_which_of_two_removals_came_last(stack):

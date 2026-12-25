@@ -1,11 +1,11 @@
 {
   "additionalProperties": false,
-  "description": "Delete the copy now: one removed document's, or all of them without an id.",
+  "description": "Delete the copy now: one removed document's, or all of them without an id. ``last_text``: the person was told\nthis earlier search index may have text that is nowhere else.",
   "properties": {
     "copy_id": {
       "anyOf": [
         {
-          "pattern": "^([a-f0-9]{32}|vector_store\\.(retired-[a-f0-9]{32}|legacy-backup-\\d{8}T\\d{6})|document_index\\.(retired-\\d{8}T\\d{6}|rebuild-backup-[a-f0-9]{32})|jobs\\.corrupt-\\d{8}T\\d{6}(-[a-f0-9]{8})?)$",
+          "pattern": "^([a-f0-9]{32}|vector_store\\.(retired-[a-f0-9]{32}|(retired|legacy-backup)-\\d{8}T\\d{6})|document_index\\.(retired-\\d{8}T\\d{6}|rebuild-backup-[a-f0-9]{32})|jobs\\.corrupt-\\d{8}T\\d{6}(-[a-f0-9]{8})?)$",
           "type": "string"
         },
         {
@@ -14,6 +14,11 @@
       ],
       "default": null,
       "title": "Copy Id"
+    },
+    "last_text": {
+      "default": false,
+      "title": "Last Text",
+      "type": "boolean"
     }
   },
   "title": "StorageRemovedRequest",

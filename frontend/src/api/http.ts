@@ -952,9 +952,10 @@ export class HttpTransport implements ClientTransport {
   deleteStorageHeld(area: string) {
     return wire.deleteStorageHeld(this.base, this.session(), area);
   }
-  deleteStorageRemoved(area: string, copyId: string | null) {
+  deleteStorageRemoved(area: string, copyId: string | null, lastText = false) {
     return wire.deleteStorageRemoved(this.base, this.session(), area, {
       copy_id: copyId,
+      last_text: lastText,
     });
   }
   openStorageFolder(area: string) {

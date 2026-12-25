@@ -1285,8 +1285,10 @@ class DocumentJobService:
 
     def compact_once(self) -> bool:
         """Rewrite the store once: versions before 5.6 left deleted text in its unused space. They also set its
-        version back, so it is done again after one of them ran."""
-        return self._clean_file(lambda conn: sqlite_cleanup.compact_once(conn, self.db_path, _COMPACTED))
+        version back, so it is done again after one of them ran. An upload that starts meanwhile waits for it: on a
+        large store it could take longer than SQLite waits before it calls the store locked."""
+        with self._write_lock:
+            return self._clean_file(lambda conn: sqlite_cleanup.compact_once(conn, self.db_path, _COMPACTED))
 
     def _clean_file(self, clean: Callable[[sqlite3.Connection], None]) -> bool:
         try:

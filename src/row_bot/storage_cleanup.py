@@ -8,8 +8,8 @@ Nothing else is ever touched: never the person's chats, files, media, models or 
 never a sandbox's own folder (its own Row-Bot cleans up after itself), and never a link. Video drafts are the
 video projects' own to keep. Each pass that deletes something, or gives a sandbox notice, says so in Activity.
 
-Copies of memory.db kept before a change go by their own recorded date (``memory_backups``), and what is kept of a removed document by its own
-(``removed_copies``).
+Copies of memory.db kept before a change go by their own recorded date (``memory_backups``), and what is kept of a
+removed document by its own (``removed_copies``).
 
 Document processing copies the person set aside in Settings › Storage (``document_copies``) are deleted here 30
 days later; Settings › Storage can put them back until then, or delete them at once.
@@ -271,18 +271,20 @@ def delete_held_document_copies() -> list:
     return gone
 
 
-def delete_removed_copies(copy_id: str | None = None):
+def delete_removed_copies(copy_id: str | None = None, *, last_text: bool = False):
     """Settings › Storage › Delete the copy now, for one removed document or all; said in Activity. How it went, as
     ``removed_copies.Deleted``."""
     from row_bot import disk_space, removed_copies
 
-    done = removed_copies.delete_now(copy_id)
-    if gone := done.gone:
+    done = removed_copies.delete_now(copy_id, last_text=last_text)
+    if (gone := done.gone) and gone[0].last_text:
+        _note("Deleted an earlier search index",
+              f"Deleted an earlier search index you chose ({disk_space.size_words(gone[0].size)}).")
+    elif gone:
         listed = "the copy of a removed document" if len(gone) == 1 else f"{len(gone)} copies of removed documents"
         _note("Deleted copies of removed documents",
               f"Deleted {listed} ({disk_space.size_words(sum(copy.size for copy in gone))}).")
     return done
-
 
 
 def clean_up(*, now: float | None = None) -> dict[str, int]:

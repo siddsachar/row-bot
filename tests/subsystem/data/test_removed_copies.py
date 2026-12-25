@@ -108,8 +108,8 @@ def test_copies_an_earlier_version_kept_start_their_30_days_at_the_update(kept):
     _live_index(service)
     source, data = _source(service), _data(service)
     old = [_index(data / name) for name in (
-        f"vector_store.retired-{uuid.uuid4().hex}", "vector_store.legacy-backup-20260101T101010",
-        f"document_index.rebuild-backup-{uuid.uuid4().hex}", "document_index.retired-20260101T101010")]
+        f"vector_store.retired-{uuid.uuid4().hex}", "vector_store.retired-20260101T101010",
+        "vector_store.retired-20260102T101010", "document_index.retired-20260101T101010")]
     os.utime(source, (START - 400 * DAY,) * 2)
 
     _record(source).parent.rmdir()  # This version hasn't swept yet.
@@ -199,6 +199,7 @@ def test_the_only_index_there_is_stays(kept):
 
     service, clock, _notes = kept
     backup = _index(_data(service) / f"document_index.rebuild-backup-{uuid.uuid4().hex}")
+    (backup / "manifest.json").write_text('{"version": 1, "documents": []}', encoding="utf-8")
     _sweep()
     assert removed_copies.kept() == []
     _live_index(service)
@@ -509,6 +510,36 @@ def test_a_list_this_version_finds_damaged_goes_30_days_after_it_was_set_aside(k
     clock[0] = START + 30 * DAY
     _sweep()
     assert not damaged.exists() and (service.root / "jobs.db").is_file()
+
+
+def test_the_documents_a_damaged_list_named_keep_their_files(kept):
+    """The new list knows none of them. Only what the person removed, or asked to remove, goes."""
+    from row_bot import removed_copies
+    from row_bot.document_jobs import DocumentJobService
+
+    service, clock, _notes = kept
+    listed, waiting = _job(service, "completed", record=True), _job(service, "queued")
+    saved = service.completed_root / listed / "notes.txt"
+    for folder in (service.staging_root / waiting, service.work_root / waiting, service.work_root / listed):
+        folder.mkdir(parents=True)
+        (folder / "source.txt").write_bytes(b"the only copy " + folder.parent.name.encode())
+    removing = _source(service, status="partial")
+    for file in service.root.glob("jobs.db*"):
+        file.unlink()
+    (service.root / "jobs.db").write_bytes(b"not a database")
+
+    service = DocumentJobService(_data(service))
+    service.recover_unfinished()
+    assert service.list_document_records() == []
+    for day in (0, 30, 60):
+        clock[0] = START + day * DAY
+        _sweep()
+        assert saved.read_bytes() == b"x" * 10
+        aside = sorted(path.read_bytes() for path in (service.root / "recovery_orphans").rglob("source.txt"))
+        assert aside == [b"the only copy staging", b"the only copy work", b"the only copy work"]
+        # A removal the damaged list had not finished: the person did ask for it, and Storage lists it until then.
+        assert removing.exists() is (day < 30)
+        assert (removing.parent.name in {copy.copy_id for copy in removed_copies.kept()}) is (day < 30)
 
 
 @pytest.mark.parametrize("status", ["indexing", "extracting"])

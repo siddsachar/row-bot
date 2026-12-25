@@ -3755,8 +3755,14 @@ export class ClientController {
     this.query(() => this.transport.putBackStorageHeld?.(area, holdId));
   deleteStorageHeld = (area: string) =>
     this.query(() => this.transport.deleteStorageHeld?.(area));
-  deleteStorageRemoved = (area: string, copyId: string | null) =>
-    this.query(() => this.transport.deleteStorageRemoved?.(area, copyId));
+  deleteStorageRemoved = (
+    area: string,
+    copyId: string | null,
+    lastText = false,
+  ) =>
+    this.query(() =>
+      this.transport.deleteStorageRemoved?.(area, copyId, lastText),
+    );
   openStorageFolder = (area: string) =>
     this.query(() => this.transport.openStorageFolder?.(area));
   /** The Python installed for the person's code (L3-5). */

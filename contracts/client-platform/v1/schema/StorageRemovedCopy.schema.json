@@ -1,9 +1,9 @@
 {
   "additionalProperties": false,
-  "description": "What Row-Bot keeps of a document the person removed, until ``deleted_on`` (\"\" while no clock agrees).",
+  "description": "What Row-Bot keeps of a document the person removed, until ``deleted_on`` (\"\" while no clock agrees). An\nearlier search index with ``last_text`` may have text that is nowhere else: it stays until the person deletes it.",
   "properties": {
     "copy_id": {
-      "pattern": "^([a-f0-9]{32}|vector_store\\.(retired-[a-f0-9]{32}|legacy-backup-\\d{8}T\\d{6})|document_index\\.(retired-\\d{8}T\\d{6}|rebuild-backup-[a-f0-9]{32})|jobs\\.corrupt-\\d{8}T\\d{6}(-[a-f0-9]{8})?)$",
+      "pattern": "^([a-f0-9]{32}|vector_store\\.(retired-[a-f0-9]{32}|(retired|legacy-backup)-\\d{8}T\\d{6})|document_index\\.(retired-\\d{8}T\\d{6}|rebuild-backup-[a-f0-9]{32})|jobs\\.corrupt-\\d{8}T\\d{6}(-[a-f0-9]{8})?)$",
       "title": "Copy Id",
       "type": "string"
     },
@@ -12,6 +12,11 @@
       "pattern": "^(\\d{4}-\\d{2}-\\d{2})?$",
       "title": "Deleted On",
       "type": "string"
+    },
+    "last_text": {
+      "default": false,
+      "title": "Last Text",
+      "type": "boolean"
     },
     "size_bytes": {
       "minimum": 0,

@@ -264,7 +264,8 @@ def _documents_plan(goes: list, size: int, *, outcome: str = "") -> dict:
                       "size_bytes": item.size, "deleted_on": item.deleted_on} for item in held],
             "held_bytes": sum(item.size for item in held),
             "removed": [{"copy_id": item.copy_id, "words": item.words, "size_bytes": item.size,
-                         "deleted_on": item.deleted_on} for item in removed[:MOST_LISTED]],
+                         "deleted_on": item.deleted_on, "last_text": item.last_text}
+                        for item in removed[:MOST_LISTED]],
             "removed_count": len(removed), "removed_bytes": sum(item.size for item in removed),
             "removed_before_update": any(item.before_update for item in removed), "outcome": outcome}
 
@@ -333,14 +334,16 @@ def put_back(hold_id: str) -> dict:
     return _documents_plan(_copies_goes(copies), sum(copy.size for copy in copies), outcome=outcome)
 
 
-def delete_removed(copy_id: str | None) -> dict:
-    """Delete what is kept of one removed document now, or of all of them; the area's plan after it."""
+def delete_removed(copy_id: str | None, *, last_text: bool = False) -> dict:
+    """Delete what is kept of one removed document now, or of all of them; the area's plan after it. *last_text* is
+    for an earlier search index whose text is nowhere else, once the person was told."""
     from row_bot import document_copies, storage_cleanup
 
-    done = storage_cleanup.delete_removed_copies(copy_id)
+    done = storage_cleanup.delete_removed_copies(copy_id, last_text=last_text)
     _changed(DOCUMENTS, sum(item.size for item in done.gone))
     copies = document_copies.found()
-    outcome = "in_use" if done.left else "vault_away" if done.away else "deleted" if done.gone else "gone"
+    outcome = ("in_use" if done.left else "vault_away" if done.away else "last_text" if done.last_text
+               else "deleted" if done.gone else "gone")
     return {**_documents_plan(_copies_goes(copies), sum(copy.size for copy in copies), outcome=outcome),
             "edited_in_vault": done.edited[:20]}
 

@@ -234,6 +234,20 @@ def test_document_processing_copies_are_set_aside_then_put_back_or_deleted(folde
         assert gone.json()["outcome"] == "deleted" and gone.json()["removed"] == [] and not recovery.exists()
         assert delete_removed({"copy_id": None}).json()["outcome"] == "gone"
 
+        # An earlier search index that may be the last to have a document's text: only when the page says so.
+        index = data / "vector_store.legacy-backup-20260101T101010"
+        for folder in (index, data / "document_index"):
+            folder.mkdir(exist_ok=True)
+        (index / "index.pkl").write_bytes(b"unreadable")
+        (data / "document_index" / "manifest.json").write_text('{"version": 1, "documents": []}', encoding="utf-8")
+        removed_copies.sweep()
+        for body in ({"copy_id": None}, {"copy_id": index.name}):
+            stays = delete_removed(body).json()
+            assert index.is_dir() and stays["removed"][0]["last_text"] is True and not stays["removed"][0]["deleted_on"]
+        assert stays["outcome"] == "last_text"
+        assert delete_removed({"copy_id": index.name, "last_text": True}).json()["outcome"] == "deleted"
+        assert not index.exists()
+
         refused = client.post(f"{STORAGE}/areas/logs/held/delete", headers={**headers, "Idempotency-Key": str(uuid4())})
         assert refused.status_code == 404
         bad = client.post(f"{STORAGE}/areas/documents/held/put-back", json={"hold_id": "../../x"},

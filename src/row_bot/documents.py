@@ -1215,7 +1215,9 @@ def rebuild_vector_store_from_vault() -> int:
     """Rebuild the index of every document in the library, and of the person's own files in the vault's ``raw``.
 
     Each document is read from its copy in the vault, or from the source Row-Bot keeps of it (only while its size and
-    hash match the record). With neither, the text search already has of it is indexed again, if that is all of it.
+    hash match the record). With neither, the text search already has of it is indexed again, if that is all of it,
+    or else the text an earlier index has: rebuilds until 5.6 could leave a document's last text in the one they
+    replaced (``earlier_indexes``). A document from before 4.6.0 that left the library that way comes back to it.
     Every document in the library is in the new index, or this raises
     ``DocumentRebuildRefused``. The new index is built aside and published in one step, so a refusal, a failure or a
     crash leaves the old one in use.
@@ -1223,6 +1225,7 @@ def rebuild_vector_store_from_vault() -> int:
     Each keeps its document's id, so removing the document finds it. The copy of a document the person removed is
     left out: Remove all kept those in ``raw`` before 5.6, and a copy they edited stays there. A document added
     while this runs stays in search. Returns how many documents the index has: 0 when there are none at all."""
+    from row_bot import earlier_indexes
     from row_bot.document_index import (
         build_unpublished_document,
         initialize_index,
@@ -1277,10 +1280,12 @@ def rebuild_vector_store_from_vault() -> int:
     missing: list[str] = []
     copies: dict[str, list[pathlib.Path]] = {}
     indexed: dict[str, dict[str, Any]] = {}  # The entries whose text in search stands in for a copy.
+    earlier = earlier_indexes.last_texts(DATA_DIR)
+    earlier_roots: dict[str, pathlib.Path] = {}  # Where the entry is, when it's in an earlier index.
 
-    def text_in_search(entry: dict[str, Any] | None) -> bool:
+    def text_in_search(entry: dict[str, Any] | None, root: pathlib.Path = DOCUMENT_INDEX_DIR) -> bool:
         try:
-            return entry is not None and any([True for _ in published_chunks(entry, index_root=DOCUMENT_INDEX_DIR)])
+            return entry is not None and any([True for _ in published_chunks(entry, index_root=root)])
         except Exception:
             logger.warning("A document's text in search isn't complete", exc_info=True)
             return False
@@ -1299,8 +1304,15 @@ def rebuild_vector_store_from_vault() -> int:
         copies[str(row["document_id"])] = found
         if not found:
             entry = next((item for item in entries if item.get("document_id") == row["document_id"]), None)
+            before = next((item for item in earlier if item.entry is not None and
+                           (item.entry.get("document_id") == row["document_id"]
+                            or (recorded[row["stored_name"]] == 1 and item.entry.get("stored_name") == row["stored_name"]))
+                           and text_in_search(item.entry, item.root)), None)
             if text_in_search(entry):
                 indexed[str(row["document_id"])] = entry
+            elif before is not None:
+                indexed[str(row["document_id"])] = before.entry
+                earlier_roots[str(row["document_id"])] = before.root
             else:
                 missing.append(str(row["original_name"]))
     # One known only by name is in the vault, or else in the index a rebuild made of it, or in the one from before.
@@ -1324,6 +1336,13 @@ def rebuild_vector_store_from_vault() -> int:
         except Exception:
             logger.warning("The document index from before 4.6.0 couldn't be read", exc_info=True)
     missing_names = sorted(without_copy - indexed.keys() - old_text.keys())
+    # One a rebuild until 5.6 took from the library, although nobody removed it, unless a newer one has its name.
+    not_back = names | unfinished | {str(row["original_name"]) for row in everything}
+    back = {item.name: item.root for item in reversed(earlier) if item.entry is None and item.name not in not_back}
+    for root in set(back.values()):
+        old_text |= legacy_chunks({name for name in back if back[name] == root}, legacy_root=root)
+    returned = back.keys()
+    without_copy |= returned
     if (missing or missing_names or unlisted) and not vault_found and (vault_on or unlisted):
         raise DocumentRebuildRefused([*missing, *missing_names], vault_found=False)
     if missing or missing_names:
@@ -1375,7 +1394,7 @@ def rebuild_vector_store_from_vault() -> int:
             document_id, stored_name = str(row["document_id"]), str(row["stored_name"])
             if entry := indexed.get(document_id):
                 done = index(document_id, stored_name, str(row["original_name"]), str(entry["content_sha256"]),
-                             published_chunks(entry, index_root=DOCUMENT_INDEX_DIR))
+                             published_chunks(entry, index_root=earlier_roots.get(document_id, DOCUMENT_INDEX_DIR)))
             else:
                 done = any(index(document_id, stored_name, str(row["original_name"]), _hash_file(path), path)
                            for path in copies[document_id])
@@ -1393,7 +1412,7 @@ def rebuild_vector_store_from_vault() -> int:
                 document_id = uuid.uuid5(uuid.NAMESPACE_URL, f"row-bot:{name}:{content_hash}").hex
             if index(document_id, stored_name, name, content_hash, chunks):
                 named[document_id] = name
-            else:
+            elif name not in returned:  # Without it this library is as it was, and the earlier index still stays.
                 missing_names.append(name)
         for path in own_files:
             content_hash = _hash_file(path)
@@ -1419,7 +1438,7 @@ def rebuild_vector_store_from_vault() -> int:
             # What the person removed while this ran must not come back with it, and what they added must stay.
             removed, removed_ids = service.removed_stored_names(), service.removed_document_ids()
             listed = {str(row["document_id"]) for row in records}
-            still_named = _strict_names(PROCESSED_FILES_PATH) - service.removed_names()[0]
+            still_named = (_strict_names(PROCESSED_FILES_PATH) | (returned - removed_ids)) - service.removed_names()[0]
             for document_id in [item for item, name in published.items()
                                 if item in removed_ids or (item in named and named[item] not in still_named)
                                 or (item not in listed and name in removed)]:

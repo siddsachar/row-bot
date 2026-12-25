@@ -1509,6 +1509,7 @@ export interface ClientTransport {
   deleteStorageRemoved?(
     area: string,
     copyId: string | null,
+    lastText?: boolean,
   ): Promise<Wire.StorageFreeUp>;
   openStorageFolder?(area: string): Promise<Wire.StorageOpenResult>;
   removeProjectsPython?(): Promise<Wire.DownloadsLocationView>;

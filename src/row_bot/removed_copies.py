@@ -13,6 +13,12 @@ is an earlier index and there's none in use, and while a link is on the way to i
 document has a record too, ``vault-<removal>`` (``removed_vault_copies``). One document's index goes with its
 removal; one that couldn't is deleted at the next sweep, for the person already removed that document.
 
+An index a rebuild set aside can be the last to have a document nobody removed (``earlier_indexes``). It gets a date
+only when every document in it is accounted for, which is asked again just before it is deleted. Until then, or while
+that can't be told, its record has ``last_text`` instead of a date: it stays, and goes only when the person, told so,
+deletes it. The indexes Remove all set aside have only what the person removed: ``vector_store.retired-<removal>``,
+and the two 4.6.0 named by the time (nothing else in that version made them).
+
 A list of documents that was damaged, which Row-Bot set aside as ``document_ingestion/jobs.corrupt-<time>.db`` before
 it started a new one, can hold the notes of removed documents. It goes the same way, but never while there is no list
 in use, nor while a document is being read.
@@ -32,13 +38,13 @@ import sqlite3
 import time
 from typing import Any
 
-from row_bot import document_copies, file_replace, kept_copies, memory_backups, removed_vault_copies
+from row_bot import document_copies, earlier_indexes, file_replace, kept_copies, memory_backups, removed_vault_copies
 from row_bot.data_paths import get_row_bot_data_dir
 
 logger = logging.getLogger(__name__)
 
 _SOURCE = re.compile(r"[a-f0-9]{32}")
-_INDEX = re.compile(r"vector_store\.(?:retired-(?P<removal>[a-f0-9]{32})|legacy-backup-\d{8}T\d{6})"
+_INDEX = re.compile(r"vector_store\.(?:retired-(?P<removal>[a-f0-9]{32})|(?:retired|legacy-backup)-\d{8}T\d{6})"
                     r"|document_index\.(?:retired-\d{8}T\d{6}|rebuild-backup-[a-f0-9]{32})")
 _DAMAGED = re.compile(r"jobs\.corrupt-\d{8}T\d{6}(?:-[a-f0-9]{8})?")  # A file, with ".db" after it.
 _REMOVED_INDEX = re.compile(r".+-([a-f0-9]{32})")
@@ -53,6 +59,7 @@ class Copy:
     size: int
     deleted_on: str  # ISO date, or "" while its date can't be right (a clock that was wrong) or can't be read.
     before_update: bool
+    last_text: bool = False  # It may be the last to have a document's text, so it stays until the person deletes it.
 
 
 @dataclass
@@ -74,6 +81,7 @@ class Deleted:
     left: int = 0  # Still there: a file open in another app, say.
     away: int = 0  # In a vault whose folder isn't there now.
     edited: list[str] = field(default_factory=list)  # Copies in the vault the person edited: theirs, so they stay.
+    last_text: int = 0  # Earlier indexes that turned out to have the last text of a document: they stay.
 
 
 def _data() -> Path:
@@ -188,6 +196,34 @@ def _about(copy_id: str, place: Path, library: _Library, *, before_update: bool 
             "before_update": before_update, "undo_until": kept_copies.now() + kept_copies.KEEP_SECONDS}
 
 
+def _last_text(place: Path, *, thorough: bool = False) -> dict[str, Any] | None:
+    """How many documents only this rebuilt index still has, ``0`` when that can't be told; ``None`` when each one
+    in it is accounted for."""
+    try:
+        found = earlier_indexes.only_in(place, thorough=thorough)
+    except Exception as error:
+        logger.warning("An earlier search index stays: what is in it can't be told (%s)", type(error).__name__)
+        return {"documents": 0, "thorough": thorough}
+    return {"documents": len(found), "thorough": thorough} if found else None
+
+
+def _decide(copy_id: str, place: Path, held: dict[str, Any], *, thorough: bool = False) -> bool:
+    """Give a rebuilt index its 30 days, or write down why it stays; whether it may go. Once reading all of search's
+    text showed one missing, only reading it all again can clear it."""
+    before = held.get("last_text")
+    thorough = thorough or (isinstance(before, dict) and before.get("thorough") is True)
+    last = _last_text(place, thorough=thorough)
+    about = {"schema_version": 1, "copy_id": copy_id, "files": [], "name": "",
+             "before_update": held.get("before_update") is True}
+    if last is None:
+        if kept_copies.goes_at(held) is None:
+            _write(_record(copy_id), {**about, "undo_until": kept_copies.now() + kept_copies.KEEP_SECONDS})
+        return True
+    if last != before:
+        kept_copies.write(_record(copy_id), {**about, "last_text": last})
+    return False
+
+
 def _set_aside() -> Iterator[tuple[str, Path]]:
     for path in document_copies._children(_data() / "document_ingestion" / "retired"):
         if _SOURCE.fullmatch(path.name):
@@ -212,6 +248,9 @@ def _write(record: Path, about: dict[str, Any]) -> None:
 def _date(copy_id: str, place: Path, library: _Library, *, before_update: bool = False) -> None:
     kind = place.is_file() if _DAMAGED.fullmatch(copy_id) else place.is_dir()
     if _record(copy_id).exists() or _linked(place) or not kind or _needed(copy_id, library):
+        return
+    if earlier_indexes.REBUILT.fullmatch(copy_id):
+        _decide(copy_id, place, {"before_update": before_update})
         return
     about = _about(copy_id, place, library, before_update=before_update)
     if about is not None:
@@ -291,6 +330,11 @@ def redate(record: Path, held: dict[str, Any] | None) -> bool:
     place = _place(record.stem)
     if place is None or not _there(place):
         return True
+    if earlier_indexes.REBUILT.fullmatch(record.stem):
+        library = _library()
+        if library is not None and not _linked(place) and not _needed(record.stem, library):
+            _decide(record.stem, place, held or {})
+        return False
     if held is not None:
         _write(record, {**held, "undo_until": kept_copies.now() + kept_copies.KEEP_SECONDS})
         return False
@@ -343,6 +387,10 @@ def delete_files(record: Path) -> bool:
     if not document_copies._plain_tree(place):
         logger.warning("A search index set aside stays: it holds a link")
         return False
+    if earlier_indexes.REBUILT.fullmatch(copy_id):
+        held = kept_copies.read(record) or {}
+        if held.get("asked") is not True and not _decide(copy_id, place, held, thorough=True):
+            return False
     file_replace.remove_tree(place)
     return True
 
@@ -394,26 +442,52 @@ def kept() -> list[Copy]:
         other, other_size = held_by_id.get(removal_id, (held, 0))
         later = max(held, other, key=lambda item: kept_copies.goes_at(item) or 0)
         held_by_id[removal_id] = later, size + other_size
-    found = []
+    found: list[tuple[float, Copy]] = []
     for copy_id, (held, size) in held_by_id.items():
         until, name = kept_copies.goes_at(held), held.get("name")
-        words = ("Earlier search index" if _INDEX.fullmatch(copy_id)
+        last = held.get("last_text") if earlier_indexes.REBUILT.fullmatch(copy_id) else None
+        words = (_last_words(last) if last is not None else "Earlier search index" if _INDEX.fullmatch(copy_id)
                  else "Damaged list of documents" if _DAMAGED.fullmatch(copy_id)
                  else document_copies._shown(name) if isinstance(name, str) and name
                  else "Removed document")
         far = until is None or kept_copies.is_far_ahead(held)
-        found.append((math.inf if until is None else until, Copy(copy_id, words, size,
-                                  "" if far else time.strftime("%Y-%m-%d", time.localtime(until)),
-                                  held.get("before_update") is True)))
+        # One that stays comes first: only the first of a long list are shown.
+        found.append((-math.inf if last is not None else math.inf if until is None else until,
+                      Copy(copy_id, words, size, "" if far else time.strftime("%Y-%m-%d", time.localtime(until)),
+                           held.get("before_update") is True, last is not None)))
     return [copy for _until, copy in sorted(found, key=lambda item: (item[0], item[1].copy_id))]
 
 
-def delete_now(copy_id: str | None = None) -> Deleted:
+def _last_words(last: Any) -> str:
+    count = last.get("documents") if isinstance(last, dict) else None
+    if type(count) is not int or count < 1:
+        return "Earlier search index: Row-Bot can't tell which documents it has"
+    return ("Earlier search index: has the text of "
+            + ("1 document that is" if count == 1 else f"{count:,} documents that are") + " no longer in search")
+
+
+def _found_last_text(copy_id: str) -> bool:
+    """Whether an index that had a date turns out to have the last text of a document, now that it is to go."""
+    record = _record(copy_id)
+    return bool(earlier_indexes.REBUILT.fullmatch(copy_id) and record.is_file() and not kept_copies.remove(record)
+                and "last_text" in (_said(record) or {}))
+
+
+def delete_now(copy_id: str | None = None, *, last_text: bool = False) -> Deleted:
     """"Delete the copy now", for one or (``None``) all of them, with the vault's copy of each. One that can't go now
-    (open in another app, say, or in a vault on an unplugged drive) is due at once, so the next sweeps try it again."""
+    (open in another app, say, or in a vault on an unplugged drive) is due at once, so the next sweeps try it again.
+
+    An earlier index that may be the last to have a document's text goes only by itself, and only when the person was
+    told that (*last_text*)."""
     done = Deleted()
     for copy in kept():
-        if copy_id is not None and copy.copy_id != copy_id:
+        if (copy.last_text if copy_id is None else copy.copy_id != copy_id):
+            continue
+        if copy.last_text and last_text:
+            record = _record(copy.copy_id)
+            kept_copies.write(record, {**(_said(record) or {}), "asked": True, "undo_until": kept_copies.now()})
+        elif copy.last_text or _found_last_text(copy.copy_id):
+            done.last_text += 1
             continue
         in_vault, stays, away = _record(f"vault-{copy.copy_id}"), 0, 0
         edited = _edited(in_vault) if in_vault.is_file() else []

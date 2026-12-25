@@ -4717,6 +4717,18 @@ a.settings-row-open:hover {
   white-space: nowrap;
   flex-shrink: 0;
 }
+/* A line between the documents, so each one and its button read as its own. */
+.storage-held .storage-removed-list {
+  gap: 0;
+}
+.storage-removed-list > li {
+  display: grid;
+  gap: var(--space-2);
+  padding-block: var(--space-3);
+}
+.storage-removed-list > li + li {
+  border-top: 1px solid var(--border-subtle);
+}
 /* The question takes the line, and the buttons go under it when it's narrow. */
 .storage-held-confirm {
   flex-wrap: wrap;
