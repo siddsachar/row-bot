@@ -431,7 +431,7 @@ it('says before a forget which notes and files stay in the vault, only when some
     /edits you haven’t synced, so they stay in your vault with the forgotten text until you delete them: Bank\./,
   );
   expect(confirm).toHaveTextContent(
-    /can’t tell your notes from the forgotten text.*until you delete them in Settings › Memory: Tax\./,
+    /can’t tell your notes from the forgotten text.*until you delete them in Settings › Memory & documents: Tax\./,
   );
   expect(confirm).toHaveTextContent(
     /Text synced from the vault into these memories goes too: Harbour\./,

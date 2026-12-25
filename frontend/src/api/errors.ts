@@ -50,9 +50,14 @@ const MCP = open('apps', 'Apps');
 const RUNTIMES = open('apps?view=advanced', 'Runtimes', 'runtimes');
 const SKILLS = open('skills', 'Skills');
 const TOOLS = open('tools', 'Built-in tools', 'built-in-tools');
-const WIKI = open('knowledge', 'Wiki vault', 'wiki-vault');
+const WIKI = open('knowledge', 'Markdown copy', 'wiki-vault');
 const DREAM = open('knowledge', 'Dream Cycle', 'dream-cycle');
-const DOCUMENTS = open('documents', 'Documents', 'document-upload');
+// The documents are in Knowledge, not in Settings.
+const DOCUMENTS: ErrorAction = {
+  kind: 'open_setting',
+  href: '/?tab=knowledge&view=documents',
+  label: 'Open Documents',
+};
 const BUDDY = open('buddy', 'Buddy', 'buddy-look');
 const MIGRATION = open('data', 'Import', 'migration');
 const UPDATES = open('updates', 'Updates', 'updates.channel');

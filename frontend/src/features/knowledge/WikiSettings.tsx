@@ -823,7 +823,7 @@ export default function WikiSettings({
     </>
   );
   if (compact) {
-    // Settings › Memory: one card, a switch, then the folder with Change…,
+    // Settings › Memory & documents: one card, a switch, then the folder with Change…,
     // Open and a menu for Check sync and Rebuild (audit, Memory).
     const folder = state.authorizedFolder || snapshot?.vault_path || '';
     const vaultMenu = (
@@ -867,8 +867,8 @@ export default function WikiSettings({
     );
     return (
       <SettingsGroup
-        title="Wiki vault"
-        note="Publishes your memories as linked Markdown files. Checking sync and opening articles only read: they change nothing and use no model."
+        title="Markdown copy (Obsidian)"
+        note="Your wiki vault: a folder of linked Markdown files that Row-Bot keeps up to date with your memories. Checking sync only reads: it changes nothing and uses no model."
         anchor="wiki-vault"
         surface={false}
         className="settings-knowledge-wiki-panel"
@@ -881,13 +881,13 @@ export default function WikiSettings({
         <div className="settings-group-surface">
           {snapshot && state.status && (
             <SettingsItem
-              label="Publish to a wiki vault"
+              label="Keep a Markdown copy"
               help={`${snapshot.articles.toLocaleString()} articles · ${snapshot.conversations.toLocaleString()} conversations`}
               layout="inline"
               bind={false}
               control={
                 <Toggle
-                  label="Publish to a wiki vault"
+                  label="Keep a Markdown copy"
                   checked={state.enabled}
                   disabled={locked}
                   onChange={(event) =>

@@ -261,7 +261,7 @@ const TILES: {
   },
 ];
 
-/** The Settings page a check's link opens, by its name ("/settings/knowledge#dream-cycle" → Memory). */
+/** The Settings page a check's link opens, by its name ("/settings/knowledge#dream-cycle" → Memory & documents). */
 function settingsLabel(href: string) {
   const page = href.slice('/settings/'.length).split(/[/?#]/)[0];
   return settingsLeaves.find((leaf) => leaf.id === page)?.label ?? 'the';
@@ -1489,7 +1489,7 @@ export default function MonitorHome({
                 {snapshot.dream.availability !== 'available'
                   ? availabilityCopy('Dream Cycle', snapshot.dream.availability)
                   : !snapshot.dream.enabled
-                    ? 'Dream Cycle is off (Settings › Memory).'
+                    ? 'Dream Cycle is off (Settings › Memory & documents).'
                     : `Dream Cycle ${snapshot.dream.window} · ${snapshot.dream.last_run ? `ran ${relativeTime(snapshot.dream.last_run, now)}` : 'not run yet'}`}
                 {snapshot.voice &&
                   ` · Voice replies start in ${(snapshot.voice.first_audio_p50_ms / 1000).toFixed(1)} s (9 in 10 within ${(snapshot.voice.first_audio_p90_ms / 1000).toFixed(1)} s)`}

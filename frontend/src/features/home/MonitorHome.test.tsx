@@ -415,7 +415,9 @@ it("opens a check's own row in Settings when the server names one", async () => 
   fireEvent.click(healthTile('Scheduler'));
   const drawer = screen.getByRole('dialog', { name: 'Scheduler' });
   expect(
-    within(drawer).getByRole('link', { name: 'Open Memory settings' }),
+    within(drawer).getByRole('link', {
+      name: 'Open Memory & documents settings',
+    }),
   ).toHaveAttribute('href', '/settings/knowledge#dream-cycle');
 });
 
@@ -833,7 +835,7 @@ it('shows extraction never-run and Dream Cycle disabled states independently', (
   });
 
   expect(maintenanceCaption()).toHaveTextContent(
-    'Extraction has not run yet; it starts automatically. · Dream Cycle is off (Settings › Memory).',
+    'Extraction has not run yet; it starts automatically. · Dream Cycle is off (Settings › Memory & documents).',
   );
 
   rerenderWith({

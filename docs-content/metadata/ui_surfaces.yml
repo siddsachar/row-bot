@@ -275,9 +275,9 @@ surfaces:
     status: ready
     source_files: [frontend/src/features/settings/ModelsPanel.tsx]
   settings_knowledge:
-    title: Memory settings
+    title: Memory & documents settings
     app_route: /app-v2/settings/knowledge
-    state: isolated index and Wiki vault
+    state: isolated index and Markdown copy
     scenario: configured
     docs_page: /docs/settings/knowledge
     screenshot_id: settings-knowledge
@@ -345,15 +345,15 @@ surfaces:
     status: ready
     source_files: [frontend/src/features/settings/Phase4RetainedSettings.tsx]
   settings_documents:
-    title: Documents settings
-    app_route: /app-v2/settings/documents
+    title: Documents in Knowledge
+    app_route: /app-v2/?tab=knowledge&view=documents
     state: two fictional indexed documents
     scenario: configured
     docs_page: /docs/settings/documents
     screenshot_id: settings-documents
     capture_type: automated
     status: ready
-    source_files: [frontend/src/features/settings/DocumentsPage.tsx, frontend/src/features/settings/SettingsSnapshotPanels.tsx, src/row_bot/documents.py]
+    source_files: [frontend/src/features/home/KnowledgeDocuments.tsx, frontend/src/features/knowledge/DocumentsCatalog.tsx, src/row_bot/documents.py]
   settings_tools:
     title: Tools settings
     app_route: /app-v2/settings/tools

@@ -69,16 +69,16 @@ _PLACES: dict[str, tuple[str, str]] = {
     "tunnel": ("/settings/access#tunnel", "Public link"),
     "github": ("/settings/apps/github", "GitHub"),
     "workflows": ("/?tab=workflows", "Workflows"),
-    "knowledge": ("/settings/knowledge#memory-graph", "Memory"),
+    "knowledge": ("/settings/knowledge", "Memory & documents"),
     # The Memory index row is in Search index, beside the search model, on the page one constant names. It offers
     # Download while the model isn't here, and Rebuild otherwise.
     "memory-index": (f"/settings/{SEARCH_MODEL_PAGE[0]}#search-index", SEARCH_MODEL_PAGE[1]),
     "dream-cycle": ("/settings/knowledge#dream-cycle", "Dream Cycle"),
     "tts": ("/settings/voice#read-aloud", "Read aloud"),
-    "wiki-vault": ("/settings/knowledge#wiki-vault", "Wiki vault"),
+    "wiki-vault": ("/settings/knowledge#wiki-vault", "Markdown copy"),
     "logging": ("/settings/system#logging.level", "Logging"),
-    # The library and its queue; the search model and its index are in Models (A1).
-    "documents": ("/settings/documents", "Documents"),
+    # The library and its queue, in Knowledge; the search model and its index are in Models (A1).
+    "documents": ("/?tab=knowledge&view=documents", "Documents"),
     "search": ("/settings/tools#search-tools", "Search tools"),
     "skills": ("/settings/skills", "Skills"),
     "tracker": ("/settings/tracker#tracker.enabled", "Tracking"),
@@ -90,7 +90,7 @@ _PLACES: dict[str, tuple[str, str]] = {
 # Settings pages by the name a check gives them (status_checks' settings_tab), as Settings names them.
 _PAGE_IDS = {
     "Preferences": "preferences", "Appearance": "appearance", "Buddy": "buddy", "Models": "models",
-    "Voice": "voice", "Memory": "knowledge", "Documents": "documents", "Tracker": "tracker", "Tools": "tools",
+    "Voice": "voice", "Memory & documents": "knowledge", "Tracker": "tracker", "Tools": "tools",
     "Skills": "skills", "Apps": "apps", "System": "system", "Devices & remote access": "access",
     "Updates": "updates", "Data": "data",
 }
@@ -98,7 +98,7 @@ _PAGE_IDS = {
 # can stay kept for hours, so they are read under the page's name today.
 _RENAMED_PAGES = {
     "Providers": "Models", "Accounts": "Apps", "Channels": "Apps", "MCP": "Apps", "Plugins": "Apps",
-    "Knowledge": "Memory", "Access": "Devices & remote access",
+    "Knowledge": "Memory & documents", "Memory": "Memory & documents", "Documents": "Memory & documents", "Access": "Devices & remote access",
 }
 # A sign-in Row-Bot can renew from its own row on Settings › Apps.
 _ACCOUNTS = {"gmail-oauth": ("google", "Google"), "calendar-oauth": ("google", "Google"), "x-oauth": ("x", "X")}

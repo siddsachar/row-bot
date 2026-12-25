@@ -598,7 +598,7 @@ it('on a phone says the vault is a folder chosen on the computer, and keeps sync
     screen.queryByRole('button', { name: 'Open vault folder' }),
   ).toBeNull();
   expect(
-    await screen.findByRole('switch', { name: 'Publish to a wiki vault' }),
+    await screen.findByRole('switch', { name: 'Keep a Markdown copy' }),
   ).toBeVisible();
   await openVaultMenu();
   expect(

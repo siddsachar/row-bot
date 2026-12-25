@@ -2381,9 +2381,6 @@
 }
 
 /* Documents: drop zone, queue and library. ------------------------------ */
-.settings-page-content .settings-documents-flow {
-  gap: 28px;
-}
 .document-uploads {
   display: grid;
   gap: 8px;

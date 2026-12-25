@@ -1,52 +1,56 @@
 ---
-title: "Settings: Memory"
-description: "Turn remembering on or off, set the overnight Dream Cycle, check graph health, configure the wiki vault, and delete all knowledge in Settings › Memory."
+title: "Settings: Memory & documents"
+description: "Turn remembering on or off, choose what reads your documents, set the overnight Dream Cycle, keep a Markdown copy, and delete all memories in Settings › Memory & documents."
 ---
 
 import Screenshot from '@site/src/components/Screenshot';
 
-# Settings: Memory
+# Settings: Memory & documents
 
-The Memory page holds the settings for what Row-Bot remembers between conversations. The memories themselves are in **Home › Knowledge**, where you search, review, edit and delete them. See [Knowledge](/docs/knowledge/).
+This page holds the switches for what Row-Bot knows. The memories and documents themselves are in **Home › Knowledge**, where you add, import, search, review, export and delete them. See [Knowledge](/docs/knowledge/).
 
-<Screenshot id="settings-knowledge" alt="Settings: Memory in Row-Bot." caption="Settings › Memory shows whether Row-Bot remembers, the graph's health, and the wiki vault." />
+<Screenshot id="settings-knowledge" alt="Settings: Memory & documents in Row-Bot." caption="Settings › Memory & documents: remembering, what reads your documents, the overnight tidy-up and the Markdown copy." />
 
 ## Where To Find It
 
-Open **Settings**, then choose **Memory** in the **Knowledge** group, or search for it with **Find a setting**. Old links to Settings › Knowledge or Settings › Wiki open this page.
+Open **Settings**, then choose **Memory & documents** in the **Knowledge** group, or search for it with **Find a setting**. It is the same page on a phone. Old links to Settings › Memory, Documents, Knowledge or Wiki open it; links to adding documents, or to how your memories link, open Knowledge.
 
-## Remembering
+**Your memories and documents**, at the top, opens Home › Knowledge.
 
-**Enable Memory** decides whether Row-Bot saves useful facts from conversations and recalls them later. **Your memories** opens Home › Knowledge, where you manage what is saved.
+## Memory
 
-**Import memories** brings what ChatGPT, Claude, Gemini or another assistant knows about you; you check each memory before it is saved. To bring everything over from Hermes Agent or OpenClaw, use **Settings › Data › Import from another assistant**, which also opens Import memories.
+**Remember and recall** decides whether Row-Bot saves useful facts from conversations and recalls them later. Off pauses memory: nothing new is saved or recalled, and what is saved is kept.
+
+## Documents
+
+- **Read documents with** chooses the model that reads your documents: your default chat model unless you pick another. A cloud model is sent the text of the documents it reads; Row-Bot says so and waits for you before it starts.
+- **Search model** says how the search model is and opens it in [Settings › Models](/docs/settings/models#search-model). It serves your memories as well as your documents.
+
+See [Documents](/docs/settings/documents) for how they are indexed.
 
 ## Overnight Tidy-Up
 
-**Dream Cycle** tidies memory while you are away: it merges duplicates, enriches thin memories and infers missing links. Choose the **Hours** it may run (start and end hour). [Learning](/docs/learning/) works in the same hours. Its runs appear in Monitor's **History**, and Home › Knowledge can run it at any time. **Review memory**, above it, is a clean-up you run yourself and approve change by change.
+**Dream Cycle** tidies memory while you are away: it merges duplicates, enriches thin memories and infers missing links. Choose the **Hours** it may run (start and end hour). [Learning](/docs/learning/) works in the same hours. Its runs appear in Monitor's **History**, and Home › Knowledge › **Activity** can run it at any time. For a clean-up you approve change by change, use **Clean-up suggestions** in Knowledge › **Review**.
 
-## Graph Health
+## Markdown Copy (Obsidian)
 
-**Graph health** counts your **Memories**, how many **Connected groups** they form, and how many **Unconnected memories** stand alone. A memory graph thumbnail opens Home › Knowledge. Many unconnected memories usually means Dream Cycle or a review would help.
+**Keep a Markdown copy** writes your memories as linked Markdown articles in a folder you choose, such as an Obsidian vault, and brings your edits back. This is the wiki vault: see [Wiki Vault](/docs/knowledge/wiki-vault).
 
-## Wiki Vault
+## Danger Zone
 
-**Wiki vault** writes your memories as linked Markdown articles in a folder you choose, and brings your edits back. See [Wiki Vault](/docs/knowledge/wiki-vault).
-
-## Delete All Memories
-
-**Delete all memories** permanently removes the saved graph after reviewing exactly what will go. Row-Bot-managed wiki files and local indexes are cleaned up; files outside Row-Bot's managed wiki are kept. Back up first if you might want it back.
+- **Delete all memories** permanently removes the saved graph after reviewing exactly what will go. Files Row-Bot wrote in the vault and local indexes are cleaned up; other files are kept. Back up first if you might want it back.
+- **Remove all documents** opens Knowledge › Documents, where you review and confirm it.
 
 ## Related Settings
 
-- Where memory and document search runs, and its search model, are in **Settings › Models**, under **Search model**.
+- Where memory and document search runs, its model and its indexes are in **Settings › Models**, under **Search model**.
 
 ## Common Workflow
 
 1. Keep memory on if you want Row-Bot to remember useful details.
 2. Install the private search model in Settings › Models before building a large memory.
 3. Review and correct important memories in Home › Knowledge.
-4. Turn on the wiki vault when you want a readable local copy outside the app.
+4. Turn on the Markdown copy when you want a readable local copy outside the app.
 
 ## What Is Saved
 
@@ -54,11 +58,11 @@ Memories live in local Row-Bot data. They are sent to a model provider only as r
 
 ## Privacy And Safety
 
-Dream Cycle works on local memory and uses your chosen model when it needs one, which may be a hosted provider. The wiki vault is a folder other software can read or sync; treat it as an export. Deleting all knowledge cannot be undone without a backup.
+Dream Cycle works on local memory and uses your chosen model when it needs one, which may be a hosted provider. The Markdown copy is a folder other software can read or sync; treat it as an export. Deleting all knowledge cannot be undone without a backup.
 
 ## Control-Level Reference
 
-The [generated Settings Controls reference](/docs/reference/generated/settings-controls#memory-controls) lists every searchable setting on this page with its deep link, search keywords, and any dependency or security notes.
+The [generated Settings Controls reference](/docs/reference/generated/settings-controls#memory--documents-controls) lists every searchable setting on this page with its deep link, search keywords, and any dependency or security notes.
 
 ## Troubleshooting
 

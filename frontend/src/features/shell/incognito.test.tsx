@@ -20,7 +20,13 @@ afterEach(() => {
 });
 
 function CurrentRoute() {
-  return <output aria-label="Current route">{useLocation().pathname}</output>;
+  const { pathname, search } = useLocation();
+  return (
+    <output aria-label="Current route">
+      {pathname}
+      {search}
+    </output>
+  );
 }
 
 async function setup(prepare?: (transport: FixtureTransport) => void) {
@@ -123,7 +129,7 @@ it('turning incognito on for an existing chat says what stays and links to Knowl
   // Radix toasts handle pointer capture, which jsdom lacks: a plain click.
   await act(async () => review.click());
   expect(screen.getByLabelText('Current route')).toHaveTextContent(
-    '/settings/knowledge',
+    '/?tab=knowledge',
   );
 });
 

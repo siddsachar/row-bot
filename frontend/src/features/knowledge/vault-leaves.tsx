@@ -46,7 +46,8 @@ export function VaultLeaves({
         <p>
           Row-Bot can’t tell your notes from the {gone} text in its copies of
           these wiki articles, so the copies stay in your vault until you delete
-          them in Settings › Memory: {named(whole, leaves.whole_count)}.
+          them in Settings › Memory &amp; documents:{' '}
+          {named(whole, leaves.whole_count)}.
         </p>
       )}
       {away.length > 0 && (
