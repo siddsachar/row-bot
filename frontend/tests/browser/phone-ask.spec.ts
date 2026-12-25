@@ -233,4 +233,35 @@ test.describe(PHONES[0].name, () => {
     await expect(ask(page)).toHaveValue('Half a thought');
     await ask(page).fill('');
   });
+
+  test('a phone whose sign-in ended says that unsent text was cleared, never what it was, and only when there was some', async ({
+    page,
+  }, info) => {
+    const served = await page.request.post('/__r2_fixture/connect-page', {
+      headers: fixtureHeaders(),
+    });
+    const { html, headers } = (await served.json()) as {
+      html: string;
+      headers: Record<string, string>;
+    };
+    await page.route('**/connect', (route) =>
+      route.fulfill({ body: html, headers, contentType: 'text/html' }),
+    );
+    await openHome(page);
+    await ask(page).fill('Half a thought');
+    const line = page.getByText(/^Text you hadn't sent on this device/);
+
+    await page.goto('/connect');
+    await expect(line).toBeInViewport();
+    await expect(page.getByText('Half a thought')).toHaveCount(0);
+    await looks(page, info, 'phone-ask-cleared-at-sign-in');
+
+    await page.reload();
+    await expect(
+      page.getByRole('heading', { name: 'Connect to this Row-Bot' }),
+    ).toBeVisible();
+    await expect(line).toBeHidden();
+    await openHome(page);
+    await expect(ask(page)).toHaveValue('');
+  });
 });

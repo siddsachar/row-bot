@@ -83,7 +83,7 @@ one chat can run a whole project.
   that says why. If you go elsewhere while the chat is made, the message still goes, and a notice opens it.
 - **Unsent text survives** - what you've written and not sent, on Home or in a chat, is there again after a reload or
   after your phone closed the app. It's kept only in that browser, never for an incognito chat, and goes when you send
-  it, delete the chat or sign the device out.
+  it, delete the chat or the device is signed out, and the page for connecting again then says so.
 
 ### Privacy
 

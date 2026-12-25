@@ -8011,6 +8011,15 @@ def r2_setup_page(state: str, x_fixture_token: str = Header(default="")) -> dict
     return {"html": html, "headers": dict(SETUP_PAGE_HEADERS)}
 
 
+# What a browser that isn't signed in gets at /connect (phone-ask.spec.ts); the fixture's own always is.
+@app.post("/__r2_fixture/connect-page")
+def r2_connect_page(x_fixture_token: str = Header(default="")) -> dict:
+    from row_bot.access.routes import CONNECT_PAGE_HEADERS, _neutral_connect_page
+
+    predecessor._authorize(x_fixture_token)
+    return {"html": _neutral_connect_page(signed_in=False), "headers": dict(CONNECT_PAGE_HEADERS)}
+
+
 # "on" gives the service Railway's IDs, as Railway does every service: its host entry then links the
 # service's own pages (A2). "off" takes them away again.
 @app.post("/__r2_fixture/railway-ids/{state}")
