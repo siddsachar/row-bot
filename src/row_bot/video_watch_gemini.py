@@ -18,7 +18,7 @@ from __future__ import annotations
 import base64
 import logging
 import math
-import time
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +40,7 @@ CUT_SECONDS = 900
 UPLOAD_SECONDS = 300  # How long an upload may stay "processing" before Row-Bot gives up (and deletes it).
 POLL_SECONDS = 2.0
 REQUEST_MS = 300_000
+STOPPED_DELETE_SECONDS = 5.0
 
 
 def request_cost(input_tokens: int, output_tokens: int) -> float:
@@ -56,20 +57,21 @@ def estimate(info: Any) -> float:
 
 
 def _client() -> Any:
-    from google import genai
-
     from row_bot.providers.media import media_api_key
+    from row_bot.providers.transports.google_gemini import google_media_client
 
     key = media_api_key("google")
     if not key:
         raise NativeError("the Google key isn't connected")
-    return genai.Client(api_key=key, http_options={"timeout": REQUEST_MS, "retry_options": {"attempts": 1}})
+    return google_media_client(key, busy_retries=1, http_options={"timeout": REQUEST_MS})
 
 
-def _refused(exc: Exception, *, link: bool = False) -> NativeError:
-    """A failed Google call in a few words, never a path or the key."""
+def _refused(exc: Exception, *, link: bool = False) -> Exception:
+    """A failed Google call in a few words, never a path or the key. Stop is no failure: it stays as it is."""
     import httpx
 
+    if isinstance(exc, InterruptedError):
+        return exc
     code = getattr(exc, "code", None) or getattr(exc, "status_code", None)
     if isinstance(code, int):
         if code in {401, 403}:
@@ -192,7 +194,7 @@ class _Watch:
 
     def _upload(self, clip: Path) -> None:
         """Up with the Files API, then wait until Google has taken it in; ``run`` deletes it whatever happens."""
-        from row_bot.cancellation import current_cancellation_scope
+        from row_bot.providers.transports.cancellable_http import sleep_until_stop
 
         try:
             self.uploaded = self.client.files.upload(file=str(clip), config={"mime_type": "video/mp4",
@@ -206,12 +208,9 @@ class _Watch:
                 return
             if "FAILED" in state:
                 raise NativeError("Google couldn't read the video")
-            scope = current_cancellation_scope()
-            if scope is not None and scope.is_cancelled():
-                raise NativeError("Stopped before Gemini watched it")
             if waited >= UPLOAD_SECONDS:
                 raise NativeError("Google took too long to take the video in; try a shorter stretch")
-            time.sleep(POLL_SECONDS)
+            sleep_until_stop(POLL_SECONDS)
             waited += POLL_SECONDS
             try:
                 self.uploaded = self.client.files.get(name=self.uploaded.name)
@@ -221,11 +220,21 @@ class _Watch:
     def _delete(self) -> None:
         if self.uploaded is None or self.deleted:
             return
-        try:
-            self.client.files.delete(name=self.uploaded.name)
-            self.deleted = True
-        except Exception:
-            logger.warning("Couldn't delete a watched video from Google's Files API", exc_info=True)
+        from row_bot.cancellation import current_cancellation_scope
+
+        def delete() -> None:
+            try:
+                self.client.files.delete(name=self.uploaded.name)
+                self.deleted = True
+            except Exception:
+                logger.warning("Couldn't delete a watched video from Google's Files API", exc_info=True)
+
+        # On a thread of its own, outside the run: Stop ends the run's requests, and this one must still be sent.
+        # A stopped turn doesn't wait long for a Google that doesn't answer; the thread goes on.
+        worker = threading.Thread(target=delete, name="gemini-watch-delete", daemon=True)
+        worker.start()
+        scope = current_cancellation_scope()
+        worker.join(STOPPED_DELETE_SECONDS if scope is not None and scope.is_cancelled() else None)
 
     def _ask(self, prompt: str, part: dict[str, Any], seconds: float, fps: float,
              sound: bool) -> tuple[str, float, bool]:

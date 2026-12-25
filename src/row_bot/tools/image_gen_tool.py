@@ -29,7 +29,6 @@ import base64
 import io
 import logging
 import math
-import time
 from collections.abc import Mapping, Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -42,6 +41,7 @@ from pydantic import BaseModel, BeforeValidator, Field
 
 from row_bot.refusals import BLOCKED_PREFIX
 from row_bot.providers.minimax import H3_IMAGE_MODELS
+from row_bot.providers.transports.cancellable_http import sleep_until_stop
 from row_bot.tools.base import BaseTool
 from row_bot.tool_outputs import ConversationLists
 from row_bot.tools import registry
@@ -178,6 +178,12 @@ def _validate_generation() -> None:
 # Populated by ui/streaming.py before agent invocation.
 _image_cache: dict[str, bytes] = {}  # filename → raw bytes
 _image_cache_thread_id: str | None = None  # thread that owns __last_generated__
+
+
+def _goes_up(error: Exception) -> bool:
+    """Whether a failed call's error goes to the caller instead of becoming the tool's answer: Stop, which is no
+    failure, and any in a strict run."""
+    return isinstance(error, InterruptedError) or _strict_output.get() is not None
 
 
 def _execution_image_cache() -> dict[str, bytes]:
@@ -347,15 +353,14 @@ def _get_client() -> tuple:
         )
 
     if provider == "google":
-        from google import genai
-        return genai.Client(api_key=api_key), meta["label"], provider
+        from row_bot.providers.transports.google_gemini import google_media_client
+        return google_media_client(api_key), meta["label"], provider
     if meta["route"] != "openai":
         return None, meta["label"], provider
 
-    import openai
-    if provider == "openai":
-        return openai.OpenAI(api_key=api_key), meta["label"], provider
-    return openai.OpenAI(api_key=api_key, base_url=meta["base_url"]), meta["label"], provider
+    from row_bot.providers.transports.openai_direct import openai_media_client
+    address = {} if provider == "openai" else {"base_url": meta["base_url"]}
+    return openai_media_client(api_key, **address), meta["label"], provider
 
 
 def _route(provider_id: str) -> str:
@@ -367,13 +372,11 @@ def _route(provider_id: str) -> str:
 def _request_json(provider_id: str, method: str, path: str, body: dict | None = None,
                   *, timeout: int = _DIRECT_TIMEOUT) -> dict:
     """Call an image provider's own API with its key, raising its error message."""
-    import httpx
-
-    from row_bot.providers.media import IMAGE_PROVIDER_META, media_api_key, media_error_text
+    from row_bot.providers.media import IMAGE_PROVIDER_META, media_api_key, media_error_text, media_request
 
     meta = IMAGE_PROVIDER_META[provider_id]
     _validate_generation()
-    response = httpx.request(
+    response = media_request(
         method, f"{meta['base_url']}{path}", json=body, timeout=timeout,
         headers={"Authorization": f"Bearer {media_api_key(provider_id)}"},
     )
@@ -387,10 +390,11 @@ def _image_b64(item: dict) -> str:
     if item.get("b64_json"):
         return str(item["b64_json"])
     if item.get("url"):
-        import httpx
+        from row_bot.providers.media import media_request
 
         _validate_generation()
-        response = httpx.get(str(item["url"]), timeout=_DIRECT_TIMEOUT, follow_redirects=True)
+        response = media_request("GET", str(item["url"]), timeout=_DIRECT_TIMEOUT, follow_redirects=True,
+                                 limit=16 * 1024 * 1024 if _strict_output.get() is not None else None)
         response.raise_for_status()
         return base64.b64encode(response.content).decode("ascii")
     return ""
@@ -587,7 +591,7 @@ def _atlascloud_image(provider_id: str, model: str, prompt: str, size: str, qual
         raise RuntimeError("Atlas Cloud started no image job")
     elapsed = 0
     while elapsed < _DIRECT_TIMEOUT:
-        time.sleep(_JOB_POLL_INTERVAL)
+        sleep_until_stop(_JOB_POLL_INTERVAL)
         elapsed += _JOB_POLL_INTERVAL
         result = _request_json(provider_id, "GET", f"/model/prediction/{job_id}").get("data") or {}
         status = str(result.get("status") or "")
@@ -639,6 +643,8 @@ def _direct_image(provider_id: str, label: str, model: str, prompt: str, size: s
                              limit, label, model, editing=editing, notes=notes)
     try:
         b64_str = _DIRECT_IMAGE[route](provider_id, model, prompt, size, quality, [_data_uri(p) for p in pictures])
+    except InterruptedError:
+        raise
     except Exception as e:
         logger.error("Image %s failed: %s", verb, e, exc_info=True)
         return f"Image {verb} failed: {e}{_unlisted_note()}"
@@ -915,7 +921,7 @@ def _openai_image(client, provider_id: str, label: str, model: str, prompt: str,
         _validate_generation()
         response = client.images.edit(**kwargs) if pictures else client.images.generate(**kwargs)
     except Exception as e:
-        if _strict_output.get() is not None:
+        if _goes_up(e):
             raise
         logger.error("Image %s failed: %s", verb, e, exc_info=True)
         return f"Image {verb} failed: {e}{_unlisted_note()}"
@@ -924,14 +930,7 @@ def _openai_image(client, provider_id: str, label: str, model: str, prompt: str,
     if hasattr(image_data, "b64_json") and image_data.b64_json:
         b64_str = image_data.b64_json
     elif hasattr(image_data, "url") and image_data.url:
-        # Download the URL and convert to base64
-        import urllib.request
-        _validate_generation()
-        with urllib.request.urlopen(image_data.url) as resp:
-            data = resp.read(16 * 1024 * 1024 + 1) if _strict_output.get() is not None else resp.read()
-            if _strict_output.get() is not None and len(data) > 16 * 1024 * 1024:
-                raise ValueError("generated_media_too_large")
-            b64_str = base64.b64encode(data).decode("ascii")
+        b64_str = _image_b64({"url": image_data.url})
     else:
         return f"Image {verb} returned no image data."
     revised_prompt = getattr(image_data, "revised_prompt", None)
@@ -973,7 +972,7 @@ def _xai_image(provider_id: str, label: str, model: str, prompt: str, size: str,
         data = xai_media_json_request(provider_id, "POST", "/images/edits" if pictures else "/images/generations",
                                       json=body, timeout=XAI_IMAGE_GENERATION_READ_TIMEOUT)
     except Exception as e:
-        if _strict_output.get() is not None:
+        if _goes_up(e):
             raise
         logger.error("Image %s failed: %s", verb, e, exc_info=True)
         return f"Image {verb} failed: {e}{_unlisted_note()}"
@@ -988,7 +987,7 @@ def _xai_image(provider_id: str, label: str, model: str, prompt: str, size: str,
                                  follow_redirects=True)
             b64_str = base64.b64encode(resp.content).decode("ascii")
         except Exception as e:
-            if _strict_output.get() is not None:
+            if _goes_up(e):
                 raise
             logger.error("Image download failed: %s", e, exc_info=True)
             return f"Image {'edited' if editing else 'generated'} but download failed: {e}"
@@ -1037,7 +1036,7 @@ def _google_image(client, label: str, model: str, prompt: str, size: str, qualit
             if not img_bytes:
                 return f"Image {verb} returned no image data."
     except Exception as e:
-        if _strict_output.get() is not None:
+        if _goes_up(e):
             raise
         logger.error("Image %s failed: %s", verb, e, exc_info=True)
         return f"Image {verb} failed: {e}{_unlisted_note()}"
@@ -1054,7 +1053,7 @@ def _make_image(prompt: str, size: str, quality: str, image_bytes: bytes | None,
     try:
         client, provider_label, provider_id = _get_client()
     except Exception as e:
-        if _strict_output.get() is not None:
+        if _goes_up(e):
             raise
         logger.error("Image %s failed: %s", verb, e, exc_info=True)
         return f"Image {verb} failed: {e}{_unlisted_note()}"
