@@ -515,6 +515,9 @@ it('says memory is off, names no reader, and only makes them searchable', async 
       'Memory is off, so Row-Bot only makes them searchable.',
     ),
   ).toBeVisible();
+  expect(
+    screen.getByRole('heading', { name: 'Make saved documents searchable' }),
+  ).toBeVisible();
   expect(screen.queryByText(/OpenAI|Chat model|Read them with/)).toBeNull();
   expect(screen.queryByRole('button', { name: 'Start reading' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Only make searchable' }));

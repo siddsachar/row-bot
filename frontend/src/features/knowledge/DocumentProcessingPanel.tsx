@@ -458,7 +458,9 @@ export function DocumentProcessingPanel({
       aria-label="Document processing"
       className="settings-divided document-processing"
     >
-      <h3>Read saved documents</h3>
+      <h3>
+        {memoryOff ? 'Make saved documents searchable' : 'Read saved documents'}
+      </h3>
       {!settings && (
         <p title={state.selection.conversationId}>
           Conversation:{' '}
