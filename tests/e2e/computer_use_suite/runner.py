@@ -17,7 +17,6 @@ from __future__ import annotations
 import contextlib
 import json
 import os
-import re
 import shutil
 import sqlite3
 import statistics
@@ -117,7 +116,9 @@ def child_env(data_dir: Path) -> dict[str, str]:
     # ROW_BOT_CLAUDE_PLAN_OFF: a scratch build still finds the owner's own claude CLI through the real home folder,
     # would run it with their sign-in, and its updater could replace it; the switch stops both.
     env.update({"ROW_BOT_DATA_DIR": str(data_dir), "ROW_BOT_INSTALL_COUNT": "0", "ROW_BOT_CLAUDE_PLAN_OFF": "1",
-                "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"})
+                "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1",
+                # Without it the build under test works in the person's own Documents/Row-Bot.
+                "ROW_BOT_WORKSPACE": str(data_dir / "workspace")})
     return env
 
 
@@ -568,7 +569,7 @@ def run_task(plan: Plan, task: tasks.Task, number: int, pages: web.PageServer | 
     if pages is not None:
         pages.point_log(raw / "web-log.jsonl")
     before = _processes(task.closes + LEFT_BEHIND)
-    folders_before = explorer_windows()
+    folders_before = {window.handle for window in folder_windows() if not window.spare}
     windows_before = set(top_windows())
     seen = {"night": False}
     stop_watch = threading.Event()
@@ -626,8 +627,10 @@ def run_task(plan: Plan, task: tasks.Task, number: int, pages: web.PageServer | 
         result.notes = (result.notes + "; " if result.notes else "") + "owner checks: " + task.owner_check
     if browser is not None:
         stop_scratch_browser(plan, browser)  # By its own PID; its profile is deleted.
-    _close_opened(task, before, started, folders_before, windows_before,
-                  tuple(path.name for path in plan.suite.glob("*.pdf")))
+    left = _close_opened(task, before, started, plan.suite, folders_before, windows_before,
+                         tuple(path.name for path in plan.suite.glob("*.pdf")))
+    if left:
+        result.notes = (result.notes + "; " if result.notes else "") + left
     (plan.out / "steps").mkdir(exist_ok=True)
     (plan.out / "steps" / f"{name}.txt").write_text("\n".join(measure.step_lines(log)) + "\n", encoding="utf-8")
     shutil.rmtree(raw, ignore_errors=True)  # The answer, trajectory, full log and cards: not kept (privacy).
@@ -652,20 +655,28 @@ def _opened(task: tasks.Task, before: dict[int, float], started: float) -> set[s
 LEFT_BEHIND = ("OpenWith.exe",)
 
 
-def _close_opened(task: tasks.Task, before: dict[int, float], started: float,
+def _close_opened(task: tasks.Task, before: dict[int, float], started: float, suite: Path | None = None,
                   folders_before: set[int] | None = None, windows_before: set[int] | None = None,
-                  files: tuple[str, ...] = ()) -> None:
+                  files: tuple[str, ...] = ()) -> str:
     """Stop the task's programs that started during the run (Row-Bot opened them for this run), by PID, and close
-    the File Explorer folder windows that opened during it, by handle. So too a new window that shows only one of
-    the suite's own *files* (a PDF a save opened in a viewer): never a window that was open before, so never a tab
-    in a browser window the person had open."""
+    the File Explorer windows that opened during it on the *suite* folder, by handle. So too a new window that shows
+    only one of the suite's own *files* (a PDF a save opened in a viewer) in a program that started during the run.
+
+    Any other window that opened meanwhile may be the person's, so it stays open; what is returned says how many."""
 
     import psutil
 
-    if folders_before is not None:
-        close_windows(explorer_windows() - folders_before)
+    left = 0
+    if folders_before is not None and suite is not None:
+        new = [window for window in folder_windows() if window.visible and window.handle not in folders_before]
+        ours = {window.handle for window in new if window.only_shows(suite)}
+        close_windows(ours)
+        left += len(new) - len(ours)
     if windows_before is not None and files:
-        close_windows(file_windows(top_windows(), windows_before, files))
+        shown = file_windows(top_windows(), windows_before, files)
+        ours = {handle for handle, pid in shown.items() if _created(pid) >= started - 1}
+        close_windows(ours)
+        left += len(shown) - len(ours)
 
     stopped = []
     for pid, created in _processes(task.closes + LEFT_BEHIND).items():
@@ -677,34 +688,91 @@ def _close_opened(task: tasks.Task, before: dict[int, float], started: float,
             except psutil.Error:
                 pass
     psutil.wait_procs(stopped, timeout=15)  # Gone before the folder is rebuilt: a dying app still holds its file.
+    return f"windows left open, maybe the person's: {left}" if left else ""
 
 
-def explorer_windows() -> set[int]:
-    """The handles of File Explorer's folder windows now. explorer.exe is one process for the whole desktop, so
-    a folder window a task opened is closed by its own handle, never by stopping the process."""
+@dataclass(frozen=True)
+class FolderWindow:
+    """A File Explorer window: its tabs, and the folder of each tab the shell can name ("" when it can't)."""
+
+    handle: int
+    visible: bool
+    tabs: int
+    paths: tuple[str, ...]
+
+    @property
+    def spare(self) -> bool:
+        """The window Windows 11 keeps ready, hidden and on no folder: the next folder opened is shown in it (25 Dec),
+        so it counts as new once it shows one."""
+
+        return not self.visible and not self.paths
+
+    def only_shows(self, folder: Path) -> bool:
+        """Whether every tab is on *folder* or inside it, as the shell itself says: a title isn't enough."""
+
+        if self.tabs < 1 or self.tabs != len(self.paths):
+            return False
+        root = os.path.normcase(os.path.normpath(folder))
+        shown = [os.path.normcase(os.path.normpath(path)) if path else "" for path in self.paths]
+        return all(path == root or path.startswith(root + os.sep) for path in shown)
+
+
+_SHELL_WINDOWS = ("[Console]::OutputEncoding=[Text.Encoding]::UTF8;$r=@();"
+                  "foreach($w in (New-Object -ComObject Shell.Application).Windows()){$p='';"
+                  "try{$p=[string]$w.Document.Folder.Self.Path}catch{};$r+=@{h=[long]$w.HWND;p=$p}};"
+                  "ConvertTo-Json -Compress @($r)")
+
+
+def folder_windows() -> list[FolderWindow]:
+    """File Explorer's windows now, hidden ones too. explorer.exe is one process for the whole desktop, so a folder
+    window a task opened is closed by its own handle, never by stopping the process."""
 
     if sys.platform != "win32":
-        return set()
+        return []
     import ctypes
     from ctypes import wintypes
 
     user32 = ctypes.windll.user32
-    found: set[int] = set()
+    callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 
-    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
-    def visit(hwnd: int, _lparam: int) -> bool:
+    def kind(hwnd: int) -> str:
         name = ctypes.create_unicode_buffer(64)
-        user32.GetClassNameW(hwnd, name, 64)
-        if name.value == "CabinetWClass":
-            found.add(int(hwnd))
-        return True
+        user32.GetClassNameW(wintypes.HWND(hwnd), name, 64)
+        return name.value
 
-    user32.EnumWindows(visit, 0)
-    return found
+    def windows_in(parent: int, wanted: str) -> list[int]:
+        found: list[int] = []
+
+        @callback
+        def visit(hwnd: int, _lparam: int) -> bool:
+            if kind(hwnd) == wanted:
+                found.append(int(hwnd))
+            return True
+
+        if parent:
+            user32.EnumChildWindows(wintypes.HWND(parent), visit, 0)
+        else:
+            user32.EnumWindows(visit, 0)
+        return found
+
+    handles = windows_in(0, "CabinetWClass")
+    if not handles:
+        return []
+    try:
+        said = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", _SHELL_WINDOWS],
+                              capture_output=True, text=True, encoding="utf-8", timeout=30,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+        named = json.loads(said or "[]")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        named = []  # No folder known: nothing is closed.
+    named = named if isinstance(named, list) else [named]
+    return [FolderWindow(handle, bool(user32.IsWindowVisible(wintypes.HWND(handle))),
+                         len(windows_in(handle, "ShellTabWindowClass")),
+                         tuple(str(tab["p"] or "") for tab in named if int(tab["h"]) == handle)) for handle in handles]
 
 
-def top_windows() -> dict[int, str]:
-    """The visible top-level windows now, by handle, with their titles."""
+def top_windows() -> dict[int, tuple[str, int]]:
+    """The visible top-level windows now, by handle, each with its title and its process id."""
 
     if sys.platform != "win32":
         return {}
@@ -712,27 +780,29 @@ def top_windows() -> dict[int, str]:
     from ctypes import wintypes
 
     user32 = ctypes.windll.user32
-    found: dict[int, str] = {}
+    found: dict[int, tuple[str, int]] = {}
 
     @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     def visit(hwnd: int, _lparam: int) -> bool:
         if user32.IsWindowVisible(hwnd):
             title = ctypes.create_unicode_buffer(512)
             user32.GetWindowTextW(hwnd, title, 512)
-            found[int(hwnd)] = title.value
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            found[int(hwnd)] = title.value, int(pid.value)
         return True
 
     user32.EnumWindows(visit, 0)
     return found
 
 
-def file_windows(windows: dict[int, str], before: set[int], files: tuple[str, ...]) -> set[int]:
-    """The windows among *windows* that opened since *before* and show one of *files* alone: their title is the
-    file's name, or starts with it and " - " (a viewer's or a browser's own name follows). A browser window that
+def file_windows(windows: dict[int, tuple[str, int]], before: set[int], files: tuple[str, ...]) -> dict[int, int]:
+    """The windows among *windows* that opened since *before* and show one of *files* alone, each with its process
+    id: their title is the file's name, or starts with it and " - " (a viewer's or a browser's own name follows). A browser window that
     shows more pages says so after the name ("title.pdf and 2 more pages"), so it isn't one."""
 
     names = {name.casefold() for name in files}
-    return {handle for handle, title in windows.items() if handle not in before
+    return {handle: pid for handle, (title, pid) in windows.items() if handle not in before
             and any(title.casefold() == name or title.casefold().startswith(name + " - ") for name in names)}
 
 
@@ -758,36 +828,12 @@ def _lines(path: Path) -> list[str]:
     return [line for line in path.read_text(encoding="utf-8").splitlines() if line.strip()] if path.exists() else []
 
 
-# The person's own Row-Bot (its default data folder) on this desktop: before each task the runner reads, read only, the
-# time of the last "computer step" line of its log, and nothing else. A run never shares the screen with it (23 Dec:
-# both sent input to one desktop).
-OTHER_ROW_BOT_LOG = Path.home() / ".row-bot" / "logs" / "row_bot.log"
-OTHER_USE_MINUTES = 15
-_LOG_TAIL = 2_000_000
-# The plain format ("2026-12-23 13:44:02,193 INFO …") and the JSON lines the app writes ({"ts": "… .193", …}).
-_STEP_TIME = re.compile(rb'^(?:\{"ts": ")?(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})[.,]\d+[^\n]*computer step ', re.M)
+def driver_running() -> bool:
+    """Whether a Cua Driver is running now: between tasks the run has none of its own, so another Row-Bot is using the
+    computer (23 Dec: two sent input to one desktop). A Row-Bot runs one only while it uses the computer. Told by the
+    processes alone: the person's own Row-Bot folder is never read."""
 
-
-def other_computer_use(log: Path | None = None, *, now: float | None = None) -> str:
-    """When the person's own Row-Bot last used computer use, if within ``OTHER_USE_MINUTES`` ("2026-12-23 13:44:02");
-    "" otherwise or when it has no log. Only the log's end is read, and only that time is kept."""
-
-    log = OTHER_ROW_BOT_LOG if log is None else log
-    try:
-        with log.open("rb") as handle:
-            handle.seek(0, os.SEEK_END)
-            handle.seek(max(0, handle.tell() - _LOG_TAIL))
-            tail = handle.read()
-    except OSError:
-        return ""
-    found = None
-    for found in _STEP_TIME.finditer(tail):
-        pass
-    if found is None:
-        return ""
-    stamp = found.group(1).decode()
-    when = time.mktime(time.strptime(stamp, "%Y-%m-%d %H:%M:%S"))
-    return stamp if (time.time() if now is None else now) - when < OTHER_USE_MINUTES * 60 else ""
+    return bool(_processes(("cua-driver.exe", "cua-driver")))
 
 
 def screen_taken() -> bool:
@@ -820,11 +866,8 @@ def run(plan: Plan, chosen: list[tasks.Task], *, progress: Any = print) -> list[
     with pages if pages is not None else _Nothing():
         for task in chosen:
             for number in range(1, plan.runs + 1):
-                busy = other_computer_use()
-                if busy or screen_taken():
-                    progress(f"PAUSED before {task.id}: " + (
-                        f"the person's own Row-Bot used computer use at {busy}, under {OTHER_USE_MINUTES} minutes ago"
-                        if busy else "another Row-Bot is using the screen") + "; the run stops here")
+                if driver_running() or screen_taken():
+                    progress(f"PAUSED before {task.id}: another Row-Bot is using the screen; the run stops here")
                     write_table(plan.out)
                     return rows
                 theirs = not_the_runs(task, began)

@@ -278,5 +278,19 @@ for (const phone of PHONES)
       await screenshot(page, info, `phone-look-project-large-text-${width}`);
       await header.getByRole('button', { name: 'Back', exact: true }).tap();
       await expect(page).toHaveURL(/\/app-v2\/projects$/);
+
+      // Delete is in the menu too; the specs after this one find no more projects than before.
+      await row.tap();
+      await header
+        .getByRole('button', { name: 'Project actions', exact: true })
+        .tap();
+      await page.getByRole('menuitem', { name: 'Delete…', exact: true }).tap();
+      await page
+        .getByRole('dialog', { name: `Delete '${name}'?` })
+        .getByRole('button', { name: /^Delete/ })
+        .last()
+        .tap();
+      await expect(page).toHaveURL(/\/app-v2\/projects$/);
+      await expect(row).toHaveCount(0);
     });
   });
