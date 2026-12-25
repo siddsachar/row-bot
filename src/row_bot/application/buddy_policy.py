@@ -326,7 +326,7 @@ def create_buddy_policy(
             for surface in ("image",) if action in {"full", "motion"} else ():
                 selection, identity = _media_state(surface, current)
                 if selection.split("/", 1)[-1].lower().startswith("imagen-"):
-                    # Imagen only makes new images; expressions are edits of the painting.
+                    # A saved choice from before Google retired Imagen, which never made edits; expressions are edits.
                     raise ClientPlatformError("buddy_image_model_cannot_edit")
                 identity["account"] = _account_auth(selection).identity
                 result[surface + "_model"] = selection

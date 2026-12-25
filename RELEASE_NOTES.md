@@ -314,6 +314,8 @@ once.
 - **Stop ends a picture or video being made** - Stop waited until the provider had finished, for up to minutes, with
   every provider except ChatGPT. It now ends the request, the wait for a video and its download at once, and the watching
   of a video too. A video the provider has already started may still be finished, and charged, there.
+- **Google's newest picture models are offered** - Nano Banana 3 and 2.1 were listed for chats and not for pictures.
+  Imagen, which Google has shut down, is no longer offered.
 - **A picture or video is never paid for twice by itself** - when OpenAI, Requesty or Gemini Omni gave no answer, Row-Bot
   asked for the same picture or video again, up to four times, though it may already have been made. It now asks again
   only when the provider says it's too busy to begin.
