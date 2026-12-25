@@ -225,13 +225,15 @@ describe('on a phone', () => {
     expect(
       screen.getByRole('button', { name: /^Alpha project/ }),
     ).toHaveTextContent('Fact · Needs review · A saved project fact');
-    // Labelled chips, the most common kind first, and Imported.
+    // An icon chip per kind, the most common first, and Imported.
     const chips = screen.getByRole('radiogroup', { name: 'Memory type' });
     expect(
       within(chips)
         .getAllByRole('radio')
         .map((chip) => chip.textContent),
     ).toEqual(['All', 'Preferences', 'Facts', 'People', 'Imported']);
+    for (const chip of within(chips).getAllByRole('radio'))
+      expect(chip.querySelector('svg')).not.toBeNull();
     for (const name of ['Filters', 'Run Dream Cycle', 'Refresh knowledge'])
       expect(screen.queryByRole('button', { name })).toBeNull();
     // Its views are Memories and Documents: no graph.

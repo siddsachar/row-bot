@@ -1,12 +1,17 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  FileCog,
+  Folder,
   FolderGit2,
+  Image,
+  Layers,
   LayoutTemplate,
   MoreHorizontal,
   Palette,
   Search,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import type { ClientController } from '../../api/controller';
 import { clientError } from '../../api/errors';
@@ -51,14 +56,30 @@ type MadeFile = {
 };
 
 // The outputs list's own chips (W3) close the row, as in Library › Media.
-const KINDS: { value: FileKind; label: string }[] = [
-  { value: 'all', label: 'All' },
-  { value: 'design', label: 'Designs' },
-  { value: 'page', label: 'Pages' },
-  { value: 'media', label: 'Media' },
-  { value: 'folder', label: 'Folders' },
-  { value: 'uploads', label: 'Uploads' },
-  { value: 'working', label: 'Working files' },
+const KINDS: { value: FileKind; label: string; icon: ReactNode }[] = [
+  { value: 'all', label: 'All', icon: <Layers size={18} aria-hidden /> },
+  {
+    value: 'design',
+    label: 'Designs',
+    icon: <Palette size={18} aria-hidden />,
+  },
+  {
+    value: 'page',
+    label: 'Pages',
+    icon: <LayoutTemplate size={18} aria-hidden />,
+  },
+  { value: 'media', label: 'Media', icon: <Image size={18} aria-hidden /> },
+  { value: 'folder', label: 'Folders', icon: <Folder size={18} aria-hidden /> },
+  {
+    value: 'uploads',
+    label: 'Uploads',
+    icon: <Upload size={18} aria-hidden />,
+  },
+  {
+    value: 'working',
+    label: 'Working files',
+    icon: <FileCog size={18} aria-hidden />,
+  },
 ];
 const WHAT: Record<MadeFile['kind'], string> = {
   design: 'Design',

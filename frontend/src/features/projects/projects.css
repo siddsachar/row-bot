@@ -717,9 +717,8 @@
 /* Chats on a phone: the projects as one scrolling row of chips. */
 .phone-projects {
   display: flex;
-  gap: 8px;
   margin: 0 -16px;
-  padding: 0 16px 2px;
+  padding: 0 14px;
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -731,14 +730,25 @@
   flex: none;
   gap: 6px;
   align-items: center;
+  position: relative;
+  /* Its pill is behind its words, and above the page. */
+  isolation: isolate;
   max-width: 180px;
-  min-height: 36px;
+  min-height: var(--phone-tap);
   padding: 0 12px;
+  color: var(--text-primary);
+  font-size: var(--phone-meta);
+  line-height: var(--phone-meta-line);
+  text-decoration: none;
+}
+/* Drawn 32px high, and a finger has all 44. */
+.phone-project-chip::before {
+  position: absolute;
+  inset: 6px 2px;
+  z-index: -1;
   border: 1px solid var(--border-hairline);
   border-radius: 999px;
-  color: var(--text-primary);
-  font-size: var(--text-14);
-  text-decoration: none;
+  content: '';
 }
 .phone-project-chip > span {
   overflow: hidden;
@@ -748,7 +758,7 @@
 .phone-project-chip.is-all {
   color: var(--text-secondary);
 }
-.phone-project-chip:active {
+.phone-project-chip:active::before {
   background: var(--surface-hover);
 }
 .project-back {

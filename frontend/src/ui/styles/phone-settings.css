@@ -8,13 +8,13 @@
 
 /* The header row: a place's name as the phone header names it (A1). */
 .settings-shell[data-mode] .settings-shell-header {
-  min-height: 56px;
-  padding-block: 6px;
+  min-height: 48px;
+  padding-block: 2px;
 }
 .settings-shell[data-mode] .settings-shell-header h1 {
   overflow: hidden;
-  font-size: var(--text-20);
-  line-height: var(--leading-20);
+  font-size: var(--phone-heading);
+  line-height: var(--phone-heading-line);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -24,9 +24,9 @@
 .settings-shell[data-mode] .settings-shell-header .settings-back {
   margin-inline-start: -4px;
 }
-/* The list's name lines up with its rows, as the phone header's does. */
+/* The list's name starts at the page's edge, as every tab's does. */
 .settings-shell[data-mode='list'] .settings-shell-header {
-  padding-inline-start: 20px;
+  padding-inline-start: 16px;
 }
 
 /* The lists and a page: the header row, then what scrolls under it. */
@@ -64,7 +64,7 @@
   min-width: 0;
 }
 .phone-settings-group > h2 {
-  margin: 0 4px;
+  margin: 0;
   color: var(--text-secondary);
   font-size: var(--text-13);
   line-height: var(--leading-13);
@@ -74,8 +74,23 @@
   flex: none;
   color: var(--text-muted);
 }
-.phone-settings .phone-row-main {
-  min-height: 52px;
+/* A group of settings keeps its box, and a line between its rows. */
+.phone-settings .phone-chat-list-rows,
+.phone-settings-proactive {
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--phone-radius-card);
+  background: var(--surface-raised);
+  overflow: hidden;
+}
+:is(.phone-settings, .phone-settings-proactive) .phone-row {
+  margin-inline: 0;
+  border-radius: 0;
+}
+:is(.phone-settings, .phone-settings-proactive) .phone-row + .phone-row {
+  border-top: 1px solid var(--border-hairline);
+}
+:is(.phone-settings, .phone-settings-proactive) .phone-row-main {
+  padding-inline: 14px;
 }
 
 /* This phone: the notifications switch, then the theme under its name. */
@@ -83,8 +98,8 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  min-height: 64px;
-  padding: 8px 14px 8px 10px;
+  min-height: 56px;
+  padding: 4px 14px;
 }
 .phone-settings-notify .phone-row-meta {
   white-space: normal;
@@ -108,14 +123,14 @@
 }
 .phone-settings-notify + [role='alert'] {
   margin: 0;
-  padding: 0 14px 12px 58px;
+  padding: 0 14px 12px 46px;
   color: var(--status-danger-text);
   font-size: var(--text-13);
 }
 .phone-settings-theme-row {
   display: grid;
   gap: 10px;
-  padding: 10px 14px 14px 10px;
+  padding: 12px 14px 14px;
 }
 .phone-settings-theme-head {
   display: flex;
@@ -238,9 +253,6 @@ html[data-pwa-status] .settings-shell[data-mode='page'] .settings-page-content {
 .phone-buddy-status-text [role='status'] {
   color: var(--text-secondary);
   font-size: var(--text-13);
-}
-.phone-settings-proactive .phone-row-main {
-  min-height: 60px;
 }
 .phone-settings-proactive .phone-row-meta {
   white-space: normal;

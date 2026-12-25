@@ -15,7 +15,7 @@ import { asPairedPhone, onPhone, PHONES, tapPath } from './phone-helpers';
 import { fixtureHeaders } from './surface-helpers';
 
 // Knowledge on a phone (B4, 5.6 E1): Home's Knowledge row, or Settings ›
-// Memory & documents, opens a searchable list with labelled type chips; a
+// Memory & documents, opens a searchable list with icon type chips; a
 // tap opens a memory in a sheet, whose Edit opens the editor; the bin deletes
 // it. Review holds the clean-up suggestions; Import and Activity (with Dream
 // Cycle) are in the ⋯ menu. The graph (E2) is one tap from the list; its
@@ -127,7 +127,7 @@ for (const phone of PHONES)
       await screenshot(page, info, `phone-memory-search-${width}`);
       await search.fill('');
 
-      // A labelled chip per kind; Projects shows the two projects only.
+      // An icon chip per kind; Projects shows the two projects only.
       const chips = page.getByRole('radiogroup', { name: 'Memory type' });
       await expect(chips.getByRole('radio', { name: 'All' })).toBeChecked();
       expect(
