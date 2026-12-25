@@ -1,13 +1,5 @@
-import {
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-  type KeyboardEvent,
-} from 'react';
+import { useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Search } from 'lucide-react';
-import type { EntitySummary, EntitySummaryPage } from '../../api/types';
 import { humanizeToken } from '../../ui/format';
 import type { KnowledgeGraphNode, MemorySummary } from './KnowledgeHome';
 import { TypeDot, inProject } from './MemoriesView';
@@ -17,6 +9,11 @@ import {
   type KnowledgeDocumentMatch,
 } from './KnowledgeDocuments';
 import { FileText } from 'lucide-react';
+import {
+  SEARCH_FAILED,
+  useSavedSearch,
+  type SavedSearch,
+} from './knowledge-scope';
 
 /** A search suggestion: a loaded memory, one only the library search found, or a document. */
 type SearchMatch =
@@ -27,7 +24,8 @@ type SearchMatch =
 /**
  * Typeahead over memory names: choosing one focuses it and its neighbours.
  * With `searchAll`, the saved library is searched too (names, descriptions,
- * aliases and tags), so memories the map does not show are found as well.
+ * aliases and tags), so memories the map does not show are found as well, the
+ * scope's own only.
  * Documents whose names match follow the memories. Within a scope (a project,
  * or general memory) only what belongs to it is suggested.
  */
@@ -45,14 +43,11 @@ export default function KnowledgeSearch({
   /** '' everything, 'general' or a project's id. */
   scope?: string;
   onChoose: (node: KnowledgeGraphNode) => void;
-  /** Every saved memory, when only some of them are loaded. */
+  /** Every memory in the scope, when only some of them are loaded. */
   total?: number;
   /** Load every memory so the search covers them all. */
   onSearchAll?: () => void;
-  searchAll?: (
-    query: string,
-    signal: AbortSignal,
-  ) => Promise<EntitySummaryPage>;
+  searchAll?: SavedSearch;
   onOpenSaved?: (memory: MemorySummary) => void;
   onOpenDocument?: (id: string) => void;
 }) {
@@ -66,39 +61,13 @@ export default function KnowledgeSearch({
     window.clearTimeout(closing.current);
     setOpen(true);
   };
-  const [saved, setSaved] = useState<{
-    query: string;
-    items: EntitySummary[];
-  } | null>(null);
   const needle = query.trim();
   const library = Boolean(searchAll && onOpenSaved);
   const documents = useDocumentMatches(needle.length >= 2 ? needle : '', scope);
   const what = knowledgeDocumentsReady
     ? 'Search memories and documents'
     : 'Search memories';
-  useEffect(() => {
-    if (!searchAll || !library || needle.length < 2) return;
-    const abort = new AbortController();
-    const timer = window.setTimeout(() => {
-      searchAll(needle, abort.signal).then(
-        (page) => {
-          if (!abort.signal.aborted)
-            setSaved({
-              query: needle,
-              items: page.availability === 'available' ? page.items : [],
-            });
-        },
-        () => {
-          if (!abort.signal.aborted) setSaved({ query: needle, items: [] });
-        },
-      );
-    }, 250);
-    return () => {
-      abort.abort();
-      window.clearTimeout(timer);
-    };
-  }, [library, needle, searchAll]);
-  const searching = library && needle.length >= 2 && saved?.query !== needle;
+  const saved = useSavedSearch(library ? searchAll : undefined, needle);
   const matches = useMemo<SearchMatch[]>(() => {
     const lowered = needle.toLocaleLowerCase();
     if (!lowered) return [];
@@ -131,21 +100,18 @@ export default function KnowledgeSearch({
           .slice(0, 5)
           .map((document) => ({ kind: 'document', document }))
       : [];
-    if (saved?.query !== needle) return [...found, ...named];
     // The library also matches aliases and tags, and memories not loaded.
     const shown = new Set(local.map((node) => node.id));
     const loaded = new Map(nodes.map((node) => [node.id, node]));
     for (const item of saved.items) {
       if (shown.has(item.id)) continue;
       const node = loaded.get(item.id);
-      // A memory the map doesn't hold can't be placed in a scope.
-      if (node ? !inProject(node, scope) : scope) continue;
       found.push(
         node ? { kind: 'node', node } : { kind: 'saved', memory: item },
       );
     }
     return [...found.slice(0, 10), ...named];
-  }, [documents, needle, nodes, onOpenDocument, saved, scope]);
+  }, [documents, needle, nodes, onOpenDocument, saved.items, scope]);
   const choose = (match: SearchMatch) => {
     if (match.kind === 'node') {
       onChoose(match.node);
@@ -208,8 +174,10 @@ export default function KnowledgeSearch({
       />
       {query && matches.length === 0 && open && (
         <p className="knowledge-search-empty" role="status">
-          {searching ? (
+          {saved.searching ? (
             <>Searching every memory…</>
+          ) : saved.failed ? (
+            SEARCH_FAILED
           ) : !library && onSearchAll && total ? (
             <>
               No match in the {nodes.length} shown.{' '}

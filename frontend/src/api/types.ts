@@ -1004,6 +1004,21 @@ export interface ClientTransport {
     command: string,
     signal?: AbortSignal,
   ): Promise<Wire.DocumentProcessingReceipt>;
+  reviewDocumentKeep?(
+    conversation: string,
+    body: Wire.DocumentKeepReviewRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.DocumentKeepReview>;
+  executeDocumentKeep?(
+    conversation: string,
+    command: Wire.Command,
+    signal?: AbortSignal,
+  ): Promise<Wire.DocumentKeepReceipt>;
+  documentKeepReceipt?(
+    conversation: string,
+    command: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.DocumentKeepReceipt>;
   reviewDocumentUpload?(
     files: Wire.DocumentUploadReviewRequest['files'],
     signal?: AbortSignal,
@@ -1082,9 +1097,11 @@ export interface ClientTransport {
   knowledgeChangeLog?(
     signal?: AbortSignal,
   ): Promise<Wire.KnowledgeMemoryChangePage>;
+  /** `project`: one project's memories, 'general' for those in none, or '' for all. */
   knowledgeGraph?(
     limit?: number,
     signal?: AbortSignal,
+    project?: string,
   ): Promise<Wire.KnowledgeGraphSnapshot>;
   monitorSnapshot?(signal?: AbortSignal): Promise<Wire.MonitorSnapshot>;
   /** Background processes (F1, F6): every one, or one conversation's. */
@@ -2144,6 +2161,7 @@ export interface ClientTransport {
     tier?: string,
     cursor?: string,
     signal?: AbortSignal,
+    project?: string,
   ): Promise<Wire.EntitySummaryPage>;
   /** `project`: one project's documents, 'general' for those in none, or '' for all. */
   savedDocuments?(

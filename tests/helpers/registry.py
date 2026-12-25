@@ -1,7 +1,6 @@
 """Fixture Registry snapshots (a test's mirror holds exactly the records it lists) and typed catalog searches."""
 from __future__ import annotations
 
-import functools
 import json
 from pathlib import Path
 from typing import Any
@@ -41,7 +40,7 @@ def use_directory(monkeypatch: pytest.MonkeyPatch, folder: Path, *extra: dict) -
     monkeypatch.setattr(apps, "_PATH", path)
     for cached in caches:
         cached.cache_clear()
-        monkeypatch.setattr(apps, cached.__name__, functools.cache(cached.__wrapped__))  # Undone with the patch.
+        monkeypatch.setattr(apps, cached.__name__, apps._read_once(cached.__wrapped__))  # Undone with the patch.
 
 
 def search_catalog(owner_id: str = "owner", **fields: Any) -> dict:

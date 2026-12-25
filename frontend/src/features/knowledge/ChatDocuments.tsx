@@ -160,7 +160,7 @@ export function ChatDocumentPicker({ conversation }: { conversation: string }) {
     <KnowledgePicker
       held={new Set(held)}
       heldLabel="In this chat"
-      empty="Knowledge has no documents yet. Add some in Knowledge › Documents."
+      empty="Knowledge has no documents yet. Attach a file and choose Keep in Knowledge, or add some in Knowledge › Documents."
       everything={{
         chosen: Boolean(list?.all),
         onChoose: async () => {

@@ -14,7 +14,6 @@ import {
   Trash2,
 } from 'lucide-react';
 import { clientError } from '../../api/errors';
-import { currentPlace } from '../../api/place';
 import type { DocumentDetail } from '../../api/types';
 import { useRuntime } from '../../runtime';
 import { absoluteTime, relativeTime } from '../../ui/format';
@@ -28,6 +27,7 @@ import {
   listOnlyDocument,
 } from '../knowledge/DocumentsCatalog';
 import { documentFailure } from '../knowledge/document-words';
+import { whereItReads } from '../knowledge/reading-place';
 import './document-page.css';
 
 type Summary = NonNullable<DocumentDetail['document']>;
@@ -65,17 +65,7 @@ const RETRY_MAX_MS = 30_000;
  * where it ran only when Row-Bot knows. The person's own server is named, never called the cloud. */
 export function readWithWords(reader: DocumentDetail['read_with']) {
   if (!reader) return '';
-  const model = modelRefName(reader.model_ref);
-  switch (reader.execution_location) {
-    case 'local':
-      return `Read with ${model} ${currentPlace().on}`;
-    case 'cloud':
-      return `Read with ${model} in the cloud`;
-    case 'remote':
-      return `Read with ${model}${reader.connection ? ` through ${reader.connection}` : ''}`;
-    default:
-      return `Read with ${model}`;
-  }
+  return `Read with ${modelRefName(reader.model_ref)} ${whereItReads(reader)}`.trimEnd();
 }
 
 function fileWords(detail: DocumentDetail) {

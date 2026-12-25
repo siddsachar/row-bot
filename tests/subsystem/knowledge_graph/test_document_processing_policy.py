@@ -1308,7 +1308,9 @@ def test_the_worker_says_which_model_reads_for_the_documents_page(processing, mo
     ("custom_openai_rack", "http://192.168.1.20:8000/v1", "remote", "remote"),
     # Marked local means private, which may be another computer on the network.
     ("custom_openai_rack", "http://nas.local:8000/v1", "local", "remote"),
-    ("custom_openai_rack", "http://127.0.0.1:8000/v1", "remote", "local"),
+    ("custom_openai_rack", "http://127.0.0.1:8000/v1", "local", "local"),
+    # An address here the person marked remote passes documents on.
+    ("custom_openai_rack", "http://127.0.0.1:8000/v1", "remote", "remote"),
     ("a_provider_since_removed", "", "remote", "unknown"),
 ])
 def test_only_a_known_cloud_provider_is_said_to_be_in_the_cloud(provider, base_url, location, where):
