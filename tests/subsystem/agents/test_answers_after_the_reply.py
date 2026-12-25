@@ -6,7 +6,6 @@ checkpoints, projection and turns; the model is scripted.
 from __future__ import annotations
 
 import threading
-import time
 
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
@@ -14,12 +13,10 @@ import pytest
 
 from tests.contracts.client_platform.test_headless_lifecycle import command, platform  # noqa: F401
 from tests.helpers.learning_turns import AgentTurns, ScriptedModel, asks, call, says
+from tests.helpers.turn_workers import CEILING, parent_at_rest, wait_until
 
 pytestmark = pytest.mark.subsystem
 CHAT = "conversation-a"
-# A late answer is a whole agent turn on a thread of its own. Unloaded it shows within 2 s; in a full xdist run of
-# the pull request tier (about 24 workers) the cold first one took over 10 s, so the wait is bounded well above.
-WAIT = 30.0
 
 
 @pytest.fixture
@@ -62,7 +59,7 @@ def chat(platform, monkeypatch):  # noqa: F811
                                  "text": text, "attachment_refs": files,
                                  "model_selection": {"provider_id": "fixture", "model_ref": "fixture/model"}}, revision))
             for handle in platform.registry.active(CHAT):
-                assert handle.producer_done.wait(WAIT)
+                assert handle.producer_done.wait(CEILING)
 
         def helper_ends(self) -> None:
             agent_runs.finish_agent_run(helpers[-1], "completed", summary="Found the music.")
@@ -73,12 +70,7 @@ def chat(platform, monkeypatch):  # noqa: F811
                     for row in platform.projection.snapshot(CHAT)["rows"] if row["role"] != "tool"]
 
         def shows(self, text: str) -> bool:
-            until = time.monotonic() + WAIT
-            while time.monotonic() < until:
-                if ("assistant", text) in self.shown():
-                    return True
-                time.sleep(0.02)
-            return False
+            return wait_until(lambda: ("assistant", text) in self.shown())
 
         def last_turn(self) -> str:
             from row_bot.runtime import admissions
@@ -96,7 +88,7 @@ def chat(platform, monkeypatch):  # noqa: F811
     # helper some tests never end kept its group waiting out the whole bound).
     orchestrator.stop_thread_work(CHAT)
     for group in orchestrator.list_orchestrations(parent_thread_id=CHAT):
-        orchestrator.wait_for_parent(group["id"], timeout=WAIT)
+        parent_at_rest(orchestrator, group["id"])
 
 
 def test_an_open_chat_shows_the_answer_that_comes_when_the_agent_ends(chat):
@@ -123,17 +115,15 @@ def test_a_follow_up_to_the_agents_joins_the_chat_when_it_is_read(chat, monkeypa
 
     def slow(self, *args, **kwargs):
         read.set()
-        assert go_on.wait(10)
+        assert go_on.wait(CEILING)
         return generate(self, *args, **kwargs)
 
     monkeypatch.setattr(ScriptedModel, "_generate", slow)
     chat.platform.execute(owner_id="owner", idempotency_key="follow", target=CHAT, command=command(
         "conversation.steer", "follow", {"text": "Please use a piano", "steering_id": "follow"},
         str(threads.get_thread_composer_context(CHAT)["client_revision"])))
-    assert read.wait(10)
-    until = time.monotonic() + 10
-    while ("user", "Please use a piano") not in chat.shown() and time.monotonic() < until:
-        time.sleep(0.02)
+    assert read.wait(CEILING)
+    wait_until(lambda: ("user", "Please use a piano") in chat.shown())
     assert chat.shown()[-1] == ("user", "Please use a piano")  # Read, so it's in the chat before the answer is.
     assert [item.state for item in orchestrator.read_parent_steering(CHAT).items] == ["consumed"]
     go_on.set()
@@ -155,14 +145,14 @@ def test_a_message_sent_while_the_late_answer_is_written_follows_that_answer(cha
     def slow(self, *args, **kwargs):
         if not writing.is_set():
             writing.set()
-            assert go_on.wait(10)
+            assert go_on.wait(CEILING)
         else:
             while_answering.extend(chat.shown()[3:])
         return generate(self, *args, **kwargs)
 
     monkeypatch.setattr(ScriptedModel, "_generate", slow)
     chat.send("Please use a piano", "second")
-    assert writing.wait(10)
+    assert writing.wait(CEILING)
     chat.send("And keep it short", "third", [notes])
     go_on.set()
     assert chat.shows("Second late answer.")
@@ -200,7 +190,7 @@ def test_a_goal_set_as_a_late_answer_ends_does_not_count_that_answer(chat, monke
 
     monkeypatch.setattr(goals, "_claim_turn", the_person_sets_a_goal_first)
     chat.helper_ends()
-    assert chat.shows("First late answer.") and counted.wait(10)
+    assert chat.shows("First late answer.") and counted.wait(CEILING)
     goal = goals.get_goal(set_goals[0]["id"])
     assert (goal["status"], goal["turns_used"]) == ("active", 0)
 
@@ -242,9 +232,7 @@ def test_a_goal_takes_one_step_at_a_time_when_its_helper_ends(chat, monkeypatch,
         chat.helper_ends()
 
     assert chat.shows("Step three.")
-    until = time.monotonic() + 10
-    while goals.get_goal(goal["id"])["status"] == "active" and time.monotonic() < until:
-        time.sleep(0.02)
+    wait_until(lambda: goals.get_goal(goal["id"])["status"] != "active")
     done = goals.get_goal(goal["id"])
     assert (done["status"], done["turns_used"]) == ("completed", 3)  # Done at its third step, not before.
     assert [text for role, text in chat.shown() if role == "assistant" and text.startswith(("Step", "A step"))] == [
@@ -270,9 +258,7 @@ def test_the_goals_next_step_waits_for_the_helper_of_a_message_that_came_first(c
     chat.helper_ends()
 
     assert chat.shows("The next step.")
-    until = time.monotonic() + 10
-    while goals.get_goal(goal["id"])["status"] == "active" and time.monotonic() < until:
-        time.sleep(0.02)
+    wait_until(lambda: goals.get_goal(goal["id"])["status"] != "active")
     done = goals.get_goal(goal["id"])
     assert (done["status"], done["turns_used"]) == ("completed", 2)
     assert "Take the step that was due" not in str(chat.model.seen)

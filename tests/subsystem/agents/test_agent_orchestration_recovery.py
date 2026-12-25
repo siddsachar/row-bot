@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import pytest
 
+from tests.helpers.turn_workers import parent_at_rest
+
 
 pytestmark = pytest.mark.subsystem
 
@@ -326,7 +328,7 @@ def test_v2_recovery_keeps_inbox_and_resumes_original_parent_only_on_request(
     )
     monkeypatch.setattr(orchestrator, "_schedule_parent_runner", schedule_parent)
     orchestrator.resume_orchestration(orchestration["id"])
-    final = orchestrator.wait_for_parent(orchestration["id"], timeout=2)
+    final = parent_at_rest(orchestrator, orchestration["id"])
 
     assert final["status"] == "completed"
     assert calls == ["parent"]
@@ -405,7 +407,7 @@ def test_v2_foreground_recovery_resumes_terminal_children_with_empty_continuatio
     )
 
     resumed = orchestrator.resume_orchestration(orchestration["id"])
-    final = orchestrator.wait_for_parent(orchestration["id"], timeout=2)
+    final = parent_at_rest(orchestrator, orchestration["id"])
 
     assert resumed["status"] in {"waiting_children", "completed"}
     assert final["status"] == "completed"
@@ -725,7 +727,7 @@ def test_turn_that_fails_while_its_helper_works_hands_the_result_to_the_parent(
     )
     try:
         agent_runs.finish_agent_run("helper", "completed", summary="The notes are fine.")
-        final = orchestrator.wait_for_parent(oid, timeout=2)
+        final = parent_at_rest(orchestrator, oid)
     finally:
         orchestrator.set_test_executors()
 
@@ -786,7 +788,7 @@ def test_failed_parent_wake_with_every_helper_done_asks_for_resume(
     orchestrator.set_test_executors(parent=failing_parent, delivery=lambda *_args: True)
     try:
         agent_runs.finish_agent_run("helper", "completed", summary="The notes are fine.")
-        final = orchestrator.wait_for_parent(oid, timeout=2, minimum_attempts=1)
+        final = parent_at_rest(orchestrator, oid)
     finally:
         orchestrator.set_test_executors()
 
