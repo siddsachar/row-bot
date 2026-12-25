@@ -41,7 +41,8 @@ one chat can run a whole project.
 - **Less is left of a deleted memory** - its words now go from Dream Cycle's history and the memory database too,
   also for memories you deleted before 5.6. After a Forget, that happens once its 30-day Undo copy goes. The log no
   longer names memories, and the backups Row-Bot makes of your memory before a clean-up review or the first Dream
-  Cycle go after 30 days.
+  Cycle go after 30 days. Your own backups and the newest three copies set aside by a restore stay on purpose, and can
+  still hold it.
 - **Where a memory came from** - a memory names the chat, document or import that taught it, and the last five
   times Row-Bot used it.
 - **A clearer Knowledge** - one header holds **Scope**, search and **+ Add**, above four views: **Memories** (graph
