@@ -153,8 +153,8 @@ it('connects only through the app’s own consent sheet, as the catalog names it
     startInstallPlan: vi.fn(() => new Promise(() => {})),
   });
   const card = await screen.findByRole('listitem', { name: 'Notion' });
-  expect(within(card).getByText('by Notion')).toBeVisible();
-  // The card shows before its app's details load; Connect comes with them.
+  // The card shows before its app's details load; who made it and Connect come with them.
+  expect(await within(card).findByText('by Notion')).toBeVisible();
   const connect = await within(card).findByRole('button', { name: 'Connect' });
   await act(async () => fireEvent.click(connect));
   const sheet = await screen.findByRole('dialog', { name: 'Connect Notion' });
