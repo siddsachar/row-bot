@@ -709,16 +709,19 @@ const SETTING_NAMES: Record<string, string> = {
   keep_awake: 'Keep the computer awake',
 };
 
-export function keyArgument(safeInput: string | undefined): string {
+export function keyArgument(
+  safeInput: string | undefined,
+  limit?: number,
+): string {
   const source = (safeInput ?? '').trim();
   if (!source) return '';
   let parsed: unknown;
   try {
     parsed = JSON.parse(source);
   } catch {
-    return clip(source);
+    return clip(source, limit);
   }
-  if (typeof parsed === 'string') return clip(compactUrl(parsed));
+  if (typeof parsed === 'string') return clip(compactUrl(parsed), limit);
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return '';
   const record = parsed as Record<string, unknown>;
   if (typeof record.setting === 'string' && record.setting)
@@ -727,7 +730,7 @@ export function keyArgument(safeInput: string | undefined): string {
   if (typeof record.conversation === 'string' && 'message' in record)
     return /^[\da-f-]{8,}$/i.test(record.conversation.trim())
       ? ''
-      : clip(record.conversation);
+      : clip(record.conversation, limit);
   for (const key of KEY_ARGUMENTS) {
     const value = record[key];
     if (typeof value === 'string' && value.trim())
@@ -737,6 +740,7 @@ export function keyArgument(safeInput: string | undefined): string {
           : key === 'query' || key === 'q'
             ? `“${value.trim()}”`
             : value,
+        limit,
       );
     if (typeof value === 'number') return String(value);
   }
@@ -744,7 +748,7 @@ export function keyArgument(safeInput: string | undefined): string {
     (value): value is string =>
       typeof value === 'string' && Boolean(value.trim()),
   );
-  return strings.length === 1 ? clip(compactUrl(strings[0])) : '';
+  return strings.length === 1 ? clip(compactUrl(strings[0]), limit) : '';
 }
 
 export type ActivitySummary = {
