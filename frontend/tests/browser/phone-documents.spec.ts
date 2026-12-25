@@ -80,9 +80,12 @@ async function library(page: Page, items: ReturnType<typeof saved>[]) {
 /** One document's own page (C2), with a summary, sections and a fact. */
 async function documentPage(page: Page, item: ReturnType<typeof saved>) {
   const part = (items: object[]) => ({
+    schema_version: 1,
+    revision: 'a'.repeat(64),
     items,
     total: items.length,
     next_cursor: null,
+    availability: 'available',
   });
   await page.route(`**/api/v1/knowledge/documents/${item.id}*`, (route) =>
     route.fulfill({
@@ -94,7 +97,11 @@ async function documentPage(page: Page, item: ReturnType<typeof saved>) {
         size_bytes: 482_000,
         created_at: '2026-01-01T09:00:00+00:00',
         completed_at: '2026-01-01T09:04:00+00:00',
-        read_with: null,
+        read_with: {
+          model_ref: 'ollama:qwen3.8:27b',
+          provider_id: 'ollama',
+          execution_location: 'local',
+        },
         summary_id: 'summary-1',
         summary:
           'How the allotments are run: plots, watering, sheds and the yearly seed swap.',
