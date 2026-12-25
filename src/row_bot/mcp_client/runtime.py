@@ -125,8 +125,12 @@ class McpServerStatus:
     # When the server offers more tools than Row-Bot reads (_list_pages' bounds): how many it read.
     tools_more: int = 0
     title: str = ""  # What the server calls itself, cleaned; only ever a name to show.
+    start_problem: str = ""  # Why its last start ended, when Row-Bot knows (START_PROBLEMS).
 
 
+# Its files aren't as reviewed; one couldn't be read; checking them took too long; the person stopped it; it
+# didn't answer in time.
+START_PROBLEMS = {"files_changed", "files_unreadable", "check_too_long", "check_stopped", "no_answer"}
 _loop: asyncio.AbstractEventLoop | None = None
 _thread: threading.Thread | None = None
 _runtime_lock = threading.RLock()
@@ -196,7 +200,18 @@ def _failure(exc: BaseException) -> str:
         current = pending.pop(0)
         parts.append(str(current) if current is exc else type(current).__name__ + ": " + str(current))
         pending += list(getattr(current, "exceptions", ()))
-    return " | ".join(parts)[:2000]
+    return " | ".join(parts)[:2000] or ("It didn't answer in time" if isinstance(exc, TimeoutError) else type(exc).__name__)
+
+
+def _start_problem(exc: BaseException) -> str:
+    """Which of START_PROBLEMS ended a start, or "" for any other error."""
+    from row_bot.mcp_client import package_check
+    code = str(exc) if isinstance(exc, ValueError) else ""
+    if isinstance(exc, TimeoutError):
+        return "no_answer"
+    if code == package_check.CHANGED or code.startswith("package_") or code == "unsafe_package_path":
+        return "files_changed"
+    return {package_check.UNREADABLE: "files_unreadable", package_check.TOO_LONG: "check_too_long"}.get(code, "")
 
 
 def _get_effective_config() -> dict[str, Any]:
@@ -823,6 +838,8 @@ class McpServerRuntime:
         self._child_pid: int | None = None  # The local program this connection started, if any.
         self._exit_error: Exception | None = None  # How the connection ended, when it ended with an error.
         self._ending, self._ended = asyncio.Event(), asyncio.Event()  # Its session is over; its close has finished.
+        self.checking: tuple[int, int] | None = None  # While its files are checked: how many of how many are done.
+        self._answer_limit: asyncio.Timeout | None = None  # How long it may take to start and answer.
 
     def _confirm_release(self) -> bool:
         """Persist exact completion before forgetting a client-owned transport."""
@@ -874,9 +891,10 @@ class McpServerRuntime:
             if not sdk_available():
                 self._status(status="failed" if _sdk_failure else "dependency_missing", last_error=sdk_problem())
                 return
-            self._status(status="connecting", enabled=True, transport=self.cfg.get("transport", "stdio"), last_error="")
+            self._status(status="connecting", enabled=True, transport=self.cfg.get("transport", "stdio"), last_error="",
+                         start_problem="")
             self._forget_stderr()
-            async with asyncio.timeout(float(self.cfg.get("connect_timeout", 30))):
+            async with asyncio.timeout(float(self.cfg.get("connect_timeout", 30))) as self._answer_limit:
                 self._validate_launch()
                 await self._connect()
                 self._validate_launch()
@@ -891,9 +909,9 @@ class McpServerRuntime:
             self._status(status="dependency_missing", last_error=redact(str(exc), self._redact))
             log_event("mcp.server.dependency_missing", level=logging.WARNING, server=self.name, error=redact(str(exc), self._redact))
         except Exception as exc:
-            self._status(status="failed", last_error=redact(_failure(exc), self._redact))
+            self._status(status="failed", last_error=redact(_failure(exc), self._redact), start_problem=_start_problem(exc))
             await self._keep_stderr()
-            log_event("mcp.server.failed", level=logging.WARNING, server=self.name, error=redact(str(exc), self._redact),
+            log_event("mcp.server.failed", level=logging.WARNING, server=self.name, error=redact(_failure(exc), self._redact),
                       traceback=redact(traceback.format_exc(), self._redact))
         finally:
             try:
@@ -906,6 +924,52 @@ class McpServerRuntime:
                     _servers.pop(self.name, None)
             self._finished.set()
             self._ready.set()
+
+    async def _check_files(self) -> None:
+        """Read a reviewed package's files again, as the last thing before its program starts: only the right to
+        start is looked at after it. It runs on threads of its own, so other apps go on meanwhile, and its time isn't
+        the program's: that one still has all of its time to answer. When it is stopped, the few reads under way
+        end first, so that the folder can be deleted."""
+        from row_bot.mcp_client import package_check, packages
+        ends, over = time.monotonic() + package_check.LIMIT, threading.Event()
+
+        def check() -> None:
+            if over.is_set() or self._stop_requested.is_set():
+                raise package_check.Stopped
+            if time.monotonic() > ends:
+                raise ValueError(package_check.TOO_LONG)
+
+        def progress(done: int, total: int) -> None:
+            self.checking = done, total
+
+        def work() -> float:
+            packages.check_launch(self.cfg, check=check, progress=progress)
+            return time.monotonic()
+        loop, limit = asyncio.get_running_loop(), self._answer_limit
+        if limit is not None:
+            limit.reschedule(None)
+        self.checking = 0, 0
+        try:
+            while True:
+                checked = asyncio.wrap_future(package_check.apart(work))
+                try:
+                    await asyncio.wait({checked})
+                except asyncio.CancelledError:
+                    over.set()
+                    await asyncio.wait({checked}, timeout=2)
+                    if checked.done():
+                        checked.exception()
+                    raise
+                try:
+                    finished = checked.result()
+                except package_check.Stopped:
+                    raise asyncio.CancelledError from None
+                if time.monotonic() - finished < 0.5:  # Held up on the way back, it is out of date: check again.
+                    break
+        finally:
+            self.checking = None
+            if limit is not None and not limit.expired():
+                limit.reschedule(loop.time() + float(self.cfg.get("connect_timeout", 30)))
 
     async def _connect(self) -> None:
         from row_bot.mcp_client.auth import transport_options
@@ -952,7 +1016,7 @@ class McpServerRuntime:
                 # A locked package runs from its reviewed private folder; it is never fetched now.
                 from row_bot.mcp_client import packages
                 if packages.kind(self.cfg):
-                    package_launch = packages.resolve_launch(self.cfg, args=packages.arguments(launch_cfg))
+                    package_launch = packages.launch_command(self.cfg, args=packages.arguments(launch_cfg))
             if package_launch:
                 command, args = package_launch
                 env = packages.launch_environment(self.cfg, env)
@@ -982,11 +1046,14 @@ class McpServerRuntime:
             self._stderr = _StderrTail()
             self.exit_stack.callback(self._stderr.release)
             try:
+                if package_launch:
+                    await self._check_files()
+                    self._validate_launch()
                 read_stream, write_stream = await self.exit_stack.enter_async_context(
                     stdio_client(params, errlog=self._stderr.stream))
             finally:
                 _spawning.reset(spawning)
-            self._stderr.release()
+                self._stderr.release()
         elif transport in {"streamable_http", "http", "streamable-http"}:
             if streamablehttp_client is None:
                 raise RuntimeError("MCP Streamable HTTP transport is unavailable")
@@ -1429,6 +1496,22 @@ def stop_server_owned(name: str, expected_runtime_id: str, *, wait_seconds: floa
             "session_quiesced": quiesced, "receipt_confirmed": runtime._release_confirmed}
 
 
+def stop_start_owned(name: str, expected_runtime_id: str) -> bool:
+    """End one start that isn't up yet, because the person said so; a connection that opened meanwhile is left as it
+    is. The app then waits for them, as one that failed does, and doesn't start again by itself."""
+    with _runtime_lock:
+        runtime = _servers.get(name)
+        if (runtime is None or runtime.runtime_id != expected_runtime_id or runtime._connected_admitted
+                or runtime._finished.is_set()):
+            return False
+    stopped = stop_server_owned(name, expected_runtime_id)["state"] == "stopped"
+    if stopped and not getattr(runtime, "_temporary_setup", False):
+        with _runtime_lock:
+            if name not in _servers:
+                _update_status(name, status="failed", last_error="Stopped before it started", start_problem="check_stopped")
+    return stopped
+
+
 def get_server_lifecycle(name: str, *, expected_runtime_id: str | None = None) -> dict[str, Any]:
     """Passive exact-owner metadata; absence alone does not prove prior cleanup."""
     with _runtime_lock:
@@ -1513,6 +1596,8 @@ def shutdown() -> None:
     global _loop, _thread
     with _runtime_lock:
         names = list(_servers)
+        for runtime in _servers.values():
+            runtime._stop_requested.set()  # Every start under way ends now, not one after another.
     for name in names:
         stop_server(name)
     with _runtime_lock:
@@ -1550,7 +1635,8 @@ async def probe_server_async(name: str, server_cfg: dict[str, Any], *,
     outcome, cancelled = None, False
     try:
         runtime._forget_stderr()
-        async with asyncio.timeout(float(server_cfg.get("connect_timeout", 30))):
+        runtime._status(start_problem="")
+        async with asyncio.timeout(float(server_cfg.get("connect_timeout", 30))) as runtime._answer_limit:
             runtime._validate_launch()
             await runtime._connect()
             runtime._validate_launch()
@@ -1570,7 +1656,8 @@ async def probe_server_async(name: str, server_cfg: dict[str, Any], *,
             raise
         cancelled = True  # The SDK cancels this task when its connection fails; closing says how.
     except Exception as exc:
-        outcome = {"ok": False, "error": redact(str(exc), getattr(runtime, "_redact", ())), "tools": []}
+        outcome = {"ok": False, "error": redact(_failure(exc), getattr(runtime, "_redact", ())), "tools": []}
+        runtime._status(start_problem=_start_problem(exc))
         await runtime._keep_stderr()
     finally:
         await runtime.close()
@@ -2191,6 +2278,8 @@ def get_passive_server_statuses(names: tuple[str, ...]) -> dict[str, dict[str, A
                                  if type(changed) is dict else {},
                 "tools_more": more if type(more := getattr(status, "tools_more", 0)) is int and 0 < more <= 10000 else 0,
                 "title": server_title(getattr(status, "title", "")),
+                "checking": getattr(_servers.get(name), "checking", None),
+                "start_problem": problem if (problem := getattr(status, "start_problem", "")) in START_PROBLEMS else "",
             }
         return result
 

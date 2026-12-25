@@ -5,7 +5,8 @@ src/row_bot/version.py and installer/row_bot_setup.iss, and refuses the commit
 unless a `CI / ci-ok` check on it succeeded. It then reports, as
 `nightly_green=true|false` in $GITHUB_OUTPUT, whether a nightly run already
 passed on that commit, so release.yml runs the nightly suite only when none has.
-The weekly run of the same workflow skips the full suite, so it doesn't count.
+A run that left a part out doesn't count: the weekly one, and one started by hand
+without some of its parts.
 A nightly run still going on that commit (dispatched with the release) is waited
 for, up to --nightly-wait minutes, instead of starting a second one beside it.
 
@@ -61,12 +62,18 @@ NIGHTLY_POLL_SECONDS = 60
 NIGHTLY_WAIT_MINUTES = 150
 
 
-def _ran_the_full_suite(run_id: object, repository: str) -> bool:
-    """Whether every shard of nightly.yml's full suite passed in the run. A skipped job doesn't fail a run, so the
-    weekly run, which skips the suite, succeeds without it."""
+#: How the names of nightly.yml's jobs start, for each part a release needs.
+NIGHTLY_PARTS = ("Full suite (ubuntu", "Full suite (windows", "Full suite (macos", "Browser nightly set",
+                 "Linux package / verify-linux")
+
+
+def _ran_every_part(run_id: object, repository: str) -> bool:
+    """Whether each part of the nightly ran in the run, and passed. A skipped job doesn't fail a run, so the weekly
+    run, or one started by hand without some parts, succeeds without them."""
     found = _gh("api", f"repos/{repository}/actions/runs/{run_id}/jobs?per_page=100") or {}
-    suite = [job.get("conclusion") for job in found.get("jobs", []) if str(job.get("name")).startswith("Full suite (")]
-    return bool(suite) and all(conclusion == "success" for conclusion in suite)
+    ended = [(str(job.get("name")), job.get("conclusion")) for job in found.get("jobs", [])]
+    parts = [[conclusion for name, conclusion in ended if name.startswith(part)] for part in NIGHTLY_PARTS]
+    return all(part and set(part) == {"success"} for part in parts)
 
 
 def nightly_passed(sha: str, repository: str, *, wait_minutes: int) -> bool:
@@ -77,7 +84,7 @@ def nightly_passed(sha: str, repository: str, *, wait_minutes: int) -> bool:
         runs = _gh("run", "list", "--workflow", "nightly.yml", "--commit", sha,
                    "--json", "databaseId,status,conclusion", "--limit", "20") or []
         if any(run.get("status") == "completed" and run.get("conclusion") == "success"
-               and _ran_the_full_suite(run.get("databaseId"), repository) for run in runs):
+               and _ran_every_part(run.get("databaseId"), repository) for run in runs):
             return True
         going = [run for run in runs if run.get("status") != "completed"]
         if not going or polls * NIGHTLY_POLL_SECONDS >= wait_minutes * 60:

@@ -421,6 +421,7 @@ function Detail({
   const [settling, setSettling] = useState(false);
   // Retry checked the last change again and it hasn't finished yet: say so, rather than look unchanged.
   const [still, setStill] = useState(false);
+  const [stopping, setStopping] = useState(false);
   const load = useCallback(
     (signal?: AbortSignal) =>
       controller.integrationDetail({ item_id: itemId, revision }, signal).then(
@@ -450,6 +451,30 @@ function Detail({
       setError(clientError(cause).message);
     } finally {
       setSettling(false);
+    }
+  };
+  // Row-Bot is starting it (when it opens, say) and checks its files first: how far it is, kept up to date.
+  const checking = detail?.entry.blockers.find(
+    (b) => b.code === 'checking_files',
+  )?.message;
+  useEffect(() => {
+    if (!checking) return;
+    const abort = new AbortController();
+    const timer = setInterval(() => void load(abort.signal), 1000);
+    return () => {
+      clearInterval(timer);
+      abort.abort();
+    };
+  }, [Boolean(checking), load]); // eslint-disable-line react-hooks/exhaustive-deps
+  const stopChecking = async () => {
+    setStopping(true);
+    try {
+      setDetail(await controller.stopIntegration({ item_id: itemId }));
+      setError('');
+    } catch (cause) {
+      setError(clientError(cause).message);
+    } finally {
+      setStopping(false);
     }
   };
   useEffect(() => {
@@ -738,7 +763,15 @@ function Detail({
           }
         />
       )}
-      {recovering && !control.plan && !unconfirmed && (
+      {checking && !control.plan && (
+        <div className="app-banner" role="status" aria-live="off">
+          <span>{checking}</span>
+          <Button disabled={stopping} onClick={() => void stopChecking()}>
+            {stopping ? 'Stopping…' : 'Stop'}
+          </Button>
+        </div>
+      )}
+      {recovering && !checking && !control.plan && !unconfirmed && (
         <div className="app-banner" role="status">
           <span>
             {still

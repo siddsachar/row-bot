@@ -240,6 +240,10 @@ export interface ClientTransport {
     body: Wire.IntegrationSettleRequest,
     signal?: AbortSignal,
   ): Promise<Wire.IntegrationDetail>;
+  stopIntegration?(
+    body: Wire.IntegrationSettleRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.IntegrationDetail>;
   uploadIntegration?(
     file: Blob,
     name: string,
