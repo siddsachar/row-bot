@@ -1618,6 +1618,13 @@ export class ClientController {
     this.transcriptCursor = undefined;
     this.earlierCursor = undefined;
     this.transcriptRequest = false;
+    const { signal } = this.selection;
+    // Asked before the screens hear of it: drawing the change took longer than
+    // sending this, and the answer is what the person waits for.
+    const opening =
+      this.state.handshake && this.transport.openConversation
+        ? (async () => this.transport.openConversation!(id, signal))()
+        : null;
     this.update({
       selectedConversationId: id,
       deletedConversationId: null,
@@ -1639,10 +1646,10 @@ export class ClientController {
     // What was typed and saved while the chat opens is newer than the draft read here.
     const draftBefore = this.draftRevisions.get(id);
     try {
-      const opened = this.transport.openConversation
+      const opened = opening
         ? validateWire<import('./types').ConversationOpenView>(
             'ConversationOpenView',
-            await this.transport.openConversation(id, this.selection.signal),
+            await opening,
           )
         : null;
       const [conversation, page, workspace, draft] = opened

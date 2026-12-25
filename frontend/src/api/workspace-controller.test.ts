@@ -103,6 +103,42 @@ it.each([false, true])(
   },
 );
 
+it('asks for the picked chat before the screens hear of it, and once', async () => {
+  class OpenTransport extends DraftTransport {
+    openConversation = vi.fn(
+      async (id: string): Promise<ConversationOpenView> => ({
+        conversation: await super.getConversation(id),
+        history: await super.getTranscript(id),
+        workspace: {
+          conversation_id: id,
+          revision: '0',
+          controls: {},
+          profiles: [],
+          resources: [],
+          actions: [],
+        },
+        draft: await this.draft(id),
+      }),
+    );
+  }
+  const transport = new OpenTransport();
+  const controller = new ClientController(transport, () => 1);
+  clients.push(controller);
+  await controller.start();
+  const askedWhenTold: number[] = [];
+  controller.subscribe(() => {
+    if (controller.getSnapshot().loadingConversation)
+      askedWhenTold.push(transport.openConversation.mock.calls.length);
+  });
+  const opened = controller.showConversation('conversation-a');
+  // The route's own turn comes after the tap: nothing is asked again.
+  void controller.showConversation('conversation-a');
+  await opened;
+  expect(askedWhenTold[0]).toBe(1);
+  expect(transport.openConversation).toHaveBeenCalledTimes(1);
+  expect(controller.getSnapshot().conversation?.id).toBe('conversation-a');
+});
+
 it('adopts a newer saved server draft on return when local text is clean', async () => {
   const { transport, controller } = await start();
   controller.setDraft('conversation-a', {

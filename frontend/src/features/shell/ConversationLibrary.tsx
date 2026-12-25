@@ -1,12 +1,18 @@
 import {
   Fragment,
   type MouseEvent as ReactMouseEvent,
+  useDeferredValue,
   useEffect,
   useId,
   useRef,
   useState,
 } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import {
+  Link,
+  useLocation,
+  useNavigate,
+  useSearchParams,
+} from 'react-router-dom';
 import {
   ChevronLeft,
   ChevronRight,
@@ -58,6 +64,7 @@ import ConversationActions, {
 } from '../settings/ConversationActions';
 import { ConversationGlyph } from './ConversationGlyph';
 import { deleteWithUndo, useDeletingConversations } from './delete-with-undo';
+import { listPlace, useListPlace } from './list-place';
 import { useLongPress } from './long-press';
 import {
   CONVERSATION_TYPES,
@@ -87,6 +94,8 @@ type PendingRecovery = {
 };
 
 const PAGE_SIZE = 100;
+/** The rows a screen shows at once, and some more: drawn first, the others of the page right after. */
+const FIRST_ROWS = { phone: 20, computer: 40 };
 /**
  * A helper's own thread is reached from the chat that started it, as in the
  * sidebar (U12); one whose chat is gone stays listed so it can be found.
@@ -392,9 +401,13 @@ export default function ConversationLibrary({
   const [whole, setWhole] = useState(known.whole);
   const [error, setError] = useState('');
   const [fresh, setFresh] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
-  const [filter, setFilter] = useState<ConversationType>('all');
-  const [page, setPage] = useState(0);
+  // From the first picture on, as the list is read when it opens: a line to refresh it would move the rows.
+  const [refreshing, setRefreshing] = useState(true);
+  // Back returns to where this visit was left.
+  const visit = useLocation().key;
+  const [left] = useState(() => listPlace<ConversationType>(visit));
+  const [filter, setFilter] = useState<ConversationType>(left?.filter ?? 'all');
+  const [page, setPage] = useState(left?.page ?? 0);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState<'' | 'delete' | 'bulk'>('');
   const [completed, setCompleted] = useState(0);
@@ -520,6 +533,15 @@ export default function ConversationLibrary({
     now,
   );
   const visible = matching.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+  // A full page of rows takes a phone longer to draw than anything else here, and one screen of it
+  // shows. Search, selection and counts go by every chat, drawn or not.
+  const [firstRows] = useState(() =>
+    Math.max(FIRST_ROWS[phone ? 'phone' : 'computer'], (left?.rows ?? 0) + 5),
+  );
+  const everyRow = useDeferredValue(true, false);
+  const drawn = everyRow ? visible : visible.slice(0, firstRows);
+  const list = useRef<HTMLDivElement>(null);
+  useListPlace(list, visit, { filter, page, rows: drawn.length }, left);
   const selectedRows = (rows ?? []).filter((row) => selected.has(row.id));
   const allSelected =
     matching.length > 0 && matching.every((row) => selected.has(row.id));
@@ -1477,10 +1499,11 @@ export default function ConversationLibrary({
             <p>Nothing in this filter.</p>
           ) : (
             <div
+              ref={list}
               className={phone ? 'phone-chat-list' : 'library-list'}
               data-selecting={showBar || undefined}
             >
-              {groupConversations(visible, now).map((group) => (
+              {groupConversations(drawn, now).map((group) => (
                 <Fragment key={group.id}>
                   <h2 id={`${headingId}-${group.id}`} className="library-group">
                     {group.label}

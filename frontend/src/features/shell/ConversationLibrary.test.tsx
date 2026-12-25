@@ -8,6 +8,8 @@ import {
   within,
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { createRoot } from 'react-dom/client';
+import type { ReactElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import { ClientController } from '../../api/controller';
@@ -29,12 +31,13 @@ afterEach(() => {
 function renderLibrary(
   controller: ClientController,
   initialSelectedId?: string,
+  draw: (element: ReactElement) => unknown = render,
 ) {
   const platform = createFakePlatform({
     save: { status: 'ok', value: { kind: 'file' } },
   });
   const save = vi.spyOn(platform, 'save');
-  render(
+  draw(
     <MemoryRouter>
       <RuntimeContext.Provider value={{ controller, platform }}>
         <OverlayProvider>
@@ -312,6 +315,38 @@ it('keeps no mark of work, no deleted chat, and nothing at all once the sign-in 
   });
   await controller.loadMoreConversations(true).catch(() => undefined);
   expect(controller.listedLibrary().rows).toEqual([]);
+});
+
+it('draws the rows a screen shows first, then the rest of the page', async () => {
+  const transport = new FixtureTransport({ conversationCount: 120 });
+  const controller = new ClientController(transport, () => 1);
+  clients.push(controller);
+  await controller.start();
+  await controller.readConversationLibrary();
+  const drawn: number[] = [];
+  const watcher = new MutationObserver(() =>
+    drawn.push(document.querySelectorAll('.library-row-link').length),
+  );
+  watcher.observe(document.body, { childList: true, subtree: true });
+  // As in a browser: React draws in its own time, not all at once for a test.
+  const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const acting = env.IS_REACT_ACT_ENVIRONMENT;
+  env.IS_REACT_ACT_ENVIRONMENT = false;
+  const page = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(page);
+  try {
+    renderLibrary(controller, undefined, (element) => root.render(element));
+    await vi.waitFor(() => expect(drawn.at(-1)).toBe(100));
+    expect(drawn.find(Boolean)).toBe(40);
+    await vi.waitFor(() =>
+      expect(page).toHaveTextContent('120 conversations · newest first'),
+    );
+  } finally {
+    watcher.disconnect();
+    root.unmount();
+    page.remove();
+    env.IS_REACT_ACT_ENVIRONMENT = acting;
+  }
 });
 
 it('reads a large library in the server’s largest pages, not fifty at a time', async () => {
