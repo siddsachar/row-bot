@@ -9,8 +9,10 @@ import {
   MoreHorizontal,
   Palette,
   Play,
+  Trash2,
 } from 'lucide-react';
 import type {
+  DeletedChatFile,
   OutputVersionView,
   OutputView,
   ResourceView,
@@ -26,11 +28,14 @@ import {
   type MenuAction,
 } from '../../ui/primitives';
 import { ATTACHMENT_LIMITS } from './attachment-limits';
+import { DeletedFileRow } from './DeletedFile';
+import { useDeleteFile } from './deleted-files';
 import { openMediaViewer } from './MediaPreview';
 import {
   OUTPUT_ICONS,
   ROLE_WORDS,
   outputTitles,
+  partsWords,
   useOutputs,
   versionWords,
   voiceLineOf,
@@ -38,6 +43,7 @@ import {
 
 /** Newest first; the rest fold under "Show all" (two rows of three). */
 const FOLDED = 6;
+const NONE: DeletedChatFile[] = [];
 
 /**
  * A small server thumbnail: a picture's, or a video's frame half a second in
@@ -118,7 +124,12 @@ function Tiles({
       {outputs.map((output) => {
         const title = titleOf(output);
         const version = versionWords(output);
-        const hint = [output.file_name, version, ROLE_WORDS[output.role]]
+        const hint = [
+          output.file_name,
+          version,
+          partsWords(output),
+          ROLE_WORDS[output.role],
+        ]
           .filter(Boolean)
           .join(' · ');
         return (
@@ -139,6 +150,7 @@ function Tiles({
                     mime: output.mime_type,
                     name: versionName(title, output, output),
                     size: output.size,
+                    laterParts: output.later_parts,
                   })
                 }
               >
@@ -191,6 +203,7 @@ export default function ContextOutputs({
   conversationRevision,
   outputs,
   workingCount,
+  deleted = NONE,
   refresh,
   resources,
   onUseOutputInCode,
@@ -199,13 +212,20 @@ export default function ContextOutputs({
   conversationRevision: string;
   outputs: OutputView[];
   workingCount: number;
+  /** Files deleted from this chat that can still be brought back. */
+  deleted?: DeletedChatFile[];
   /** Changes when the conversation may have made something new. */
   refresh: string;
   resources: ResourceView[];
-  onUseOutputInCode?: (output: { reference: string; mime: string }) => void;
+  onUseOutputInCode?: (output: {
+    reference: string;
+    mime: string;
+    laterParts?: readonly string[];
+  }) => void;
 }) {
   const { controller, artifactDesignSessions } = useRuntime();
   const overlay = useOverlay();
+  const deleteFile = useDeleteFile();
   const [expanded, setExpanded] = useState(false);
   const [showWorking, setShowWorking] = useState(false);
   const [busy, setBusy] = useState('');
@@ -237,15 +257,24 @@ export default function ContextOutputs({
     setError('');
     setSaved('');
     try {
-      const receipt = await controller.intent(
-        conversationId,
-        'media.save',
-        { media_ref: output.ref },
-        conversationRevision,
+      const files = [output.ref, ...(output.later_parts ?? [])];
+      let first = '';
+      for (const media_ref of files) {
+        const receipt = await controller.intent(
+          conversationId,
+          'media.save',
+          { media_ref },
+          conversationRevision,
+        );
+        if (receipt.status !== 'completed' || !receipt.saved_name)
+          throw new Error('media_save_uncertain');
+        first ||= receipt.saved_name;
+      }
+      setSaved(
+        files.length > 1
+          ? `Saved to your workspace: ${files.length} parts, from ${first}`
+          : `Saved to your workspace as ${first}`,
       );
-      if (receipt.status !== 'completed' || !receipt.saved_name)
-        throw new Error('media_save_uncertain');
-      setSaved(receipt.saved_name);
     } catch (cause) {
       setError(clientError(cause).message);
     } finally {
@@ -310,6 +339,9 @@ export default function ContextOutputs({
                 onUseOutputInCode({
                   reference: output.ref,
                   mime: output.mime_type,
+                  ...(output.later_parts?.length
+                    ? { laterParts: output.later_parts }
+                    : {}),
                 }),
             },
           ]
@@ -318,6 +350,9 @@ export default function ContextOutputs({
         ? designs.map((design) => ({
             label:
               designs.length === 1 ? 'Add to design' : `Add to ${design.title}`,
+            ...(output.later_parts?.length
+              ? { description: `Part 1 of ${output.later_parts.length + 1}` }
+              : {}),
             icon: <Palette size={16} />,
             disabled: Boolean(busy),
             onSelect: () => void addToDesign(output, design),
@@ -339,6 +374,14 @@ export default function ContextOutputs({
               }),
           }))
         : []),
+      {
+        label: 'Delete…',
+        icon: <Trash2 size={16} />,
+        danger: true,
+        separatorBefore: true,
+        onSelect: (opener) =>
+          void deleteFile(output, title, { returnFocusTo: opener }),
+      },
     ];
   }
 
@@ -389,9 +432,16 @@ export default function ContextOutputs({
           {working.error}
         </p>
       )}
+      {deleted.length > 0 && (
+        <ul className="context-output-deletions" aria-label="Deleted files">
+          {deleted.map((file) => (
+            <DeletedFileRow key={file.hold_id} file={file} />
+          ))}
+        </ul>
+      )}
       {saved && (
         <p className="context-output-note" role="status">
-          Saved to your workspace as {saved}
+          {saved}
         </p>
       )}
       {error && (

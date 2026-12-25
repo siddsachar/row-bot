@@ -17,6 +17,7 @@ import re
 import sqlite3
 import threading
 import time
+from collections.abc import Iterable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
@@ -128,20 +129,32 @@ def _chat_files(folder: Path, changed: int) -> list[tuple[float, dict[str, Any]]
     return listed
 
 
-# Each chat folder's outputs, kept with the listing they were grouped from (``_group``).
-_GROUPED: dict[str, tuple[list, list[tuple[float, dict[str, Any]]]]] = {}
+# A chat's recordings saved in several files, each as its parts' references in order (``recordings.in_parts``).
+_Parts = tuple[tuple[str, ...], ...]
+# Each chat folder's outputs, kept with the listing and the recordings they were grouped from (``_group``).
+_GROUPED: dict[str, tuple[list, _Parts, list[tuple[float, dict[str, Any]]]]] = {}
 
 
-def _chat_outputs(folder: Path, changed: int) -> list[tuple[float, dict[str, Any]]]:
-    """A chat's outputs, newest first, grouped again only when its listing is read again."""
+def _chat_outputs(folder: Path, changed: int, parts: _Parts) -> list[tuple[float, dict[str, Any]]]:
+    """A chat's outputs, newest first, grouped again only when its listing is read again or a recording saved."""
     listed = _chat_files(folder, changed)
     kept = _GROUPED.get(str(folder))
-    if kept and kept[0] is listed:
-        return kept[1]
-    grouped = _group(folder.name, listed)
+    if kept and kept[0] is listed and kept[1] == parts:
+        return kept[2]
+    grouped = [(at, output) for at, output, _files in _group(folder.name, listed, parts)]
     if _LISTED.get(str(folder), (0, None))[1] is listed:
-        _GROUPED[str(folder)] = (listed, grouped)
+        _GROUPED[str(folder)] = (listed, parts, grouped)
     return grouped
+
+
+def _joined(listed: list[tuple[float, dict[str, Any]]], parts: _Parts) -> tuple[dict[str, list[dict[str, Any]]], set[str]]:
+    """A long recording's first file with the later parts listed after it, and all those later parts: together
+    they are one item."""
+    if not parts:
+        return {}, set()
+    here = {entry["ref"]: entry for _at, entry in listed}
+    joined = {first: [here[ref] for ref in later if ref in here] for first, *later in parts if first in here}
+    return joined, {entry["ref"] for later in joined.values() for entry in later}
 
 
 def _folders(conversation_id: str = "") -> tuple[list[tuple[int, Path]], dict[str, str]]:
@@ -181,8 +194,10 @@ def _stamp(at: float) -> str:
 
 def items(*, query: str = "", kind: str = "", limit: int = 200) -> list[dict[str, Any]]:
     """Media across chats, newest first: each item's reference, name, kind, size, chat and tags."""
+    from row_bot import recordings
+
     folders, titles = _folders()
-    tagged = _tags()
+    tagged, parts = _tags(), recordings.in_parts()
     words = [word for word in query.casefold().split() if word]
     found: list[tuple[float, dict[str, Any]]] = []
     for changed, folder in folders:
@@ -195,17 +210,19 @@ def items(*, query: str = "", kind: str = "", limit: int = 200) -> list[dict[str
             listed = _chat_files(folder, changed)
         except Exception:
             continue
+        joined, later = _joined(listed, parts.get(chat, ()))
         for at, entry in listed:
             item_kind = KINDS.get(entry["mime_type"])
-            if item_kind is None or (kind and item_kind != kind):
+            if item_kind is None or (kind and item_kind != kind) or entry["ref"] in later:
                 continue
+            whole = [entry, *joined.get(entry["ref"], ())]
             tags = tagged.get(entry["ref"], [])
             text = " ".join([entry["name"], titles[chat], *tags]).casefold()
             if words and not all(word in text for word in words):
                 continue
             found.append((at, {"ref": entry["ref"], "name": entry["name"], "kind": item_kind,
-                               "mime_type": entry["mime_type"], "size": entry["size"], "added_at": _stamp(at),
-                               "conversation_id": chat,
+                               "mime_type": entry["mime_type"], "size": sum(part["size"] for part in whole),
+                               "parts": len(whole), "added_at": _stamp(at), "conversation_id": chat,
                                "conversation_title": titles[chat] or "Untitled conversation", "tags": tags}))
     found.sort(key=lambda pair: pair[0], reverse=True)
     return [item for _, item in found[:limit]]
@@ -258,21 +275,26 @@ def _version(at: float, entry: dict[str, Any], role: str) -> dict[str, Any]:
             "created_at": _stamp(at)}
 
 
-def _group(chat: str, listed: list[tuple[float, dict[str, Any]]]) -> list[tuple[float, dict[str, Any]]]:
-    """A chat's files as outputs, each with its newest file's time, newest first.
+def _group(chat: str, listed: list[tuple[float, dict[str, Any]]], parts: _Parts = ()
+           ) -> list[tuple[float, dict[str, Any], list[dict[str, Any]]]]:
+    """A chat's files as outputs, each with its newest file's time and its files, newest first.
 
     The versions of an output share its output and its name. A made output (a version final or draft) shows
     its final, else its latest draft, with those versions inside; its working files (review sheets, frames,
-    checks) are counted. A working file of nothing made, and each file the person added, is one of its own.
+    checks) are counted. A working file of nothing made, and each file the person added, is one of its own. A
+    long recording is one output with its later parts (*parts*).
     """
     from row_bot.media_sources import output_name
 
     names = {entry["name"].casefold() for _, entry in listed}
+    joined, later = _joined(listed, parts)
     groups: dict[tuple[str, str], list[tuple[float, dict[str, Any], str]]] = {}
     for at, entry in listed:
+        if entry["ref"] in later:
+            continue
         output_id = (entry["output_id"] if entry["role"] else "") or entry["ref"]
         groups.setdefault((output_id, entry["name"].casefold()), []).append((at, entry, _role(entry, names)))
-    outputs: list[tuple[str, float, dict[str, Any]]] = []
+    outputs: list[tuple[str, float, dict[str, Any], list[dict[str, Any]]]] = []
     made: dict[str, dict[str, Any]] = {}
     for (output_id, name), members in groups.items():
         shown = [member for member in members if member[2] in _SHOWN["made"]]
@@ -284,15 +306,43 @@ def _group(chat: str, listed: list[tuple[float, dict[str, Any]]]) -> list[tuple[
                   "kind": _output_kind(entry["mime_type"]), **_version(at, entry, role),
                   "versions": [_version(*member) for member in versions[:MAX_VERSIONS]],
                   "version_count": len(versions), "working_count": len(members) - len(shown) if shown else 0,
-                  "updated_at": _stamp(members[0][0])}
-        outputs.append((output_id, members[0][0], output))
+                  "updated_at": _stamp(members[0][0]),
+                  "later_parts": [part["ref"] for part in joined.get(entry["ref"], ())]}
+        output["size"] += sum(part["size"] for part in joined.get(entry["ref"], ()))
+        files = [file for _at, member, _role in members for file in (member, *joined.get(member["ref"], ()))]
+        outputs.append((output_id, members[0][0], output, files))
         if shown:
             made.setdefault(output_id, output)
-    for output_id, _at, output in outputs:  # Its own working files: a video's review sheets, an edit's frames.
+    for output_id, _at, output, _files in outputs:  # Its own working files: a video's review sheets, an edit's frames.
         owner = made.get(output_id) if output["role"] == "working" else None
         if owner is not None:
             owner["working_count"] += output["version_count"]
-    return [(at, output) for _output_id, at, output in outputs]
+    return [(at, output, files) for _output_id, at, output, files in outputs]
+
+
+def whole(ref: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """The output one file of a chat belongs to, and all its files: every version and older try of it, and every
+    part of a recording. Its review sheets and frames are outputs of their own."""
+    from row_bot import recordings
+
+    chat = ref.rpartition(":")[0]
+    folders, _titles = _folders(chat)
+    for changed, folder in folders:
+        for _at, output, files in _group(chat, _chat_files(folder, changed), recordings.in_parts().get(chat, ())):
+            if any(file["ref"] == ref for file in files):
+                return output, files
+    raise MediaError("There's no such file any more.")
+
+
+def forget_tags(refs: Iterable[str]) -> None:
+    """Drop the tags of files that are gone for good."""
+    with _LOCK:
+        conn = _db()
+        try:
+            with conn:
+                conn.executemany("DELETE FROM media_tags WHERE ref = ?", [(ref,) for ref in refs])
+        finally:
+            conn.close()
 
 
 CURSOR = re.compile(r"(\d{1,12}\.\d{6}):([0-9a-f]{24})")
@@ -311,9 +361,11 @@ def outputs(*, conversation_id: str = "", show: Show = "made", query: str = "", 
     cursor = CURSOR.fullmatch(before)
     if before and not cursor:
         raise MediaError("That page of outputs can't be found.")
+    from row_bot import recordings
+
     after = (float(cursor.group(1)), cursor.group(2)) if cursor else None
     folders, titles = _folders(conversation_id)
-    tagged = _tags()
+    tagged, parts = _tags(), recordings.in_parts()
     words = [word for word in query.casefold().split() if word]
     counts = dict.fromkeys(SHOWS, 0)
     found: list[tuple[float, dict[str, Any]]] = []
@@ -327,7 +379,7 @@ def outputs(*, conversation_id: str = "", show: Show = "made", query: str = "", 
         if chat not in titles:
             continue  # A chat being removed, or files left from one already gone.
         try:
-            grouped = _chat_outputs(folder, changed)
+            grouped = _chat_outputs(folder, changed, parts.get(chat, ()))
         except Exception:
             if conversation_id:
                 raise MediaError("This chat's files can't be read now.") from None
@@ -345,7 +397,10 @@ def outputs(*, conversation_id: str = "", show: Show = "made", query: str = "", 
                                          "tags": tags}))
     found.sort(key=lambda pair: (pair[0], pair[1]["id"]), reverse=True)
     last = found[limit - 1] if len(found) > limit else None
+    from row_bot import chat_file_delete
+
     return {"items": [item for _, item in found[:limit]], "counts": counts if conversation_id else None,
+            "deleted": chat_file_delete.held(conversation_id)[:200] if conversation_id else [],
             "next": f"{last[0]:.6f}:{last[1]['id']}" if last else None}
 
 
