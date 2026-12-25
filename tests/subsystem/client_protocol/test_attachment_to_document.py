@@ -128,6 +128,23 @@ def test_only_make_it_searchable_never_calls_the_chat_model(service, queue, prov
         assert (shown["state"], shown["document_id"]) == ("in_knowledge", receipt["document_id"])
 
 
+@pytest.mark.parametrize("depth, status", [("read", "completed"), ("search", "searchable")])
+def test_an_incognito_chats_file_is_kept_by_the_persons_press(service, queue, providers, depth, status):
+    """The press is the person's own choice: the file they name is kept, and the chat stays incognito."""
+    from row_bot import threads
+    chat = conversation()
+    threads.set_thread_incognito(chat, True)
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        receipt = keep(client, headers, chat, attach(chat), depth=depth)[1].json()
+        assert receipt["processing"] == "admitted"
+        work(queue.service)
+        assert queue.service.get_batch(receipt["batch_id"]).status == "completed"
+        rows = client.get("/api/v1/knowledge/documents", headers=headers).json()["items"]
+        assert next(row for row in rows if row["id"] == receipt["document_id"])["status"] == status
+    assert threads.incognito_state(chat).incognito
+
+
 def test_the_worker_refuses_a_model_call_for_a_search_only_document(service, queue, providers):
     chat = conversation()
     with _client(service) as client:

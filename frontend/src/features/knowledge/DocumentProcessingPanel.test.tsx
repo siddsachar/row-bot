@@ -111,9 +111,7 @@ it('shows where the content goes before it starts, then starts in one click with
   // Choosing a batch checks it at once (no provider work): who gets it
   // shows before anything starts.
   expect(
-    await screen.findByText(
-      /sends the content of these documents to OpenAI\./i,
-    ),
+    await screen.findByText(/^Reading them sends their content to OpenAI\./),
   ).toBeVisible();
   expect(f.controller.reviewDocumentProcessing).toHaveBeenCalledTimes(1);
   expect(f.controller.executeDocumentProcessing).not.toHaveBeenCalled();
@@ -389,7 +387,7 @@ it('processes from Settings without any conversation and says a refusal in words
     await screen.findByRole('button', { name: 'Start reading' }),
   ).toBeVisible();
   expect(
-    screen.getByText(/runs on this computer|sends the content/),
+    screen.getByText(/runs on this computer|sends their content/),
   ).toBeVisible();
   f.owner.dispose();
 });
@@ -460,10 +458,44 @@ it("names the person's own server before anything is sent to it, never the cloud
   ).toBeVisible();
   expect(
     screen.getByText(
-      /^Processing sends the content of these documents to Rack server\./,
+      /^Reading them sends their content to Rack server\. Results/,
     ),
   ).toBeVisible();
   expect(screen.queryByText(/cloud/)).not.toBeInTheDocument();
+  f.owner.dispose();
+});
+
+it('names who gets the text of documents that are only made searchable', async () => {
+  const f = fixture();
+  const real = f.controller.reviewDocumentProcessing.getMockImplementation()!;
+  f.controller.reviewDocumentProcessing.mockImplementation(async (...args) => ({
+    ...(await real(...args)),
+    chat: {
+      provider_id: 'ollama',
+      model_ref: 'model:ollama:qwen3.8:27b',
+      execution_location: 'local',
+    },
+    embedding: { provider: 'openai', execution_location: 'remote' },
+  }));
+  render(<DocumentProcessingPanel owner={f.owner} />);
+  expect(
+    await screen.findByText(
+      /^Either way, their text goes to OpenAI to make them searchable\./,
+    ),
+  ).toBeVisible();
+  expect(screen.queryByText(/Reading them sends/)).not.toBeInTheDocument();
+  const only = screen.getByRole('button', { name: 'Only make searchable' });
+  fireEvent.focus(only);
+  expect(
+    (await screen.findAllByText(/Their text still goes to OpenAI\./)).length,
+  ).toBeGreaterThan(0);
+  fireEvent.click(only);
+  expect(
+    await screen.findByText(
+      /^Their text goes to OpenAI to make them searchable\./,
+    ),
+  ).toBeVisible();
+  expect(screen.queryByText(/^Chat model/)).not.toBeInTheDocument();
   f.owner.dispose();
 });
 
