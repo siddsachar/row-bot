@@ -761,17 +761,160 @@
 .phone-project-chip:active::before {
   background: var(--surface-hover);
 }
-.project-back {
-  margin: -2px 0 0 -8px;
-}
 .library-page.projects-index {
   max-width: 980px;
 }
-.projects-index .library-header {
-  justify-content: flex-start;
-}
-.projects-index .library-header > .button:last-child {
-  margin-inline-start: auto;
+
+/* Projects and a project's page on a phone: the shared rows, flat on the page. */
+@media (max-width: 767px) {
+  .project-page,
+  .library-page.projects-index {
+    gap: 4px;
+    margin: -8px 0 16px;
+  }
+  .project-about {
+    margin: 4px 0;
+    color: var(--text-secondary);
+    font-size: var(--phone-meta);
+    line-height: var(--phone-meta-line);
+    overflow-wrap: anywhere;
+  }
+  /* The new-chat box, as Home's Ask box. */
+  .project-composer {
+    gap: 0;
+    margin-block: 8px;
+    padding: 1px 1px 1px 4px;
+    border-radius: 24px;
+  }
+  .project-composer .input {
+    min-height: var(--phone-tap);
+    font-size: var(--phone-input);
+  }
+  /* Drawn 36 px round; a finger has all 44. */
+  .project-composer .button.primary.icon-action {
+    width: var(--phone-tap);
+    height: var(--phone-tap);
+    border: 4px solid transparent;
+    border-radius: 50%;
+    background-clip: padding-box;
+    box-shadow: none;
+  }
+  /* The shared hover fill would paint the border too. */
+  .project-composer .button.primary.icon-action:hover:not(:disabled) {
+    background-clip: padding-box;
+  }
+  /* Its chats, then what the project is set to: headings and rows, no boxes. */
+  .project-columns.is-phone,
+  .project-page .project-cards {
+    gap: 16px;
+  }
+  .project-page .project-card {
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+  }
+  .project-page .project-section-head,
+  .project-page .project-card .project-section-head {
+    min-height: var(--phone-tap);
+    margin-bottom: 0;
+  }
+  .project-section-head > .icon-action,
+  .project-default > .icon-action {
+    margin-inline-end: -12px;
+  }
+  .project-section-head h2 {
+    color: var(--text-muted);
+    font-size: var(--phone-label);
+    line-height: var(--phone-label-line);
+  }
+  .project-page :is(.project-instructions, .project-empty, .project-hint) {
+    font-size: var(--phone-meta);
+    line-height: var(--phone-meta-line);
+  }
+  .project-page .project-text-action {
+    min-height: var(--phone-tap);
+    margin: 0;
+    font-size: var(--phone-meta);
+    line-height: var(--phone-meta-line);
+  }
+  .project-document-actions {
+    gap: 0 20px;
+  }
+  .project-documents > li {
+    align-items: center;
+    padding-left: 0;
+    gap: 0;
+  }
+  .project-documents > li > svg {
+    width: var(--phone-icon);
+    height: var(--phone-icon);
+    margin: 0 13px 0 1px;
+  }
+  .project-documents > li > .icon-action {
+    margin-top: 0;
+  }
+  .project-document-name {
+    font-size: var(--phone-body);
+    line-height: var(--phone-row-line);
+  }
+  .project-document-state {
+    font-size: var(--phone-meta);
+    line-height: var(--phone-meta-line);
+  }
+  .project-default {
+    min-height: var(--phone-tap);
+  }
+  .project-default :is(dt, dd) {
+    font-size: var(--phone-meta);
+    line-height: var(--phone-meta-line);
+  }
+  .project-chat-list > li {
+    margin-inline: -8px -12px;
+    border-radius: var(--phone-radius-card);
+  }
+  .project-chat-list > li:is(:hover, :focus-within) {
+    background: none;
+  }
+  .project-chat,
+  .projects-list .project-chat {
+    gap: 12px;
+    min-height: var(--phone-tap);
+    padding: 4px 0 4px 8px;
+    border-radius: inherit;
+    outline-offset: -2px;
+  }
+  .project-chat:active {
+    background: var(--surface-pressed);
+  }
+  .project-chat > :first-child {
+    flex: none;
+    width: var(--phone-icon-column);
+  }
+  .project-chat-list:not(.projects-list) .project-chat > :first-child {
+    color: var(--text-muted);
+    stroke-width: 1.75;
+  }
+  .project-chat-title {
+    font-size: var(--phone-body);
+    line-height: var(--phone-row-line);
+  }
+  .project-row-text,
+  .project-chat-title:has(.project-chat-meta) {
+    padding-block: 5px;
+  }
+  .project-row-description,
+  .project-chat-title .project-chat-meta {
+    overflow: hidden;
+    font-size: var(--phone-meta);
+    line-height: var(--phone-meta-line);
+    text-overflow: ellipsis;
+  }
+  .project-chat time,
+  .project-row-meta {
+    font-size: var(--phone-label);
+    line-height: var(--phone-label-line);
+    font-variant-numeric: tabular-nums;
+  }
 }
 
 /* A workflow's project (5.6 P7): a menu that reads like the field beside it. */

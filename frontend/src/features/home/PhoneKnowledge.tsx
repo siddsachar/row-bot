@@ -6,11 +6,13 @@ import {
   History,
   Import,
   Layers,
+  ListFilter,
   MoreVertical,
   Network,
   Rows3,
   Settings,
   Sparkles,
+  X,
 } from 'lucide-react';
 import {
   Button,
@@ -42,6 +44,7 @@ import {
   nothingInScope,
   useProjectChoices,
 } from './MemoriesView';
+import { PhonePlaceActions } from '../shell/PhonePlace';
 import PhoneMemoryGraph from './PhoneMemoryGraph';
 import PhoneMemorySheet from './PhoneMemorySheet';
 import { scopeTotals } from './knowledge-scope';
@@ -55,6 +58,15 @@ type PhoneView = 'memories' | 'documents' | 'review' | 'activity';
 /** The phone's view for a link's: the graph and the list are both Memories. */
 const phoneView = (view: KnowledgeView): PhoneView =>
   view === 'graph' || view === 'list' ? 'memories' : view;
+
+const scopeIcon = (value: string) =>
+  value === '' ? (
+    <Layers size={16} aria-hidden />
+  ) : value === GENERAL ? (
+    <FolderMinus size={16} aria-hidden />
+  ) : (
+    <Folder size={16} aria-hidden />
+  );
 
 const errorMessage = (cause: unknown) =>
   cause instanceof Error && cause.message
@@ -183,6 +195,7 @@ export default function PhoneKnowledge(
   const documentsShown = view === 'documents';
   // A document's own page fills the screen: Home's bar is the one way back.
   const documentOpen = documentsShown && Boolean(initialDocument);
+  const scoped = projects.offered && (view === 'memories' || documentsShown);
   const more: MenuAction[] = [
     ...(onImport
       ? [
@@ -241,40 +254,11 @@ export default function PhoneKnowledge(
 
   return (
     <section className="knowledge-home phone-memory" aria-label="Knowledge">
-      {!documentOpen && (
-        <header className="phone-knowledge-head">
-          <h2>Knowledge</h2>
-          {projects.offered && (view === 'memories' || documentsShown) && (
-            <Menu
-              // The whole name, however much of it the button has room for.
-              label={`Scope: ${projects.current}`}
-              hint="Show everything, general memory or one project"
-              variant="secondary"
-              className={
-                project
-                  ? 'phone-knowledge-scope scoped'
-                  : 'phone-knowledge-scope'
-              }
-              actions={projects.choices.map((choice, index) => ({
-                label: choice.label,
-                icon:
-                  choice.value === '' ? (
-                    <Layers size={16} />
-                  ) : choice.value === GENERAL ? (
-                    <FolderMinus size={16} />
-                  ) : (
-                    <Folder size={16} />
-                  ),
-                selected: choice.value === project,
-                separatorBefore: index === 2,
-                onSelect: () => onProjectChange(choice.value),
-              }))}
-            >
-              <span>{projects.current}</span>
-            </Menu>
-          )}
-          {available && view === 'memories' && shown.length > 0 && (
+      {available && !documentOpen && (
+        <PhonePlaceActions>
+          {view === 'memories' && shown.length > 0 && (
             <IconButton
+              size="sm"
               label={graph ? 'Show as a list' : 'Show as a graph'}
               onClick={() => setGraph(!graph)}
             >
@@ -285,12 +269,16 @@ export default function PhoneKnowledge(
               )}
             </IconButton>
           )}
-          {available && more.length > 0 && (
-            <Menu label="More" iconOnly variant="ghost" actions={more}>
-              <MoreVertical size={20} aria-hidden />
-            </Menu>
-          )}
-        </header>
+          <Menu
+            label="More"
+            iconOnly
+            variant="ghost"
+            className="icon-action icon-action-sm"
+            actions={more}
+          >
+            <MoreVertical size={20} aria-hidden />
+          </Menu>
+        </PhonePlaceActions>
       )}
       {!documentsShown && error && (
         <div className="phone-memory-empty" role="alert">
@@ -312,15 +300,51 @@ export default function PhoneKnowledge(
         </div>
       )}
       {(snapshot || documentsShown) && !documentOpen && (
-        <Segmented
-          className="phone-knowledge-views"
-          label="Knowledge view"
-          // Activity comes from the ⋯ menu: none of these is chosen then, and
-          // they are the way back.
-          value={view}
-          onChange={setView}
-          options={views}
-        />
+        <div className="phone-knowledge-bar">
+          <Segmented
+            className="phone-switch"
+            label="Knowledge view"
+            // Activity comes from the ⋯ menu: none of these is chosen then, and
+            // they are the way back.
+            value={view}
+            onChange={setView}
+            options={views}
+          />
+          {scoped && (
+            <Menu
+              label={`Scope: ${projects.current}`}
+              hint="Show everything, general memory or one project"
+              iconOnly
+              variant="ghost"
+              className="icon-action icon-action-sm phone-knowledge-scope"
+              actions={projects.choices.map((choice, index) => ({
+                label: choice.label,
+                icon: scopeIcon(choice.value),
+                selected: choice.value === project,
+                separatorBefore: index === 2,
+                onSelect: () => onProjectChange(choice.value),
+              }))}
+            >
+              <ListFilter size={20} aria-hidden />
+            </Menu>
+          )}
+        </div>
+      )}
+      {/* As in Chats: a shorter list never passes for everything. */}
+      {scoped && project && !documentOpen && (
+        <p className="library-scope">
+          {scopeIcon(project)}
+          <span>
+            {project === GENERAL ? projects.current : `In ${projects.current}`}
+          </span>
+          <IconButton
+            size="sm"
+            label="Show everything"
+            onClick={() => onProjectChange('')}
+          >
+            <X size={16} aria-hidden />
+          </IconButton>
+        </p>
       )}
       {((available && view === 'memories') || documentsShown) &&
         !documentOpen &&

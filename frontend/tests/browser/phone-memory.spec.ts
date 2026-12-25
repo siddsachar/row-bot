@@ -1,4 +1,4 @@
-import type { Page, TestInfo } from '@playwright/test';
+import type { Locator, Page, TestInfo } from '@playwright/test';
 import {
   accessibility,
   assertNoOverflow,
@@ -11,7 +11,13 @@ import {
   dreams,
   memoryChanges,
 } from './knowledge-activity-helpers';
-import { asPairedPhone, onPhone, PHONES, tapPath } from './phone-helpers';
+import {
+  asPairedPhone,
+  onPhone,
+  PHONES,
+  smallControls,
+  tapPath,
+} from './phone-helpers';
 import { fixtureHeaders } from './surface-helpers';
 
 // Knowledge on a phone (B4, 5.6 E1): Home's Knowledge row, or Settings ›
@@ -141,6 +147,32 @@ for (const phone of PHONES)
       await screenshot(page, info, `phone-memory-chip-${width}`);
     });
 
+    test('Knowledge starts under one header line, with 44 px for a finger everywhere, at any font size', async ({
+      page,
+    }, info) => {
+      await page.goto('/app-v2/?tab=knowledge');
+      await expect(row(page, 'Book Club')).toBeVisible();
+      const top = async (part: Locator) => (await part.boundingBox())!.y;
+      const title = page.getByRole('heading', { name: 'Knowledge' });
+      // Its name, Search, the graph and ⋯ share the header's line with ‹.
+      for (const name of ['Search', 'Show as a graph', 'More'])
+        expect(
+          await top(page.getByRole('button', { name, exact: true })),
+        ).toBeLessThan((await top(title)) + 20);
+      // Its views, a search model to fetch, the search and the filters: then memories.
+      expect(
+        await top(list(page).getByRole('listitem').first()),
+      ).toBeLessThanOrEqual(252);
+      expect(await smallControls(page)).toEqual([]);
+      await page.addStyleTag({
+        content: ':root { font-size: 140% !important }',
+      });
+      await assertNoOverflow(page);
+      expect(await smallControls(page)).toEqual([]);
+      await expect(title).toBeInViewport({ ratio: 1 });
+      await screenshot(page, info, `phone-look-knowledge-large-text-${width}`);
+    });
+
     test('Home › Knowledge opens it in one tap, and back returns to Home', async ({
       page,
     }, info) => {
@@ -155,7 +187,7 @@ for (const phone of PHONES)
       await expect(row(page, 'Book Club')).toBeVisible();
       await assertNoOverflow(page);
       await tapPath(page, [
-        page.locator('.phone-home-back').getByRole('link', { name: 'Home' }),
+        page.locator('.phone-place').getByRole('link', { name: 'Home' }),
       ]);
       await expect(page).toHaveURL(/\/app-v2\/?$/);
     });
@@ -255,10 +287,12 @@ for (const phone of PHONES)
         name: `Scope: ${name}`,
         exact: true,
       });
-      const head = page.locator('.phone-knowledge-head');
+      const head = page.locator('.phone-header');
+      const line = page.getByText(`In ${name}`, { exact: true });
       for (const part of [
         head.getByRole('heading', { name: 'Knowledge' }),
         scope,
+        line,
         head.getByRole('button', { name: 'More', exact: true }),
       ])
         await expect(part).toBeInViewport({ ratio: 1 });
@@ -275,8 +309,10 @@ for (const phone of PHONES)
       await expect(scope).toBeInViewport({ ratio: 1 });
       await both('phone-knowledge-scope-long');
       await accessibility(page, info, `phone-knowledge-scope-long-${width}`);
-      await scope.tap();
-      await page.getByRole('menuitem').first().tap();
+      await page
+        .getByRole('button', { name: 'Show everything', exact: true })
+        .tap();
+      await expect(line).toHaveCount(0);
       await expect(page.getByRole('button', { name: scopeAll })).toBeVisible();
       await expect(row(page, 'Book Club')).toBeVisible();
     });

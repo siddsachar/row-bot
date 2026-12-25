@@ -11,10 +11,12 @@ import {
   Button,
   Disclosure,
   EmptyState,
+  IconButton,
   ListSkeleton,
   Menu,
 } from '../../ui/primitives';
 import { usePhone } from '../../ui/on-your-computer';
+import { PhonePlace, PhonePlaceActions } from '../shell/PhonePlace';
 import { PhoneBack } from './PhoneProjects';
 import { ProjectMark } from './ProjectMark';
 import { useProjectActions } from './project-actions';
@@ -39,11 +41,29 @@ export default function ProjectsIndex() {
   );
   return (
     <div className="library-page projects-index">
-      <header className="library-header">
-        {phone && <PhoneBack to="/library" />}
-        <h1>Projects</h1>
-        {projects.projects.length > 0 && create}
-      </header>
+      {phone ? (
+        <>
+          <PhonePlace back={<PhoneBack to="/library" />}>
+            <h1>Projects</h1>
+          </PhonePlace>
+          {projects.projects.length > 0 && (
+            <PhonePlaceActions>
+              <IconButton
+                size="sm"
+                label="New project"
+                onClick={(event) => actions.newProject(event.currentTarget)}
+              >
+                <Plus size={20} aria-hidden />
+              </IconButton>
+            </PhonePlaceActions>
+          )}
+        </>
+      ) : (
+        <header className="library-header">
+          <h1>Projects</h1>
+          {projects.projects.length > 0 && create}
+        </header>
+      )}
       {!projects.loaded ? (
         <ListSkeleton label="Reading projects" rows={4} />
       ) : !projects.projects.length && !projects.archived.length ? (
@@ -86,6 +106,7 @@ function ProjectRows({
   items: ProjectView[];
   archived?: boolean;
 }) {
+  const phone = usePhone();
   const actions = useProjectActions();
   return (
     <ul className="project-chat-list projects-list" aria-label={label}>
@@ -95,7 +116,7 @@ function ProjectRows({
             className="project-chat"
             to={`/projects/${encodeURIComponent(project.id)}`}
           >
-            <ProjectMark project={project} size={17} />
+            <ProjectMark project={project} size={phone ? 18 : 17} />
             <span className="project-row-text">
               <span className="project-chat-title">{project.name}</span>
               {project.description && (
