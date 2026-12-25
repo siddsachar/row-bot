@@ -9,9 +9,12 @@ import sys
 import tarfile
 import threading
 import time
+from types import SimpleNamespace
 
+import httpx
 import pytest
 
+from row_bot.integrations import safe
 from row_bot.integrations.safe import TtlCache
 from row_bot.mcp_client import packages
 from row_bot.plugins import hermes_mcp
@@ -402,6 +405,71 @@ def test_archives_too_large_together_are_refused(data, tools, monkeypatch):
     with pytest.raises(ValueError, match="too_large"):
         packages.inspect("owner", NPM, shop.locked)
     assert left(data) == []
+
+
+class Line:
+    """The registry's connection, for the real fetch: an archive comes in PIECES, each GAP seconds after the last, by a
+    clock only the pieces move. TOGETHER archives that come at once share it, so each waits for the others' pieces too."""
+
+    def __init__(self, monkeypatch, files, gap, *, pieces=5, together=1, silent=""):
+        self.now, self.took, self.lock = 0.0, {}, threading.Lock()
+        turn, client = threading.Barrier(together), httpx.Client
+
+        def serve(request):
+            url, reads = str(request.url), request.extensions["timeout"]["read"]
+            raw, began = files[url], self.now
+            size = len(raw) // pieces + 1
+
+            def body():
+                for number in range(pieces):
+                    wait = 10_000 if url == silent and number == 1 else gap
+                    if url != silent:
+                        turn.wait(10)
+                    with self.lock:
+                        self.now += min(wait, reads)
+                    if wait > reads:
+                        self.took[url] = self.now - began
+                        raise httpx.ReadTimeout("silent", request=request)
+                    if url != silent:
+                        turn.wait(10)  # The whole round has moved the clock before anyone reads it.
+                    yield raw[number * size:(number + 1) * size]
+                self.took[url] = self.now - began
+            return httpx.Response(200, content=body())
+        monkeypatch.setattr(safe, "time", SimpleNamespace(monotonic=lambda: self.now))
+        monkeypatch.setattr(safe, "proxy_for", lambda host: None)
+        monkeypatch.setattr(safe, "_public_addresses", lambda *_: ["93.184.216.34"])
+        monkeypatch.setattr(safe.httpx, "Client", lambda **options: client(transport=httpx.MockTransport(serve), timeout=options["timeout"]))
+
+
+def test_archives_that_share_a_slow_connection_have_the_time_each_would_have_alone(data, tools, monkeypatch):
+    fetch = packages._fetch
+    shop = Registry(monkeypatch, 5)
+    monkeypatch.setattr(packages, "_fetch", fetch)
+    line = Line(monkeypatch, shop.files, 25, together=6)  # Alone, each would take 125 seconds.
+    made = packages.inspect("owner", NPM, shop.locked)
+    assert len(line.took) == 6 and min(line.took.values()) > 180
+    assert len(list((data / "mcp_packages" / made["preview_id"]).glob("node_modules/*/main.js"))) == 6
+
+
+def test_an_archive_that_goes_silent_ends_after_thirty_seconds(data, tools, monkeypatch):
+    fetch = packages._fetch
+    shop = Registry(monkeypatch, 0)
+    monkeypatch.setattr(packages, "_fetch", fetch)
+    (url,) = shop.files
+    line = Line(monkeypatch, shop.files, 5, silent=url)
+    with pytest.raises(httpx.ReadTimeout):
+        packages.inspect("owner", NPM, shop.locked)
+    assert line.took == {url: 35} and left(data) == []
+
+
+def test_an_archive_that_never_ends_still_meets_a_limit(data, tools, monkeypatch):
+    fetch = packages._fetch
+    shop = Registry(monkeypatch, 0)
+    monkeypatch.setattr(packages, "_fetch", fetch)
+    line = Line(monkeypatch, shop.files, 29, pieces=60)  # Never silent for long, but 29 minutes in all.
+    with pytest.raises(TimeoutError):
+        packages.inspect("owner", NPM, shop.locked)
+    assert 1080 < line.now < 1140 and left(data) == []
 
 
 class Pressed(Exception):

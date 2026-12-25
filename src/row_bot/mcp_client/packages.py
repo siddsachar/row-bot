@@ -56,6 +56,8 @@ _NPM_VERSION = r"\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?"
 _PREVIEWS = TtlCache(1200, 32, full="mcp_package_preview_capacity")
 _MAX = 64 * 1024 * 1024
 _DOWNLOADS = 6  # At once, for one app.
+_SILENT = 30.0  # Seconds a download may send nothing.
+_WHOLE = 180.0  # Seconds a whole download may take with the connection to itself.
 _TREE = {"max_files": 60000, "max_bytes": 1024 * 1024 * 1024}  # A locked dependency tree, not one archive.
 NPM_REGISTRY = "https://registry.npmjs.org/"
 PYPI_INDEX = "https://pypi.org/simple"
@@ -165,8 +167,9 @@ def launch_environment(cfg: dict, env: dict) -> dict:
                           or key in forwarded}}
 
 
-def _fetch(url: str, *, maximum: int = _MAX, check: Callable[[], None] | None = None) -> bytes:
-    return fetch(url, hosts={"registry.npmjs.org"}, max_bytes=maximum, timeout=30, check=check,
+def _fetch(url: str, *, maximum: int = _MAX, check: Callable[[], None] | None = None, sharing: int = 1) -> bytes:
+    """One download from the npm registry. SHARING is how many come at once: each then has that much longer."""
+    return fetch(url, hosts={"registry.npmjs.org"}, max_bytes=maximum, timeout=_SILENT, duration=_WHOLE * sharing, check=check,
         refused="mcp_package_source_invalid", too_large="mcp_package_too_large")
 
 
@@ -519,8 +522,8 @@ def _intact(raw: bytes, integrity: str) -> bytes:
     return raw
 
 
-def _verified(url: str, integrity: str, check: Callable[[], None] | None = None) -> bytes:
-    return _intact(_fetch(url, check=check), integrity)
+def _verified(url: str, integrity: str, check: Callable[[], None] | None = None, sharing: int = 1) -> bytes:
+    return _intact(_fetch(url, check=check, sharing=sharing), integrity)
 
 
 def _download(archives: list[tuple[str, str]], folder: Path, check: Callable[[], None]) -> None:
@@ -538,7 +541,7 @@ def _download(archives: list[tuple[str, str]], folder: Path, check: Callable[[],
             check()
             while left and len(running) < _DOWNLOADS:
                 number, (url, integrity) = left.popleft()
-                running[package_check.apart(partial(_verified, url, integrity, going_on))] = number
+                running[package_check.apart(partial(_verified, url, integrity, going_on, _DOWNLOADS))] = number
             for found in concurrent.futures.wait(running, timeout=0.2, return_when=concurrent.futures.FIRST_COMPLETED).done:
                 raw, number = found.result(), running.pop(found)
                 held += len(raw)
