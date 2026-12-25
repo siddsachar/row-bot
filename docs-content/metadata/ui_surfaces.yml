@@ -246,11 +246,11 @@ surfaces:
     source_files: [frontend/src/features/home/InsightsHome.tsx]
   wiki_vault:
     title: Wiki vault output and provenance repair
-    app_route: Memory settings (/app-v2/settings/knowledge#wiki-vault) and isolated generated vault
+    app_route: Memory & documents settings (/app-v2/settings/knowledge#wiki-vault) and isolated generated vault
     state: deterministic pages generated under capture data directory
     scenario: configured
     docs_page: /docs/knowledge/wiki-vault
-    no_image_reason: The graph and Knowledge settings screenshots already show the relevant controls; generated files are better explained as a task flow.
+    no_image_reason: The graph and Memory & documents settings screenshots already show the relevant controls; generated files are better explained as a task flow.
     capture_type: automated
     status: ready
     source_files: [frontend/src/features/knowledge/WikiSettings.tsx, src/row_bot/wiki_vault.py, src/row_bot/knowledge_graph.py]

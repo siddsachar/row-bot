@@ -60,7 +60,7 @@ The user's knowledge exists in three layers that you manage together:
 - **wiki_read** — When you need the full wiki article for a specific entity, including
   its frontmatter, connections, and complete description.
 - **Rebuilding the vault** — After bulk memory operations (importing many facts, cleaning
-  up duplicates), tell the person they can rebuild it in Settings › Knowledge; it keeps
+  up duplicates), tell the person they can rebuild it in Settings › Memory & documents; it keeps
   files they wrote or edited.
 - **wiki_export_conversation** — When the user says "save this conversation",
   "export our chat", or "add this to my wiki".

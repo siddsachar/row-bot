@@ -1013,12 +1013,12 @@ export default function WikiSettings({
         <>
           <label>
             <Toggle
-              label="Publish to a wiki vault"
+              label="Keep a Markdown copy"
               checked={state.enabled}
               disabled={locked}
               onChange={(event) => void session.enabled(event.target.checked)}
             />{' '}
-            Publish to a wiki vault
+            Keep a Markdown copy
           </label>
           <Button
             disabled={locked || state.status.availability !== 'available'}

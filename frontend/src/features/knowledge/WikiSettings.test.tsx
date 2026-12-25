@@ -208,7 +208,7 @@ it('saves the enabled switch in one click without rebuilding the vault', async (
   const { io, session } = setup();
   render(<WikiSettings session={session} />);
   const enabled = await screen.findByRole('switch', {
-    name: 'Publish to a wiki vault',
+    name: 'Keep a Markdown copy',
   });
   // The saved status reflects the completed command.
   const saved = await io.status(new AbortController().signal);
