@@ -1339,6 +1339,12 @@ async def _run_startup_sequence():
     _schedule_local_embedding_prewarm()
     _schedule_background_task(_prewarm_voice_background(), name="row-bot-voice-prewarm")
     _schedule_auto_start_channels(auto_start_channels)
+    # What an app install cut short left on disk goes, in the background, once Row-Bot has been up a minute.
+    try:
+        from row_bot.mcp_client import package_leftovers
+        package_leftovers.start()
+    except Exception as exc:
+        logger.warning("Could not schedule the clean-up of unfinished app installs: %s", exc)
     _app_boot_event("startup_sequence_complete")
     logger.info("%s startup complete", APP_DISPLAY_NAME)
     # Full garbage collections stop every thread while they walk the heap: start-up's objects leave it (P2).
