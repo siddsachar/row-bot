@@ -899,18 +899,13 @@ class DocumentVectorStoreFacade:
         """The facade intentionally retains no loaded segments."""
 
 
-def document_text(
+def document_passages(
     document_id: str,
     *,
-    limit: int,
     index_root: pathlib.Path | None = None,
-) -> str | None:
-    """A saved document's text in order, put back together from its indexed chunks (5.6 P4, Always include).
-
-    Returns None when the document has no complete index yet (still being read, removed or unreadable). Reading
-    stops once more than *limit* characters are gathered, so a caller can tell the text is longer than it has room
-    for without loading a whole book. No search model is needed.
-    """
+) -> Iterator[tuple[Any, str]] | None:
+    """A saved document's text in order as (page, text), without the chunks' overlap; None when it has no complete
+    index. A segment that can't be read raises ``DocumentSearchUnavailable`` when it is reached."""
     from row_bot.documents import CHUNK_OVERLAP, CHUNK_SIZE
     index_root = pathlib.Path(index_root) if index_root is not None else DOCUMENT_INDEX_DIR
 
@@ -926,34 +921,62 @@ def document_text(
     segments = manifest.get("segments") if isinstance(manifest, dict) and manifest.get("complete") else None
     if not isinstance(segments, list):
         return None
+
+    def passages() -> Iterator[tuple[Any, str]]:
+        previous: tuple[Any, int] | None = None  # (page, length) of the chunk before
+        for segment in segments:
+            segment_name = str(segment.get("name") or "") if isinstance(segment, dict) else ""
+            try:
+                if not segment_name or segment_name in {".", ".."} or any(c in segment_name for c in '/\\:'):
+                    raise ValueError("Invalid segment name")
+                segment_dir = document_dir / segment_name
+                if segment_dir.resolve().parent != document_dir.resolve():
+                    raise ValueError("Segment outside its document")
+                chunks = _load_safe_segment(segment_dir, expected_count=segment.get("chunk_count")).chunks
+            except Exception:
+                logger.warning("Couldn't read a segment of document %s", document_id, exc_info=True)
+                raise DocumentSearchUnavailable(
+                    "document_index_unreadable", "Row-Bot couldn't read this document's index.") from None
+            for _ordinal, chunk in sorted(enumerate(chunks),
+                                          key=lambda item: _candidate_key(0.0, item[1], ordinal=item[0])[3:]):
+                text = str(chunk.page_content or "")
+                page = (chunk.metadata or {}).get("page")
+                size = len(text)
+                if previous is not None and previous[0] == page and previous[1] >= CHUNK_SIZE:
+                    text = text[CHUNK_OVERLAP:]  # The chunker repeats the last characters of a full chunk.
+                elif previous is not None:
+                    text = "\n\n" + text
+                previous = (page, size)
+                yield page, text
+
+    return passages()
+
+
+def document_text(
+    document_id: str,
+    *,
+    limit: int,
+    index_root: pathlib.Path | None = None,
+) -> str | None:
+    """A saved document's text in order, put back together from its indexed chunks (5.6 P4, Always include).
+
+    Returns None when the document has no complete index yet (still being read, removed or unreadable). Reading
+    stops once more than *limit* characters are gathered, so a caller can tell the text is longer than it has room
+    for without loading a whole book. No search model is needed.
+    """
+    passages = document_passages(document_id, index_root=index_root)
+    if passages is None:
+        return None
     parts: list[str] = []
     size = 0
-    previous: tuple[Any, int] | None = None  # (page, length) of the chunk before
-    for segment in segments:
-        segment_name = str(segment.get("name") or "") if isinstance(segment, dict) else ""
-        if not segment_name or segment_name in {".", ".."} or any(c in segment_name for c in '/\\:'):
-            return None
-        try:
-            segment_dir = document_dir / segment_name
-            if segment_dir.resolve().parent != document_dir.resolve():
-                return None
-            chunks = _load_safe_segment(segment_dir, expected_count=segment.get("chunk_count")).chunks
-        except Exception:
-            logger.warning("Couldn't read a segment of document %s", document_id, exc_info=True)
-            return None
-        ordered = sorted(enumerate(chunks), key=lambda item: _candidate_key(0.0, item[1], ordinal=item[0])[3:])
-        for _ordinal, chunk in ordered:
-            text = str(chunk.page_content or "")
-            page = (chunk.metadata or {}).get("page")
-            if previous is not None and previous[0] == page and previous[1] >= CHUNK_SIZE:
-                text = text[CHUNK_OVERLAP:]  # The chunker repeats the last characters of a full chunk.
-            elif parts:
-                text = "\n\n" + text
-            previous = (page, len(str(chunk.page_content or "")))
+    try:
+        for _page, text in passages:
             parts.append(text)
             size += len(text)
             if size > limit:
-                return "".join(parts)
+                break
+    except DocumentSearchUnavailable:
+        return None
     return "".join(parts)
 
 

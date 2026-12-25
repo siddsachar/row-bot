@@ -21,6 +21,7 @@ from row_bot.integrations import facts, plans
 from row_bot.mcp_client import auth, config
 from row_bot.mcp_client import runtime as mcp_runtime
 from row_bot.runtime import admissions
+from tests.helpers import install_plans
 from tests.subsystem.mcp.test_capability_catalog_controls import owner  # noqa: F401
 from tests.subsystem.plugins.conftest import MemoryKeyring
 
@@ -504,7 +505,7 @@ def test_a_401_at_test_turns_sign_in_on_and_cimd_is_preferred_over_registration(
     assert query["client_id"] == [client] and query["code_challenge_method"] == ["S256"]
     assert signed_in(plan_id)["pause"] == "resume"
     assert any(str(r.url).startswith(ISSUER + "/register") for r in server.seen) == (mode == "dcr")
-    done = plans.resume(context(), plan_id)
+    done = install_plans.go_on(context(), plan_id)
     assert done["pause"] == "access", done
     saved = config.read_saved_configuration().document["servers"]["Notes"]
     assert saved["auth"]["mode"] == "oauth" and "synthetic-access-token" not in config.CONFIG_PATH.read_text()
@@ -531,7 +532,7 @@ def test_on_another_port_a_server_registers_row_bot_or_takes_the_documents_loopb
 def test_a_server_that_never_asks_keeps_sign_in_skipped(hosted):
     server = hosted(signs_in=False)
     _, plan = api.read_item(owner_id="owner", item_id=item_id())
-    done = api.start_plan(context(), plan_id=str(uuid4()), item_id=item_id(), digest=plan["digest"])
+    done = install_plans.start(context(), plan_id=str(uuid4()), item_id=item_id(), digest=plan["digest"])
     assert done["pause"] == "access" and next(s for s in done["steps"] if s["type"] == "sign_in")["state"] == "skipped"
     assert [str(r.url) for r in server.seen] == [MCP]  # One unauthenticated look, nothing more.
 
@@ -605,12 +606,12 @@ def test_looking_things_up_asks_only_for_reads_and_allowing_changes_signs_in_onc
     api.start_plan(context(), plan_id=plan_id, item_id=item_id(), digest=plan["digest"], preset="read_only")
     assert approve(until_waiting(plan_id))["scope"] == ["read:jira search:jira offline_access"]
     assert signed_in(plan_id)["pause"] == "resume"
-    paused = plans.resume(context(), plan_id)
+    paused = install_plans.go_on(context(), plan_id)
     access = next(s for s in paused["steps"] if s["type"] == "access")["access"]
     assert paused["pause"] == "access" and access["limited"] and "asked for read access only" in access["note"]
     refused = plans.resume(context(tools_digest=access["tools_digest"]), plan_id, preset="ask")
     assert refused["pause"] == "access"  # Its sign-in can't make changes: it waits for Read only.
-    done = plans.resume(context(tools_digest=access["tools_digest"]), plan_id, preset="read_only")
+    done = install_plans.go_on(context(tools_digest=access["tools_digest"]), plan_id, preset="read_only")
     assert done["state"] == "completed", done
     assert config.read_saved_configuration().document["servers"]["Notes"]["auth"]["read_only"] is True
 
@@ -626,7 +627,7 @@ def test_looking_things_up_asks_only_for_reads_and_allowing_changes_signs_in_onc
         assert query["scope"] == ["read:jira write:jira search:jira delete:jira offline_access"]  # Everything it lists.
         client_mcp_auth.accept_callback(state=query["state"][0], code="synthetic-code")
         assert signed_in(changing)["pause"] == "resume"
-        allowed = plans.resume(context(), changing)  # Checked again with the new sign-in, then reconnected.
+        allowed = install_plans.go_on(context(), changing)  # Checked again with the new sign-in, then reconnected.
         assert allowed["state"] == "completed", (allowed["pause"], allowed["message"], [(s["id"], s["state"], s["message"]) for s in allowed["steps"]])
     finally:
         plans.cancel(context(), changing)  # A sign-in left waiting would hold the test process for its 5 minutes.
@@ -679,10 +680,10 @@ def test_looking_things_up_uses_the_apps_read_only_address_until_changes_are_all
     saved = notes()
     assert set(used) == {"https://mcp.linear.app/mcp/readonly"}
     assert saved["url"] == "https://mcp.linear.app/mcp/readonly" and saved["auth"]["read_only"] is True
-    paused = plans.resume(context(), first)
+    paused = install_plans.go_on(context(), first)
     access = next(s for s in paused["steps"] if s["type"] == "access")["access"]
     assert access["limited"]
-    done = plans.resume(context(tools_digest=access["tools_digest"]), first, preset="read_only")
+    done = install_plans.go_on(context(tools_digest=access["tools_digest"]), first, preset="read_only")
     assert done["state"] == "completed", done
 
     def allow():
@@ -700,7 +701,7 @@ def test_looking_things_up_uses_the_apps_read_only_address_until_changes_are_all
         state = parse_qs(urlsplit(step["sign_in"]["authorization_url"]).query)["state"][0]
         client_mcp_auth.accept_callback(state=state, code="synthetic-code")
         assert signed_in(changing)["pause"] == "resume"
-        allowed = plans.resume(context(), changing)
+        allowed = install_plans.go_on(context(), changing)
         assert allowed["state"] == "completed", (allowed["pause"], allowed["message"])
     finally:
         plans.cancel(context(), changing)
@@ -737,10 +738,10 @@ def sign_in_and_allow(plan_id, **start):
     api.start_plan(context(), plan_id=plan_id, item_id=item_id(), **start)
     query = approve(until_waiting(plan_id))
     signed_in(plan_id)
-    done = plans.resume(context(), plan_id)
+    done = install_plans.go_on(context(), plan_id)
     if done["pause"] == "access":
         access = next(s for s in done["steps"] if s["type"] == "access")["access"]
-        done = plans.resume(context(tools_digest=access["tools_digest"]), plan_id)
+        done = install_plans.go_on(context(tools_digest=access["tools_digest"]), plan_id)
     assert done["state"] == "completed", done
     return query, done
 
@@ -850,12 +851,12 @@ def test_continuing_after_the_sign_in_shows_what_was_allowed_and_offers_nothing_
     with pytest.raises(plans.PlanError, match="plan_changed"):  # Refused, never taken and then ignored.
         api.start_plan(context(), plan_id=str(uuid4()), item_id=item_id(), digest=plan["digest"], preset="read_only",
                        spends=["text_to_speech"])
-    going = api.start_plan(context(), plan_id=str(uuid4()), item_id=item_id(), digest=plan["digest"])
+    going = install_plans.start(context(), plan_id=str(uuid4()), item_id=item_id(), digest=plan["digest"])
     assert going["pause"] == "access"  # No second sign-in: on to what it can do.
     access = next(s["access"] for s in going["steps"] if s["type"] == "access")
     assert {t["name"]: t["state"] for t in access["tools"]}["text_to_speech"] == ("ask" if "Make speech" in allowed else "off")
     # Allowing what the sheet shows finishes it: a sign-in to look things up never asks for a choice that isn't there.
-    done = plans.resume(context(tools_digest=access["tools_digest"]), going["plan_id"], preset=access["preset"])
+    done = install_plans.go_on(context(tools_digest=access["tools_digest"]), going["plan_id"], preset=access["preset"])
     assert done["state"] == "completed", [(s["type"], s["state"], s["message"]) for s in done["steps"]]
 
 
@@ -997,10 +998,10 @@ def test_signing_in_again_asks_for_changes_that_were_asked_for_and_not_allowed(h
     api.start_plan(context(), plan_id=plan_id, item_id=item_id(), digest=plan["digest"], preset="ask")
     assert approve(until_waiting(plan_id))["scope"] == ["read:jira write:jira"]
     signed_in(plan_id)
-    access = next(s for s in plans.resume(context(), plan_id)["steps"] if s["type"] == "access")["access"]
+    access = next(s for s in install_plans.go_on(context(), plan_id)["steps"] if s["type"] == "access")["access"]
     refused = plans.resume(context(tools_digest=access["tools_digest"]), plan_id)
     assert "allowed read access only. Choose Read only for now." in next(s for s in refused["steps"] if s["type"] == "access")["message"]
-    assert plans.resume(context(tools_digest=access["tools_digest"]), plan_id, preset="read_only")["state"] == "completed"
+    assert install_plans.go_on(context(tools_digest=access["tools_digest"]), plan_id, preset="read_only")["state"] == "completed"
     assert missing() == (["write:jira"], False)  # It only looks things up now, so nothing it needs is missing.
     accepted = tools()
     assert sign_in_again() == ["read:jira write:jira"]
@@ -1035,8 +1036,8 @@ def test_signing_in_again_asks_for_as_much_when_the_access_was_set_to_read_only_
     sign_in_and_allow(str(uuid4()), digest=plan["digest"], preset="ask")
     assert missing() == (["admin:jira"], True)  # What it may do needs it.
     detail, change = api.read_item(owner_id="owner", item_id=item_id(), intent="access")
-    done = api.start_plan(context(tools_digest=detail["about"]["access"]["tools_digest"]), plan_id=str(uuid4()),
-                          item_id=item_id(), intent="access", digest=change["digest"], preset="read_only")
+    done = install_plans.start(context(tools_digest=detail["about"]["access"]["tools_digest"]), plan_id=str(uuid4()),
+                               item_id=item_id(), intent="access", digest=change["digest"], preset="read_only")
     assert done["state"] == "completed", done
     accepted = tools()
     assert sign_in_again() == ["read:jira write:jira admin:jira"]
@@ -1212,9 +1213,9 @@ def test_one_apps_waiting_or_interrupted_sign_in_never_marks_a_connected_one(hos
     first = connect("Notes")
     approve(until_waiting(first))
     signed_in(first)
-    paused = plans.resume(context(), first)
+    paused = install_plans.go_on(context(), first)
     digest = next(s for s in paused["steps"] if s["type"] == "access")["access"]["tools_digest"]
-    assert plans.resume(context(tools_digest=digest), first)["state"] == "completed"
+    assert install_plans.go_on(context(tools_digest=digest), first)["state"] == "completed"
     document = json.loads(config.CONFIG_PATH.read_text())
     document["servers"]["Other"] = {**document["servers"]["Notes"], "enabled": False, "auth": {}, "tools": {}}
     config.CONFIG_PATH.write_text(json.dumps(document))
@@ -1242,9 +1243,9 @@ def test_a_connected_apps_interrupted_sign_in_ends_by_itself(hosted, owner):
     api.start_plan(context(), plan_id=plan_id, item_id=item_id(), digest=plan["digest"])
     approve(until_waiting(plan_id))
     signed_in(plan_id)
-    paused = plans.resume(context(), plan_id)
+    paused = install_plans.go_on(context(), plan_id)
     digest = next(s for s in paused["steps"] if s["type"] == "access")["access"]["tools_digest"]
-    assert plans.resume(context(tools_digest=digest), plan_id)["state"] == "completed"
+    assert install_plans.go_on(context(tools_digest=digest), plan_id)["state"] == "completed"
     server_id = item_id().removeprefix("mcp:")
     command_id = str(uuid4())
     admissions.claim_command("owner", command_id, {"command_id": command_id, "type": "mcp.auth.start"}, "settings:mcp",

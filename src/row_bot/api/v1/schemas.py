@@ -10760,9 +10760,12 @@ class ToolActivity(WireModel):
 
 
 class GenerationActivity(WireModel):
-    state: Literal["thinking", "writing"]
+    state: Literal["thinking", "writing", "reading"]
     tool: str = Field(default="", max_length=120)
     bytes: int = Field(default=0, ge=0)
+    # "reading": the section a full read of a document is on (H4).
+    done: int = Field(default=0, ge=0)
+    total: int = Field(default=0, ge=0)
 
 
 class GenerationWait(WireModel):

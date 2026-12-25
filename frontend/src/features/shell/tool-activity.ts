@@ -203,6 +203,11 @@ const EXACT: Record<string, Verb> = {
   page_update: verb('Changed a page', 'Changing a page', LayoutTemplate),
   page_read: verb('Read a page', 'Reading a page', LayoutTemplate),
   save_memory: verb('Saved a memory', 'Saving a memory', Brain),
+  documents: verb(
+    'Looked in your documents',
+    'Looking in your documents',
+    FileText,
+  ),
   search_memory: verb('Searched memory', 'Searching memory', Brain),
   update_memory: verb('Updated a memory', 'Updating a memory', Brain),
   media_delete: verb('Deleted a file', 'Deleting a file', Trash2),
@@ -628,6 +633,13 @@ function midSentence(label: string) {
 export function writingLabel(name: string, bytes: number): string {
   const size = `${Math.max(1, Math.round(bytes / 1024))} KB`;
   return `${describe(name)?.running ?? 'Preparing the next step'} · ${size}`;
+}
+
+/** A document read in full, section by section (H4): "Reading section 12 of 41". */
+export function readingLabel(done = 0, total = 0): string {
+  return total > 1
+    ? `Reading section ${done} of ${total}`
+    : 'Reading the document';
 }
 
 export function stepIcon(name: string): LucideIcon {
