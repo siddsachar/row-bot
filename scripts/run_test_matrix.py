@@ -332,9 +332,15 @@ def smoke_shard(shard: str) -> tuple[str, ...]:
 # again and every worker waits forever (pytest-xdist 3.8).
 PARALLEL = ("-n", "auto", "--dist", "loadfile", "--max-worker-restart=0")
 
+# A test that never ends says so, with every thread's stack, instead of using up its CI job in silence
+# (tests/helpers/hung_tests.py). After ten minutes it is failed and the run goes on; where that can't be done
+# (Windows, a test that won't be interrupted) its worker is ended after fifteen, and pytest-xdist names it.
+HUNG_TESTS = ("-p", "tests.helpers.hung_tests", "-o", "hung_test_seconds=600",
+              "-o", "faulthandler_timeout=900", "-o", "faulthandler_exit_on_timeout=true")
+
 
 def _pytest(name: str, *args: str, marker: str = DETERMINISTIC, env: dict[str, str] = TEST_ENV) -> CommandSpec:
-    return _cmd(name, "uv", "run", "python", "-m", "pytest", *args, "-m", marker, "-q", env=env)
+    return _cmd(name, "uv", "run", "python", "-m", "pytest", *args, *HUNG_TESTS, "-m", marker, "-q", env=env)
 
 
 COMMANDS: dict[str, CommandSpec] = {
