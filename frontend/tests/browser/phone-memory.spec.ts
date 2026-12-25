@@ -444,6 +444,57 @@ for (const phone of PHONES)
       }
     });
 
+    test('the graph of a library too large to load counts every memory, and Show more goes on past the loaded ones', async ({
+      page,
+    }, info) => {
+      const seed = (state: 'seeded' | 'removed') =>
+        page.request.post(`/__phone_e2_fixture/graph/${state}`, {
+          headers: fixtureHeaders(),
+        });
+      expect((await seed('seeded')).ok()).toBe(true);
+      try {
+        // The memories loaded are real ones; the library around them is only counted.
+        const limits: number[] = [];
+        await page.route('**/api/v1/knowledge/graph?*', async (route) => {
+          const asked = new URL(route.request().url()).searchParams;
+          limits.push(Number(asked.get('limit')));
+          const response = await route.fetch();
+          await route.fulfill({
+            response,
+            json: {
+              ...(await response.json()),
+              total_entities: 6500,
+              saved_entities: 6500,
+              truncated: true,
+            },
+          });
+        });
+        await page.goto('/app-v2/?tab=knowledge');
+        await tapPath(page, ['Show as a graph']);
+        const settled = page
+          .locator('.knowledge-network-shell')
+          .and(page.locator('[data-layout="settled"]'));
+        const noWebgl = page.getByText('This phone can’t draw the graph');
+        await expect(settled.or(noWebgl)).toBeVisible({ timeout: 30_000 });
+        test.skip(await noWebgl.isVisible(), 'No WebGL in this browser');
+        const count = page.locator('.phone-memory-graph-count');
+        await expect(count).toContainText('Showing 150 of 6,500 memories');
+        await bothLooks(page, info, `phone-memory-graph-large-${width}`);
+        await tapPath(page, ['Show more']);
+        await expect(count).toContainText('Showing 300 of 6,500 memories');
+        await expect(settled).toBeVisible({ timeout: 30_000 });
+        await bothLooks(page, info, `phone-memory-graph-large-more-${width}`);
+        // Every loaded memory is drawn: the next tap reads more of the library.
+        await tapPath(page, ['Show more']);
+        await expect(count).toContainText(/Showing 3\d\d of 6,500 memories/);
+        expect(new Set(limits).size).toBe(1);
+        await tapPath(page, ['Show more']);
+        await expect.poll(() => Math.max(...limits)).toBeGreaterThan(limits[0]);
+      } finally {
+        await seed('removed');
+      }
+    });
+
     test('a link to the graph numbers says so', async ({ page }, info) => {
       await page.goto('/app-v2/?tab=knowledge');
       await expect(row(page, 'Book Club')).toBeVisible();
