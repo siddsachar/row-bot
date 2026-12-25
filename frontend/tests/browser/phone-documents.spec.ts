@@ -98,7 +98,7 @@ async function documentPage(page: Page, item: ReturnType<typeof saved>) {
         created_at: '2026-01-01T09:00:00+00:00',
         completed_at: '2026-01-01T09:04:00+00:00',
         read_with: {
-          model_ref: 'ollama:qwen3.8:27b',
+          model_ref: 'model:ollama:qwen3.8:27b',
           provider_id: 'ollama',
           execution_location: 'local',
         },
