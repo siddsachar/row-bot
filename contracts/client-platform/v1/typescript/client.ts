@@ -1569,6 +1569,7 @@ export type DataRestoreReview = {
   "review_id": string;
   "sign_in_again": Array<DataBackupSignIn>;
   "source_name": string;
+  "turns_memory_on"?: boolean;
 };
 export type DeckSetupPayload = {
   "aspect_ratio"?: string;
@@ -14014,6 +14015,7 @@ const wireDefs: Record<string, any> = {
 "review_id": {"pattern":"^[0-9a-f]{64}$","title":"Review Id","type":"string"},
 "sign_in_again": {"items":{"$ref":"#/$defs/DataBackupSignIn"},"maxItems":100,"title":"Sign In Again","type":"array"},
 "source_name": {"maxLength":200,"title":"Source Name","type":"string"},
+"turns_memory_on": {"default":false,"title":"Turns Memory On","type":"boolean"},
 },
 "required": ["app_version","bytes","created_at","files","left_out","review_id","sign_in_again","source_name"],
 "title": "DataRestoreReview",

@@ -5272,6 +5272,8 @@ class DataRestoreReview(WireModel):
     bytes: int = Field(ge=0)
     left_out: list[Annotated[str, StringConstraints(max_length=200)]] = Field(max_length=10)
     sign_in_again: list[DataBackupSignIn] = Field(max_length=100)
+    # Memory is off now and on in this backup: the review says so before the person confirms.
+    turns_memory_on: bool = False
 
 
 class DataBackupCommand(WireModel):

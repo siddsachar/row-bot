@@ -604,6 +604,9 @@ export function DataBackup({
             memories, workflows and settings. Your current profile is moved
             aside first, so it can be brought back.
           </p>
+          {review.turns_memory_on && (
+            <p>Memory will be on again, as it was in this backup.</p>
+          )}
           {review.sign_in_again.length > 0 && (
             <p>Afterwards, set these up again:</p>
           )}
