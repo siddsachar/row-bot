@@ -80,6 +80,9 @@ export function useChatDocuments(conversation: string | null) {
   return list;
 }
 
+const limitWords = (count: number) =>
+  `A chat can be about up to ${count} documents.`;
+
 const documentAddress = (id: string) =>
   `/?tab=knowledge&view=documents&doc=${encodeURIComponent(id)}`;
 const STATE_WORDS = {
@@ -168,6 +171,7 @@ export function ChatDocumentPicker({ conversation }: { conversation: string }) {
           overlay.close();
         },
       }}
+      limit={list && { count: list.limit, words: limitWords(list.limit) }}
       onAdd={async (ids) => {
         await pointChatAt(controller, conversation, [...held, ...ids]);
         overlay.close();
@@ -237,12 +241,12 @@ export function useDocumentMentions(
       description: 'Ask about this document',
       icon: <FileText size={16} />,
       current: held.includes(item.id),
-      onChoose: () =>
-        point(
-          held.includes(item.id)
-            ? held.filter((id) => id !== item.id)
-            : [...held, item.id],
-        ),
+      onChoose: () => {
+        if (held.includes(item.id)) point(held.filter((id) => id !== item.id));
+        else if (list && held.length >= list.limit)
+          onError(limitWords(list.limit));
+        else point([...held, item.id]);
+      },
     })),
     {
       id: 'documents:all',

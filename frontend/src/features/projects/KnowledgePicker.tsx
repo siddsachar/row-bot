@@ -25,6 +25,7 @@ export function KnowledgePicker({
   heldLabel = 'In this project',
   empty = 'Knowledge has no documents yet. Upload some instead.',
   everything,
+  limit,
   onAdd,
 }: {
   held: ReadonlySet<string>;
@@ -32,6 +33,8 @@ export function KnowledgePicker({
   empty?: string;
   /** "All documents", for a chat: chosen in one press, instead of a list. */
   everything?: { chosen: boolean; onChoose: () => Promise<void> };
+  /** How many it can hold, the held ones included, and the words that say so. */
+  limit?: { count: number; words: string };
   onAdd: (ids: string[]) => Promise<void>;
 }) {
   const { controller } = useRuntime();
@@ -90,6 +93,7 @@ export function KnowledgePicker({
       setBusy(false);
     }
   };
+  const full = Boolean(limit && held.size + chosen.size >= limit.count);
   const buttons = (
     <>
       <Button type="button" onClick={() => overlay.close()}>
@@ -163,10 +167,13 @@ export function KnowledgePicker({
               );
             return (
               <li key={item.id}>
-                <label className="project-move-option">
+                <label
+                  className={`project-move-option${full && !chosen.has(item.id) ? ' is-held' : ''}`}
+                >
                   <input
                     type="checkbox"
                     checked={chosen.has(item.id)}
+                    disabled={full && !chosen.has(item.id)}
                     onChange={() => toggle(item.id)}
                   />
                   <span className="project-document-name" title={item.name}>
@@ -187,6 +194,12 @@ export function KnowledgePicker({
         >
           Show more
         </Button>
+      )}
+      {/* Always there, so a screen reader hears the words when they appear. */}
+      {limit && (
+        <p className="project-document-limit" role="status">
+          {full ? limit.words : ''}
+        </p>
       )}
       {error && (
         <p className="project-error" role="alert">

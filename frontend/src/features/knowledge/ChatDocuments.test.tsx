@@ -148,6 +148,60 @@ it('adds the picked document to the ones the chat has, and its chip shows', asyn
   expect(mock.close).toHaveBeenCalled();
 });
 
+const nineteen = Array.from({ length: 19 }, (_, index) => ({
+  ...guide,
+  id: `d${index}`,
+  name: `Part ${index}.pdf`,
+}));
+const LIMIT_WORDS = 'A chat can be about up to 20 documents.';
+
+it('says a chat holds up to 20 documents and takes no more ticks there', async () => {
+  held = list(nineteen);
+  show(
+    <>
+      <Chips />
+      <ChatDocumentPicker conversation="chat" />
+    </>,
+  );
+  await screen.findByRole('link', { name: 'Part 0.pdf' });
+  const first = await screen.findByRole('checkbox', {
+    name: 'Field guide.pdf',
+  });
+  const second = screen.getByRole('checkbox', { name: 'Boiler manual.txt' });
+  expect(screen.queryByText(LIMIT_WORDS)).not.toBeInTheDocument();
+  expect(second).toBeEnabled();
+
+  fireEvent.click(first);
+  expect(screen.getByRole('status')).toHaveTextContent(LIMIT_WORDS);
+  expect(second).toBeDisabled();
+  expect(first).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Add 1' })).toBeEnabled();
+
+  fireEvent.click(first);
+  expect(second).toBeEnabled();
+  expect(screen.queryByText(LIMIT_WORDS)).not.toBeInTheDocument();
+});
+
+it('says the same after "@", and still lets one go', async () => {
+  const full = list([...nineteen, guide]);
+  const onError = vi.fn();
+  const { result } = renderHook(() =>
+    useDocumentMentions('chat', '', full, onError),
+  );
+  await waitFor(() => expect(result.current).toHaveLength(3));
+  result.current[1].onChoose();
+  expect(onError).toHaveBeenCalledWith(LIMIT_WORDS);
+  expect(mock.controller.pointConversationAt).not.toHaveBeenCalled();
+  result.current[0].onChoose();
+  await waitFor(() =>
+    expect(mock.controller.pointConversationAt).toHaveBeenCalledWith(
+      'chat',
+      nineteen.map((item) => item.id),
+      false,
+    ),
+  );
+});
+
 it('points the chat at all documents in one press', async () => {
   show(
     <>

@@ -1001,7 +1001,6 @@ test('A chat is pointed at a document from + and @, and its chip lets go', async
   expect(seeded.ok()).toBe(true);
   const target = await seeded.json();
   await page.goto(`/app-v2/conversations/${conversation_id}`);
-  await page.getByRole('button', { name: 'Add files and more' }).click();
   // A phone's + has a row for it; elsewhere it is one of the resources.
   const phoneRow = page.getByRole('menuitem', {
     name: /^Ask about a document/,
@@ -1010,13 +1009,19 @@ test('A chat is pointed at a document from + and @, and its chip lets go', async
     name: 'Add resource…',
     exact: true,
   });
-  await expect(phoneRow.or(addResource)).toBeVisible();
   const dialog = page.getByRole('dialog', { name: 'Add resource' });
-  if (await phoneRow.isVisible()) await phoneRow.click();
-  else {
-    await addResource.click();
-    await dialog.getByRole('radio', { name: 'Document', exact: true }).click();
-  }
+  const openPicker = async () => {
+    await page.getByRole('button', { name: 'Add files and more' }).click();
+    await expect(phoneRow.or(addResource)).toBeVisible();
+    if (await phoneRow.isVisible()) await phoneRow.click();
+    else {
+      await addResource.click();
+      await dialog
+        .getByRole('radio', { name: 'Document', exact: true })
+        .click();
+    }
+  };
+  await openPicker();
   await dialog.getByLabel('Find a document').fill(target.name);
   const choice = dialog.getByRole('checkbox', {
     name: target.name,
@@ -1061,6 +1066,40 @@ test('A chat is pointed at a document from + and @, and its chip lets go', async
   await option.click();
   await expect(letGo).toBeVisible();
   await expect(box).toHaveValue('');
+  // At its limit (one here, instead of 20) the picker says so and takes no more ticks, and "@" says the same.
+  await page.route(
+    `**/api/v1/conversations/${conversation_id}/documents`,
+    async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        json: { ...(await response.json()), limit: 1 },
+      });
+    },
+  );
+  await page.reload();
+  await expect(letGo).toBeVisible();
+  await openPicker();
+  const words = 'A chat can be about up to 1 documents.';
+  await expect(dialog.getByRole('status')).toHaveText(words);
+  await expect(dialog.getByRole('checkbox').first()).toBeDisabled();
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await assertNoOverflow(page);
+    await screenshot(page, info, `chat-document-limit-${appearance}`);
+    await accessibility(page, info, `chat-document-limit-${appearance}`);
+  }
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await box.fill('@');
+  await page
+    .getByRole('listbox', { name: 'Mentions' })
+    .getByRole('option', { name: /Ask about this document/ })
+    .filter({ hasNotText: target.name })
+    .first()
+    .click();
+  await expect(page.getByText(words)).toBeVisible();
+  await screenshot(page, info, 'chat-document-limit-mention');
 });
 
 test('Document upload retains selected files and stages exact streamed bytes paused without processing', async ({
