@@ -329,6 +329,87 @@ def test_a_damaged_record_gets_a_new_date_and_never_strands_its_copy(kept, conte
     assert not source.exists() and not _record(source.parent).exists()
 
 
+def test_a_clock_years_behind_never_shortens_the_30_days(kept):
+    """A flat battery starts a computer years behind until its clock is set: nothing is dated by it."""
+    from row_bot import removed_copies
+
+    service, clock, _notes = kept
+    source = _source(service)
+    clock[0] = START - 8 * 365 * DAY
+    removed_copies.keep(source.parent.name)
+    _sweep()
+    clock[0] = START
+    _sweep()
+    assert source.exists() and [copy.deleted_on for copy in removed_copies.kept()] == ["2027-01-23"]
+
+    _record(source.parent).write_text("{}", encoding="utf-8")  # Nor is a damaged record given a new date by it.
+    clock[0] = START - 8 * 365 * DAY
+    _sweep()
+    clock[0] = START
+    _sweep()
+    assert source.exists() and [copy.deleted_on for copy in removed_copies.kept()] == ["2027-01-23"]
+
+
+def test_a_copy_dated_by_a_clock_years_ahead_isnt_kept_for_years(kept):
+    from row_bot import removed_copies
+
+    service, clock, _notes = kept
+    source = _source(service)
+    clock[0] = START + 3650 * DAY
+    removed_copies.keep(source.parent.name)
+    clock[0] = START
+    _sweep()
+    assert [copy.deleted_on for copy in removed_copies.kept()] == [""]  # Listed, without a day that can't be right.
+    clock[0] = START + 29 * DAY
+    _sweep()
+    assert source.exists()
+    clock[0] = START + 30 * DAY
+    _sweep()
+    assert not source.parent.exists()
+
+
+@pytest.mark.parametrize("damaged", [True, False])
+def test_a_copy_whose_record_cant_be_read_stays_and_is_listed_without_a_day(kept, monkeypatch, damaged):
+    from row_bot import kept_copies, removed_copies
+
+    service, clock, _notes = kept
+    source = _source(service)
+    removed_copies.keep(source.parent.name)
+    clock[0] = START + 40 * DAY
+    with monkeypatch.context() as held:
+        if damaged:
+            _record(source.parent).write_bytes(b"\0\0")
+        else:
+            read = kept_copies.read
+            held.setattr(kept_copies, "read", lambda path: _refuse() if path == _record(source.parent)
+                         else read(path))
+            assert not kept_copies.remove(_record(source.parent)) and source.exists()
+        (listed,) = removed_copies.kept()
+        assert (listed.words, listed.size, listed.deleted_on) == ("Removed document", 40, "")
+    _sweep()
+    assert source.exists() == damaged  # A damaged record's 30 days start again.
+
+
+def test_a_folder_that_cant_be_read_is_listed_and_goes_once_it_can(kept, monkeypatch):
+    from row_bot import removed_copies
+
+    service, clock, _notes = kept
+    source = _source(service)
+    with monkeypatch.context() as held:
+        held.setattr(removed_copies, "_own_files", lambda *_args: _refuse())
+        _sweep()
+        assert [(copy.words, copy.deleted_on) for copy in removed_copies.kept()] == [("Lease.pdf", "2027-01-23")]
+        clock[0] = START + 30 * DAY
+        _sweep()
+        assert source.exists() and len(removed_copies.kept()) == 1
+    _sweep()
+    assert not source.parent.exists()
+
+
+def _refuse():
+    raise PermissionError("held by another app")
+
+
 @pytest.mark.parametrize("files", [None, "Lease-0123456789.pdf", 5, {"a": 1}])
 def test_a_record_without_a_list_of_files_still_deletes_row_bots_own(kept, files):
     from row_bot import kept_copies, removed_copies

@@ -7,7 +7,7 @@ import shutil
 
 import pytest
 
-from row_bot import kept_copies, profile_restore, removed_copies, storage_areas
+from row_bot import kept_copies, profile_restore, removed_copies, removed_vault_copies, storage_areas
 from tests.subsystem.data.test_document_copies import _plant
 from tests.subsystem.knowledge_graph.test_document_removal import document, stack  # noqa: F401
 from tests.subsystem.knowledge_graph.test_removed_document_expiry import _expire
@@ -216,3 +216,20 @@ def test_a_damaged_record_of_a_vault_copy_gets_a_new_date(stack, monkeypatch, co
 
 def test_a_restore_keeps_the_record():
     assert profile_restore.kept_in_place(kept_copies.DOCUMENT_REMOVALS)
+
+
+def test_a_copy_that_cant_be_read_is_listed_and_stays_until_it_can(stack, monkeypatch):
+    removal_id, copy, content = _removed(stack)
+    _record(removal_id).unlink()  # As an earlier version left it: not dated yet.
+
+    def held(_path):
+        raise PermissionError("held by another app")
+
+    with monkeypatch.context() as other_app:
+        other_app.setattr(removed_vault_copies, "_sha256", held)
+        removed_copies.sweep()
+        assert _record(removal_id).is_file() and removed_copies.kept()[0].size == 2 * len(content)
+        _expire(other_app, 30.1)
+        assert copy.read_bytes() == content and [kept.size for kept in removed_copies.kept()] == [len(content)]
+    _expire(monkeypatch, 30.1)
+    assert not copy.exists() and removed_copies.kept() == []

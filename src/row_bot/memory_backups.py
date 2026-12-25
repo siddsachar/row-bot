@@ -24,7 +24,7 @@ _REVIEW = re.compile(re.escape(REVIEW_PREFIX) + r"(\d{8}-\d{6})(?:-\d+)?")
 _NOTE = ".date"  # Beside a copy without a date in its name: when it goes.
 _SIDECARS = ("-wal", "-shm")
 #: A clock that shows a time before this version was made is wrong, so no copy is dated by it.
-_MADE = datetime(2026, 12, 1).timestamp()
+MADE = datetime(2026, 12, 1).timestamp()
 
 
 def stamp(moment: float) -> str:
@@ -88,7 +88,7 @@ def _goes_at(path: Path, moment: float) -> float | None:
         until = kept_copies.goes_at(kept_copies.read(_note(path)))
     except FileNotFoundError:
         until = None
-    if until is None and moment >= _MADE:
+    if until is None and moment >= MADE:
         write_date(path)
     return until
 

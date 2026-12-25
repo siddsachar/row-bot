@@ -24,6 +24,7 @@ import contextlib
 from dataclasses import dataclass, field
 import json
 import logging
+import math
 import os
 from pathlib import Path
 import re
@@ -31,7 +32,7 @@ import sqlite3
 import time
 from typing import Any
 
-from row_bot import document_copies, file_replace, kept_copies, removed_vault_copies
+from row_bot import document_copies, file_replace, kept_copies, memory_backups, removed_vault_copies
 from row_bot.data_paths import get_row_bot_data_dir
 
 logger = logging.getLogger(__name__)
@@ -50,7 +51,7 @@ class Copy:
     copy_id: str
     words: str
     size: int
-    deleted_on: str  # ISO date, or "" while its date can't be right (a clock that was wrong).
+    deleted_on: str  # ISO date, or "" while its date can't be right (a clock that was wrong) or can't be read.
     before_update: bool
 
 
@@ -176,8 +177,11 @@ def _own_files(copy_id: str, place: Path, library: _Library) -> list[str]:
 def _about(copy_id: str, place: Path, library: _Library, *, before_update: bool = False) -> dict[str, Any] | None:
     """What the record of a folder says, or ``None`` when nothing in the folder is Row-Bot's to delete."""
     source = bool(_SOURCE.fullmatch(copy_id))
-    files = _own_files(copy_id, place, library) if source else []
-    if source and not files:
+    try:
+        files = _own_files(copy_id, place, library) if source else []
+    except OSError:  # Can't be read now: it is listed all the same, and looked into when it goes.
+        files = None
+    if source and files == []:
         return None
     return {"schema_version": 1, "copy_id": copy_id, "files": files,
             "name": document_copies._shown(library.names.get(copy_id, ("", ""))[0]) if source else "",
@@ -196,22 +200,35 @@ def _set_aside() -> Iterator[tuple[str, Path]]:
             yield path.stem, path
 
 
+def _write(record: Path, about: dict[str, Any]) -> None:
+    """Save a record whose 30 days start now. A clock that shows a time before this version was made is wrong: the
+    30 days would be over once it is put right, so the next sweep dates the copy instead."""
+    if kept_copies.now() < memory_backups.MADE:
+        logger.warning("The computer's clock is behind: %s isn't dated yet", record.stem)
+        return
+    kept_copies.write(record, about)
+
+
 def _date(copy_id: str, place: Path, library: _Library, *, before_update: bool = False) -> None:
     kind = place.is_file() if _DAMAGED.fullmatch(copy_id) else place.is_dir()
     if _record(copy_id).exists() or _linked(place) or not kind or _needed(copy_id, library):
         return
     about = _about(copy_id, place, library, before_update=before_update)
     if about is not None:
-        kept_copies.write(_record(copy_id), about)
+        _write(_record(copy_id), about)
 
 
 def _date_vault_copy(removal_id: str, library: _Library, *, before_update: bool = False) -> None:
     record, held = _record(f"vault-{removal_id}"), library.vault_copies.get(removal_id)
     if held is None or library.removals.get(removal_id) != "complete" or record.exists():
         return
-    if not removed_vault_copies.files(removal_id, held).own:  # Gone, edited since, or in a vault that is away.
+    try:
+        own = removed_vault_copies.files(removal_id, held).own
+    except OSError:  # Can't be read now: it is listed all the same, and only goes once it is read and not edited.
+        own = removed_vault_copies.files(removal_id, held, check=False).own
+    if not own:  # Gone, edited since, or in a vault that is away.
         return
-    kept_copies.write(record, {"schema_version": 1, "copy_id": record.stem, **held,
+    _write(record, {"schema_version": 1, "copy_id": record.stem, **held,
                                "name": document_copies._shown(library.names[removal_id][0]),
                                "before_update": before_update,
                                "undo_until": kept_copies.now() + kept_copies.KEEP_SECONDS})
@@ -269,18 +286,18 @@ def redate(record: Path, held: dict[str, Any] | None) -> bool:
     if _in_vault(record):
         if held is None:
             return _library() is not None
-        kept_copies.write(record, {**held, "undo_until": kept_copies.now() + kept_copies.KEEP_SECONDS})
+        _write(record, {**held, "undo_until": kept_copies.now() + kept_copies.KEEP_SECONDS})
         return False
     place = _place(record.stem)
     if place is None or not _there(place):
         return True
     if held is not None:
-        kept_copies.write(record, {**held, "undo_until": kept_copies.now() + kept_copies.KEEP_SECONDS})
+        _write(record, {**held, "undo_until": kept_copies.now() + kept_copies.KEEP_SECONDS})
         return False
     library = _library()
     about = _about(record.stem, place, library) if library is not None and not _linked(place) else None
     if about is not None:
-        kept_copies.write(record, about)
+        _write(record, about)
     return False
 
 
@@ -342,13 +359,25 @@ def _vault_kept() -> Iterator[tuple[str, dict[str, Any], list[Path]]]:
         removal_id = _in_vault(record) if is_record(record) else ""
         if not removal_id:
             continue
+        held = _said(record)
         try:
-            held = kept_copies.read(record)
             paths = removed_vault_copies.files(removal_id, held or {}, check=False).own
         except OSError:
-            continue
-        if held is not None and paths:
+            paths = []
+        if held is not None and (paths or not held):
             yield removal_id, held, paths
+
+
+def _said(record: Path) -> dict[str, Any] | None:
+    """What a record says: ``{}`` while it can't be read or is damaged, so its copy is listed without a day, and
+    ``None`` when there is no record."""
+    try:
+        return kept_copies.read(record) or {}
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        logger.warning("The record %s can't be read now (%s)", record.name, type(error).__name__)
+        return {}
 
 
 def kept() -> list[Copy]:
@@ -357,10 +386,7 @@ def kept() -> list[Copy]:
 
     held_by_id: dict[str, tuple[dict[str, Any], int]] = {}
     for copy_id, place in _set_aside():
-        try:
-            held = kept_copies.read(_record(copy_id))
-        except OSError:
-            continue
+        held = _said(_record(copy_id))
         if held is not None and not _linked(place):
             held_by_id[copy_id] = held, storage_areas.size_of([place], [])
     for removal_id, held, paths in _vault_kept():
@@ -371,14 +397,12 @@ def kept() -> list[Copy]:
     found = []
     for copy_id, (held, size) in held_by_id.items():
         until, name = kept_copies.goes_at(held), held.get("name")
-        if until is None:
-            continue
         words = ("Earlier search index" if _INDEX.fullmatch(copy_id)
                  else "Damaged list of documents" if _DAMAGED.fullmatch(copy_id)
                  else document_copies._shown(name) if isinstance(name, str) and name
                  else "Removed document")
-        far = kept_copies.is_far_ahead(held)
-        found.append((until, Copy(copy_id, words, size,
+        far = until is None or kept_copies.is_far_ahead(held)
+        found.append((math.inf if until is None else until, Copy(copy_id, words, size,
                                   "" if far else time.strftime("%Y-%m-%d", time.localtime(until)),
                                   held.get("before_update") is True)))
     return [copy for _until, copy in sorted(found, key=lambda item: (item[0], item[1].copy_id))]
