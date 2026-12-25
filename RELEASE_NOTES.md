@@ -100,7 +100,7 @@ one chat can run a whole project.
   that says why. If you go elsewhere while the chat is made, the message still goes, and a notice opens it.
 - **Unsent text survives** - what you've written and not sent, on Home or in a chat, is there again after a reload or
   after your phone closed the app. It's kept only in that browser, never for an incognito chat, and goes when you send
-  it, delete the chat or sign the device out.
+  it, delete the chat or the device is signed out, and the page for connecting again then says so.
 
 ### Privacy
 
@@ -219,11 +219,15 @@ once.
 - **Suggested apps that are the right ones** - name an app in a chat and the card offers only that app's own way to
   connect, never look-alikes from other people. If a service has no app of its own, the card says so and offers at most
   two well-kept community servers, marked "Not made by" that service, and none for money, email, files or accounts.
+  When an app doesn't say it can do what you asked, Row-Bot tells you so and points to its browser.
   Everyday words stay words: "send a plain text email" offers your email, not the app called Plain.
 - **Ask in your own words** - "what's on my calendar tomorrow", "post an update in our team chat" or "email Sam
   the invoice" finds the apps that do it, and "upload the report to box" means Box however you type it. Ask for
   something in an app you haven't connected and its card comes first, before its website or a command. While an app
   is still connecting or waits for your sign-in, the chat says so and shows its card.
+- **Know when an app is no longer kept up** - archived, deprecated, moved and early access servers say so in search and
+  on their pages, are never suggested, and are added only with **Install anyway**. If you have one, **Switch** sets up
+  what replaces it, with your agreement, and removes the old one only once the new one works.
 - **Setup steps first** - a Google account that isn't connected shows only its setup steps; what Row-Bot may do with
   Gmail and Calendar comes once you're signed in. An app you can also chat from, such as Slack, says which way is which.
 - **Outlook in one step** - Outlook signs in with Row-Bot's own Microsoft app, so there's nothing to register first.
@@ -328,6 +332,16 @@ once.
 
 - **Stop ends a Gemini reply at once** - with a Gemini model, Stop did nothing until Google answered. It now ends the
   request straight away, as with the other providers.
+- **Stop ends a picture or video being made** - Stop waited until the provider had finished, for up to minutes, with
+  every provider except ChatGPT. It now ends the request, the wait for a video and its download at once, and the watching
+  of a video too. A video the provider has already started may still be finished, and charged, there.
+- **Google's newest picture models are offered** - Nano Banana 3 and 2.1 were listed for chats and not for pictures.
+  Imagen, which Google has shut down, is no longer offered.
+- **A picture or video is never paid for twice by itself** - when OpenAI, Requesty or Gemini Omni gave no answer, Row-Bot
+  asked for the same picture or video again, up to four times, though it may already have been made. It now asks again
+  only when the provider says it's too busy to begin.
+- **A silent Gemini no longer holds a chat forever** - when nothing arrives for 10 minutes, the reply ends and says so.
+  Before, a workflow could wait on a dead connection until someone stopped it.
 - **Stop while a provider is busy** - when a provider is overloaded, Row-Bot waits before it tries again. Stop now ends
   that wait too, which could last a minute.
 - **Slow OpenRouter models are asked once** - when OpenRouter sent nothing for 5 seconds, Row-Bot sent the request again,

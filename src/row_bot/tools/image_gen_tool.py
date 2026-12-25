@@ -10,12 +10,8 @@ The user picks a provider+model combination in Settings › Models (e.g.
 each connected provider's own model list offers, so new models appear without
 a Row-Bot change.
 
-Google providers:
-  - **Nano Banana** models use the ``generate_content`` API (same endpoint as
-    chat) with ``response_modalities=['IMAGE']``.  They support both
-    generation and editing.
-  - **Imagen** models (any ``imagen-*``) use the dedicated ``generate_images``
-    API.  They support generation only (no editing).
+Google's **Nano Banana** models use the ``generate_content`` API (same endpoint as
+chat) with ``response_modalities=['IMAGE']``.  They support both generation and editing.
 
 Both tools take ``references`` (pictures to hold to: a character, a product, a style), and a saved
 ``character`` or ``style`` from Library › Media, where the provider's API takes several input pictures; the
@@ -29,7 +25,6 @@ import base64
 import io
 import logging
 import math
-import time
 from collections.abc import Mapping, Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -42,6 +37,7 @@ from pydantic import BaseModel, BeforeValidator, Field
 
 from row_bot.refusals import BLOCKED_PREFIX
 from row_bot.providers.minimax import H3_IMAGE_MODELS
+from row_bot.providers.transports.cancellable_http import sleep_until_stop
 from row_bot.tools.base import BaseTool
 from row_bot.tool_outputs import ConversationLists
 from row_bot.tools import registry
@@ -123,8 +119,6 @@ _NEW_IMAGES_ONLY = {"together", "minimax", "zai", "atlascloud"}
 _ZAI_SIZES = {"1024x1024": "1280x1280", "1536x1024": "1568x1056", "1024x1536": "1056x1568",
               "1536x864": "1536x864", "864x1536": "864x1536", "1024x1280": "1024x1280"}
 
-# Imagen aspect ratios (subset supported by the API)
-_IMAGEN_ASPECT_RATIOS = ["1:1", "3:4", "4:3", "9:16", "16:9"]
 
 
 def _map_google_params(size: str, quality: str) -> tuple[str, str | None]:
@@ -178,6 +172,12 @@ def _validate_generation() -> None:
 # Populated by ui/streaming.py before agent invocation.
 _image_cache: dict[str, bytes] = {}  # filename → raw bytes
 _image_cache_thread_id: str | None = None  # thread that owns __last_generated__
+
+
+def _goes_up(error: Exception) -> bool:
+    """Whether a failed call's error goes to the caller instead of becoming the tool's answer: Stop, which is no
+    failure, and any in a strict run."""
+    return isinstance(error, InterruptedError) or _strict_output.get() is not None
 
 
 def _execution_image_cache() -> dict[str, bytes]:
@@ -347,15 +347,14 @@ def _get_client() -> tuple:
         )
 
     if provider == "google":
-        from google import genai
-        return genai.Client(api_key=api_key), meta["label"], provider
+        from row_bot.providers.transports.google_gemini import google_media_client
+        return google_media_client(api_key), meta["label"], provider
     if meta["route"] != "openai":
         return None, meta["label"], provider
 
-    import openai
-    if provider == "openai":
-        return openai.OpenAI(api_key=api_key), meta["label"], provider
-    return openai.OpenAI(api_key=api_key, base_url=meta["base_url"]), meta["label"], provider
+    from row_bot.providers.transports.openai_direct import openai_media_client
+    address = {} if provider == "openai" else {"base_url": meta["base_url"]}
+    return openai_media_client(api_key, **address), meta["label"], provider
 
 
 def _route(provider_id: str) -> str:
@@ -367,13 +366,11 @@ def _route(provider_id: str) -> str:
 def _request_json(provider_id: str, method: str, path: str, body: dict | None = None,
                   *, timeout: int = _DIRECT_TIMEOUT) -> dict:
     """Call an image provider's own API with its key, raising its error message."""
-    import httpx
-
-    from row_bot.providers.media import IMAGE_PROVIDER_META, media_api_key, media_error_text
+    from row_bot.providers.media import IMAGE_PROVIDER_META, media_api_key, media_error_text, media_request
 
     meta = IMAGE_PROVIDER_META[provider_id]
     _validate_generation()
-    response = httpx.request(
+    response = media_request(
         method, f"{meta['base_url']}{path}", json=body, timeout=timeout,
         headers={"Authorization": f"Bearer {media_api_key(provider_id)}"},
     )
@@ -387,10 +384,11 @@ def _image_b64(item: dict) -> str:
     if item.get("b64_json"):
         return str(item["b64_json"])
     if item.get("url"):
-        import httpx
+        from row_bot.providers.media import media_request
 
         _validate_generation()
-        response = httpx.get(str(item["url"]), timeout=_DIRECT_TIMEOUT, follow_redirects=True)
+        response = media_request("GET", str(item["url"]), timeout=_DIRECT_TIMEOUT, follow_redirects=True,
+                                 limit=16 * 1024 * 1024 if _strict_output.get() is not None else None)
         response.raise_for_status()
         return base64.b64encode(response.content).decode("ascii")
     return ""
@@ -587,7 +585,7 @@ def _atlascloud_image(provider_id: str, model: str, prompt: str, size: str, qual
         raise RuntimeError("Atlas Cloud started no image job")
     elapsed = 0
     while elapsed < _DIRECT_TIMEOUT:
-        time.sleep(_JOB_POLL_INTERVAL)
+        sleep_until_stop(_JOB_POLL_INTERVAL)
         elapsed += _JOB_POLL_INTERVAL
         result = _request_json(provider_id, "GET", f"/model/prediction/{job_id}").get("data") or {}
         status = str(result.get("status") or "")
@@ -639,6 +637,8 @@ def _direct_image(provider_id: str, label: str, model: str, prompt: str, size: s
                              limit, label, model, editing=editing, notes=notes)
     try:
         b64_str = _DIRECT_IMAGE[route](provider_id, model, prompt, size, quality, [_data_uri(p) for p in pictures])
+    except InterruptedError:
+        raise
     except Exception as e:
         logger.error("Image %s failed: %s", verb, e, exc_info=True)
         return f"Image {verb} failed: {e}{_unlisted_note()}"
@@ -664,11 +664,6 @@ def _get_configured_selection() -> str:
     from row_bot.providers.media import on_plan
 
     return on_plan("image", val, _cloud_model_cache)  # The person's plan before a metered key (V10).
-
-
-def _is_imagen(model: str) -> bool:
-    """Imagen models take the generate_images API; Gemini image models take generate_content."""
-    return model.startswith("imagen-")
 
 
 def _unlisted_note() -> str:
@@ -915,7 +910,7 @@ def _openai_image(client, provider_id: str, label: str, model: str, prompt: str,
         _validate_generation()
         response = client.images.edit(**kwargs) if pictures else client.images.generate(**kwargs)
     except Exception as e:
-        if _strict_output.get() is not None:
+        if _goes_up(e):
             raise
         logger.error("Image %s failed: %s", verb, e, exc_info=True)
         return f"Image {verb} failed: {e}{_unlisted_note()}"
@@ -924,14 +919,7 @@ def _openai_image(client, provider_id: str, label: str, model: str, prompt: str,
     if hasattr(image_data, "b64_json") and image_data.b64_json:
         b64_str = image_data.b64_json
     elif hasattr(image_data, "url") and image_data.url:
-        # Download the URL and convert to base64
-        import urllib.request
-        _validate_generation()
-        with urllib.request.urlopen(image_data.url) as resp:
-            data = resp.read(16 * 1024 * 1024 + 1) if _strict_output.get() is not None else resp.read()
-            if _strict_output.get() is not None and len(data) > 16 * 1024 * 1024:
-                raise ValueError("generated_media_too_large")
-            b64_str = base64.b64encode(data).decode("ascii")
+        b64_str = _image_b64({"url": image_data.url})
     else:
         return f"Image {verb} returned no image data."
     revised_prompt = getattr(image_data, "revised_prompt", None)
@@ -973,7 +961,7 @@ def _xai_image(provider_id: str, label: str, model: str, prompt: str, size: str,
         data = xai_media_json_request(provider_id, "POST", "/images/edits" if pictures else "/images/generations",
                                       json=body, timeout=XAI_IMAGE_GENERATION_READ_TIMEOUT)
     except Exception as e:
-        if _strict_output.get() is not None:
+        if _goes_up(e):
             raise
         logger.error("Image %s failed: %s", verb, e, exc_info=True)
         return f"Image {verb} failed: {e}{_unlisted_note()}"
@@ -988,7 +976,7 @@ def _xai_image(provider_id: str, label: str, model: str, prompt: str, size: str,
                                  follow_redirects=True)
             b64_str = base64.b64encode(resp.content).decode("ascii")
         except Exception as e:
-            if _strict_output.get() is not None:
+            if _goes_up(e):
                 raise
             logger.error("Image download failed: %s", e, exc_info=True)
             return f"Image {'edited' if editing else 'generated'} but download failed: {e}"
@@ -1001,43 +989,31 @@ def _xai_image(provider_id: str, label: str, model: str, prompt: str, size: str,
 
 def _google_image(client, label: str, model: str, prompt: str, size: str, quality: str,
                   pictures: list[bytes], *, editing: bool) -> str:
-    """Google: Imagen's generate_images, or a Nano Banana model's generate_content with any input pictures."""
+    """Google: a Nano Banana model's generate_content with any input pictures."""
     from google.genai import types
-
-    from row_bot.providers.media import nearest_aspect_ratio
 
     verb, prefix = ("edit", "edit") if editing else ("generation", "gen")
     aspect_ratio, resolution = _map_google_params(size, quality)
     try:
-        if _is_imagen(model):
-            # Imagen — dedicated generate_images endpoint, its nearest shape
-            aspect_ratio = nearest_aspect_ratio(aspect_ratio, _IMAGEN_ASPECT_RATIOS) or "1:1"
-            cfg = types.GenerateImagesConfig(number_of_images=1, aspect_ratio=aspect_ratio)
-            _validate_generation()
-            response = client.models.generate_images(model=model, prompt=prompt, config=cfg)
-            if not response.generated_images:
-                return "Image generation returned no images."
-            img_bytes = response.generated_images[0].image.image_bytes
-        else:
-            # Nano Banana — generate_content with IMAGE modality, the prompt then its pictures
-            img_cfg_kwargs: dict = {}
-            if not editing or size != "auto":
-                img_cfg_kwargs["aspect_ratio"] = aspect_ratio
-            if resolution and not editing:
-                img_cfg_kwargs["image_size"] = resolution
-            cfg = types.GenerateContentConfig(
-                response_modalities=["IMAGE"],
-                **({"image_config": types.ImageConfig(**img_cfg_kwargs)} if img_cfg_kwargs else {}),
-            )
-            parts = [types.Part.from_bytes(data=data, mime_type=_detect_mime(data)) for data in pictures]
-            _validate_generation()
-            response = client.models.generate_content(model=model, contents=[prompt, *parts], config=cfg)
-            img_bytes = next((part.inline_data.data for part in (response.parts or [])
-                              if part.inline_data and part.inline_data.data), None)
-            if not img_bytes:
-                return f"Image {verb} returned no image data."
+        # The prompt, then its pictures.
+        img_cfg_kwargs: dict = {}
+        if not editing or size != "auto":
+            img_cfg_kwargs["aspect_ratio"] = aspect_ratio
+        if resolution and not editing:
+            img_cfg_kwargs["image_size"] = resolution
+        cfg = types.GenerateContentConfig(
+            response_modalities=["IMAGE"],
+            **({"image_config": types.ImageConfig(**img_cfg_kwargs)} if img_cfg_kwargs else {}),
+        )
+        parts = [types.Part.from_bytes(data=data, mime_type=_detect_mime(data)) for data in pictures]
+        _validate_generation()
+        response = client.models.generate_content(model=model, contents=[prompt, *parts], config=cfg)
+        img_bytes = next((part.inline_data.data for part in (response.parts or [])
+                          if part.inline_data and part.inline_data.data), None)
+        if not img_bytes:
+            return f"Image {verb} returned no image data."
     except Exception as e:
-        if _strict_output.get() is not None:
+        if _goes_up(e):
             raise
         logger.error("Image %s failed: %s", verb, e, exc_info=True)
         return f"Image {verb} failed: {e}{_unlisted_note()}"
@@ -1054,7 +1030,7 @@ def _make_image(prompt: str, size: str, quality: str, image_bytes: bytes | None,
     try:
         client, provider_label, provider_id = _get_client()
     except Exception as e:
-        if _strict_output.get() is not None:
+        if _goes_up(e):
             raise
         logger.error("Image %s failed: %s", verb, e, exc_info=True)
         return f"Image {verb} failed: {e}{_unlisted_note()}"
@@ -1066,7 +1042,7 @@ def _make_image(prompt: str, size: str, quality: str, image_bytes: bytes | None,
     if _route(provider_id) in _DIRECT_IMAGE:
         return _direct_image(provider_id, provider_label, model, prompt, size, quality, image_bytes, references)
     notes: list[str] = []
-    limit = 0 if _is_imagen(model) else _MAX_PICTURES.get(_route(provider_id), _ANY_PICTURES)
+    limit = _MAX_PICTURES.get(_route(provider_id), _ANY_PICTURES)
     pictures = _fit_pictures(([image_bytes] if image_bytes is not None else []) + list(references or []), limit,
                              provider_label, model, editing=editing, notes=notes)
     if provider_id == "google":
@@ -1108,14 +1084,6 @@ def _edit_image(
     picture as *image_bytes*, found by ``reference_picture``; in-app callers name an *image_source*."""
     if not _get_configured_selection():
         return NO_IMAGE_MODEL
-    model = _get_configured_model()
-    # Imagen 4 does not support editing
-    if _is_imagen(model):
-        return (
-            f"Image editing is not supported by {model}. "
-            "Imagen 4 models can only generate new images. "
-            "Please switch to a Nano Banana or OpenAI model for editing."
-        )
     try:
         image_bytes = image_bytes if image_bytes is not None else _resolve_image_source(image_source)
     except ValueError as e:
@@ -1199,8 +1167,8 @@ def _cannot_edit(selection: str) -> bool:
     """The chosen model makes new pictures only, so an edit says so without a request."""
     from row_bot.providers.media import IMAGE_PROVIDER_META
 
-    provider_id, _, model = selection.partition("/")
-    return _is_imagen(model) or (provider_id in IMAGE_PROVIDER_META and _route(provider_id) in _NEW_IMAGES_ONLY)
+    provider_id = selection.partition("/")[0]
+    return provider_id in IMAGE_PROVIDER_META and _route(provider_id) in _NEW_IMAGES_ONLY
 
 
 def _generate_image_tool(prompt: str, size: str = "auto", quality: str = "auto", references: list[str] | None = None,

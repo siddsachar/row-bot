@@ -143,7 +143,7 @@ BROWSER_SMOKE_SPECS = (
     "phone-foundations",
     # The phone's navigation (A1): four tabs and no drawer, ‹ back, Workflows' own header, one Search. Appended likewise.
     "phone-shell",
-    # The phone's Chats tab (A2): Chats | Files, labelled chips, long-press and Select, no checkboxes. Appended likewise.
+    # The phone's Chats tab (A2): Chats | Files, named icon filters, long-press and Select, no checkboxes. Appended likewise.
     "phone-chats",
     # The phone's conversation header (B1): the model under the title, New chat, ⋯, long-press for older messages. Appended likewise.
     "phone-conversation",

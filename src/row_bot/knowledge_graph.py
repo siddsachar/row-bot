@@ -52,7 +52,7 @@ import threading
 import networkx as nx
 import numpy as np
 
-from row_bot import kept_copies, memory_traces
+from row_bot import kept_copies, memory_traces, sqlite_cleanup
 from row_bot.data_paths import get_row_bot_data_dir
 from row_bot.log_redaction import memory_logger
 
@@ -2955,21 +2955,9 @@ _LOG_WAIT = 1.0
 
 
 def _empty_write_ahead_log(conn: sqlite3.Connection) -> None:
-    """The write-ahead log still holds the pages as they were, for as long as anything has the database open.
-
-    SQLite waits for a reader (a memory export reads in one piece) with the lock that keeps everyone else from writing,
-    and a memory save gives up after 5 s. So no try waits: the pauses are between them, when anyone can write. The next
-    sweep tries again."""
-    patience = conn.execute("PRAGMA busy_timeout").fetchone()[0]
-    conn.execute("PRAGMA busy_timeout=0")
-    try:
-        until = time.monotonic() + _LOG_WAIT
-        while conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
-            if time.monotonic() >= until:
-                raise sqlite3.OperationalError("memory.db is being read")
-            time.sleep(0.1)
-    finally:
-        conn.execute(f"PRAGMA busy_timeout={patience}")
+    """A memory export reads in one piece, so a delete tries for a second only, and the next sweep tries again."""
+    conn.execute(f"PRAGMA busy_timeout={int(_LOG_WAIT * 1000)}")
+    sqlite_cleanup.empty_log(conn)
 
 
 def _empty_old_table(conn: sqlite3.Connection) -> None:

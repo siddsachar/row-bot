@@ -94,7 +94,7 @@ def test_a_command_watch_is_silent_until_its_output_changes_then_says_what_chang
     Outputs(monkeypatch, "deploy: step 1\n", "deploy:   step 1\r\n", "deploy: step 2\n")
 
     said = _set(kind="watch", label="the deploy", command="git status", every_minutes=10, then="Tell me.")
-    assert said.startswith("Watching “the deploy” (every 10 min") and "End this turn now." in said
+    assert said.startswith("Watching “the deploy” (every 10 minutes") and "End this turn now." in said
     record = _only(waits)
     first = record["next_at"]
 
@@ -134,6 +134,15 @@ def test_a_watch_turn_is_a_follow_up_of_its_own_kind_and_no_carry_on_follows_it(
     assert len(fake.prompts) == 1, "a reply that says 'next I'll' after a watch turn starts nothing more"
 
 
+@pytest.mark.parametrize(("minutes", "words"), [
+    (1, "every minute"), (15, "every 15 minutes"), (60, "every hour"), (90, "every 90 minutes"),
+    (120, "every 2 hours"), (1440, "every day"), (2880, "every 2 days")])
+def test_a_watch_says_how_often_it_checks_as_a_person_would(waits, minutes, words):
+    said = _set(kind="watch", label="the deploy", command="git status", every_minutes=minutes, hours=72)
+    assert said.startswith(f"Watching “the deploy” ({words}, until ")
+    assert waits.view(_only(waits))["how"] == words
+
+
 def test_focus_counts_only_the_lines_that_hold_it(waits, platform, monkeypatch):  # noqa: F811
     fake = Recording(reply("The price dropped."))
     platform.stream_factory = fake.stream
@@ -162,7 +171,7 @@ def test_a_self_paced_watch_slows_while_nothing_changes_and_resets_after_a_chang
         _tick(waits, platform, at)
         gaps.append(waits.get(record["id"])["every"])
     assert gaps == [450.0, 675.0, 1012.5, 1518.75, 2278.125, 3417.1875, 3600.0]
-    assert waits.view(waits.get(record["id"]))["how"] == "every 5–60 min"
+    assert waits.view(waits.get(record["id"]))["how"] == "every 5–60 minutes"
 
     outputs.outputs = ["different"]
     at = waits.get(record["id"])["next_at"]
@@ -228,6 +237,17 @@ def test_a_watch_made_a_workflow_joins_its_chats_project(waits):
     chat_projects.update_project(garden["id"], archived=True,
                                  expected_revision=chat_projects.get_project(garden["id"])["revision"])
     assert project() == ""
+
+
+def test_a_watch_says_the_approval_level_its_workflow_would_be_made_with(waits):
+    from row_bot import full_autonomy, tasks
+
+    _set(kind="watch", label="the counter", command="git status", every_minutes=10)
+    for level in ("block", "approve", "auto"):
+        full_autonomy.remember_level(level)
+        draft = waits.view(_only(waits))["watch"]["workflow"]
+        made = tasks.get_task(tasks.create_task(draft["name"], [draft["prompt"]]))
+        assert (draft["approval_mode"], made["safety_mode"]) == (level, level)
 
 
 def test_a_busy_chat_gets_one_turn_with_every_change_merged(waits, platform, monkeypatch):  # noqa: F811
@@ -410,7 +430,7 @@ def test_a_judged_watch_asks_the_chats_model_and_a_no_change_check_never_reaches
                   "All checks green and approved: ready to merge.")
     said = _set(kind="watch", label="PR 590 is ready", question="Is PR 590 in org/app ready to merge?",
                 every_minutes=30, then="Tell me.")
-    assert said.startswith("Watching “PR 590 is ready” (every 30 min")
+    assert said.startswith("Watching “PR 590 is ready” (every 30 minutes")
     record = _only(waits)
     before = rows(platform, CHAT)
 
@@ -479,7 +499,7 @@ def test_a_judged_watch_shows_what_its_checks_used(waits, platform, monkeypatch)
 
 def test_a_judged_watch_checks_at_most_every_fifteen_minutes(waits):
     assert "at most every 15 minutes" in _set(kind="watch", label="x", question="Is it done?", every_minutes=10)
-    assert _set(kind="watch", label="x", question="Is it done?").startswith("Watching “x” (every 30 min")
+    assert _set(kind="watch", label="x", question="Is it done?").startswith("Watching “x” (every 30 minutes")
 
 
 def test_a_judged_check_answer_is_dropped_when_the_watch_was_paused_meanwhile(waits, platform,  # noqa: F811
@@ -514,7 +534,7 @@ def test_a_watch_command_is_approved_once_when_set_and_runs_without_asking_again
     assert said.startswith("Watching")
     from row_bot.data_paths import display_path, workspace_folder
 
-    assert asked[0]["description"] == (f"Run `npm test` every 10 min in Row-Bot's workspace "
+    assert asked[0]["description"] == (f"Run `npm test` every 10 minutes in Row-Bot's workspace "
                                        f"({display_path(workspace_folder(create=False))}) while it watches "
                                        "(up to 24 h)")
     record = _only(waits)
@@ -612,7 +632,7 @@ def test_the_direct_watch_endpoint_sets_pages_and_read_only_commands_only(waits,
                                                         "every_minutes": 10})
         assert page.status_code == 200, page.text
         [item] = page.json()["items"]
-        assert (item["kind"], item["how"], item["watch"]["mode"]) == ("watch", "every 10 min", "page")
+        assert (item["kind"], item["how"], item["watch"]["mode"]) == ("watch", "every 10 minutes", "page")
 
         private = client.post(url, headers=headers, json={"mode": "page", "target": "http://10.0.0.5/",
                                                            "every_minutes": 10})
@@ -626,7 +646,7 @@ def test_the_direct_watch_endpoint_sets_pages_and_read_only_commands_only(waits,
         safe = client.post(url, headers=headers, json={"mode": "command", "target": "git status",
                                                         "every_minutes": 0})
         assert safe.status_code == 200 and len(safe.json()["items"]) == 2
-        assert safe.json()["items"][1]["how"] == "every 5–60 min"
+        assert safe.json()["items"][1]["how"] == "every 5–60 minutes"
         gone = client.post("/api/v1/conversations/conversation-gone/watches", headers=headers,
                            json={"mode": "page", "target": "https://example.com", "every_minutes": 5})
         assert gone.status_code == 404

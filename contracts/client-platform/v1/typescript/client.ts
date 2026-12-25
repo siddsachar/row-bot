@@ -2499,7 +2499,7 @@ export type InstallPlan = {
   "current_step": string | null;
   "digest": string;
   "installed_id"?: string;
-  "intent": "connect" | "add" | "turn_on" | "fix" | "access" | "settings" | "sign_in" | "turn_off" | "remove" | "update";
+  "intent": "connect" | "add" | "turn_on" | "fix" | "access" | "settings" | "sign_in" | "turn_off" | "remove" | "update" | "switch";
   "item_id": string;
   "kind": "skill" | "mcp" | "plugin" | "builtin";
   "message": string;
@@ -2532,6 +2532,7 @@ export type IntegrationAbout = {
   "signed_in": boolean;
   "signs_in": boolean;
   "source_url": string;
+  "successor"?: IntegrationSuccessor | null;
   "views"?: AppViewsAbout | null;
   "ways"?: Array<IntegrationWay>;
 };
@@ -2578,6 +2579,7 @@ export type IntegrationEntry = {
   "signals"?: IntegrationSignals | null;
   "source": string;
   "tested_with_row_bot": boolean;
+  "upkeep"?: IntegrationUpkeep | null;
   "verified"?: boolean;
   "version": string;
 };
@@ -2631,6 +2633,19 @@ export type IntegrationSourceView = {
   "network": "none" | "explicit";
   "opt_in"?: SourceOptIn | null;
 };
+export type IntegrationSuccessor = {
+  "id": string;
+  "installed": boolean;
+  "method": "hosted_sign_in" | "api_key" | "hosted" | "local" | "" | "built_in";
+  "name": string;
+  "ready": boolean;
+};
+export type IntegrationUpkeep = {
+  "no_fixes"?: boolean;
+  "note"?: string;
+  "since"?: string;
+  "state": "archived" | "deprecated" | "moved" | "early_access";
+};
 export type IntegrationWay = {
   "id": string;
   "label"?: "official" | "reviewed" | "built_in" | "community";
@@ -2639,6 +2654,7 @@ export type IntegrationWay = {
   "publisher": string;
   "recommended"?: boolean;
   "supported": boolean;
+  "upkeep"?: IntegrationUpkeep | null;
   "verified": boolean;
 };
 export type KeptOut = {
@@ -4492,11 +4508,13 @@ export type PlanConsent = {
   "downloads": Array<string>;
   "makes"?: boolean;
   "permissions"?: Array<PlanPermission>;
+  "replaces"?: string;
   "runs_locally": boolean;
   "signed_before"?: PlanSignedBefore | null;
   "signed_in"?: PlanSignedIn | null;
   "turns_on_chats"?: boolean;
   "turns_on_mcp"?: boolean;
+  "warning"?: string;
 };
 export type PlanDeviceCode = {
   "user_code": string;
@@ -7057,6 +7075,7 @@ export type WatchView = {
   "workflow": WatchWorkflowDraft;
 };
 export type WatchWorkflowDraft = {
+  "approval_mode": "block" | "approve" | "auto" | "full";
   "chat_project_id"?: string;
   "every_minutes": number;
   "name": string;
@@ -9860,7 +9879,7 @@ export type PlanContinueRequest = {
 };
 export type PlanReviewRequest = {
   "cleanup"?: boolean;
-  "intent"?: "connect" | "add" | "turn_on" | "fix" | "access" | "settings" | "sign_in" | "turn_off" | "remove" | "update" | "";
+  "intent"?: "connect" | "add" | "turn_on" | "fix" | "access" | "settings" | "sign_in" | "turn_off" | "remove" | "update" | "switch" | "";
   "item_id": string;
   "revision"?: string;
 };
@@ -9872,7 +9891,7 @@ export type PlanStartRequest = {
   "consent_token": string;
   "digest": string;
   "inputs"?: { [key: string]: string };
-  "intent"?: "connect" | "add" | "turn_on" | "fix" | "access" | "settings" | "sign_in" | "turn_off" | "remove" | "update" | "";
+  "intent"?: "connect" | "add" | "turn_on" | "fix" | "access" | "settings" | "sign_in" | "turn_off" | "remove" | "update" | "switch" | "";
   "item_id": string;
   "overrides"?: { [key: string]: "use" | "ask" | "first" | "off" };
   "plan_id": string;
@@ -15732,7 +15751,7 @@ const wireDefs: Record<string, any> = {
 "current_step": {"anyOf":[{"maxLength":32,"type":"string"},{"type":"null"}],"title":"Current Step"},
 "digest": {"pattern":"^[0-9a-f]{64}$","title":"Digest","type":"string"},
 "installed_id": {"default":"","maxLength":512,"title":"Installed Id","type":"string"},
-"intent": {"enum":["access","add","connect","fix","remove","settings","sign_in","turn_off","turn_on","update"],"title":"Intent","type":"string"},
+"intent": {"enum":["access","add","connect","fix","remove","settings","sign_in","switch","turn_off","turn_on","update"],"title":"Intent","type":"string"},
 "item_id": {"maxLength":512,"title":"Item Id","type":"string"},
 "kind": {"enum":["builtin","mcp","plugin","skill"],"title":"Kind","type":"string"},
 "message": {"maxLength":512,"title":"Message","type":"string"},
@@ -15772,6 +15791,7 @@ const wireDefs: Record<string, any> = {
 "signed_in": {"title":"Signed In","type":"boolean"},
 "signs_in": {"title":"Signs In","type":"boolean"},
 "source_url": {"maxLength":2048,"title":"Source Url","type":"string"},
+"successor": {"anyOf":[{"$ref":"#/$defs/IntegrationSuccessor"},{"type":"null"}],"default":null},
 "views": {"anyOf":[{"$ref":"#/$defs/AppViewsAbout"},{"type":"null"}],"default":null},
 "ways": {"items":{"$ref":"#/$defs/IntegrationWay"},"maxItems":24,"title":"Ways","type":"array"},
 },
@@ -15836,6 +15856,7 @@ const wireDefs: Record<string, any> = {
 "signals": {"anyOf":[{"$ref":"#/$defs/IntegrationSignals"},{"type":"null"}],"default":null},
 "source": {"maxLength":80,"title":"Source","type":"string"},
 "tested_with_row_bot": {"title":"Tested With Row Bot","type":"boolean"},
+"upkeep": {"anyOf":[{"$ref":"#/$defs/IntegrationUpkeep"},{"type":"null"}],"default":null},
 "verified": {"default":false,"title":"Verified","type":"boolean"},
 "version": {"maxLength":128,"title":"Version","type":"string"},
 },
@@ -15933,6 +15954,33 @@ const wireDefs: Record<string, any> = {
 "title": "IntegrationSourceView",
 "type": "object",
 },
+"IntegrationSuccessor": {
+"additionalProperties": false,
+"description": "What replaces an ended way: Switch sets it up, or opens the one already set up.",
+"properties": {
+"id": {"maxLength":512,"minLength":1,"title":"Id","type":"string"},
+"installed": {"title":"Installed","type":"boolean"},
+"method": {"enum":["","api_key","built_in","hosted","hosted_sign_in","local"],"title":"Method","type":"string"},
+"name": {"maxLength":256,"title":"Name","type":"string"},
+"ready": {"title":"Ready","type":"boolean"},
+},
+"required": ["id","installed","method","name","ready"],
+"title": "IntegrationSuccessor",
+"type": "object",
+},
+"IntegrationUpkeep": {
+"additionalProperties": false,
+"description": "Whether a server is still kept up, from what ships with Row-Bot. Archived, deprecated and moved ones are never\nsuggested; ``no_fixes``: its vendor says it gets no more security fixes.",
+"properties": {
+"no_fixes": {"default":false,"title":"No Fixes","type":"boolean"},
+"note": {"default":"","maxLength":256,"title":"Note","type":"string"},
+"since": {"default":"","maxLength":10,"title":"Since","type":"string"},
+"state": {"enum":["archived","deprecated","early_access","moved"],"title":"State","type":"string"},
+},
+"required": ["state"],
+"title": "IntegrationUpkeep",
+"type": "object",
+},
 "IntegrationWay": {
 "additionalProperties": false,
 "description": "One way to connect an app (a hosted endpoint, a local package, an account...), from local catalogs.",
@@ -15944,6 +15992,7 @@ const wireDefs: Record<string, any> = {
 "publisher": {"maxLength":160,"title":"Publisher","type":"string"},
 "recommended": {"default":false,"title":"Recommended","type":"boolean"},
 "supported": {"title":"Supported","type":"boolean"},
+"upkeep": {"anyOf":[{"$ref":"#/$defs/IntegrationUpkeep"},{"type":"null"}],"default":null},
 "verified": {"title":"Verified","type":"boolean"},
 },
 "required": ["id","method","name","publisher","supported","verified"],
@@ -19244,11 +19293,13 @@ const wireDefs: Record<string, any> = {
 "downloads": {"items":{"type":"string"},"maxItems":16,"title":"Downloads","type":"array"},
 "makes": {"default":false,"title":"Makes","type":"boolean"},
 "permissions": {"items":{"$ref":"#/$defs/PlanPermission"},"maxItems":64,"title":"Permissions","type":"array"},
+"replaces": {"default":"","maxLength":256,"title":"Replaces","type":"string"},
 "runs_locally": {"title":"Runs Locally","type":"boolean"},
 "signed_before": {"anyOf":[{"$ref":"#/$defs/PlanSignedBefore"},{"type":"null"}],"default":null},
 "signed_in": {"anyOf":[{"$ref":"#/$defs/PlanSignedIn"},{"type":"null"}],"default":null},
 "turns_on_chats": {"default":false,"title":"Turns On Chats","type":"boolean"},
 "turns_on_mcp": {"default":false,"title":"Turns On Mcp","type":"boolean"},
+"warning": {"default":"","maxLength":256,"title":"Warning","type":"string"},
 },
 "required": ["access_preset","destinations","downloads","runs_locally"],
 "title": "PlanConsent",
@@ -23761,12 +23812,13 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "description": "What \"Make this a workflow\" fills the workflow editor with (B4); the person reviews it and saves.",
 "properties": {
+"approval_mode": {"enum":["approve","auto","block","full"],"title":"Approval Mode","type":"string"},
 "chat_project_id": {"default":"","maxLength":128,"title":"Chat Project Id","type":"string"},
 "every_minutes": {"maximum":10080,"minimum":1,"title":"Every Minutes","type":"integer"},
 "name": {"maxLength":80,"minLength":1,"title":"Name","type":"string"},
 "prompt": {"maxLength":4000,"minLength":1,"title":"Prompt","type":"string"},
 },
-"required": ["every_minutes","name","prompt"],
+"required": ["approval_mode","every_minutes","name","prompt"],
 "title": "WatchWorkflowDraft",
 "type": "object",
 },
@@ -29352,7 +29404,7 @@ const wireSchemas: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "cleanup": {"default":false,"title":"Cleanup","type":"boolean"},
-"intent": {"anyOf":[{"const":"","type":"string"},{"enum":["access","add","connect","fix","remove","settings","sign_in","turn_off","turn_on","update"],"type":"string"}],"default":"","title":"Intent"},
+"intent": {"anyOf":[{"const":"","type":"string"},{"enum":["access","add","connect","fix","remove","settings","sign_in","switch","turn_off","turn_on","update"],"type":"string"}],"default":"","title":"Intent"},
 "item_id": {"maxLength":512,"minLength":1,"title":"Item Id","type":"string"},
 "revision": {"default":"","maxLength":64,"title":"Revision","type":"string"},
 },
@@ -29383,7 +29435,7 @@ const wireSchemas: Record<string, any> = {
 "consent_token": {"maxLength":256,"minLength":1,"title":"Consent Token","type":"string"},
 "digest": {"pattern":"^[0-9a-f]{64}$","title":"Digest","type":"string"},
 "inputs": {"additionalProperties":{"maxLength":16384,"type":"string"},"maxProperties":16,"propertyNames":{"maxLength":128},"title":"Inputs","type":"object"},
-"intent": {"anyOf":[{"const":"","type":"string"},{"enum":["access","add","connect","fix","remove","settings","sign_in","turn_off","turn_on","update"],"type":"string"}],"default":"","title":"Intent"},
+"intent": {"anyOf":[{"const":"","type":"string"},{"enum":["access","add","connect","fix","remove","settings","sign_in","switch","turn_off","turn_on","update"],"type":"string"}],"default":"","title":"Intent"},
 "item_id": {"maxLength":512,"minLength":1,"title":"Item Id","type":"string"},
 "overrides": {"additionalProperties":{"enum":["ask","first","off","use"],"type":"string"},"maxProperties":256,"propertyNames":{"maxLength":512,"minLength":1},"title":"Overrides","type":"object"},
 "plan_id": {"format":"uuid","title":"Plan Id","type":"string"},
@@ -32353,7 +32405,7 @@ async function pace(proof: SessionProof | undefined, path: string, method: strin
     || method === 'GET' && path === '/boards'
     // A guide Row-Bot cited, the rest of a reply, a memory, a file or a workflow's runs: what the
     // person's click opened in place (OPENED_BY_CLICK in the generator).
-    || method === 'GET' && /^(?:\/guides\/page|\/conversations\/[^\/?]+\/text\/[^\/?]+|\/knowledge\/entities\/[^\/?]+|\/knowledge\/entities\/[^\/?]+\/provenance|\/knowledge\/entities\/editor|\/knowledge\/relations|\/knowledge\/review\/overview|\/knowledge\/import\/sources|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/preview|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/directory|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/file|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/diff|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/change\-sets\/[^\/?]+|\/tasks\/[^\/?]+\/run\-review|\/tasks\/[^\/?]+\/runs|\/tasks\/[^\/?]+\/editing|\/tasks\/[^\/?]+\/settings|\/proactive\/moments\/[^\/?]+|\/workspace\-folders|\/settings\/models\/local\-model|\/storage\/areas\/[^\/?]+\/free\-up|\/row\-bot\-sandboxes\/[^\/?]+\/items|\/outputs|\/settings\/snapshot)(?:\?|$)/.test(path)
+    || method === 'GET' && /^(?:\/guides\/page|\/conversations\/[^\/?]+\/text\/[^\/?]+|\/knowledge\/entities\/[^\/?]+|\/knowledge\/entities\/[^\/?]+\/provenance|\/knowledge\/entities\/editor|\/knowledge\/relations|\/knowledge\/review\/overview|\/knowledge\/import\/sources|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/preview|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/directory|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/file|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/diff|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/change\-sets\/[^\/?]+|\/tasks\/[^\/?]+\/run\-review|\/tasks\/[^\/?]+\/runs|\/tasks\/[^\/?]+\/editing|\/tasks\/[^\/?]+\/settings|\/proactive\/moments\/[^\/?]+|\/workspace\-folders|\/settings\/models\/local\-model|\/storage\/areas\/[^\/?]+\/free\-up|\/row\-bot\-sandboxes\/[^\/?]+\/items|\/outputs|\/settings\/snapshot|\/waits)(?:\?|$)/.test(path)
     // What a design's panel reads as it shows: the server counts these as views too (ARTIFACT_PANEL_READS).
     || method === 'GET' && /^(?:\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/editing|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/palette|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/lifecycle|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/design\-controls|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/design\-review|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/presentation|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/publication)(?:\?|$)/.test(path)
     // A sandbox's card in a chat reads its sandbox, and again while it starts (§5). So do an app's card and page.

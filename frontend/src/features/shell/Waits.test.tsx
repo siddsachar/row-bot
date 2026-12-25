@@ -1,11 +1,13 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router-dom';
-import { expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ClientController } from '../../api/controller';
+import { clientError } from '../../api/errors';
 import type { WaitView } from '../../api/types';
 import type { ClientPlatform } from '../../platform';
 import { RuntimeContext } from '../../runtime';
+import { PHONE_LAYOUT } from '../../ui/use-media';
 import { createTaskEditSessions } from '../tasks/task-edit-sessions';
 import { useWaits, WaitingChip, WaitsStrip } from './Waits';
 
@@ -15,7 +17,7 @@ const CI: WaitView = {
   conversation_title: 'Ship 5.3.1',
   kind: 'check',
   label: 'CI on PR 590 is green',
-  how: 'checks every 2 min',
+  how: 'checks every 2 minutes',
   until: '2026-10-28T15:00:00+00:00',
   status: 'waiting',
 };
@@ -32,7 +34,7 @@ const WATCH: WaitView = {
   conversation_title: 'Ship 5.3.1',
   kind: 'watch',
   label: 'PR 590 is ready',
-  how: 'every 30 min',
+  how: 'every 30 minutes',
   until: '2026-10-29T15:00:00+00:00',
   status: 'waiting',
   watch: {
@@ -54,6 +56,7 @@ const WATCH: WaitView = {
       prompt: 'Check: Is PR 590 ready to merge? Tell me only what changed.',
       every_minutes: 30,
       chat_project_id: 'project-ci',
+      approval_mode: 'auto',
     },
   },
 };
@@ -154,7 +157,7 @@ it('shows what this conversation waits for, and Stop ends it (5.3.1)', async () 
 
   const strip = await screen.findByRole('region', { name: 'Waiting' });
   expect(strip).toHaveTextContent(
-    'Waiting for CI on PR 590 is greenchecks every 2 min',
+    'Waiting for CI on PR 590 is greenchecks every 2 minutes',
   );
   expect(screen.getAllByRole('listitem')).toHaveLength(1);
 
@@ -201,7 +204,7 @@ it('says in the header what the chat waits for, and opens its details (V18)', as
   });
   expect(chip).toHaveAttribute(
     'title',
-    'CI on PR 590 is green: checks every 2 min\nPR 590 is ready: every 30 min',
+    'CI on PR 590 is green: checks every 2 minutes\nPR 590 is ready: every 30 minutes',
   );
   await userEvent.click(chip);
   expect(onOpen).toHaveBeenCalledOnce();
@@ -212,7 +215,7 @@ it('shows a watch as a card with its last check and what it used, and its contro
   const card = (await screen.findByText('PR 590 is ready')).closest('li')!;
   expect(card).toHaveTextContent('Watching PR 590 is ready');
   expect(card).toHaveTextContent(
-    'every 30 min · 1 of 20 changes · 12k tokens · $0.04',
+    'Every 30 minutes · 1 of 20 changes · 12k tokens · $0.04',
   );
   expect(card).toHaveTextContent(
     `Checked ${clock('2026-10-28T14:20:00Z')}: Checks still running (3 of 5).`,
@@ -250,6 +253,25 @@ it('shows a paused watch with Resume and no Check now', async () => {
   expect(await screen.findByText(/Paused:/)).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Resume watching' })).toBeEnabled();
   expect(screen.queryByRole('button', { name: 'Check now' })).toBeNull();
+});
+
+it('promises a first check only while the watch is on', async () => {
+  const fresh = { ...WATCH.watch!, checking: false, checked_at: '' };
+  setup([
+    { ...WATCH, wait_id: 'on', label: 'the site', watch: fresh },
+    {
+      ...WATCH,
+      wait_id: 'off',
+      label: 'the feed',
+      status: 'paused',
+      watch: fresh,
+    },
+  ]);
+  const card = async (name: string) =>
+    (await screen.findByText(name)).closest('li')!;
+  expect(await card('the site')).toHaveTextContent('First check soon.');
+  expect(await card('the feed')).toHaveTextContent('Not checked yet.');
+  expect(await card('the feed')).not.toHaveTextContent('soon');
 });
 
 it('says why a watch could not check, in its card', async () => {
@@ -429,6 +451,30 @@ it('opens the workflow editor filled from an ended watch; saving it puts the wat
   expect(card).toHaveTextContent('Couldn’t put this watch away. Try again.');
 });
 
+it.each([
+  [90, 'interval_minutes:90'],
+  [120, 'interval:2'],
+  [1440, 'interval:24'],
+])('opens a watch of every %i minutes as %s', async (minutes, schedule) => {
+  const { taskEditSessions } = setup([
+    {
+      ...WATCH,
+      status: 'ended',
+      watch: {
+        ...WATCH.watch!,
+        ended: 'expired',
+        workflow: { ...WATCH.watch!.workflow, every_minutes: minutes },
+      },
+    },
+  ]);
+  await userEvent.click(
+    await screen.findByRole('button', { name: 'Make this a workflow' }),
+  );
+  expect(taskEditSessions.getSnapshot().selected!.session.seed).toEqual(
+    expect.objectContaining({ schedule }),
+  );
+});
+
 it('says so on the card when the workflow editor could not open, and stays here', async () => {
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   const ended: WaitView = {
@@ -452,4 +498,245 @@ it('says so on the card when the workflow editor could not open, and stays here'
     '?tab=workflows',
   );
   warn.mockRestore();
+});
+
+describe('making a watch a workflow on a phone', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  /** A daily watch that ended, in a project's chat, on a phone. */
+  async function onPhone(now: WaitView[] | null = null) {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === PHONE_LAYOUT,
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }));
+    const daily: WaitView = {
+      ...WATCH,
+      status: 'ended',
+      watch: {
+        ...WATCH.watch!,
+        ended: 'expired',
+        workflow: {
+          ...WATCH.watch!.workflow,
+          every_minutes: 1440,
+          chat_project_id: 'garden',
+        },
+      },
+    };
+    const { controller: base, taskEditSessions } = setup([daily]);
+    const controller = Object.assign(base, {
+      projects: vi.fn(async () => ({
+        items: [
+          { id: 'garden', name: 'Garden', archived: false },
+          { id: 'shed', name: 'Shed', archived: false },
+        ],
+      })),
+      command: vi.fn(
+        async (_chat: unknown, command: { command_id: string }) => ({
+          command_id: command.command_id,
+          status: 'completed',
+          task_saved: true,
+          task_created: true,
+          task_id: 'task-new',
+        }),
+      ),
+      retryCommand: vi.fn(),
+      receipt: vi.fn(),
+      taskEditor: vi.fn(async (id: string) => ({
+        id,
+        revision: 'r',
+        fields: {},
+      })),
+    });
+    const press = await screen.findByRole('button', {
+      name: 'Make this a workflow',
+    });
+    if (now)
+      vi.mocked(controller.waits).mockResolvedValue({
+        schema_version: 1,
+        items: now,
+      });
+    await userEvent.click(press);
+    return { controller, taskEditSessions, daily };
+  }
+  const sheet = () =>
+    screen.findByRole('dialog', { name: 'Make this a workflow' });
+
+  it('shows what it will do first; Cancel makes nothing and keeps the watch', async () => {
+    const { controller, taskEditSessions } = await onPhone();
+    const review = await sheet();
+    expect(
+      [...review.querySelectorAll('dl > div')].map((row) => row.textContent),
+    ).toEqual([
+      'NameWatch: PR 590 is ready',
+      'SendsCheck: Is PR 590 ready to merge? Tell me only what changed.',
+      'How oftenEvery day',
+      'ProjectGarden',
+      'ApprovalsAutoA reviewer approves what you asked for; the rest asks',
+    ]);
+    // The chat stays where it is, and no editor waits on the Workflows page.
+    expect(screen.getByLabelText('location')).toBeEmptyDOMElement();
+    expect(taskEditSessions.getSnapshot().selected).toBeNull();
+
+    await userEvent.click(
+      within(review).getByRole('button', { name: 'Cancel' }),
+    );
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(controller.command).not.toHaveBeenCalled();
+    expect(controller.stopWait).not.toHaveBeenCalled();
+    expect(screen.getByText('PR 590 is ready')).toBeVisible();
+  });
+
+  it('shows the project and approval level as they are when it opens', async () => {
+    const { workflow } = WATCH.watch!;
+    await onPhone([
+      {
+        ...WATCH,
+        watch: {
+          ...WATCH.watch!,
+          workflow: {
+            ...workflow,
+            chat_project_id: 'shed',
+            approval_mode: 'block',
+          },
+        },
+      },
+    ]);
+    const review = await sheet();
+    expect(await within(review).findByText('Shed')).toBeVisible();
+    expect(review).toHaveTextContent(
+      'ApprovalsBlockNothing that makes changes runs',
+    );
+  });
+
+  it('makes it once on a double tap, as the editor saves it, then ends the watch and opens its sheet', async () => {
+    const { controller } = await onPhone();
+    const make = within(await sheet()).getByRole('button', {
+      name: 'Create workflow',
+    });
+    controller.stopWait.mockImplementation(async () => {
+      expect(controller.taskEditor).toHaveBeenCalledWith('task-new');
+      return { schema_version: 1, items: [] };
+    });
+    await userEvent.dblClick(make);
+    await waitFor(() =>
+      expect(screen.getByLabelText('location')).toHaveTextContent(
+        '?tab=workflows&workflow=task-new',
+      ),
+    );
+    expect(controller.command).toHaveBeenCalledTimes(1);
+    expect(controller.command.mock.calls[0][1]).toMatchObject({
+      type: 'task.create',
+      payload: {
+        fields: {
+          name: 'Watch: PR 590 is ready',
+          prompts: [
+            'Check: Is PR 590 ready to merge? Tell me only what changed.',
+          ],
+          schedule: 'interval:24',
+          enabled: true,
+          chat_project_id: 'garden',
+        },
+      },
+    });
+    expect(controller.stopWait).toHaveBeenCalledTimes(1);
+    expect(controller.stopWait).toHaveBeenCalledWith('b1b2c3d4e5f6', true);
+  });
+
+  it('says so in the sheet when it could not be saved, and keeps the watch', async () => {
+    const { controller } = await onPhone();
+    const review = await sheet();
+    controller.command.mockRejectedValueOnce(
+      clientError({ code: 'invalid_task_schedule' }),
+    );
+    await userEvent.click(
+      within(review).getByRole('button', { name: 'Create workflow' }),
+    );
+    expect(await within(review).findByRole('alert')).toHaveTextContent(
+      clientError({ code: 'invalid_task_schedule' }).message,
+    );
+    expect(controller.stopWait).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('location')).toBeEmptyDOMElement();
+    expect(
+      within(review).getByRole('button', { name: 'Create workflow' }),
+    ).toBeEnabled();
+  });
+
+  it.each(['project_archived', 'not_found'])(
+    'offers to make it outside its project when that closed meanwhile (%s), and makes one',
+    async (code) => {
+      const { controller, daily } = await onPhone();
+      const review = await sheet();
+      expect(await within(review).findByText('Garden')).toBeVisible();
+      controller.command.mockRejectedValueOnce(clientError({ code }));
+      vi.mocked(controller.waits).mockResolvedValue({
+        schema_version: 1,
+        items: [
+          {
+            ...daily,
+            watch: {
+              ...daily.watch!,
+              workflow: { ...daily.watch!.workflow, chat_project_id: '' },
+            },
+          },
+        ],
+      });
+      const make = within(review).getByRole('button', {
+        name: 'Create workflow',
+      });
+      await userEvent.click(make);
+      expect(await within(review).findByRole('alert')).toHaveTextContent(
+        'Its project was archived or deleted. You can still create it, outside a project.',
+      );
+      expect(within(review).queryByText('Garden')).toBeNull();
+      expect(controller.stopWait).not.toHaveBeenCalled();
+
+      await userEvent.click(make);
+      await waitFor(() => expect(controller.stopWait).toHaveBeenCalledTimes(1));
+      expect(controller.command.mock.calls[1][1]).toMatchObject({
+        type: 'task.create',
+        payload: { fields: { chat_project_id: '' } },
+      });
+    },
+  );
+
+  it('checks the first save again after a lost answer, even from a sheet closed and reopened: never a second workflow', async () => {
+    const { controller } = await onPhone();
+    controller.command.mockRejectedValueOnce(new Error('network'));
+    let review = await sheet();
+    await userEvent.click(
+      within(review).getByRole('button', { name: 'Create workflow' }),
+    );
+    expect(await within(review).findByRole('alert')).toHaveTextContent(
+      'Couldn’t confirm that it was made. Try again: it won’t be made twice.',
+    );
+    expect(controller.stopWait).not.toHaveBeenCalled();
+    await userEvent.click(
+      within(review).getByRole('button', { name: 'Cancel' }),
+    );
+
+    // It had been made: its receipt says so.
+    const first = controller.command.mock.calls[0][1].command_id;
+    controller.receipt.mockResolvedValue({
+      command_id: first,
+      status: 'completed',
+      task_saved: true,
+      task_created: true,
+      task_id: 'task-new',
+    });
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Make this a workflow' }),
+    );
+    review = await sheet();
+    await userEvent.click(
+      within(review).getByRole('button', { name: 'Try again' }),
+    );
+    await waitFor(() => expect(controller.stopWait).toHaveBeenCalledTimes(1));
+    expect(controller.receipt).toHaveBeenCalledWith(first);
+    expect(controller.command).toHaveBeenCalledTimes(1);
+    expect(controller.retryCommand).not.toHaveBeenCalled();
+  });
 });

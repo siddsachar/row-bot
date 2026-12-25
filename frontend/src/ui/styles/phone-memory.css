@@ -1,6 +1,6 @@
 /*
  * Knowledge on a phone (B4, 5.6 E1): Memories, Documents and Review; memories
- * are a searchable list with labelled type chips, a tap opens one in a sheet,
+ * are a searchable list with icon type chips, a tap opens one in a sheet,
  * the bin forgets it. The chips
  * and rows reuse A2's phone classes (phone-chats.css). These classes only
  * render below 768px; desktop and tablets keep the graph as it was.
@@ -13,6 +13,13 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 12px 16px 24px;
+  background: var(--surface);
+}
+@media (max-width: 767px) {
+  .home-view[data-home-tab='knowledge'],
+  .home-view[data-home-tab='knowledge'] .home-tabs > .tab-content {
+    background: var(--surface);
+  }
 }
 /* The chip row scrolls inside the page instead of widening it. */
 .knowledge-home.phone-memory > * {
@@ -62,11 +69,7 @@
   left: 13px;
 }
 .phone-memory-search > .input {
-  min-height: 44px;
   padding-left: 40px;
-  border-radius: 12px;
-  /* 16px keeps iOS from zooming in on focus. */
-  font-size: 16px;
 }
 .phone-memory-add.icon-action {
   flex: none;
@@ -96,18 +99,17 @@
   display: flex;
   align-items: center;
   content-visibility: auto;
-  contain-intrinsic-size: auto 60px;
+  contain-intrinsic-size: auto 56px;
 }
 .phone-memory-row > .phone-row-main {
   flex: 1;
   min-width: 0;
-  padding-inline: 16px 4px;
+  padding-inline-end: 0;
 }
 .phone-memory-delete.icon-action {
   flex: none;
   width: 44px;
   height: 44px;
-  margin-right: 6px;
   color: var(--text-muted);
 }
 .phone-memory-delete.icon-action:hover,

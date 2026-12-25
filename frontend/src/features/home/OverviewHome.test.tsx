@@ -1108,7 +1108,7 @@ it('lists what conversations wait for under Waiting, not Needs you, each with St
         conversation_title: 'Ship 5.3.1',
         kind: 'check',
         label: 'CI on PR 590 is green',
-        how: 'checks every 2 min',
+        how: 'checks every 2 minutes',
         until: '2026-09-26T11:30',
         status: 'waiting',
       },
@@ -1118,7 +1118,7 @@ it('lists what conversations wait for under Waiting, not Needs you, each with St
 
   const waiting = await screen.findByRole('list', { name: 'Waiting' });
   expect(waiting).toHaveTextContent(
-    'CI on PR 590 is greenShip 5.3.1 · checks every 2 min',
+    'CI on PR 590 is greenShip 5.3.1 · checks every 2 minutes',
   );
   expect(screen.queryByRole('list', { name: 'Needs you' })).toBeNull();
   // Not "All quiet" while something is waited for.

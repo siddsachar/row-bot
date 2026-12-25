@@ -23,6 +23,8 @@ export type WorkspaceActions = {
   compactControls?: { navigation: ReactNode; commands: ReactNode };
   /** A phone header's end, after Search: a place portals its own icons here (Chats' New chat and ⋯). */
   phoneHeaderSlot?: HTMLElement | null;
+  /** Where a phone header names the place: Chats portals its Chats | Files here, in place of the name. */
+  phoneTitleSlot?: HTMLElement | null;
 };
 
 export const WorkspaceActionsContext = createContext<WorkspaceActions | null>(
