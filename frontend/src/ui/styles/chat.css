@@ -2374,6 +2374,11 @@ button.conversation-waiting-chip:hover {
   color: var(--text-muted);
   font-size: var(--text-12);
 }
+.recording-card-kept {
+  color: var(--text-muted);
+  font-size: var(--text-12);
+  overflow-wrap: anywhere;
+}
 .recording-card[data-state='recording'] .transcript-card-icon {
   color: var(--status-warning-text);
 }

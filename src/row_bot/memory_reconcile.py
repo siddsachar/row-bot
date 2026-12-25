@@ -18,15 +18,15 @@ one that repeats such a memory and adds to it replaces its text, both without on
 from __future__ import annotations
 
 import json
-import logging
 import re
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Callable
 
 from row_bot.google_content import is_google_source, merged_source
+from row_bot.log_redaction import memory_logger
 
-logger = logging.getLogger(__name__)
+logger = memory_logger(__name__)
 
 RECONCILE_CANDIDATES = 4  # Saved memories a new fact is compared with.
 RECONCILE_BATCH = 8  # New facts decided in one model call.

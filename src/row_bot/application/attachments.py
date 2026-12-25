@@ -1,6 +1,7 @@
 """Opaque attachment references over the existing conversation media owner."""
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import io
 import json
@@ -144,19 +145,27 @@ def _open(root: Path, path: Path) -> BinaryIO:
 
 
 def _write(root: Path, path: Path, data: bytes) -> None:
-    """Create immutable media bytes only after checking the opened file identity."""
+    """Create immutable media bytes only after checking the opened file identity; a write that fails part way
+    (a full disk) leaves nothing behind."""
     _safe_path(root, path)
+    writing = False
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL
                          | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0), 0o600)
     try:
         _safe_path(root, path)
         if not os.path.samestat(os.fstat(descriptor), path.stat()):
             raise AttachmentError("action_denied")
+        writing = True  # From here the file at *path* is the one just made.
         with os.fdopen(descriptor, "wb") as destination:
             descriptor = -1
             destination.write(data)
             destination.flush()
             os.fsync(destination.fileno())
+    except BaseException:
+        if writing:
+            with contextlib.suppress(OSError):
+                path.unlink(missing_ok=True)
+        raise
     finally:
         if descriptor >= 0:
             os.close(descriptor)
@@ -262,9 +271,14 @@ def register_attachment(conversation_id: str, name: str, data: bytes,
                     **_lineage(role, output_id or attachment_id, version, made_from)}
         _safe_path(media_root, folder / filename)
         _write(media_root, folder / filename, data)
-        _conversation(conversation_id)
-        _safe_path(media_root, folder / metadata_name)
-        _write(media_root, folder / metadata_name, json.dumps(metadata).encode())
+        try:
+            _conversation(conversation_id)
+            _safe_path(media_root, folder / metadata_name)
+            _write(media_root, folder / metadata_name, json.dumps(metadata).encode())
+        except BaseException:  # Bytes with no record are a file nobody can find.
+            with contextlib.suppress(OSError):
+                (folder / filename).unlink(missing_ok=True)
+            raise
         return {key: value for key, value in metadata.items() if key != "sha256"}
 
 

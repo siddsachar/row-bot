@@ -5276,6 +5276,8 @@ export type ReasoningView = {
 export type RecordingView = {
   "conversation_id": string;
   "ended_at": string | null;
+  "kept_bytes": number;
+  "kept_in": string;
   "kind": "browser" | "screen";
   "later_parts": Array<string>;
   "max_seconds": number;
@@ -10199,6 +10201,7 @@ export type RealtimeStart = {
 };
 export type RecordingPage = {
   "items": Array<RecordingView>;
+  "on_this_computer": boolean;
   "recording": number;
 };
 export type ResourceChoicePage = {
@@ -20552,6 +20555,8 @@ const wireDefs: Record<string, any> = {
 "properties": {
 "conversation_id": {"maxLength":256,"minLength":1,"title":"Conversation Id","type":"string"},
 "ended_at": {"anyOf":[{"maxLength":80,"type":"string"},{"type":"null"}],"title":"Ended At"},
+"kept_bytes": {"minimum":0,"title":"Kept Bytes","type":"integer"},
+"kept_in": {"maxLength":2048,"title":"Kept In","type":"string"},
 "kind": {"enum":["browser","screen"],"title":"Kind","type":"string"},
 "later_parts": {"items":{"type":"string"},"maxItems":1000,"title":"Later Parts","type":"array"},
 "max_seconds": {"minimum":0,"title":"Max Seconds","type":"integer"},
@@ -20565,7 +20570,7 @@ const wireDefs: Record<string, any> = {
 "status": {"enum":["failed","recording","saved","saving"],"title":"Status","type":"string"},
 "stopped_by": {"enum":["","agent","closed","conversation","disk","error","idle","limit","quit","size","turn_ended","you"],"title":"Stopped By","type":"string"},
 },
-"required": ["conversation_id","ended_at","kind","later_parts","max_seconds","media_ref","mime_type","problem","recording_id","seconds","size_bytes","started_at","status","stopped_by"],
+"required": ["conversation_id","ended_at","kept_bytes","kept_in","kind","later_parts","max_seconds","media_ref","mime_type","problem","recording_id","seconds","size_bytes","started_at","status","stopped_by"],
 "title": "RecordingView",
 "type": "object",
 },
@@ -29987,9 +29992,10 @@ const wireSchemas: Record<string, any> = {
 "description": "Recordings: those running now first, then finished ones, newest first.",
 "properties": {
 "items": {"items":{"$ref":"#/$defs/RecordingView"},"maxItems":200,"title":"Items","type":"array"},
+"on_this_computer": {"title":"On This Computer","type":"boolean"},
 "recording": {"minimum":0,"title":"Recording","type":"integer"},
 },
-"required": ["items","recording"],
+"required": ["items","on_this_computer","recording"],
 "title": "RecordingPage",
 "type": "object",
 },
@@ -32350,6 +32356,12 @@ export const getRecording = (base: string, proof: SessionProof, recording: strin
 /** Stop a recording; its video is saved to its conversation's files. It needs no approval. */
 export const stopRecording = (base: string, proof: SessionProof, recording: string, signal?: AbortSignal): Promise<RecordingView> =>
   jsonRequest(base, `/recordings/${id(recording)}/stop`, 'RecordingView', proof, 'POST', undefined, undefined, signal);
+/** Try again to save a recording whose video couldn't be saved to its chat and was kept. */
+export const saveRecording = (base: string, proof: SessionProof, recording: string, signal?: AbortSignal): Promise<RecordingView> =>
+  jsonRequest(base, `/recordings/${id(recording)}/save`, 'RecordingView', proof, 'POST', undefined, undefined, signal);
+/** Show a kept recording in its folder, on Row-Bot's own computer only. */
+export const revealRecording = (base: string, proof: SessionProof, recording: string, signal?: AbortSignal): Promise<ArtifactExportRevealResult> =>
+  jsonRequest(base, `/recordings/${id(recording)}/reveal`, 'ArtifactExportRevealResult', proof, 'POST', undefined, undefined, signal);
 /** The folders in one folder of the Developer workspace root (F19): folders only, checked against the root. */
 export const getWorkspaceFolders = (base: string, proof: SessionProof, path = '', signal?: AbortSignal): Promise<WorkspaceFolderPage> =>
   jsonRequest(base, '/workspace-folders' + query({path: path || undefined}), 'WorkspaceFolderPage', proof, 'GET', undefined, undefined, signal);
