@@ -119,7 +119,7 @@ function UseApps() {
     <div className="app-section">
       <Field
         label="Use apps"
-        hint="Chats and workflows can use your connected apps; changes ask first. Off stops every app at once, and each keeps its settings."
+        hint="Chats and workflows can use your connected apps; their changes follow each app’s access and the chat’s Approvals. Off stops every app at once, and each keeps its settings."
         layout="row"
       >
         <Toggle
@@ -216,7 +216,7 @@ function AppViews() {
     <div className="app-section">
       <Field
         label="Show app views in chat"
-        hint="Some apps show their results as an interactive view. Views run apart from Row-Bot and ask before changing anything."
+        hint="Some apps show their results as an interactive view. Views run apart from Row-Bot, and what they change needs approval as in the chat."
         layout="row"
       >
         <Toggle

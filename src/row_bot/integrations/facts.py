@@ -24,6 +24,7 @@ BLOCKING = {
     "configuration_recovery": ("attention", "retry"),
     "change_unconfirmed": ("attention", "retry"),
     "checking_files": ("working", "none"),
+    "connecting": ("working", "none"),
     "change_in_progress": ("working", "none"),
     "auth_unsupported": ("needs_setup", "fix"),
     "sign_in_required": ("needs_sign_in", "sign_in"),
@@ -69,6 +70,7 @@ _MESSAGES = {
     "package_preparation": "Finish the required runtime setup.",
     "tools_not_accepted": "Test the connection and accept its tools.",
     "not_connected": "Connect using the accepted tools.",
+    "connecting": "Row-Bot is connecting to it.",
     "package_setup": "Finish this package's setup and checks.",
     "package_failed": "This package failed to load or its checks failed.",
     "source_removed": "The publisher withdrew this package. Your data is kept.",
@@ -280,7 +282,8 @@ def mcp_blockers(setup: dict, runtime: dict, *, enabled: bool) -> list[dict]:
     if not setup["catalog_accepted"]:
         found.append(blocker("tools_not_accepted"))
     elif enabled and state != "connected" and not found:
-        found.append(blocker("not_connected"))
+        # Under way by itself, as when Row-Bot opens: nothing to finish, and nothing to do but wait.
+        found.append(blocker("connecting" if state == "connecting" else "not_connected"))
     return found
 
 
@@ -641,6 +644,18 @@ def _servers_of(command: dict) -> list[str] | None:
     if isinstance(saving, dict) and isinstance(saving.get("server_ids"), list) and saving["server_ids"]:
         return [str(value) for value in saving["server_ids"]]
     return None
+
+
+def holding(target: dict | None, server_id: str = "") -> dict | None:
+    """The other connection whose unfinished setup or sign-in keeps the shared settings: its item and name.
+    None when nothing says which, or it isn't one of the installed items (yet)."""
+    from row_bot.mcp_client import targets
+    place = targets.admission_target(targets.normalize(target))
+    about = {ref for command in _unfinished().get(place, []) for ref in _servers_of(command) or []} - {server_id}
+    if not about:
+        return None
+    row = next((r for r in inventory()[0] if r["kind"] == "mcp" and r["owner_ref"] in about), None)
+    return row and {"item_id": row["id"], "name": str((row.get("app") or {}).get("name") or row["name"])[:128]}
 
 
 def _unfinished(indexed: dict | None = None) -> dict:

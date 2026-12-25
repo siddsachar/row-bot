@@ -5493,7 +5493,7 @@ def create_router(
 
     @router.get("/integrations/detail")
     async def integration_detail_v2(request: Request, item_id: str, revision: str = "") -> JSONResponse:
-        current = await session(request)
+        current = await session(request, lane="view")  # An app's card in a chat, and its page, as they show.
         from row_bot.application.client_integrations import read_item
         detail, _plan = await call(read_item, owner_id=await integration_owner(request), item_id=item_id, revision=revision,
             validate=dispatch_validation(request, current), context=await plan_context(request, current))

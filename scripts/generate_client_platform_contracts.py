@@ -1013,8 +1013,8 @@ async function pace(proof: SessionProof | undefined, path: string, method: strin
     || method === 'GET' && __OPENED_BY_CLICK__.test(path)
     // What a design's panel reads as it shows: the server counts these as views too (ARTIFACT_PANEL_READS).
     || method === 'GET' && __ARTIFACT_PANEL_READS__.test(path)
-    // A sandbox's card in a chat reads its sandbox, and again while it starts (§5).
-    || method === 'GET' && /^\/(?:deliveries\/[^/?]+|video-edits(?:\/[^/?]+)?|video-projects\/[^/?]+|pages\/page-[0-9a-f]{8}|monitor\/scheduled-posts|row-bot-sandboxes)(?:\?|$)/.test(path)
+    // A sandbox's card in a chat reads its sandbox, and again while it starts (§5). So do an app's card and page.
+    || method === 'GET' && /^\/(?:deliveries\/[^/?]+|video-edits(?:\/[^/?]+)?|video-projects\/[^/?]+|pages\/page-[0-9a-f]{8}|monitor\/scheduled-posts|row-bot-sandboxes|integrations\/detail)(?:\?|$)/.test(path)
     || method === 'GET' && /^(?:\/conversations\/[^/?]+)?\/buddy(?:\/packs(?:\/[^/?]+)?)?(?:\?|$)/.test(path);
   // Reads sent as a POST, read as they show: a surface's values filled in on this computer, and the
   // composer's state (its slash commands, what the draft can do). The server counts them as views, so they

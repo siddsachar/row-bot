@@ -15,6 +15,7 @@ import {
   ShieldCheck,
   TriangleAlert,
 } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { useRuntime } from '../../runtime';
 import { clientError } from '../../api/errors';
 import { usePlace, type PlaceWords } from '../../api/place';
@@ -34,6 +35,7 @@ import {
 } from '../../ui/primitives';
 import { ModalTask } from '../../ui/overlays';
 import AccessSheet from './AccessSheet';
+import { idPath } from './parts';
 import SignInWait from './SignInWait';
 
 const VERBS: Record<string, string> = {
@@ -699,6 +701,14 @@ export function PlanProgress({
             {plan.state === 'completed' ? 'Done' : 'Close'}
           </Button>
         )}
+        {plan.blocked_by && (
+          <Link
+            className="button secondary"
+            to={idPath('app', plan.blocked_by.item_id)}
+          >
+            Go to {plan.blocked_by.name}
+          </Link>
+        )}
         {(plan.state === 'failed' || plan.state === 'expired') && (
           <Button
             variant="primary"
@@ -737,7 +747,7 @@ function safe(place: PlaceWords) {
   return [
     'Nothing runs or connects until you agree.',
     `Keys are kept ${keptSecret(place)}, never in settings files.`,
-    'Deleting, sending, paying and unknown actions always ask first.',
+    'Deleting, sending, paying and unknown actions always need approval.',
     'You can turn it off or remove it at any time; your data stays unless you choose to delete it.',
   ];
 }
@@ -817,7 +827,7 @@ function facts(plan: InstallPlan, name: string, place: PlaceWords) {
       !asksAccess(plan) &&
       !signedIn?.limited
     )
-      lines.push('Next, you choose what it can do. Changes ask first.');
+      lines.push('Next, you choose what it can do. Changes need approval.');
     if (plan.kind === 'skill' && plan.intent === 'add')
       lines.push(
         'Adds the skill and turns it on. Scripts in it never run when you add it.',
@@ -897,7 +907,7 @@ function accessChoices(plan: InstallPlan, name: string, spends: string[]) {
         makes && changes.length
           ? `Also ${some(changes, 'and', 'more')}.`
           : sentence(some(more, 'and', 'more')),
-        'Changes always ask you first.',
+        'Changes need approval.',
         paid.length
           ? `Using your ${name} credits asks the first time in each chat.`
           : '',

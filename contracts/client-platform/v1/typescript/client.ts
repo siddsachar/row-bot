@@ -2491,6 +2491,7 @@ export type InstallCountSnapshot = {
   "version": string;
 };
 export type InstallPlan = {
+  "blocked_by"?: PlanBlockedBy | null;
   "consent": PlanConsent;
   "consent_token"?: string;
   "current_step": string | null;
@@ -4472,6 +4473,10 @@ export type PlanAccess = {
   "preset": "read_only" | "ask" | "full" | "custom";
   "tools": Array<PlanTool>;
   "tools_digest": string;
+};
+export type PlanBlockedBy = {
+  "item_id": string;
+  "name": string;
 };
 export type PlanConsent = {
   "access_preset": "read_only" | "ask" | "full";
@@ -15695,6 +15700,7 @@ const wireDefs: Record<string, any> = {
 "InstallPlan": {
 "additionalProperties": false,
 "properties": {
+"blocked_by": {"anyOf":[{"$ref":"#/$defs/PlanBlockedBy"},{"type":"null"}],"default":null},
 "consent": {"$ref":"#/$defs/PlanConsent"},
 "consent_token": {"default":"","maxLength":256,"title":"Consent Token","type":"string"},
 "current_step": {"anyOf":[{"maxLength":32,"type":"string"},{"type":"null"}],"title":"Current Step"},
@@ -19178,6 +19184,17 @@ const wireDefs: Record<string, any> = {
 },
 "required": ["preset","tools","tools_digest"],
 "title": "PlanAccess",
+"type": "object",
+},
+"PlanBlockedBy": {
+"additionalProperties": false,
+"description": "The app whose unfinished setup or sign-in this one has to wait for.",
+"properties": {
+"item_id": {"maxLength":512,"title":"Item Id","type":"string"},
+"name": {"maxLength":128,"title":"Name","type":"string"},
+},
+"required": ["item_id","name"],
+"title": "PlanBlockedBy",
 "type": "object",
 },
 "PlanConsent": {
@@ -32268,8 +32285,8 @@ async function pace(proof: SessionProof | undefined, path: string, method: strin
     || method === 'GET' && /^(?:\/guides\/page|\/conversations\/[^\/?]+\/text\/[^\/?]+|\/knowledge\/entities\/[^\/?]+|\/knowledge\/entities\/[^\/?]+\/provenance|\/knowledge\/entities\/editor|\/knowledge\/relations|\/knowledge\/review\/overview|\/knowledge\/import\/sources|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/preview|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/directory|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/file|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/diff|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/change\-sets\/[^\/?]+|\/tasks\/[^\/?]+\/run\-review|\/tasks\/[^\/?]+\/runs|\/tasks\/[^\/?]+\/editing|\/tasks\/[^\/?]+\/settings|\/proactive\/moments\/[^\/?]+|\/workspace\-folders|\/settings\/models\/local\-model|\/storage\/areas\/[^\/?]+\/free\-up|\/row\-bot\-sandboxes\/[^\/?]+\/items|\/outputs|\/settings\/snapshot)(?:\?|$)/.test(path)
     // What a design's panel reads as it shows: the server counts these as views too (ARTIFACT_PANEL_READS).
     || method === 'GET' && /^(?:\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/editing|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/palette|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/lifecycle|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/design\-controls|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/design\-review|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/presentation|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/publication)(?:\?|$)/.test(path)
-    // A sandbox's card in a chat reads its sandbox, and again while it starts (§5).
-    || method === 'GET' && /^\/(?:deliveries\/[^/?]+|video-edits(?:\/[^/?]+)?|video-projects\/[^/?]+|pages\/page-[0-9a-f]{8}|monitor\/scheduled-posts|row-bot-sandboxes)(?:\?|$)/.test(path)
+    // A sandbox's card in a chat reads its sandbox, and again while it starts (§5). So do an app's card and page.
+    || method === 'GET' && /^\/(?:deliveries\/[^/?]+|video-edits(?:\/[^/?]+)?|video-projects\/[^/?]+|pages\/page-[0-9a-f]{8}|monitor\/scheduled-posts|row-bot-sandboxes|integrations\/detail)(?:\?|$)/.test(path)
     || method === 'GET' && /^(?:\/conversations\/[^/?]+)?\/buddy(?:\/packs(?:\/[^/?]+)?)?(?:\?|$)/.test(path);
   // Reads sent as a POST, read as they show: a surface's values filled in on this computer, and the
   // composer's state (its slash commands, what the draft can do). The server counts them as views, so they
