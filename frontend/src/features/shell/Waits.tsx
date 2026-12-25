@@ -216,6 +216,7 @@ export function workflowFields(wait: WaitView): TaskEditableFields {
     notify_only: false,
     notify_label: '',
     channels: null,
+    chat_project_id: draft.chat_project_id ?? '',
   };
 }
 

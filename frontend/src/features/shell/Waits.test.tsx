@@ -53,6 +53,7 @@ const WATCH: WaitView = {
       name: 'Watch: PR 590 is ready',
       prompt: 'Check: Is PR 590 ready to merge? Tell me only what changed.',
       every_minutes: 30,
+      chat_project_id: 'project-ci',
     },
   },
 };
@@ -411,6 +412,7 @@ it('opens the workflow editor filled from an ended watch; saving it puts the wat
       prompts: ['Check: Is PR 590 ready to merge? Tell me only what changed.'],
       schedule: 'interval_minutes:30',
       enabled: true,
+      chat_project_id: 'project-ci',
     }),
   );
   // Nothing is made, and the watch is kept, until the person saves.

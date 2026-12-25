@@ -3297,6 +3297,8 @@ def _default_retry_executor(
             )
         except Exception:
             pass
+    # Tried again outside the turn that started it: that turn's rules and kind still go with it.
+    turn = ((orchestration.get("continuation_state_json") or {}).get("config") or {}).get("configurable") or {}
     return agent_runner.spawn_agent_run(
         str(original.get("prompt") or ""),
         parent_thread_id=str(original.get("parent_thread_id") or ""),
@@ -3318,6 +3320,8 @@ def _default_retry_executor(
         orchestration_attempt=int(member.get("attempt") or 1) + (0 if explicit_resume else 1),
         retry_of_run_id=str(member["run_id"]),
         app_scope=original.get("app_scope_json") or None,  # The original message's focus, not this thread's.
+        person_rules=turn.get("person_rules") or {},
+        turn_kind=str(turn.get("turn_kind") or ""),
         wait=False,
     )
 

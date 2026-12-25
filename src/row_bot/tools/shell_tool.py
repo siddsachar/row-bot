@@ -1429,15 +1429,6 @@ class ShellTool(BaseTool):
             if outcome != "allow":
                 return with_approval(approval or APPROVAL_DENIED, "Command cancelled by user."), approval
         if classification == "needs_approval":
-            # Determine execution context for background-audit compatibility.
-            # approval_check() below resolves it by the approval level.
-            try:
-                from row_bot.agent import is_background_workflow
-
-                _is_bg = is_background_workflow()
-            except Exception:
-                _is_bg = False
-            logger.debug("Shell command approval required; background=%s", _is_bg)
             blocked, approval = approval_check(
                 payload,
                 risks=risks,

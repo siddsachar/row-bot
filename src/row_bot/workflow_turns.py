@@ -48,6 +48,33 @@ def _service() -> Any:
     return client_platform_service
 
 
+def turn_kind(conversation_id: str, followup_kind: str) -> str:
+    """What starts a turn in this conversation: "" for the person's own message (*followup_kind* ""), also in a
+    workflow's chat; "workflow" for a run's message, and for whatever else Row-Bot starts by itself in a workflow's
+    own chat (a goal, a wait, an answer from another conversation: a run left it, and nobody is there); else the
+    follow-up's own kind. The turn carries it (``turn_kind``) through its tools, its approvals and its helpers."""
+    if not followup_kind or followup_kind == KIND:
+        return followup_kind
+    from row_bot import tasks
+    conn = tasks._get_conn()
+    try:
+        own = conn.execute("SELECT 1 FROM tasks WHERE persistent_thread_id = ? UNION ALL "
+                           "SELECT 1 FROM task_runs WHERE thread_id = ? LIMIT 1",
+                           (conversation_id, conversation_id)).fetchone()
+    finally:
+        conn.close()
+    return KIND if own else followup_kind
+
+
+def paused_turn_kind(conversation_id: str, paused: Mapping[str, Any]) -> str:
+    """What started the turn that waits on this card (*paused*: what its approval kept): the turn that goes on once
+    it's answered is still that one. A card asked before Row-Bot 5.6 doesn't say: a run waiting here is its turn."""
+    if "turn_kind" in paused:
+        return str(paused["turn_kind"] or "")
+    from row_bot import tasks
+    return KIND if (tasks.active_run_for_conversation(conversation_id) or {}).get("status") == "waiting" else ""
+
+
 def person_rules(conversation_id: str) -> dict | None:
     """The workflow's "Always ask me" apps and tools, when this is a workflow's conversation (N9)."""
     from row_bot import tasks
