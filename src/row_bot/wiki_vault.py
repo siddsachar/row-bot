@@ -2476,9 +2476,11 @@ def _forgotten_articles() -> Callable[[pathlib.Path], bool]:
 
 
 def search_vault(query: str, max_results: int = 10) -> list[dict]:
-    """Simple text search across all .md files in the vault.
+    """The articles and the person's own pages that hold *query*, best first: the one named so, then those with it
+    in their title, then those that only mention it; by title and path within each, whatever order the disk lists
+    them in. The lists Row-Bot writes (``index.md`` and each kind's ``_index.md``) are left out.
 
-    Returns list of dicts with 'path', 'title', 'snippet'.
+    Returns list of dicts with 'path', 'title', 'snippet', 'entity_id'.
     """
     if not is_enabled():
         return []
@@ -2489,7 +2491,8 @@ def search_vault(query: str, max_results: int = 10) -> list[dict]:
         return []
 
     query_lower = query.lower()
-    results = []
+    wanted = query_lower.strip()
+    found: list[tuple[int, str, str, dict]] = []
     forgotten = _forgotten_articles()
 
     for md_file in wiki_dir.rglob("*.md"):
@@ -2500,6 +2503,10 @@ def search_vault(query: str, max_results: int = 10) -> list[dict]:
         except OSError:
             continue
 
+        relative = md_file.relative_to(wiki_dir).as_posix()
+        if _ROLLUP.fullmatch(relative) and _GENERATED_HEADER.match(text):
+            continue
+
         if query_lower in text.lower():
             # Extract title from first heading
             title = md_file.stem
@@ -2507,6 +2514,7 @@ def search_vault(query: str, max_results: int = 10) -> list[dict]:
             for line in text.split("\n"):
                 if line.startswith("# "):
                     title = line[2:].strip()
+                    break
                 if line.startswith("id: "):
                     raw_entity_id = line[4:].strip()
                     if raw_entity_id.startswith('"') and raw_entity_id.endswith('"'):
@@ -2523,17 +2531,17 @@ def search_vault(query: str, max_results: int = 10) -> list[dict]:
             end = min(len(text), idx + len(query) + 80)
             snippet = text[start:end].replace("\n", " ").strip()
 
-            results.append({
+            name = title.lower()
+            rank = 0 if name == wanted else 1 if wanted in name else 2
+            found.append((rank, name, relative, {
                 "path": str(md_file.relative_to(vault)),
                 "title": title,
                 "snippet": snippet,
                 "entity_id": entity_id,
-            })
+            }))
 
-            if len(results) >= max_results:
-                break
-
-    return results
+    found.sort(key=lambda hit: hit[:3])
+    return [result for *_, result in found[:max(max_results, 1)]]
 
 
 def read_article(subject: str) -> str | None:
