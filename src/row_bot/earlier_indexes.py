@@ -25,6 +25,9 @@ logger = logging.getLogger(__name__)
 
 REBUILT = re.compile(r"vector_store\.legacy-backup-\d{8}T\d{6}|document_index\.rebuild-backup-[a-f0-9]{32}")
 _OLD = "vector_store."  # The index from before 4.6.0, which knows a document only by its name.
+# The library's names when a rebuild of 5.6 set such an index aside. Another name in it was no document of the library
+# any more: versions before 4.6.0 took a removed one's name off the list even when deleting its text failed.
+LISTED = "library.json"
 
 
 class CantTell(ValueError):
@@ -201,7 +204,8 @@ def only_in(place: Path, *, thorough: bool = False) -> list[LastText]:
 
 def last_texts(data: Path) -> list[LastText]:
     """What a rebuild can take back: the documents only an earlier index has, the newest index first. An index in use
-    that can't be read has none, as for the rebuild, which is what repairs it."""
+    that can't be read has none, as for the rebuild, which is what repairs it. A name the library didn't list when
+    5.6 set the index aside may be one the person removed: it isn't taken back, and its text stays where it is."""
     from row_bot import document_copies
     from row_bot.document_index import read_corpus_manifest
 
@@ -213,7 +217,9 @@ def last_texts(data: Path) -> list[LastText]:
     library, found = _Library(data, search, thorough=False), []
     for place in sorted(places, key=lambda path: path.stat().st_mtime, reverse=True):
         try:
-            found += _only_in(place, library)
+            listed = library.documents._strict_names(place / LISTED) if (place / LISTED).exists() else None
+            found += [item for item in _only_in(place, library)
+                      if item.entry is not None or listed is None or item.name in listed]
         except Exception as error:
             logger.warning("An earlier search index can't be read (%s): it stays", type(error).__name__)
     return found

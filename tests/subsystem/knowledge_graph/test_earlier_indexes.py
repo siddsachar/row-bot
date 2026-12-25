@@ -194,6 +194,19 @@ def test_what_the_person_removed_never_comes_back_from_an_earlier_index(stack, s
     assert docs.rebuild_vector_store_from_vault() == 1 and search() == ["other.txt"]
 
 
+def test_text_of_a_name_the_library_didnt_list_stays_but_isnt_taken_back(stack, search, sweep):
+    """Before 4.6.0 a removal took the name off the list even when it couldn't delete the text."""
+    docs = stack["docs"]
+    before_4_6_0(stack, {"manual.pdf": ["Synthetic page"], "not listed.pdf": ["Synthetic other"]})
+    docs.PROCESSED_FILES_PATH.write_text('["manual.pdf"]', encoding="utf-8")
+    for _ in range(2):
+        assert docs.rebuild_vector_store_from_vault() == 1 and search() == ["manual.pdf"]
+    for day in (0, 60):
+        sweep(day)
+        (old,) = docs.DATA_DIR.glob("vector_store.legacy-backup-*")
+        assert words()[old.name] == (ONE, False, True)
+
+
 @pytest.mark.parametrize("kind", ["old index", "rebuilt index"])
 def test_one_that_cant_be_read_stays_until_the_person_told_so_deletes_it(stack, search, sweep, kind):
     docs = stack["docs"]

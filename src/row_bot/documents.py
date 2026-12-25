@@ -1463,7 +1463,11 @@ def rebuild_vector_store_from_vault() -> int:
                     _write_names(PROCESSED_FILES_PATH, stay)
                 else:
                     clear_processed_files()
-        _recoverable_retire(VECTOR_STORE_DIR, "legacy-backup")
+        if aside := _recoverable_retire(VECTOR_STORE_DIR, "legacy-backup"):
+            try:
+                _write_names(aside / earlier_indexes.LISTED, names)
+            except OSError:
+                logger.warning("The names an earlier search index was kept with couldn't be saved", exc_info=True)
         if from_text := len(indexed.keys() | without_copy):
             logger.info("Rebuilt %d documents from the text search had of them", from_text)
         global _vector_store
