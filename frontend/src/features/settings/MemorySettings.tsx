@@ -332,7 +332,7 @@ export default function MemorySettings({
         <SettingsGroup
           title="Documents"
           anchor="documents"
-          note="A cloud model is sent the text of the documents it reads. Row-Bot says so and waits for you before it starts."
+          note="A model that isn't on this computer is sent the text of the documents it reads. Row-Bot says so and waits for you before it starts."
         >
           <DocumentModelSetting
             snapshot={documents}

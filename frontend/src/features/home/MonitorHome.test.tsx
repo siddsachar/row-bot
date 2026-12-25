@@ -421,6 +421,53 @@ it("opens a check's own row in Settings when the server names one", async () => 
   ).toHaveAttribute('href', '/settings/knowledge#dream-cycle');
 });
 
+it.each([
+  [
+    'Documents',
+    'Knowledge',
+    '/?tab=knowledge&view=documents',
+    'Open Documents',
+  ],
+  ['Workflows', 'Scheduler', '/?tab=workflows', 'Open Workflows'],
+])(
+  'names the place in Home where the %s check is put right',
+  async (name, tile, href, label) => {
+    const kept = diagnosis(
+      check(name, 'inactive', 'None yet', name, NOW_SECONDS, {
+        settings_href: href,
+      }),
+    );
+    renderMonitor({ loadHealth: vi.fn(async () => kept) });
+
+    await waitFor(() =>
+      expect(healthTile(tile)).toHaveTextContent('Not in use'),
+    );
+    fireEvent.click(healthTile(tile));
+    expect(
+      within(screen.getByRole('dialog', { name: tile })).getByRole('link', {
+        name: label,
+      }),
+    ).toHaveAttribute('href', href);
+  },
+);
+
+it('keeps every check of the Memory & documents page in the Knowledge tile', async () => {
+  const kept = diagnosis(
+    check(
+      'A later check',
+      'inactive',
+      'None yet',
+      'Memory & documents',
+      NOW_SECONDS,
+    ),
+  );
+  renderMonitor({ loadHealth: vi.fn(async () => kept) });
+
+  await waitFor(() =>
+    expect(healthTile('Knowledge')).toHaveTextContent('Not in use'),
+  );
+});
+
 it('says "Checking…" until the first checks are kept, then shows them', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   vi.setSystemTime(NOW);

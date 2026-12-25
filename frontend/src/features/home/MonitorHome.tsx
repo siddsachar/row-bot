@@ -251,7 +251,7 @@ const TILES: {
     match: (check) =>
       ['Knowledge', 'Memory Index', 'Wiki Vault', 'Documents'].includes(
         check.name,
-      ) || ['Memory', 'Documents'].includes(check.settings_tab),
+      ) || check.settings_tab === 'Memory & documents',
   },
   {
     key: 'storage',
@@ -261,10 +261,19 @@ const TILES: {
   },
 ];
 
-/** The Settings page a check's link opens, by its name ("/settings/knowledge#dream-cycle" → Memory & documents). */
-function settingsLabel(href: string) {
+/**
+ * What a check's link says: the Settings page it opens ("/settings/knowledge#dream-cycle"
+ * → Open Memory & documents settings), or the place in Home ("/?tab=workflows" → Open Workflows).
+ */
+function checkLinkLabel(href: string) {
+  if (href.startsWith('/?')) {
+    const at = new URLSearchParams(href.slice(2));
+    const place = at.get('view') ?? at.get('tab') ?? 'home';
+    return `Open ${place[0].toUpperCase()}${place.slice(1)}`;
+  }
   const page = href.slice('/settings/'.length).split(/[/?#]/)[0];
-  return settingsLeaves.find((leaf) => leaf.id === page)?.label ?? 'the';
+  const label = settingsLeaves.find((leaf) => leaf.id === page)?.label;
+  return `Open ${label ?? 'the'} settings`;
 }
 
 const CHECK_STATUS: Record<
@@ -1605,7 +1614,7 @@ export default function MonitorHome({
                       ) : (
                         href && (
                           <Link className="overview-section-link" to={href}>
-                            Open {settingsLabel(href)} settings
+                            {checkLinkLabel(href)}
                           </Link>
                         )
                       )}

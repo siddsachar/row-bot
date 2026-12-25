@@ -98,7 +98,8 @@ _PAGE_IDS = {
 # can stay kept for hours, so they are read under the page's name today.
 _RENAMED_PAGES = {
     "Providers": "Models", "Accounts": "Apps", "Channels": "Apps", "MCP": "Apps", "Plugins": "Apps",
-    "Knowledge": "Memory & documents", "Memory": "Memory & documents", "Documents": "Memory & documents", "Access": "Devices & remote access",
+    "Knowledge": "Memory & documents", "Memory": "Memory & documents", "Documents": "Memory & documents",
+    "Access": "Devices & remote access",
 }
 # A sign-in Row-Bot can renew from its own row on Settings › Apps.
 _ACCOUNTS = {"gmail-oauth": ("google", "Google"), "calendar-oauth": ("google", "Google"), "x-oauth": ("x", "X")}

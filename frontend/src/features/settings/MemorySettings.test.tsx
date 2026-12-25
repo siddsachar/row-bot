@@ -128,7 +128,9 @@ it.each(['computer', 'phone'])(
     expect(
       within(reading).getByRole('combobox', { name: 'Read documents with' }),
     ).toBeVisible();
-    expect(reading).toHaveTextContent(/A cloud model is sent the text/);
+    expect(reading).toHaveTextContent(
+      /A model that isn't on this computer is sent the text/,
+    );
     expect(
       within(reading).getByRole('link', { name: 'Open in Models' }),
     ).toHaveAttribute('href', '/settings/models#search-model');
