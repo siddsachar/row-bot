@@ -17,10 +17,11 @@ every cache and configuration the tools use lives in Row-Bot's own data folder.
 from __future__ import annotations
 
 import base64
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 import hashlib
 import io
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -41,6 +42,8 @@ from row_bot.windows_start_paths import StartPathTooLong, advice, check_start
 
 if TYPE_CHECKING:
     from row_bot.mcp_client.bundles import Bundle
+
+logger = logging.getLogger(__name__)
 
 _NAME = r"(?:@[a-z0-9_.-]+/)?[a-z0-9_][a-z0-9_.-]*"  # Never an option ("-p") or a folder ("..").
 _PROGRAM = r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}"
@@ -604,6 +607,28 @@ def inspect(owner_id: str, cfg: dict, lock: dict | None = None, *, check: Callab
         "digest": digest, "lock_digest": lock["digest"], "dependencies": max(0, len(lock["items"]) - 1), "kind": lock["kind"]}
     _PREVIEWS.put((owner_id, preview_id), {"summary": summary, "root": root, "entry": entry, "args": arguments(cfg), "cfg": cfg})
     return summary
+
+
+def forget(package_id: str, connections: Iterable[dict]) -> None:
+    """Delete a removed connection's own package folder, unless one of the CONNECTIONS left still starts from it.
+    Nothing the person made is in it: a package whose folder changed no longer starts."""
+    if (not _PACKAGE_ID.fullmatch(package_id)
+            or any((cfg.get("managed_launch") or {}).get("id") == package_id for cfg in connections)):
+        return
+    going = _staging_folder()
+    for wait in (0, 0.5, 1.5):  # Windows holds a program's folder for a moment after it stops.
+        time.sleep(wait)
+        try:
+            _folder(package_id).rename(going)  # All of it or nothing: never half a package under its own name.
+            break
+        except FileNotFoundError:
+            return
+        except OSError:
+            continue
+    else:
+        logger.warning("A removed app's package folder is still in use, so it was left in place")
+        return
+    shutil.rmtree(going, ignore_errors=True)
 
 
 def arguments(cfg: dict) -> list[str]:
