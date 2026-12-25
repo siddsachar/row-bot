@@ -42,6 +42,7 @@ def chat(reload_for_data_dir, tmp_path, monkeypatch):
     registry.set_enabled("memory", True)
     registry.set_enabled("memory", False)
     state = SimpleNamespace(threads=threads, tasks=tasks, agent=agent, registry=registry, cards=[], says_yes=False,
+                            pause=langgraph.types.interrupt,
                             monkeypatch=monkeypatch)
 
     def interrupt(card):
@@ -112,6 +113,36 @@ def test_a_yes_to_something_else_never_turns_it_on(chat) -> None:
         chat.monkeypatch.setattr(langgraph.types, "interrupt", lambda _card, given=given: given)
         chat.turn_on(level="full")
         assert not chat.on()
+
+
+@pytest.mark.parametrize("yes", [False, True], ids=["no", "yes"])
+def test_a_waiting_card_keeps_their_answer_when_the_chat_goes_to_hands_off(chat, yes) -> None:
+    """A real pause: the card waits under Ask, the person switches to Hands-off, then answers it."""
+    from typing import TypedDict
+
+    from langgraph.checkpoint.memory import InMemorySaver
+    from langgraph.graph import END, START, StateGraph
+    from langgraph.types import Command
+
+    class State(TypedDict):
+        answer: str
+
+    chat.monkeypatch.setattr("langgraph.types.interrupt", chat.pause)
+    level = ["approve"]
+    builder = StateGraph(State)
+    builder.add_node("act", lambda _state: {"answer": chat.turn_on(level=level[0])})
+    builder.add_edge(START, "act")
+    builder.add_edge("act", END)
+    graph = builder.compile(checkpointer=InMemorySaver())
+    config = {"configurable": {"thread_id": CHAT}}
+
+    [waiting] = graph.invoke({"answer": ""}, config)["__interrupt__"]
+    assert not chat.on()
+    level[0] = "full"
+    done = graph.invoke(Command(resume=approval_gate.bound_answer(yes, waiting.value["binding"])), config)
+
+    assert "__interrupt__" not in done and done["answer"]
+    assert chat.on() is yes
 
 
 def test_what_the_person_allowed_for_the_chat_does_not_cover_it(chat) -> None:
