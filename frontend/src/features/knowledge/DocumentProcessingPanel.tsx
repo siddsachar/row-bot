@@ -2,12 +2,18 @@ import { useEffect, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import { humanizeToken } from '../../ui/format';
 import type { ClientController } from '../../api/controller';
 import { clientError } from '../../api/errors';
-import { usePlace, type PlaceWords } from '../../api/place';
+import { currentPlace, usePlace } from '../../api/place';
 import type { ErrorAction } from '../../api/types';
-import { Button, ErrorState } from '../../ui/primitives';
+import { Button, ErrorState, Hint } from '../../ui/primitives';
 import ErrorFix from '../shell/ErrorFix';
 import type { DocumentQueuePage } from './DocumentJobs';
 import { finishedBatch } from './document-words';
+import {
+  whereItReads,
+  whoGetsIt,
+  whoMakesItSearchable,
+  type ReadingModel,
+} from './reading-place';
 
 /**
  * The processing scope Knowledge › Documents uses instead of a conversation:
@@ -25,7 +31,9 @@ export type DocumentProcessingReview = {
   policy_digest: string;
   provider_work: true;
   knowledge_projection_scope: 'saved_knowledge';
-  chat: { provider_id: string; model_ref: string; execution_location: string };
+  /** "search" only makes the documents searchable: no model reads them. */
+  depth?: 'read' | 'search';
+  chat: ReadingModel & { model_ref: string };
   embedding: { provider: string; execution_location: string };
   review_id: string;
 };
@@ -36,6 +44,7 @@ export type DocumentProcessingCommand = {
     conversation_id: string;
     batch_id: string;
     revision: string;
+    depth: 'read' | 'search';
     review_id: string;
   };
 };
@@ -54,6 +63,7 @@ export type DocumentProcessingController = Pick<
     conversationId: string,
     batchId: string,
     revision: string,
+    depth?: 'read' | 'search',
   ): Promise<DocumentProcessingReview>;
   executeDocumentProcessing(
     conversationId: string,
@@ -245,7 +255,7 @@ export function createDocumentProcessingSession(
       notifiedCommand = null;
       emit(empty());
     },
-    review: () =>
+    review: (depth: 'read' | 'search' = 'read') =>
       run(
         async () => {
           const selected = state.selection;
@@ -256,6 +266,7 @@ export function createDocumentProcessingSession(
             selected.conversationId,
             selected.batchId,
             selected.batchRevision,
+            depth,
           );
           guard();
           if (
@@ -267,6 +278,7 @@ export function createDocumentProcessingSession(
             !value.review_id ||
             !value.policy_digest ||
             value.provider_work !== true ||
+            (value.depth ?? 'read') !== depth ||
             value.knowledge_projection_scope !== 'saved_knowledge'
           )
             throw new Error('document_processing_review_mismatch');
@@ -286,6 +298,7 @@ export function createDocumentProcessingSession(
             conversation_id: state.review.conversation_id,
             batch_id: state.review.batch_id,
             revision: state.review.revision,
+            depth: state.review.depth ?? 'read',
             review_id: state.review.review_id,
           },
         };
@@ -302,6 +315,21 @@ export function createDocumentProcessingSession(
     async start() {
       await this.review();
       await this.confirm();
+    },
+    /**
+     * Only make them searchable (H2): the press covers the models shown, so
+     * if the check with that choice names others, it shows them and waits.
+     */
+    async startSearchOnly() {
+      const shown = state.review;
+      if (!shown) throw new Error('document_processing_review_required');
+      await this.review('search');
+      if (
+        JSON.stringify([shown.chat, shown.embedding]) ===
+        JSON.stringify([state.review?.chat, state.review?.embedding])
+      )
+        await this.confirm();
+      else await this.review();
     },
     refresh: () =>
       run(async () => {
@@ -336,10 +364,32 @@ export type DocumentProcessingOwner = ReturnType<
 >;
 
 // Stable ids stay in the review; people read titles, models and places.
-function location(value: string, place: PlaceWords) {
-  if (value === 'remote') return 'cloud';
-  if (value !== 'local') return value;
-  return place.kind === 'this_computer' ? 'on this device' : `on ${place.name}`;
+function readerWords(chat: DocumentProcessingReview['chat']) {
+  const words = [modelName(chat.model_ref)];
+  if (chat.execution_location !== 'remote')
+    words.push(humanizeToken(chat.provider_id));
+  return [...words, whereItReads(chat)].filter(Boolean).join(' · ');
+}
+/**
+ * Who gets the documents before anything is sent, for each way to go on: names,
+ * never "the cloud" for the person's own server.
+ */
+function leavingWords({ chat, embedding, depth }: DocumentProcessingReview) {
+  const reader = depth === 'search' ? '' : whoGetsIt(chat);
+  const searchable = whoMakesItSearchable(embedding);
+  const lines = [];
+  if (reader) lines.push(`Reading them sends their content to ${reader}.`);
+  if (searchable)
+    lines.push(
+      `${depth === 'search' ? 'Their' : 'Either way, their'} text goes to ${searchable} to make them searchable.`,
+    );
+  return lines.length
+    ? lines.join(' ')
+    : `Everything runs ${currentPlace().on}.`;
+}
+function searchOnlyWords({ embedding }: DocumentProcessingReview) {
+  const searchable = whoMakesItSearchable(embedding);
+  return `Any chat can then find passages in them. No model reads them, and there is no summary.${searchable && ` Their text still goes to ${searchable}.`}`;
 }
 function modelName(ref: string) {
   return ref.replace(/^model:[^:]+:/, '');
@@ -437,20 +487,19 @@ export function DocumentProcessingPanel({
       )}
       {state.review && (
         <div>
-          <p title={state.review.chat.model_ref}>
-            Chat model: {modelName(state.review.chat.model_ref)} ·{' '}
-            {humanizeToken(state.review.chat.provider_id)} ·{' '}
-            {location(state.review.chat.execution_location, place)}
-          </p>
+          {state.review.depth !== 'search' && (
+            <p title={state.review.chat.model_ref}>
+              Chat model: {readerWords(state.review.chat)}
+            </p>
+          )}
           <p>
             Embeddings: {humanizeToken(state.review.embedding.provider)} ·{' '}
-            {location(state.review.embedding.execution_location, place)}
+            {state.review.embedding.execution_location === 'local'
+              ? place.on
+              : 'in the cloud'}
           </p>
           <p>
-            {state.review.chat.execution_location === 'local' &&
-            state.review.embedding.execution_location === 'local'
-              ? `Everything runs ${place.kind === 'this_computer' ? 'on this device' : place.on}. Results update your saved knowledge.`
-              : 'Processing sends the content of these documents to the cloud models above. Results update your saved knowledge.'}
+            {leavingWords(state.review)} Results update your saved knowledge.
           </p>
         </div>
       )}
@@ -464,6 +513,16 @@ export function DocumentProcessingPanel({
         >
           {state.review ? 'Start reading' : 'Check again'}
         </Button>
+      )}
+      {!state.original && state.review && (
+        <Hint label={searchOnlyWords(state.review)}>
+          <Button
+            disabled={state.busy}
+            onClick={() => invoke(() => owner.startSearchOnly())}
+          >
+            Only make searchable
+          </Button>
+        </Hint>
       )}
       {state.original && (
         <>

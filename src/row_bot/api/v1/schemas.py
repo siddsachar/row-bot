@@ -3873,12 +3873,16 @@ DocumentControlAction = Literal[
 class DocumentProcessingReviewRequest(WireModel):
     batch_id: KnowledgeId
     revision: KnowledgeRevision
+    # "search" only makes the documents searchable: no model reads them.
+    depth: Literal["read", "search"] = "read"
 
 
 class DocumentProcessingChat(WireModel):
     provider_id: str = Field(min_length=1, max_length=128)
     model_ref: str = Field(min_length=1, max_length=512)
-    execution_location: str = Field(min_length=1, max_length=32)
+    # "remote" is a server the person connected, by its name; "cloud" a known cloud provider.
+    execution_location: Literal["local", "remote", "cloud", "unknown"]
+    connection: str = Field(default="", max_length=128)
 
 
 class DocumentProcessingEmbedding(WireModel):
@@ -3909,6 +3913,45 @@ class DocumentProcessingReceipt(WireModel):
     code: Literal["document_processing_uncertain"] | None = None
     batch_id: KnowledgeId | None = None
     processing: Literal["admitted"] | None = None
+
+
+class DocumentKeepReviewRequest(WireModel):
+    attachment_ref: str = Field(min_length=1, max_length=256)
+
+
+class DocumentKeepReview(WireModel):
+    """What Keep in Knowledge would do with a chat's file (H2); nothing has happened yet."""
+
+    schema_version: Literal[1]
+    action: Literal["document.keep"]
+    conversation_id: KnowledgeId
+    attachment_ref: str = Field(min_length=1, max_length=256)
+    name: str = Field(min_length=1, max_length=256)
+    size_bytes: int = Field(ge=1, le=256 * 1024**2)
+    state: Literal["ready", "in_knowledge", "adding", "no_text", "unreadable"]
+    document_id: KnowledgeId | None
+    # About how many times the model is called to read all of it.
+    reads: int | None = Field(ge=0)
+    chat: DocumentProcessingChat | None
+    embedding: DocumentProcessingEmbedding | None
+    review_id: str | None = Field(max_length=128)
+
+
+class DocumentKeepPayload(WireModel):
+    conversation_id: KnowledgeId
+    attachment_ref: str = Field(min_length=1, max_length=256)
+    depth: Literal["read", "search"]
+    review_id: str = Field(min_length=1, max_length=128)
+
+
+class DocumentKeepReceipt(WireModel):
+    command_id: UUID
+    status: Literal["completed", "partial"]
+    code: Literal["document_upload_uncertain"] | None = None
+    batch_id: KnowledgeId | None = None
+    document_id: KnowledgeId | None = None
+    # "paused": kept, and waiting in Knowledge for the person to start reading it.
+    processing: Literal["admitted", "paused", "duplicate"] | None = None
 
 
 class DocumentUploadFile(WireModel):
@@ -10197,6 +10240,7 @@ class Command(WireModel):
         "document.job.retry",
         "document.jobs.clear_finished",
         "document.upload",
+        "document.keep",
         "document.batch.process",
         "wiki.configure",
         "wiki.publish",
@@ -10387,6 +10431,7 @@ COMMAND_PAYLOADS = {
     "document.job.retry": DocumentControlPayload,
     "document.jobs.clear_finished": DocumentClearPayload,
     "document.upload": DocumentUploadPayload,
+    "document.keep": DocumentKeepPayload,
     "document.batch.process": DocumentProcessingPayload,
     "wiki.configure": WikiConfigurePayload,
     "wiki.publish": WikiPublishPayload,

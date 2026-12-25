@@ -1799,6 +1799,15 @@ def list_saved_documents(
 
     def removal_projection(conn, ordinary_tables):
         projected = _waiting_projection(conn, ordinary_tables, sql)
+        # Only made searchable (H2): "searchable" once done, never "completed", which means read in full.
+        # A store this version hasn't opened for writing yet has no such column.
+        if any(row[1] == "read_depth" for row in conn.execute('PRAGMA table_info("document_records")')):
+            projected = projected.replace(
+                "SELECT j.id, j.original_name name, j.status,",
+                "SELECT j.id, j.original_name name, CASE WHEN j.status='completed' AND r.read_depth='search' AND j.completed_at=r.completed_at "
+                "THEN 'searchable' ELSE j.status END status,",
+                1,
+            )
         # Legacy stores without the K07 table remain readable. When present,
         # consult its canonical snapshot within this same read transaction.
         if "document_removals" not in ordinary_tables:

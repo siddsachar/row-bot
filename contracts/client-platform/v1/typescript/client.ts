@@ -1987,8 +1987,22 @@ export type DocumentJobsClearFinishedCommand = {
   "payload": DocumentClearPayload;
   "type": "document.jobs.clear_finished";
 };
+export type DocumentKeepCommand = {
+  "client_session_id": string;
+  "command_id": string;
+  "expected_revision": string;
+  "payload": DocumentKeepPayload;
+  "type": "document.keep";
+};
+export type DocumentKeepPayload = {
+  "attachment_ref": string;
+  "conversation_id": string;
+  "depth": "read" | "search";
+  "review_id": string;
+};
 export type DocumentProcessingChat = {
-  "execution_location": string;
+  "connection"?: string;
+  "execution_location": "local" | "remote" | "cloud" | "unknown";
   "model_ref": string;
   "provider_id": string;
 };
@@ -1999,6 +2013,7 @@ export type DocumentProcessingEmbedding = {
 export type DocumentProcessingPayload = {
   "batch_id": string;
   "conversation_id": string;
+  "depth"?: "read" | "search";
   "review_id": string;
   "revision": string;
 };
@@ -8025,6 +8040,7 @@ export type Command =
   | DocumentJobCancelCommand
   | DocumentJobRetryCommand
   | DocumentJobsClearFinishedCommand
+  | DocumentKeepCommand
   | DocumentRemovalRetryCommand
   | DocumentRemoveCommand
   | DocumentUploadCommand
@@ -8507,6 +8523,31 @@ export type DocumentDetail = {
   "summary_id": string;
   "summary_truncated": boolean;
 };
+export type DocumentKeepReceipt = {
+  "batch_id"?: string | null;
+  "code"?: "document_upload_uncertain" | null;
+  "command_id": string;
+  "document_id"?: string | null;
+  "processing"?: "admitted" | "paused" | "duplicate" | null;
+  "status": "completed" | "partial";
+};
+export type DocumentKeepReview = {
+  "action": "document.keep";
+  "attachment_ref": string;
+  "chat": DocumentProcessingChat | null;
+  "conversation_id": string;
+  "document_id": string | null;
+  "embedding": DocumentProcessingEmbedding | null;
+  "name": string;
+  "reads": number | null;
+  "review_id": string | null;
+  "schema_version": 1;
+  "size_bytes": number;
+  "state": "ready" | "in_knowledge" | "adding" | "no_text" | "unreadable";
+};
+export type DocumentKeepReviewRequest = {
+  "attachment_ref": string;
+};
 export type DocumentProcessingReceipt = {
   "batch_id"?: string | null;
   "code"?: "document_processing_uncertain" | null;
@@ -8519,6 +8560,7 @@ export type DocumentProcessingReview = {
   "batch_id": string;
   "chat": DocumentProcessingChat;
   "conversation_id": string;
+  "depth"?: "read" | "search";
   "embedding": DocumentProcessingEmbedding;
   "knowledge_projection_scope": "saved_knowledge";
   "policy_digest": string;
@@ -8529,6 +8571,7 @@ export type DocumentProcessingReview = {
 };
 export type DocumentProcessingReviewRequest = {
   "batch_id": string;
+  "depth"?: "read" | "search";
   "revision": string;
 };
 export type DocumentQueuePage = {
@@ -14675,10 +14718,36 @@ const wireDefs: Record<string, any> = {
 "title": "DocumentJobsClearFinishedCommand",
 "type": "object",
 },
+"DocumentKeepCommand": {
+"additionalProperties": false,
+"properties": {
+"client_session_id": {"format":"uuid","title":"Client Session Id","type":"string"},
+"command_id": {"format":"uuid","title":"Command Id","type":"string"},
+"expected_revision": {"pattern":"^(0|[1-9][0-9]{0,19})$","title":"Expected Revision","type":"string"},
+"payload": {"$ref":"#/$defs/DocumentKeepPayload"},
+"type": {"const":"document.keep","title":"Type","type":"string"},
+},
+"required": ["client_session_id","command_id","expected_revision","payload","type"],
+"title": "DocumentKeepCommand",
+"type": "object",
+},
+"DocumentKeepPayload": {
+"additionalProperties": false,
+"properties": {
+"attachment_ref": {"maxLength":256,"minLength":1,"title":"Attachment Ref","type":"string"},
+"conversation_id": {"pattern":"^[A-Za-z0-9_-]{1,128}$","title":"Conversation Id","type":"string"},
+"depth": {"enum":["read","search"],"title":"Depth","type":"string"},
+"review_id": {"maxLength":128,"minLength":1,"title":"Review Id","type":"string"},
+},
+"required": ["attachment_ref","conversation_id","depth","review_id"],
+"title": "DocumentKeepPayload",
+"type": "object",
+},
 "DocumentProcessingChat": {
 "additionalProperties": false,
 "properties": {
-"execution_location": {"maxLength":32,"minLength":1,"title":"Execution Location","type":"string"},
+"connection": {"default":"","maxLength":128,"title":"Connection","type":"string"},
+"execution_location": {"enum":["cloud","local","remote","unknown"],"title":"Execution Location","type":"string"},
 "model_ref": {"maxLength":512,"minLength":1,"title":"Model Ref","type":"string"},
 "provider_id": {"maxLength":128,"minLength":1,"title":"Provider Id","type":"string"},
 },
@@ -14701,6 +14770,7 @@ const wireDefs: Record<string, any> = {
 "properties": {
 "batch_id": {"pattern":"^[A-Za-z0-9_-]{1,128}$","title":"Batch Id","type":"string"},
 "conversation_id": {"pattern":"^[A-Za-z0-9_-]{1,128}$","title":"Conversation Id","type":"string"},
+"depth": {"default":"read","enum":["read","search"],"title":"Depth","type":"string"},
 "review_id": {"maxLength":128,"minLength":1,"title":"Review Id","type":"string"},
 "revision": {"pattern":"^[0-9a-f]{64}$","title":"Revision","type":"string"},
 },
@@ -25539,6 +25609,7 @@ const wireSchemas: Record<string, any> = {
 "document.job.cancel": "#/$defs/DocumentJobCancelCommand",
 "document.job.retry": "#/$defs/DocumentJobRetryCommand",
 "document.jobs.clear_finished": "#/$defs/DocumentJobsClearFinishedCommand",
+"document.keep": "#/$defs/DocumentKeepCommand",
 "document.removal.retry": "#/$defs/DocumentRemovalRetryCommand",
 "document.remove": "#/$defs/DocumentRemoveCommand",
 "document.upload": "#/$defs/DocumentUploadCommand",
@@ -25685,6 +25756,7 @@ const wireSchemas: Record<string, any> = {
 {"$ref":"#/$defs/DocumentJobCancelCommand"},
 {"$ref":"#/$defs/DocumentJobRetryCommand"},
 {"$ref":"#/$defs/DocumentJobsClearFinishedCommand"},
+{"$ref":"#/$defs/DocumentKeepCommand"},
 {"$ref":"#/$defs/DocumentRemovalRetryCommand"},
 {"$ref":"#/$defs/DocumentRemoveCommand"},
 {"$ref":"#/$defs/DocumentUploadCommand"},
@@ -26496,6 +26568,50 @@ const wireSchemas: Record<string, any> = {
 "title": "DocumentDetail",
 "type": "object",
 },
+"DocumentKeepReceipt": {
+"additionalProperties": false,
+"properties": {
+"batch_id": {"anyOf":[{"pattern":"^[A-Za-z0-9_-]{1,128}$","type":"string"},{"type":"null"}],"default":null,"title":"Batch Id"},
+"code": {"anyOf":[{"const":"document_upload_uncertain","type":"string"},{"type":"null"}],"default":null,"title":"Code"},
+"command_id": {"format":"uuid","title":"Command Id","type":"string"},
+"document_id": {"anyOf":[{"pattern":"^[A-Za-z0-9_-]{1,128}$","type":"string"},{"type":"null"}],"default":null,"title":"Document Id"},
+"processing": {"anyOf":[{"enum":["admitted","duplicate","paused"],"type":"string"},{"type":"null"}],"default":null,"title":"Processing"},
+"status": {"enum":["completed","partial"],"title":"Status","type":"string"},
+},
+"required": ["command_id","status"],
+"title": "DocumentKeepReceipt",
+"type": "object",
+},
+"DocumentKeepReview": {
+"additionalProperties": false,
+"description": "What Keep in Knowledge would do with a chat's file (H2); nothing has happened yet.",
+"properties": {
+"action": {"const":"document.keep","title":"Action","type":"string"},
+"attachment_ref": {"maxLength":256,"minLength":1,"title":"Attachment Ref","type":"string"},
+"chat": {"anyOf":[{"$ref":"#/$defs/DocumentProcessingChat"},{"type":"null"}]},
+"conversation_id": {"pattern":"^[A-Za-z0-9_-]{1,128}$","title":"Conversation Id","type":"string"},
+"document_id": {"anyOf":[{"pattern":"^[A-Za-z0-9_-]{1,128}$","type":"string"},{"type":"null"}],"title":"Document Id"},
+"embedding": {"anyOf":[{"$ref":"#/$defs/DocumentProcessingEmbedding"},{"type":"null"}]},
+"name": {"maxLength":256,"minLength":1,"title":"Name","type":"string"},
+"reads": {"anyOf":[{"minimum":0,"type":"integer"},{"type":"null"}],"title":"Reads"},
+"review_id": {"anyOf":[{"maxLength":128,"type":"string"},{"type":"null"}],"title":"Review Id"},
+"schema_version": {"const":1,"title":"Schema Version","type":"integer"},
+"size_bytes": {"maximum":268435456,"minimum":1,"title":"Size Bytes","type":"integer"},
+"state": {"enum":["adding","in_knowledge","no_text","ready","unreadable"],"title":"State","type":"string"},
+},
+"required": ["action","attachment_ref","chat","conversation_id","document_id","embedding","name","reads","review_id","schema_version","size_bytes","state"],
+"title": "DocumentKeepReview",
+"type": "object",
+},
+"DocumentKeepReviewRequest": {
+"additionalProperties": false,
+"properties": {
+"attachment_ref": {"maxLength":256,"minLength":1,"title":"Attachment Ref","type":"string"},
+},
+"required": ["attachment_ref"],
+"title": "DocumentKeepReviewRequest",
+"type": "object",
+},
 "DocumentProcessingReceipt": {
 "additionalProperties": false,
 "properties": {
@@ -26516,6 +26632,7 @@ const wireSchemas: Record<string, any> = {
 "batch_id": {"pattern":"^[A-Za-z0-9_-]{1,128}$","title":"Batch Id","type":"string"},
 "chat": {"$ref":"#/$defs/DocumentProcessingChat"},
 "conversation_id": {"pattern":"^[A-Za-z0-9_-]{1,128}$","title":"Conversation Id","type":"string"},
+"depth": {"default":"read","enum":["read","search"],"title":"Depth","type":"string"},
 "embedding": {"$ref":"#/$defs/DocumentProcessingEmbedding"},
 "knowledge_projection_scope": {"const":"saved_knowledge","title":"Knowledge Projection Scope","type":"string"},
 "policy_digest": {"pattern":"^[0-9a-f]{64}$","title":"Policy Digest","type":"string"},
@@ -26532,6 +26649,7 @@ const wireSchemas: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "batch_id": {"pattern":"^[A-Za-z0-9_-]{1,128}$","title":"Batch Id","type":"string"},
+"depth": {"default":"read","enum":["read","search"],"title":"Depth","type":"string"},
 "revision": {"pattern":"^[0-9a-f]{64}$","title":"Revision","type":"string"},
 },
 "required": ["batch_id","revision"],
@@ -33174,6 +33292,12 @@ export const executeDocumentProcessing = (base: string, proof: SessionProof, con
   jsonRequest(base, `/conversations/${id(conversation)}/documents/processing/commands`, 'DocumentProcessingReceipt', proof, 'POST', validateWire('Command', body), body.command_id, signal);
 export const getDocumentProcessingReceipt = (base: string, proof: SessionProof, conversation: string, command: string, signal?: AbortSignal): Promise<DocumentProcessingReceipt> =>
   jsonRequest(base, `/conversations/${id(conversation)}/documents/processing/commands/${id(command)}`, 'DocumentProcessingReceipt', proof, 'GET', undefined, undefined, signal);
+export const reviewDocumentKeep = (base: string, proof: SessionProof, conversation: string, body: DocumentKeepReviewRequest, signal?: AbortSignal): Promise<DocumentKeepReview> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/documents/keep/review`, 'DocumentKeepReview', proof, 'POST', validateWire('DocumentKeepReviewRequest', body), undefined, signal);
+export const executeDocumentKeep = (base: string, proof: SessionProof, conversation: string, body: Command, signal?: AbortSignal): Promise<DocumentKeepReceipt> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/documents/keep/commands`, 'DocumentKeepReceipt', proof, 'POST', validateWire('Command', body), body.command_id, signal);
+export const getDocumentKeepReceipt = (base: string, proof: SessionProof, conversation: string, command: string, signal?: AbortSignal): Promise<DocumentKeepReceipt> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/documents/keep/commands/${id(command)}`, 'DocumentKeepReceipt', proof, 'GET', undefined, undefined, signal);
 export async function uploadDocuments(base: string, proof: SessionProof, command: Command, files: readonly File[], signal?: AbortSignal): Promise<DocumentUploadReceipt> {
   validateWire('Command', command);
   if (command.type !== 'document.upload') throw new Error('invalid_command');

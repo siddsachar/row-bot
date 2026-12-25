@@ -6,6 +6,15 @@
       "title": "Batch Id",
       "type": "string"
     },
+    "depth": {
+      "default": "read",
+      "enum": [
+        "read",
+        "search"
+      ],
+      "title": "Depth",
+      "type": "string"
+    },
     "revision": {
       "pattern": "^[0-9a-f]{64}$",
       "title": "Revision",

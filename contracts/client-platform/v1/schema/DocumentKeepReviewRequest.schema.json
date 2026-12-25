@@ -1,0 +1,16 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "attachment_ref": {
+      "maxLength": 256,
+      "minLength": 1,
+      "title": "Attachment Ref",
+      "type": "string"
+    }
+  },
+  "required": [
+    "attachment_ref"
+  ],
+  "title": "DocumentKeepReviewRequest",
+  "type": "object"
+}
