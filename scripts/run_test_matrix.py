@@ -508,11 +508,20 @@ def changed_files_from_git(base: str) -> list[str]:
     return changed
 
 
+# Tests that read every file under some folder, so a change to any one of them can fail them: which changes, and the tests.
+WHOLE_TREE_TESTS: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
+    (("tests/", "src/row_bot/"), ("tests/subsystem/installer/test_platform_marker.py",)),
+    (("src/row_bot/",), ("tests/subsystem/regression/test_backend_text_encoding.py",)),
+    ((".github/", "installer/", "scripts/"),
+     ("tests/contracts/installers", "tests/subsystem/installer/test_test_matrix_runner.py")),
+)
+
+
 def changed_test_paths(changed_files: list[str], root: Path = REPO_ROOT) -> list[str]:
     """The tests for changed files, by convention: changed test files themselves;
     for `src/row_bot/<package>/...` the `tests/<lane>/<package>` folders; for
-    `src/row_bot/<module>.py` the `test_<module>*.py` files. A local shortcut:
-    the PR lane runs everything."""
+    `src/row_bot/<module>.py` the `test_<module>*.py` files. And the quick tests
+    that read the whole tree. A local shortcut: the PR lane runs everything."""
     selected: list[str] = []
     for name in (path.replace("\\", "/") for path in changed_files):
         parts = name.split("/")
@@ -528,20 +537,36 @@ def changed_test_paths(changed_files: list[str], root: Path = REPO_ROOT) -> list
             relative = candidate.relative_to(root).as_posix()
             if candidate.exists() and relative not in selected:
                 selected.append(relative)
+    for folders, tests in WHOLE_TREE_TESTS:
+        if any(path.replace("\\", "/").startswith(folders) for path in changed_files):
+            selected.extend(test for test in tests if (root / test).exists() and test not in selected)
     return selected
 
 
 def changed_commands(changed_files: list[str]) -> list[CommandSpec]:
+    changed_files = [path.replace("\\", "/") for path in changed_files]
+    python_files = [path for path in changed_files if path.endswith(".py")]
     commands: list[CommandSpec] = []
-    if any(path.replace("\\", "/").startswith(("frontend/", "contracts/client-platform/"))
+    # The quick half of CI's quality job, first: seconds each, and each only for a change that can fail it.
+    if python_files:
+        commands.append(COMMANDS["ruff-safety"])
+    if any(path.startswith("src/") or path in {"app.py", "launcher.py"} for path in python_files):
+        commands.append(COMMANDS["ruff-deserialization"])
+    if any(path.startswith("src/row_bot/") or path == "scripts/check_client_platform_boundaries.py"
+           for path in python_files):
+        commands.append(COMMANDS["client-platform-boundaries"])
+    if any(path.startswith(("src/row_bot/api/", "contracts/client-platform/"))
+           or path == "scripts/generate_client_platform_contracts.py" for path in changed_files):
+        commands.append(COMMANDS["client-platform-contracts"])
+    if any(path.startswith(("frontend/", "contracts/client-platform/"))
            or path == "scripts/run_client_checks.py" for path in changed_files):
         commands.append(COMMANDS["client-foundation"])
-    if any(path in {"pyproject.toml", "uv.lock", "requirements.txt", "scripts/dependency_requirements.py"}
-           for path in changed_files):
-        commands.append(COMMANDS["dependency-requirements"])
-    if any(path.replace("\\", "/").startswith("services/install-count/") for path in changed_files):
+    if any(path in {"pyproject.toml", "uv.lock", "requirements.txt", "scripts/dependency_requirements.py",
+                    "scripts/export_locked_requirements.py"} for path in changed_files):
+        commands.extend(COMMANDS[name] for name in ("lock-check", "requirements-check", "dependency-requirements"))
+    if any(path.startswith("services/install-count/") for path in changed_files):
         commands.append(COMMANDS["install-count-worker"])
-    if any(path.replace("\\", "/").startswith("services/railway-relay/") for path in changed_files):
+    if any(path.startswith("services/railway-relay/") for path in changed_files):
         commands.append(COMMANDS["railway-relay-worker"])
     if paths := changed_test_paths(changed_files):
         commands.append(_pytest("changed-tests", *paths))

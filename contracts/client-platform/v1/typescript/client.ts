@@ -8970,8 +8970,16 @@ export type KnowledgeForgetCopies = {
   "schema_version": 1;
 };
 export type KnowledgeForgetCopyDeleted = {
+  "away": Array<string>;
+  "away_count": number;
   "command_id": string;
   "status": "deleted";
+  "stays": Array<string>;
+  "stays_count": number;
+};
+export type KnowledgeForgetCopyReview = {
+  "command_id": string;
+  "vault"?: KnowledgeVaultLeaves | null;
 };
 export type KnowledgeForgetUndoReceipt = {
   "command_id": string;
@@ -27471,12 +27479,28 @@ const wireSchemas: Record<string, any> = {
 },
 "KnowledgeForgetCopyDeleted": {
 "additionalProperties": false,
+"description": "The kept copy is gone; by name, the vault's articles that stay for the person to delete, and the vault folders\nthat aren't connected, whose copies go once they are.",
 "properties": {
+"away": {"items":{"maxLength":512,"type":"string"},"maxItems":5,"title":"Away","type":"array"},
+"away_count": {"maximum":9007199254740991,"minimum":0,"title":"Away Count","type":"integer"},
 "command_id": {"format":"uuid","title":"Command Id","type":"string"},
 "status": {"const":"deleted","title":"Status","type":"string"},
+"stays": {"items":{"maxLength":512,"type":"string"},"maxItems":5,"title":"Stays","type":"array"},
+"stays_count": {"maximum":9007199254740991,"minimum":0,"title":"Stays Count","type":"integer"},
 },
-"required": ["command_id","status"],
+"required": ["away","away_count","command_id","status","stays","stays_count"],
 "title": "KnowledgeForgetCopyDeleted",
+"type": "object",
+},
+"KnowledgeForgetCopyReview": {
+"additionalProperties": false,
+"description": "What stays in the wiki vault when a forget's kept copy is deleted now; none when nothing does.",
+"properties": {
+"command_id": {"format":"uuid","title":"Command Id","type":"string"},
+"vault": {"anyOf":[{"$ref":"#/$defs/KnowledgeVaultLeaves"},{"type":"null"}],"default":null},
+},
+"required": ["command_id"],
+"title": "KnowledgeForgetCopyReview",
 "type": "object",
 },
 "KnowledgeForgetUndoReceipt": {
@@ -33353,6 +33377,8 @@ export const undoKnowledgeForget = (base: string, proof: SessionProof, command: 
   jsonRequest(base, `/knowledge/maintenance/commands/${id(command)}/undo`, 'KnowledgeForgetUndoReceipt', proof, 'POST', undefined, undefined, signal);
 export const getKnowledgeForgetCopies = (base: string, proof: SessionProof, source: KnowledgeForgetSource, signal?: AbortSignal): Promise<KnowledgeForgetCopies> =>
   jsonRequest(base, '/knowledge/forget-copies' + query({kind: source.kind, source_id: source.id}), 'KnowledgeForgetCopies', proof, 'GET', undefined, undefined, signal);
+export const getKnowledgeForgetCopy = (base: string, proof: SessionProof, command: string, signal?: AbortSignal): Promise<KnowledgeForgetCopyReview> =>
+  jsonRequest(base, `/knowledge/maintenance/commands/${id(command)}/copy`, 'KnowledgeForgetCopyReview', proof, 'GET', undefined, undefined, signal);
 export const deleteKnowledgeForgetCopy = (base: string, proof: SessionProof, command: string, signal?: AbortSignal): Promise<KnowledgeForgetCopyDeleted> =>
   jsonRequest(base, `/knowledge/maintenance/commands/${id(command)}/copy`, 'KnowledgeForgetCopyDeleted', proof, 'DELETE', undefined, undefined, signal);
 export const getKnowledgeRelations = (base: string, proof: SessionProof, entity: string, cursor?: string, signal?: AbortSignal): Promise<KnowledgeRelationPage> =>

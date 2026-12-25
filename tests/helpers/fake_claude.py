@@ -277,6 +277,7 @@ def install_fake_claude(
         monkeypatch.setenv(name, str(home))
     from row_bot.providers import claude_subscription
 
+    monkeypatch.delenv(claude_subscription.NOT_OFFERED_ENV, raising=False)  # A run may leave the real plan off.
     claude_subscription.forget_claude_plan_status()
     if not installed:
         return FakeClaude(bin_dir, log)

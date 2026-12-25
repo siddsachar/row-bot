@@ -116,12 +116,17 @@ def test_a_kept_copy_is_listed_and_deleted_now_only_by_a_signed_session(service,
         assert [copy["command_id"] for copy in copies.json()["copies"]] == [body["command_id"]]
         assert copies.json()["copies"][0]["forgotten_count"] == 1 and "Clinic" not in copies.text
 
-        assert client.delete(f"{BASE}/commands/{body['command_id']}/copy").status_code in {401, 403}
+        copy = f"{BASE}/commands/{body['command_id']}/copy"
+        assert client.get(copy).status_code in {401, 403}
+        assert client.get(copy, headers=headers).json() == {"command_id": body["command_id"], "vault": None}
+        assert client.delete(copy).status_code in {401, 403}
         assert client.get("/api/v1/knowledge/forget-copies", headers=headers,
                           params={"kind": "chat", "source_id": "chat-a"}).json()["copies"]
         deleted = client.delete(f"{BASE}/commands/{body['command_id']}/copy", headers=headers)
         assert deleted.status_code == 200, deleted.text
-        assert deleted.json() == {"command_id": body["command_id"], "status": "deleted"}
+        assert deleted.json() == {"command_id": body["command_id"], "status": "deleted", "stays": [], "stays_count": 0,
+                                  "away": [], "away_count": 0}
+        assert client.get(copy, headers=headers).json()["code"] == "knowledge_undo_expired"
         assert client.get("/api/v1/knowledge/forget-copies", headers=headers,
                           params={"kind": "chat", "source_id": "chat-a"}).json()["copies"] == []
         final = client.post(f"{BASE}/commands/{body['command_id']}/undo", headers=headers)

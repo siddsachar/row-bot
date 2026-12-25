@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -116,6 +117,28 @@ def test_changed_tier_selects_tests_by_convention(tmp_path) -> None:
 
     assert paths == ["tests/subsystem/providers", "tests/integration/providers",
                      "tests/subsystem/workflows/test_tasks_recovery.py", "tests/test_goal_mode.py"]
+
+
+@pytest.mark.parametrize(("changed", "commands", "tests"), [
+    ("tests/subsystem/plugins/test_new.py", ["ruff-safety"], ["test_platform_marker.py"]),
+    ("tests\\helpers\\fakes.py", ["ruff-safety"], ["test_platform_marker.py"]),
+    ("src/row_bot/secret_store.py", ["ruff-safety", "ruff-deserialization", "client-platform-boundaries"],
+     ["test_platform_marker.py", "test_backend_text_encoding.py"]),
+    ("src/row_bot/api/v1/schemas.py",
+     ["ruff-safety", "ruff-deserialization", "client-platform-boundaries", "client-platform-contracts"],
+     ["test_platform_marker.py", "test_backend_text_encoding.py"]),
+    ("uv.lock", ["lock-check", "requirements-check", "dependency-requirements"], []),
+    (".github/workflows/ci.yml", [], ["installers", "test_test_matrix_runner.py"]),
+    ("README.md", [], []),
+])
+def test_changed_tier_runs_the_quick_checks_a_change_can_fail_anywhere(changed, commands, tests) -> None:
+    """A test file that newly used the secret store passed `changed`, and only CI said its marker was missing."""
+    specs = matrix.commands_for_tier("changed", [changed])
+    paths = [arg for spec in specs if spec.name == "changed-tests" for arg in spec.argv]
+
+    assert [spec.name for spec in specs if spec.name != "changed-tests"] == commands
+    whole_tree = [Path(test).name for _, group in matrix.WHOLE_TREE_TESTS for test in group]
+    assert [Path(path).name for path in paths if Path(path).name in whole_tree] == tests
 
 
 def test_client_checks_never_install_and_fail_fast(tmp_path, monkeypatch) -> None:
