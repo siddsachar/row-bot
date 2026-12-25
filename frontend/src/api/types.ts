@@ -2142,6 +2142,12 @@ export interface ClientTransport {
     signal?: AbortSignal,
     project?: string,
   ): Promise<Wire.DocumentSummaryPage>;
+  documentDetail?(
+    documentId: string,
+    sectionsCursor?: string,
+    factsCursor?: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.DocumentDetail>;
   cachedTools?(
     source?: Wire.ToolCatalogPage['items'][number]['source'],
     query?: string,

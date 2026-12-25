@@ -80,7 +80,8 @@ it('offers Remove on a document that never reached search as taking it off the l
       onRemove={remove}
     />,
   );
-  fireEvent.click(await screen.findByText('broken.pdf'));
+  const broken = (await screen.findByText('broken.pdf')).closest('li')!;
+  fireEvent.click(within(broken).getByText("Couldn't read"));
   expect(screen.getByText(/never reached search/)).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Remove broken.pdf' }));
   expect(remove).toHaveBeenLastCalledWith('document-0', 'broken.pdf', {
@@ -110,7 +111,7 @@ it('lists a removed document as Removed, with its note and nothing left to remov
   expect(gone.getByText('Removed')).toBeVisible();
   expect(gone.queryByText('Read in full')).toBeNull();
   expect(gone.queryByRole('button', { name: /Remove/ })).toBeNull();
-  fireEvent.click(gone.getByText('gone.md'));
+  fireEvent.click(gone.getByText('Removed'));
   expect(
     gone.getByText('Removed from search. Its history is kept.'),
   ).toBeVisible();
@@ -234,6 +235,8 @@ it('names the projects using a document, each a link to its page, and nothing fo
     'href',
     '/projects/p-writing',
   );
+  // In view while the row is closed, and never a link inside the row's own control.
+  expect(line.closest('details')).toBeNull();
   const alone = within(screen.getByText('alone.md').closest('li')!);
   expect(alone.queryByText(/In projects?:/)).toBeNull();
   expect(alone.queryByRole('link')).toBeNull();
@@ -312,6 +315,44 @@ it('says a document from before 4.6.0 is one, as nothing else was kept of it', a
   expect(screen.getByText('odd.pdf').closest('li')).toHaveTextContent(
     'Unknown',
   );
+});
+
+it("a document's name is the link to its page, and one that never reached search has none", async () => {
+  render(
+    <MemoryRouter>
+      <DocumentsCatalog
+        pageOf={(item) => `?tab=knowledge&doc=${item.id}`}
+        load={async () =>
+          page(
+            { id: 'one', name: 'report.pdf' },
+            { name: 'broken.pdf', status: 'failed', record_state: 'job_only' },
+          )
+        }
+      />
+    </MemoryRouter>,
+  );
+  expect(
+    await screen.findByRole('link', { name: 'report.pdf' }),
+  ).toHaveAttribute('href', '/?tab=knowledge&doc=one');
+  expect(screen.getByText('broken.pdf').closest('a')).toBeNull();
+});
+
+it('a document whose finished upload was cleared still says it was read', async () => {
+  render(
+    <DocumentsCatalog
+      load={async () =>
+        page({
+          status: 'unknown',
+          record_state: 'record_only',
+          updated_at: '2026-12-20T09:00:00+00:00',
+        })
+      }
+    />,
+  );
+  expect(await screen.findByText('report.pdf')).toBeVisible();
+  expect(
+    within(screen.getByRole('listitem')).getByText('Read in full'),
+  ).toBeVisible();
 });
 
 it("offers Retry on a document that couldn't be read, and says one waits for the search model with the way to get it", async () => {
