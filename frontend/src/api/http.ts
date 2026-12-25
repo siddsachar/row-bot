@@ -481,6 +481,27 @@ export class HttpTransport implements ClientTransport {
   restoreProject(project: string, signal?: AbortSignal) {
     return wire.restoreProject(this.base, this.session(), project, signal);
   }
+  conversationDocuments(conversation: string, signal?: AbortSignal) {
+    return wire.getConversationDocuments(
+      this.base,
+      this.session(),
+      conversation,
+      signal,
+    );
+  }
+  pointConversationAt(
+    conversation: string,
+    body: wire.ConversationDocumentsRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.pointConversationAt(
+      this.base,
+      this.session(),
+      conversation,
+      body,
+      signal,
+    );
+  }
   listProjectDocuments(project: string, signal?: AbortSignal) {
     return wire.listProjectDocuments(
       this.base,

@@ -304,7 +304,7 @@ def dismiss_proposal(link_id: str, *, source_id: str) -> dict[str, Any]:
 def _open(record: dict[str, Any], source: Origin, *, hops: int = 1, own_copy: bool = False) -> None:
     """Create the conversation, on the source's model, profile, code folder and switched-off apps, and run its
     first turn."""
-    from row_bot import conversation_resources as resources, threads
+    from row_bot import conversation_documents, conversation_resources as resources, threads
 
     source_meta = _meta(source.conversation_id)
     conversation_id = str(uuid.uuid4())
@@ -323,6 +323,8 @@ def _open(record: dict[str, Any], source: Origin, *, hops: int = 1, own_copy: bo
     for item_id in threads.get_thread_apps_off(source.conversation_id):
         threads.set_thread_app(conversation_id, item_id, False)
     _join_project(conversation_id, source.conversation_id)
+    # Nor does it search more than the documents its starter is about (5.6 H3); its own chips show them.
+    conversation_documents.inherit(source.conversation_id, conversation_id)
     if folder:
         try:
             resources.bind(conversation_id, "workspace", folder_id, role=folder.role,

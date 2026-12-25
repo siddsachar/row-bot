@@ -167,7 +167,9 @@ it('shows what the document is, who read it, its summary, sections and facts', a
   fireEvent.click(screen.getByRole('button', { name: 'Edit summary' }));
   expect(editor.open).toHaveBeenCalledWith('hub');
   fireEvent.click(screen.getByRole('button', { name: 'Ask about this' }));
-  expect(newChat).toHaveBeenCalledWith('About Field guide.pdf: ');
+  expect(newChat).toHaveBeenCalledWith('', {
+    documents: ['guide'],
+  });
   fireEvent.click(screen.getByRole('button', { name: 'Documents' }));
   expect(onBack).toHaveBeenCalledOnce();
 });

@@ -3460,6 +3460,25 @@ export class ClientController {
         signal,
       );
     });
+  /** The documents a chat is pointed at (H3): it searches only those. */
+  conversationDocuments = (conversation: string, signal?: AbortSignal) =>
+    this.query(() =>
+      this.transport.conversationDocuments?.(conversation, signal),
+    );
+  pointConversationAt = (
+    conversation: string,
+    documentIds: string[],
+    all = false,
+  ) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.pointConversationAt)
+        throw clientError({ code: 'capability_unavailable' });
+      return this.transport.pointConversationAt(
+        conversation,
+        { document_ids: documentIds, all },
+        signal,
+      );
+    });
   /** Take a document out of a project; it stays in Knowledge. */
   removeProjectDocument = (project: string, document: string) =>
     this.authenticatedResult((signal) => {
