@@ -1,8 +1,15 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { GoalPage, GoalSummary } from '../../api/types';
 import { setServerUtcOffset } from '../../ui/format';
+import { OverlayProvider } from '../../ui/overlays';
 import KeepGoingRow, {
   doneWhen,
   keepGoingState,
@@ -103,17 +110,19 @@ function show(
     activity: string;
     resting?: boolean;
   }) => (
-    <KeepGoingRow
-      conversationId="conversation-a"
-      activity={next.activity}
-      running={next.running}
-      ready
-      io={api}
-      onStopTurn={onStopTurn}
-      onLive={onLive}
-      resting={next.resting ?? resting}
-      now={now}
-    />
+    <OverlayProvider>
+      <KeepGoingRow
+        conversationId="conversation-a"
+        activity={next.activity}
+        running={next.running}
+        ready
+        io={api}
+        onStopTurn={onStopTurn}
+        onLive={onLive}
+        resting={next.resting ?? resting}
+        now={now}
+      />
+    </OverlayProvider>
   );
   const view = render(element({ running, activity }));
   return {
@@ -388,16 +397,134 @@ it('opens to Done when, which the person can change', async () => {
   );
 });
 
+it('changes the run as it is now, though a step moved it on since the row was read', async () => {
+  const user = userEvent.setup();
+  const api = io();
+  show(api, { running: true });
+  await user.click(
+    await screen.findByRole('button', { name: /Keeping going/ }),
+  );
+  await user.click(screen.getByRole('button', { name: 'Change Done when' }));
+  api.push(page([{ ...goal, revision: 'goal-r2' }]));
+  await user.type(
+    screen.getByRole('textbox', { name: 'Done when' }),
+    ' twice{Enter}',
+  );
+  await waitFor(() =>
+    expect(api.execute.mock.calls[0]?.[1].payload).toMatchObject({
+      goal_id: 'goal-1',
+      revision: 'goal-r2',
+    }),
+  );
+});
+
+const offering = (goals?: GoalSummary[]): GoalPage => ({
+  ...page(goals),
+  check_place: {
+    available: true,
+    runs_in: 'row-bot',
+    suggestions: ['npm test', 'npm run lint'],
+  },
+});
+
+it("offers the code folder's own test command, and adds it once the person agrees to where it runs", async () => {
+  const user = userEvent.setup();
+  const api = io(offering());
+  const where = ['it runs `npm test` in row-bot.'];
+  api.review.mockImplementation(async (_conversation, payload) => ({
+    ...payload,
+    schema_version: 1 as const,
+    action_digest: 'digest',
+    disclosures: where,
+    review_id: 'review-1',
+  }));
+  show(api);
+  await user.click(
+    await screen.findByRole('button', { name: /Keeping going/ }),
+  );
+  const offer = () =>
+    screen.getByRole('button', { name: 'Check with npm test' });
+
+  await user.click(offer());
+  let ask = await screen.findByRole('dialog', { name: 'Add this check?' });
+  expect(ask).toHaveTextContent('it runs npm test in row-bot.');
+  await user.click(within(ask).getByRole('button', { name: 'Cancel' }));
+  expect(api.execute).not.toHaveBeenCalled();
+
+  await user.click(offer());
+  ask = await screen.findByRole('dialog', { name: 'Add this check?' });
+  api.push(offering([checked('')]));
+  await user.click(within(ask).getByRole('button', { name: 'Add check' }));
+  expect(await screen.findByText(/^Checks with/)).toHaveTextContent(
+    'Checks with npm test',
+  );
+  expect(api.execute).toHaveBeenCalledTimes(1);
+  expect(api.execute.mock.calls[0][1].payload).toMatchObject({
+    operation: 'edit',
+    check_command: 'npm test',
+    review_id: 'review-1',
+  });
+  expect(
+    screen.queryByRole('button', { name: 'Check with npm test' }),
+  ).toBeNull();
+});
+
+it('adds no check when it would run somewhere else than the person agreed to', async () => {
+  const user = userEvent.setup();
+  const api = io(offering());
+  let where = 'it runs `npm test` in row-bot.';
+  api.review.mockImplementation(async (_conversation, payload) => ({
+    ...payload,
+    schema_version: 1 as const,
+    action_digest: 'digest',
+    disclosures: [where],
+    review_id: 'review-1',
+  }));
+  show(api);
+  await user.click(
+    await screen.findByRole('button', { name: /Keeping going/ }),
+  );
+  await user.click(screen.getByRole('button', { name: 'Check with npm test' }));
+  const ask = await screen.findByRole('dialog', { name: 'Add this check?' });
+  where = 'it runs `npm test` in another-folder.';
+  await user.click(within(ask).getByRole('button', { name: 'Add check' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Keep going changed. Try again.',
+  );
+  expect(api.execute).not.toHaveBeenCalled();
+});
+
+it.each([
+  [
+    'a finished run',
+    [
+      {
+        ...goal,
+        status: 'completed' as const,
+        finished_at: new Date().toISOString(),
+      },
+    ],
+  ],
+  ['a run with a check', [checked('')]],
+])('offers no check on %s', async (_what, goals) => {
+  const user = userEvent.setup();
+  show(io(offering(goals)));
+  await user.click(await screen.findByRole('button', { expanded: false }));
+  expect(screen.queryByRole('button', { name: /^Check with/ })).toBeNull();
+});
+
 it('reads a chat once as it opens, and again when a turn starts or ends', async () => {
   const api = io(page([]));
   const element = (activity: string, ready: boolean) => (
-    <KeepGoingRow
-      conversationId="conversation-opening"
-      activity={activity}
-      running={false}
-      ready={ready}
-      io={api}
-    />
+    <OverlayProvider>
+      <KeepGoingRow
+        conversationId="conversation-opening"
+        activity={activity}
+        running={false}
+        ready={ready}
+        io={api}
+      />
+    </OverlayProvider>
   );
   vi.useFakeTimers();
   try {
