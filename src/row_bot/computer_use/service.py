@@ -113,7 +113,7 @@ _INVOKED_ROLES = frozenset({"button", "splitbutton", "menubutton", "hyperlink", 
 # pressed Explorer's menu's Delete, two pixels past its box, with no card).
 _HIT_SLOP = 8
 # Controls that hold typed words, whose value Cua reads back after a type.
-_HOLDS_WORDS = frozenset({"edit", "textfield", "textbox", "textarea", "searchfield", "combobox", "document"})
+_HOLDS_WORDS = policy.HOLDS_WORDS
 # Plain words, nothing to press: what a tooltip holds.
 _WORD_ROLES = frozenset({"text", "statictext", "tooltip"})
 # A popup smaller than this each way that lists nothing is a tooltip (Paint's "Black" is 84×62); a menu an app draws
@@ -2815,7 +2815,10 @@ class ComputerUseService:
         last: tuple[str, ...] | None = None
         while True:
             fields = [element for element in after.elements if policy.role_of(element.role) in _HOLDS_WORDS]
-            if any(typed in words(element.value) for element in fields):
+            # A long text that didn't change may hold the same words somewhere else: that shows nothing.
+            if any(typed in words(element.value) for element in fields
+                   if len(element.value or "") < MAX_FIELD_CHARS
+                   or (element.role, element.label, element.value) not in earlier):
                 return "", after
             # A field whose value changed, and surely whole: a longer one may have been cut on its way.
             changed = tuple(element.value for element in fields if element.value

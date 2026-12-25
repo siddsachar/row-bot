@@ -317,6 +317,8 @@ def refused_keys(modifiers: Iterable[str], key: str) -> str:
 
 _EDIT_ROLES = frozenset({"edit", "textfield", "textbox", "textarea", "entry", "input", "combobox", "searchfield",
                          "securetextfield", ""})
+# Controls whose value is what the person, or their document, wrote.
+HOLDS_WORDS = frozenset({"edit", "textfield", "textbox", "textarea", "searchfield", "combobox", "document"})
 # A field's own label, clicked: it puts the caret in the field.
 _LABEL_ROLES = frozenset({"text", "statictext", "label"})
 _PASSWORD = re.compile(r"(?<!\w)(?:password|passcode|passphrase|pin(?: code)?)(?!\w)", re.IGNORECASE)
