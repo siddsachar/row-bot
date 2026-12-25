@@ -510,9 +510,13 @@ def view(plan: dict) -> dict:
         if sign_in is not None:  # How long its link or code still works, by this computer's clock, never the device's.
             ends = sign_in.pop("expires_at", None)
             sign_in["expires_in"] = max(0, min(3600, int(ends - _now()))) if ends and step["state"] == "waiting" else None
-        # Checking an app's files can take a while: how far it is, and it can be stopped.
-        if (plan["state"] == "running" and step["state"] == "running" and plan.get("kind") == "mcp" and plan.get("server_id")
-                and step["type"] in {"test", "enable"}):
+        if plan["state"] != "running" or step["state"] != "running" or plan.get("kind") != "mcp":
+            continue
+        # Installing a package or checking an app's files can take a while: it can be stopped, and says how far it is.
+        if step["type"] == "runtime" and (step.get("runtime") or {}).get("id") in PACKAGES:
+            # What it said before was the question the person has just answered.
+            step.update(message="Installing it. A large app can take a minute." if step.get("review") else "", can_stop=True)
+        elif plan.get("server_id") and step["type"] in {"test", "enable"}:
             from row_bot.application.capability_runtime_controls import checking
             progress = checking(plan["server_id"])
             if progress is not None:
