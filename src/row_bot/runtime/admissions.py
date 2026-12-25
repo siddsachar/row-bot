@@ -476,6 +476,23 @@ def read_unfinished_commands(*, prefixes: tuple[str, ...], limit: int = 256) -> 
         return {"items": [dict(row) for row in rows[:limit]], "overflow": len(rows) > limit}
 
 
+def read_completed_commands(command_type: str) -> list[dict]:
+    """Every completed command of one type with its saved result, oldest first."""
+    with _read_command_connection() as conn:
+        rows = [] if conn is None else conn.execute(
+            "SELECT owner_id,key,result_json FROM client_commands WHERE type=? AND status='completed' ORDER BY rowid",
+            (command_type,)).fetchall()
+    found = []
+    for row in rows:
+        try:
+            result = json.loads(row["result_json"])
+        except (TypeError, ValueError):
+            raise AdmissionError("command_metadata_unavailable") from None
+        if type(result) is dict:
+            found.append({"owner_id": row["owner_id"], "key": row["key"], "result": result})
+    return found
+
+
 def command_progress(owner_id: str, key: str, result: dict) -> None:
     """Persist confirmed setup identities without storing setup text or secrets."""
     with transaction() as conn:

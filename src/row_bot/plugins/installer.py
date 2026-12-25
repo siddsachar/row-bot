@@ -599,8 +599,12 @@ def uninstall_plugin(plugin_id: str, *, purge_data: bool = False, operation_id: 
         package = state.get_plugin_package_state(plugin_id)
         if purge_data:
             # Only references in this parent's child overrides are owned here.
+            from row_bot.application.left_sign_ins import delete_for_removed_app
             from row_bot.mcp_client.auth import delete_credentials
             record = state._environment_state_document().get(plugin_id, {})
+            # The addresses its apps' saved keys belong to: what proves a pasted key is this plugin's.
+            bindings = {child["auth"]["binding"] for child in record.get("mcp", {}).values() if child.get("auth", {}).get("binding")}
+            delete_for_removed_app(command_id=operation_id, plugin_id=plugin_id, bindings=bindings)
             for child in record.get("mcp", {}).values():
                 ref = child.get("auth", {}).get("credential_ref")
                 if ref:
