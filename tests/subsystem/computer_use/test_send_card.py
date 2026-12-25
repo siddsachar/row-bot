@@ -31,8 +31,8 @@ def _outlook(desktop: FakeDesktop, *, title: str = "Lunch on Friday - Message (H
         FakeControl("Button", "Send", (10, 60, 60, 60)),
         *(extra or []),
     ]
-    desktop.windows = [FakeWindow(8001, 8101, "olk.exe", title, (0, 0, 800, 600), controls=controls)]
-    desktop.apps = {8001: "Outlook"}
+    desktop.windows = [FakeWindow(8001_0001, 8101, "olk.exe", title, (0, 0, 800, 600), controls=controls)]
+    desktop.apps = {8001_0001: "Outlook"}
 
 
 def _ready(turn: Turn, app: str) -> str:
@@ -43,9 +43,9 @@ def _ready(turn: Turn, app: str) -> str:
 
 
 def test_enter_in_outlooks_main_window_just_runs_and_is_never_asked_as_a_send(turn, desktop):
-    desktop.windows = [FakeWindow(8001, 8101, "olk.exe", "Inbox - pat@example.test - Outlook", (0, 0, 800, 600),
+    desktop.windows = [FakeWindow(8001_0001, 8101, "olk.exe", "Inbox - pat@example.test - Outlook", (0, 0, 800, 600),
                                   controls=[FakeControl("ListItem", "Lunch on Friday", (20, 100, 600, 40))])]
-    desktop.apps = {8001: "Outlook"}
+    desktop.apps = {8001_0001: "Outlook"}
     _ready(turn, "Outlook")
 
     result = turn.call("key", keys="enter")
@@ -96,10 +96,10 @@ def test_a_password_fields_value_never_reaches_the_card_and_what_cant_be_read_is
 
 def test_a_chat_message_ending_in_enter_asks_with_its_words_and_in_mail_a_new_line_is_just_typed(turn, desktop):
     desktop.windows = [
-        FakeWindow(8201, 8301, "ms-teams.exe", "Chat | Pat Example | Microsoft Teams", (0, 0, 800, 600),
+        FakeWindow(8201_0001, 8301, "ms-teams.exe", "Chat | Pat Example | Microsoft Teams", (0, 0, 800, 600),
                    controls=[FakeControl("Edit", "Type a message", (20, 520, 700, 40))]),
     ]
-    desktop.apps = {8201: "Microsoft Teams"}
+    desktop.apps = {8201_0001: "Microsoft Teams"}
     shot = _ready(turn, "Microsoft Teams")
     turn.answers = [True]
     click(turn, shot, "Type a message")

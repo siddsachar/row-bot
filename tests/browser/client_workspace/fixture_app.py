@@ -774,7 +774,7 @@ def _n12b_edge():
         _FakeControl("Hyperlink", "What am I covered for?", (48, 260, 260, 40)),
         _FakeControl("Button", "Make a claim", (48, 330, 220, 60), on_click=_n12b_page("Make a claim", claim)),
     ]
-    return _FakeWindow(pid=2501, window_id=501, process="msedge.exe", title="HomeCover – Your cover - Microsoft Edge",
+    return _FakeWindow(pid=2501_0001, window_id=501, process="msedge.exe", title="HomeCover – Your cover - Microsoft Edge",
                        bounds=(0, 0, 1282, 802), controls=cover)
 
 
@@ -783,7 +783,7 @@ def _n12b_reset() -> None:
     from row_bot.computer_use import service as module
     from row_bot.computer_use.client import CuaClient
 
-    desktop = _N12bDesktop(windows=[_n12b_edge()], apps={2501: "Microsoft Edge"})
+    desktop = _N12bDesktop(windows=[_n12b_edge()], apps={2501_0001: "Microsoft Edge"})
     if _N12B["before"] is None:  # What other specs see, put back by restore.
         _N12B["before"] = _original_tool_enabled("computer_use")
     if module._SERVICE is not None:

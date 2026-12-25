@@ -67,7 +67,7 @@ def _textedit(desktop: FakeDesktop, *, existing: Path | None = None) -> FakeWind
             desk.close_window(SAVE)
             desk.window(DOC).title = target.name
 
-        desk.open_window(FakeWindow(7200, SAVE, "TextEdit", "Save", (200, 100, 600, 300), owner=DOC, controls=[
+        desk.open_window(FakeWindow(7200_0001, SAVE, "TextEdit", "Save", (200, 100, 600, 300), owner=DOC, controls=[
             FakeControl("AXSheet", "save", (0, 0, 600, 300)),
             FakeControl("AXTextField", "Save As:", (120, 30, 300, 24), value="Untitled"),
             FakeControl("AXPopUpButton", "Where:", (120, 70, 300, 24), value="Documents"),
@@ -84,17 +84,17 @@ def _textedit(desktop: FakeDesktop, *, existing: Path | None = None) -> FakeWind
             desk.close_window(OPEN)
             desk.window(DOC).title = Path(where["selected"]).name
 
-        desk.open_window(FakeWindow(7200, OPEN, "TextEdit", "Open", (200, 100, 700, 450), owner=DOC, controls=[
+        desk.open_window(FakeWindow(7200_0001, OPEN, "TextEdit", "Open", (200, 100, 700, 450), owner=DOC, controls=[
             FakeControl("AXTextField", "Documents", (20, 60, 200, 20)),
             FakeControl("AXButton", "Cancel", (480, 410, 80, 26)),
             FakeControl("AXButton", "Open", (580, 410, 80, 26))],
             on_keys={"cmd+shift+g": _go_to_sheet, "return": enter}))
 
-    window = FakeWindow(7200, DOC, "TextEdit", "Untitled", (100, 100, 900, 600), controls=[
+    window = FakeWindow(7200_0001, DOC, "TextEdit", "Untitled", (100, 100, 900, 600), controls=[
         FakeControl("AXTextArea", "", (10, 60, 860, 480), value="Sheet test")],
         menu={"File > Save As...": save_sheet, "File > Open...": open_panel})
     desktop.windows = [window]
-    desktop.apps = {7200: "TextEdit"}
+    desktop.apps = {7200_0001: "TextEdit"}
     if existing is not None:
         existing.write_text("already here", encoding="utf-8")
     return window

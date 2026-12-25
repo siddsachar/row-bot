@@ -21,7 +21,7 @@ def _editor(desktop: FakeDesktop) -> FakeWindow:
     def export(desk: FakeDesktop, window: FakeWindow) -> None:
         window.title = "Report.pdf - Editor"
 
-    window = FakeWindow(6200, EDITOR, "editor.exe", "Report - Editor", (100, 100, 900, 600), controls=[
+    window = FakeWindow(6200_0001, EDITOR, "editor.exe", "Report - Editor", (100, 100, 900, 600), controls=[
         FakeControl("Edit", "Document", (10, 60, 860, 480), value="Quarterly report")], menu={
         "File > Export > PDF": export,
         "File > Export > Web page": None,  # Greyed out.
@@ -29,7 +29,7 @@ def _editor(desktop: FakeDesktop) -> FakeWindow:
         "Edit > Paste": lambda _desk, _window: None,
     })
     desktop.windows = [window]
-    desktop.apps = {6200: "Editor"}
+    desktop.apps = {6200_0001: "Editor"}
     return window
 
 
@@ -89,7 +89,7 @@ def test_paste_from_a_terminals_menu_is_refused_as_ctrl_v_is(turn, desktop):
     window = _editor(desktop)
     window.pid, window.process, window.title = 6300, "WindowsTerminal.exe", "PowerShell"
     window.window_id = TERMINAL
-    desktop.apps = {6300: "Terminal"}
+    desktop.apps = {6300_0001: "Terminal"}
     turn.mode = "full"
     turn.call("screenshot", app="Terminal")
 
