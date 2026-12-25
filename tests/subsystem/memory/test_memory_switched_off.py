@@ -295,6 +295,7 @@ _DOES_NOT_ASK = {
     "knowledge_graph.py": "the store itself",
     "memory.py": "the store's older names",
     "memory_evolution.py": "the store's records of a change",
+    "memory_traces.py": "takes a deleted memory's words out of Row-Bot's other files",
     "project_memory.py": "whose a memory is, and letting a deleted project's go",
     "wiki_vault.py": "writes the vault, and brings back what the person edited in it",
     "documents.py": "removes a document's memories with it",
