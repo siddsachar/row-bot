@@ -3240,6 +3240,11 @@ it('keeps what was typed while New chat is on its way out of the open chat and m
 it.each([
   ['takes the focus once it has opened', () => {}, true],
   [
+    'still takes the focus from someone who already types',
+    () => fireEvent.keyDown(document.body, { key: 'B' }),
+    true,
+  ],
+  [
     'leaves the focus to someone who already pressed something in it',
     () => fireEvent.pointerDown(document.body),
     false,
