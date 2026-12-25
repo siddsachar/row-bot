@@ -6,10 +6,20 @@
  * data-mode is set only there); desktop and tablets are unchanged.
  */
 
+/* One background with the other tabs, and the phone's corners. */
+.settings-shell[data-mode] {
+  --radius-control: 8px;
+  --radius-card: var(--phone-radius-card);
+  background: var(--surface);
+}
 /* The header row: a place's name as the phone header names it (A1). */
 .settings-shell[data-mode] .settings-shell-header {
+  gap: 0;
   min-height: 48px;
   padding-block: 2px;
+}
+.settings-shell[data-mode] .settings-shell-header .workspace-controls {
+  margin-inline-start: auto;
 }
 .settings-shell[data-mode] .settings-shell-header h1 {
   overflow: hidden;
@@ -65,9 +75,9 @@
 }
 .phone-settings-group > h2 {
   margin: 0;
-  color: var(--text-secondary);
-  font-size: var(--text-13);
-  line-height: var(--leading-13);
+  color: var(--text-muted);
+  font-size: var(--phone-label);
+  line-height: var(--phone-label-line);
   font-weight: var(--weight-semibold);
 }
 .phone-settings-chevron {
@@ -79,7 +89,7 @@
 .phone-settings-proactive {
   border: 1px solid var(--border-hairline);
   border-radius: var(--phone-radius-card);
-  background: var(--surface-raised);
+  background: none;
   overflow: hidden;
 }
 :is(.phone-settings, .phone-settings-proactive) .phone-row {
@@ -138,24 +148,37 @@
   gap: 12px;
 }
 
-/* System · Light · Dark, as A2's Chats | Files switch. */
+/* A choice of a few: a finger high, its thumb drawn 38px in it. */
+.segmented.phone-settings-theme,
+.settings-shell[data-mode] .settings-page-content .segmented {
+  padding: 0;
+  border: 0;
+  border-radius: var(--phone-radius-card);
+  background: var(--surface-sunken);
+}
 .segmented.phone-settings-theme {
   display: flex;
-  padding: 3px;
-  border: 0;
-  border-radius: 12px;
-  background: var(--surface-sunken);
+}
+.segmented.phone-settings-theme .segmented-option,
+.settings-shell[data-mode] .settings-page-content .segmented-option {
+  min-height: var(--phone-tap);
+  border: 3px solid transparent;
+  border-radius: var(--phone-radius-card);
+  background-clip: padding-box;
+  font-size: var(--phone-body);
+  line-height: var(--phone-row-line);
 }
 .segmented.phone-settings-theme .segmented-option {
   flex: 1;
   justify-content: center;
-  min-height: 40px;
-  border-radius: 9px;
-  font-size: var(--text-15);
 }
-.segmented.phone-settings-theme .segmented-option[aria-checked='true'] {
-  background: var(--surface-overlay);
-  box-shadow: var(--shadow-raised);
+.segmented.phone-settings-theme .segmented-option[aria-checked='true'],
+.settings-shell[data-mode]
+  .settings-page-content
+  .segmented-option[aria-checked='true'] {
+  background: var(--surface-overlay) padding-box;
+  box-shadow: none;
+  color: var(--text-primary);
 }
 
 /* A page: its line under the header row, no icon tile or second title. */
@@ -174,10 +197,10 @@ html[data-pwa-status] .settings-shell[data-mode='page'] .settings-page-content {
   padding-bottom: 12px;
 }
 .settings-shell[data-mode='page'] .settings-pane-title p {
-  margin: 0 2px;
+  margin: 0;
   color: var(--text-secondary);
-  font-size: var(--text-14);
-  line-height: var(--leading-14);
+  font-size: var(--phone-meta);
+  line-height: var(--phone-meta-line);
 }
 .settings-shell[data-mode='page'] .settings-pane-summary {
   grid-column: auto;
@@ -197,6 +220,145 @@ html[data-pwa-status] .settings-shell[data-mode='page'] .settings-page-content {
   .settings-pane-summary
   > .settings-page-menu:only-child {
   margin-block-start: -12px;
+}
+
+/* A page's groups: a small heading, then one box of rows whose icons are
+   plain and whose words line up, as in every list on a phone. */
+.settings-shell[data-mode='page'] .settings-group {
+  gap: 4px;
+}
+.settings-shell[data-mode='page'] .settings-group-head {
+  padding-inline: 0;
+}
+.settings-shell[data-mode='page'] .settings-group-head h3,
+.settings-shell[data-mode='page'] .apps-library h3 {
+  color: var(--text-muted);
+  font-size: var(--phone-label);
+  line-height: var(--phone-label-line);
+}
+.settings-shell[data-mode='page'] .settings-group-surface .settings-row {
+  row-gap: 8px;
+  min-height: 56px;
+  padding: 8px 14px;
+}
+.settings-shell[data-mode='page'] .settings-row[data-icon='true'] {
+  grid-template-columns: var(--phone-icon-column) minmax(0, 1fr) auto;
+  column-gap: 12px;
+}
+.settings-shell[data-mode='page'] .settings-row-icon {
+  width: var(--phone-icon-column);
+  height: var(--phone-icon-column);
+  background: none;
+}
+.settings-shell[data-mode='page']
+  .settings-group-surface
+  .settings-row[data-sub='true'] {
+  padding-inline-start: 46px;
+}
+.settings-shell[data-mode='page'] .settings-row-text {
+  gap: 0;
+}
+.settings-shell[data-mode='page'] .settings-row-label {
+  font-size: var(--phone-body);
+  line-height: var(--phone-row-line);
+  font-weight: var(--weight-regular);
+}
+.settings-shell[data-mode='page'] .settings-row-help {
+  line-height: var(--phone-meta-line);
+}
+
+/* Apps and Skills: the same small heading over smaller cards. */
+.settings-shell[data-mode='page'] .apps-library {
+  gap: 12px;
+}
+.settings-shell[data-mode='page'] .apps-library .settings-help {
+  font-size: var(--phone-meta);
+  line-height: var(--phone-meta-line);
+}
+.settings-shell[data-mode='page'] .apps-library h3 {
+  margin: 0 0 8px;
+  padding: 0;
+}
+.settings-shell[data-mode='page'] .app-grid {
+  gap: 8px;
+}
+/* Its mark, its name and its state; then what it does and who makes it. */
+.settings-shell[data-mode='page'] .app-card {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  gap: 0 12px;
+  padding: 10px 12px;
+}
+.settings-shell[data-mode='page'] .app-card > .app-icon {
+  grid-row: 1 / span 3;
+  /* Its size is on the element. */
+  width: 32px !important;
+  height: 32px !important;
+  border-radius: 8px;
+}
+.settings-shell[data-mode='page'] .app-card-text {
+  display: contents;
+}
+.settings-shell[data-mode='page'] .app-card-text > strong {
+  grid-area: 1 / 2;
+  overflow-wrap: anywhere;
+  font-size: var(--phone-body);
+  line-height: var(--phone-row-line);
+  font-weight: var(--weight-medium);
+}
+.settings-shell[data-mode='page'] .app-card > :last-child:not(.app-card-text) {
+  grid-area: 1 / 3;
+}
+.settings-shell[data-mode='page'] .app-card-job {
+  grid-area: 2 / 2 / auto / -1;
+  line-height: var(--phone-meta-line);
+}
+.settings-shell[data-mode='page'] .app-card-meta {
+  grid-area: 3 / 2 / auto / -1;
+  gap: 2px 8px;
+  margin-top: 4px;
+}
+/* The categories scroll in one row of pills, a finger high. */
+.settings-shell[data-mode='page'] .apps-categories {
+  flex-wrap: nowrap;
+  gap: 0;
+  margin-inline: -16px;
+  padding: 0 13px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.settings-shell[data-mode='page'] .apps-categories::-webkit-scrollbar {
+  display: none;
+}
+.settings-shell[data-mode='page'] .app-chip-button {
+  position: relative;
+  isolation: isolate;
+  flex: none;
+  min-height: var(--phone-tap);
+  padding: 0 15px;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--text-secondary);
+  font-size: var(--phone-meta);
+  line-height: var(--phone-meta-line);
+  white-space: nowrap;
+}
+.settings-shell[data-mode='page'] .app-chip-button::before {
+  position: absolute;
+  inset: 6px 3px;
+  z-index: -1;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  content: '';
+}
+.settings-shell[data-mode='page'] .app-chip-button[aria-pressed='true'] {
+  color: var(--text-primary);
+}
+.settings-shell[data-mode='page']
+  .app-chip-button[aria-pressed='true']::before {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--accent-solid) 15%, transparent);
 }
 
 /* Appearance: the theme first. */

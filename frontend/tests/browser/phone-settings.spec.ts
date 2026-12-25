@@ -7,7 +7,13 @@ import {
   screenshot,
   test,
 } from './evidence';
-import { asPairedPhone, onPhone, PHONES, tapPath } from './phone-helpers';
+import {
+  asPairedPhone,
+  onPhone,
+  PHONES,
+  smallControls,
+  tapPath,
+} from './phone-helpers';
 
 // Settings on a phone (C3, D6 A, D7 A, D13 A): one grouped list (This phone
 // with the notifications switch and the theme, Row-Bot's six pages, and More
@@ -220,6 +226,40 @@ for (const phone of PHONES)
         await assertNoOverflow(page);
         await page.getByRole('link', { name: 'Back to Settings' }).tap();
         await expect(title(page)).toHaveText('Settings');
+      }
+    });
+
+    test('Settings starts where the other tabs do, and every control keeps a finger’s size, also with larger text', async ({
+      page,
+    }) => {
+      for (const path of [
+        '',
+        '?view=more',
+        '/appearance',
+        '/models',
+        '/apps',
+        '/skills',
+        '/voice',
+      ]) {
+        await page.goto(`/app-v2/settings${path}`);
+        await expect(title(page)).toBeVisible();
+        // Past ‹, a page's name starts where Knowledge's does.
+        const { x } = (await title(page).boundingBox())!;
+        expect(x).toBeLessThanOrEqual(path ? 52 : 17);
+        if (path === '/apps')
+          await expect(
+            page.getByRole('group', { name: 'Categories' }).getByRole('button'),
+          ).not.toHaveCount(0);
+        await expect
+          .poll(() => smallControls(page), { message: path })
+          .toEqual([]);
+        await page.addStyleTag({
+          content: ':root { font-size: 140% !important }',
+        });
+        await expect
+          .poll(() => smallControls(page), { message: `${path}, larger` })
+          .toEqual([]);
+        await assertNoOverflow(page);
       }
     });
 
