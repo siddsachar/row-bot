@@ -1456,6 +1456,24 @@ def reset_full_autonomy(x_fixture_token: str = Header(default="")) -> dict:
     return {"reset": True}
 
 
+@app.post("/__a0_fixture/agent-on-ask/{name}")
+def agent_on_ask(name: str, x_fixture_token: str = Header(default="")) -> dict:
+    """An agent whose own approval level is Ask."""
+    predecessor._authorize(x_fixture_token)
+    from row_bot.agent_profiles import save_agent_profile
+
+    return {"id": save_agent_profile(display_name=name, description="Asks before each change.",
+                                     instructions="Ask first.", approval_policy_json={"mode": "approve"})["id"]}
+
+
+@app.delete("/__a0_fixture/agent-on-ask/{profile_id}")
+def no_agent_on_ask(profile_id: str, x_fixture_token: str = Header(default="")) -> dict:
+    predecessor._authorize(x_fixture_token)
+    from row_bot.agent_profiles import delete_agent_profile
+
+    return {"deleted": delete_agent_profile(profile_id)}
+
+
 @app.get("/__p3_fixture/calls")
 def phase3_calls(x_fixture_token: str = Header(default="")) -> dict:
     predecessor._authorize(x_fixture_token)

@@ -4304,6 +4304,14 @@ export default function Conversation({
   ) : (
     setupButton
   );
+  // Why the chat's settings can't change right now, said when one is tapped.
+  const controlsWait = isRunning
+    ? 'You can change this when Row-Bot is done.'
+    : talkBusy
+      ? 'You can change this when Talk has ended.'
+      : busy || composerBusy
+        ? 'You can change this in a moment.'
+        : '';
   const composerControls = (
     <ComposerControls
       key={id}
@@ -4311,8 +4319,10 @@ export default function Conversation({
       onSkillAction={skillAction}
       skillsOpen={skillsOpen}
       onSkillsOpenChange={setSkillsOpen}
-      disabled={isRunning || busy || talkBusy || composerBusy}
+      waits={controlsWait}
+      working={isRunning}
       onError={setError}
+      onNotice={(text) => overlay.notify(text)}
       onAttach={(picker) => void attach(picker)}
       attachDisabled={busy}
       onAddResource={(opener) => setup(opener)}
@@ -4390,9 +4400,14 @@ export default function Conversation({
                 : undefined
             }
             onModel={
-              id && controls ? () => setModelPickerOpen(true) : undefined
+              id && controls
+                ? () =>
+                    controlsWait
+                      ? overlay.notify(controlsWait)
+                      : setModelPickerOpen(true)
+                : undefined
             }
-            modelDisabled={isRunning || busy || talkBusy || composerBusy}
+            modelWaits={Boolean(controlsWait)}
             onNewChat={onNewChat}
             onFind={id ? findConversation : undefined}
             onShare={id ? manageConversation : undefined}
@@ -4709,9 +4724,12 @@ export default function Conversation({
                                   : undefined
                               }
                               // Offered under Ask only: Auto and Hands-off
-                              // already decide without the person.
+                              // already decide without the person, and an
+                              // agent on Ask never works on Auto.
                               onAllowInChat={
                                 controls?.approval_mode !== 'approve' ||
+                                state.workspace?.approval?.agent_level ===
+                                  'approve' ||
                                 childThread
                                   ? undefined
                                   : allowInChat

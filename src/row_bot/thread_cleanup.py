@@ -331,6 +331,10 @@ def _clear_in_memory_state(thread_id: str) -> None:
     except Exception:
         logger.debug("Could not clear Developer Inspector cache for %s", thread_id, exc_info=True)
 
+    from row_bot import turn_approval
+
+    turn_approval.forget(thread_id)
+
     try:
         from row_bot.product_reader import forget as forget_products
 
