@@ -320,7 +320,13 @@ it('offers the code folder and designs only for pictures and videos, and only wh
     ],
   });
   await openMenu('Picture 2');
-  expect(screen.getAllByRole('menuitem')).toHaveLength(2);
+  expect(
+    screen.getAllByRole('menuitem').map((item) => item.textContent),
+  ).toEqual([
+    'Show in conversation',
+    expect.stringContaining('Save to workspace'),
+    'Delete…',
+  ]);
   expect(
     screen.queryByRole('menuitem', { name: 'Use in code folder' }),
   ).toBeNull();

@@ -67,6 +67,7 @@ MAX_VERSIONS = 50
 KEPT_VIDEOS = 3
 NOT_KEPT = ("Its video isn't kept (a project keeps the videos of its 3 newest made versions); it can be made again "
             "if the person wants to watch it.")
+DELETED = "Its video was deleted; it can be made again if the person wants to watch it."
 MAX_TITLE = 80
 MAX_CARD = 120
 MAX_LINE = 300
@@ -337,6 +338,31 @@ def list_projects(conversation_id: str) -> list[Project]:
     return sorted(found, key=lambda project: -project.latest.at)
 
 
+def using(conversation_id: str, refs: frozenset[str]) -> str:
+    """The title of a video that one of these files of the chat is part of (its footage, stills, covers, voice,
+    narration or music, in any version kept), or "". Each is found as making the video finds it."""
+    from row_bot.media_sources import SourceError, find
+
+    found: dict[str, bool] = {}
+    for project in list_projects(conversation_id):
+        for version in project.versions:
+            for name in dict.fromkeys([version.music, version.narration, *(
+                    name for scene in version.scenes for name in (
+                        scene.source, scene.frame, scene.voice, *scene.effects,
+                        *(str(shot.get("source") or "") for shot in scene.cover)))]):
+                if not name:
+                    continue
+                if name not in found:
+                    try:
+                        media = find(name, conversation_id, kinds=None, allowed=frozenset())
+                    except (SourceError, OSError, ValueError):  # Not a file of the chat, or one gone already.
+                        media = []
+                    found[name] = any(ref in refs for item in media for ref in (item.ref, *item.later_parts))
+                if found[name]:
+                    return project.title
+    return ""
+
+
 def delete_conversation(conversation_id: str) -> int:
     """Forget a deleted conversation's projects (their videos are its files and go with it)."""
     import shutil
@@ -582,6 +608,8 @@ def scenes_from_beats(recording_id: str, conversation_id: str) -> list[dict[str,
     record = recordings.get(recording_id)
     if record is None or record.conversation_id != conversation_id:
         raise ProjectError(f"{recording_id} isn't a recording in this chat.")
+    if record.problem == "deleted":
+        raise ProjectError(f"{recording_id}'s video was deleted.")
     if record.status != "saved":
         raise ProjectError(f"{recording_id} has no saved video yet.")
     marks = sorted((float(at), str(kind), str(note), str(line[0]) if line else "")
@@ -1189,10 +1217,21 @@ def _free_old_videos(project: Project, making: int) -> None:
                     removed.add(ref)
             except attachments.AttachmentError:
                 logger.debug("An old video draft was already gone", exc_info=True)
-    for item in others:
+    _let_go(project, others, removed, NOT_KEPT)
+
+
+def videos_deleted(conversation_id: str, refs: frozenset[str]) -> None:
+    """Files of this chat are gone for good: a version whose made video was one of them can be made again."""
+    for project in list_projects(conversation_id):
+        _let_go(project, project.versions, refs, DELETED)
+
+
+def _let_go(project: Project, versions: list[Version], removed: set[str] | frozenset[str], why: str) -> None:
+    """Each version whose video, or an export of it, was one of the *removed* files no longer has it."""
+    for item in versions:
         if _video(item.edit_id) in removed:
             _update(project, item.number, status="", edit_id="", exports={}, export_problems={}, export_reasons={},
-                    problem=NOT_KEPT)
+                    problem=why)
         elif any(_video(edit_id) in removed for edit_id in item.exports.values()):
             _update(project, item.number, exports={shape: edit_id for shape, edit_id in item.exports.items()
                                                    if _video(edit_id) not in removed})
@@ -1795,7 +1834,8 @@ def summary(project: Project, number: int | None = None) -> str:
     words = {"draft": "nothing made yet", "voicing": "voicing the lines", "rendering": "making the video",
              "made": "made", "failed": "not made", "stopped": "stopped"}[data["status"]]
     made = data["edit"] if data["status"] == "made" and data["edit"] else None
-    freed = data["problem"] == NOT_KEPT  # Made before; its video was let go (S4), so not a storyboard to make.
+    # Made before; its video was let go (S4) or deleted, so not a storyboard to make.
+    freed = data["problem"] in (NOT_KEPT, DELETED)
     from row_bot.media_sources import identity, identity_of
 
     # A made version leads with its output (W4): history masking keeps a result's first line.
