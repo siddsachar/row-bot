@@ -4476,6 +4476,7 @@ export type PlanConsent = {
   "makes"?: boolean;
   "permissions"?: Array<PlanPermission>;
   "runs_locally": boolean;
+  "signed_before"?: PlanSignedBefore | null;
   "signed_in"?: PlanSignedIn | null;
   "turns_on_chats"?: boolean;
   "turns_on_mcp"?: boolean;
@@ -4506,7 +4507,7 @@ export type PlanLocalApp = {
   "label": string;
 };
 export type PlanPermission = {
-  "kind": "reads" | "changes" | "spends";
+  "kind": "reads" | "changes" | "spends" | "account";
   "label": string;
   "name": string;
 };
@@ -4532,6 +4533,10 @@ export type PlanSignIn = {
   "expires_in"?: number | null;
   "method": "oauth_dcr" | "oauth_cimd" | "oauth_preregistered" | "oauth_client" | "api_key";
   "received"?: boolean;
+};
+export type PlanSignedBefore = {
+  "reads_only": boolean;
+  "spends": Array<string>;
 };
 export type PlanSignedIn = {
   "allowed": Array<AppPermission>;
@@ -19132,6 +19137,7 @@ const wireDefs: Record<string, any> = {
 "makes": {"default":false,"title":"Makes","type":"boolean"},
 "permissions": {"items":{"$ref":"#/$defs/PlanPermission"},"maxItems":64,"title":"Permissions","type":"array"},
 "runs_locally": {"title":"Runs Locally","type":"boolean"},
+"signed_before": {"anyOf":[{"$ref":"#/$defs/PlanSignedBefore"},{"type":"null"}],"default":null},
 "signed_in": {"anyOf":[{"$ref":"#/$defs/PlanSignedIn"},{"type":"null"}],"default":null},
 "turns_on_chats": {"default":false,"title":"Turns On Chats","type":"boolean"},
 "turns_on_mcp": {"default":false,"title":"Turns On Mcp","type":"boolean"},
@@ -19188,7 +19194,7 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "description": "One thing an app's sign-in can allow, in the words of its reviewed way.",
 "properties": {
-"kind": {"enum":["changes","reads","spends"],"title":"Kind","type":"string"},
+"kind": {"enum":["account","changes","reads","spends"],"title":"Kind","type":"string"},
 "label": {"maxLength":128,"title":"Label","type":"string"},
 "name": {"maxLength":256,"title":"Name","type":"string"},
 },
@@ -19242,6 +19248,17 @@ const wireDefs: Record<string, any> = {
 },
 "required": ["method"],
 "title": "PlanSignIn",
+"type": "object",
+},
+"PlanSignedBefore": {
+"additionalProperties": false,
+"description": "What the person chose for the sign-in that ended: signing in again starts from it, never from less.",
+"properties": {
+"reads_only": {"title":"Reads Only","type":"boolean"},
+"spends": {"items":{"type":"string"},"maxItems":64,"title":"Spends","type":"array"},
+},
+"required": ["reads_only","spends"],
+"title": "PlanSignedBefore",
 "type": "object",
 },
 "PlanSignedIn": {

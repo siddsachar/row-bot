@@ -29,6 +29,7 @@ import { useLiveUpdate } from '../../live';
 import { writeClipboardText } from '../../platform/clipboard';
 import { useDialogFooter } from '../../ui/dialog-footer';
 import { clockTime, parseTimestamp } from '../../ui/format';
+import { useOverlay } from '../../ui/overlays';
 import {
   Button,
   CopyGlyph,
@@ -306,10 +307,13 @@ function CheckOutput({ goal }: { goal: GoalSummary }) {
  */
 export function GoalCheckConfirm({
   review,
+  adding = false,
   onStart,
   onCancel,
 }: {
   review: Pick<GoalReview, 'disclosures'>;
+  /** The run goes on already: this adds the check to it. */
+  adding?: boolean;
   onStart: () => void;
   onCancel: () => void;
 }) {
@@ -318,7 +322,13 @@ export function GoalCheckConfirm({
     <>
       <Button onClick={onCancel}>Cancel</Button>
       <Button variant="primary" onClick={onStart}>
-        <KeepGoingIcon size={14} aria-hidden /> Keep going
+        {adding ? (
+          'Add check'
+        ) : (
+          <>
+            <KeepGoingIcon size={14} aria-hidden /> Keep going
+          </>
+        )}
       </Button>
     </>
   );
@@ -341,16 +351,15 @@ export function GoalCheckConfirm({
 /** Pages read per conversation, reused across remounts in a session. */
 const pages = new Map<string, GoalPage>();
 
-/**
- * One reviewed goal command on a chat's run (resume, clear, edit), as the row
- * and the project board send it. Resolves whether the server confirmed it.
- */
-export async function controlKeepGoing(
-  io: Pick<KeepGoingIO, 'review' | 'execute'>,
+type RunSeen = Pick<GoalPage, 'current_goal_id' | 'current_revision'>;
+
+/** What a command on a chat's run would do, as the server reviews it. */
+async function reviewKeepGoing(
+  io: Pick<KeepGoingIO, 'review'>,
   conversationId: string,
-  page: Pick<GoalPage, 'current_goal_id' | 'current_revision'>,
+  page: RunSeen,
   operation: GoalCommandPayload['operation'],
-  extra: Partial<GoalCommandPayload> = {},
+  extra: Partial<GoalCommandPayload>,
 ) {
   const payload: GoalCommandPayload = {
     conversation_id: conversationId,
@@ -367,6 +376,32 @@ export async function controlKeepGoing(
     review.operation !== operation
   )
     throw { code: 'protocol_incompatible' };
+  return { payload, review };
+}
+
+/**
+ * One reviewed goal command on a chat's run (resume, clear, edit), as the row
+ * and the project board send it. Resolves whether the server confirmed it.
+ * `agreed` is what the person read before they said yes: when the review says
+ * something else by now, nothing changes.
+ */
+export async function controlKeepGoing(
+  io: Pick<KeepGoingIO, 'review' | 'execute'>,
+  conversationId: string,
+  page: RunSeen,
+  operation: GoalCommandPayload['operation'],
+  extra: Partial<GoalCommandPayload> = {},
+  agreed?: string[],
+) {
+  const { payload, review } = await reviewKeepGoing(
+    io,
+    conversationId,
+    page,
+    operation,
+    extra,
+  );
+  if (agreed && agreed.join('\n') !== review.disclosures.join('\n'))
+    throw { code: 'goal_review_stale' };
   const receipt = await io.execute(conversationId, {
     command_id: crypto.randomUUID(),
     type: 'goal.control',
@@ -424,6 +459,7 @@ export default function KeepGoingRow({
   const [editing, setEditing] = useState<string | null>(null);
   const [ticking, setTicking] = useState(() => new Date());
   const now = suppliedNow ?? ticking;
+  const overlay = useOverlay();
   const ioRef = useRef(io);
   ioRef.current = io;
 
@@ -500,16 +536,31 @@ export default function KeepGoingRow({
     read().catch(() => undefined);
   });
 
+  /** The run on the row as it is now: each step moves it on while it works. */
+  async function seenNow(goalId: string): Promise<RunSeen> {
+    const { current_revision } = await io.load(conversationId);
+    return { current_goal_id: goalId, current_revision };
+  }
+
   async function run(
     operation: GoalCommandPayload['operation'],
     extra: Partial<GoalCommandPayload> = {},
+    agreed?: string[],
   ) {
-    if (!page || busy) return false;
+    if (!page || !shown || busy) return false;
     setBusy(true);
     setMessage('');
     try {
       if (
-        !(await controlKeepGoing(io, conversationId, page, operation, extra))
+        !(await controlKeepGoing(
+          io,
+          conversationId,
+          // Stop holds however far the run got: nothing to read first.
+          operation === 'clear' ? page : await seenNow(shown.id),
+          operation,
+          extra,
+          agreed,
+        ))
       ) {
         setMessage("That change wasn't confirmed. Try again.");
         return false;
@@ -535,6 +586,42 @@ export default function KeepGoingRow({
     if (await run('edit', { done_means: text })) setEditing(null);
   }
 
+  /** Say where a check would run, and add it once the person agrees. */
+  async function offerCheck(command: string, opener: HTMLElement) {
+    if (!shown || busy) return;
+    setBusy(true);
+    setMessage('');
+    try {
+      const { review } = await reviewKeepGoing(
+        io,
+        conversationId,
+        await seenNow(shown.id),
+        'edit',
+        { check_command: command },
+      );
+      overlay.open({
+        title: 'Add this check?',
+        description: shown.objective,
+        returnFocusTo: opener,
+        content: (
+          <GoalCheckConfirm
+            adding
+            review={review}
+            onCancel={() => overlay.close()}
+            onStart={() => {
+              overlay.close();
+              void run('edit', { check_command: command }, review.disclosures);
+            }}
+          />
+        ),
+      });
+    } catch (cause) {
+      setMessage(clientError(cause).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   if (!shown)
     return message ? (
       <p className="keep-going-message" role="alert">
@@ -555,6 +642,13 @@ export default function KeepGoingRow({
         : shown.last_reason || shown.last_progress
       : '';
   const checkLine = goalCheckLine(shown);
+  // The code folder's own test command, offered while nothing checks the work
+  // (or its check couldn't run). Only the person adds it.
+  const offered =
+    shown.status !== 'completed' &&
+    (!shown.check || shown.check.state === 'error')
+      ? page?.check_place.suggestions[0]
+      : undefined;
   const done = doneWhen(shown.done_means);
   return (
     <section
@@ -705,6 +799,19 @@ export default function KeepGoingRow({
               </span>
               {!checkLine.busy && <CheckOutput goal={shown} />}
             </div>
+          )}
+          {offered && (
+            <Button
+              variant="ghost"
+              className="keep-going-offer"
+              disabled={busy}
+              onClick={(event) => void offerCheck(offered, event.currentTarget)}
+            >
+              <ShieldCheck size={14} aria-hidden />
+              <span>
+                <WithCode text={`Check with \`${offered}\``} />
+              </span>
+            </Button>
           )}
         </div>
       )}

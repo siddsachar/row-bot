@@ -513,7 +513,7 @@ surfaces:
     screenshot_id: mobile-knowledge
     capture_type: automated
     status: ready
-    source_files: [frontend/src/features/home/KnowledgeHome.tsx]
+    source_files: [frontend/src/features/home/PhoneKnowledge.tsx]
   mobile_settings:
     title: Phone settings
     app_route: /app-v2/settings/providers at phone width
