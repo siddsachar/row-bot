@@ -8901,8 +8901,12 @@ export type KnowledgeGraphSnapshot = {
   "center_id": string | null;
   "edges": Array<KnowledgeGraphEdge>;
   "entity_types": Array<string>;
+  "left_out": number;
   "nodes": Array<KnowledgeGraphNode>;
+  "project": string;
+  "project_counts": { [key: string]: number };
   "revision": string;
+  "saved_entities": number;
   "schema_version": 1;
   "shown_entities": number;
   "shown_relations": number;
@@ -27252,8 +27256,12 @@ const wireSchemas: Record<string, any> = {
 "center_id": {"anyOf":[{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},{"type":"null"}],"title":"Center Id"},
 "edges": {"items":{"$ref":"#/$defs/KnowledgeGraphEdge"},"maxItems":15000,"title":"Edges","type":"array"},
 "entity_types": {"items":{"maxLength":64,"type":"string"},"maxItems":64,"title":"Entity Types","type":"array"},
+"left_out": {"maximum":9007199254740991,"minimum":0,"title":"Left Out","type":"integer"},
 "nodes": {"items":{"$ref":"#/$defs/KnowledgeGraphNode"},"maxItems":5000,"title":"Nodes","type":"array"},
+"project": {"maxLength":64,"title":"Project","type":"string"},
+"project_counts": {"additionalProperties":{"type":"integer"},"maxProperties":1000,"title":"Project Counts","type":"object"},
 "revision": {"pattern":"^[0-9a-f]{64}$","title":"Revision","type":"string"},
+"saved_entities": {"maximum":9007199254740991,"minimum":0,"title":"Saved Entities","type":"integer"},
 "schema_version": {"const":1,"title":"Schema Version","type":"integer"},
 "shown_entities": {"maximum":5000,"minimum":0,"title":"Shown Entities","type":"integer"},
 "shown_relations": {"maximum":15000,"minimum":0,"title":"Shown Relations","type":"integer"},
@@ -27263,7 +27271,7 @@ const wireSchemas: Record<string, any> = {
 "total_relations": {"maximum":9007199254740991,"minimum":0,"title":"Total Relations","type":"integer"},
 "truncated": {"title":"Truncated","type":"boolean"},
 },
-"required": ["availability","center_id","edges","entity_types","nodes","revision","schema_version","shown_entities","shown_relations","sources","status_counts","total_entities","total_relations","truncated"],
+"required": ["availability","center_id","edges","entity_types","left_out","nodes","project","project_counts","revision","saved_entities","schema_version","shown_entities","shown_relations","sources","status_counts","total_entities","total_relations","truncated"],
 "title": "KnowledgeGraphSnapshot",
 "type": "object",
 },
@@ -32162,10 +32170,10 @@ export const resizeClaudeSignIn = (base: string, proof: SessionProof, signIn: st
   jsonRequest(base, `/settings/providers/claude-plan/sign-in/${id(signIn)}/resize`, 'NativeTerminalChanged', proof, 'POST', body, undefined, signal);
 export const closeClaudeSignIn = (base: string, proof: SessionProof, signIn: string, signal?: AbortSignal): Promise<NativeTerminalClosed> =>
   jsonRequest(base, `/settings/providers/claude-plan/sign-in/${id(signIn)}`, 'NativeTerminalClosed', proof, 'DELETE', undefined, undefined, signal);
-export const getSavedEntities = (base: string, proof: SessionProof, search = '', entity_type?: string, status?: string, source?: string, tier?: string, limit = 25, cursor?: string, signal?: AbortSignal): Promise<EntitySummaryPage> =>
-  jsonRequest(base, '/knowledge/entities' + query({query:search, entity_type, status, source, tier, limit, cursor}), 'EntitySummaryPage', proof, 'GET', undefined, undefined, signal);
-export const getKnowledgeGraph = (base: string, proof: SessionProof, limit = 250, signal?: AbortSignal): Promise<KnowledgeGraphSnapshot> =>
-  jsonRequest(base, '/knowledge/graph' + query({limit}), 'KnowledgeGraphSnapshot', proof, 'GET', undefined, undefined, signal);
+export const getSavedEntities = (base: string, proof: SessionProof, search = '', entity_type?: string, status?: string, source?: string, tier?: string, limit = 25, cursor?: string, signal?: AbortSignal, project = ''): Promise<EntitySummaryPage> =>
+  jsonRequest(base, '/knowledge/entities' + query({query:search, entity_type, status, source, tier, limit, cursor, project: project || undefined}), 'EntitySummaryPage', proof, 'GET', undefined, undefined, signal);
+export const getKnowledgeGraph = (base: string, proof: SessionProof, limit = 250, signal?: AbortSignal, project = ''): Promise<KnowledgeGraphSnapshot> =>
+  jsonRequest(base, '/knowledge/graph' + query({limit, project: project || undefined}), 'KnowledgeGraphSnapshot', proof, 'GET', undefined, undefined, signal);
 export const getMonitorSnapshot = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<MonitorSnapshot> =>
   jsonRequest(base, '/monitor', 'MonitorSnapshot', proof, 'GET', undefined, undefined, signal);
 /** Every background process (F1, F6), or one conversation's: running ones first. */

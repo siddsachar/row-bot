@@ -28,7 +28,10 @@ import type {
   KnowledgeTier,
 } from './KnowledgeHome';
 import { typeSlot } from './knowledge-palette';
+import { GENERAL, inProject, type scopeTotals } from './knowledge-scope';
 import { plural } from './home-format';
+
+export { GENERAL, inProject };
 
 /** Recall tiers from memory_policy.py, in words people use (B8). */
 const MEMORY_TIERS: Record<string, string> = {
@@ -50,43 +53,24 @@ const STATUSES: KnowledgeStatus[] = [
 ];
 /** Most memories bulk actions take at once (the reviewed command's limit). */
 export const BULK_LIMIT = 100;
-/** The project filter's value for memories learned outside any project. */
-export const GENERAL = 'general';
 
 type SourceFilter =
   '' | 'manual' | 'extraction' | 'document' | 'wiki' | 'import' | 'other';
 
-/**
- * True when a memory belongs to the project chosen ('' is every memory). One
- * whose projects can't be read is in none of them, general memory included.
- */
-export function inProject(node: KnowledgeGraphNode, project: string) {
-  if (!project) return true;
-  if (node.project_ids === null) return false;
-  const projects = node.project_ids ?? [];
-  return project === GENERAL ? !projects.length : projects.includes(project);
-}
-
 /** What a scope says when it leaves memories out because where they belong can't be read, or ''. */
-export function leftOutWords(
-  nodes: readonly KnowledgeGraphNode[],
-  project: string,
-) {
-  const count = project
-    ? nodes.filter((node) => node.project_ids === null).length
-    : 0;
-  return count
+export function leftOutWords(count: number, project: string) {
+  return project && count
     ? `${plural(count, 'memory', 'memories')} left out: Row-Bot can’t read which projects ${count === 1 ? 'it belongs' : 'they belong'} to right now.`
     : '';
 }
 
-/** The words for a project scope: "general memory", "learned in Alpha". */
+/** The words after a count of memories: "in general memory", "learned in Alpha". */
 export function scopeWords(
   project: string,
   projectNames: Readonly<Record<string, string>>,
 ) {
   return project === GENERAL
-    ? 'general memory'
+    ? 'in general memory'
     : `learned in ${projectNames[project] ?? 'this project'}`;
 }
 
@@ -102,21 +86,17 @@ export function nothingInScope(
 
 /**
  * The scopes Knowledge offers, the same on a computer and a phone:
- * everything, general memory, and every project, with how many of the loaded
- * memories it taught. A deleted project's memories are general once its Undo
+ * everything, general memory, and every project, with how many memories it
+ * taught. A deleted project's memories are general once its Undo
  * ends, so every id here has a name unless the list is still loading.
  */
 export function useProjectChoices(
-  nodes: readonly KnowledgeGraphNode[],
+  counts: Readonly<Record<string, number>>,
   project: string,
   projectNames: Readonly<Record<string, string>>,
 ) {
   return useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const node of nodes)
-      for (const id of node.project_ids ?? [])
-        counts.set(id, (counts.get(id) ?? 0) + 1);
-    const ids = new Set([...Object.keys(projectNames), ...counts.keys()]);
+    const ids = new Set([...Object.keys(projectNames), ...Object.keys(counts)]);
     if (project && project !== GENERAL) ids.add(project);
     const choices = [
       { value: '', name: 'Everything', label: 'Everything' },
@@ -129,7 +109,7 @@ export function useProjectChoices(
         .map((id) => {
           const name =
             projectNames[id] ?? (id === project ? 'This project' : 'A project');
-          const count = counts.get(id);
+          const count = counts[id];
           return {
             value: id,
             name,
@@ -149,7 +129,7 @@ export function useProjectChoices(
         choices.find((choice) => choice.value === project)?.name ??
         'Everything',
     };
-  }, [nodes, project, projectNames]);
+  }, [counts, project, projectNames]);
 }
 
 export function availabilityCopy(
@@ -503,7 +483,8 @@ export default function MemoriesView({
   showingAll,
   onShowAll,
   announce,
-  scopedOut,
+  totals,
+  loading,
   onShowEverything,
   typesInFilters = false,
 }: {
@@ -526,8 +507,9 @@ export default function MemoriesView({
   showingAll: boolean;
   onShowAll?: () => void;
   announce: (words: string) => void;
-  /** Nothing is filtered, but nothing in the scope either. */
-  scopedOut: boolean;
+  /** What the scope has in all, or null until that has been read. */
+  totals: ReturnType<typeof scopeTotals>;
+  loading: boolean;
   /** Leave the scope: show every memory. */
   onShowEverything: () => void;
   /** The list needs the legend's room; Filters shows and hides types instead. */
@@ -536,6 +518,9 @@ export default function MemoriesView({
   const { visibleNodes, visibleIds, typeCounts, filtered } = filters;
   const { project } = filters;
   const allNodes = snapshot.nodes;
+  const leftOut = leftOutWords(snapshot.left_out, project);
+  const memories = totals?.memories ?? visibleNodes.length;
+  const cut = snapshot.truncated && (!totals || snapshot.project === project);
   const allEdges = snapshot.edges;
   const visibleLinks = useMemo(
     () =>
@@ -578,12 +563,16 @@ export default function MemoriesView({
         </div>
       )}
       {visibleNodes.length === 0 &&
-        (scopedOut ? (
+        (!totals ? (
+          // Its memories may be past what is loaded: not "nothing here" yet.
+          loading && (
+            <p className="knowledge-stage-message" role="status">
+              Loading memories…
+            </p>
+          )
+        ) : !filtered ? (
           <div className="knowledge-stage-message">
-            <strong>
-              {leftOutWords(allNodes, project) ||
-                nothingInScope(project, projectNames)}
-            </strong>
+            <strong>{leftOut || nothingInScope(project, projectNames)}</strong>
             <Button className="small" onClick={onShowEverything}>
               Show all
             </Button>
@@ -673,9 +662,14 @@ export default function MemoriesView({
       )}
       {!(checkable && checked.size > 0) && (
         <p className="knowledge-caption" aria-label="Knowledge statistics">
-          <span>{plural(snapshot.total_entities, 'memory', 'memories')}</span>
+          <span>
+            {visibleNodes.length < memories
+              ? `Showing ${visibleNodes.length.toLocaleString()} of ${plural(memories, 'memory', 'memories')}`
+              : plural(memories, 'memory', 'memories')}
+            {project ? ` ${scopeWords(project, projectNames)}` : ''}
+          </span>
           <span aria-hidden>·</span>
-          <span>{plural(snapshot.total_relations, 'link')}</span>
+          <span>{plural(totals?.links ?? visibleLinks, 'link')}</span>
           {needsReview > 0 && onOpenReview && (
             <>
               <span aria-hidden>·</span>
@@ -688,25 +682,19 @@ export default function MemoriesView({
               </button>
             </>
           )}
-          {(snapshot.truncated || filtered || project) && (
+          {visibleNodes.length > 0 && leftOut && (
             <>
               <span aria-hidden>·</span>
-              <span>
-                showing {visibleNodes.length.toLocaleString()}
-                {filtered || project
-                  ? ` of ${allNodes.length.toLocaleString()}`
-                  : ''}
-                {project ? `, ${scopeWords(project, projectNames)}` : ''}
-              </span>
+              <span>{leftOut}</span>
             </>
           )}
-          {visibleNodes.length > 0 && leftOutWords(allNodes, project) && (
+          {cut && showingAll && !filtered && (
             <>
               <span aria-hidden>·</span>
-              <span>{leftOutWords(allNodes, project)}</span>
+              <span>Search finds the rest</span>
             </>
           )}
-          {snapshot.truncated && !showingAll && onShowAll && (
+          {cut && !showingAll && onShowAll && (
             <button
               type="button"
               className="knowledge-caption-action"

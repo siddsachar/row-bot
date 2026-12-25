@@ -17,13 +17,19 @@ export default function PhoneMemoryGraph({
   nodes,
   edges,
   selectedId,
+  total,
   onOpen,
+  onShowAll,
   onList,
 }: {
   nodes: readonly KnowledgeGraphNode[];
   edges: readonly KnowledgeGraphEdge[];
   selectedId: string | null;
+  /** Every memory in the scope, also those not loaded. */
+  total: number;
   onOpen: (id: string) => void;
+  /** Load the rest, while some aren't: Show more goes on into those. */
+  onShowAll?: () => void;
   /** Back to the list: this phone can't draw the graph. */
   onList: () => void;
 }) {
@@ -91,15 +97,18 @@ export default function PhoneMemoryGraph({
       </div>
       <p className="phone-memory-graph-count">
         <span role="status">
-          {drawn.nodes.length < nodes.length
-            ? `Showing ${drawn.nodes.length.toLocaleString()} of ${plural(nodes.length, 'memory', 'memories')}`
-            : `All ${plural(nodes.length, 'memory', 'memories')}`}
+          {drawn.nodes.length < total
+            ? `Showing ${drawn.nodes.length.toLocaleString()} of ${plural(total, 'memory', 'memories')}`
+            : `All ${plural(total, 'memory', 'memories')}`}
         </span>
-        {drawn.nodes.length < nodes.length && (
+        {(drawn.nodes.length < nodes.length || onShowAll) && (
           <Button
             className="small"
             variant="secondary"
-            onClick={() => setSteps((value) => value + 1)}
+            onClick={() => {
+              if (drawn.nodes.length === nodes.length) onShowAll?.();
+              setSteps((value) => value + 1);
+            }}
           >
             Show more
           </Button>

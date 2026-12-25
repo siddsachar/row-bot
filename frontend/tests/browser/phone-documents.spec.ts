@@ -348,7 +348,13 @@ for (const phone of PHONES)
         const graph = await response.json();
         await route.fulfill({
           response,
-          json: { ...graph, nodes: [], edges: [], total_entities: 0 },
+          json: {
+            ...graph,
+            nodes: [],
+            edges: [],
+            total_entities: 0,
+            saved_entities: 0,
+          },
         });
       });
       await page.goto('/app-v2/?tab=knowledge');
