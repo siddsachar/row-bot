@@ -284,7 +284,7 @@ def test_list_conversations_keeps_newest_and_oldest_and_the_rest_by_handle(data_
     assert len(result) < 21_000
     assert "Conversation 00000" in result and "Conversation 02999" in result
     head, rest = _read_handle_to_the_end(result)
-    assert (head + rest).count("• \"Conversation ") == 3_000
+    assert (head + rest).count("• [Conversation ") == 3_000
 
 
 def test_task_list_is_compact_json_and_stays_readable_when_long(data_dir, monkeypatch):
