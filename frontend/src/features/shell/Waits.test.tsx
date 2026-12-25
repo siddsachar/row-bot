@@ -255,6 +255,25 @@ it('shows a paused watch with Resume and no Check now', async () => {
   expect(screen.queryByRole('button', { name: 'Check now' })).toBeNull();
 });
 
+it('promises a first check only while the watch is on', async () => {
+  const fresh = { ...WATCH.watch!, checking: false, checked_at: '' };
+  setup([
+    { ...WATCH, wait_id: 'on', label: 'the site', watch: fresh },
+    {
+      ...WATCH,
+      wait_id: 'off',
+      label: 'the feed',
+      status: 'paused',
+      watch: fresh,
+    },
+  ]);
+  const card = async (name: string) =>
+    (await screen.findByText(name)).closest('li')!;
+  expect(await card('the site')).toHaveTextContent('First check soon.');
+  expect(await card('the feed')).toHaveTextContent('Not checked yet.');
+  expect(await card('the feed')).not.toHaveTextContent('soon');
+});
+
 it('says why a watch could not check, in its card', async () => {
   setup([
     {

@@ -193,7 +193,8 @@ function watchResult(wait: WaitView) {
         : 'Its time ran out.'
     } A workflow can keep checking.`;
   if (watch.checking) return 'Checking now…';
-  if (!watch.checked_at) return 'First check soon.';
+  if (!watch.checked_at)
+    return wait.status === 'paused' ? 'Not checked yet.' : 'First check soon.';
   return `Checked ${clockTime(watch.checked_at)}: ${watch.result || 'No change'}`;
 }
 
