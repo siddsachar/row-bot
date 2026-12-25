@@ -160,11 +160,12 @@ _STORES = (("activity.db", _in_activity), ("tasks.db", _in_approvals), ("proacti
 
 def tidy_files() -> None:
     """Take what these stores already deleted out of their files too: their unused space once, and their write-ahead
-    logs. ``learning.db`` overwrites what it deletes since it was made, and only needs its log emptied.
+    logs. Learning's two overwrite what they delete since they were made, and only need their logs emptied. They go by
+    path: with Learning off nothing of it is loaded, and nothing here reads the sealed vault's tasks (``audit.db``).
 
     It tries each for a second at most: a file in use then is done at the next sweep."""
     for name, marker in (("activity.db", "user_version"), ("tasks.db", "application_id"),  # Its schema has the other.
-                         ("proactive.db", "user_version"), ("learning.db", "")):
+                         ("proactive.db", "user_version"), ("learning.db", ""), ("learning/audit.db", "")):
         path = _path(name)
         if not path.is_file():
             continue
