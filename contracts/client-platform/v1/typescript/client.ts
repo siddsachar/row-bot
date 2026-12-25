@@ -3580,6 +3580,11 @@ export type Limits = {
   "upload_chunks_in_flight"?: 4;
   "upload_ttl_seconds"?: 1800;
 };
+export type LinkedChatName = {
+  "id": string;
+  "name": string;
+  "state": "present" | "deleted" | "unknown";
+};
 export type LinkedFrom = {
   "id": string;
   "kind"?: "message" | "reply";
@@ -7052,6 +7057,7 @@ export type WatchView = {
   "workflow": WatchWorkflowDraft;
 };
 export type WatchWorkflowDraft = {
+  "chat_project_id"?: string;
   "every_minutes": number;
   "name": string;
   "prompt": string;
@@ -8580,6 +8586,7 @@ export type DocumentKeepReview = {
   "conversation_id": string;
   "document_id": string | null;
   "embedding": DocumentProcessingEmbedding | null;
+  "memory_off"?: boolean;
   "name": string;
   "reads": number | null;
   "review_id": string | null;
@@ -8605,6 +8612,7 @@ export type DocumentProcessingReview = {
   "depth"?: "read" | "search";
   "embedding": DocumentProcessingEmbedding;
   "knowledge_projection_scope": "saved_knowledge";
+  "memory_off"?: boolean;
   "policy_digest": string;
   "provider_work": true;
   "review_id": string;
@@ -9234,6 +9242,9 @@ export type LearningVersionDetails = {
   "runs": Array<LearningDetailsRun>;
   "version": number;
   "versions": Array<LearningNamedValue>;
+};
+export type LinkedChatNames = {
+  "items": Array<LinkedChatName>;
 };
 export type LiveFrame = {
   "baseline"?: LiveBaseline | null;
@@ -17578,6 +17589,18 @@ const wireDefs: Record<string, any> = {
 "title": "Limits",
 "type": "object",
 },
+"LinkedChatName": {
+"additionalProperties": false,
+"description": "A chat an answer links to, as the chat it is read in may know it.",
+"properties": {
+"id": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Id","type":"string"},
+"name": {"maxLength":256,"title":"Name","type":"string"},
+"state": {"enum":["deleted","present","unknown"],"title":"State","type":"string"},
+},
+"required": ["id","name","state"],
+"title": "LinkedChatName",
+"type": "object",
+},
 "LinkedFrom": {
 "additionalProperties": false,
 "properties": {
@@ -23738,6 +23761,7 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "description": "What \"Make this a workflow\" fills the workflow editor with (B4); the person reviews it and saves.",
 "properties": {
+"chat_project_id": {"default":"","maxLength":128,"title":"Chat Project Id","type":"string"},
 "every_minutes": {"maximum":10080,"minimum":1,"title":"Every Minutes","type":"integer"},
 "name": {"maxLength":80,"minLength":1,"title":"Name","type":"string"},
 "prompt": {"maxLength":4000,"minLength":1,"title":"Prompt","type":"string"},
@@ -26753,6 +26777,7 @@ const wireSchemas: Record<string, any> = {
 "conversation_id": {"pattern":"^[A-Za-z0-9_-]{1,128}$","title":"Conversation Id","type":"string"},
 "document_id": {"anyOf":[{"pattern":"^[A-Za-z0-9_-]{1,128}$","type":"string"},{"type":"null"}],"title":"Document Id"},
 "embedding": {"anyOf":[{"$ref":"#/$defs/DocumentProcessingEmbedding"},{"type":"null"}]},
+"memory_off": {"default":false,"title":"Memory Off","type":"boolean"},
 "name": {"maxLength":256,"minLength":1,"title":"Name","type":"string"},
 "reads": {"anyOf":[{"minimum":0,"type":"integer"},{"type":"null"}],"title":"Reads"},
 "review_id": {"anyOf":[{"maxLength":128,"type":"string"},{"type":"null"}],"title":"Review Id"},
@@ -26796,6 +26821,7 @@ const wireSchemas: Record<string, any> = {
 "depth": {"default":"read","enum":["read","search"],"title":"Depth","type":"string"},
 "embedding": {"$ref":"#/$defs/DocumentProcessingEmbedding"},
 "knowledge_projection_scope": {"const":"saved_knowledge","title":"Knowledge Projection Scope","type":"string"},
+"memory_off": {"default":false,"title":"Memory Off","type":"boolean"},
 "policy_digest": {"pattern":"^[0-9a-f]{64}$","title":"Policy Digest","type":"string"},
 "provider_work": {"const":true,"title":"Provider Work","type":"boolean"},
 "review_id": {"maxLength":128,"minLength":1,"title":"Review Id","type":"string"},
@@ -27965,6 +27991,15 @@ const wireSchemas: Record<string, any> = {
 },
 "required": ["budget_tokens_per_task","comparison_note","data","files","method","runs","version","versions"],
 "title": "LearningVersionDetails",
+"type": "object",
+},
+"LinkedChatNames": {
+"additionalProperties": false,
+"properties": {
+"items": {"items":{"$ref":"#/$defs/LinkedChatName"},"maxItems":20,"title":"Items","type":"array"},
+},
+"required": ["items"],
+"title": "LinkedChatNames",
 "type": "object",
 },
 "LiveFrame": {
@@ -32452,6 +32487,9 @@ export const getQueue = (base: string, proof: SessionProof, conversation: string
 /** The conversations this one started or proposed, with their state (5.3.1 C). */
 export const getConversationLinks = (base: string, proof: SessionProof, conversation: string, signal?: AbortSignal): Promise<ConversationLinkPage> =>
   jsonRequest(base, `/conversations/${id(conversation)}/links`, 'ConversationLinkPage', proof, 'GET', undefined, undefined, signal);
+/** The names of the chats an answer in this one links to. */
+export const getLinkedChats = (base: string, proof: SessionProof, conversation: string, ids: string[], signal?: AbortSignal): Promise<LinkedChatNames> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/linked-chats` + query({ids: ids.join(',')}), 'LinkedChatNames', proof, 'GET', undefined, undefined, signal);
 /** Messages that have not been sent or discarded yet, oldest first, in one page. */
 export const getWaitingMessages = (base: string, proof: SessionProof, conversation: string, signal?: AbortSignal): Promise<ClientQueueView> =>
   jsonRequest(base, `/conversations/${id(conversation)}/queue` + query({waiting:'true',limit:256}), 'ClientQueueView', proof, 'GET', undefined, undefined, signal);

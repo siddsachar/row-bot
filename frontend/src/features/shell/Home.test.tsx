@@ -12,6 +12,7 @@ import { beforeAll, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { learningSnapshot } from '../learning/test-data';
 import Home, { loadHomeTab } from './Home';
+import { setHomeDraft } from './new-chat';
 
 const onboarding = (extra: Record<string, unknown> = {}) => ({
   schema_version: 1,
@@ -225,6 +226,7 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
+  setHomeDraft('');
   // Home opens Setup until a model is chosen; these tests are about Home, so
   // they open it the way "Set up later" does (the gate has its own tests).
   sessionStorage.setItem('row-bot:setup-later:v1', '1');

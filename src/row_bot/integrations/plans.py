@@ -756,6 +756,20 @@ def open_plan(ctx: Context, item_id: str) -> dict | None:
     return None if found is None or found["state"] == "expired" else found
 
 
+def being_set_up() -> set[str]:
+    """The ids of the directory's apps someone is setting up now, from the saved plans alone (nothing is checked)."""
+    from row_bot.runtime import admissions
+    found = set()
+    try:
+        for command in admissions.read_unfinished_commands(prefixes=("integrations:plan:",), limit=32)["items"]:
+            if command["type"] == "integrations.plan":
+                record = _load(command["owner_id"], command["command_id"])[0]
+                found.add("" if _stale(record) else str(record.get("app_id") or ""))  # Left long ago: not under way.
+    except (admissions.AdmissionError, PlanError):
+        logger.debug("Setups in progress are unavailable", exc_info=True)
+    return found - {""}
+
+
 def left_behind(ctx: Context, exists: Callable[[str], bool]) -> list[tuple[dict, dict]]:
     """This owner's unfinished plans on items that are gone (a Remove that deleted the app but couldn't
     finish, then a restart), each as a row and its plan, so the person can still find, finish or stop it.

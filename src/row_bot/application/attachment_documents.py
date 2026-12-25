@@ -15,7 +15,7 @@ from sqlite3 import Connection
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid5
 
-from row_bot import knowledge_views
+from row_bot import knowledge_views, memory_switch
 from row_bot.application import document_processing, document_upload_commands, knowledge_commands as common
 
 if TYPE_CHECKING:
@@ -99,7 +99,7 @@ def read_keep_review(conversation_id: str, reference: str, *, policy: document_p
     stage = document_upload_commands.read_attachment_stage_review(conversation_id, reference, validate=validate)
     source = stored_file(reference)
     result = {**stage, "state": "ready", "document_id": None, "reads": None, "policy_digest": None,
-              "chat": None, "embedding": None}
+              "chat": None, "embedding": None, "memory_off": False}
     saved = saved_document(source.sha256)
     if saved is not None:
         return {**result, "state": saved[0], "document_id": saved[1]}
@@ -110,6 +110,7 @@ def read_keep_review(conversation_id: str, reference: str, *, policy: document_p
     if document_processing.search_model_missing(captured):
         raise common._error("document_processing_search_model_missing")
     result.update(document_processing.reading_models(captured), policy_digest=captured.digest,
+                  memory_off=not memory_switch.memory_on(),
                   reads=rough_reads(chars, document_processing._usable_input_tokens(captured.chat)))
     validate()
     return result

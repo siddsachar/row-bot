@@ -108,7 +108,7 @@ test('an app view shows in its own sandbox, never reaches Row-Bot, and asks befo
   const approval = view.getByRole('complementary', {
     name: /Approval required for .* in Counter$/,
   });
-  await expect(approval).toContainText('Allow Counter to increment?');
+  await expect(approval).toContainText('Allow Counter to use “Increment”?');
   await expect(frame.locator('#count')).toHaveText('3');
   await screenshot(page, testInfo, 'app-view-approval');
   await approval.getByRole('button', { name: 'Approve' }).click();

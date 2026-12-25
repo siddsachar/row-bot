@@ -18,6 +18,8 @@ from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from typing import Any, Protocol
 
+from row_bot import memory_switch
+
 logger = logging.getLogger(__name__)
 
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
@@ -444,12 +446,14 @@ class MemorySource:
     FIELDS = ("birthday", "anniversary", "renewal", "renews", "deadline", "due", "expires", "expiry", "date")
 
     def available(self) -> bool:
-        return True
+        return memory_switch.memory_on()
 
     def dated(self) -> list[DatedMemory]:
         from row_bot import knowledge_graph
 
-        found = []
+        found: list[DatedMemory] = []
+        if not self.available():
+            return found
         for entity in knowledge_graph.iter_entities_snapshot():
             subject = str(entity.get("subject") or "")
             found.extend(DatedMemory(str(entity["id"]), subject, field, value)
@@ -459,7 +463,7 @@ class MemorySource:
     def value(self, entity_id: str, field: str) -> str | None:
         from row_bot import knowledge_graph
 
-        entity = knowledge_graph.get_entity(entity_id)
+        entity = knowledge_graph.get_entity(entity_id) if self.available() else None
         return None if entity is None else self._dates(entity).get(field)
 
     def _dates(self, entity: dict[str, Any]) -> dict[str, str]:

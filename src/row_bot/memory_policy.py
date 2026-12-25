@@ -17,7 +17,7 @@ import threading
 from time import perf_counter
 from typing import Any
 
-from row_bot import memory_traces
+from row_bot import memory_switch, memory_traces
 from row_bot.data_paths import get_row_bot_data_dir
 from row_bot.log_redaction import memory_logger
 
@@ -513,6 +513,8 @@ def build_auto_recall(
         return MemoryRecallDecision(allowed, reason, query, selected, candidates_seen, trace)
 
     gating_started = perf_counter()
+    if not memory_switch.memory_on():
+        return _finish(False, "memory_off", [], 0, gating_started=gating_started)
     if not latest:
         return _finish(False, "empty_latest_user_text", [], 0, gating_started=gating_started)
     if _is_greeting_only(latest):

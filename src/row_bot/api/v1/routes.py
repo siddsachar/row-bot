@@ -3939,6 +3939,19 @@ def create_router(
         await call(service._metadata, conversation_id)
         return await respond(request, dto.ClientQueueView, asdict(result))
 
+    @router.get("/conversations/{conversation_id}/linked-chats")
+    async def linked_chats(conversation_id: str, request: Request, ids: str) -> JSONResponse:
+        """The names of the chats an answer here links to, by their ids."""
+        await session(request)
+        from row_bot.chat_links import MAX_LOOKUPS, is_chat_id, look_up
+
+        asked = ids.split(",")
+        if len(asked) > MAX_LOOKUPS or not all(is_chat_id(item) for item in asked):
+            raise ProtocolError("invalid_command", 422)
+        await readable_conversation(conversation_id)
+        found = await call(look_up, asked, viewer=conversation_id)
+        return await respond(request, dto.LinkedChatNames, {"items": found})
+
     @router.get("/conversations/{conversation_id}/links")
     async def conversation_links(conversation_id: str, request: Request) -> JSONResponse:
         """The conversations this one started, proposed or messaged, with what each is doing."""
@@ -9271,7 +9284,7 @@ def create_router(
                 "model_override": selection,
                 "approval_mode": normalize_approval_mode(row.get("approval_mode")),
                 "agent_profile_id": row.get("agent_profile_id") or "",
-                "policy_revision": security.policy_revision,
+                "policy_revision": security.policy_but_memory,
             }
             freeze_profile(value)
             freeze_reasoning(value, "" if settings_scope else conversation)

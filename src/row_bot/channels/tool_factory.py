@@ -93,10 +93,12 @@ def create_channel_tools(channel: Channel) -> list[StructuredTool]:
         def _send(text: str) -> str:
             if not ch.is_running():
                 return f"Error: {ch.display_name} is not running."
+            from row_bot.application.client_self import channel_words
+
             try:
                 # For Telegram, resolve the target automatically
                 target = _get_default_target(ch)
-                ch.send_message(target, text)
+                ch.send_message(target, channel_words(text))
                 return f"Message sent via {ch.display_name} ({len(text)} chars)."
             except Exception as exc:
                 log.warning("send_%s_message failed: %s", ch.name, exc)

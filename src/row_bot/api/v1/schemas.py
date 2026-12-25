@@ -3918,6 +3918,8 @@ class DocumentProcessingReview(DocumentProcessingReviewRequest):
     knowledge_projection_scope: Literal["saved_knowledge"]
     chat: DocumentProcessingChat
     embedding: DocumentProcessingEmbedding
+    # Memory is off, so the depth is "search" whatever was asked.
+    memory_off: bool = False
     review_id: str = Field(min_length=1, max_length=128)
 
 
@@ -3953,6 +3955,8 @@ class DocumentKeepReview(WireModel):
     reads: int | None = Field(ge=0)
     chat: DocumentProcessingChat | None
     embedding: DocumentProcessingEmbedding | None
+    # Memory is off, so it is only made searchable, whatever is asked.
+    memory_off: bool = False
     review_id: str | None = Field(max_length=128)
 
 
@@ -7575,6 +7579,8 @@ class WatchWorkflowDraft(WireModel):
     name: str = Field(min_length=1, max_length=80)
     prompt: str = Field(min_length=1, max_length=4000)
     every_minutes: int = Field(ge=1, le=10080)
+    # The project of the watch's chat, or '' outside an open one.
+    chat_project_id: str = Field(default="", max_length=128)
 
 
 class WatchView(WireModel):
@@ -11985,6 +11991,19 @@ class ConversationLinkView(WireModel):
     last: str = Field(default="", max_length=240)
     # Messages it hasn't read since before Row-Bot closed.
     waiting: int = Field(default=0, ge=0)
+
+
+class LinkedChatName(WireModel):
+    """A chat an answer links to, as the chat it is read in may know it."""
+
+    id: OpaqueId
+    # "unknown" for an id that is no chat here and for one that chat may not see, an incognito one say: the same answer.
+    state: Literal["present", "deleted", "unknown"]
+    name: str = Field(max_length=256)
+
+
+class LinkedChatNames(WireModel):
+    items: list[LinkedChatName] = Field(max_length=20)
 
 
 class ConversationLinkPage(WireModel):

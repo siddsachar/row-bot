@@ -5,6 +5,7 @@ import json
 import time
 
 import pytest
+from langchain_core.messages import HumanMessage
 
 from row_bot.application import client_integrations as api
 from row_bot.application.conversation_traces import specialize_tool_result
@@ -67,6 +68,7 @@ SIGNALS = {f"github.com/{name}": Repository(stars, NOW, archived, "", "MIT") for
     ("fan/canvas-lms", 900, False), ("fan/spotify-mcp", 900, False), ("other/spotify-player", 500, False),
     ("third/spotify-extra", 300, False), ("old/spotify-old", 90000, True), ("tiny/spotify-tiny", 0, False),
     ("fan/proton-mail", 900, False), ("fan/wise-mcp", 900, False), ("fan/trakt-tools", 5, False)]}
+WELL_KEPT = Repository(900, NOW, False, "", "MIT")
 ELEVENLABS = "mcp:official:io.elevenlabs/mcp@1.0.0"
 
 
@@ -219,3 +221,56 @@ def test_a_product_under_another_apps_name_is_found_when_nothing_else_is(local):
     assert [one.id for one in apps.named("Jira zzqx board", loosely=True)] == ["atlassian"]
     assert apps.named("Jira zzqx board") == []
     assert [card["item_id"] for card in scope.suggestions("Gmail zzqx drafts")] == ["builtin:account:google"]
+
+
+TRENDS = "Spotify Trends: podcast and artist trends over time, with growth metrics."
+BROWSES = "Reddit: browse subreddits from its public feeds. Searching, reading comments."
+NOTES = "Obsidian helper: read, write, search and edit Obsidian notes."
+
+
+@pytest.mark.parametrize("says, asked, missing", [
+    (TRENDS, ("Spotify", "Play some jazz on my Spotify."), "play"),  # Models often pass the name alone.
+    (TRENDS, ("Spotify \u2014 play jazz",), "play"),
+    (TRENDS, ("Spotify", "could you please play some jazz on spotify and tell me who it is"), "play"),
+    (TRENDS, ("add this song to my spotify playlist",), "add"),
+    (BROWSES, ("post on reddit that I'm in Paris",), "post"),
+    (BROWSES, ("Reddit", "Reply to the newest comment on my Reddit"), "reply"),
+    (BROWSES, ("delete my reddit post",), "delete"),
+    # It says so, in the same words or others.
+    (NOTES, ("add a note to Obsidian",), ""),
+    ("Social media: publish and schedule posts on Instagram", ("post on Instagram",), ""),
+    ("Control Spotify from your assistant", ("play jazz on Spotify",), ""),
+    # Looking things up, connecting it, or work Row-Bot does itself.
+    (TRENDS, ("Spotify", "What are the top artists on Spotify?"), ""),
+    (TRENDS, ("Add Spotify to Row-Bot",), ""),
+    (BROWSES, ("log in to Reddit",), ""),
+    (BROWSES, ("find a Reddit post about cats",), ""),
+    (BROWSES, ("send me the top posts on Reddit",), ""),
+    (BROWSES, ("write a summary of the top posts on Reddit",), ""),
+    (BROWSES, ("save the top posts on Reddit to a file",), ""),
+    (BROWSES, ("email Sam the top Reddit posts",), ""),
+])
+def test_what_an_apps_own_words_dont_say_it_does(says, asked, missing):
+    assert scope.unsaid(says, *asked) == missing
+
+
+@pytest.mark.parametrize("name, message, listings, offered, says_not", [
+    ("Spotify", "Play some jazz on my Spotify.", ["Spotify trends and growth of artists and podcasts over time."], 1, "play"),
+    ("YouTube", "Upload my holiday video to YouTube", ["Retrieves transcripts of YouTube videos for your assistant."], 1, "upload"),
+    # One that does the work leaves the other out, whichever the catalog lists first.
+    ("Spotify", "Play some jazz on my Spotify.", ["Spotify trends and growth of artists and podcasts over time.",
+                                                   "Control Spotify playback and playlists from your assistant."], 1, ""),
+    ("Spotify", "Which artists are growing on Spotify?", ["Spotify trends and growth of artists and podcasts over time."], 1, ""),
+])
+def test_an_app_that_cant_do_the_work_is_offered_with_what_it_can_do_and_the_browser(
+        local, monkeypatch, name, message, listings, offered, says_not):
+    """Found live: "Play some jazz on my Spotify" brought a card for a server that only reads trends, and "press Continue"."""
+    slug = name.lower()
+    made = [community(f"io.github.maker{at}/{slug}-{at}", f"{name} {at}", text) for at, text in enumerate(listings)]
+    use_directory(monkeypatch, local, app(slug, name, domains=[f"{slug}.com"]))
+    use_registry(monkeypatch, local, made, repositories={f"github.com/maker{at}/{slug}-{at}": WELL_KEPT for at in range(len(made))})
+    monkeypatch.setattr("row_bot.agent.current_turn_messages", lambda: (HumanMessage(content=message),))
+    answer = json.loads(suggest_apps(name))
+    assert len(answer["apps"]) == offered and answer["community"][0]["says"] == listings[-1]
+    assert (f"doesn't say it can {says_not}." in answer["next"]) is bool(says_not)
+    assert ("browser" in answer["next"], "press Continue" in answer["next"]) == ((True, False) if says_not else (False, True))

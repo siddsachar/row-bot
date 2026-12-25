@@ -100,18 +100,6 @@ def test_progress_contract_is_omitted_for_noninteractive_or_nonstreaming_paths(t
 
 
 
-def test_a_workflow_run_keeps_its_conversation_posted_sparsely(tmp_path, monkeypatch, reload_for_data_dir):
-    agent = _fresh_agent(tmp_path, reload_for_data_dir)
-    _quiet_prompt_dependencies(agent, monkeypatch)
-
-    token = agent._background_workflow_var.set(True)
-    try:
-        prompt = _prompt_for(agent, surface="normal_chat")
-    finally:
-        agent._background_workflow_var.reset(token)
-    assert "INTERACTIVE PROGRESS:" in prompt and "In a workflow run keep them sparse" in prompt
-
-
 def _rounds(agent, silent: int, *, spoke_at: int | None = None) -> list:
     messages = [SystemMessage(content="Base system"), HumanMessage(content="Check the orders and draft a reply.")]
     for index in range(silent):

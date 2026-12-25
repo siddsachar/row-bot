@@ -448,7 +448,7 @@ export function DocumentUploads({
             added
             {duplicates > 0 && ` (${duplicates} already in your documents)`}
             {processing
-              ? '. Reading starts below once Row-Bot has checked where it runs; a cloud model asks you first.'
+              ? '. Reading starts below, unless a cloud model needs your OK or memory is off.'
               : added.files?.length === 1
                 ? '. It waits until you start reading it.'
                 : '. They wait until you start reading them.'}

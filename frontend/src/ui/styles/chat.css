@@ -6326,7 +6326,7 @@ a.chat-document-name:hover {
   .settings-link-chip,
   .guide-chip {
     min-height: 32px;
-    padding-inline: 10px 12px;
+    padding-inline: 8px;
   }
 }
 

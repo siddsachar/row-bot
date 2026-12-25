@@ -2098,7 +2098,12 @@ class ClientPlatformService:
             # Row-Bot's other follow-ups (Learning scopes those as their conversation).
             config["configurable"]["internal_goal_continuation"] = True
             config["configurable"]["followup_kind"] = followup.kind
-        from row_bot.workflow_turns import person_rules
+        from row_bot.workflow_turns import person_rules, turn_kind
+        # What started this turn goes with it to its tools, its cards and its helpers: a run is never taken for
+        # the person, nor the person writing in a workflow's chat for a run.
+        started_by = (str((approval_context or {}).get("turn_kind") or "") if resume
+                      else turn_kind(conversation_id, followup.kind if followup is not None else ""))
+        config["configurable"]["turn_kind"] = started_by
         # A workflow's "Always ask me" apps and tools wait for the person in every turn of its
         # conversation, under every approval level (N9).
         if rules := person_rules(conversation_id):
@@ -2204,6 +2209,7 @@ class ClientPlatformService:
                 pages.release(page_id, submission_id)
             raise
         handle.followups = True
+        handle.turn_kind = started_by
         if resume:
             from row_bot import linked_conversations
             from row_bot.agent_orchestrator import turn_goes_on
@@ -2697,7 +2703,7 @@ class ClientPlatformService:
             context = {"model_selection": {"provider_id": parsed[0] if parsed else "", "model_ref": handle.model_ref},
                        "interrupt_ids": interrupt_ids, "interrupt": payload,
                        "checkpoint_revision": threads.get_latest_checkpoint_revision(conversation_id), "pass_id": handle.pass_id,
-                       "generation_id": handle.generation_id}
+                       "generation_id": handle.generation_id, "turn_kind": handle.turn_kind}
             public_approval = project_approval_context(payload)
             _, handle.approval_id = create_approval_request(
                 handle.pass_id, "", "conversation", public_approval["reason"], resume_kind="conversation",
@@ -2884,9 +2890,11 @@ class ClientPlatformService:
     def _go_on(self, approval_id: str, conversation_id: str, context: dict, *, approval_context: dict) -> dict:
         """The turn goes on with the person's answer. When it can't start, the answer wasn't used: the card waits
         again, so they can answer it again."""
+        from row_bot.workflow_turns import paused_turn_kind
         try:
             return self._start(conversation_id, {"model_selection": context["model_selection"]}, resume=True,
-                               approval_context=approval_context)
+                               approval_context={**approval_context,
+                                                 "turn_kind": paused_turn_kind(conversation_id, context)})
         except ClientPlatformError as exc:
             if exc.code != "generation_failed":  # That one had begun: its turn has ended.
                 from row_bot.tasks import unclaim_conversation_approval

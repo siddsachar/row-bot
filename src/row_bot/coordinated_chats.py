@@ -193,6 +193,7 @@ def state_words(found: dict[str, Any]) -> str:
 def read(service: Any, conversation_id: str, name: str, messages: int, *, private: bool, own: bool) -> str:
     """A chat's state and its last *messages*, bounded, for the model of another chat: nothing of a *private* one,
     all of its *own*."""
+    from row_bot.chat_links import link
     from row_bot.external_content import wrap
     from row_bot.tool_outputs import note_quoted_conversations
     from row_bot.tools.conversation_search_tool import _FENCE_TAG, _others_may_have_written
@@ -200,7 +201,7 @@ def read(service: Any, conversation_id: str, name: str, messages: int, *, privat
     if private:
         return (f"“{name}” is incognito. What's in an incognito chat stays in it, so other chats can't read it or "
                 "write to it: only the person does.")
-    head = f"“{name}” (id {conversation_id}): {state_words(status(service, conversation_id))}."
+    head = f"{link(conversation_id, name)}: {state_words(status(service, conversation_id))}."
     said = _messages(conversation_id, own=own)
     shown: list[str] = []
     room = _READ_CHARS

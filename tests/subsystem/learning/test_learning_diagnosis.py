@@ -99,6 +99,20 @@ def test_drafting_never_sees_held_out_work(work, store, clock):
     assert "shift 1?" not in text and "shift 0?" in text
 
 
+@pytest.mark.parametrize("on", [True, False])
+def test_the_lessons_it_already_holds_are_told_only_while_memory_is_on(work, store, clock, monkeypatch, on):
+    monkeypatch.setattr("row_bot.memory_switch.memory_on", lambda: on)
+    monkeypatch.setattr("row_bot.knowledge_graph.list_entity_summaries",
+                        lambda *_a, **_k: [{"subject": "Ask before booking"}])
+    lookups(work, store, clock, 2)
+    client = answers(LESSON)
+
+    diagnosis.run(store, client=client, night=NIGHT)
+
+    [call] = client.calls
+    assert ("Ask before booking" in str(call["messages"])) is on
+
+
 def test_a_lesson_is_drafted_from_one_tagged_call_at_the_default_model(work, store, clock):
     lookups(work, store, clock, 2)
     client = answers(LESSON)

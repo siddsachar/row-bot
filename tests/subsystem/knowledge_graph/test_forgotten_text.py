@@ -6,18 +6,22 @@ log. Destructive on purpose and never past what is gone, so these run in the pul
 # ruff: noqa: F811 -- the Dream Cycle's fixtures.
 from __future__ import annotations
 
+from contextlib import closing, contextmanager
 from functools import partial
 import json
 import logging
 from pathlib import Path
 import re
 import sqlite3
+import threading
+import time
 from types import SimpleNamespace
 
 from langchain_core.messages import AIMessage, HumanMessage
 import pytest
 
 from row_bot import kept_copies, memory_backups, memory_traces
+from row_bot.application import memory_export
 from row_bot.log_redaction import memory_logger, protect
 from row_bot.logging_config import JsonFormatter
 from tests.helpers.data_folder import read_every_file
@@ -402,6 +406,7 @@ def test_compacting_waits_for_the_next_sweep_and_then_happens_once(store, monkey
         else:
             connect = sqlite3.connect
             now.setattr(kg.sqlite3, "connect", lambda *args, **options: connect(*args, **{**options, "timeout": 0}))
+            now.setattr(kg, "_LOG_WAIT", 0)
             reader = connect(kg.DB_PATH)
             reader.execute("BEGIN")
             reader.execute("SELECT COUNT(*) FROM entities").fetchone()
@@ -414,6 +419,130 @@ def test_compacting_waits_for_the_next_sweep_and_then_happens_once(store, monkey
 
     monkeypatch.setattr(kg.shutil, "disk_usage", lambda _path: pytest.fail("compacted again"))
     assert kg.compact_once()
+
+
+@contextmanager
+def exporting():
+    """A real export of the memories, still reading them until the block ends."""
+    reading, finish, made = threading.Event(), threading.Event(), []
+
+    def validate() -> None:  # Asked first before it opens memory.db, then after each batch it reads.
+        validate.asked += 1
+        if validate.asked == 2:
+            reading.set()
+            assert finish.wait(60)
+
+    validate.asked = 0
+    export = threading.Thread(target=lambda: made.append(memory_export.build_memory_export(validate=validate)))
+    export.start()
+    try:
+        assert reading.wait(10)
+        yield
+    finally:
+        finish.set()
+        export.join()
+    assert made
+
+
+def saved_meanwhile(kg, work) -> float:
+    """Save memories, one after the other, for as long as *work* takes, which it returns in seconds."""
+    working = threading.Thread(target=work)
+    began = time.monotonic()
+    working.start()
+    longest = 0.0
+    while working.is_alive():
+        saving = time.monotonic()
+        assert kg.save_entity("fact", f"Thing {saving}", f"Seen at {saving}.")
+        longest = max(longest, time.monotonic() - saving)
+    working.join()
+    assert 0 < longest < 4  # A save waits at most 5 s before it fails.
+    return time.monotonic() - began
+
+
+def at_once(*work) -> None:
+    threads = [threading.Thread(target=one) for one in work]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+
+def test_no_clean_up_waits_for_a_reader_with_the_lock_a_save_needs(store, monkeypatch):
+    """Counted, not timed: whatever a computer's speed, a save that gives up at once gets in at every pause."""
+    kg, *_ = store
+    boat = learned(kg, "fact", "Boat", "The boat is called zanzibarquux.", 1)
+    connect, tries, saved = kg._get_conn, [], []
+
+    def traced() -> sqlite3.Connection:
+        conn = connect()
+        waits = [5000]  # As sqlite3.connect sets it.
+
+        def ran(statement: str) -> None:
+            if timeout := re.match(r"PRAGMA busy_timeout\s*=\s*(\d+)", statement):
+                waits.append(int(timeout[1]))
+            elif "wal_checkpoint" in statement:
+                tries.append(waits[-1])
+
+        conn.set_trace_callback(ran)
+        return conn
+
+    def pause(_seconds: float) -> None:
+        with closing(sqlite3.connect(kg.DB_PATH, timeout=0)) as writer, writer:
+            writer.execute("UPDATE entities SET updated_at = updated_at")
+        saved.append(True)
+
+    monkeypatch.setattr(kg, "_get_conn", traced)
+    monkeypatch.setattr(kg, "_LOG_WAIT", 0.05)
+    monkeypatch.setattr(kg.time, "sleep", pause)
+    with closing(sqlite3.connect(kg.DB_PATH, isolation_level=None)) as reader:
+        reader.execute("BEGIN")
+        reader.execute("SELECT COUNT(*) FROM entities").fetchone()
+        kg.delete_entity(boat["id"])
+        assert saved and files_with_the_word()
+        after_delete = len(saved)
+        kept_copies.sweep()
+        assert len(saved) > after_delete
+    assert set(tries) == {0}  # None of them waited.
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("which", ["the delete itself", "the sweep", "both at once"])
+def test_a_memory_is_saved_while_a_clean_up_waits_for_a_long_export(store, which):
+    kg, *_ = store
+    boat = learned(kg, "fact", "Boat", "The boat is called zanzibarquux.", 1)
+    clean_up = partial(kg.delete_entity, boat["id"])
+    with exporting():
+        if which == "the sweep":
+            clean_up()
+            clean_up = kept_copies.sweep
+        elif which == "both at once":
+            clean_up = partial(at_once, clean_up, kept_copies.sweep)
+        assert saved_meanwhile(kg, clean_up) < 5
+        assert kg.get_entity(boat["id"]) is None
+        assert files_with_the_word()  # In the write-ahead log, for as long as the export reads.
+
+    kept_copies.sweep()
+    assert files_with_the_word() == set()
+
+
+@pytest.mark.slow
+def test_a_reader_there_at_every_sweep_only_keeps_the_words_in_the_files_until_it_is_done(store, caplog):
+    kg, *_ = store
+    boat = learned(kg, "fact", "Boat", "The boat is called zanzibarquux.", 1)
+    kg.delete_entity(boat["id"])
+    assert files_with_the_word() == set()
+    car = learned(kg, "fact", "Car", "The car is called zanzibarquux.", 1)
+    with exporting():
+        kg.delete_entity(car["id"])
+        for _sweep in range(3):
+            caplog.clear()
+            assert saved_meanwhile(kg, kept_copies.sweep) < 5
+            assert files_with_the_word()
+            assert "until the next sweep" in caplog.text  # It says so each time, and names no memory.
+            assert "zanzibarquux" not in caplog.text
+
+    kept_copies.sweep()
+    assert files_with_the_word() == set()
 
 
 def test_a_review_that_can_be_undone_holds_its_memories_text(store, clock):

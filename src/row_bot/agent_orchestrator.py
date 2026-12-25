@@ -2997,6 +2997,8 @@ def resume_parent_orchestration(
     ``answer``: the parent asked a question (N4); only that question's interrupt goes on with it.
     """
 
+    from row_bot.agent_runs import level_to_resume_on
+
     orchestration = get_orchestration(orchestration_id)
     if not _is_unified_parent(orchestration):
         return None
@@ -3024,7 +3026,8 @@ def resume_parent_orchestration(
             "generation_id": str(orchestration["parent_generation_id"]),
             "root_objective": str(orchestration["root_objective"]),
             "model_override": str(orchestration["model_ref"]),
-            "approval_mode": str(orchestration["approval_mode"]),
+            "approval_mode": level_to_resume_on(
+                str(orchestration["parent_thread_id"]), orchestration["approval_mode"]),
             "runtime_surface": str(orchestration.get("runtime_surface") or "normal_chat"),
             "orchestration_id": str(orchestration_id),
             "orchestration_internal_wake": True,
@@ -3297,6 +3300,8 @@ def _default_retry_executor(
             )
         except Exception:
             pass
+    # Tried again outside the turn that started it: that turn's rules and kind still go with it.
+    turn = ((orchestration.get("continuation_state_json") or {}).get("config") or {}).get("configurable") or {}
     return agent_runner.spawn_agent_run(
         str(original.get("prompt") or ""),
         parent_thread_id=str(original.get("parent_thread_id") or ""),
@@ -3318,6 +3323,8 @@ def _default_retry_executor(
         orchestration_attempt=int(member.get("attempt") or 1) + (0 if explicit_resume else 1),
         retry_of_run_id=str(member["run_id"]),
         app_scope=original.get("app_scope_json") or None,  # The original message's focus, not this thread's.
+        person_rules=turn.get("person_rules") or {},
+        turn_kind=str(turn.get("turn_kind") or ""),
         wait=False,
     )
 

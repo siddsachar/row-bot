@@ -429,6 +429,15 @@ export class HttpTransport implements ClientTransport {
   page(pageId: string, signal?: AbortSignal) {
     return wire.getPage(this.base, this.session(), pageId, signal);
   }
+  linkedChats(conversationId: string, ids: string[], signal?: AbortSignal) {
+    return wire.getLinkedChats(
+      this.base,
+      this.session(),
+      conversationId,
+      ids,
+      signal,
+    );
+  }
   conversationLinks(conversationId: string, signal?: AbortSignal) {
     return wire.getConversationLinks(
       this.base,

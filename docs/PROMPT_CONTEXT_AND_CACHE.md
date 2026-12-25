@@ -38,9 +38,6 @@ edit applies from the next turn). All of them may be marked cacheable.
   active project's mode. The project's values are turn context values.
 - `agent.interactive_progress`: progress-update guidance for interactive
   surfaces.
-- `background.override`: static background-workflow override.
-- `background.persistent_thread`: persistent-thread note for tasks that keep
-  their thread.
 - `skills.tool_guides`: automatic tool guide instructions for the tool groups
   bound. A tool-linked skill marked `enabled_by_default: false` (the Developer
   workflows) is not a guide: it loads with `skill_load` while its tools are

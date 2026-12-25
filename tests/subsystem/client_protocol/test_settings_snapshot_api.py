@@ -2395,6 +2395,15 @@ def test_on_railway_the_card_links_the_services_own_pages_and_a_trial_says_what_
     assert pod is not None and pod.trial is None
 
 
+def _only_when_memory_may_have_been_off(path) -> None:
+    """After a reset every tool is at its default. Whether memory was off is lost with the old file, so what was said
+    until then is kept as said while it was off."""
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert not saved["tools"] and not saved["tool_configs"]
+    ((start, end),) = saved["global"].pop("memory_off_periods")
+    assert start is None and end and not saved["global"]
+
+
 def test_an_unreadable_tool_settings_file_is_reported_and_reset_keeps_it_aside(api):
     client, headers, data, _ = api
     path = data / "tools_config.json"
@@ -2417,7 +2426,7 @@ def test_an_unreadable_tool_settings_file_is_reported_and_reset_keeps_it_aside(a
     kept = list(data.glob("tools_config.unreadable-*.json"))
     assert [item.read_bytes() for item in kept] == [b'{"tools": {"shell": fal']
     assert kept[0].name in result.json()["action_result"]["message"]
-    assert not path.exists()
+    _only_when_memory_may_have_been_off(path)
     assert client.get(BASE, headers=headers).json()["tool_settings_unreadable"] is False
 
 
@@ -2508,7 +2517,7 @@ def test_resetting_tool_settings_unreadable_since_start_says_the_workspace_is_th
 
     assert "The workspace folder is now Documents › Row-Bot." in result["message"]
     assert result["remediation"] == "Choose yours again in Settings › System › Workspace."
-    assert not path.exists()
+    _only_when_memory_may_have_been_off(path)
     assert registry.get_tool_config("filesystem", "workspace_root") == ""
     assert [item.read_text(encoding="utf-8") for item in data.glob("tools_config.unreadable-*.json")] == [unreadable]
 

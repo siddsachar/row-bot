@@ -492,4 +492,8 @@ async def call(render_id: str, name: str, arguments: dict) -> dict:
                 _asking.discard(render_id)
         if not allowed:
             raise ViewError("view_tool_denied", "You didn't allow this action.")
+        # The chat may have been put on Block while the card waited: nothing Block refuses runs.
+        level = await asyncio.to_thread(_approval_mode, record["conversation_id"])
+        if gate(info, level) == "refuse":
+            raise ViewError("view_tool_refused", "This chat doesn't allow that kind of action.")
     return await asyncio.to_thread(_run, record, name, arguments, expected)

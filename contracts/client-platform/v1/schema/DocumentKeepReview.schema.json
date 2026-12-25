@@ -117,6 +117,11 @@
         }
       ]
     },
+    "memory_off": {
+      "default": false,
+      "title": "Memory Off",
+      "type": "boolean"
+    },
     "name": {
       "maxLength": 256,
       "minLength": 1,

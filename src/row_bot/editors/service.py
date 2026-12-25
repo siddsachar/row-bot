@@ -102,8 +102,10 @@ def search_memory(arguments: dict) -> ToolResult:
         return ToolResult("Say what to look for in query.", True)
     if len(query) > catalog.MAX_QUERY_CHARS:
         return ToolResult(f"The query is too long (at most {catalog.MAX_QUERY_CHARS} characters).", True)
-    from row_bot import knowledge_graph
+    from row_bot import knowledge_graph, memory_switch
 
+    if not memory_switch.memory_on():
+        return ToolResult(memory_switch.MEMORY_OFF)
     found = knowledge_graph.retrieve_memory_candidates(query.strip(), top_k=_MEMORIES_FOUND, threshold=0.3,
                                                        max_results=_MEMORIES_FOUND)
     if not found:

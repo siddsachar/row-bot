@@ -153,8 +153,18 @@ def _compose(tool_name: str, google_tool: str, done: str, kwargs: dict[str, Any]
     return f"{done}{note}. {'Draft' if google_tool == 'create_draft' else 'Message'} Id: {found.get('id', '')}{skipped}"
 
 
+def _readable(kwargs: dict[str, Any]) -> dict[str, Any]:
+    """The email with a link to a chat as that chat's name: nothing outside Row-Bot opens one. The approval card
+    and the email both read this, so what is approved is what is sent."""
+    from row_bot.chat_links import as_words
+
+    return {**kwargs, "message": as_words(str(kwargs.get("message") or ""))}
+
+
 def _send_gmail_message(**kwargs: Any) -> str:
     from row_bot import sandbox_outbox
+
+    kwargs = _readable(kwargs)
 
     if sandbox_outbox.active():  # In a sandbox an email is written to its outbox, never sent (X5).
         recipients = ", ".join(kwargs.get("to") or [])
@@ -166,6 +176,7 @@ def _send_gmail_message(**kwargs: Any) -> str:
 
 
 def _create_gmail_draft(**kwargs: Any) -> str:
+    kwargs = _readable(kwargs)
     account = kwargs.get("account", "")
     return for_accounts(account, read=False, run=lambda item: _compose(
         "create_gmail_draft", "create_draft", "Draft created", kwargs, slot=item.slot))
@@ -176,7 +187,7 @@ def approval_card(kwargs: dict[str, Any]) -> tuple[str, str, bool]:
     its attachments and the opening of its message; the whole message stays in the card's details."""
     from row_bot.approval_messages import approval_fields, excerpt
 
-    given = {key: value for key, value in kwargs.items() if value not in (None, "", [])}
+    given = {key: value for key, value in _readable(kwargs).items() if value not in (None, "", [])}
     names: dict[str, str] = {}
     replied: dict[str, Any] = {}
     if given.get("reply_to_message_id"):

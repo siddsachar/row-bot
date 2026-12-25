@@ -195,16 +195,22 @@ export function KeepInKnowledge({
       </Button>
       {ready && (
         <>
-          <Button disabled={busy} onClick={() => void keep('search')}>
+          <Button
+            variant={review.memory_off ? 'primary' : undefined}
+            disabled={busy}
+            onClick={() => void keep('search')}
+          >
             Only make it searchable
           </Button>
-          <Button
-            variant="primary"
-            disabled={busy}
-            onClick={() => void keep('read')}
-          >
-            Read all
-          </Button>
+          {!review.memory_off && (
+            <Button
+              variant="primary"
+              disabled={busy}
+              onClick={() => void keep('read')}
+            >
+              Read all
+            </Button>
+          )}
         </>
       )}
       {unsure && (
@@ -255,18 +261,23 @@ export function KeepInKnowledge({
       ) : (
         <>
           {reason && <p>{reason}</p>}
-          <p>
-            <strong>Read all</strong> has Row-Bot read every page, write a
-            summary you can check, and remember what it learns.{' '}
-            {readCostWords(review).join(' ')}
-          </p>
+          {review.memory_off ? (
+            <p>Memory is off, so Row-Bot only makes it searchable.</p>
+          ) : (
+            <p>
+              <strong>Read all</strong> has Row-Bot read every page, write a
+              summary you can check, and remember what it learns.{' '}
+              {readCostWords(review).join(' ')}
+            </p>
+          )}
           <p>
             <strong>Only make it searchable</strong> lets any chat find passages
             in it. No model reads it, and there is no summary.
           </p>
           {searchable && (
             <p>
-              Either way, its text goes to {searchable} to make it searchable.
+              {review.memory_off ? 'Its' : 'Either way, its'} text goes to{' '}
+              {searchable} to make it searchable.
             </p>
           )}
         </>
