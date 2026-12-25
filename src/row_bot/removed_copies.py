@@ -264,6 +264,8 @@ def places() -> list[Path]:
 
 def kept() -> list[Copy]:
     """What is kept of removed documents, the first to go first."""
+    from row_bot import storage_areas
+
     found = []
     for copy_id, place in _set_aside():
         try:
@@ -278,7 +280,7 @@ def kept() -> list[Copy]:
                  else document_copies._shown(name) if isinstance(name, str) and name
                  else "Removed document")
         far = kept_copies.is_far_ahead(held)
-        found.append((until, Copy(copy_id, words, document_copies._size(place),
+        found.append((until, Copy(copy_id, words, storage_areas.size_of([place], []),
                                   "" if far else time.strftime("%Y-%m-%d", time.localtime(until)),
                                   held.get("before_update") is True)))
     return [copy for _until, copy in sorted(found, key=lambda item: (item[0], item[1].copy_id))]

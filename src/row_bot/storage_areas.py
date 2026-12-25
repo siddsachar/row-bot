@@ -166,9 +166,10 @@ def _linked(path: Path) -> bool:
 
 
 def size_of(paths: list[Path], leave: list[Path]) -> int:
-    """The bytes in *paths* (files, or folders walked without following links), leaving out *leave*."""
+    """The bytes in *paths* (files, or folders walked without following links), leaving out *leave*. A file with two
+    names (hard links, as a removed document's copy has) counts once."""
     skip = {os.path.normcase(os.path.abspath(path)) for path in leave}
-    total, pending = 0, list(paths)
+    total, pending, counted = 0, list(paths), set()
     while pending:
         path = pending.pop()
         if os.path.normcase(os.path.abspath(path)) in skip:
@@ -179,7 +180,12 @@ def size_of(paths: list[Path], leave: list[Path]) -> int:
             if path.is_dir():
                 pending.extend(Path(entry.path) for entry in os.scandir(path))
             elif path.is_file():
-                total += path.stat().st_size
+                found = path.stat()
+                if found.st_nlink > 1:
+                    if (found.st_dev, found.st_ino) in counted:
+                        continue
+                    counted.add((found.st_dev, found.st_ino))
+                total += found.st_size
         except OSError:
             continue
     return total
