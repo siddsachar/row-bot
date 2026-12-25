@@ -6062,14 +6062,18 @@ export type StorageAreaView = {
 };
 export type StorageFreeUpItem = {
   "kind"?: "finished" | "removed" | "interrupted" | "recovery" | null;
-  "note"?: string;
-  "optional"?: boolean;
   "size_bytes": number;
   "words": string;
 };
 export type StorageHeldItem = {
   "deleted_on": string;
   "hold_id": string;
+  "size_bytes": number;
+  "words": string;
+};
+export type StorageRemovedCopy = {
+  "copy_id": string;
+  "deleted_on"?: string;
   "size_bytes": number;
   "words": string;
 };
@@ -10489,18 +10493,21 @@ export type StorageFreeUp = {
   "goes": Array<StorageFreeUpItem>;
   "held"?: Array<StorageHeldItem>;
   "held_bytes"?: number;
-  "outcome"?: "" | "restored" | "taken" | "gone" | "deleted";
+  "outcome"?: "" | "restored" | "taken" | "gone" | "deleted" | "in_use";
+  "removed"?: Array<StorageRemovedCopy>;
+  "removed_before_update"?: boolean;
+  "removed_bytes"?: number;
   "sets_aside"?: boolean;
   "size_bytes": number;
-};
-export type StorageFreeUpRequest = {
-  "include"?: Array<"finished" | "removed" | "interrupted" | "recovery">;
 };
 export type StorageHeldRequest = {
   "hold_id": string;
 };
 export type StorageOpenResult = {
   "status": "opened" | "unavailable" | "not_found";
+};
+export type StorageRemovedRequest = {
+  "copy_id"?: string | null;
 };
 export type StorageView = {
   "areas": Array<StorageAreaView>;
@@ -21974,8 +21981,6 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "kind": {"anyOf":[{"enum":["finished","interrupted","recovery","removed"],"type":"string"},{"type":"null"}],"default":null,"title":"Kind"},
-"note": {"default":"","maxLength":300,"title":"Note","type":"string"},
-"optional": {"default":false,"title":"Optional","type":"boolean"},
 "size_bytes": {"minimum":0,"title":"Size Bytes","type":"integer"},
 "words": {"maxLength":200,"title":"Words","type":"string"},
 },
@@ -21994,6 +21999,19 @@ const wireDefs: Record<string, any> = {
 },
 "required": ["deleted_on","hold_id","size_bytes","words"],
 "title": "StorageHeldItem",
+"type": "object",
+},
+"StorageRemovedCopy": {
+"additionalProperties": false,
+"description": "What Row-Bot keeps of a document the person removed, until ``deleted_on`` (\"\" while no clock agrees).",
+"properties": {
+"copy_id": {"pattern":"^([a-f0-9]{32}|vector_store\\.(retired-[a-f0-9]{32}|legacy-backup-\\d{8}T\\d{6})|document_index\\.(retired-\\d{8}T\\d{6}|rebuild-backup-[a-f0-9]{32}))$","title":"Copy Id","type":"string"},
+"deleted_on": {"default":"","pattern":"^(\\d{4}-\\d{2}-\\d{2})?$","title":"Deleted On","type":"string"},
+"size_bytes": {"minimum":0,"title":"Size Bytes","type":"integer"},
+"words": {"maxLength":200,"title":"Words","type":"string"},
+},
+"required": ["copy_id","size_bytes","words"],
+"title": "StorageRemovedCopy",
 "type": "object",
 },
 "SubmitPayload": {
@@ -30649,14 +30667,17 @@ const wireSchemas: Record<string, any> = {
 },
 "StorageFreeUp": {
 "additionalProperties": false,
-"description": "What Free up deletes in an area by the clean-up rule: before (what will go) or after (what went).\n\nThe document processing copies are set aside for 30 days instead (``sets_aside``, until ``deleted_on``), and\nwhat is set aside is listed in ``held``; ``outcome`` says how a Put back or Delete now went.",
+"description": "What Free up deletes in an area by the clean-up rule: before (what will go) or after (what went).\n\nThe document processing copies are set aside for 30 days instead (``sets_aside``, until ``deleted_on``), and\nwhat is set aside is listed in ``held``. ``removed`` is what is kept of removed documents, each for 30 days;\n``outcome`` says how a Put back or a delete went.",
 "properties": {
 "area_id": {"enum":["backups","chats","documents","duplicates","learning","logs","models","sandboxes","videos"],"title":"Area Id","type":"string"},
 "deleted_on": {"default":"","pattern":"^(\\d{4}-\\d{2}-\\d{2})?$","title":"Deleted On","type":"string"},
 "goes": {"items":{"$ref":"#/$defs/StorageFreeUpItem"},"maxItems":20,"title":"Goes","type":"array"},
 "held": {"items":{"$ref":"#/$defs/StorageHeldItem"},"maxItems":2000,"title":"Held","type":"array"},
 "held_bytes": {"default":0,"minimum":0,"title":"Held Bytes","type":"integer"},
-"outcome": {"default":"","enum":["","deleted","gone","restored","taken"],"title":"Outcome","type":"string"},
+"outcome": {"default":"","enum":["","deleted","gone","in_use","restored","taken"],"title":"Outcome","type":"string"},
+"removed": {"items":{"$ref":"#/$defs/StorageRemovedCopy"},"maxItems":2000,"title":"Removed","type":"array"},
+"removed_before_update": {"default":false,"title":"Removed Before Update","type":"boolean"},
+"removed_bytes": {"default":0,"minimum":0,"title":"Removed Bytes","type":"integer"},
 "sets_aside": {"default":false,"title":"Sets Aside","type":"boolean"},
 "size_bytes": {"minimum":0,"title":"Size Bytes","type":"integer"},
 },
@@ -30666,15 +30687,6 @@ const wireSchemas: Record<string, any> = {
 },
 "StorageFreeUpItem": {
 "$ref": "#/$defs/StorageFreeUpItem",
-},
-"StorageFreeUpRequest": {
-"additionalProperties": false,
-"description": "Free up: the optional kinds the person ticked (the recovery copies of removed documents).",
-"properties": {
-"include": {"items":{"enum":["finished","interrupted","recovery","removed"],"type":"string"},"maxItems":4,"title":"Include","type":"array"},
-},
-"title": "StorageFreeUpRequest",
-"type": "object",
 },
 "StorageHeldItem": {
 "$ref": "#/$defs/StorageHeldItem",
@@ -30695,6 +30707,18 @@ const wireSchemas: Record<string, any> = {
 },
 "required": ["status"],
 "title": "StorageOpenResult",
+"type": "object",
+},
+"StorageRemovedCopy": {
+"$ref": "#/$defs/StorageRemovedCopy",
+},
+"StorageRemovedRequest": {
+"additionalProperties": false,
+"description": "Delete the copy now: one removed document's, or all of them without an id.",
+"properties": {
+"copy_id": {"anyOf":[{"pattern":"^([a-f0-9]{32}|vector_store\\.(retired-[a-f0-9]{32}|legacy-backup-\\d{8}T\\d{6})|document_index\\.(retired-\\d{8}T\\d{6}|rebuild-backup-[a-f0-9]{32}))$","type":"string"},{"type":"null"}],"default":null,"title":"Copy Id"},
+},
+"title": "StorageRemovedRequest",
 "type": "object",
 },
 "StorageView": {
@@ -32941,12 +32965,14 @@ export const getStorage = (base: string, proof: SessionProof, signal?: AbortSign
   jsonRequest(base, '/storage', 'StorageView', proof, 'GET', undefined, undefined, signal);
 export const planStorageFreeUp = (base: string, proof: SessionProof, area: string, signal?: AbortSignal): Promise<StorageFreeUp> =>
   jsonRequest(base, `/storage/areas/${id(area)}/free-up`, 'StorageFreeUp', proof, 'GET', undefined, undefined, signal);
-export const freeUpStorage = (base: string, proof: SessionProof, area: string, body: StorageFreeUpRequest, signal?: AbortSignal): Promise<StorageFreeUp> =>
-  jsonRequest(base, `/storage/areas/${id(area)}/free-up`, 'StorageFreeUp', proof, 'POST', validateWire('StorageFreeUpRequest', body), undefined, signal);
+export const freeUpStorage = (base: string, proof: SessionProof, area: string, signal?: AbortSignal): Promise<StorageFreeUp> =>
+  jsonRequest(base, `/storage/areas/${id(area)}/free-up`, 'StorageFreeUp', proof, 'POST', undefined, undefined, signal);
 export const putBackStorageHeld = (base: string, proof: SessionProof, area: string, body: StorageHeldRequest, signal?: AbortSignal): Promise<StorageFreeUp> =>
   jsonRequest(base, `/storage/areas/${id(area)}/held/put-back`, 'StorageFreeUp', proof, 'POST', validateWire('StorageHeldRequest', body), undefined, signal);
 export const deleteStorageHeld = (base: string, proof: SessionProof, area: string, signal?: AbortSignal): Promise<StorageFreeUp> =>
   jsonRequest(base, `/storage/areas/${id(area)}/held/delete`, 'StorageFreeUp', proof, 'POST', undefined, undefined, signal);
+export const deleteStorageRemoved = (base: string, proof: SessionProof, area: string, body: StorageRemovedRequest, signal?: AbortSignal): Promise<StorageFreeUp> =>
+  jsonRequest(base, `/storage/areas/${id(area)}/removed/delete`, 'StorageFreeUp', proof, 'POST', validateWire('StorageRemovedRequest', body), undefined, signal);
 export const openStorageFolder = (base: string, proof: SessionProof, area: string, signal?: AbortSignal): Promise<StorageOpenResult> =>
   jsonRequest(base, `/storage/areas/${id(area)}/open`, 'StorageOpenResult', proof, 'POST', undefined, undefined, signal);
 export const removeProjectsPython = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<DownloadsLocationView> =>

@@ -52,7 +52,7 @@ LOCAL_ENTRIES = frozenset({
     "cache", "font_cache", "vector_store", "memory_vectors", "document_index", "node", "ffmpeg", "catalogs",
     "runtimes", "learning_models", "local_models", "piper", "kokoro", "logs", "plugin_logs", "crashes", "feedback_reports",
     "recovery", "evolution_backups", "migration-backups", "migration_reports", "backups",
-    "doc_staging", "stale_plugins", "document_ingestion", ".checkpoint-locks", PENDING_DIR, UPLOADS_DIR,
+    "doc_staging", "stale_plugins", "document_ingestion", "document_removals", ".checkpoint-locks", PENDING_DIR, UPLOADS_DIR,
     "memory_import", "memory_review",
     "backup_state.json", RESULT_FILE, "launcher_state.json",
 })

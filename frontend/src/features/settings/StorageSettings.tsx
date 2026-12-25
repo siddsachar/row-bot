@@ -425,7 +425,7 @@ function staysWords(area: StorageAreaView): string {
     : 'The newest 3 of each kind stay, and anything from the last 30 days.';
 }
 
-/** Models have their own section above; duplicate received files and document processing copies show only while
+/** Models have their own section above; duplicate received files and document copies show only while
  * there are some. */
 function listed(area: StorageAreaView): boolean {
   if (area.area_id === 'models') return false;
@@ -572,8 +572,10 @@ function dateWords(iso: string): string {
   });
 }
 
-/** How a Put back or Delete now went, when it needs saying. */
+/** How a Put back or a delete went, when it needs saying. */
 function outcomeNote(plan: StorageFreeUp): string {
+  if (plan.outcome === 'in_use')
+    return 'Not everything could be deleted: something is using it. Try again, or Row-Bot deletes it on its date.';
   if (plan.outcome === 'taken')
     return 'It couldn’t be put back: something else has its place now. It stays set aside.';
   if (plan.outcome === 'gone') return 'It was already gone.';
@@ -582,9 +584,9 @@ function outcomeNote(plan: StorageFreeUp): string {
 
 /**
  * Free up for the document processing copies (R11): they're set aside for 30
- * days, not deleted at once, and each can be put back until then. The
- * recovery copies of removed documents go only when ticked. What is set
- * aside is listed with the day it's deleted, and can be deleted now.
+ * days, not deleted at once, and each can be put back until then. What is
+ * set aside is listed with the day it's deleted, and can be deleted now. So
+ * is what Row-Bot keeps of removed documents, which goes by itself.
  */
 function DocumentCopies({
   area,
@@ -598,7 +600,6 @@ function DocumentCopies({
   const { controller } = useRuntime();
   const [plan, setPlan] = useState<StorageFreeUp | null>(null);
   const [done, setDone] = useState<StorageFreeUp | null>(null);
-  const [ticked, setTicked] = useState<string[]>([]);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -639,11 +640,8 @@ function DocumentCopies({
   }
 
   const goes = plan?.goes ?? [];
-  const chosen = goes.filter(
-    (item) => !item.optional || (item.kind && ticked.includes(item.kind)),
-  );
-  const chosenBytes = chosen.reduce((sum, item) => sum + item.size_bytes, 0);
   const held = plan?.held ?? [];
+  const removed = plan?.removed ?? [];
   const until = plan?.deleted_on ? dateWords(plan.deleted_on) : '';
   const note = plan ? outcomeNote(plan) : '';
   const single =
@@ -681,42 +679,14 @@ function DocumentCopies({
             you can put each one back.
           </p>
           <ul className="storage-copy-list">
-            {goes.map((item) =>
-              item.optional ? (
-                <li
-                  key={item.kind ?? item.words}
-                  className="storage-copy-ticked"
-                >
-                  <label className="storage-copy-option">
-                    <input
-                      type="checkbox"
-                      checked={!!item.kind && ticked.includes(item.kind)}
-                      disabled={busy}
-                      onChange={(event) => {
-                        const kind = item.kind;
-                        if (!kind) return;
-                        setTicked((current) =>
-                          event.target.checked
-                            ? [...current, kind]
-                            : current.filter((value) => value !== kind),
-                        );
-                      }}
-                    />
-                    <span>
-                      {item.words} ({diskWords(item.size_bytes)})
-                      {item.note && <small>{item.note}</small>}
-                    </span>
-                  </label>
-                </li>
-              ) : (
-                <li key={item.kind ?? item.words}>
-                  {item.words} ({diskWords(item.size_bytes)})
-                </li>
-              ),
-            )}
+            {goes.map((item) => (
+              <li key={item.kind ?? item.words}>
+                {item.words} ({diskWords(item.size_bytes)})
+              </li>
+            ))}
           </ul>
         </>
-      ) : (
+      ) : removed.length ? null : (
         <p>Nothing else to set aside. Your documents keep what they need.</p>
       )}
       {error && (
@@ -731,23 +701,12 @@ function DocumentCopies({
         {!done && goes.length > 0 && (
           <Button
             variant="primary"
-            disabled={busy || chosen.length === 0}
+            disabled={busy}
             onClick={() =>
-              void run(
-                () =>
-                  controller.freeUpStorage(
-                    area.area_id,
-                    ticked as NonNullable<
-                      StorageFreeUp['goes'][number]['kind']
-                    >[],
-                  ),
-                setDone,
-              )
+              void run(() => controller.freeUpStorage(area.area_id), setDone)
             }
           >
-            {chosen.length
-              ? `Set aside ${diskWords(chosenBytes)}`
-              : 'Set aside'}
+            Set aside {diskWords(plan?.size_bytes ?? 0)}
           </Button>
         )}
       </div>
@@ -780,7 +739,6 @@ function DocumentCopies({
               </li>
             ))}
           </ul>
-          {note && <p role="status">{note}</p>}
           {confirmDelete ? (
             <div className="downloads-location-plan-actions storage-held-confirm">
               <span>
@@ -816,6 +774,110 @@ function DocumentCopies({
           )}
         </div>
       )}
+      {removed.length > 0 && (
+        <RemovedCopies
+          copies={removed}
+          bytes={plan?.removed_bytes ?? 0}
+          beforeUpdate={!!plan?.removed_before_update}
+          busy={busy}
+          onDelete={(copyId, after) =>
+            void run(
+              () => controller.deleteStorageRemoved(area.area_id, copyId),
+              after,
+            )
+          }
+        />
+      )}
+      {note && <p role="status">{note}</p>}
+    </div>
+  );
+}
+
+/**
+ * What Row-Bot keeps of documents the person removed: each with the day it's
+ * deleted, and a way to delete it, or all of them, now.
+ */
+function RemovedCopies({
+  copies,
+  bytes,
+  beforeUpdate,
+  busy,
+  onDelete,
+}: {
+  copies: NonNullable<StorageFreeUp['removed']>;
+  bytes: number;
+  beforeUpdate: boolean;
+  busy: boolean;
+  onDelete: (copyId: string | null, after: () => void) => void;
+}) {
+  // Which one is being asked about: a copy's id, 'all', or none.
+  const [asked, setAsked] = useState('');
+  const confirm = (copyId: string | null, size: number, one: boolean) => (
+    <div className="downloads-location-plan-actions storage-held-confirm">
+      <span>
+        Delete {one ? 'this copy' : `all ${copies.length} copies`} (
+        {diskWords(size)}) now? You can’t get {one ? 'it' : 'them'} back after
+        this.
+      </span>
+      <Button variant="ghost" onClick={() => setAsked('')}>
+        {one ? 'Keep it' : 'Keep them'}
+      </Button>
+      <Button
+        variant="danger"
+        disabled={busy}
+        onClick={() => onDelete(copyId, () => setAsked(''))}
+      >
+        {one ? 'Delete the copy' : 'Delete the copies'}
+      </Button>
+    </div>
+  );
+  return (
+    <div className="storage-held" role="group" aria-label="Removed documents">
+      <h4>Removed documents · {diskWords(bytes)}</h4>
+      <p>
+        Row-Bot keeps a copy for 30 days, then deletes it.
+        {beforeUpdate &&
+          ' For documents you removed before this update, the 30 days started with the update.'}
+      </p>
+      <ul className="storage-copy-list">
+        {copies.map((item) => (
+          <li key={item.copy_id}>
+            <div className="storage-held-item">
+              <span>
+                {item.words} · {diskWords(item.size_bytes)}
+                {item.deleted_on && (
+                  <small>Deleted on {dateWords(item.deleted_on)}</small>
+                )}
+              </span>
+              {asked !== item.copy_id && (
+                <Button
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={() => setAsked(item.copy_id)}
+                >
+                  Delete the copy now
+                </Button>
+              )}
+            </div>
+            {asked === item.copy_id &&
+              confirm(item.copy_id, item.size_bytes, true)}
+          </li>
+        ))}
+      </ul>
+      {copies.length > 1 &&
+        (asked === 'all' ? (
+          confirm(null, bytes, false)
+        ) : (
+          <div className="downloads-location-plan-actions">
+            <Button
+              variant="ghost"
+              disabled={busy}
+              onClick={() => setAsked('all')}
+            >
+              <Trash2 size={16} aria-hidden /> Delete all copies now
+            </Button>
+          </div>
+        ))}
     </div>
   );
 }

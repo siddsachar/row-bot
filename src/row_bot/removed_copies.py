@@ -1,0 +1,289 @@
+"""What Row-Bot keeps of the documents the person removed, for 30 days (5.6).
+
+Removing a document moves its saved source to ``document_ingestion/retired/<removal>``; Remove all, and rebuilding
+the search index, set a whole index aside beside the one in use. Each such folder has a record in ``kept_copies``'
+``document_removals``, named after the folder, that says when it goes: ``kept_copies.sweep`` then deletes the folder
+and the record, and the person can do it sooner in Settings › Storage. A folder without a record, kept by an earlier
+version or by a removal cut short, gets one at the next sweep: its 30 days start then.
+
+Only a folder with one of Row-Bot's own names for these is ever deleted, found from the record's name and never from
+what the record says. Of a source's folder only the files Row-Bot put there go. A folder stays while its removal
+isn't finished, while a document in the library reads from it, while the list of documents can't be read, while it
+is an earlier index and there's none in use, and while a link is on the way to it. One document's index goes with its removal; one that couldn't is deleted at the next
+sweep, for the person already removed that document.
+"""
+from __future__ import annotations
+
+from collections.abc import Iterator
+import contextlib
+from dataclasses import dataclass, field
+import json
+import logging
+import os
+from pathlib import Path
+import re
+import sqlite3
+import time
+from typing import Any
+
+from row_bot import document_copies, file_replace, kept_copies
+from row_bot.data_paths import get_row_bot_data_dir
+from row_bot.document_index import CORPUS_MANIFEST_NAME
+
+logger = logging.getLogger(__name__)
+
+_SOURCE = re.compile(r"[a-f0-9]{32}")
+_INDEX = re.compile(r"vector_store\.(?:retired-(?P<removal>[a-f0-9]{32})|legacy-backup-\d{8}T\d{6})"
+                    r"|document_index\.(?:retired-\d{8}T\d{6}|rebuild-backup-[a-f0-9]{32})")
+_REMOVED_INDEX = re.compile(r".+-([a-f0-9]{32})")
+_STORED_NAME = re.compile(r".+-[a-zA-Z0-9_-]{10}(?:\.[^.]*)?", re.DOTALL)  # document_jobs.collision_safe_stored_name
+COPY_ID = re.compile(rf"{_SOURCE.pattern}|{_INDEX.pattern}")
+
+
+@dataclass(frozen=True)
+class Copy:
+    copy_id: str
+    words: str
+    size: int
+    deleted_on: str  # ISO date, or "" while its date can't be right (a clock that was wrong).
+    before_update: bool
+
+
+@dataclass
+class _Library:
+    removals: dict[str, str | None] = field(default_factory=dict)  # Each removal and how far it got.
+    names: dict[str, tuple[str, str]] = field(default_factory=dict)  # Its document's name, and its file's.
+    documents: set[str] = field(default_factory=set)
+    sources: set[tuple[str, str]] = field(default_factory=set)  # The last two folders of each saved source.
+
+
+def _data() -> Path:
+    return get_row_bot_data_dir(create=False)
+
+
+def _records() -> Path:
+    return kept_copies.folder(kept_copies.DOCUMENT_REMOVALS)
+
+
+def _record(copy_id: str) -> Path:
+    return _records() / f"{copy_id}.json"
+
+
+def _place(copy_id: str) -> Path | None:
+    if _SOURCE.fullmatch(copy_id):
+        return _data() / "document_ingestion" / "retired" / copy_id
+    return _data() / copy_id if _INDEX.fullmatch(copy_id) else None
+
+
+def _linked(place: Path) -> bool:
+    return any(document_copies._linked(step) for step in (place, *place.parents) if _data() in step.parents)
+
+
+def _there(place: Path) -> bool:
+    return os.path.lexists(place)
+
+
+def _library(removal_id: str = "") -> _Library | None:
+    """What the list of documents says, read only, of one removal or all; ``None`` while it is there and can't be
+    read."""
+    path = _data() / "document_ingestion" / "jobs.db"
+    found = _Library()
+    if not path.is_file():
+        return found
+    try:
+        with contextlib.closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=5)) as conn:
+            for document_id, staged_path in conn.execute("SELECT document_id, staged_path FROM document_records "
+                                                          "WHERE ?='' OR document_id=? OR instr(staged_path, ?)",
+                                                          (removal_id,) * 3):
+                found.documents.add(str(document_id))
+                found.sources.add(tuple(re.split(r"[\\/]", str(staged_path))[-3:-1]))
+            for removal_id, snapshot, result in conn.execute("SELECT id, snapshot, result FROM document_removals "
+                                                             "WHERE ?='' OR id=?", (removal_id,) * 2):
+                found.removals[removal_id] = _of(result).get("status")
+                record = _of(_of(snapshot).get("record"))
+                found.names[removal_id] = (str(record.get("original_name") or ""), str(record.get("stored_name") or ""))
+    except sqlite3.Error as error:
+        logger.warning("The document list couldn't be read to check removed copies (%s)", type(error).__name__)
+        return None
+    return found
+
+
+def _of(value: Any) -> dict:
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except (ValueError, RecursionError):
+            return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _needed(copy_id: str, library: _Library) -> bool:
+    """Whether something still reads this folder: a removal that isn't finished, or a document in the library. An
+    earlier index is needed until there's one in use: a rebuild cut short left the only one there."""
+    named = _INDEX.fullmatch(copy_id)
+    if named and named["removal"] is None and not (_data() / "document_index" / CORPUS_MANIFEST_NAME).is_file():
+        return True
+    removal = named["removal"] if named else copy_id
+    return (library.removals.get(removal, "complete") != "complete" or copy_id in library.documents
+            or ("retired", copy_id) in library.sources)
+
+
+def _own_files(copy_id: str, place: Path, library: _Library) -> list[str]:
+    """The files Row-Bot itself put in a removed source's folder."""
+    stored_name = library.names.get(copy_id, ("", ""))[1]
+
+    def own(name: str) -> bool:
+        if stored_name:
+            return name == stored_name or (name.startswith(f".{stored_name}.") and name.endswith(".retiring"))
+        return bool(_STORED_NAME.fullmatch(name))  # Its removal isn't known any more.
+
+    return sorted(path.name for path in place.iterdir()
+                  if own(path.name) and path.is_file() and not document_copies._linked(path))
+
+
+def _about(copy_id: str, place: Path, library: _Library, *, before_update: bool = False) -> dict[str, Any] | None:
+    """What the record of a folder says, or ``None`` when nothing in the folder is Row-Bot's to delete."""
+    source = bool(_SOURCE.fullmatch(copy_id))
+    files = _own_files(copy_id, place, library) if source else []
+    if source and not files:
+        return None
+    return {"schema_version": 1, "copy_id": copy_id, "files": files,
+            "name": document_copies._shown(library.names.get(copy_id, ("", ""))[0]) if source else "",
+            "before_update": before_update, "undo_until": kept_copies.now() + kept_copies.KEEP_SECONDS}
+
+
+def _set_aside() -> Iterator[tuple[str, Path]]:
+    for path in document_copies._children(_data() / "document_ingestion" / "retired"):
+        if _SOURCE.fullmatch(path.name):
+            yield path.name, path
+    for path in document_copies._children(_data()):
+        if _INDEX.fullmatch(path.name):
+            yield path.name, path
+
+
+def _date(copy_id: str, place: Path, library: _Library, *, before_update: bool = False) -> None:
+    if (_record(copy_id).exists() or _linked(place) or not place.is_dir() or _needed(copy_id, library)):
+        return
+    about = _about(copy_id, place, library, before_update=before_update)
+    if about is not None:
+        kept_copies.write(_record(copy_id), about)
+
+
+def keep(removal_id: str) -> None:
+    """Start the 30 days of what a finished removal set aside. Never raises: the next sweep does it otherwise."""
+    try:
+        library = _library(removal_id)
+        for copy_id in (removal_id, f"vector_store.retired-{removal_id}"):
+            place = _place(copy_id)
+            if library is not None and place is not None and _there(place):
+                _date(copy_id, place, library)
+    except Exception as error:
+        logger.warning("A removed document's copy isn't dated yet (%s)", type(error).__name__)
+
+
+def sweep() -> None:
+    """Delete the indexes of removed documents that couldn't go with them, and date what has no record yet."""
+    library = _library()
+    if library is None:
+        return
+    _delete_left_indexes(library)
+    first = not _records().is_dir()  # Everything found by the first sweep was kept by a version before this one.
+    for copy_id, place in _set_aside():
+        try:
+            _date(copy_id, place, library, before_update=first)
+        except OSError as error:
+            logger.warning("A removed document's copy isn't dated yet (%s)", type(error).__name__)
+
+
+def _delete_left_indexes(library: _Library) -> None:
+    for path in document_copies._children(_data() / "document_index" / "retired"):
+        named = _REMOVED_INDEX.fullmatch(path.name)
+        if (named is None or library.removals.get(named[1], "complete") != "complete"
+                or _linked(path) or not document_copies._plain_tree(path)):
+            continue
+        try:
+            file_replace.remove_tree(path)
+        except OSError as error:
+            logger.warning("A removed document's index is still there (%s): the next sweep tries again",
+                           type(error).__name__)
+
+
+def redate(record: Path, held: dict[str, Any] | None) -> bool:
+    """A record that doesn't say when its folder goes: give it 30 days from now. True when no folder is left."""
+    place = _place(record.stem)
+    if place is None or not _there(place):
+        return True
+    if held is not None:
+        kept_copies.write(record, {**held, "undo_until": kept_copies.now() + kept_copies.KEEP_SECONDS})
+        return False
+    library = _library()
+    about = _about(record.stem, place, library) if library is not None and not _linked(place) else None
+    if about is not None:
+        kept_copies.write(record, about)
+    return False
+
+
+def is_record(path: Path) -> bool:
+    return path.parent == _records() and path.suffix == ".json" and bool(COPY_ID.fullmatch(path.stem))
+
+
+def delete_files(record: Path) -> bool:
+    """Delete what a record is about; False when it is still there, or still needed, and the record must stay."""
+    copy_id, place = record.stem, _place(record.stem)
+    if place is None or not _there(place):
+        return True
+    library = _library()
+    if library is None or _needed(copy_id, library):
+        return False
+    if _linked(place):
+        logger.warning("A removed document's copy stays: a link is on the way to it")
+        return False
+    if _SOURCE.fullmatch(copy_id):
+        # Only names in the folder itself: what the record says never leads out of it.
+        listed = (kept_copies.read(record) or {}).get("files")
+        named = listed if isinstance(listed, list) else _own_files(copy_id, place, library)
+        for path in list(place.iterdir()):
+            if path.name in named and path.is_file() and not document_copies._linked(path):
+                file_replace.unlink(path)
+        with contextlib.suppress(OSError):  # Something that isn't Row-Bot's is in it: that stays.
+            place.rmdir()
+        return True
+    if not document_copies._plain_tree(place):
+        logger.warning("A search index set aside stays: it holds a link")
+        return False
+    file_replace.remove_tree(place)
+    return True
+
+
+def places() -> list[Path]:
+    """Every folder kept now, for the size of its Storage area."""
+    return [place for copy_id, place in _set_aside() if _record(copy_id).is_file() and not _linked(place)]
+
+
+def kept() -> list[Copy]:
+    """What is kept of removed documents, the first to go first."""
+    found = []
+    for copy_id, place in _set_aside():
+        try:
+            held = kept_copies.read(_record(copy_id))
+        except OSError:
+            continue
+        until = kept_copies.goes_at(held)
+        if held is None or until is None or _linked(place):
+            continue
+        name = held.get("name")
+        words = ("Earlier search index" if _INDEX.fullmatch(copy_id)
+                 else f"{document_copies._shown(name)} · removed document" if isinstance(name, str) and name
+                 else "Removed document")
+        far = kept_copies.is_far_ahead(held)
+        found.append((until, Copy(copy_id, words, document_copies._size(place),
+                                  "" if far else time.strftime("%Y-%m-%d", time.localtime(until)),
+                                  held.get("before_update") is True)))
+    return [copy for _until, copy in sorted(found, key=lambda item: (item[0], item[1].copy_id))]
+
+
+def delete_now(copy_id: str | None = None) -> tuple[list[Copy], int]:
+    """"Delete the copy now", for one or (``None``) all of them: what went, and how many of those asked for stay."""
+    asked = [copy for copy in kept() if copy_id is None or copy.copy_id == copy_id]
+    gone = [copy for copy in asked if kept_copies.remove(_record(copy.copy_id))]
+    return gone, len(asked) - len(gone)

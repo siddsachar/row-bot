@@ -8,7 +8,8 @@ Nothing else is ever touched: never the person's chats, files, media, models or 
 never a sandbox's own folder (its own Row-Bot cleans up after itself), and never a link. Video drafts are the
 video projects' own to keep. Each pass that deletes something, or gives a sandbox notice, says so in Activity.
 
-Copies of memory.db kept before a change go by their own recorded date (``memory_backups``).
+Copies of memory.db kept before a change go by their own recorded date (``memory_backups``), and what is kept of a removed document by its own
+(``removed_copies``).
 
 Document processing copies the person set aside in Settings › Storage (``document_copies``) are deleted here 30
 days later; Settings › Storage can put them back until then, or delete them at once.
@@ -236,18 +237,18 @@ def _copies_words(kinds: list[str], sizes: list[int]) -> str:
     return ", ".join(words for _kind, words, _size in document_copies.counted(kinds, sizes))
 
 
-def set_aside_document_copies(*, include: frozenset[str] = frozenset(), now: float | None = None) -> list:
+def set_aside_document_copies(*, now: float | None = None) -> list:
     """Settings › Storage › Free up for the document processing copies: set aside for 30 days, said in Activity."""
     from row_bot import disk_space, document_copies
 
-    moved = document_copies.set_aside(include=include, now=now)
+    moved = document_copies.set_aside(now=now)
     if moved:
         size = sum(copy.size for copy in moved)
         when = time.strftime("%d %b %Y", time.strptime(document_copies.deleted_on(now), "%Y-%m-%d")).lstrip("0")
         _note("Set aside document processing copies",
               f"Set aside {_copies_words([copy.kind for copy in moved], [copy.size for copy in moved])} "
               f"({disk_space.size_words(size)}). They're deleted on {when}; until then Settings › Storage › "
-              "Document processing copies can put them back.")
+              "Document copies can put them back.")
     return moved
 
 
@@ -268,6 +269,19 @@ def delete_held_document_copies() -> list:
     gone = document_copies.delete_held()
     _say_held_deleted(gone, "set aside earlier")
     return gone
+
+
+def delete_removed_copies(copy_id: str | None = None) -> tuple[list, int]:
+    """Settings › Storage › Delete the copy now, for one removed document or all; said in Activity. What went, and
+    how many of those asked for are still there."""
+    from row_bot import disk_space, removed_copies
+
+    gone, left = removed_copies.delete_now(copy_id)
+    if gone:
+        listed = "the copy of a removed document" if len(gone) == 1 else f"{len(gone)} copies of removed documents"
+        _note("Deleted copies of removed documents",
+              f"Deleted {listed} ({disk_space.size_words(sum(copy.size for copy in gone))}).")
+    return gone, left
 
 
 def clean_up(*, now: float | None = None) -> dict[str, int]:

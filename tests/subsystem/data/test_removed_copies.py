@@ -1,0 +1,440 @@
+"""What Row-Bot keeps of a removed document goes 30 days later (5.6), or at once in Settings › Storage, and nothing
+else ever goes with it. Scratch data folders and a faked clock only."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import sqlite3
+import time
+import uuid
+import zipfile
+
+import pytest
+
+from tests.subsystem.data.test_document_copies import _job, _plant, ingestion  # noqa: F401
+from tests.subsystem.data.test_document_copies import _removal as _finished
+
+pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
+
+DAY = 86400.0
+START = time.mktime((2026, 12, 24, 12, 0, 0, 0, 0, -1))
+
+
+@pytest.fixture
+def kept(ingestion, monkeypatch):  # noqa: F811
+    """The document queue, and a clock the test moves: ``clock[0]`` is now."""
+    from row_bot import file_replace, kept_copies
+
+    service, notes = ingestion
+    clock = [START]
+    monkeypatch.setattr(kept_copies, "now", lambda: clock[0])
+    monkeypatch.setattr(file_replace.time, "sleep", lambda _seconds: None)
+    return service, clock, notes
+
+
+def _data(service) -> Path:
+    return service.root.parent
+
+
+def _source(service, *, status: str = "complete", name: str = "Lease.pdf", folder: str = "") -> Path:
+    """The saved source of a document the person removed, where its removal puts it."""
+    stored = f"{Path(name).stem}-0123456789{Path(name).suffix}"
+    removal_id = _finished(service, uuid.uuid4().hex, status)
+    with service._connect() as conn:
+        conn.execute("UPDATE document_removals SET snapshot=? WHERE id=?",
+                     (json.dumps({"record": {"original_name": name, "stored_name": stored}}), removal_id))
+        conn.commit()
+    conn.close()
+    source = service.root / "retired" / (folder or removal_id) / stored
+    source.parent.mkdir(parents=True)
+    source.write_bytes(b"x" * 40)
+    return source
+
+
+def _index(folder: Path) -> Path:
+    (folder / "documents").mkdir(parents=True)
+    (folder / "documents" / "index.faiss").write_bytes(b"i" * 60)
+    return folder
+
+
+def _live_index(service) -> Path:
+    live = _index(_data(service) / "document_index")
+    (live / "manifest.json").write_text('{"version": 1, "documents": []}', encoding="utf-8")
+    return live
+
+
+def _record(copy: Path) -> Path:
+    from row_bot import kept_copies
+
+    return kept_copies.folder(kept_copies.DOCUMENT_REMOVALS) / f"{copy.name}.json"
+
+
+def _sweep() -> None:
+    from row_bot import kept_copies, removed_copies
+
+    for record in sorted(kept_copies.folder(kept_copies.DOCUMENT_REMOVALS).glob("*")):
+        if kept_copies._due(record, kept_copies.now()):
+            kept_copies.remove(record)
+    removed_copies.sweep()
+
+
+def test_a_removed_documents_copy_goes_after_30_days(kept):
+    from row_bot import removed_copies
+
+    service, clock, _notes = kept
+    source = _source(service)
+    removed_copies.keep(source.parent.name)
+
+    (copy,) = removed_copies.kept()
+    assert (copy.words, copy.size, copy.deleted_on) == ("Lease.pdf · removed document", 40, "2027-01-23")
+    assert not copy.before_update
+
+    clock[0] = START + 30 * DAY - 60
+    _sweep()
+    assert source.read_bytes() == b"x" * 40
+
+    clock[0] = START + 30 * DAY
+    _sweep()
+    assert not source.parent.exists() and not _record(source.parent).exists() and removed_copies.kept() == []
+
+
+def test_copies_an_earlier_version_kept_start_their_30_days_at_the_update(kept):
+    from row_bot import removed_copies, storage_areas
+
+    service, clock, _notes = kept
+    _live_index(service)
+    source, data = _source(service), _data(service)
+    old = [_index(data / name) for name in (
+        f"vector_store.retired-{uuid.uuid4().hex}", "vector_store.legacy-backup-20260101T101010",
+        f"document_index.rebuild-backup-{uuid.uuid4().hex}", "document_index.retired-20260101T101010")]
+    os.utime(source, (START - 400 * DAY,) * 2)
+
+    _sweep()
+    plan = storage_areas.free_up_plan(storage_areas.DOCUMENTS)
+    assert plan["removed_before_update"] and plan["removed_bytes"] == 40 + 4 * 60 and plan["goes"] == []
+    assert {item["deleted_on"] for item in plan["removed"]} == {"2027-01-23"}
+    assert sorted(item["words"] for item in plan["removed"]) == ["Earlier search index"] * 4 + [
+        "Lease.pdf · removed document"]
+
+    clock[0] = START + 29 * DAY
+    later = _source(service, name="Later.txt")
+    _sweep()
+    assert source.exists() and all(folder.is_dir() for folder in old)
+    clock[0] = START + 30 * DAY
+    _sweep()
+    assert not source.exists() and not any(folder.exists() for folder in old)
+    (copy,) = removed_copies.kept()
+    assert later.exists() and not copy.before_update
+    assert (data / "document_index" / "documents" / "index.faiss").is_file()
+
+
+def test_the_index_of_a_removed_document_goes_at_the_next_sweep(kept):
+    service, _clock, _notes = kept
+    _live_index(service)
+    retired = _data(service) / "document_index" / "retired"
+    done = _index(retired / f"{uuid.uuid4().hex}-{_source(service).parent.name}")
+    running = _index(retired / f"{uuid.uuid4().hex}-{_source(service, status='partial').parent.name}")
+    other = _index(retired / "something else")
+    _sweep()
+    assert not done.exists() and running.is_dir() and other.is_dir()
+
+
+@pytest.mark.parametrize("status", ["pending", "partial"])
+def test_a_removal_that_isnt_finished_keeps_its_copy(kept, status):
+    from row_bot import removed_copies
+
+    service, clock, _notes = kept
+    source = _source(service, status=status)
+    removed_copies.keep(source.parent.name)
+    clock[0] = START + 90 * DAY
+    _sweep()
+    assert source.exists() and removed_copies.kept() == [] and not _record(source.parent).exists()
+
+
+@pytest.mark.parametrize("staged", ["{retired}/{name}", "{retired}\\{name}"])
+def test_a_source_a_document_in_the_library_reads_from_is_never_deleted(kept, staged):
+    from row_bot import removed_copies
+
+    service, clock, _notes = kept
+    source = _source(service)
+    removed_copies.keep(source.parent.name)
+    document = _job(service, "completed", record=True)
+    with service._connect() as conn:
+        conn.execute("UPDATE document_records SET staged_path=? WHERE document_id=?",
+                     (staged.format(retired=source.parent, name=source.name), document))
+        conn.commit()
+    conn.close()
+    clock[0] = START + 40 * DAY
+    _sweep()
+    assert removed_copies.delete_now()[1] == 1
+    assert source.exists() and (service.completed_root / document / "notes.txt").is_file()
+
+
+def test_nothing_goes_while_the_list_of_documents_cant_be_read(kept):
+    from row_bot import removed_copies
+
+    service, clock, _notes = kept
+    source = _source(service)
+    removed_copies.keep(source.parent.name)
+    left = _index(_data(service) / "document_index" / "retired" / f"{uuid.uuid4().hex}-{source.parent.name}")
+    database = service.root / "jobs.db"
+    os.rename(database, database.with_name("real.db"))
+    database.write_bytes(b"not a database, for as long as this lasts")
+    clock[0] = START + 40 * DAY
+    _sweep()
+    assert source.exists() and left.exists() and _record(source.parent).exists()
+    database.unlink()
+    os.rename(database.with_name("real.db"), database)
+    _sweep()
+    assert not source.exists() and not left.exists()
+
+
+def test_the_only_index_there_is_stays(kept):
+    """A rebuild cut short between its two moves leaves the one index with the words of old documents there."""
+    from row_bot import removed_copies
+
+    service, clock, _notes = kept
+    backup = _index(_data(service) / f"document_index.rebuild-backup-{uuid.uuid4().hex}")
+    _sweep()
+    assert removed_copies.kept() == []
+    _live_index(service)
+    _sweep()
+    assert len(removed_copies.kept()) == 1
+    os.rename(_data(service) / "document_index", _data(service) / "away")
+    clock[0] = START + 40 * DAY
+    _sweep()
+    assert backup.is_dir()
+    os.rename(_data(service) / "away", _data(service) / "document_index")
+    _sweep()
+    assert not backup.exists()
+
+
+def test_only_row_bots_own_files_go(kept):
+    from row_bot import removed_copies
+
+    service, clock, _notes = kept
+    source = _source(service)
+    half = source.with_name(f".{source.name}.{'a' * 32}.retiring")
+    half.write_bytes(b"x")
+    removed_copies.keep(source.parent.name)
+    theirs = source.with_name("my own notes.pdf")
+    theirs.write_text("mine", encoding="utf-8")
+    folder = service.root / "retired" / "mine"
+    folder.mkdir()
+    (folder / "Lease-0123456789.pdf").write_text("mine", encoding="utf-8")
+    clock[0] = START + 30 * DAY
+    _sweep()
+    _sweep()
+    assert not source.exists() and not half.exists() and not _record(source.parent).exists()
+    assert theirs.read_text(encoding="utf-8") == "mine" and len(list(folder.iterdir())) == 1
+    assert removed_copies.kept() == []
+
+
+def test_what_a_record_says_never_leads_out_of_its_folder(kept):
+    from row_bot import kept_copies, removed_copies
+
+    service, clock, _notes = kept
+    source = _source(service)
+    outside = _data(service) / "memory.txt"
+    outside.write_text("keep", encoding="utf-8")
+    removed_copies.keep(source.parent.name)
+    record = _record(source.parent)
+    held = kept_copies.read(record)
+    kept_copies.write(record, {**held, "files": ["../../../memory.txt", str(outside), source.name, 7, None]})
+    # Records with names Row-Bot never makes: they go, and nothing they name does.
+    for name in ("..", "completed", "document_index", "vector_store", f"vector_store.retired-{'g' * 32}"):
+        kept_copies.write(record.with_name(f"{name}.json"), {"files": ["memory.txt"], "undo_until": 1})
+    _live_index(service)
+    clock[0] = START + 30 * DAY
+    _sweep()
+    assert not source.exists() and outside.read_text(encoding="utf-8") == "keep"
+    assert (_data(service) / "document_index" / "manifest.json").is_file()
+    assert not list(record.parent.iterdir())
+
+
+@pytest.mark.parametrize("where", ["inside", "itself", "parent", "index", "index_inside"])
+def test_no_link_is_followed(kept, tmp_path, where):
+    from row_bot import removed_copies
+
+    service, clock, _notes = kept
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    source, data = _source(service), _data(service)
+    index = _index(data / f"vector_store.retired-{uuid.uuid4().hex}")
+    _live_index(service)
+    _sweep()
+    assert len(removed_copies.kept()) == 2
+    if where == "inside":
+        source.unlink()
+        _plant(source, outside)
+    elif where in ("itself", "parent"):
+        moved = source.parent if where == "itself" else source.parent.parent
+        os.rename(moved, outside / "folder")
+        _plant(moved, outside / "folder")
+        source = outside / "folder" / source.relative_to(moved)
+    elif where == "index":
+        os.rename(index, outside / "folder")
+        _plant(index, outside / "folder")
+        index = outside / "folder"
+    else:
+        _plant(index / "documents" / "more", outside)
+    (outside / "theirs.txt").write_text("keep", encoding="utf-8")
+    clock[0] = START + 40 * DAY
+    _sweep()
+    removed_copies.delete_now()
+    assert (outside / "theirs.txt").read_text(encoding="utf-8") == "keep"
+    if where in ("itself", "parent"):
+        assert source.is_file()
+    if where.startswith("index"):
+        assert (index / "documents" / "index.faiss").is_file()
+
+
+def test_a_copy_that_is_held_open_goes_at_the_next_sweep(kept, monkeypatch):
+    from row_bot import file_replace, removed_copies
+
+    service, clock, _notes = kept
+    source = _source(service)
+    removed_copies.keep(source.parent.name)
+    clock[0] = START + 30 * DAY
+    with monkeypatch.context() as patch:
+        def refuse(path, *_args, **_kwargs):
+            raise PermissionError(13, "held", str(path))
+
+        patch.setattr(file_replace, "unlink", refuse)
+        _sweep()
+        assert removed_copies.delete_now() == ([], 1)
+    assert source.exists() and _record(source.parent).exists()
+    _sweep()
+    assert not source.parent.exists() and not _record(source.parent).exists()
+
+
+@pytest.mark.parametrize("content", [b"", b"[]", b'{"files": ["Lease-0123456789.pdf"]}', b'{"undo_until": "soon"}',
+                                     b'{"undo_until": NaN}'])
+def test_a_damaged_record_gets_a_new_date_and_never_strands_its_copy(kept, content):
+    from row_bot import removed_copies
+
+    service, clock, _notes = kept
+    source = _source(service)
+    removed_copies.keep(source.parent.name)
+    _record(source.parent).write_bytes(content)
+    clock[0] = START + 40 * DAY
+    _sweep()
+    assert source.exists() and removed_copies.kept()[0].deleted_on == "2027-03-04"
+    clock[0] = START + 70 * DAY
+    _sweep()
+    assert not source.exists() and not _record(source.parent).exists()
+
+
+@pytest.mark.parametrize("files", [None, "Lease-0123456789.pdf", 5, {"a": 1}])
+def test_a_record_without_a_list_of_files_still_deletes_row_bots_own(kept, files):
+    from row_bot import kept_copies, removed_copies
+
+    service, _clock, _notes = kept
+    source = _source(service)
+    removed_copies.keep(source.parent.name)
+    held = kept_copies.read(_record(source.parent))
+    kept_copies.write(_record(source.parent), {**held, "files": files})
+    assert len(removed_copies.delete_now()[0]) == 1 and not source.exists()
+
+
+def test_delete_the_copy_now_takes_one_or_all_and_says_so(kept):
+    from row_bot import storage_areas
+
+    service, _clock, notes = kept
+    first, second, third = (_source(service, name=f"{name}.txt") for name in ("One", "Two", "Three"))
+    _sweep()
+    plan = storage_areas.delete_removed(first.parent.name)
+    assert plan["outcome"] == "deleted" and len(plan["removed"]) == 2
+    assert not first.parent.exists() and second.exists() and third.exists()
+    assert "the copy of a removed document" in notes[-1]["description"]
+    assert storage_areas.delete_removed(first.parent.name)["outcome"] == "gone"
+
+    plan = storage_areas.delete_removed(None)
+    assert plan["outcome"] == "deleted" and plan["removed"] == [] and not second.exists() and not third.exists()
+    assert "2 copies of removed documents" in notes[-1]["description"]
+
+
+def test_the_storage_area_counts_what_is_kept(kept):
+    from row_bot import removed_copies, storage_areas
+
+    service, _clock, _notes = kept
+    source = _source(service)
+    removed_copies.keep(source.parent.name)
+    assert storage_areas.size_of(*storage_areas.area(storage_areas.DOCUMENTS).parts()) == 40
+    own, leave = storage_areas.area("chats").parts()
+    assert source.parent in leave and _data(service) / "document_ingestion" in own
+
+
+def test_dating_a_removal_never_stops_it(kept, monkeypatch):
+    from row_bot import kept_copies, removed_copies
+
+    service, _clock, _notes = kept
+    source = _source(service)
+    with monkeypatch.context() as patch:
+        patch.setattr(kept_copies, "write", lambda *_args: (_ for _ in ()).throw(OSError("full")))
+        removed_copies.keep(source.parent.name)
+    assert removed_copies.kept() == []
+    _sweep()
+    assert len(removed_copies.kept()) == 1
+
+
+def test_a_removal_with_nothing_kept_leaves_no_record(kept):
+    from row_bot import kept_copies, removed_copies
+
+    service, _clock, _notes = kept
+    removed_copies.keep(_finished(service, uuid.uuid4().hex, "complete"))
+    _sweep()
+    assert not kept_copies.folder(kept_copies.DOCUMENT_REMOVALS).exists()
+
+
+def test_the_real_sweep_deletes_them(kept, monkeypatch):
+    from row_bot import kept_copies, knowledge_graph, memory_traces, removed_copies
+
+    service, clock, _notes = kept
+    source = _source(service)
+    removed_copies.keep(source.parent.name)
+    for module, name in ((memory_traces, "clean_up"), (knowledge_graph, "compact_once")):
+        monkeypatch.setattr(module, name, lambda *_args, **_kwargs: None)
+    for name in ("_sweep_memory_backups", "_sweep_vault"):
+        monkeypatch.setattr(kept_copies, name, lambda: None)
+    assert kept_copies.sweep() == 0 and source.exists()
+    clock[0] = START + 30 * DAY
+    assert kept_copies.sweep() == 1 and not source.parent.exists()
+
+
+def test_a_restore_keeps_what_is_kept_here_and_its_date_and_a_backup_never_holds_either(kept, tmp_path):
+    from row_bot import profile_restore, removed_copies
+    from row_bot.application import profile_backup
+
+    service, clock, _notes = kept
+    data = _data(service)
+    (data / "notes.json").write_text('"before"', encoding="utf-8")
+    source = _source(service, name="Private lease.pdf")
+    removed_copies.keep(source.parent.name)
+    before = _record(source.parent).read_bytes()
+    archive = Path(profile_backup.create_backup(data, tmp_path / "Backups")["path"])
+    with zipfile.ZipFile(archive) as bundle:
+        assert not any(b"Private lease" in bundle.read(name) for name in bundle.namelist())
+
+    (data / "notes.json").write_text('"after"', encoding="utf-8")
+    profile_backup.stage_restore(archive, data, source_name=archive.name)
+    assert profile_restore.apply_pending(data)["status"] == "applied"
+    assert (data / "notes.json").read_text(encoding="utf-8") == '"before"'
+    assert _record(source.parent).read_bytes() == before and source.exists()
+    clock[0] = START + 30 * DAY
+    _sweep()
+    assert not source.exists() and not _record(source.parent).exists()
+
+
+def test_a_library_that_is_only_readable_is_only_read(kept):
+    """The check opens the queue read only: it makes no database and changes none."""
+    from row_bot import removed_copies
+
+    service, _clock, _notes = kept
+    source = _source(service)
+    with sqlite3.connect(service.root / "jobs.db") as conn:
+        before = conn.execute("PRAGMA data_version").fetchone(), conn.total_changes
+        removed_copies.keep(source.parent.name)
+        assert (conn.execute("PRAGMA data_version").fetchone(), conn.total_changes) == before

@@ -78,7 +78,8 @@ MODELS = {name: getattr(schemas, name) for name in (
     "DataBackupState", "DataBackupCommand", "DataBackupReceipt", "DataRestoreReview",
     "DataBackupUploadRequest", "DataBackupUploadView",
     "DownloadsMoveView", "ProjectsPythonView", "DownloadsLocationView", "DownloadsMoveRequest", "DownloadsMovePlan",
-    "StorageAreaView", "StorageView", "StorageFreeUpItem", "StorageHeldItem", "StorageFreeUp", "StorageFreeUpRequest",
+    "StorageAreaView", "StorageView", "StorageFreeUpItem", "StorageHeldItem", "StorageRemovedCopy", "StorageFreeUp",
+    "StorageRemovedRequest",
     "StorageHeldRequest", "StorageOpenResult",
     "MemoryImportModel", "MemoryImportSource", "MemoryImportReceipt", "MemoryImportWaiting", "MemoryImportSources",
     "MemoryImportRequest",
@@ -479,9 +480,10 @@ OPERATIONS = (
     ("post", "/storage/downloads/move/cancel", None, "DownloadsLocationView"),
     ("get", "/storage", None, "StorageView"),
     ("get", "/storage/areas/{area_id}/free-up", None, "StorageFreeUp"),
-    ("post", "/storage/areas/{area_id}/free-up", "StorageFreeUpRequest", "StorageFreeUp"),
+    ("post", "/storage/areas/{area_id}/free-up", None, "StorageFreeUp"),
     ("post", "/storage/areas/{area_id}/held/put-back", "StorageHeldRequest", "StorageFreeUp"),
     ("post", "/storage/areas/{area_id}/held/delete", None, "StorageFreeUp"),
+    ("post", "/storage/areas/{area_id}/removed/delete", "StorageRemovedRequest", "StorageFreeUp"),
     ("post", "/storage/areas/{area_id}/open", None, "StorageOpenResult"),
     ("post", "/storage/downloads/python/remove", None, "DownloadsLocationView"),
     ("get", "/knowledge/import/sources", None, "MemoryImportSources"),
@@ -1840,12 +1842,14 @@ export const getStorage = (base: string, proof: SessionProof, signal?: AbortSign
   jsonRequest(base, '/storage', 'StorageView', proof, 'GET', undefined, undefined, signal);
 export const planStorageFreeUp = (base: string, proof: SessionProof, area: string, signal?: AbortSignal): Promise<StorageFreeUp> =>
   jsonRequest(base, `/storage/areas/${id(area)}/free-up`, 'StorageFreeUp', proof, 'GET', undefined, undefined, signal);
-export const freeUpStorage = (base: string, proof: SessionProof, area: string, body: StorageFreeUpRequest, signal?: AbortSignal): Promise<StorageFreeUp> =>
-  jsonRequest(base, `/storage/areas/${id(area)}/free-up`, 'StorageFreeUp', proof, 'POST', validateWire('StorageFreeUpRequest', body), undefined, signal);
+export const freeUpStorage = (base: string, proof: SessionProof, area: string, signal?: AbortSignal): Promise<StorageFreeUp> =>
+  jsonRequest(base, `/storage/areas/${id(area)}/free-up`, 'StorageFreeUp', proof, 'POST', undefined, undefined, signal);
 export const putBackStorageHeld = (base: string, proof: SessionProof, area: string, body: StorageHeldRequest, signal?: AbortSignal): Promise<StorageFreeUp> =>
   jsonRequest(base, `/storage/areas/${id(area)}/held/put-back`, 'StorageFreeUp', proof, 'POST', validateWire('StorageHeldRequest', body), undefined, signal);
 export const deleteStorageHeld = (base: string, proof: SessionProof, area: string, signal?: AbortSignal): Promise<StorageFreeUp> =>
   jsonRequest(base, `/storage/areas/${id(area)}/held/delete`, 'StorageFreeUp', proof, 'POST', undefined, undefined, signal);
+export const deleteStorageRemoved = (base: string, proof: SessionProof, area: string, body: StorageRemovedRequest, signal?: AbortSignal): Promise<StorageFreeUp> =>
+  jsonRequest(base, `/storage/areas/${id(area)}/removed/delete`, 'StorageFreeUp', proof, 'POST', validateWire('StorageRemovedRequest', body), undefined, signal);
 export const openStorageFolder = (base: string, proof: SessionProof, area: string, signal?: AbortSignal): Promise<StorageOpenResult> =>
   jsonRequest(base, `/storage/areas/${id(area)}/open`, 'StorageOpenResult', proof, 'POST', undefined, undefined, signal);
 export const removeProjectsPython = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<DownloadsLocationView> =>

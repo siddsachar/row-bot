@@ -1481,16 +1481,18 @@ export interface ClientTransport {
     area: string,
     signal?: AbortSignal,
   ): Promise<Wire.StorageFreeUp>;
-  freeUpStorage?(
-    area: string,
-    include?: Wire.StorageFreeUpRequest['include'],
-  ): Promise<Wire.StorageFreeUp>;
+  freeUpStorage?(area: string): Promise<Wire.StorageFreeUp>;
   /** R11: a document processing copy set aside, put back; or all of them deleted now. */
   putBackStorageHeld?(
     area: string,
     holdId: string,
   ): Promise<Wire.StorageFreeUp>;
   deleteStorageHeld?(area: string): Promise<Wire.StorageFreeUp>;
+  /** Delete the copy now: what is kept of one removed document, or of all of them. */
+  deleteStorageRemoved?(
+    area: string,
+    copyId: string | null,
+  ): Promise<Wire.StorageFreeUp>;
   openStorageFolder?(area: string): Promise<Wire.StorageOpenResult>;
   removeProjectsPython?(): Promise<Wire.DownloadsLocationView>;
   rowBotSandboxes?(signal?: AbortSignal): Promise<Wire.RowBotSandboxPage>;

@@ -195,16 +195,16 @@ it('removes a document where it is listed, then shows it as Removed without a re
 });
 
 it.each([
-  [false, 'Settings › Storage.'],
-  [true, 'Settings › Storage. Your wiki vault keeps its own copy.'],
-])('says where a removed file stays (vault on: %s)', async (vault, end) => {
+  [false, 'delete it sooner.'],
+  [true, 'delete it sooner. Your wiki vault keeps its own copy.'],
+])('says how long a removed file stays (vault on: %s)', async (vault, end) => {
   open(false, vault);
   await screen.findByRole('button', { name: 'Remove report.pdf' });
   await act(async () => {});
   fireEvent.click(screen.getByRole('button', { name: 'Remove report.pdf' }));
   const one = screen.getByRole('alertdialog', { name: 'Remove report.pdf?' });
   expect(one.textContent).toContain(
-    `Row-Bot keeps a copy of the file until you clear it in ${end}`,
+    `Row-Bot keeps a copy for 30 days, then deletes it. Settings › Storage can ${end}`,
   );
   if (!vault) expect(one).not.toHaveTextContent('vault');
 });

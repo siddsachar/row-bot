@@ -21,7 +21,7 @@ from typing import Any
 
 from langchain_core.documents import Document
 
-from row_bot import file_replace
+from row_bot import file_replace, removed_copies
 from row_bot.data_paths import get_row_bot_data_dir
 from row_bot.document_jobs import (
     DocumentCancelled,
@@ -971,6 +971,7 @@ def _remove_document_details(document_id: str, *, removal_id: str | None, bulk: 
             _delete_retired_index(result)
             _delete_work_copy(service, document_id)
             service.save_removal_result(result["removal_id"], result)
+            removed_copies.keep(result["removal_id"])
         except Exception as exc:
             result["status"] = "partial"
             result["failures"] = [{"stage": stage, "code": f"{stage}_failed", "message": str(exc)}]
@@ -1113,6 +1114,8 @@ def clear_documents_details(*, removal_id: str | None = None,
                     result["status"] = "partial"
                     result["failures"] = [{"stage": "legacy_index", "code": "legacy_index_failed", "message": str(exc)}]
             service.save_removal_result(result["removal_id"], result)
+            if result["status"] == "complete":
+                removed_copies.keep(result["removal_id"])
         except Exception as exc:
             result["status"] = "partial"
             result["failures"].append({"stage": stage, "code": "bulk_removal_failed", "message": str(exc)})
