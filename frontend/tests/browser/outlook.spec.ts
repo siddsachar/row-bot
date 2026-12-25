@@ -198,6 +198,7 @@ test('Microsoft 365 says Row-Bot can’t sign in to it yet, offers no Connect, a
   await expect(
     page.getByRole('button', { name: /^(Connect|Sign in|Continue)/ }),
   ).toHaveCount(0);
+  await expect(page.getByText(/What you ask goes to/)).toHaveCount(0);
   await everywhere(page, info, 'm365-cannot-sign-in');
   await page.getByRole('link', { name: 'Open Outlook' }).click();
   await expect(

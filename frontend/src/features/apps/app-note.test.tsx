@@ -68,13 +68,17 @@ const detail = {
     attributions: [],
     children: [],
   },
-  plan: null,
+  plan: {
+    plan_id: '',
+    supported: false,
+    unsupported_reason: "Row-Bot can't sign in to this app yet.",
+  },
   about: {
     license: '',
     source_url: '',
     pin: '',
     identifier: 'com.microsoft/workiq-admintools',
-    destination: 'https://agent365.svc.cloud.microsoft',
+    destination: 'https://workiq.svc.cloud.microsoft',
     runs_locally: false,
     saved_key: false,
     signs_in: true,
@@ -155,4 +159,10 @@ it('says what an app cannot do yet before anyone starts, and points to the app t
     'href',
     '/settings/apps/outlook',
   );
+  // Nobody can connect it, so nothing would go anywhere.
+  expect(
+    screen.getByText("Row-Bot can't sign in to this app yet."),
+  ).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Connect' })).toBeNull();
+  expect(screen.queryByText(/What you ask goes to/)).toBeNull();
 });

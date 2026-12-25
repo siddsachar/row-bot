@@ -580,3 +580,17 @@ def test_chargebees_three_data_centers_are_the_only_addresses_it_can_reach(owner
     for typed in ("mcp.us", "", "evil", "mcp.eu.evil"):  # A choice, never free text.
         with pytest.raises(inputs.InputError):
             inputs.values(inputs.check(install["inputs"]), {"site": "acme", "region": typed or "MCP"})
+
+
+def test_dbt_signs_in_at_the_persons_own_account_and_installs_nothing(owner):
+    """dbt signs people in only at their account's own address, whose first part names the account and its region."""
+    facts.invalidate()
+    _, plan = api.read_item(owner_id="owner", item_id="mcp:curated:dbt-mcp")
+    assert plan["supported"] and not plan["consent"]["runs_locally"] and not plan["consent"]["downloads"]
+    assert plan["consent"]["destinations"] == ["https://*.dbt.com"] and "sign_in" in {step["type"] for step in plan["steps"]}
+    install = next(e.install for e in marketplace.CURATED_STARTER_CATALOG if e.id == "dbt-mcp")
+    built = inputs.resolve({**install, "input_values": {"account": "abc123.us1"}}, {}, partial=True)["url"]
+    assert built == "https://abc123.us1.dbt.com/api/ai/v1/mcp"
+    for typed in ("", "evil.test/x", "me@evil.test", "evil.test#", "https://abc123.us1.dbt.com"):  # Only ever a part of dbt.com.
+        with pytest.raises(inputs.InputError):
+            inputs.values(inputs.check(install["inputs"]), {"account": typed})
