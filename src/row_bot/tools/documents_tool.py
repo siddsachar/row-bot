@@ -91,10 +91,13 @@ _UNREAD = {
 
 
 def _unread(documents: tuple[tuple[str, str], ...]) -> str:
-    """Which documents couldn't be searched, by name, and why: without the names a model looks for the files."""
+    """Which documents couldn't be searched, by name, and why: without the names a model looks for the files.
+    A file's name is somebody else's text, so it is cleaned as it is in the prompt."""
+    from row_bot.chat_project_prompt import _document_name
+
     parts = []
     for state, words in _UNREAD.items():
-        names = [" ".join(name.split())[:120] for name, each in documents if each == state]
+        names = [_document_name(name) for name, each in documents if each == state]
         if names:
             more = f" and {len(names) - _NAMED} more" if len(names) > _NAMED else ""
             parts.append(", ".join(f'"{name}"' for name in names[:_NAMED]) + f"{more}: {words}.")
