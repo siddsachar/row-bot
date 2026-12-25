@@ -284,7 +284,7 @@ WORST = {
     "marks then a letter": "!" * 19_999 + "x", "is and spaces": "is" + " " * 19_990 + "ready",
     **{f"{word} over and over": f"{word} " * (20_000 // (len(word) + 1)) for word in (
         "please", "in", "is", "this", "that", "to-do", "write", "Box", "x", "the file", "attached Figma", "tell Sam that Box is",
-        "find in Box,", "In X?", "what is", "not", "my")}}
+        "find in Box,", "Stripe", "In X?", "what is", "not", "my")}}
 
 
 @pytest.mark.parametrize("shape", WORST)
@@ -294,7 +294,7 @@ def test_no_text_makes_reading_it_slow(shape):
     text = WORST[shape][:20_000]
     for message in (text, text[:380], f"{text[:380]}\n{'z ' * 300}\n{text[:379]}!"):  # Whole, and as the lines that are read.
         started = time.perf_counter()
-        asked.apps_asked(message), asked.apps_checked(message)
+        asked.apps_asked(message), asked.apps_checked(message), asked.apps_talked_of(message)
         assert time.perf_counter() - started < 0.5, len(message)
 
 
@@ -351,10 +351,13 @@ OLD = [pytest.param(app, way, registry, name, id=name) for app, way, registry, n
 @pytest.mark.parametrize(("app", "way", "registry", "name"), OLD)
 def test_an_old_servers_package_name_brings_what_the_directory_says_of_it(chat, app, way, registry, name):
     runs = {"npm": f"npx -y {name}@1.2.3", "pypi": f"uvx {name}==1.2.3"}[registry]
+    # Its card is promised only when there is one that sets the app up here.
+    offered = any(card["name"] == app.name and not card.get("advanced") for card in scope.suggestions(app.name))
     for message in (f"Install {name} for me.", f"What is `{name}`?", runs, json.dumps({"args": ["-y", name]}), f"add {name}."):
         [line] = [line for line in chat(message).splitlines() if line.startswith(PACKAGE)]
         assert line.startswith(f"{PACKAGE}: {name} is an old server for {app.name} (") and way.note.rstrip(".") in line
-        assert ("no more security fixes" in line) == way.no_fixes and f"suggest_apps with {app.name} first" in line
+        assert ("no more security fixes" in line) == way.no_fixes
+        assert (f"suggest_apps with {app.name} first" in line) is offered
 
 
 def test_an_old_server_the_vendor_never_made_isnt_called_its_own(chat, tmp_path, monkeypatch):
@@ -376,6 +379,29 @@ def test_an_old_server_offers_the_apps_card_when_the_directory_names_no_successo
         "kind": "local", "auth": "none", "package": "npm:@mcp-project/server-hub", "lifecycle": "archived", "since": "2025-05-29",
         "note": "Made by the MCP project, not GitHub, and no longer maintained.", "reviewed": "2026-12-01"}]})
     assert "suggest_apps with GitHub first: its card offers the current one" in chat("Install @mcp-project/server-hub")
+
+
+def _add_old_servers(**extra):
+    config.CONFIG_PATH.write_text(json.dumps({"version": 1, "enabled": True, "servers": {
+        "Stripe": {"transport": "stdio", "enabled": True, "command": "npx", "args": ["-y", "@stripe/mcp@0.2.5"], **extra},
+        "Todoist": {"transport": "stdio", "enabled": True, "command": "npx", "args": ["-y", "@doist/todoist-ai@4.0.0"]}}}))
+    config._config_cache = None
+    facts.invalidate()
+
+
+@pytest.mark.parametrize("state", ["never finished", "off", "working"])
+def test_an_added_server_without_security_fixes_is_told_when_its_app_is_named(chat, monkeypatch, state):
+    """qwen searched the web for 69 s for what ships with Row-Bot, and never reached the tool that says it."""
+    _add_old_servers(enabled=state != "off")
+    if state == "working":
+        monkeypatch.setattr(facts, "mcp_blockers", lambda *a, **k: [])
+        facts.invalidate()
+    told = chat("Is the old Stripe server in Row-Bot still getting security fixes?")
+    assert "ADDED HERE, AN OLD SERVER: Stripe. " in told and "It gets no more security fixes." in told
+    # Old too, but nobody says its fixes stopped; an app that isn't here; and a message that names neither.
+    for message in ("Is my Todoist server still getting security fixes?", "Is PagerDuty still getting security fixes?", "Any security news today?",
+                    "Fix the grammar:\n```\nIs Stripe still getting fixes\n```"):
+        assert "ADDED HERE" not in chat(message), message
 
 
 @pytest.mark.parametrize(("app", "way", "registry", "name"), OLD)

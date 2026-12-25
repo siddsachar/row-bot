@@ -1669,11 +1669,11 @@ def _apps_asked_field(messages: list) -> Any:
             and not current_turn_kind() and not _code_folder()):  # A code folder has its own git and CLIs.
         try:
             from row_bot.approval_review import person_messages
-            from row_bot.integrations.scope import apps_not_ready, apps_to_connect, packages_ended
+            from row_bot.integrations.scope import apps_not_ready, apps_to_connect, fixes_ended, packages_ended
             said = "".join(person_messages(messages, limit=1))
             named = apps_to_connect(said, messages)
             waiting = apps_not_ready(said, messages, _current_thread_id_var.get(""))
-            ended = packages_ended(said, messages)
+            ended = [*packages_ended(said, messages), *fixes_ended(said)]
         except Exception:
             logger.debug("Which apps the message asks for is unavailable", exc_info=True)
     lines = []

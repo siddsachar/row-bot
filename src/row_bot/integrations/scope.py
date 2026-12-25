@@ -198,6 +198,20 @@ def packages_ended(message: str, messages: Iterable[Any] = ()) -> list[str]:
     return lines
 
 
+def fixes_ended(message: str) -> list[str]:
+    """For each app a person's message names whose server here gets no more security fixes, a line that says so.
+    Found live: "is the old Stripe server still getting security fixes?" was searched for on the web for 69 seconds."""
+    from row_bot.integrations.asked import apps_talked_of
+    called = {app.id: app.name for app in apps_talked_of(message) if any(way.no_fixes for way in app.ways)}
+    if not called:
+        return []
+    notes = {(item.get("app") or {}).get("id"): item["upkeep"]["note"].rstrip(".") for item in _mcp_items()
+             if (item.get("upkeep") or {}).get("no_fixes")}
+    return [f"ADDED HERE, AN OLD SERVER: {name}. {notes[ident]}. It gets no more security fixes. If the person asks whether it "
+            "is still kept up, updated or safe, answer from this: nothing needs looking up. Otherwise leave it out."
+            for ident, name in called.items() if ident in notes]
+
+
 def _cards_shown(messages: Iterable[Any]) -> set[str]:
     """The names on the app cards a chat has shown so far."""
     names: set[str] = set()

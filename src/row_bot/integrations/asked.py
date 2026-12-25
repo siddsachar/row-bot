@@ -133,6 +133,12 @@ def apps_checked(message: str) -> list[apps.App]:
                  and _IS_IT.search(text, 0, hit.start()) and _READY.match(text, hit.end())}.values())
 
 
+def apps_talked_of(message: str) -> list[apps.App]:
+    """The apps a person's own words name, whatever they say of them; not one in what they pasted."""
+    text = _own_words(message)
+    return apps.named(text) if len(apps.names_in(text)) <= _MOST_NAMES else []
+
+
 def apps_asked(message: str) -> list[apps.App]:
     """The apps a person's message asks to look something up or do something in, by the names they typed."""
     text = _own_words(message)
