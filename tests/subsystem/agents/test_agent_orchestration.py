@@ -6,6 +6,8 @@ import time
 
 import pytest
 
+from tests.helpers.turn_workers import join_or_fail, parent_at_rest
+
 
 pytestmark = pytest.mark.subsystem
 
@@ -46,15 +48,6 @@ def _run(agent_runs, run_id: str, *, status: str = "running"):
         display_name=run_id,
         model_override="provider:model",
     )
-
-
-def parent_at_rest(orchestrator, orchestration_id):
-    """The orchestration once the parent's passes in the background are over, however long this machine takes. Whatever
-    wakes the parent starts its thread before it returns, and a pass that leads to another starts that before it ends."""
-    name = f"orchestration-parent-{orchestration_id}"
-    while passes := [thread for thread in threading.enumerate() if thread.name == name]:
-        passes[0].join()
-    return orchestrator.get_orchestration(orchestration_id)
 
 
 def test_schema_repairs_partial_orchestration_tables(tmp_path, monkeypatch, reload_for_data_dir):
@@ -455,13 +448,15 @@ def test_dependencies_are_same_group_and_wake_from_terminal_event(
     waiter = threading.Thread(
         target=lambda: ready.append(
             orchestrator.wait_for_dependencies(second["id"], stopped)
-        )
+        ),
+        name="waits-for-dependencies",
+        daemon=True,
     )
     waiter.start()
     time.sleep(0.02)
     assert ready == []
     agent_runs.finish_agent_run(first["id"], "completed", summary="Dependency done")
-    waiter.join()
+    join_or_fail(waiter)
     assert ready == [True]
 
 
