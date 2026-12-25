@@ -250,6 +250,15 @@ def _init_thread_db(*, raise_on_error: bool = False):
                 "added_at TEXT NOT NULL, "
                 "PRIMARY KEY (project_id, document_id))"
             )
+            # The documents a chat is pointed at (conversation_documents.py); '*' is every one.
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS chat_documents ("
+                "thread_id TEXT NOT NULL, "
+                "document_id TEXT NOT NULL, "
+                "position INTEGER NOT NULL DEFAULT 0, "
+                "added_at TEXT NOT NULL, "
+                "PRIMARY KEY (thread_id, document_id))"
+            )
             conn.commit()
         _initialised_dbs.add(str(DB_PATH))
         logger.debug("Thread database initialised at %s", DB_PATH)
@@ -1222,6 +1231,8 @@ def _purge_thread_rows(thread_id: str) -> int:
             cleanup_conn.execute("DELETE FROM checkpoints WHERE thread_id = ?", (thread_id,))
         if "writes" in tables:
             cleanup_conn.execute("DELETE FROM writes WHERE thread_id = ?", (thread_id,))
+        if "chat_documents" in tables:
+            cleanup_conn.execute("DELETE FROM chat_documents WHERE thread_id = ?", (thread_id,))
         cleanup_conn.execute("DELETE FROM thread_meta WHERE thread_id = ?", (thread_id,))
         changed = max(0, cleanup_conn.total_changes - before)
         cleanup_conn.commit()
@@ -3116,6 +3127,9 @@ def _write_fork(source: str, new_id: str, meta: dict, messages: list, cut: int, 
         seed_default_skills=False, incognito=bool(meta.get("incognito")),
         chat_project_id=str(meta.get("chat_project_id") or ""),
     )
+    from row_bot.conversation_documents import copy_picks
+
+    copy_picks(source, new_id)
     references: set[str] = set()
     kept = [_with_references(message, source, new_id, references) for message in messages[:cut]]
     draft: list = []

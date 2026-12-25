@@ -801,8 +801,11 @@ def spawn_agent_run(
     child_skills = _profile_child_skills(parent_defaults["skills_override"], profile_snapshot)
     set_thread_skills_override(child_thread_id, child_skills)
     if parent_thread_id:
+        from row_bot import conversation_documents
         from row_bot.conversation_resources import inherit_bindings, list_bindings
         try:
+            # It searches only the documents its chat is about (5.6 H3).
+            conversation_documents.inherit(parent_thread_id, child_thread_id)
             parent_resources = list_bindings(parent_thread_id)
             child_resources = list_bindings(child_thread_id)
             inherit_bindings(parent_thread_id, child_thread_id,

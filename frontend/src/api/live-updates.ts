@@ -62,6 +62,7 @@ export type LiveTopic =
   | 'waits'
   | 'appearance'
   | 'links'
+  | 'chat_documents'
   | 'projects';
 
 /** How often a screen re-reads anyway, for when the live stream is unavailable. */

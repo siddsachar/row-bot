@@ -4612,6 +4612,44 @@ button.attachment-tile-face:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* A document the chat is about (H3): its name opens its page, × lets it go. */
+.chat-document {
+  display: inline-flex;
+  flex: none;
+  gap: 4px;
+  align-items: center;
+  min-width: 0;
+  max-width: 280px;
+  height: 28px;
+  padding-inline-start: 8px;
+  border-radius: 8px;
+  color: var(--text-secondary);
+  background: var(--surface-hover);
+  font-size: var(--text-12);
+}
+.chat-document > svg {
+  flex: none;
+}
+.chat-document-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+a.chat-document-name:hover {
+  text-decoration: underline;
+}
+/* A phone's one line scrolls sideways: no name is wider than it, so × stays in view. */
+.composer[data-single-line] .chat-document {
+  max-width: min(280px, 100%);
+}
+@media (pointer: coarse) {
+  .chat-document {
+    height: 44px;
+  }
+}
 .composer-toolbar {
   display: flex;
   align-items: center;

@@ -485,6 +485,11 @@
 .project-document-picker .project-move-option.is-held .project-document-name {
   color: var(--text-muted);
 }
+.project-document-limit {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--type-size-metadata);
+}
 /* Where the box would be, so the names line up. */
 .project-document-picker .project-move-spacer {
   flex: none;

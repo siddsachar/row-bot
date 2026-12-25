@@ -872,8 +872,9 @@ def check_prompt(record: dict[str, Any], state: dict[str, Any]) -> str:
 
 
 def _check_thread(record: dict[str, Any], state: dict[str, Any], model: str) -> str:
-    """The watch's hidden check thread, with its history cleared: each check starts from nothing."""
-    from row_bot import threads
+    """The watch's hidden check thread, with its history cleared: each check starts from nothing, on the documents
+    its chat is about now (5.6 H3)."""
+    from row_bot import conversation_documents, threads
 
     thread = str(state.get("check_thread") or "")
     if not thread or not threads._thread_exists(thread):
@@ -882,6 +883,7 @@ def _check_thread(record: dict[str, Any], state: dict[str, Any], model: str) -> 
                                        approval_mode="block", model_override=model, seed_default_skills=False,
                                        incognito=incognito)
         state["check_thread"] = thread
+    conversation_documents.inherit(record["conversation_id"], thread)
     _clear_thread(thread)
     return thread
 
