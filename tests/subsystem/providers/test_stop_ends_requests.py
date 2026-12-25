@@ -75,6 +75,15 @@ OLLAMA_ANSWER = b"\n".join(json.dumps(line).encode() for line in (
 )) + b"\n"
 
 
+def _gemini(text: str, **finish: str) -> dict:
+    return {"candidates": [{"content": {"role": "model", "parts": [{"text": text}]}, "index": 0, **finish}],
+            "modelVersion": "gemini-2.5-flash"}
+
+
+GEMINI_FIRST = _sse(_gemini("Hel"))
+GEMINI_ANSWER = _sse(_gemini("4", finishReason="STOP"))
+
+
 @dataclass(frozen=True)
 class Family:
     build: Callable[[str, pytest.MonkeyPatch], Any]
@@ -142,6 +151,8 @@ FAMILIES = {
                         ANTHROPIC_FIRST, ANTHROPIC_ANSWER, True),
     "openrouter": Family(_runtime_model("openrouter", "openai/gpt-4.1", "OPENROUTER_API_BASE", "/api/v1"),
                          CHAT_FIRST, CHAT_ANSWER, True),
+    "google": Family(_runtime_model("google", "gemini-2.5-flash", "GOOGLE_GEMINI_BASE_URL"),
+                     GEMINI_FIRST, GEMINI_ANSWER, True),
     "openai_compatible": Family(_openai_compatible, CHAT_FIRST, CHAT_ANSWER, False),
     "local_openai_compatible": Family(_local_openai_compatible, CHAT_FIRST, CHAT_ANSWER, False),
     "codex": Family(_codex, RESPONSES_FIRST, RESPONSES_ANSWER, False),
@@ -235,7 +246,7 @@ def test_stop_ends_a_stream_mid_answer_and_passes_nothing_more_on(name: str, mon
         assert len(server.seen) == 1
 
 
-@pytest.mark.parametrize("name", ["openai", "anthropic", "openrouter", "openai_compatible"])
+@pytest.mark.parametrize("name", ["openai", "anthropic", "openrouter", "google", "openai_compatible"])
 def test_stop_ends_the_wait_before_a_failed_request_is_sent_again(name: str, monkeypatch) -> None:
     family = FAMILIES[name]
     with fake_provider_http([BUSY]) as server:
