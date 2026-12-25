@@ -212,6 +212,33 @@ def test_typing_says_what_the_field_shows_not_only_that_keys_were_sent(turn, des
                                       "picture to see that the words are there.")
 
 
+def test_typing_with_a_list_in_front_says_nothing_was_written(turn, desktop, monkeypatch):
+    """The gate's T1, 25 Dec: no rename box had opened, the letters only picked a file, the answer said they were
+    typed, and Enter then opened the file."""
+
+    monkeypatch.setattr(platform, "system", lambda: "Windows")
+    turn.mode = "full"
+    files = FakeWindow(pid=9004, window_id=9104, process="explorer.exe", title="folder - File Explorer",
+                       bounds=(100, 100, 900, 700))
+    report = FakeControl("ListItem", "report.txt", (100, 200, 400, 30))
+    files.controls = [FakeControl("List", "Items View", (100, 150, 600, 400)), report]
+    desktop.apps[9004] = "File Explorer"
+    desktop.open_window(files)
+    shown = turn.call("screenshot", app="File Explorer")
+    assert "folder - File Explorer" in shown
+    desktop.focused = report
+    missed = turn.call("type", text="report-2026").splitlines()[0]
+    assert missed == ("Typed 11 characters. But a list had the keyboard, not a text box, so nothing was written: "
+                      "letters there only pick an item, and Enter would open it. Open the text box first, then type.")
+
+    # The rename box is open: a text box of its own, and nothing to warn about.
+    box = FakeControl("Edit", "report.txt", (100, 200, 400, 30))
+    files.controls.append(box)
+    turn.call("screenshot", app="File Explorer")
+    desktop.focused = box
+    assert turn.call("type", text="report-2026").splitlines()[0] == "Typed 11 characters."
+
+
 def test_a_busy_app_still_taking_the_keys_isnt_read_back_as_something_else(turn, desktop):
     turn.mode = "full"
     turn.call("screenshot", app="Notepad")

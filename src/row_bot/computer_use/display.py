@@ -363,6 +363,36 @@ def dropdown_list_kind(window_id: int) -> str:
     return dropdown_kind(name.value, style, ex_style)
 
 
+# Controls that take no text: Windows' own lists and trees, and File Explorer's file list (the box that opens for a new
+# name is an "Edit" of its own). Letters typed there only pick an item.
+_LISTS = frozenset({"syslistview32", "systreeview32", "listbox", "directuihwnd"})
+
+
+def list_class(class_name: str) -> bool:
+    """Whether a control's window class is a list's or a tree's, which takes no text."""
+
+    return class_name.casefold() in _LISTS
+
+
+def is_list(window_id: int) -> bool:
+    """Windows: whether a control is a list or a tree, which takes no text; False off Windows and when Windows can't
+    say."""
+
+    if sys.platform != "win32" or not window_id:
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.WinDLL("user32")
+        user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+        name = ctypes.create_unicode_buffer(256)
+        return bool(user32.GetClassNameW(window_id, name, 256)) and list_class(name.value)
+    except Exception:
+        logger.debug("Could not read a control's class", exc_info=True)
+        return False
+
+
 # List box messages (below WM_USER, so Windows itself carries them and their text and rectangles between processes).
 _LB_GETTEXT, _LB_GETTEXTLEN, _LB_GETCOUNT, _LB_GETTOPINDEX, _LB_GETITEMRECT = 0x0189, 0x018A, 0x018B, 0x018E, 0x0198
 _LBS_OWNERDRAW, _LBS_HASSTRINGS = 0x0030, 0x0040
