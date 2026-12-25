@@ -104,14 +104,28 @@ def test_every_shard_of_a_split_job_runs() -> None:
     assert split
 
 
+def test_the_nearby_browser_specs_can_only_advise() -> None:
+    """The job never ends red or runs past its limit, and holds no more rights than reading the code."""
+    workflow = _load(Path(".github/workflows/ci.yml"))
+    job = workflow["jobs"]["browser-near"]
+
+    assert workflow["permissions"] == {"contents": "read"} and "permissions" not in job
+    assert int(job["timeout-minutes"]) == 10
+    assert all(step["continue-on-error"] == "true" for step in job["steps"])
+    limits = {step.get("id", step.get("name", step.get("uses"))): int(step["timeout-minutes"]) for step in job["steps"]}
+    before_the_specs = list(limits.values())[:list(limits).index("run")]
+    assert sum(before_the_specs) <= 8
+    assert job["steps"][0]["with"]["persist-credentials"] == "false"
+
+
 def test_ci_ok_passes_only_when_every_required_job_did() -> None:
     workflow = _load(Path(".github/workflows/ci.yml"))
     jobs = workflow["jobs"]
     gate = jobs["ci-ok"]
 
     assert gate["if"] == "always()"
-    # Browser smoke stays optional until it has a week of green runs.
-    assert set(gate["needs"]) == set(jobs) - {"ci-ok", "browser-smoke"}
+    # Browser smoke stays optional until it has a week of green runs; the nearby specs only advise.
+    assert set(gate["needs"]) == set(jobs) - {"ci-ok", "browser-smoke", "browser-near"}
     assert all("needs" not in job for name, job in jobs.items() if name != "ci-ok")
     assert "success|skipped" in gate["steps"][0]["run"]
     # A push to main is never cancelled, so every main commit gets a result.
