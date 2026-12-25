@@ -133,6 +133,35 @@
   font-size: var(--text-14);
   line-height: var(--leading-14);
 }
+/* A new workflow to confirm: what it will do, a row each. */
+.new-workflow-facts {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+}
+.new-workflow-facts > div {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  gap: 12px;
+  font-size: var(--text-14);
+  line-height: var(--leading-14);
+}
+.new-workflow-facts dt {
+  color: var(--text-muted);
+}
+.new-workflow-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.new-workflow-facts small {
+  display: block;
+  color: var(--text-muted);
+  font-size: var(--text-13);
+  line-height: var(--leading-13);
+}
+.new-workflow-message {
+  white-space: pre-line;
+}
 /* Say to run: the field, with its tick to save beside it once changed. */
 .phone-workflow-phrases {
   display: grid;

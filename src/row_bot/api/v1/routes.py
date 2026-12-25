@@ -6582,7 +6582,7 @@ def create_router(
     @router.get("/waits")
     async def waits_page(request: Request) -> JSONResponse:
         """What conversations wait for (5.3.1): the composer, the sidebar and Home show them."""
-        await session(request)
+        await session(request, lane="view")
         return await respond(request, dto.WaitPage, await call(_wait_page))
 
     @router.post("/waits/{wait_id}/stop")
