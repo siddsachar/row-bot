@@ -122,9 +122,9 @@ function DocumentsIntro() {
   return (
     <div className="knowledge-documents-intro">
       <p>
-        Give Row-Bot whole books, manuals and reports. It reads every page on
-        your computer, writes a summary you can check, links what it learns to
-        your memory, and cites the page when it answers.
+        Give Row-Bot whole books, manuals and reports. It reads every page,
+        writes a summary you can check, links what it learns to your memory, and
+        cites the page when it answers.
       </p>
       <ul aria-label="Ways to use documents">
         <li>

@@ -406,9 +406,12 @@ it.each([
   'says what documents are for while the library is %s, with the drop zone and no list',
   async (_, empty) => {
     open(empty);
-    expect(
-      await screen.findByText(/Give Row-Bot whole books, manuals and reports/),
-    ).toBeVisible();
+    const intro = await screen.findByText(
+      /Give Row-Bot whole books, manuals and reports/,
+    );
+    expect(intro).toBeVisible();
+    // Not where it's read: the model may run elsewhere, which is said before reading starts.
+    expect(intro).not.toHaveTextContent(/on (your|this) computer/i);
     expect(
       within(
         screen.getByRole('list', { name: 'Ways to use documents' }),
