@@ -1098,6 +1098,10 @@ test('A chat is pointed at a document from + and @, and its chip lets go', async
   }
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
+  // The focus comes back just after the dialog has gone: typing before that lost it again, and the list with it.
+  await expect(
+    page.getByRole('button', { name: 'Add files and more' }),
+  ).toBeFocused();
   await box.fill(`@${other.name.split(' ')[0]}`);
   await page
     .getByRole('listbox', { name: 'Mentions' })
