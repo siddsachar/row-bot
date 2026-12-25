@@ -345,7 +345,8 @@ test('an ended watch offers to become a workflow; saving the workflow puts the w
 test('a watch that could not be put away when its workflow was saved keeps its card, which says so', async ({
   page,
 }, info) => {
-  // The browser says the stop it never sent failed (Chromium's words).
+  // Chromium says the stop it never sent failed; WebKit's line gives no reason,
+  // and the evidence leaves it out.
   info.annotations.push({
     type: 'expected-console-error',
     description: JSON.stringify({
@@ -353,6 +354,7 @@ test('a watch that could not be put away when its workflow was saved keeps its c
       fixture: 'a stop that never reaches the server',
       signature: 'Failed to load resource: net::ERR_FAILED',
       count: 1,
+      upTo: true,
     }),
   });
   const conversation = await newConversation(page);
