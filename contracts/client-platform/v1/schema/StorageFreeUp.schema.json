@@ -132,6 +132,15 @@
       "title": "Deleted On",
       "type": "string"
     },
+    "edited_in_vault": {
+      "items": {
+        "maxLength": 400,
+        "type": "string"
+      },
+      "maxItems": 20,
+      "title": "Edited In Vault",
+      "type": "array"
+    },
     "goes": {
       "items": {
         "$ref": "#/$defs/StorageFreeUpItem"
@@ -162,7 +171,8 @@
         "taken",
         "gone",
         "deleted",
-        "in_use"
+        "in_use",
+        "vault_away"
       ],
       "title": "Outcome",
       "type": "string"

@@ -72,7 +72,6 @@ function open(items: DocumentSummaryPage['items'], more = {}) {
     settingsSnapshot: async () => {
       throw new Error('offline');
     },
-    wikiStatus: async () => ({ enabled: false }),
     savedDocuments: async (
       query = '',
       status = '',

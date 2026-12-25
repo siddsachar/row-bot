@@ -9,7 +9,8 @@ version or by a removal cut short, gets one at the next sweep: its 30 days start
 Only a folder with one of Row-Bot's own names for these is ever deleted, found from the record's name and never from
 what the record says. Of a source's folder only the files Row-Bot put there go. A folder stays while its removal
 isn't finished, while a document in the library reads from it, while the list of documents can't be read, while it
-is an earlier index and there's none in use, and while a link is on the way to it. One document's index goes with its removal; one that couldn't is deleted at the next
+is an earlier index and there's none in use, and while a link is on the way to it. The wiki vault's own copy of a
+document has a record too, ``vault-<removal>`` (``removed_vault_copies``). One document's index goes with its removal; one that couldn't is deleted at the next
 sweep, for the person already removed that document.
 """
 from __future__ import annotations
@@ -26,7 +27,7 @@ import sqlite3
 import time
 from typing import Any
 
-from row_bot import document_copies, file_replace, kept_copies
+from row_bot import document_copies, file_replace, kept_copies, removed_vault_copies
 from row_bot.data_paths import get_row_bot_data_dir
 
 logger = logging.getLogger(__name__)
@@ -36,7 +37,7 @@ _INDEX = re.compile(r"vector_store\.(?:retired-(?P<removal>[a-f0-9]{32})|legacy-
                     r"|document_index\.(?:retired-\d{8}T\d{6}|rebuild-backup-[a-f0-9]{32})")
 _REMOVED_INDEX = re.compile(r".+-([a-f0-9]{32})")
 _STORED_NAME = re.compile(r".+-[a-zA-Z0-9_-]{10}(?:\.[^.]*)?", re.DOTALL)  # document_jobs.collision_safe_stored_name
-COPY_ID = re.compile(rf"{_SOURCE.pattern}|{_INDEX.pattern}")
+_RECORD = re.compile(rf"{_SOURCE.pattern}|{_INDEX.pattern}|{removed_vault_copies.RECORD.pattern}")
 
 
 @dataclass(frozen=True)
@@ -54,6 +55,17 @@ class _Library:
     names: dict[str, tuple[str, str]] = field(default_factory=dict)  # Its document's name, and its file's.
     documents: set[str] = field(default_factory=set)
     sources: set[tuple[str, str]] = field(default_factory=set)  # The last two folders of each saved source.
+    vault_copies: dict[str, dict[str, str]] = field(default_factory=dict)  # What each removal set aside in a vault.
+
+
+@dataclass
+class Deleted:
+    """How "Delete the copy now" went, for the copies asked for."""
+
+    gone: list[Copy] = field(default_factory=list)
+    left: int = 0  # Still there: a file open in another app, say.
+    away: int = 0  # In a vault whose folder isn't there now.
+    edited: list[str] = field(default_factory=list)  # Copies in the vault the person edited: theirs, so they stay.
 
 
 def _data() -> Path:
@@ -101,6 +113,8 @@ def _library(removal_id: str = "") -> _Library | None:
                 found.removals[removal_id] = _of(result).get("status")
                 record = _of(_of(snapshot).get("record"))
                 found.names[removal_id] = (str(record.get("original_name") or ""), str(record.get("stored_name") or ""))
+                if in_vault := removed_vault_copies.about(removal_id, _of(result), record):
+                    found.vault_copies[removal_id] = in_vault
     except sqlite3.Error as error:
         logger.warning("The document list couldn't be read to check removed copies (%s)", type(error).__name__)
         return None
@@ -171,6 +185,18 @@ def _date(copy_id: str, place: Path, library: _Library, *, before_update: bool =
         kept_copies.write(_record(copy_id), about)
 
 
+def _date_vault_copy(removal_id: str, library: _Library, *, before_update: bool = False) -> None:
+    record, held = _record(f"vault-{removal_id}"), library.vault_copies.get(removal_id)
+    if held is None or library.removals.get(removal_id) != "complete" or record.exists():
+        return
+    if not removed_vault_copies.files(removal_id, held).own:  # Gone, edited since, or in a vault that is away.
+        return
+    kept_copies.write(record, {"schema_version": 1, "copy_id": record.stem, **held,
+                               "name": document_copies._shown(library.names[removal_id][0]),
+                               "before_update": before_update,
+                               "undo_until": kept_copies.now() + kept_copies.KEEP_SECONDS})
+
+
 def keep(removal_id: str) -> None:
     """Start the 30 days of what a finished removal set aside. Never raises: the next sweep does it otherwise."""
     try:
@@ -179,6 +205,8 @@ def keep(removal_id: str) -> None:
             place = _place(copy_id)
             if library is not None and place is not None and _there(place):
                 _date(copy_id, place, library)
+        if library is not None:
+            _date_vault_copy(removal_id, library)
     except Exception as error:
         logger.warning("A removed document's copy isn't dated yet (%s)", type(error).__name__)
 
@@ -195,6 +223,11 @@ def sweep() -> None:
             _date(copy_id, place, library, before_update=first)
         except OSError as error:
             logger.warning("A removed document's copy isn't dated yet (%s)", type(error).__name__)
+    for removal_id in library.vault_copies:
+        try:
+            _date_vault_copy(removal_id, library, before_update=first)
+        except OSError as error:
+            logger.warning("A removed document's copy in the vault isn't dated yet (%s)", type(error).__name__)
 
 
 def _delete_left_indexes(library: _Library) -> None:
@@ -211,7 +244,13 @@ def _delete_left_indexes(library: _Library) -> None:
 
 
 def redate(record: Path, held: dict[str, Any] | None) -> bool:
-    """A record that doesn't say when its folder goes: give it 30 days from now. True when no folder is left."""
+    """A record that doesn't say when its folder goes: give it 30 days from now. True when no folder is left, or when
+    the sweep makes the record again from the list of documents."""
+    if _in_vault(record):
+        if held is None:
+            return _library() is not None
+        kept_copies.write(record, {**held, "undo_until": kept_copies.now() + kept_copies.KEEP_SECONDS})
+        return False
     place = _place(record.stem)
     if place is None or not _there(place):
         return True
@@ -225,12 +264,22 @@ def redate(record: Path, held: dict[str, Any] | None) -> bool:
     return False
 
 
+def _in_vault(record: Path) -> str:
+    """The removal a record of a vault's copy is about, or nothing for another record."""
+    named = removed_vault_copies.RECORD.fullmatch(record.stem)
+    return named[1] if named else ""
+
+
 def is_record(path: Path) -> bool:
-    return path.parent == _records() and path.suffix == ".json" and bool(COPY_ID.fullmatch(path.stem))
+    return path.parent == _records() and path.suffix == ".json" and bool(_RECORD.fullmatch(path.stem))
 
 
 def delete_files(record: Path) -> bool:
     """Delete what a record is about; False when it is still there, or still needed, and the record must stay."""
+    if removal_id := _in_vault(record):
+        library = _library(removal_id)
+        return (library is not None and not _needed(removal_id, library)
+                and removed_vault_copies.delete(removal_id, kept_copies.read(record) or {}))
     copy_id, place = record.stem, _place(record.stem)
     if place is None or not _there(place):
         return True
@@ -258,41 +307,99 @@ def delete_files(record: Path) -> bool:
 
 
 def places() -> list[Path]:
-    """Every folder kept now, for the size of its Storage area."""
-    return [place for copy_id, place in _set_aside() if _record(copy_id).is_file() and not _linked(place)]
+    """Every folder and vault file kept now, for the size of its Storage area."""
+    return ([place for copy_id, place in _set_aside() if _record(copy_id).is_file() and not _linked(place)]
+            + [path for _removal_id, _held, paths in _vault_kept() for path in paths])
+
+
+def _vault_kept() -> Iterator[tuple[str, dict[str, Any], list[Path]]]:
+    """Each removal with a dated copy in the vault that is there now: what its record says, and the files."""
+    for record in document_copies._children(_records()):
+        removal_id = _in_vault(record) if is_record(record) else ""
+        if not removal_id:
+            continue
+        try:
+            held = kept_copies.read(record)
+            paths = removed_vault_copies.files(removal_id, held or {}, check=False).own
+        except OSError:
+            continue
+        if held is not None and paths:
+            yield removal_id, held, paths
 
 
 def kept() -> list[Copy]:
-    """What is kept of removed documents, the first to go first."""
-    found = []
+    """What is kept of removed documents, the first to go first. A document's own copy and the vault's are one."""
+    from row_bot import storage_areas
+
+    held_by_id: dict[str, tuple[dict[str, Any], int]] = {}
     for copy_id, place in _set_aside():
         try:
             held = kept_copies.read(_record(copy_id))
         except OSError:
             continue
-        until = kept_copies.goes_at(held)
-        if held is None or until is None or _linked(place):
+        if held is not None and not _linked(place):
+            held_by_id[copy_id] = held, storage_areas.size_of([place], [])
+    for removal_id, held, paths in _vault_kept():
+        size = storage_areas.size_of(paths, [])
+        other, other_size = held_by_id.get(removal_id, (held, 0))
+        later = max(held, other, key=lambda item: kept_copies.goes_at(item) or 0)
+        held_by_id[removal_id] = later, size + other_size
+    found = []
+    for copy_id, (held, size) in held_by_id.items():
+        until, name = kept_copies.goes_at(held), held.get("name")
+        if until is None:
             continue
-        name = held.get("name")
         words = ("Earlier search index" if _INDEX.fullmatch(copy_id)
                  else document_copies._shown(name) if isinstance(name, str) and name
                  else "Removed document")
         far = kept_copies.is_far_ahead(held)
-        found.append((until, Copy(copy_id, words, document_copies._size(place),
+        found.append((until, Copy(copy_id, words, size,
                                   "" if far else time.strftime("%Y-%m-%d", time.localtime(until)),
                                   held.get("before_update") is True)))
     return [copy for _until, copy in sorted(found, key=lambda item: (item[0], item[1].copy_id))]
 
 
-def delete_now(copy_id: str | None = None) -> tuple[list[Copy], int]:
-    """"Delete the copy now", for one or (``None``) all of them: what went, and how many of those asked for stay. One
-    that can't go now (open in another app, say) is due at once, so the next sweeps try it again."""
-    asked = [copy for copy in kept() if copy_id is None or copy.copy_id == copy_id]
-    gone = [copy for copy in asked if kept_copies.remove(_record(copy.copy_id))]
-    for copy in asked:
-        if copy not in gone:
-            _due_now(_record(copy.copy_id))
-    return gone, len(asked) - len(gone)
+def delete_now(copy_id: str | None = None) -> Deleted:
+    """"Delete the copy now", for one or (``None``) all of them, with the vault's copy of each. One that can't go now
+    (open in another app, say, or in a vault on an unplugged drive) is due at once, so the next sweeps try it again."""
+    done = Deleted()
+    for copy in kept():
+        if copy_id is not None and copy.copy_id != copy_id:
+            continue
+        in_vault, stays, away = _record(f"vault-{copy.copy_id}"), 0, 0
+        edited = _edited(in_vault) if in_vault.is_file() else []
+        for record in (_record(copy.copy_id), in_vault):
+            if record.is_file() and not kept_copies.remove(record):
+                _due_now(record)
+                if record == in_vault and _vault_away(record):
+                    away = 1
+                else:
+                    stays = 1
+        if not in_vault.is_file():
+            done.edited += edited
+        done.left += stays
+        done.away += away and not stays
+        if not stays and not away:
+            done.gone.append(copy)
+    return done
+
+
+def _edited(record: Path) -> list[str]:
+    """Where in the vault the person's edited copy is, as the vault's own path. Its second name isn't told."""
+    try:
+        removal_id = _in_vault(record)
+        found = removed_vault_copies.files(removal_id, kept_copies.read(record) or {}).edited
+    except OSError:
+        return []
+    named = [path for path in found if not path.name.endswith(".retiring")] or found
+    return ["/".join(path.parts[-4:]) for path in named]
+
+
+def _vault_away(record: Path) -> bool:
+    try:
+        return removed_vault_copies.is_away(kept_copies.read(record) or {})
+    except OSError:
+        return False
 
 
 def _due_now(record: Path) -> None:

@@ -5215,7 +5215,10 @@ class StorageFreeUp(WireModel):
     removed: list[StorageRemovedCopy] = Field(default_factory=list, max_length=2000)
     removed_bytes: int = Field(default=0, ge=0)
     removed_before_update: bool = False
-    outcome: Literal["", "restored", "taken", "gone", "deleted", "in_use"] = ""
+    outcome: Literal["", "restored", "taken", "gone", "deleted", "in_use", "vault_away"] = ""
+    # Copies in the wiki vault the person edited: Delete the copy now leaves them, and says where they are.
+    edited_in_vault: list[Annotated[str, StringConstraints(max_length=400)]] = Field(default_factory=list,
+                                                                                     max_length=20)
 
 
 class StorageRemovedRequest(WireModel):

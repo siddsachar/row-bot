@@ -271,17 +271,18 @@ def delete_held_document_copies() -> list:
     return gone
 
 
-def delete_removed_copies(copy_id: str | None = None) -> tuple[list, int]:
-    """Settings › Storage › Delete the copy now, for one removed document or all; said in Activity. What went, and
-    how many of those asked for are still there."""
+def delete_removed_copies(copy_id: str | None = None):
+    """Settings › Storage › Delete the copy now, for one removed document or all; said in Activity. How it went, as
+    ``removed_copies.Deleted``."""
     from row_bot import disk_space, removed_copies
 
-    gone, left = removed_copies.delete_now(copy_id)
-    if gone:
+    done = removed_copies.delete_now(copy_id)
+    if gone := done.gone:
         listed = "the copy of a removed document" if len(gone) == 1 else f"{len(gone)} copies of removed documents"
         _note("Deleted copies of removed documents",
               f"Deleted {listed} ({disk_space.size_words(sum(copy.size for copy in gone))}).")
-    return gone, left
+    return done
+
 
 
 def clean_up(*, now: float | None = None) -> dict[str, int]:

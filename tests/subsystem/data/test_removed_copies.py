@@ -168,7 +168,7 @@ def test_a_source_a_document_in_the_library_reads_from_is_never_deleted(kept, st
     conn.close()
     clock[0] = START + 40 * DAY
     _sweep()
-    assert removed_copies.delete_now()[1] == 1
+    assert removed_copies.delete_now().left == 1
     assert source.exists() and (service.completed_root / document / "notes.txt").is_file()
 
 
@@ -304,7 +304,7 @@ def test_a_copy_that_is_held_open_goes_at_the_next_sweep(kept, monkeypatch):
 
         patch.setattr(file_replace, "unlink", refuse)
         _sweep()
-        assert removed_copies.delete_now() == ([], 1)
+        assert removed_copies.delete_now() == removed_copies.Deleted(left=1)
     assert source.exists() and _record(source.parent).exists()
     _sweep()
     assert not source.parent.exists() and not _record(source.parent).exists()
@@ -336,7 +336,7 @@ def test_a_record_without_a_list_of_files_still_deletes_row_bots_own(kept, files
     removed_copies.keep(source.parent.name)
     held = kept_copies.read(_record(source.parent))
     kept_copies.write(_record(source.parent), {**held, "files": files})
-    assert len(removed_copies.delete_now()[0]) == 1 and not source.exists()
+    assert len(removed_copies.delete_now().gone) == 1 and not source.exists()
 
 
 def test_delete_the_copy_now_takes_one_or_all_and_says_so(kept):

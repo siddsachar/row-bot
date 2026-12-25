@@ -512,3 +512,29 @@ it('deletes all of them after asking once, and says when one is still in use', a
     within(removed).queryByRole('button', { name: 'Delete all copies now' }),
   ).toBeNull();
 });
+
+it.each([
+  [
+    { outcome: 'vault_away' as const },
+    'The copy in your wiki vault goes as soon as Row-Bot finds the vault’s folder again.',
+  ],
+  [
+    { edited_in_vault: ['raw/.row-bot-retired/0a1b/Lease-0123456789.pdf'] },
+    'You edited a copy in your wiki vault, so it stays there: raw/.row-bot-retired/0a1b/Lease-0123456789.pdf',
+  ],
+])('says what stays in the wiki vault, and why (%#)', async (after, words) => {
+  const user = userEvent.setup();
+  const controller = setupCopies();
+  const removed = await openRemoved(controller, [LEASE]);
+  vi.mocked(controller.deleteStorageRemoved).mockResolvedValue({
+    ...copiesPlan([], false, 'deleted'),
+    ...after,
+  });
+  await user.click(
+    within(removed).getByRole('button', { name: 'Delete the copy now' }),
+  );
+  await user.click(
+    within(removed).getByRole('button', { name: 'Delete the copy' }),
+  );
+  expect(await screen.findByRole('status')).toHaveTextContent(words);
+});

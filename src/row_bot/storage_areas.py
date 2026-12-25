@@ -166,9 +166,10 @@ def _linked(path: Path) -> bool:
 
 
 def size_of(paths: list[Path], leave: list[Path]) -> int:
-    """The bytes in *paths* (files, or folders walked without following links), leaving out *leave*."""
+    """The bytes in *paths* (files, or folders walked without following links), leaving out *leave*. A file with two
+    names (hard links, as a removed document's copy has) counts once."""
     skip = {os.path.normcase(os.path.abspath(path)) for path in leave}
-    total, pending = 0, list(paths)
+    total, pending, counted = 0, list(paths), set()
     while pending:
         path = pending.pop()
         if os.path.normcase(os.path.abspath(path)) in skip:
@@ -179,7 +180,12 @@ def size_of(paths: list[Path], leave: list[Path]) -> int:
             if path.is_dir():
                 pending.extend(Path(entry.path) for entry in os.scandir(path))
             elif path.is_file():
-                total += path.stat().st_size
+                found = path.stat()
+                if found.st_nlink > 1:
+                    if (found.st_dev, found.st_ino) in counted:
+                        continue
+                    counted.add((found.st_dev, found.st_ino))
+                total += found.st_size
         except OSError:
             continue
     return total
@@ -330,11 +336,12 @@ def delete_removed(copy_id: str | None) -> dict:
     """Delete what is kept of one removed document now, or of all of them; the area's plan after it."""
     from row_bot import document_copies, storage_cleanup
 
-    gone, left = storage_cleanup.delete_removed_copies(copy_id)
-    _changed(DOCUMENTS, sum(item.size for item in gone))
+    done = storage_cleanup.delete_removed_copies(copy_id)
+    _changed(DOCUMENTS, sum(item.size for item in done.gone))
     copies = document_copies.found()
-    return _documents_plan(_copies_goes(copies), sum(copy.size for copy in copies),
-                           outcome="in_use" if left else "deleted" if gone else "gone")
+    outcome = "in_use" if done.left else "vault_away" if done.away else "deleted" if done.gone else "gone"
+    return {**_documents_plan(_copies_goes(copies), sum(copy.size for copy in copies), outcome=outcome),
+            "edited_in_vault": done.edited[:20]}
 
 
 def delete_held() -> dict:

@@ -10490,10 +10490,11 @@ export type SpeechModelsView = {
 export type StorageFreeUp = {
   "area_id": "chats" | "models" | "learning" | "sandboxes" | "videos" | "backups" | "logs" | "documents" | "duplicates";
   "deleted_on"?: string;
+  "edited_in_vault"?: Array<string>;
   "goes": Array<StorageFreeUpItem>;
   "held"?: Array<StorageHeldItem>;
   "held_bytes"?: number;
-  "outcome"?: "" | "restored" | "taken" | "gone" | "deleted" | "in_use";
+  "outcome"?: "" | "restored" | "taken" | "gone" | "deleted" | "in_use" | "vault_away";
   "removed"?: Array<StorageRemovedCopy>;
   "removed_before_update"?: boolean;
   "removed_bytes"?: number;
@@ -30671,10 +30672,11 @@ const wireSchemas: Record<string, any> = {
 "properties": {
 "area_id": {"enum":["backups","chats","documents","duplicates","learning","logs","models","sandboxes","videos"],"title":"Area Id","type":"string"},
 "deleted_on": {"default":"","pattern":"^(\\d{4}-\\d{2}-\\d{2})?$","title":"Deleted On","type":"string"},
+"edited_in_vault": {"items":{"maxLength":400,"type":"string"},"maxItems":20,"title":"Edited In Vault","type":"array"},
 "goes": {"items":{"$ref":"#/$defs/StorageFreeUpItem"},"maxItems":20,"title":"Goes","type":"array"},
 "held": {"items":{"$ref":"#/$defs/StorageHeldItem"},"maxItems":2000,"title":"Held","type":"array"},
 "held_bytes": {"default":0,"minimum":0,"title":"Held Bytes","type":"integer"},
-"outcome": {"default":"","enum":["","deleted","gone","in_use","restored","taken"],"title":"Outcome","type":"string"},
+"outcome": {"default":"","enum":["","deleted","gone","in_use","restored","taken","vault_away"],"title":"Outcome","type":"string"},
 "removed": {"items":{"$ref":"#/$defs/StorageRemovedCopy"},"maxItems":2000,"title":"Removed","type":"array"},
 "removed_before_update": {"default":false,"title":"Removed Before Update","type":"boolean"},
 "removed_bytes": {"default":0,"minimum":0,"title":"Removed Bytes","type":"integer"},

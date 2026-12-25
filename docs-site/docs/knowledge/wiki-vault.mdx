@@ -41,6 +41,14 @@ When you forget or delete a memory, its article leaves the vault. Row-Bot keeps 
 
 The dialog names all of these before you confirm. **Settings › Memory › Wiki vault** lists the notes and the whole copies, and can delete each one for good.
 
+## When You Remove a Document
+
+Row-Bot moves the vault's copy of the document to `raw/.row-bot-retired` and deletes it after 30 days, also while the vault is off. **Delete the copy now** in [Settings › Storage › Document copies](/docs/settings/storage#removed-documents) does it sooner.
+
+- **A copy you edited stays.** It is yours, and Row-Bot says where it is if you choose **Delete the copy now**.
+- **A vault folder that isn't connected** keeps its copy until it is back. Row-Bot then deletes it there too.
+- **For a document added before version 4.6.0**, Row-Bot can't tell whether you edited the vault's copy, so that copy stays in `raw/.row-bot-retired` until you delete it.
+
 ## Privacy
 
 The vault is local, but it is deliberately easy to open in other software or sync with a third-party folder. Treat the destination as an export boundary. Review it before placing it in cloud storage, a shared repository, or a publishing system.

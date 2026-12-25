@@ -576,6 +576,8 @@ function dateWords(iso: string): string {
 function outcomeNote(plan: StorageFreeUp): string {
   if (plan.outcome === 'in_use')
     return 'Not everything could be deleted: something is using it. Row-Bot tries again by itself.';
+  if (plan.outcome === 'vault_away')
+    return 'The copy in your wiki vault goes as soon as Row-Bot finds the vault’s folder again.';
   if (plan.outcome === 'taken')
     return 'It couldn’t be put back: something else has its place now. It stays set aside.';
   if (plan.outcome === 'gone') return 'It was already gone.';
@@ -789,6 +791,14 @@ function DocumentCopies({
         />
       )}
       {note && <p role="status">{note}</p>}
+      {plan?.edited_in_vault?.length ? (
+        <p role="status">
+          You edited {plan.edited_in_vault.length === 1 ? 'a copy' : 'copies'}{' '}
+          in your wiki vault, so{' '}
+          {plan.edited_in_vault.length === 1 ? 'it stays' : 'they stay'} there:{' '}
+          {plan.edited_in_vault.join(', ')}
+        </p>
+      ) : null}
     </div>
   );
 }

@@ -14,8 +14,6 @@ import {
 export function useDocumentSettings(): {
   documents: SettingsSnapshot['documents'] | undefined;
   mutation: SettingsMutationIO | null;
-  /** Whether the wiki vault, which keeps its own copies, is on. */
-  vault: boolean;
 } {
   const { controller } = useRuntime();
   const state = useClientState('handshake');
@@ -25,7 +23,6 @@ export function useDocumentSettings(): {
     session: string;
     snapshot: SettingsSnapshot;
   } | null>(null);
-  const [vault, setVault] = useState(false);
   // One draft owner per sign-in, as Settings keeps.
   const drafts = useRef({ session, owner: new SettingsDraftOwner() });
   if (drafts.current.session !== session)
@@ -38,12 +35,6 @@ export function useDocumentSettings(): {
         if (!abort.signal.aborted) setLoaded({ session, snapshot });
       },
       // The list and the drop zone work without it; only the model choice waits.
-      () => undefined,
-    );
-    void controller.wikiStatus(undefined, abort.signal).then(
-      (status) => {
-        if (!abort.signal.aborted) setVault(status.enabled);
-      },
       () => undefined,
     );
     return () => abort.abort();
@@ -64,5 +55,5 @@ export function useDocumentSettings(): {
         defaults: snapshot.defaults?.documents,
       }
     : null;
-  return { documents: snapshot?.documents, mutation, vault };
+  return { documents: snapshot?.documents, mutation };
 }
