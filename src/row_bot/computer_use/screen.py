@@ -159,6 +159,8 @@ class Shot:
     shown: tuple[int, int] = (0, 0)
     # What a dialog or a message box in it says (its plain text), for the model to read beside the controls.
     says: str = field(default="", repr=False)
+    # Its plain words that may say who a message goes to, for the card of a send (``CuaResponse.loose``).
+    loose: tuple[tuple[int, str], ...] = field(default=(), repr=False)
     # What the model needs to know about this picture: that it is of the app's menu in front, not of the window asked,
     # or that it was cut from a picture of the window behind.
     note: str = field(default="", repr=False)

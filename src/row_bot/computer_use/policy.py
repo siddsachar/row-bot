@@ -397,10 +397,9 @@ _MAIL_SEND_KEYS = frozenset({
     (frozenset({"ctrl"}), "return"), (frozenset({"cmd"}), "return"), (frozenset({"alt"}), "s"),
     (frozenset({"cmd", "shift"}), "d"),
 })
-_TO_FIELD = re.compile(r"^(?:to|to:|to recipients|recipients?|add recipients|send to)(?:\W|$)", re.IGNORECASE)
 _SUBJECT_FIELD = re.compile(r"^(?:subject|add a subject)(?:\W|$)", re.IGNORECASE)
-_CC_FIELD = re.compile(r"^(?:cc|carbon copy)(?:\W|$)", re.IGNORECASE)
-_BCC_FIELD = re.compile(r"^(?:bcc|blind carbon copy)(?:\W|$)", re.IGNORECASE)
+# A mail site's page: "Inbox (2) - pat@example.test - Gmail", "Mail - Pat Example - Outlook".
+_MAIL_PAGE = re.compile(r"\b(?:gmail|outlook|hotmail|e?-?mail)\b", re.IGNORECASE)
 _MESSAGE_FIELD = re.compile(r"message|body|reply|compose|write|type a|chat", re.IGNORECASE)
 _FIELD_ROLES = frozenset({"edit", "textfield", "textarea", "combobox", "document", "text"})
 # Who it goes to and what it says are what the person says yes to: whole, up to what a card can hold.
@@ -476,6 +475,9 @@ class Consequence:
     subject: str = ""
     message: str = ""
     unread: str = ""
+    # More people get it than the card can name; and the fields that show nobody (Cc, Bcc).
+    more: bool = False
+    nobody: tuple[str, ...] = ()
     # A folder an app is given: the path the picker shows (or its name in quotes), empty when it can't be read.
     folder: str = ""
 
@@ -488,6 +490,8 @@ class Consequence:
                         f" To: {self.to}." if self.to else "",
                         f" Cc: {self.cc}." if self.cc else "",
                         f" Bcc: {self.bcc}." if self.bcc else "",
+                        " There are more recipients that Row-Bot can't read: check the window." if self.more else "",
+                        f" No one shows in {' or '.join(self.nobody)}." if self.nobody else "",
                         f' Subject: "{self.subject}".' if self.subject else "",
                         f' It says: "{self.message}".' if self.message else "",
                         f" Row-Bot couldn't read {self.unread}: check the window." if self.unread else ""])
@@ -807,35 +811,22 @@ def _cut(text: str, most: int) -> str:
     return text[:most - len(note)].rstrip() + note
 
 
-def what_is_sent(app: str, elements: Iterable[Any], *, typed: str = "", field: Control | None = None) -> dict[str, str]:
+def what_is_sent(app: str, elements: Iterable[Any], *, typed: str = "", field: Control | None = None,
+                 title: str = "", texts: Iterable[tuple[int, str]] = ()) -> dict[str, Any]:
     """Who a send goes to, its subject and its words, from the window's own fields (S18): ``to``, ``cc``, ``bcc``,
-    ``subject``, ``message`` and ``unread``, for a :class:`Consequence`. *elements* have ``role``, ``label``, ``value`` and
-    ``bounds`` (x, y, width, height); *typed* is what Row-Bot is about to type, *field* the field it clicked last.
-    A password, code or card field is never read.
+    ``more``, ``nobody``, ``subject``, ``message`` and ``unread``, for a :class:`Consequence`. *elements* and *texts*:
+    as ``recipients.read`` takes them; *typed* is what Row-Bot is about to type, *field* the field it clicked last,
+    *title* the window's. A password, code or card field is never read.
     """
 
+    from row_bot.computer_use import recipients  # It reads fields by this module's rules.
+
+    elements = list(elements)
     fields = [element for element in elements
               if role_of(element.role) in _FIELD_ROLES and not secret_field(element.role, element.label)]
     labelled = [(element, _words(element.label)) for element in fields]
 
-    def inside(outer: Any, inner: Any) -> bool:
-        ox, oy, ow, oh = outer.bounds
-        ix, iy, iw, ih = inner.bounds
-        return inner is not outer and ox <= ix and oy <= iy and ix + iw <= ox + ow and iy + ih <= oy + oh
-
-    def people(name: re.Pattern[str]) -> str:
-        """A field's text, or the names it shows as items inside it (Outlook's recipients)."""
-
-        for element, label in labelled:
-            if name.match(label):
-                found = _words(element.value) or "; ".join(
-                    _words(item.label) for item in elements
-                    if inside(element, item) and _words(item.label) and not secret_field(item.role, item.label))
-                if found:
-                    return found
-        return ""
-
-    to, cc, bcc = people(_TO_FIELD), people(_CC_FIELD), people(_BCC_FIELD)
+    who = recipients.read(elements, texts)
     subject = next((_words(element.value) for element, label in labelled
                     if _SUBJECT_FIELD.match(label) and _words(element.value)), "")
     message = typed.rstrip("\r\n")
@@ -845,12 +836,16 @@ def what_is_sent(app: str, elements: Iterable[Any], *, typed: str = "", field: C
     if not message:
         bodies = [element for element, label in labelled
                   if _MESSAGE_FIELD.search(label) and _words(element.value)
-                  and not any(other.match(label) for other in (_TO_FIELD, _CC_FIELD, _BCC_FIELD, _SUBJECT_FIELD))]
+                  and not _SUBJECT_FIELD.match(label) and not recipients.kind(label)]
         if bodies:
             message = max(bodies, key=lambda element: element.bounds[2] * element.bounds[3]).value
-    unread = [part for part, missing in (("who it goes to", _key(app) in _MAIL_APPS and not to),
+    # A mail, in an app or on a mail site's page: its fields may be folded away.
+    mail = (_key(app) in _MAIL_APPS or who.found
+            or is_browser(app) and bool(_MAIL_PAGE.search(_page_title(app, title))))
+    unread = [part for part, missing in (("who it goes to", mail and not who.to and "To" not in who.nobody),
                                          ("what it says", not _words(message))) if missing]
-    return {"to": _cut(to, _SENT_TO_CHARS), "cc": _cut(cc, _SENT_TO_CHARS), "bcc": _cut(bcc, _SENT_TO_CHARS),
+    return {"to": _cut(who.to, _SENT_TO_CHARS), "cc": _cut(who.cc, _SENT_TO_CHARS),
+            "bcc": _cut(who.bcc, _SENT_TO_CHARS), "more": who.more, "nobody": who.nobody,
             "subject": _cut(subject, _SENT_SUBJECT_CHARS),
             "message": _cut(message, _SENT_MESSAGE_CHARS), "unread": " or ".join(unread)}
 

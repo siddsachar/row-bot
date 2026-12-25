@@ -2060,6 +2060,7 @@ class ComputerUseService:
         with timing.phase("picture"):
             shot = take(current, image, size, elements, scaling,
                         says=response.says if controls else "", revision=_revision_of(response.structured))
+            shot.loose = response.loose if controls else ()
         if controls:
             timing.controls(len(response.elements))
         keep = keep and controls and not (popup and _only_words(shot))
@@ -2488,7 +2489,8 @@ class ComputerUseService:
             consequence = replace(consequence, app=window.asked_as)
             if consequence.kind == "send":  # The card says who it goes to and what it says (S18).
                 consequence = replace(consequence, **policy.what_is_sent(
-                    window.app, shot.elements, typed=text if action == "type" else "", field=field))
+                    window.app, shot.elements, typed=text if action == "type" else "", field=field,
+                    title=_title_of(window), texts=shot.loose))
             elif consequence.kind == "folder":  # The card names the app that gets the folder, and the folder (T21).
                 consequence = replace(consequence, app=self._picker_app(session, window),
                                       **policy.folder_chosen(judged_in[1]))
