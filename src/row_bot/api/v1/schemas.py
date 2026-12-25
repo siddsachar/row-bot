@@ -5212,7 +5212,8 @@ class StorageFreeUp(WireModel):
     deleted_on: str = Field(default="", pattern=r"^(\d{4}-\d{2}-\d{2})?$")
     held: list[StorageHeldItem] = Field(default_factory=list, max_length=2000)
     held_bytes: int = Field(default=0, ge=0)
-    removed: list[StorageRemovedCopy] = Field(default_factory=list, max_length=2000)
+    removed: list[StorageRemovedCopy] = Field(default_factory=list, max_length=500)  # The first to go.
+    removed_count: int = Field(default=0, ge=0)  # All of them.
     removed_bytes: int = Field(default=0, ge=0)
     removed_before_update: bool = False
     outcome: Literal["", "restored", "taken", "gone", "deleted", "in_use", "vault_away"] = ""

@@ -283,7 +283,8 @@ def delete_files(record: Path) -> bool:
     copy_id, place = record.stem, _place(record.stem)
     if place is None or not _there(place):
         return True
-    library = _library()
+    named = _INDEX.fullmatch(copy_id)
+    library = _library((named["removal"] or "") if named else copy_id)
     if library is None or _needed(copy_id, library):
         return False
     if _linked(place):
@@ -292,9 +293,9 @@ def delete_files(record: Path) -> bool:
     if _SOURCE.fullmatch(copy_id):
         # Only names in the folder itself: what the record says never leads out of it.
         listed = (kept_copies.read(record) or {}).get("files")
-        named = listed if isinstance(listed, list) else _own_files(copy_id, place, library)
+        ours = listed if isinstance(listed, list) else _own_files(copy_id, place, library)
         for path in list(place.iterdir()):
-            if path.name in named and path.is_file() and not document_copies._linked(path):
+            if path.name in ours and path.is_file() and not document_copies._linked(path):
                 file_replace.unlink(path)
         with contextlib.suppress(OSError):  # Something that isn't Row-Bot's is in it: that stays.
             place.rmdir()
