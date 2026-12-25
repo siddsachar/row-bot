@@ -10767,6 +10767,7 @@ export type VideoProjectView = {
   "narration"?: string;
   "number": number;
   "on_beat"?: boolean;
+  "own_voice_instead"?: boolean;
   "problem": string;
   "project_id": string;
   "publish"?: VideoPublishKit | null;
@@ -31217,6 +31218,7 @@ const wireSchemas: Record<string, any> = {
 "narration": {"default":"","maxLength":200,"title":"Narration","type":"string"},
 "number": {"minimum":1,"title":"Number","type":"integer"},
 "on_beat": {"default":false,"title":"On Beat","type":"boolean"},
+"own_voice_instead": {"default":false,"title":"Own Voice Instead","type":"boolean"},
 "problem": {"maxLength":400,"title":"Problem","type":"string"},
 "project_id": {"pattern":"^vid-[0-9a-f]{8}$","title":"Project Id","type":"string"},
 "publish": {"anyOf":[{"$ref":"#/$defs/VideoPublishKit"},{"type":"null"}],"default":null},

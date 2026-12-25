@@ -614,10 +614,20 @@ export default function VideoPanel({
                 <>
                   <span>{words.detail}</span>
                   {status === 'failed' && latest && !planned && (
-                    <Button disabled={busy} onClick={make}>
-                      <RotateCcw size={16} aria-hidden />
-                      Try again
-                    </Button>
+                    <div className="video-player-retry">
+                      {view.own_voice_instead && (
+                        <Button
+                          disabled={busy}
+                          onClick={() => void makeWith({ voice: 'own' })}
+                        >
+                          Use Row-Bot’s voice
+                        </Button>
+                      )}
+                      <Button disabled={busy} onClick={make}>
+                        <RotateCcw size={16} aria-hidden />
+                        Try again
+                      </Button>
+                    </div>
                   )}
                 </>
               )}

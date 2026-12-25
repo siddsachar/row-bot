@@ -162,9 +162,12 @@ def test_a_film_that_stops_half_way_keeps_its_paid_lines(chat):
 
 def test_a_film_whose_first_line_is_refused_says_none_was_said(chat):
     chat["eleven"].answers = [(401, "invalid_api_key")]
-    made, _project = _film()
+    made, project = _film()
     assert "refused the key saved" in made and "ElevenLabs said none of its lines" in made and "af_heart" in made
     assert "already made" not in made and "Narrated by" not in made
+    from row_bot import video_projects
+
+    assert video_projects.view(project)["own_voice_instead"] is True
 
 
 def test_a_film_changed_to_row_bots_own_voice_has_one_narrator(chat, monkeypatch):

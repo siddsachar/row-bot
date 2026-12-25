@@ -138,6 +138,9 @@ test('the Video panel asks before a film’s words go to ElevenLabs, and says wh
     // Their earlier yes covers another try, so nothing asks again.
     await expect(again).toBeEnabled();
     await expect(question).toHaveCount(0);
+    await expect(
+      panel.getByRole('button', { name: 'Use Row-Bot’s voice' }),
+    ).toBeVisible();
     await views(
       page,
       info,

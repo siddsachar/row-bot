@@ -718,12 +718,34 @@ it('a film that failed says why and can be tried again', async () => {
       edit: null,
       problem:
         'Your ElevenLabs account doesn’t have enough credits left for this.',
+      own_voice_instead: true,
     }),
   );
   controller.makeVideoProject = vi.fn(async () => view({ status: 'voicing' }));
   expect(await screen.findByText(/enough credits left/)).toBeVisible();
   await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
   expect(controller.makeVideoProject).toHaveBeenCalledWith('vid-1a2b3c4d');
+});
+
+it('a film its cloud voice could not say can use Row-Bot’s own voice in one click', async () => {
+  const { controller } = setup(
+    view({
+      number: 25,
+      latest: 25,
+      status: 'failed',
+      edit: null,
+      problem:
+        'Your ElevenLabs account doesn’t have enough credits left for this.',
+      own_voice_instead: true,
+    }),
+  );
+  controller.makeVideoProject = vi.fn(async () => view({ status: 'voicing' }));
+  await userEvent.click(
+    await screen.findByRole('button', { name: 'Use Row-Bot’s voice' }),
+  );
+  expect(controller.makeVideoProject).toHaveBeenCalledWith('vid-1a2b3c4d', {
+    voice: 'own',
+  });
 });
 
 function dialogue(): VideoProjectView {

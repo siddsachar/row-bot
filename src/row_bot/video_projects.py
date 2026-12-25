@@ -1828,6 +1828,8 @@ def view(project: Project, number: int | None = None) -> dict[str, Any]:
         # What making it would send to the person's cloud voice, for their yes first (5.6); None nothing to ask.
         "voice_ask": (_voice_ask_view(project, version) if _status(version, edit) in {"draft", "failed", "stopped"}
                       else None),
+        # It stopped with lines the cloud voice hasn't said: Row-Bot's own voice can say the film instead.
+        "own_voice_instead": version.status == "failed" and cloud_lines(project, version) is not None,
         # Its look as it's made (C5): its own choices, else its recipe's.
         "recipe": version.recipe,
         "grade": finish.grade,

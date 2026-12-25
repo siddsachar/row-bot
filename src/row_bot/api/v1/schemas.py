@@ -7306,6 +7306,8 @@ class VideoProjectView(WireModel):
     voice: str = Field(default="", max_length=64)
     voice_speed: float = Field(default=0.0, ge=0, le=1.25)
     voice_ask: VideoVoiceAsk | None = None
+    # It stopped with lines the cloud voice hasn't said: Row-Bot's own voice can say the film instead.
+    own_voice_instead: bool = False
     # Its look as it's made (C5): its kind ("" none), and its grade, grain, letterbox and transitions (its own, else
     # its kind's); its footage's colour is matched to one look first.
     recipe: VideoRecipe = ""

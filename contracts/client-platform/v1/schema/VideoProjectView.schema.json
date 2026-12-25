@@ -959,6 +959,11 @@
       "title": "On Beat",
       "type": "boolean"
     },
+    "own_voice_instead": {
+      "default": false,
+      "title": "Own Voice Instead",
+      "type": "boolean"
+    },
     "problem": {
       "maxLength": 400,
       "title": "Problem",
