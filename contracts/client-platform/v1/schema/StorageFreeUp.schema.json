@@ -78,7 +78,7 @@
       "description": "What Row-Bot keeps of a document the person removed, until ``deleted_on`` (\"\" while no clock agrees).",
       "properties": {
         "copy_id": {
-          "pattern": "^([a-f0-9]{32}|vector_store\\.(retired-[a-f0-9]{32}|legacy-backup-\\d{8}T\\d{6})|document_index\\.(retired-\\d{8}T\\d{6}|rebuild-backup-[a-f0-9]{32}))$",
+          "pattern": "^([a-f0-9]{32}|vector_store\\.(retired-[a-f0-9]{32}|legacy-backup-\\d{8}T\\d{6})|document_index\\.(retired-\\d{8}T\\d{6}|rebuild-backup-[a-f0-9]{32})|jobs\\.corrupt-\\d{8}T\\d{6}(-[a-f0-9]{8})?)$",
           "title": "Copy Id",
           "type": "string"
         },

@@ -22007,7 +22007,7 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "description": "What Row-Bot keeps of a document the person removed, until ``deleted_on`` (\"\" while no clock agrees).",
 "properties": {
-"copy_id": {"pattern":"^([a-f0-9]{32}|vector_store\\.(retired-[a-f0-9]{32}|legacy-backup-\\d{8}T\\d{6})|document_index\\.(retired-\\d{8}T\\d{6}|rebuild-backup-[a-f0-9]{32}))$","title":"Copy Id","type":"string"},
+"copy_id": {"pattern":"^([a-f0-9]{32}|vector_store\\.(retired-[a-f0-9]{32}|legacy-backup-\\d{8}T\\d{6})|document_index\\.(retired-\\d{8}T\\d{6}|rebuild-backup-[a-f0-9]{32})|jobs\\.corrupt-\\d{8}T\\d{6}(-[a-f0-9]{8})?)$","title":"Copy Id","type":"string"},
 "deleted_on": {"default":"","pattern":"^(\\d{4}-\\d{2}-\\d{2})?$","title":"Deleted On","type":"string"},
 "size_bytes": {"minimum":0,"title":"Size Bytes","type":"integer"},
 "words": {"maxLength":200,"title":"Words","type":"string"},
@@ -30720,7 +30720,7 @@ const wireSchemas: Record<string, any> = {
 "additionalProperties": false,
 "description": "Delete the copy now: one removed document's, or all of them without an id.",
 "properties": {
-"copy_id": {"anyOf":[{"pattern":"^([a-f0-9]{32}|vector_store\\.(retired-[a-f0-9]{32}|legacy-backup-\\d{8}T\\d{6})|document_index\\.(retired-\\d{8}T\\d{6}|rebuild-backup-[a-f0-9]{32}))$","type":"string"},{"type":"null"}],"default":null,"title":"Copy Id"},
+"copy_id": {"anyOf":[{"pattern":"^([a-f0-9]{32}|vector_store\\.(retired-[a-f0-9]{32}|legacy-backup-\\d{8}T\\d{6})|document_index\\.(retired-\\d{8}T\\d{6}|rebuild-backup-[a-f0-9]{32})|jobs\\.corrupt-\\d{8}T\\d{6}(-[a-f0-9]{8})?)$","type":"string"},{"type":"null"}],"default":null,"title":"Copy Id"},
 },
 "title": "StorageRemovedRequest",
 "type": "object",

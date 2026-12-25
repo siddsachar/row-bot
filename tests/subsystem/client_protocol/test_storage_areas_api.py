@@ -230,6 +230,7 @@ def test_document_processing_copies_are_set_aside_then_put_back_or_deleted(folde
         assert delete_removed({"copy_id": "../../x"}).status_code == 422
         assert delete_removed({"copy_id": recovery.name}, "logs").status_code == 404
         gone = delete_removed({"copy_id": recovery.name})
+        assert gone.status_code == 200, gone.text
         assert gone.json()["outcome"] == "deleted" and gone.json()["removed"] == [] and not recovery.exists()
         assert delete_removed({"copy_id": None}).json()["outcome"] == "gone"
 
@@ -238,3 +239,16 @@ def test_document_processing_copies_are_set_aside_then_put_back_or_deleted(folde
         bad = client.post(f"{STORAGE}/areas/documents/held/put-back", json={"hold_id": "../../x"},
                           headers={**headers, "Idempotency-Key": str(uuid4())})
         assert bad.status_code == 422
+
+
+def test_only_names_row_bot_gives_a_kept_copy_can_be_asked_for():
+    from pydantic import ValidationError
+
+    from row_bot.api.v1.schemas import StorageRemovedRequest
+
+    for name in ("a1" * 16, "jobs.corrupt-20260301T101010", "jobs.corrupt-20260301T101010-0a1b2c3d"):
+        assert StorageRemovedRequest(copy_id=name).copy_id == name
+    for name in ("jobs", "jobs.db", "jobs.corrupt-1", "jobs.corrupt-20260301T101010.db",
+                 "jobs.corrupt-20260301T101010/../jobs"):
+        with pytest.raises(ValidationError):
+            StorageRemovedRequest(copy_id=name)

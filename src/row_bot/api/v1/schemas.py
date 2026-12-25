@@ -5172,7 +5172,8 @@ class StorageView(WireModel):
 StorageCopyKind = Literal["finished", "removed", "interrupted", "recovery"]
 StorageRemovedCopyId = Annotated[str, StringConstraints(pattern=(
     r"^([a-f0-9]{32}|vector_store\.(retired-[a-f0-9]{32}|legacy-backup-\d{8}T\d{6})"
-    r"|document_index\.(retired-\d{8}T\d{6}|rebuild-backup-[a-f0-9]{32}))$"))]
+    r"|document_index\.(retired-\d{8}T\d{6}|rebuild-backup-[a-f0-9]{32})"
+    r"|jobs\.corrupt-\d{8}T\d{6}(-[a-f0-9]{8})?)$"))]
 StorageHoldId = Annotated[str, StringConstraints(
     pattern=r"^\d{8}-(finished|removed|interrupted|recovery)-[A-Za-z0-9_-]{1,200}$")]
 

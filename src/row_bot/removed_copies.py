@@ -12,6 +12,10 @@ isn't finished, while a document in the library reads from it, while the list of
 is an earlier index and there's none in use, and while a link is on the way to it. The wiki vault's own copy of a
 document has a record too, ``vault-<removal>`` (``removed_vault_copies``). One document's index goes with its
 removal; one that couldn't is deleted at the next sweep, for the person already removed that document.
+
+A list of documents that was damaged, which Row-Bot set aside as ``document_ingestion/jobs.corrupt-<time>.db`` before
+it started a new one, can hold the notes of removed documents. It goes the same way, but never while there is no list
+in use, nor while a document is being read.
 """
 from __future__ import annotations
 
@@ -35,9 +39,10 @@ logger = logging.getLogger(__name__)
 _SOURCE = re.compile(r"[a-f0-9]{32}")
 _INDEX = re.compile(r"vector_store\.(?:retired-(?P<removal>[a-f0-9]{32})|legacy-backup-\d{8}T\d{6})"
                     r"|document_index\.(?:retired-\d{8}T\d{6}|rebuild-backup-[a-f0-9]{32})")
+_DAMAGED = re.compile(r"jobs\.corrupt-\d{8}T\d{6}(?:-[a-f0-9]{8})?")  # A file, with ".db" after it.
 _REMOVED_INDEX = re.compile(r".+-([a-f0-9]{32})")
 _STORED_NAME = re.compile(r".+-[a-zA-Z0-9_-]{10}(?:\.[^.]*)?", re.DOTALL)  # document_jobs.collision_safe_stored_name
-_RECORD = re.compile(rf"{_SOURCE.pattern}|{_INDEX.pattern}|{removed_vault_copies.RECORD.pattern}")
+_RECORD = re.compile(rf"{_SOURCE.pattern}|{_INDEX.pattern}|{_DAMAGED.pattern}|{removed_vault_copies.RECORD.pattern}")
 
 
 @dataclass(frozen=True)
@@ -56,6 +61,8 @@ class _Library:
     documents: set[str] = field(default_factory=set)
     sources: set[tuple[str, str]] = field(default_factory=set)  # The last two folders of each saved source.
     vault_copies: dict[str, dict[str, str]] = field(default_factory=dict)  # What each removal set aside in a vault.
+    there: bool = False  # Whether there is a list at all.
+    reading: bool = False  # Whether a document is being read now.
 
 
 @dataclass
@@ -83,6 +90,8 @@ def _record(copy_id: str) -> Path:
 def _place(copy_id: str) -> Path | None:
     if _SOURCE.fullmatch(copy_id):
         return _data() / "document_ingestion" / "retired" / copy_id
+    if _DAMAGED.fullmatch(copy_id):
+        return _data() / "document_ingestion" / f"{copy_id}.db"
     return _data() / copy_id if _INDEX.fullmatch(copy_id) else None
 
 
@@ -103,6 +112,9 @@ def _library(removal_id: str = "") -> _Library | None:
         return found
     try:
         with contextlib.closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=5)) as conn:
+            found.there = True
+            found.reading = conn.execute("SELECT EXISTS(SELECT 1 FROM document_jobs WHERE status IN "
+                                         "('indexing','extracting'))").fetchone()[0] == 1
             for document_id, staged_path in conn.execute("SELECT document_id, staged_path FROM document_records "
                                                           "WHERE ?='' OR document_id=? OR instr(staged_path, ?)",
                                                           (removal_id,) * 3):
@@ -132,7 +144,11 @@ def _of(value: Any) -> dict:
 
 def _needed(copy_id: str, library: _Library) -> bool:
     """Whether something still reads this folder: a removal that isn't finished, or a document in the library. An
-    earlier index is needed until there's one in use: a rebuild cut short left the only one there."""
+    earlier index is needed until there's one in use: a rebuild cut short left the only one there. So is a damaged
+    list, and nothing is taken from beside the list in use while a document is being read."""
+    if _DAMAGED.fullmatch(copy_id):
+        in_use = _data() / "document_ingestion" / "jobs.db"
+        return not library.there or library.reading or os.path.samefile(in_use, in_use.with_name(f"{copy_id}.db"))
     named = _INDEX.fullmatch(copy_id)
     if named and named["removal"] is None:
         from row_bot.document_index import CORPUS_MANIFEST_NAME  # Search's own libraries: only when there is one.
@@ -175,10 +191,14 @@ def _set_aside() -> Iterator[tuple[str, Path]]:
     for path in document_copies._children(_data()):
         if _INDEX.fullmatch(path.name):
             yield path.name, path
+    for path in document_copies._children(_data() / "document_ingestion"):
+        if path.suffix == ".db" and _DAMAGED.fullmatch(path.stem):
+            yield path.stem, path
 
 
 def _date(copy_id: str, place: Path, library: _Library, *, before_update: bool = False) -> None:
-    if (_record(copy_id).exists() or _linked(place) or not place.is_dir() or _needed(copy_id, library)):
+    kind = place.is_file() if _DAMAGED.fullmatch(copy_id) else place.is_dir()
+    if _record(copy_id).exists() or _linked(place) or not kind or _needed(copy_id, library):
         return
     about = _about(copy_id, place, library, before_update=before_update)
     if about is not None:
@@ -300,6 +320,9 @@ def delete_files(record: Path) -> bool:
         with contextlib.suppress(OSError):  # Something that isn't Row-Bot's is in it: that stays.
             place.rmdir()
         return True
+    if _DAMAGED.fullmatch(copy_id):
+        file_replace.unlink(place)
+        return True
     if not document_copies._plain_tree(place):
         logger.warning("A search index set aside stays: it holds a link")
         return False
@@ -351,6 +374,7 @@ def kept() -> list[Copy]:
         if until is None:
             continue
         words = ("Earlier search index" if _INDEX.fullmatch(copy_id)
+                 else "Damaged list of documents" if _DAMAGED.fullmatch(copy_id)
                  else document_copies._shown(name) if isinstance(name, str) and name
                  else "Removed document")
         far = kept_copies.is_far_ahead(held)

@@ -375,6 +375,118 @@ def test_a_remove_all_of_many_documents_is_listed_in_part_and_counted_and_delete
     assert sorted(reads) == sorted(source.parent.name for source in sources), "each looks up its own removal only"
 
 
+def _damaged(service, name: str = "jobs.corrupt-20260301T101010.db") -> Path:
+    """A list of documents that was damaged and set aside, by its name in earlier versions and in this one."""
+    damaged = service.root / name
+    damaged.write_bytes(b"d" * 70)
+    return damaged
+
+
+def test_a_damaged_list_set_aside_goes_30_days_after_the_update(kept):
+    from row_bot import removed_copies, storage_areas
+
+    service, clock, _notes = kept
+    old = [_damaged(service), _damaged(service, "jobs.corrupt-20260301T101010-0a1b2c3d.db")]
+    theirs = [_damaged(service, name) for name in (
+        "jobs.corrupt.db", "my jobs.corrupt-20260301T101010.db", "jobs.corrupt-20260301T101010.db.bak",
+        "jobs.corrupt-20260301T101010-copy.db")]
+    before = (service.root / "jobs.db").read_bytes()
+    os.utime(old[0], (START - 400 * DAY,) * 2)
+    _record(old[0]).parent.rmdir()  # This version hasn't swept yet.
+    _sweep()
+    plan = storage_areas.free_up_plan(storage_areas.DOCUMENTS)
+    assert [(item["words"], item["size_bytes"], item["deleted_on"]) for item in plan["removed"]] == [
+        ("Damaged list of documents", 70, "2027-01-23")] * 2
+    assert plan["removed_before_update"] and storage_areas.size_of(removed_copies.places(), []) == 140
+    own, leave = storage_areas.area("chats").parts()
+    assert set(old) <= set(leave) and service.root in own  # Counted once, in Document copies.
+
+    clock[0] = START + 30 * DAY - 60
+    _sweep()
+    assert all(damaged.is_file() for damaged in old)
+    clock[0] = START + 30 * DAY
+    _sweep()
+    assert not any(damaged.exists() for damaged in old) and removed_copies.kept() == []
+    assert all(file.is_file() for file in theirs)
+    assert (service.root / "jobs.db").read_bytes() == before
+    assert not list(_record(old[0]).parent.iterdir())
+
+
+def test_a_list_this_version_finds_damaged_goes_30_days_after_it_was_set_aside(kept):
+    from row_bot import removed_copies
+    from row_bot.document_jobs import DocumentJobService
+
+    service, clock, _notes = kept
+    for file in service.root.glob("jobs.db*"):
+        file.unlink()
+    (service.root / "jobs.db").write_bytes(b"not a database, with a removed document's notes")
+    DocumentJobService(_data(service))
+    (damaged,) = service.root.glob("jobs.corrupt-*.db")
+    _sweep()
+    (copy,) = removed_copies.kept()
+    assert (copy.copy_id, copy.before_update) == (damaged.stem, False)
+    clock[0] = START + 30 * DAY
+    _sweep()
+    assert not damaged.exists() and (service.root / "jobs.db").is_file()
+
+
+@pytest.mark.parametrize("status", ["indexing", "extracting"])
+def test_a_damaged_list_stays_while_a_document_is_read(kept, status):
+    from row_bot import removed_copies
+
+    service, _clock, _notes = kept
+    damaged = _damaged(service)
+    _sweep()
+    job = _job(service, status)
+    assert removed_copies.delete_now().left == 1 and damaged.is_file()
+    _sweep()
+    assert damaged.is_file()
+    with service._connect() as conn:
+        conn.execute("UPDATE document_jobs SET status='completed' WHERE id=?", (job,))
+        conn.commit()
+    conn.close()
+    _sweep()  # Asked for once: it goes by itself when it can.
+    assert not damaged.exists()
+
+
+@pytest.mark.parametrize("there", ["missing", "unreadable", "the same file"])
+def test_a_damaged_list_stays_while_there_is_no_other(kept, there):
+    from row_bot import removed_copies
+
+    service, clock, _notes = kept
+    damaged, database = _damaged(service), service.root / "jobs.db"
+    _sweep()
+    if there == "the same file":
+        damaged.unlink()
+        os.link(database, damaged)
+    else:
+        os.rename(database, service.root / "away.db")
+        if there == "unreadable":
+            database.write_bytes(b"not a database, for as long as this lasts")
+    clock[0] = START + 40 * DAY
+    _sweep()
+    removed_copies.delete_now()
+    assert damaged.is_file()
+
+
+@pytest.mark.parametrize("where", ["itself", "parent"])
+def test_no_link_to_a_damaged_list_is_followed(kept, tmp_path, where):
+    from row_bot import removed_copies
+
+    service, clock, _notes = kept
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    damaged = _damaged(service)
+    _sweep()
+    moved = damaged if where == "itself" else service.root
+    os.rename(moved, outside / "moved")
+    _plant(moved, outside / "moved")
+    clock[0] = START + 40 * DAY
+    _sweep()
+    removed_copies.delete_now()
+    assert (outside / "moved" if where == "itself" else outside / "moved" / damaged.name).is_file()
+
+
 def test_the_storage_area_counts_what_is_kept(kept):
     from row_bot import removed_copies, storage_areas
 
