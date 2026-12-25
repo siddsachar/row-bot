@@ -297,7 +297,7 @@ export default function DocumentPage({
             <Button
               variant="secondary"
               className="small"
-              onClick={() => ask(`About ${item.name}: `)}
+              onClick={() => ask('', { documents: [item.id] })}
             >
               <MessageSquarePlus size={16} aria-hidden />
               Ask about this

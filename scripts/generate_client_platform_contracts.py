@@ -121,7 +121,7 @@ MODELS = {name: getattr(schemas, name) for name in (
     "DictationCapability", "DictationStart", "DictationIdentity", "DictationHandle", "DictationSnapshot", "DictationResult",
     "TalkStart", "TalkSnapshot", "TalkStarted", "VoiceTicket", "ReadAloudRequest", "RealtimeSnapshot", "RealtimeStart", "DefaultModelSnapshot",
     "FolderGrantClaim", "FolderGrantView", "DeckSetupOptions", "ArtifactSetupOptions", "ArtifactPreview", "ArtifactEditingState", "ArtifactLifecycleState", "WorkspaceInspector", "WorkspaceChanges",
-    "WorkspaceDirectory", "WorkspaceFile", "WorkspaceDiff", "WorkspaceChangeSetPage", "WorkspaceChangeSetFiles", "DraftView", "DraftSave", "AnswerStateView", "AnswerStateChange", "SkillOfferPage", "SkillDraftRequest", "SkillDemoDraftRequest", "SkillTryResult", "VisualPageRequest", "VisualFrameRequest", "VisualFrame", "SurfaceDataRequest", "SurfaceData", "ProductView", "BoardPinRequest", "BoardView", "ProjectDefaults", "ProjectView", "ProjectList", "ProjectCreateRequest", "ProjectUpdateRequest", "ProjectMoveRequest", "ProjectMoveResult", "ProjectDeleteRequest", "ProjectDeleteResult", "ProjectRestoreResult", "ProjectDocument", "ProjectDocumentList", "ProjectDocumentsAddRequest", "ProjectDocumentUpdateRequest", "ParentSteeringView", "ClientQueueView",
+    "WorkspaceDirectory", "WorkspaceFile", "WorkspaceDiff", "WorkspaceChangeSetPage", "WorkspaceChangeSetFiles", "DraftView", "DraftSave", "AnswerStateView", "AnswerStateChange", "SkillOfferPage", "SkillDraftRequest", "SkillDemoDraftRequest", "SkillTryResult", "VisualPageRequest", "VisualFrameRequest", "VisualFrame", "SurfaceDataRequest", "SurfaceData", "ProductView", "BoardPinRequest", "BoardView", "ProjectDefaults", "ProjectView", "ProjectList", "ProjectCreateRequest", "ProjectUpdateRequest", "ProjectMoveRequest", "ProjectMoveResult", "ProjectDeleteRequest", "ProjectDeleteResult", "ProjectRestoreResult", "ProjectDocument", "ProjectDocumentList", "ProjectDocumentsAddRequest", "ProjectDocumentUpdateRequest", "ConversationDocument", "ConversationDocuments", "ConversationDocumentsRequest", "ParentSteeringView", "ClientQueueView",
     "ConversationLinkPage", "Notice", "NoticePage", "NoticeFrame", "LiveFrame")}
 
 # The protocol's WebSockets: path and what it carries. OpenAPI has no WebSocket
@@ -709,6 +709,8 @@ OPERATIONS = (
     ("post", "/projects/{project_id}", "ProjectUpdateRequest", "ProjectView"),
     ("post", "/projects/{project_id}/delete", "ProjectDeleteRequest", "ProjectDeleteResult"),
     ("post", "/projects/{project_id}/restore", None, "ProjectRestoreResult"),
+    ("get", "/conversations/{conversation_id}/documents", None, "ConversationDocuments"),
+    ("post", "/conversations/{conversation_id}/documents", "ConversationDocumentsRequest", "ConversationDocuments"),
     ("get", "/projects/{project_id}/documents", None, "ProjectDocumentList"),
     ("post", "/projects/{project_id}/documents", "ProjectDocumentsAddRequest", "ProjectDocumentList"),
     ("post", "/projects/{project_id}/documents/{document_id}", "ProjectDocumentUpdateRequest", "ProjectDocumentList"),
@@ -1190,6 +1192,10 @@ export const deleteProject = (base: string, proof: SessionProof, project: string
 export const restoreProject = (base: string, proof: SessionProof, project: string, signal?: AbortSignal): Promise<ProjectRestoreResult> =>
   jsonRequest(base, `/projects/${id(project)}/restore`, 'ProjectRestoreResult', proof, 'POST', undefined, undefined, signal);
 /** A project's documents (5.6 P4): list, add from Knowledge, Always include on or off, take one out. */
+export const getConversationDocuments = (base: string, proof: SessionProof, conversation: string, signal?: AbortSignal): Promise<ConversationDocuments> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/documents`, 'ConversationDocuments', proof, 'GET', undefined, undefined, signal);
+export const pointConversationAt = (base: string, proof: SessionProof, conversation: string, body: ConversationDocumentsRequest, signal?: AbortSignal): Promise<ConversationDocuments> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/documents`, 'ConversationDocuments', proof, 'POST', body, undefined, signal);
 export const listProjectDocuments = (base: string, proof: SessionProof, project: string, signal?: AbortSignal): Promise<ProjectDocumentList> =>
   jsonRequest(base, `/projects/${id(project)}/documents`, 'ProjectDocumentList', proof, 'GET', undefined, undefined, signal);
 export const addProjectDocuments = (base: string, proof: SessionProof, project: string, body: ProjectDocumentsAddRequest, signal?: AbortSignal): Promise<ProjectDocumentList> =>

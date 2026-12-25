@@ -1339,6 +1339,11 @@ async def _run_startup_sequence():
     _schedule_local_embedding_prewarm()
     _schedule_background_task(_prewarm_voice_background(), name="row-bot-voice-prewarm")
     _schedule_auto_start_channels(auto_start_channels)
+    try:
+        from row_bot.application.left_sign_ins import clear_replaced_in_background
+        clear_replaced_in_background()
+    except Exception as exc:
+        logger.warning("Replaced app sign-ins were not checked (%s)", type(exc).__name__)
     _app_boot_event("startup_sequence_complete")
     logger.info("%s startup complete", APP_DISPLAY_NAME)
     # Full garbage collections stop every thread while they walk the heap: start-up's objects leave it (P2).

@@ -1193,6 +1193,11 @@ export type ConversationDeleteCommand = {
   "payload": DeletePayload;
   "type": "conversation.delete";
 };
+export type ConversationDocument = {
+  "id": string;
+  "name": string;
+  "state": "ready" | "reading" | "waiting" | "failed";
+};
 export type ConversationExportConversationActionCommand = {
   "client_session_id": string;
   "command_id": string;
@@ -8263,6 +8268,17 @@ export type ConversationComposerQuery = {
   "command_query"?: string;
   "draft"?: string;
 };
+export type ConversationDocuments = {
+  "all": boolean;
+  "conversation_id": string;
+  "items": Array<ConversationDocument>;
+  "limit": number;
+  "schema_version": 1;
+};
+export type ConversationDocumentsRequest = {
+  "all"?: boolean;
+  "document_ids"?: Array<string>;
+};
 export type ConversationLinkPage = {
   "items": Array<ConversationLinkView>;
   "messages"?: number;
@@ -13298,6 +13314,18 @@ const wireDefs: Record<string, any> = {
 "title": "ConversationDeleteCommand",
 "type": "object",
 },
+"ConversationDocument": {
+"additionalProperties": false,
+"description": "A document from Knowledge a chat is pointed at (5.6 H3); its ``documents`` search reads only those.",
+"properties": {
+"id": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Id","type":"string"},
+"name": {"maxLength":256,"title":"Name","type":"string"},
+"state": {"enum":["failed","reading","ready","waiting"],"title":"State","type":"string"},
+},
+"required": ["id","name","state"],
+"title": "ConversationDocument",
+"type": "object",
+},
 "ConversationExportConversationActionCommand": {
 "additionalProperties": false,
 "properties": {
@@ -17545,7 +17573,7 @@ const wireDefs: Record<string, any> = {
 "description": "The live revisions as the window signed in, before any of its screens read.",
 "properties": {
 "revision": {"maximum":9007199254740991,"minimum":0,"title":"Revision","type":"integer"},
-"topics": {"additionalProperties":{"maximum":9007199254740991,"minimum":0,"type":"integer"},"maxProperties":16,"propertyNames":{"enum":["appearance","approvals","conversations","helpers","learning","links","models","monitor","notices","proactive","processes","projects","runs","skill_offers","waits"]},"title":"Topics","type":"object"},
+"topics": {"additionalProperties":{"maximum":9007199254740991,"minimum":0,"type":"integer"},"maxProperties":16,"propertyNames":{"enum":["appearance","approvals","chat_documents","conversations","helpers","learning","links","models","monitor","notices","proactive","processes","projects","runs","skill_offers","waits"]},"title":"Topics","type":"object"},
 },
 "required": ["revision","topics"],
 "title": "LiveBaseline",
@@ -26109,6 +26137,32 @@ const wireSchemas: Record<string, any> = {
 "title": "ConversationComposerQuery",
 "type": "object",
 },
+"ConversationDocument": {
+"$ref": "#/$defs/ConversationDocument",
+},
+"ConversationDocuments": {
+"additionalProperties": false,
+"properties": {
+"all": {"title":"All","type":"boolean"},
+"conversation_id": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Conversation Id","type":"string"},
+"items": {"items":{"$ref":"#/$defs/ConversationDocument"},"maxItems":20,"title":"Items","type":"array"},
+"limit": {"maximum":20,"minimum":1,"title":"Limit","type":"integer"},
+"schema_version": {"const":1,"title":"Schema Version","type":"integer"},
+},
+"required": ["all","conversation_id","items","limit","schema_version"],
+"title": "ConversationDocuments",
+"type": "object",
+},
+"ConversationDocumentsRequest": {
+"additionalProperties": false,
+"description": "Point the chat at exactly these documents, at all of them, or (neither) at none in particular.",
+"properties": {
+"all": {"default":false,"title":"All","type":"boolean"},
+"document_ids": {"items":{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},"maxItems":20,"title":"Document Ids","type":"array"},
+},
+"title": "ConversationDocumentsRequest",
+"type": "object",
+},
 "ConversationLinkPage": {
 "additionalProperties": false,
 "properties": {
@@ -27876,7 +27930,7 @@ const wireSchemas: Record<string, any> = {
 "baseline": {"anyOf":[{"$ref":"#/$defs/LiveBaseline"},{"type":"null"}],"default":null},
 "epoch": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Epoch","type":"string"},
 "revision": {"maximum":9007199254740991,"minimum":0,"title":"Revision","type":"integer"},
-"topics": {"additionalProperties":{"maximum":9007199254740991,"minimum":0,"type":"integer"},"maxProperties":16,"propertyNames":{"enum":["appearance","approvals","conversations","helpers","learning","links","models","monitor","notices","proactive","processes","projects","runs","skill_offers","waits"]},"title":"Topics","type":"object"},
+"topics": {"additionalProperties":{"maximum":9007199254740991,"minimum":0,"type":"integer"},"maxProperties":16,"propertyNames":{"enum":["appearance","approvals","chat_documents","conversations","helpers","learning","links","models","monitor","notices","proactive","processes","projects","runs","skill_offers","waits"]},"title":"Topics","type":"object"},
 },
 "required": ["epoch","revision","topics"],
 "title": "LiveFrame",
@@ -32393,6 +32447,10 @@ export const deleteProject = (base: string, proof: SessionProof, project: string
 export const restoreProject = (base: string, proof: SessionProof, project: string, signal?: AbortSignal): Promise<ProjectRestoreResult> =>
   jsonRequest(base, `/projects/${id(project)}/restore`, 'ProjectRestoreResult', proof, 'POST', undefined, undefined, signal);
 /** A project's documents (5.6 P4): list, add from Knowledge, Always include on or off, take one out. */
+export const getConversationDocuments = (base: string, proof: SessionProof, conversation: string, signal?: AbortSignal): Promise<ConversationDocuments> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/documents`, 'ConversationDocuments', proof, 'GET', undefined, undefined, signal);
+export const pointConversationAt = (base: string, proof: SessionProof, conversation: string, body: ConversationDocumentsRequest, signal?: AbortSignal): Promise<ConversationDocuments> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/documents`, 'ConversationDocuments', proof, 'POST', body, undefined, signal);
 export const listProjectDocuments = (base: string, proof: SessionProof, project: string, signal?: AbortSignal): Promise<ProjectDocumentList> =>
   jsonRequest(base, `/projects/${id(project)}/documents`, 'ProjectDocumentList', proof, 'GET', undefined, undefined, signal);
 export const addProjectDocuments = (base: string, proof: SessionProof, project: string, body: ProjectDocumentsAddRequest, signal?: AbortSignal): Promise<ProjectDocumentList> =>

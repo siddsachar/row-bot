@@ -719,7 +719,7 @@ class DocumentVectorStoreFacade:
         """The nearest chunks. Raises why when the search model fails, or when no saved document could be searched:
         an empty answer always means that a search found nothing.
 
-        *document_ids* limits the search to those documents (a project's, 5.6 P4): the old single index, which
+        *document_ids* limits the search to those documents (a project's or a chat's, 5.6): the old single index, which
         doesn't know its documents' ids, is then left out."""
         from row_bot.documents import get_embedding_model_for_recall
         from row_bot.embedding_providers import LocalEmbeddingUnavailable, SearchModelError, query_failure
@@ -733,9 +733,9 @@ class DocumentVectorStoreFacade:
                 visible_entries.append(entry)
         legacy_searched = document_ids is None and self.legacy_root.exists()
         if document_ids is not None and not visible_entries:
-            # A project's documents with no index to read: say so; never search the others instead.
+            # Chosen documents with no index to read: say so; never search the others instead.
             raise DocumentSearchUnavailable(
-                "document_index_unreadable", "Row-Bot couldn't read the index of this project's documents.")
+                "document_index_unreadable", "Row-Bot couldn't read the index of the documents this chat searches.")
         if not visible_entries and not legacy_searched:
             # An empty library has nothing to search: no embedding model is loaded, or needed (where it isn't
             # downloaded, its error made small models call the tool again and again, L2v).

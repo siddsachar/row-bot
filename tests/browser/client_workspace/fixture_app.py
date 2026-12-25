@@ -6538,7 +6538,12 @@ def p4_document_processing(x_fixture_token: str = Header(default="")) -> dict:
     if knowledge_graph.memory_vector_status()['state'] == 'pending':
         # An earlier run in this server (another project's) left knowledge its
         # generation doesn't cover: bring it current with these fakes, uncounted.
-        knowledge_graph.repair_projections(max_entities=1000)
+        model = knowledge_graph._get_embedding_model
+        knowledge_graph._get_embedding_model = lambda **_kwargs: _processing_fixture['model']
+        try:
+            knowledge_graph.repair_projections(max_entities=1000)
+        finally:
+            knowledge_graph._get_embedding_model = model
         _processing_fixture.update(embeddings=0, source_embeddings=0, embedding_inputs=[])
     connection = knowledge_graph._get_conn()
     try:
@@ -7060,7 +7065,8 @@ def p4_document_removal(x_fixture_token: str = Header(default="")) -> dict:
     job = jobs.create_staging_job(batch, 0, name)
     source = Path(job.staged_path)
     source.parent.mkdir(parents=True, exist_ok=True)
-    content = b'Synthetic document retained after reviewed cleanup.'
+    # Its own bytes too, or a later seed is skipped as a duplicate.
+    content = f'Synthetic document retained after reviewed cleanup {len(_removal_seeds)}.'.encode()
     source.write_bytes(content)
     jobs.complete_staging(job.id, hashlib.sha256(content).hexdigest(), len(content), source)
     jobs.finish_batch_staging(batch)
