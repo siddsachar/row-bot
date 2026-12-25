@@ -64,10 +64,12 @@
 }
 .phone-library-search > .icon-action {
   position: absolute;
+  /* In the middle of the field, which grows with the person's text. */
   inset-block: 0;
   right: 0;
   width: var(--phone-tap);
-  height: 100%;
+  height: var(--phone-tap);
+  margin-block: auto;
   border: 0;
   background: none;
   box-shadow: none;

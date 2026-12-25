@@ -91,6 +91,28 @@ for (const phone of PHONES)
         exact: true,
       });
       await thumbSized(filter);
+      // It's in the search field's middle, also when large text makes that taller.
+      const search = page.getByRole('searchbox', {
+        name: 'Search titles and messages',
+      });
+      const offCentre = async () => {
+        const [button, field] = [
+          (await filter.boundingBox())!,
+          (await search.boundingBox())!,
+        ];
+        return Math.abs(
+          button.y + button.height / 2 - field.y - field.height / 2,
+        );
+      };
+      expect(await offCentre()).toBeLessThanOrEqual(1);
+      await page.evaluate(() =>
+        document.documentElement.style.setProperty('font-size', '175%'),
+      );
+      expect((await search.boundingBox())!.height).toBeGreaterThan(50);
+      expect(await offCentre()).toBeLessThanOrEqual(1);
+      await page.evaluate(() =>
+        document.documentElement.style.removeProperty('font-size'),
+      );
       await filter.tap();
       const menu = page.getByRole('menu');
       await expect(
