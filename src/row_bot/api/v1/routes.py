@@ -1377,8 +1377,10 @@ def _is_sandbox() -> bool:
 
 def _raised_by(exc: BaseException) -> str:
     """What went wrong and where, for the log: the error's type and its last place in Row-Bot, never its message."""
-    while (cause := exc.__cause__ or exc.__context__) is not None:
+    seen = {id(exc)}  # Errors can name each other as cause: stop at the first one met again.
+    while (cause := exc.__cause__ or exc.__context__) is not None and id(cause) not in seen:
         exc = cause
+        seen.add(id(exc))
     places = traceback.extract_tb(exc.__traceback__)
     own = [place for place in places if "row_bot" in Path(place.filename).parts] or places
     return f"{type(exc).__name__} at {Path(own[-1].filename).name}:{own[-1].lineno}" if own else type(exc).__name__

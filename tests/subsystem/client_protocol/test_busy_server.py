@@ -65,6 +65,27 @@ def test_a_server_that_closes_ends_the_wait(server_loop):
         result_from_loop(asyncio.sleep(60), server_loop, waits=2000, each=0.05)
 
 
+def _its_own_cause():
+    error = OSError("own")
+    raise error from error
+
+
+def _each_others_cause():
+    first, second = OSError("first"), KeyError("second")
+    first.__cause__, second.__cause__ = second, first
+    raise first
+
+
+@pytest.mark.parametrize("fails", [_its_own_cause, _each_others_cause])
+def test_errors_that_name_each_other_as_cause_still_get_an_answer(fails, caplog):
+    client, service, _ = client_app()
+    service.list_conversations = lambda *_args: fails()
+    with client, caplog.at_level(logging.WARNING, logger="row_bot.api.v1.routes"):
+        _, headers = bootstrap(client)
+        assert client.get("/api/v1/conversations", headers=headers).status_code == 503
+    assert "dependency_unavailable" in caplog.text
+
+
 def test_an_unexpected_error_names_its_kind_and_place_in_the_log_never_its_words(caplog):
     client, service, _ = client_app()
 
