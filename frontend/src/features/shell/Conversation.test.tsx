@@ -3237,6 +3237,56 @@ it('keeps what was typed while New chat is on its way out of the open chat and m
   expect(mock.drafts.get('conversation-a')?.text).toBe('Old draft');
 });
 
+it.each([
+  ['takes the focus once it has opened', () => {}, true],
+  [
+    'leaves the focus to someone who already pressed something in it',
+    () => fireEvent.pointerDown(document.body),
+    false,
+  ],
+  [
+    'leaves the focus to someone who already moved on with Tab',
+    () => fireEvent.keyDown(document.body, { key: 'Tab' }),
+    false,
+  ],
+] as const)(
+  'a new chat’s message field %s',
+  async (_name, meanwhile, takes) => {
+    idleConversation();
+    mock.intent.mockImplementation(
+      async (_target, _type, _payload, _revision, commandId) => ({
+        command_id: commandId,
+        conversation_id: 'made-1',
+        status: 'completed',
+      }),
+    );
+    mock.selectConversation.mockResolvedValue(undefined);
+    let rendered!: ReturnType<typeof conversation>;
+    await act(async () => {
+      rendered = conversation();
+    });
+    await act(async () =>
+      fireEvent.click(screen.getByRole('button', { name: 'New chat' })),
+    );
+    expect(mock.navigate).toHaveBeenLastCalledWith('/conversations/made-1');
+    await act(async () => meanwhile());
+    // Its own answer comes only now.
+    mock.state.selectedConversationId = 'made-1';
+    mock.state.conversation = {
+      id: 'made-1',
+      title: 'New conversation',
+      revision: '1',
+      pinned: false,
+    };
+    await act(async () =>
+      rendered.rerender(<Conversation onPanel={vi.fn()} />),
+    );
+    const field = screen.getByRole('textbox', { name: 'Message' });
+    if (takes) expect(field).toHaveFocus();
+    else expect(field).not.toHaveFocus();
+  },
+);
+
 it('leaves a draft the open chat read back from the server in that chat when New chat opens another', async () => {
   idleConversation();
   let finish!: () => void;
