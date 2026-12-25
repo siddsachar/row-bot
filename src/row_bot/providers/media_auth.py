@@ -119,6 +119,7 @@ def google_client():
     return register_media_client(
         google_media_client(
             auth.credential,
+            busy_retries=0,
             vertexai=False,
             http_options={
                 "base_url": auth.base_url,
@@ -132,11 +133,14 @@ def google_client():
 def openai_client():
     import openai
 
+    from row_bot.providers.transports.cancellable_http import cancellable_http_client
+    from row_bot.providers.transports.openai_direct import OpenAIRequestStopped
+
     auth = current_media_auth("openai")
     if auth is None:
         raise ValueError("media_auth_unavailable")
     transport = register_media_client(
-        openai.DefaultHttpxClient(trust_env=False, follow_redirects=False)
+        cancellable_http_client(stopped=OpenAIRequestStopped, trust_env=False, follow_redirects=False)
     )
     return register_media_client(
         openai.OpenAI(

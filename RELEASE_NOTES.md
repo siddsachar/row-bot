@@ -314,8 +314,9 @@ once.
 - **Stop ends a picture or video being made** - Stop waited until the provider had finished, for up to minutes, with
   every provider except ChatGPT. It now ends the request, the wait for a video and its download at once, and the watching
   of a video too. A video the provider has already started may still be finished, and charged, there.
-- **Pictures and videos are asked for once** - when OpenAI, Requesty or Gemini Omni was busy, Row-Bot asked for the same
-  picture or video up to four times by itself, and each one may be paid for.
+- **A picture or video is never paid for twice by itself** - when OpenAI, Requesty or Gemini Omni gave no answer, Row-Bot
+  asked for the same picture or video again, up to four times, though it may already have been made. It now asks again
+  only when the provider says it's too busy to begin.
 - **A silent Gemini no longer holds a chat forever** - when nothing arrives for 10 minutes, the reply ends and says so.
   Before, a workflow could wait on a dead connection until someone stopped it.
 - **Stop while a provider is busy** - when a provider is overloaded, Row-Bot waits before it tries again. Stop now ends

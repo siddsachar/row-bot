@@ -358,15 +358,9 @@ def _get_client() -> tuple:
     if meta["route"] != "openai":
         return None, meta["label"], provider
 
-    import openai
-
-    from row_bot.providers.transports.cancellable_http import cancellable_http_client
-    from row_bot.providers.transports.openai_direct import OpenAIRequestStopped
-    # Asked once: each picture may be paid for, and one that got no answer may still be made.
-    client = openai.OpenAI(api_key=api_key, max_retries=0,
-                           http_client=cancellable_http_client(stopped=OpenAIRequestStopped, follow_redirects=True),
-                           **({} if provider == "openai" else {"base_url": meta["base_url"]}))
-    return client, meta["label"], provider
+    from row_bot.providers.transports.openai_direct import openai_media_client
+    address = {} if provider == "openai" else {"base_url": meta["base_url"]}
+    return openai_media_client(api_key, **address), meta["label"], provider
 
 
 def _route(provider_id: str) -> str:
@@ -399,7 +393,8 @@ def _image_b64(item: dict) -> str:
         from row_bot.providers.media import media_request
 
         _validate_generation()
-        response = media_request("GET", str(item["url"]), timeout=_DIRECT_TIMEOUT, follow_redirects=True)
+        response = media_request("GET", str(item["url"]), timeout=_DIRECT_TIMEOUT, follow_redirects=True,
+                                 limit=16 * 1024 * 1024 if _strict_output.get() is not None else None)
         response.raise_for_status()
         return base64.b64encode(response.content).decode("ascii")
     return ""
@@ -936,8 +931,6 @@ def _openai_image(client, provider_id: str, label: str, model: str, prompt: str,
         b64_str = image_data.b64_json
     elif hasattr(image_data, "url") and image_data.url:
         b64_str = _image_b64({"url": image_data.url})
-        if _strict_output.get() is not None and len(b64_str) > 4 * math.ceil(16 * 1024 * 1024 / 3):
-            raise ValueError("generated_media_too_large")
     else:
         return f"Image {verb} returned no image data."
     revised_prompt = getattr(image_data, "revised_prompt", None)

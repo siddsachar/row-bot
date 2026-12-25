@@ -110,12 +110,23 @@ def media_api_key(provider_id: str) -> str:
         return ""
 
 
-def media_request(method: str, url: str, **kwargs: Any) -> Any:
-    """``httpx.request`` for a picture or video, which Stop ends at once."""
+def media_request(method: str, url: str, *, limit: int | None = None, **kwargs: Any) -> Any:
+    """``httpx.request`` for a picture or video, which Stop ends at once. With a *limit*, reading an answer larger than
+    that many bytes stops there."""
+    import httpx
+
     from row_bot.providers.transports.cancellable_http import cancellable_http_client
 
     with cancellable_http_client() as client:
-        return client.request(method, url, **kwargs)
+        if limit is None:
+            return client.request(method, url, **kwargs)
+        with client.stream(method, url, **kwargs) as response:
+            content = bytearray()
+            for part in response.iter_bytes():
+                content += part
+                if len(content) > limit:
+                    raise ValueError("generated_media_too_large")
+            return httpx.Response(response.status_code, content=bytes(content), request=response.request)
 
 
 def bills_per_call(surface: str, selection: str) -> bool:

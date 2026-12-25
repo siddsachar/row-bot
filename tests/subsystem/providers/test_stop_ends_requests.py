@@ -318,7 +318,7 @@ def test_a_gemini_request_left_silent_ends_and_is_not_sent_again(reply, monkeypa
     with fake_provider_http([reply]) as server:
         model = FAMILIES["google"].build(server.url, monkeypatch)
 
-        with pytest.raises((google_gemini.GoogleTimeout, httpx.ReadTimeout), match="timed out"):
+        with pytest.raises((google_gemini.GoogleUnanswered, httpx.ReadTimeout), match="timed out"):
             list(model.stream(PROMPT))
 
         assert len(server.seen) == 1

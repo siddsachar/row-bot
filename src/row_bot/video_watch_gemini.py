@@ -63,7 +63,7 @@ def _client() -> Any:
     key = media_api_key("google")
     if not key:
         raise NativeError("the Google key isn't connected")
-    return google_media_client(key, http_options={"timeout": REQUEST_MS})
+    return google_media_client(key, busy_retries=1, http_options={"timeout": REQUEST_MS})
 
 
 def _refused(exc: Exception, *, link: bool = False) -> Exception:

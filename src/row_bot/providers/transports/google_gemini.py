@@ -10,15 +10,16 @@ import httpx
 from pydantic import model_validator
 
 from row_bot.providers.tool_schema import gemini_tools
-from row_bot.providers.transports.cancellable_http import cancellable_http_client, stop_ends_retry_waits
+from row_bot.providers.transports.cancellable_http import BUSY_STATUSES, cancellable_http_client, stop_ends_retry_waits
 
 # Google's SDK gives its requests no limit, so one on a dead connection would never end. A model may think for minutes
 # before it answers: the limit is on silence, not on the answer, as OpenAI's and Anthropic's SDKs have it.
 GOOGLE_TIMEOUT = httpx.Timeout(600, connect=5.0)
 
 
-class GoogleTimeout(TimeoutError):
-    """Google sent nothing for as long as ``GOOGLE_TIMEOUT`` allows. Google's SDK doesn't ask again after it."""
+class GoogleUnanswered(ConnectionError):
+    """Google got a request and sent no answer: nothing for as long as ``GOOGLE_TIMEOUT`` allows, or the connection was
+    lost. Google's SDK doesn't ask again after it."""
 
 
 @lru_cache(maxsize=4)
@@ -53,18 +54,24 @@ def _limit_silence(request: httpx.Request) -> None:
 def google_http_client(**kwargs: Any) -> httpx.Client:
     """The HTTP client for a Google SDK client (its ``http_options`` take it as ``httpx_client``): Stop ends its
     requests at once, and one Google leaves silent ends after ``GOOGLE_TIMEOUT``."""
-    return cancellable_http_client(unanswered=GoogleTimeout, **{
+    return cancellable_http_client(unanswered=GoogleUnanswered, **{
         "follow_redirects": True, "timeout": GOOGLE_TIMEOUT, "event_hooks": {"request": [_limit_silence]}, **kwargs})
 
 
-def google_media_client(api_key: str, *, http_options: Mapping[str, Any] | None = None, **kwargs: Any) -> Any:
-    """Google's SDK client for pictures and videos. It asks once: each answer may be paid for."""
+def google_media_client(api_key: str, *, http_options: Mapping[str, Any] | None = None, busy_retries: int = 3,
+                        **kwargs: Any) -> Any:
+    """Google's SDK client for pictures and videos. Each answer may be paid for, so it asks once; only an interaction
+    (Gemini Omni, watching a video) Google was too busy for is asked for again, up to *busy_retries* times."""
     from google import genai
+    from google.genai._gaos.utils import retries
 
+    stop_ends_retry_waits(retries)
     client = genai.Client(api_key=api_key, http_options={
         "httpx_client": google_http_client(), "retry_options": {"attempts": 1}, **(http_options or {})}, **kwargs)
-    # The SDK's interactions read ``attempts`` as tries after the first, and its constructor makes 0 a 1.
-    client._api_client._http_options.retry_options.attempts = 0
+    # The SDK's other calls took ``attempts`` above as all their tries. Its interactions read these later, and
+    # ``attempts`` as the tries after the first.
+    options = client._api_client._http_options.retry_options
+    options.attempts, options.http_status_codes = busy_retries, list(BUSY_STATUSES)
     return client
 
 

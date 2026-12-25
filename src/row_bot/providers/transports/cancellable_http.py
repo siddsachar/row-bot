@@ -40,6 +40,10 @@ from row_bot.cancellation import current_cancellation_scope
 # One connection per request: a request's socket is its own.
 ONE_REQUEST_PER_CONNECTION = httpx.Limits(max_keepalive_connections=0)
 _CONNECTED = (".connect_tcp.complete", ".start_tls.complete")
+# What a busy provider answers: it did no work, so asking again costs nothing.
+BUSY_STATUSES = (429, 503)
+# Failures before the provider had any of the request: trying again asks it for the first time.
+_NEVER_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.UnsupportedProtocol, httpx.ProxyError)
 _ENDED = (".response_closed.started", ".connect_tcp.failed", ".start_tls.failed")
 
 
@@ -180,8 +184,10 @@ class _StoppableClient(httpx.Client):
             return super().send(request, **kwargs)
         except Exception as error:
             _raise_if_stopped(self._stopped, error)
-            if self._unanswered is not None and isinstance(error, httpx.ReadTimeout):
-                raise self._unanswered("The provider sent no answer: the request timed out.") from error
+            if self._unanswered is not None and isinstance(error, httpx.TransportError) and not isinstance(
+                    error, _NEVER_SENT):
+                why = "the request timed out." if isinstance(error, httpx.TimeoutException) else str(error)
+                raise self._unanswered(f"The provider sent no answer: {why}") from error
             raise
 
 
@@ -232,9 +238,9 @@ def cancellable_http_client(*, stopped: type[RequestStopped] = RequestStopped,
     """An ``httpx.Client`` whose requests Stop ends at once (see the module docstring).
 
     ``stopped`` is the error a stopped request raises: an SDK's own subclass of ``RequestStopped``, so the SDK
-    doesn't retry it. ``unanswered`` is the error for a request that was sent and got no answer in time, for an SDK
-    that would send it again: the provider may still be working on it, and charge for each. A caller's event hooks
-    run first.
+    doesn't retry it. ``unanswered`` is the error for a request that was sent and got no answer, in time or because
+    the connection was lost, for an SDK that would send it again: the provider may still be working on it, and charge
+    for each. A caller's event hooks run first.
     """
     return _StoppableClient(stopped=stopped, unanswered=unanswered,
                             **_client_kwargs(kwargs, asynchronous=False, stopped=stopped))

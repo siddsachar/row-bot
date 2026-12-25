@@ -50,6 +50,11 @@ class Reply:
     retry_after: int | None = None
 
 
+@dataclass(frozen=True)
+class HangUp:
+    """Reads the request and closes the connection without an answer."""
+
+
 HOLD = Hold()
 
 
@@ -75,7 +80,7 @@ class SeenRequest:
 
 
 class FakeProviderServer:
-    def __init__(self, replies: Sequence[Hold | Reply], *, tls: bool = False) -> None:
+    def __init__(self, replies: Sequence[Hold | Reply | HangUp], *, tls: bool = False) -> None:
         if not replies:
             raise ValueError("a reply script needs at least one reply")
         self._replies = list(replies)
@@ -111,7 +116,7 @@ class FakeProviderServer:
             raise AssertionError(f"request {index} was never held")
         return request
 
-    def answer_with(self, replies: Sequence[Hold | Reply]) -> None:
+    def answer_with(self, replies: Sequence[Hold | Reply | HangUp]) -> None:
         """A new script, for replies that name this server's own address."""
         self._replies = list(replies)
 
@@ -171,6 +176,8 @@ class FakeProviderServer:
                     self.seen.append(request)
                     self._arrived.notify_all()
                 try:
+                    if isinstance(reply, HangUp):
+                        return
                     if isinstance(reply, Reply):
                         connection.sendall(_complete(reply))
                         if reply.keep_alive:
@@ -270,7 +277,7 @@ def _tls_contexts() -> tuple[ssl.SSLContext, ssl.SSLContext]:
 
 
 @contextmanager
-def fake_provider_http(replies: Sequence[Hold | Reply], *, tls: bool = False) -> Iterator[FakeProviderServer]:
+def fake_provider_http(replies: Sequence[Hold | Reply | HangUp], *, tls: bool = False) -> Iterator[FakeProviderServer]:
     server = FakeProviderServer(replies, tls=tls)
     server.start()
     try:
