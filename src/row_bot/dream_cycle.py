@@ -33,7 +33,6 @@ import bisect
 import difflib
 import hashlib
 import json
-import logging
 import pathlib
 import re
 import sys
@@ -43,9 +42,10 @@ from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 
 from row_bot.data_paths import get_row_bot_data_dir
-from row_bot import project_memory
+from row_bot import memory_backups, memory_traces, project_memory
+from row_bot.log_redaction import memory_logger, where_failed
 
-logger = logging.getLogger(__name__)
+logger = memory_logger(__name__)
 
 # ── Configuration ────────────────────────────────────────────────────────────
 
@@ -130,9 +130,10 @@ def _save_journal(entries: list[dict]) -> None:
 
 
 def _append_journal(entry: dict) -> None:
-    journal = _load_journal()
-    journal.append(entry)
-    _save_journal(journal)
+    with memory_traces.LOCK:
+        journal = _load_journal()
+        journal.append(entry)
+        _save_journal(journal)
 
 
 def get_journal(limit: int = 10) -> list[dict]:
@@ -653,19 +654,17 @@ def _settle_pairs(pairs: list[tuple[dict, dict, float]], summary: dict, status) 
                 if result:
                     result["score"] = round(similarity, 4)
                     summary["merges"].append(result)
-                    status(f"Merged: '{result['duplicate_subject']}' → "
-                           f"'{result['survivor_subject']}' ({similarity:.2f})")
+                    status(f"Merged {result['duplicate_id']} into {result['survivor_id']} ({similarity:.2f})")
             elif decision == "replaces" and not lesson:
                 result = _supersede(older, newer, similarity)
                 if result:
                     summary["superseded"].append(result)
-                    status(f"Replaced: '{result['old_subject']}' by a newer memory "
-                           f"'{result['new_subject']}' ({similarity:.2f})")
+                    status(f"Replaced {result['old_id']} by the newer {result['new_id']} ({similarity:.2f})")
             else:
                 # "different" — or "replaces" for a lesson, which is never superseded.
                 _record_rejection("merge", _pair_key(older["id"], newer["id"]), _pair_evidence(older, newer))
         except Exception as exc:
-            summary["errors"].append(f"Compare error: {exc}")
+            summary["errors"].append(f"Compare error: {where_failed(exc)}")
 
 
 def _merge_prompt(entity_a: dict, entity_b: dict) -> tuple[str, dict, dict]:
@@ -1045,8 +1044,8 @@ def _validate_enrichment(
         pattern = _name_pattern(name)
         if pattern.search(enriched_lower) and not pattern.search(sources):
             logger.info(
-                "Dream enrich REJECTED for '%s': names '%s', which the evidence does not",
-                entity.get("subject", ""), name,
+                "Dream enrich REJECTED for %s: it names something the evidence does not",
+                entity["id"],
             )
             return False
     return True
@@ -1124,8 +1123,8 @@ def _enrich_entity(
     # Identity check: reject if the LLM returned the exact same text
     if enriched.strip() == old_desc.strip():
         logger.info(
-            "Dream enrich skipped identity (no change): '%s' (%d chars)",
-            entity.get("subject", ""), len(old_desc),
+            "Dream enrich skipped identity (no change): %s (%d chars)",
+            entity["id"], len(old_desc),
         )
         turned_down()
         return None
@@ -1165,9 +1164,8 @@ def _enrich_entity(
 
     if ungrounded:
         logger.warning(
-            "Dream enrich rejected for '%s': %d ungrounded sentence(s): %s",
-            entity.get("subject", ""), len(ungrounded),
-            "; ".join(ungrounded[:3]),
+            "Dream enrich rejected for %s: %d ungrounded sentence(s)",
+            entity["id"], len(ungrounded),
         )
         turned_down()
         return None
@@ -1241,14 +1239,14 @@ def _find_cooccurring_pairs(entities: list[dict], conversations: _Conversations)
         _same_type = ea.get("entity_type") == eb.get("entity_type")
         if _same_type and _subj_b and len(_subj_b) > 2 and _re.search(r"\b" + _re.escape(_subj_b) + r"\b", _desc_a):
             logger.info(
-                "Dream skip infer (probable duplicate): '%s' description mentions '%s'",
-                ea.get("subject", ""), eb.get("subject", ""),
+                "Dream skip infer (probable duplicate): %s's description mentions %s",
+                ea["id"], eb["id"],
             )
             continue
         if _same_type and _subj_a and len(_subj_a) > 2 and _re.search(r"\b" + _re.escape(_subj_a) + r"\b", _desc_b):
             logger.info(
-                "Dream skip infer (probable duplicate): '%s' description mentions '%s'",
-                eb.get("subject", ""), ea.get("subject", ""),
+                "Dream skip infer (probable duplicate): %s's description mentions %s",
+                eb["id"], ea["id"],
             )
             continue
 
@@ -1322,8 +1320,8 @@ def _infer_relation(entity_a: dict, entity_b: dict, excerpt: str,
     if _subj_a_low and _subj_b_low and len(_subj_a_low) > 2 and len(_subj_b_low) > 2:
         if _subj_a_low in _subj_b_low or _subj_b_low in _subj_a_low:
             logger.info(
-                "Dream infer rejected tautology: '%s' ↔ '%s' (substring match)",
-                entity_a.get("subject", ""), entity_b.get("subject", ""),
+                "Dream infer rejected tautology: %s ↔ %s (substring match)",
+                entity_a["id"], entity_b["id"],
             )
             return None
 
@@ -1363,7 +1361,7 @@ def _infer_relation(entity_a: dict, entity_b: dict, excerpt: str,
     if rel_type in _BANNED_TYPES:
         logger.info(
             "Dream infer rejected vague type '%s' for %s → %s",
-            rel_type, entity_a.get("subject", ""), entity_b.get("subject", ""),
+            rel_type, entity_a["id"], entity_b["id"],
         )
         turned_down()
         return None
@@ -1379,7 +1377,7 @@ def _infer_relation(entity_a: dict, entity_b: dict, excerpt: str,
     if final_confidence < 0.80:
         logger.info(
             "Dream infer rejected low confidence (%.2f) for %s → %s",
-            final_confidence, entity_a.get("subject", ""), entity_b.get("subject", ""),
+            final_confidence, entity_a["id"], entity_b["id"],
         )
         turned_down()
         return None
@@ -1673,7 +1671,7 @@ def _run_insights_phase(cycle_id: str, on_status=None) -> dict:
     try:
         snapshot = _collect_system_snapshot()
     except Exception as exc:
-        result["errors"].append(f"Snapshot collection failed: {exc}")
+        result["errors"].append(f"Snapshot collection failed: {where_failed(exc)}")
         return result
 
     # Get assistant name for prompt
@@ -1701,7 +1699,7 @@ def _run_insights_phase(cycle_id: str, on_status=None) -> dict:
     try:
         raw = _llm_call(prompt, answer=_insights_answer(), max_tokens=_INSIGHTS_MAX_TOKENS)
     except Exception as exc:
-        result["errors"].append(f"Insights LLM call failed: {exc}")
+        result["errors"].append(f"Insights LLM call failed: {where_failed(exc)}")
         return result
 
     # Parse JSON array
@@ -1721,7 +1719,7 @@ def _run_insights_phase(cycle_id: str, on_status=None) -> dict:
             items = []
     except (json.JSONDecodeError, TypeError) as exc:
         logger.warning("Dream insights: failed to parse LLM response: %s", exc)
-        result["errors"].append(f"JSON parse error: {exc}")
+        result["errors"].append(f"JSON parse error: {where_failed(exc)}")
         return result
 
     # Store each insight, with the model in use: it may stop applying (B124).
@@ -1750,7 +1748,7 @@ def _run_insights_phase(cycle_id: str, on_status=None) -> dict:
                     result["insights_added"] += 1
                 _status(f"Insight: [{added['category']}] {added['title']}")
         except Exception as exc:
-            result["errors"].append(f"Insight store error: {exc}")
+            result["errors"].append(f"Insight store error: {where_failed(exc)}")
 
     _remember_insights_evidence(evidence)
     _prune_insights(insights, _status)
@@ -1853,7 +1851,9 @@ def run_dream_cycle(on_status=None) -> dict:
     """
     _dreaming.set()
     try:
-        return _run_dream_cycle(on_status)
+        # What it merged goes into its journal before the clean-up looks for memories that are gone.
+        with memory_traces.together():
+            return _run_dream_cycle(on_status)
     finally:
         _dreaming.clear()
 
@@ -1875,7 +1875,7 @@ def _prepare_tomorrow(summary: dict, status) -> None:
         prepared = overnight.prepare_tomorrow(should_stop=_person_back)
     except Exception as exc:
         logger.warning("Overnight preparation failed", exc_info=True)
-        summary["errors"].append(f"Preparing tomorrow: {type(exc).__name__}")
+        summary["errors"].append(f"Preparing tomorrow: {where_failed(exc)}")
         return
     summary["prepared"] = prepared
     if prepared:
@@ -1887,14 +1887,15 @@ def _with_prepared(summary: dict) -> None:
         summary["summary"] += f"; prepared {summary['prepared']} for tomorrow"
 
 
-BACKUP_NAME = "memory.db.pre-dream-whole-graph"
+BACKUP_NAME = memory_backups.WHOLE_GRAPH
 
 
 def _backup_before_first_whole_graph_cycle(cfg: dict) -> bool:
     """Copy memory.db once, before the first cycle that compares the whole graph (5.3.4) changes anything.
 
     That first night may merge or replace up to a night's pairs of memories saved long before; the copy is
-    how they come back. Taken with SQLite's own backup, so a write in progress can't tear it. False when the
+    how they come back, for 30 days; no other is made once it is gone. Taken with SQLite's own backup, so a
+    write in progress can't tear it. False when the
     copy failed: the cycle then waits for another night.
     """
     import sqlite3
@@ -1913,6 +1914,7 @@ def _backup_before_first_whole_graph_cycle(cfg: dict) -> bool:
             finally:
                 copy.close()
                 source.close()
+            memory_backups.write_date(target)
         cfg["whole_graph_backup"] = target.name
         _save_config(cfg)
         logger.info("Dream Cycle: memory backed up to %s before the first whole-graph cycle", target.name)
@@ -2014,11 +2016,11 @@ def _run_dream_cycle(on_status=None) -> dict:
                 if result:
                     summary["enrichments"].append(result)
                     _status(
-                        f"Enriched: '{result['subject']}' "
+                        f"Enriched {result['entity_id']} "
                         f"({result['old_length']} → {result['new_length']} chars)"
                     )
             except Exception as exc:
-                summary["errors"].append(f"Enrich error: {exc}")
+                summary["errors"].append(f"Enrich error: {where_failed(exc)}")
 
         # ── OP3: Confidence decay on stale inferences ────────────────
         _status("Phase 3: Decaying stale inferences…")
@@ -2032,7 +2034,7 @@ def _run_dream_cycle(on_status=None) -> dict:
                     f"pruned {len(summary['pruned'])}"
                 )
         except Exception as exc:
-            summary["errors"].append(f"Decay error: {exc}")
+            summary["errors"].append(f"Decay error: {where_failed(exc)}")
 
         # ── OP4: Relationship inference ──────────────────────────────
         _status("Phase 4: Inferring relationships…")
@@ -2049,15 +2051,13 @@ def _run_dream_cycle(on_status=None) -> dict:
                 if result:
                     summary["inferred_relations"].append(result)
                     _status(
-                        f"Inferred: '{result['source_subject']}' "
-                        f"--[{result['relation_type']}]--> "
-                        f"'{result['target_subject']}' "
+                        f"Inferred: {result['source_id']} → {result['target_id']} "
                         f"(conf={result['confidence']:.2f}, "
                         f"co_occ={result.get('co_occurrences', '?')})"
                     )
                 # A pair the model turned down is remembered with its evidence (_infer_relation).
             except Exception as exc:
-                summary["errors"].append(f"Infer error: {exc}")
+                summary["errors"].append(f"Infer error: {where_failed(exc)}")
 
         # ── OP5: Insights analysis ───────────────────────────────────
         try:
@@ -2066,7 +2066,7 @@ def _run_dream_cycle(on_status=None) -> dict:
             if insights_result.get("errors"):
                 summary["errors"].extend(insights_result["errors"])
         except Exception as exc:
-            summary["errors"].append(f"Insights error: {exc}")
+            summary["errors"].append(f"Insights error: {where_failed(exc)}")
 
     try:
         projection = kg.repair_projections(max_entities=1000, cancelled=_dream_stop.is_set)

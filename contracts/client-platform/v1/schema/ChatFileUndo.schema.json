@@ -1,0 +1,15 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "hold_id": {
+      "pattern": "^del-[0-9a-f]{12}$",
+      "title": "Hold Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "hold_id"
+  ],
+  "title": "ChatFileUndo",
+  "type": "object"
+}

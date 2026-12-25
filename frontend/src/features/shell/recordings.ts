@@ -16,6 +16,10 @@ export type RecordingIo = {
   ) => Promise<RecordingPage>;
   /** Stop it; its video is saved to the conversation. No approval. */
   stop: (recordingId: string) => Promise<RecordingView>;
+  /** Try again to save a video that couldn't be saved to its chat and was kept. */
+  save: (recordingId: string) => Promise<RecordingView>;
+  /** Show a kept video in its folder: on Row-Bot's own computer only. */
+  reveal: (recordingId: string) => Promise<{ status: string } | undefined>;
 };
 
 export const RecordingIoContext = createContext<RecordingIo | null>(null);
@@ -35,6 +39,8 @@ export type RecordingFeedState = {
   items: RecordingView[];
   loaded: boolean;
   error: boolean;
+  /** This device is Row-Bot's own computer: a kept video's folder can be opened. */
+  here: boolean;
   /** When the items were read (client clock), for the running time between reads. */
   readAt: number;
 };
@@ -43,11 +49,17 @@ const EMPTY: RecordingFeedState = {
   items: [],
   loaded: false,
   error: false,
+  here: false,
   readAt: 0,
 };
 
 export function recordingLive(view: RecordingView) {
   return view.status === 'recording' || view.status === 'saving';
+}
+
+/** Its video couldn't be saved to the chat and is kept on Row-Bot's computer (5.6). */
+export function recordingKept(view: RecordingView) {
+  return view.status === 'failed' && Boolean(view.kept_in);
 }
 
 function pageVisible() {
@@ -155,6 +167,7 @@ class RecordingFeed {
         items: page.items,
         loaded: true,
         error: false,
+        here: page.on_this_computer,
         readAt: Date.now(),
       });
     } catch {
@@ -292,7 +305,19 @@ const PROBLEM: Record<RecordingView['problem'], string> = {
   nothing_recorded: 'Nothing was recorded.',
   too_large: 'The video was too large to keep in the chat.',
   not_saved: "The video couldn't be saved.",
+  deleted: 'Deleted',
 };
+
+/** Where a video that isn't in the chat is, and what to expect of it. */
+export function keptWords(view: RecordingView, here: boolean) {
+  return [
+    `It's kept on ${here ? 'this' : "Row-Bot's"} computer, in ${view.kept_in} (${sizeWords(view.kept_bytes)}).`,
+    // Row-Bot closed while it recorded: the end of the file was never written.
+    view.stopped_by === 'quit' ? 'It may be cut short and not play.' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
 
 /** Its state in words, with a tone: "Recording · 0:42", "Saving the video…", "0:42 · 3.1 MB". */
 export function recordingStatus(
@@ -322,7 +347,10 @@ export function recordingStatus(
       };
     default:
       return {
-        tone: view.problem === 'nothing_recorded' ? 'neutral' : 'danger',
+        tone:
+          view.problem === 'nothing_recorded' || view.problem === 'deleted'
+            ? 'neutral'
+            : 'danger',
         label: PROBLEM[view.problem] || "The video couldn't be saved.",
         pulse: false,
       };

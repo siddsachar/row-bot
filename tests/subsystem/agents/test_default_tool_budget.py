@@ -48,7 +48,9 @@ pytestmark = pytest.mark.subsystem
 # language argument and one sentence) while YouTube is on, and youtube_transcript (on demand) is gone.
 # Lowered to 34,621 (23 Dec 2026, tools audit WP3d a), -129: weather, row_bot_proposal and search_conversations with no
 # query replaced six tools (on demand, so tool_search's catalog names four fewer).
-BUDGET = 34_621
+# Raised to 34,626 (24 Dec 2026, 5.6), +5: tool_search's catalog names media_delete (deleting a chat's file, on
+# demand).
+BUDGET = 34_626
 SNAPSHOT = Path(__file__).resolve().parents[2] / "snapshots" / "tools" / "plain_chat_tool_set.txt"
 # The same chat with a code folder (23 Dec 2026, 5.6, tools audit WP7): its Git and sandbox steps are on demand,
 # and developer_preview_patch and developer_git_status became developer_apply_patch's dry run and

@@ -54,7 +54,7 @@ Row-Bot never types a password, one-time code or card number: it asks you to typ
 With computer use set up, Row-Bot can record your main screen to a video when you ask. It asks first ("Record your screen?"): the recording shows everything on the screen, including other apps and notifications. The conversation shows **Recording · 0:42** with **Stop**; the video (MP4) is saved to the conversation's files and shows there with a player. It stops when you or Row-Bot stop it, at its time limit (5 minutes unless asked otherwise, at most 60), before it gets too large for the chat, when the conversation is deleted, and when Row-Bot quits.
 
 - On Windows, Cua Driver records video with ffmpeg. Row-Bot uses the one on this computer, or asks on the same card to download it first (about 30 MB, from PyPI; see [ffmpeg](/docs/chat/tools-approvals-and-terminal#ffmpeg)). On macOS it needs macOS 15 or later and Screen Recording permission.
-- The recording runs in a Cua session of its own, into a private folder in Row-Bot's data; the folder (including Cua's per-step pictures) is removed once the video is saved.
+- The recording runs in a Cua session of its own, into a private folder in Row-Bot's data; the folder (including Cua's per-step pictures) is removed once the video is saved. A video that couldn't be saved is [kept](/docs/chat/tools-approvals-and-terminal), without those pictures, and its card says where.
 - Without computer use set up, Row-Bot says that recording the screen needs it and how to set it up. Its own browser can be recorded without it (see [Tools, Approvals And Background Work](/docs/chat/tools-approvals-and-terminal)).
 
 ## Privacy And Cua Telemetry

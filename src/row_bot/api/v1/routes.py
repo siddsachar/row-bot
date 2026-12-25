@@ -1202,6 +1202,11 @@ _STATUS.update(
         "process_policy_denied": 403,
         "process_unavailable": 404,
         "recording_unavailable": 404,
+        "recording_not_kept": 409,
+        "recording_no_room": 507,
+        "recording_cut_short": 409,
+        "recording_too_large": 413,
+        "recording_not_saved": 409,
         "local_address_unavailable": 404,
         "video_edit_unavailable": 404,
         "video_project_unavailable": 404,
@@ -5517,7 +5522,7 @@ def create_router(
         security.consume_nonce(current, "integrations:plan:" + body.item_id, body.digest, body.digest,
             body.consent_token, str(body.plan_id))
         result = await call(start_plan, context, plan_id=str(body.plan_id), item_id=body.item_id, revision=body.revision,
-            intent=body.intent, digest=body.digest, preset=body.preset, overrides=dict(body.overrides), cleanup=body.cleanup,
+            intent=body.intent, digest=body.digest, preset=body.preset, overrides=dict(body.overrides), spends=list(body.spends), cleanup=body.cleanup,
             background=True)
         return await respond(request, dto.InstallPlan, result)
 
@@ -6209,7 +6214,8 @@ def create_router(
         from row_bot.application.recording_views import read_recordings
 
         result = await call(read_recordings, (conversation_id or "")[:256] or None)
-        return await respond(request, dto.RecordingPage, result)
+        here = on_this_computer(await _context(request))
+        return await respond(request, dto.RecordingPage, {**result, "on_this_computer": here})
 
     @router.get("/recordings/{recording_id}")
     async def recording(request: Request, recording_id: str) -> JSONResponse:
@@ -6230,6 +6236,31 @@ def create_router(
         if result is None:
             raise ProtocolError("recording_unavailable", 404)
         return await respond(request, dto.RecordingView, result)
+
+    @router.post("/recordings/{recording_id}/save")
+    async def save_recording_route(request: Request, recording_id: str) -> JSONResponse:
+        await session(request, lane="mutation")
+        from row_bot.application.recording_views import save_recording
+        from row_bot.recordings import SaveAgainError
+
+        try:
+            result = await call(save_recording, _recording_id(recording_id))
+        except SaveAgainError as error:
+            code = f"recording_{error.code}"
+            raise ProtocolError(code, _STATUS[code]) from None
+        if result is None:
+            raise ProtocolError("recording_unavailable", 404)
+        return await respond(request, dto.RecordingView, result)
+
+    @router.post("/recordings/{recording_id}/reveal")
+    async def reveal_recording_route(request: Request, recording_id: str) -> JSONResponse:
+        await session(request, lane="mutation")
+        # Show in folder opens the file manager on this computer's screen.
+        require_this_computer(await _context(request))
+        from row_bot.application.recording_views import reveal_recording
+
+        result = await call(reveal_recording, _recording_id(recording_id))
+        return await respond(request, dto.ArtifactExportRevealResult, result)
 
     # Video edits (F3): a person sees and stops every one; stopping needs no approval.
     def _edit_id(value: str) -> str:
@@ -7212,6 +7243,69 @@ def create_router(
         except media_library.MediaError:
             raise ProtocolError("not_found", 404) from None
         return await respond(request, dto.OutputPage, page)
+
+    @router.post("/conversations/{conversation_id}/files/delete-plan")
+    async def chat_file_delete_plan(conversation_id: str, request: Request) -> JSONResponse:
+        """What Delete on one tile of the chat's Files takes, or what uses it: read before the person is asked."""
+        await session(request, lane="view")
+        body = await _body(request, dto.ChatFileRef, 1024)
+        await readable_conversation(conversation_id)
+        from row_bot.chat_file_delete import DeleteError, in_use, item
+
+        def plan() -> dict | None:
+            try:
+                found = item(body.ref, conversation_id)
+            except DeleteError:
+                return None
+            return {"title": found.title[:240], "parts": found.parts, "versions": found.versions,
+                    "size_bytes": found.size_bytes, "why": in_use(found)[:600]}
+
+        planned = await call(plan)
+        if planned is None:
+            raise ProtocolError("not_found", 404)
+        return await respond(request, dto.ChatFileDeletePlan, planned)
+
+    async def _file_delete_call(method: Callable, *args: Any) -> dict:
+        from row_bot.chat_file_delete import DeleteError
+
+        def run() -> dict:
+            try:
+                return {"item": method(*args), "why": ""}
+            except DeleteError as exc:
+                return {"item": None, "why": str(exc)[:600]}
+
+        return await call(run)
+
+    @router.post("/conversations/{conversation_id}/files/delete")
+    async def chat_file_delete(conversation_id: str, request: Request) -> JSONResponse:
+        """The person deletes one tile of the chat's Files: gone in ten minutes, Undo until then."""
+        await session(request, lane="mutation")
+        body = await _body(request, dto.ChatFileRef, 1024)
+        await readable_conversation(conversation_id)
+        from row_bot.chat_file_delete import delete
+
+        return await respond(request, dto.ChatFileDeleteResult,
+                             await _file_delete_call(delete, body.ref, conversation_id))
+
+    @router.get("/deleted-files/{hold_id}")
+    async def deleted_file(hold_id: str, request: Request) -> JSONResponse:
+        """What a step deleted, for its card: no item once it can't be undone any more."""
+        await session(request, lane="view")
+        from row_bot.chat_file_delete import find, undone
+
+        item = await call(find, hold_id[:32])
+        return await respond(request, dto.ChatFileDeleteResult, {
+            "item": item, "why": "", "back": item is None and await call(undone, hold_id[:32])})
+
+    @router.post("/conversations/{conversation_id}/files/undo-delete")
+    async def chat_file_undo_delete(conversation_id: str, request: Request) -> JSONResponse:
+        await session(request, lane="mutation")
+        body = await _body(request, dto.ChatFileUndo, 1024)
+        await readable_conversation(conversation_id)
+        from row_bot.chat_file_delete import undo
+
+        return await respond(request, dto.ChatFileDeleteResult,
+                             await _file_delete_call(undo, body.hold_id, conversation_id))
 
     @router.put("/media/tags")
     async def media_tags(request: Request) -> JSONResponse:

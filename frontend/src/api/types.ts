@@ -901,6 +901,25 @@ export interface ClientTransport {
     body: Wire.UsedMemoryHoldRequest,
     signal?: AbortSignal,
   ): Promise<Wire.UsedMemoryHoldResult>;
+  planChatFileDelete?(
+    conversation: string,
+    body: Wire.ChatFileRef,
+    signal?: AbortSignal,
+  ): Promise<Wire.ChatFileDeletePlan>;
+  deleteChatFile?(
+    conversation: string,
+    body: Wire.ChatFileRef,
+    signal?: AbortSignal,
+  ): Promise<Wire.ChatFileDeleteResult>;
+  undoChatFileDelete?(
+    conversation: string,
+    body: Wire.ChatFileUndo,
+    signal?: AbortSignal,
+  ): Promise<Wire.ChatFileDeleteResult>;
+  deletedFile?(
+    hold: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.ChatFileDeleteResult>;
   forgetSavedMemory?(
     conversation: string,
     body: Wire.SavedMemoryForgetRequest,
@@ -1095,6 +1114,15 @@ export interface ClientTransport {
     recordingId: string,
     signal?: AbortSignal,
   ): Promise<Wire.RecordingView>;
+  /** Save a kept video to its chat again; show it in its folder (Row-Bot's own computer). */
+  saveRecording?(
+    recordingId: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.RecordingView>;
+  revealRecording?(
+    recordingId: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.ArtifactExportRevealResult>;
   /** A conversation's code folder's sandbox (F18): Docker, its image, Prepare, the latest job. */
   conversationSandbox?(
     conversationId: string,

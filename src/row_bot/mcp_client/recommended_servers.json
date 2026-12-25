@@ -700,6 +700,43 @@
     }
   },
   {
+    "id": "work-iq-mcp",
+    "name": "Microsoft Work IQ",
+    "description": "Microsoft's own server for a work account's mail, calendar, files, Teams and people.",
+    "source": "curated",
+    "url": "https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/work-iq/mcp/overview",
+    "publisher": "Microsoft",
+    "classification": "official",
+    "category": "Productivity",
+    "trust_tier": "official_vendor",
+    "risk_level": "medium",
+    "action_scope": "read_write",
+    "transport": "streamable_http",
+    "requires_auth": true,
+    "recommended": false,
+    "capabilities": [
+      "mail",
+      "calendar",
+      "files"
+    ],
+    "overlaps_native": [],
+    "last_reviewed": "2026-12-24",
+    "notes": [
+      "Row-Bot can't sign in to it safely yet. It also needs an admin to set it up, and Copilot Credits.",
+      "Requests and the data you choose go to Microsoft under its terms."
+    ],
+    "install": {
+      "transport": "streamable_http",
+      "url": "https://workiq.svc.cloud.microsoft/mcp"
+    },
+    "metadata": {
+      "auth_mode": "unsupported",
+      "version_policy": "Vendor-managed HTTPS endpoint; re-test and accept tools after changes.",
+      "license": "Hosted service terms apply",
+      "evidence": "Vendor documentation and sign-in metadata reviewed 2026-12-24; live account untested."
+    }
+  },
+  {
     "id": "salesforce-mcp",
     "name": "Salesforce MCP",
     "description": "Query, search, create, update and delete records in a production Salesforce org (SObject All server).",
@@ -1124,42 +1161,6 @@
           "prefix": "Bearer "
         }
       ]
-    }
-  },
-  {
-    "id": "bigquery-mcp",
-    "name": "BigQuery MCP",
-    "description": "Google-hosted server to list BigQuery datasets and tables, read schemas and run SQL with your IAM rights.",
-    "source": "curated",
-    "url": "https://docs.cloud.google.com/bigquery/docs/use-bigquery-mcp",
-    "publisher": "Google",
-    "classification": "official",
-    "category": "Data & Research",
-    "trust_tier": "official_vendor",
-    "risk_level": "medium",
-    "action_scope": "read_write",
-    "transport": "streamable_http",
-    "requires_auth": true,
-    "recommended": false,
-    "capabilities": [
-      "data_warehouse",
-      "sql",
-      "google_cloud"
-    ],
-    "overlaps_native": [],
-    "last_reviewed": "2026-10-04",
-    "notes": [
-      "BigQuery accepts sign-in only from apps it has registered or approved; Row-Bot cannot sign in to it yet.",
-      "Requests and the data you choose go to Google under its terms."
-    ],
-    "install": {
-      "transport": "streamable_http",
-      "url": "https://bigquery.googleapis.com/mcp"
-    },
-    "metadata": {
-      "version_policy": "Vendor-managed HTTPS endpoint; re-test and accept tools after changes.",
-      "license": "Hosted service terms apply",
-      "evidence": "Vendor documentation reviewed 2026-10-04; live account untested."
     }
   },
   {

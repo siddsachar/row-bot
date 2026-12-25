@@ -70,11 +70,11 @@ def _server(saved, server_id):
 def _tool_policies(server_id: str, tools: dict) -> dict[str, McpToolPolicy]:
     from row_bot.integrations import presets
     enabled, catalog = tools.get("enabled", {}), tools.get("catalog", {})
-    approvals, included, excluded, allowed = (tools.get(field, []) for field in ("require_approval", "include", "exclude",
-                                                                               "run_without_asking"))
+    approvals, included, excluded, allowed, credits = (tools.get(field, []) for field in (
+        "require_approval", "include", "exclude", "run_without_asking", presets.CREDITS))
     if (type(enabled) is not dict or type(catalog) is not dict or any(type(values) is not list or
             len(values) > 10000 or any(type(name) is not str for name in values)
-            for values in (approvals, included, excluded, allowed))):
+            for values in (approvals, included, excluded, allowed, credits))):
         raise Error("mcp_policy_unavailable")
     names = set(enabled) | set(catalog) | set(approvals) | set(included) | set(excluded)
     if len(names) > 10000 or any(type(name) is not str or not name or len(name) > 512 for name in names):
@@ -98,11 +98,14 @@ def _tool_policies(server_id: str, tools: dict) -> dict[str, McpToolPolicy]:
                 destructive = True
             if readable:
                 effect = classify_tool_effect(name, description, metadata)  # With its saved hints (B307).
-        locked = destructive is None or declared is None or presets.locked(
-            {"destructive": destructive, "requires_approval": declared, "effect": effect})
-        asks = locked or name in approvals or (effect == "mutation" and name not in allowed)
+        row = {"destructive": destructive, "requires_approval": declared, "effect": effect,
+               "spends": type(metadata) is dict and metadata.get("spends") is True}
+        locked = destructive is None or declared is None or presets.locked(row)
+        spends = destructive is False and presets.spends(row)
+        asks = (locked or name in approvals or ((effect == "mutation" or spends) and name not in allowed)
+                or (effect == "mutation" and presets.pays(row) and name not in credits))
         required = True if asks and destructive is not None else None if locked else False
-        default_enabled = None if destructive is None else not (destructive or effect in {"unknown", "mutation"})
+        default_enabled = None if destructive is None else not (destructive or effect in {"unknown", "mutation"} or spends)
         identity, label = _tool_id(server_id, name), _label(name)
         if label == "MCP tool" and label != name:
             label = f"MCP tool ({identity[:12]})"
@@ -212,13 +215,14 @@ def _next_policy_document(saved, intent, *, child: bool = False):
     if type(tools) is not dict:
         raise Error("mcp_policy_unavailable")
     if operation == "preset":
-        from row_bot.integrations import presets
+        from row_bot.integrations import permissions, presets
         if intent["preset"] not in presets.PRESETS or type(tools.get("catalog")) is not dict:
             raise Error("invalid_command")
         overrides = intent.get("overrides") or {}
         _tool_policies(intent["server_id"], tools)  # Retain strict existing safety shapes.
         if set(overrides) - set(tools.get("accepted_names") or tools["catalog"]):
             raise Error("invalid_command")
+        permissions.mark_spending(target)
         try:
             presets.apply(tools, intent["preset"], None, overrides)
         except ValueError:
@@ -244,13 +248,19 @@ def _next_policy_document(saved, intent, *, child: bool = False):
         else:
             if not intent["enabled"] and rows[tool].approval_locked:
                 raise Error("approval_required")
+            from row_bot.integrations import permissions, presets
+            permissions.mark_spending(target)
             approved, allowed = set(tools.get("require_approval", [])), set(tools.get("run_without_asking", []))
+            if tool in tools.get(presets.CREDITS, []):
+                tools[presets.CREDITS] = [name for name in tools[presets.CREDITS] if name != tool]
             if intent["enabled"]:
                 approved.add(tool)
                 allowed.discard(tool)
             else:  # Stopping a routine change from asking is an explicit allowance for that one tool.
                 approved.discard(tool)
                 allowed.add(tool)
+                if presets.pays(tools.get("catalog", {}).get(tool) or {}):
+                    tools[presets.CREDITS] = sorted({*tools.get(presets.CREDITS, []), tool})
             tools["require_approval"], tools["run_without_asking"] = sorted(approved), sorted(allowed)
     return document, (name,)
 

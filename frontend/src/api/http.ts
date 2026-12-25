@@ -357,6 +357,12 @@ export class HttpTransport implements ClientTransport {
   stopRecording(recordingId: string, signal?: AbortSignal) {
     return wire.stopRecording(this.base, this.session(), recordingId, signal);
   }
+  saveRecording(recordingId: string, signal?: AbortSignal) {
+    return wire.saveRecording(this.base, this.session(), recordingId, signal);
+  }
+  revealRecording(recordingId: string, signal?: AbortSignal) {
+    return wire.revealRecording(this.base, this.session(), recordingId, signal);
+  }
   conversationSandbox(conversationId: string, signal?: AbortSignal) {
     return wire.getConversationSandbox(
       this.base,
@@ -2600,6 +2606,48 @@ export class HttpTransport implements ClientTransport {
       body,
       signal,
     );
+  }
+  planChatFileDelete(
+    conversation: string,
+    body: wire.ChatFileRef,
+    signal?: AbortSignal,
+  ) {
+    return wire.planChatFileDelete(
+      this.base,
+      this.session(),
+      conversation,
+      body,
+      signal,
+    );
+  }
+  deleteChatFile(
+    conversation: string,
+    body: wire.ChatFileRef,
+    signal?: AbortSignal,
+  ) {
+    return wire.deleteChatFile(
+      this.base,
+      this.session(),
+      conversation,
+      body,
+      signal,
+    );
+  }
+  undoChatFileDelete(
+    conversation: string,
+    body: wire.ChatFileUndo,
+    signal?: AbortSignal,
+  ) {
+    return wire.undoChatFileDelete(
+      this.base,
+      this.session(),
+      conversation,
+      body,
+      signal,
+    );
+  }
+  deletedFile(hold: string, signal?: AbortSignal) {
+    return wire.getDeletedFile(this.base, this.session(), hold, signal);
   }
   forgetSavedMemory(
     conversation: string,

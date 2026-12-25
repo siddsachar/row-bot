@@ -1611,6 +1611,16 @@ export type DelegatedStep = {
 export type DeletePayload = {
   "undo"?: boolean;
 };
+export type DeletedChatFile = {
+  "conversation_id": string;
+  "hold_id": string;
+  "kind": "video" | "image" | "audio" | "document" | "file";
+  "parts": number;
+  "seconds_left": number;
+  "size_bytes": number;
+  "title": string;
+  "versions": number;
+};
 export type DeliveryFile = {
   "downloadable": boolean;
   "index": number;
@@ -3871,6 +3881,7 @@ export type MediaItem = {
   "kind": "image" | "video" | "audio";
   "mime_type": string;
   "name": string;
+  "parts"?: number;
   "ref": string;
   "size": number;
   "tags"?: Array<string>;
@@ -4311,6 +4322,7 @@ export type OutputView = {
   "file_name": string;
   "id": string;
   "kind": "video" | "image" | "audio" | "document" | "file";
+  "later_parts"?: Array<string>;
   "mime_type": string;
   "name": string;
   "ref": string;
@@ -4419,7 +4431,10 @@ export type PlanConsent = {
   "cleanup"?: boolean;
   "destinations": Array<string>;
   "downloads": Array<string>;
+  "makes"?: boolean;
+  "permissions"?: Array<PlanPermission>;
   "runs_locally": boolean;
+  "signed_in"?: PlanSignedIn | null;
   "turns_on_chats"?: boolean;
   "turns_on_mcp"?: boolean;
 };
@@ -4448,6 +4463,11 @@ export type PlanLocalApp = {
   "help_url": string;
   "label": string;
 };
+export type PlanPermission = {
+  "kind": "reads" | "changes" | "spends";
+  "label": string;
+  "name": string;
+};
 export type PlanReview = {
   "digest": string;
   "items": Array<PlanReviewItem>;
@@ -4471,6 +4491,10 @@ export type PlanSignIn = {
   "method": "oauth_dcr" | "oauth_cimd" | "oauth_preregistered" | "oauth_client" | "api_key";
   "received"?: boolean;
 };
+export type PlanSignedIn = {
+  "allowed": Array<AppPermission>;
+  "limited": boolean;
+};
 export type PlanStep = {
   "access"?: PlanAccess | null;
   "id": string;
@@ -4488,11 +4512,13 @@ export type PlanStep = {
 };
 export type PlanTool = {
   "always_asks"?: boolean;
+  "beyond_sign_in"?: boolean;
   "description"?: string;
-  "effect": "read_only" | "mutation" | "interaction" | "unknown";
+  "effect": "read_only" | "mutation" | "interaction" | "unknown" | "spends";
   "name": string;
-  "state": "use" | "ask" | "off";
+  "state": "use" | "ask" | "first" | "off";
   "title": string;
+  "uses_credits"?: boolean;
   "view"?: boolean;
   "view_only"?: boolean;
 };
@@ -5208,12 +5234,14 @@ export type ReasoningView = {
 export type RecordingView = {
   "conversation_id": string;
   "ended_at": string | null;
+  "kept_bytes": number;
+  "kept_in": string;
   "kind": "browser" | "screen";
   "later_parts": Array<string>;
   "max_seconds": number;
   "media_ref": string | null;
   "mime_type": "video/mp4" | null;
-  "problem": "" | "not_saved" | "too_large" | "nothing_recorded";
+  "problem": "" | "not_saved" | "too_large" | "nothing_recorded" | "deleted";
   "recording_id": string;
   "seconds": number;
   "size_bytes": number | null;
@@ -6473,8 +6501,9 @@ export type TraceSpecialization = {
   "edit_id"?: string;
   "error_code"?: string;
   "evicted_skill_id"?: string;
+  "hold_id"?: string;
   "job_id"?: string;
-  "kind": "skill_load" | "delegated_agent" | "media" | "resource_created" | "resource_bound" | "setup_needed" | "connect_apps" | "background_process" | "recording" | "video_edit" | "delivery" | "sandbox_job" | "sandbox_unprepared" | "question_answered" | "page" | "request_corrected" | "linked_conversation" | "video_project" | "setting_change" | "pinned_surface" | "row_bot_sandbox" | "sandbox_reply" | "computer_use_setup" | "memory_saved";
+  "kind": "skill_load" | "delegated_agent" | "media" | "resource_created" | "resource_bound" | "setup_needed" | "connect_apps" | "background_process" | "recording" | "video_edit" | "delivery" | "sandbox_job" | "sandbox_unprepared" | "question_answered" | "page" | "request_corrected" | "linked_conversation" | "video_project" | "setting_change" | "pinned_surface" | "row_bot_sandbox" | "sandbox_reply" | "computer_use_setup" | "memory_saved" | "file_deleted";
   "link_id"?: string;
   "media"?: Array<TraceMediaReference>;
   "media_kind"?: string;
@@ -7850,6 +7879,24 @@ export type ChannelReceipt = {
   "operation"?: "configure" | "start" | "stop" | "pair" | "revoke" | "test" | "reset" | null;
   "pairing_code"?: string | null;
   "status": "completed" | "partial" | "rejected";
+};
+export type ChatFileDeletePlan = {
+  "parts": number;
+  "size_bytes": number;
+  "title": string;
+  "versions": number;
+  "why"?: string;
+};
+export type ChatFileDeleteResult = {
+  "back"?: boolean;
+  "item": DeletedChatFile | null;
+  "why"?: string;
+};
+export type ChatFileRef = {
+  "ref": string;
+};
+export type ChatFileUndo = {
+  "hold_id": string;
 };
 export type Choices = {
   "capabilities": Array<CapabilityChoice>;
@@ -9590,6 +9637,7 @@ export type Outcome = {
 };
 export type OutputPage = {
   "counts"?: OutputCounts | null;
+  "deleted"?: Array<DeletedChatFile>;
   "items": Array<OutputView>;
   "next"?: string | null;
 };
@@ -9663,7 +9711,7 @@ export type PendingApprovalPage = {
 };
 export type PlanContinueRequest = {
   "inputs"?: { [key: string]: string };
-  "overrides"?: { [key: string]: "use" | "ask" | "off" } | null;
+  "overrides"?: { [key: string]: "use" | "ask" | "first" | "off" } | null;
   "preset"?: "read_only" | "ask" | "full" | "";
   "review_digest"?: string;
   "tools_digest"?: string;
@@ -9684,10 +9732,11 @@ export type PlanStartRequest = {
   "inputs"?: { [key: string]: string };
   "intent"?: "connect" | "add" | "turn_on" | "fix" | "access" | "settings" | "sign_in" | "turn_off" | "remove" | "update" | "";
   "item_id": string;
-  "overrides"?: { [key: string]: "use" | "ask" | "off" };
+  "overrides"?: { [key: string]: "use" | "ask" | "first" | "off" };
   "plan_id": string;
   "preset"?: "read_only" | "ask" | "full" | "";
   "revision"?: string;
+  "spends"?: Array<string>;
   "tools_digest"?: string;
 };
 export type PluginCatalogPage = {
@@ -10075,6 +10124,7 @@ export type RealtimeStart = {
 };
 export type RecordingPage = {
   "items": Array<RecordingView>;
+  "on_this_computer": boolean;
   "recording": number;
 };
 export type ResourceChoicePage = {
@@ -13886,6 +13936,23 @@ const wireDefs: Record<string, any> = {
 "undo": {"default":false,"title":"Undo","type":"boolean"},
 },
 "title": "DeletePayload",
+"type": "object",
+},
+"DeletedChatFile": {
+"additionalProperties": false,
+"description": "Something deleted from a chat's Files that Undo can still bring back, for this many more seconds.",
+"properties": {
+"conversation_id": {"maxLength":256,"minLength":1,"title":"Conversation Id","type":"string"},
+"hold_id": {"pattern":"^del-[0-9a-f]{12}$","title":"Hold Id","type":"string"},
+"kind": {"enum":["audio","document","file","image","video"],"title":"Kind","type":"string"},
+"parts": {"minimum":1,"title":"Parts","type":"integer"},
+"seconds_left": {"maximum":600,"minimum":0,"title":"Seconds Left","type":"integer"},
+"size_bytes": {"minimum":0,"title":"Size Bytes","type":"integer"},
+"title": {"maxLength":240,"minLength":1,"title":"Title","type":"string"},
+"versions": {"minimum":1,"title":"Versions","type":"integer"},
+},
+"required": ["conversation_id","hold_id","kind","parts","seconds_left","size_bytes","title","versions"],
+"title": "DeletedChatFile",
 "type": "object",
 },
 "DeliveryFile": {
@@ -17907,6 +17974,7 @@ const wireDefs: Record<string, any> = {
 "kind": {"enum":["audio","image","video"],"title":"Kind","type":"string"},
 "mime_type": {"maxLength":64,"title":"Mime Type","type":"string"},
 "name": {"maxLength":240,"minLength":1,"title":"Name","type":"string"},
+"parts": {"default":1,"maximum":1001,"minimum":1,"title":"Parts","type":"integer"},
 "ref": {"maxLength":300,"minLength":3,"title":"Ref","type":"string"},
 "size": {"minimum":1,"title":"Size","type":"integer"},
 "tags": {"items":{"maxLength":40,"minLength":1,"type":"string"},"maxItems":12,"title":"Tags","type":"array"},
@@ -18707,6 +18775,7 @@ const wireDefs: Record<string, any> = {
 "file_name": {"maxLength":240,"minLength":1,"title":"File Name","type":"string"},
 "id": {"pattern":"^[0-9a-f]{24}$","title":"Id","type":"string"},
 "kind": {"enum":["audio","document","file","image","video"],"title":"Kind","type":"string"},
+"later_parts": {"items":{"type":"string"},"maxItems":1000,"title":"Later Parts","type":"array"},
 "mime_type": {"maxLength":64,"title":"Mime Type","type":"string"},
 "name": {"maxLength":240,"minLength":1,"title":"Name","type":"string"},
 "ref": {"maxLength":300,"minLength":3,"title":"Ref","type":"string"},
@@ -18900,7 +18969,10 @@ const wireDefs: Record<string, any> = {
 "cleanup": {"default":false,"title":"Cleanup","type":"boolean"},
 "destinations": {"items":{"type":"string"},"maxItems":16,"title":"Destinations","type":"array"},
 "downloads": {"items":{"type":"string"},"maxItems":16,"title":"Downloads","type":"array"},
+"makes": {"default":false,"title":"Makes","type":"boolean"},
+"permissions": {"items":{"$ref":"#/$defs/PlanPermission"},"maxItems":64,"title":"Permissions","type":"array"},
 "runs_locally": {"title":"Runs Locally","type":"boolean"},
+"signed_in": {"anyOf":[{"$ref":"#/$defs/PlanSignedIn"},{"type":"null"}],"default":null},
 "turns_on_chats": {"default":false,"title":"Turns On Chats","type":"boolean"},
 "turns_on_mcp": {"default":false,"title":"Turns On Mcp","type":"boolean"},
 },
@@ -18952,6 +19024,18 @@ const wireDefs: Record<string, any> = {
 "title": "PlanLocalApp",
 "type": "object",
 },
+"PlanPermission": {
+"additionalProperties": false,
+"description": "One thing an app's sign-in can allow, in the words of its reviewed way.",
+"properties": {
+"kind": {"enum":["changes","reads","spends"],"title":"Kind","type":"string"},
+"label": {"maxLength":128,"title":"Label","type":"string"},
+"name": {"maxLength":256,"title":"Name","type":"string"},
+},
+"required": ["kind","label","name"],
+"title": "PlanPermission",
+"type": "object",
+},
 "PlanReview": {
 "additionalProperties": false,
 "description": "What a step found that nobody could know before it ran (exact packages and their checksums, or\nwhat a recipe runs): shown in place, and the step continues only with this digest.",
@@ -19000,6 +19084,17 @@ const wireDefs: Record<string, any> = {
 "title": "PlanSignIn",
 "type": "object",
 },
+"PlanSignedIn": {
+"additionalProperties": false,
+"description": "A sign-in saved before setup finished: what the service allowed, and whether it only looks things up.",
+"properties": {
+"allowed": {"items":{"$ref":"#/$defs/AppPermission"},"maxItems":200,"title":"Allowed","type":"array"},
+"limited": {"title":"Limited","type":"boolean"},
+},
+"required": ["allowed","limited"],
+"title": "PlanSignedIn",
+"type": "object",
+},
 "PlanStep": {
 "additionalProperties": false,
 "properties": {
@@ -19025,11 +19120,13 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "always_asks": {"default":true,"title":"Always Asks","type":"boolean"},
+"beyond_sign_in": {"default":false,"title":"Beyond Sign In","type":"boolean"},
 "description": {"default":"","maxLength":512,"title":"Description","type":"string"},
-"effect": {"enum":["interaction","mutation","read_only","unknown"],"title":"Effect","type":"string"},
+"effect": {"enum":["interaction","mutation","read_only","spends","unknown"],"title":"Effect","type":"string"},
 "name": {"maxLength":256,"title":"Name","type":"string"},
-"state": {"enum":["ask","off","use"],"title":"State","type":"string"},
+"state": {"enum":["ask","first","off","use"],"title":"State","type":"string"},
 "title": {"maxLength":128,"title":"Title","type":"string"},
+"uses_credits": {"default":false,"title":"Uses Credits","type":"boolean"},
 "view": {"default":false,"title":"View","type":"boolean"},
 "view_only": {"default":false,"title":"View Only","type":"boolean"},
 },
@@ -20303,12 +20400,14 @@ const wireDefs: Record<string, any> = {
 "properties": {
 "conversation_id": {"maxLength":256,"minLength":1,"title":"Conversation Id","type":"string"},
 "ended_at": {"anyOf":[{"maxLength":80,"type":"string"},{"type":"null"}],"title":"Ended At"},
+"kept_bytes": {"minimum":0,"title":"Kept Bytes","type":"integer"},
+"kept_in": {"maxLength":2048,"title":"Kept In","type":"string"},
 "kind": {"enum":["browser","screen"],"title":"Kind","type":"string"},
 "later_parts": {"items":{"type":"string"},"maxItems":1000,"title":"Later Parts","type":"array"},
 "max_seconds": {"minimum":0,"title":"Max Seconds","type":"integer"},
 "media_ref": {"anyOf":[{"maxLength":512,"type":"string"},{"type":"null"}],"title":"Media Ref"},
 "mime_type": {"anyOf":[{"const":"video/mp4","type":"string"},{"type":"null"}],"title":"Mime Type"},
-"problem": {"enum":["","not_saved","nothing_recorded","too_large"],"title":"Problem","type":"string"},
+"problem": {"enum":["","deleted","not_saved","nothing_recorded","too_large"],"title":"Problem","type":"string"},
 "recording_id": {"pattern":"^rec-[0-9a-f]{8}$","title":"Recording Id","type":"string"},
 "seconds": {"minimum":0,"title":"Seconds","type":"number"},
 "size_bytes": {"anyOf":[{"minimum":0,"type":"integer"},{"type":"null"}],"title":"Size Bytes"},
@@ -20316,7 +20415,7 @@ const wireDefs: Record<string, any> = {
 "status": {"enum":["failed","recording","saved","saving"],"title":"Status","type":"string"},
 "stopped_by": {"enum":["","agent","closed","conversation","disk","error","idle","limit","quit","size","turn_ended","you"],"title":"Stopped By","type":"string"},
 },
-"required": ["conversation_id","ended_at","kind","later_parts","max_seconds","media_ref","mime_type","problem","recording_id","seconds","size_bytes","started_at","status","stopped_by"],
+"required": ["conversation_id","ended_at","kept_bytes","kept_in","kind","later_parts","max_seconds","media_ref","mime_type","problem","recording_id","seconds","size_bytes","started_at","status","stopped_by"],
 "title": "RecordingView",
 "type": "object",
 },
@@ -22564,8 +22663,9 @@ const wireDefs: Record<string, any> = {
 "edit_id": {"default":"","maxLength":64,"pattern":"^(edit-[0-9a-f]{8})?$","title":"Edit Id","type":"string"},
 "error_code": {"default":"","maxLength":80,"title":"Error Code","type":"string"},
 "evicted_skill_id": {"default":"","maxLength":180,"title":"Evicted Skill Id","type":"string"},
+"hold_id": {"default":"","maxLength":16,"pattern":"^(del-[0-9a-f]{12})?$","title":"Hold Id","type":"string"},
 "job_id": {"default":"","maxLength":64,"pattern":"^(prep-[0-9a-f]{8})?$","title":"Job Id","type":"string"},
-"kind": {"enum":["background_process","computer_use_setup","connect_apps","delegated_agent","delivery","linked_conversation","media","memory_saved","page","pinned_surface","question_answered","recording","request_corrected","resource_bound","resource_created","row_bot_sandbox","sandbox_job","sandbox_reply","sandbox_unprepared","setting_change","setup_needed","skill_load","video_edit","video_project"],"title":"Kind","type":"string"},
+"kind": {"enum":["background_process","computer_use_setup","connect_apps","delegated_agent","delivery","file_deleted","linked_conversation","media","memory_saved","page","pinned_surface","question_answered","recording","request_corrected","resource_bound","resource_created","row_bot_sandbox","sandbox_job","sandbox_reply","sandbox_unprepared","setting_change","setup_needed","skill_load","video_edit","video_project"],"title":"Kind","type":"string"},
 "link_id": {"default":"","maxLength":32,"pattern":"^([0-9a-f]{32})?$","title":"Link Id","type":"string"},
 "media": {"items":{"$ref":"#/$defs/TraceMediaReference"},"maxItems":8,"title":"Media","type":"array"},
 "media_kind": {"default":"","maxLength":64,"title":"Media Kind","type":"string"},
@@ -25163,6 +25263,50 @@ const wireSchemas: Record<string, any> = {
 "title": "ChannelReceipt",
 "type": "object",
 },
+"ChatFileDeletePlan": {
+"additionalProperties": false,
+"description": "What deleting one tile of a chat's Files takes, or why it can't be deleted now (``why``: what uses it).",
+"properties": {
+"parts": {"minimum":1,"title":"Parts","type":"integer"},
+"size_bytes": {"minimum":0,"title":"Size Bytes","type":"integer"},
+"title": {"maxLength":240,"minLength":1,"title":"Title","type":"string"},
+"versions": {"minimum":1,"title":"Versions","type":"integer"},
+"why": {"default":"","maxLength":600,"title":"Why","type":"string"},
+},
+"required": ["parts","size_bytes","title","versions"],
+"title": "ChatFileDeletePlan",
+"type": "object",
+},
+"ChatFileDeleteResult": {
+"additionalProperties": false,
+"description": "What a delete or its Undo did: the item, or None and why it wasn't done, in words.",
+"properties": {
+"back": {"default":false,"title":"Back","type":"boolean"},
+"item": {"anyOf":[{"$ref":"#/$defs/DeletedChatFile"},{"type":"null"}]},
+"why": {"default":"","maxLength":600,"title":"Why","type":"string"},
+},
+"required": ["item"],
+"title": "ChatFileDeleteResult",
+"type": "object",
+},
+"ChatFileRef": {
+"additionalProperties": false,
+"properties": {
+"ref": {"maxLength":300,"minLength":3,"title":"Ref","type":"string"},
+},
+"required": ["ref"],
+"title": "ChatFileRef",
+"type": "object",
+},
+"ChatFileUndo": {
+"additionalProperties": false,
+"properties": {
+"hold_id": {"pattern":"^del-[0-9a-f]{12}$","title":"Hold Id","type":"string"},
+},
+"required": ["hold_id"],
+"title": "ChatFileUndo",
+"type": "object",
+},
 "Choices": {
 "additionalProperties": false,
 "properties": {
@@ -25977,6 +26121,9 @@ const wireSchemas: Record<string, any> = {
 },
 "DelegatedRun": {
 "$ref": "#/$defs/DelegatedRun",
+},
+"DeletedChatFile": {
+"$ref": "#/$defs/DeletedChatFile",
 },
 "DeliveryPage": {
 "additionalProperties": false,
@@ -28555,6 +28702,7 @@ const wireSchemas: Record<string, any> = {
 "description": "A chat's outputs, or every chat's (Library \u203a Media, the phone's Files): newest first.",
 "properties": {
 "counts": {"anyOf":[{"$ref":"#/$defs/OutputCounts"},{"type":"null"}],"default":null},
+"deleted": {"items":{"$ref":"#/$defs/DeletedChatFile"},"maxItems":200,"title":"Deleted","type":"array"},
 "items": {"items":{"$ref":"#/$defs/OutputView"},"maxItems":500,"title":"Items","type":"array"},
 "next": {"anyOf":[{"maxLength":64,"type":"string"},{"type":"null"}],"default":null,"title":"Next"},
 },
@@ -28747,7 +28895,7 @@ const wireSchemas: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "inputs": {"additionalProperties":{"maxLength":16384,"type":"string"},"maxProperties":16,"propertyNames":{"maxLength":128},"title":"Inputs","type":"object"},
-"overrides": {"anyOf":[{"additionalProperties":{"enum":["ask","off","use"],"type":"string"},"maxProperties":256,"propertyNames":{"maxLength":512,"minLength":1},"type":"object"},{"type":"null"}],"default":null,"title":"Overrides"},
+"overrides": {"anyOf":[{"additionalProperties":{"enum":["ask","first","off","use"],"type":"string"},"maxProperties":256,"propertyNames":{"maxLength":512,"minLength":1},"type":"object"},{"type":"null"}],"default":null,"title":"Overrides"},
 "preset": {"anyOf":[{"const":"","type":"string"},{"enum":["ask","full","read_only"],"type":"string"}],"default":"","title":"Preset"},
 "review_digest": {"default":"","maxLength":80,"title":"Review Digest","type":"string"},
 "tools_digest": {"default":"","maxLength":64,"title":"Tools Digest","type":"string"},
@@ -28807,10 +28955,11 @@ const wireSchemas: Record<string, any> = {
 "inputs": {"additionalProperties":{"maxLength":16384,"type":"string"},"maxProperties":16,"propertyNames":{"maxLength":128},"title":"Inputs","type":"object"},
 "intent": {"anyOf":[{"const":"","type":"string"},{"enum":["access","add","connect","fix","remove","settings","sign_in","turn_off","turn_on","update"],"type":"string"}],"default":"","title":"Intent"},
 "item_id": {"maxLength":512,"minLength":1,"title":"Item Id","type":"string"},
-"overrides": {"additionalProperties":{"enum":["ask","off","use"],"type":"string"},"maxProperties":256,"propertyNames":{"maxLength":512,"minLength":1},"title":"Overrides","type":"object"},
+"overrides": {"additionalProperties":{"enum":["ask","first","off","use"],"type":"string"},"maxProperties":256,"propertyNames":{"maxLength":512,"minLength":1},"title":"Overrides","type":"object"},
 "plan_id": {"format":"uuid","title":"Plan Id","type":"string"},
 "preset": {"anyOf":[{"const":"","type":"string"},{"enum":["ask","full","read_only"],"type":"string"}],"default":"","title":"Preset"},
 "revision": {"default":"","maxLength":64,"title":"Revision","type":"string"},
+"spends": {"items":{"maxLength":256,"minLength":1,"type":"string"},"maxItems":64,"title":"Spends","type":"array"},
 "tools_digest": {"default":"","maxLength":64,"title":"Tools Digest","type":"string"},
 },
 "required": ["consent_token","digest","item_id","plan_id"],
@@ -29629,9 +29778,10 @@ const wireSchemas: Record<string, any> = {
 "description": "Recordings: those running now first, then finished ones, newest first.",
 "properties": {
 "items": {"items":{"$ref":"#/$defs/RecordingView"},"maxItems":200,"title":"Items","type":"array"},
+"on_this_computer": {"title":"On This Computer","type":"boolean"},
 "recording": {"minimum":0,"title":"Recording","type":"integer"},
 },
-"required": ["items","recording"],
+"required": ["items","on_this_computer","recording"],
 "title": "RecordingPage",
 "type": "object",
 },
@@ -31992,6 +32142,12 @@ export const getRecording = (base: string, proof: SessionProof, recording: strin
 /** Stop a recording; its video is saved to its conversation's files. It needs no approval. */
 export const stopRecording = (base: string, proof: SessionProof, recording: string, signal?: AbortSignal): Promise<RecordingView> =>
   jsonRequest(base, `/recordings/${id(recording)}/stop`, 'RecordingView', proof, 'POST', undefined, undefined, signal);
+/** Try again to save a recording whose video couldn't be saved to its chat and was kept. */
+export const saveRecording = (base: string, proof: SessionProof, recording: string, signal?: AbortSignal): Promise<RecordingView> =>
+  jsonRequest(base, `/recordings/${id(recording)}/save`, 'RecordingView', proof, 'POST', undefined, undefined, signal);
+/** Show a kept recording in its folder, on Row-Bot's own computer only. */
+export const revealRecording = (base: string, proof: SessionProof, recording: string, signal?: AbortSignal): Promise<ArtifactExportRevealResult> =>
+  jsonRequest(base, `/recordings/${id(recording)}/reveal`, 'ArtifactExportRevealResult', proof, 'POST', undefined, undefined, signal);
 /** The folders in one folder of the Developer workspace root (F19): folders only, checked against the root. */
 export const getWorkspaceFolders = (base: string, proof: SessionProof, path = '', signal?: AbortSignal): Promise<WorkspaceFolderPage> =>
   jsonRequest(base, '/workspace-folders' + query({path: path || undefined}), 'WorkspaceFolderPage', proof, 'GET', undefined, undefined, signal);
@@ -32197,6 +32353,17 @@ export const setMediaTags = (base: string, proof: SessionProof, body: MediaTagsW
 /** The outputs list (W3): one chat's (its Outputs pane) or every chat's (Library › Media, the phone's Files), newest first. */
 export const getOutputs = (base: string, proof: SessionProof, filter: {conversation_id?: string; show?: 'made' | 'uploads' | 'working'; query?: string; kind?: string; before?: string} = {}, signal?: AbortSignal): Promise<OutputPage> =>
   jsonRequest(base, '/outputs' + query(filter), 'OutputPage', proof, 'GET', undefined, undefined, signal);
+/** What Delete on one tile of a chat's Files takes, or what uses it. */
+export const planChatFileDelete = (base: string, proof: SessionProof, conversation: string, body: ChatFileRef, signal?: AbortSignal): Promise<ChatFileDeletePlan> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/files/delete-plan`, 'ChatFileDeletePlan', proof, 'POST', validateWire<ChatFileRef>('ChatFileRef', body), undefined, signal);
+/** Delete it: gone in ten minutes, Undo until then. */
+export const deleteChatFile = (base: string, proof: SessionProof, conversation: string, body: ChatFileRef, signal?: AbortSignal): Promise<ChatFileDeleteResult> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/files/delete`, 'ChatFileDeleteResult', proof, 'POST', validateWire<ChatFileRef>('ChatFileRef', body), undefined, signal);
+export const undoChatFileDelete = (base: string, proof: SessionProof, conversation: string, body: ChatFileUndo, signal?: AbortSignal): Promise<ChatFileDeleteResult> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/files/undo-delete`, 'ChatFileDeleteResult', proof, 'POST', validateWire<ChatFileUndo>('ChatFileUndo', body), undefined, signal);
+/** What a step deleted, for its card: no item once Undo is over. */
+export const getDeletedFile = (base: string, proof: SessionProof, hold: string, signal?: AbortSignal): Promise<ChatFileDeleteResult> =>
+  jsonRequest(base, `/deleted-files/${id(hold)}`, 'ChatFileDeleteResult', proof, 'GET', undefined, undefined, signal);
 /** Pages the agent made (N5), or one conversation's: most recently changed first. */
 export const getPages = (base: string, proof: SessionProof, conversation_id?: string, signal?: AbortSignal): Promise<PagePage> =>
   jsonRequest(base, '/pages' + query({conversation_id}), 'PagePage', proof, 'GET', undefined, undefined, signal);

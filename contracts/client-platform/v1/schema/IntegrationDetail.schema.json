@@ -1100,9 +1100,33 @@
           "title": "Downloads",
           "type": "array"
         },
+        "makes": {
+          "default": false,
+          "title": "Makes",
+          "type": "boolean"
+        },
+        "permissions": {
+          "items": {
+            "$ref": "#/$defs/PlanPermission"
+          },
+          "maxItems": 64,
+          "title": "Permissions",
+          "type": "array"
+        },
         "runs_locally": {
           "title": "Runs Locally",
           "type": "boolean"
+        },
+        "signed_in": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PlanSignedIn"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "turns_on_chats": {
           "default": false,
@@ -1280,6 +1304,38 @@
       "title": "PlanLocalApp",
       "type": "object"
     },
+    "PlanPermission": {
+      "additionalProperties": false,
+      "description": "One thing an app's sign-in can allow, in the words of its reviewed way.",
+      "properties": {
+        "kind": {
+          "enum": [
+            "reads",
+            "changes",
+            "spends"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "label": {
+          "maxLength": 128,
+          "title": "Label",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 256,
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "label",
+        "kind"
+      ],
+      "title": "PlanPermission",
+      "type": "object"
+    },
     "PlanReview": {
       "additionalProperties": false,
       "description": "What a step found that nobody could know before it ran (exact packages and their checksums, or\nwhat a recipe runs): shown in place, and the step continues only with this digest.",
@@ -1454,6 +1510,30 @@
       "title": "PlanSignIn",
       "type": "object"
     },
+    "PlanSignedIn": {
+      "additionalProperties": false,
+      "description": "A sign-in saved before setup finished: what the service allowed, and whether it only looks things up.",
+      "properties": {
+        "allowed": {
+          "items": {
+            "$ref": "#/$defs/AppPermission"
+          },
+          "maxItems": 200,
+          "title": "Allowed",
+          "type": "array"
+        },
+        "limited": {
+          "title": "Limited",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "allowed",
+        "limited"
+      ],
+      "title": "PlanSignedIn",
+      "type": "object"
+    },
     "PlanStep": {
       "additionalProperties": false,
       "properties": {
@@ -1603,6 +1683,11 @@
           "title": "Always Asks",
           "type": "boolean"
         },
+        "beyond_sign_in": {
+          "default": false,
+          "title": "Beyond Sign In",
+          "type": "boolean"
+        },
         "description": {
           "default": "",
           "maxLength": 512,
@@ -1614,7 +1699,8 @@
             "read_only",
             "mutation",
             "interaction",
-            "unknown"
+            "unknown",
+            "spends"
           ],
           "title": "Effect",
           "type": "string"
@@ -1628,6 +1714,7 @@
           "enum": [
             "use",
             "ask",
+            "first",
             "off"
           ],
           "title": "State",
@@ -1637,6 +1724,11 @@
           "maxLength": 128,
           "title": "Title",
           "type": "string"
+        },
+        "uses_credits": {
+          "default": false,
+          "title": "Uses Credits",
+          "type": "boolean"
         },
         "view": {
           "default": false,

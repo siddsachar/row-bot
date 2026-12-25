@@ -2288,6 +2288,11 @@ button.conversation-waiting-chip:hover {
 .transcript-card[data-state='removed'] .transcript-card-icon {
   color: var(--text-muted);
 }
+.transcript-card.deleted-file small {
+  display: block;
+  color: var(--text-muted);
+  font-size: var(--text-12);
+}
 .transcript-card-error {
   grid-column: 2 / -1;
   margin: 0;
@@ -2303,10 +2308,10 @@ button.conversation-waiting-chip:hover {
     justify-content: flex-start;
   }
   /* The Remembered chip has one or two icons: they stay on its line. */
-  .transcript-card.memory-saved {
+  .transcript-card:is(.memory-saved, .deleted-file) {
     grid-template-columns: 20px minmax(0, 1fr) auto;
   }
-  .transcript-card.memory-saved .transcript-card-actions {
+  .transcript-card:is(.memory-saved, .deleted-file) .transcript-card-actions {
     grid-column: auto;
     justify-content: flex-end;
   }
@@ -2368,6 +2373,11 @@ button.conversation-waiting-chip:hover {
   gap: 2px 10px;
   color: var(--text-muted);
   font-size: var(--text-12);
+}
+.recording-card-kept {
+  color: var(--text-muted);
+  font-size: var(--text-12);
+  overflow-wrap: anywhere;
 }
 .recording-card[data-state='recording'] .transcript-card-icon {
   color: var(--status-warning-text);
@@ -3283,6 +3293,33 @@ button.conversation-waiting-chip:hover {
   min-height: 180px;
   border-radius: 12px;
   background: var(--surface-raised);
+}
+/* A file that was deleted, where it was shown. */
+.media-preview-gone {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-13);
+}
+/* A long recording's parts in the viewer: which one, and the way to the next. */
+.media-parts {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+}
+.media-parts-steps {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: var(--text-13);
+  font-variant-numeric: tabular-nums;
 }
 .media-preview-status[data-thumbnail] {
   width: 160px;

@@ -22,6 +22,16 @@
           ],
           "title": "Ended At"
         },
+        "kept_bytes": {
+          "minimum": 0,
+          "title": "Kept Bytes",
+          "type": "integer"
+        },
+        "kept_in": {
+          "maxLength": 2048,
+          "title": "Kept In",
+          "type": "string"
+        },
         "kind": {
           "enum": [
             "browser",
@@ -72,7 +82,8 @@
             "",
             "not_saved",
             "too_large",
-            "nothing_recorded"
+            "nothing_recorded",
+            "deleted"
           ],
           "title": "Problem",
           "type": "string"
@@ -147,7 +158,9 @@
         "later_parts",
         "mime_type",
         "size_bytes",
-        "problem"
+        "problem",
+        "kept_in",
+        "kept_bytes"
       ],
       "title": "RecordingView",
       "type": "object"
@@ -164,6 +177,10 @@
       "title": "Items",
       "type": "array"
     },
+    "on_this_computer": {
+      "title": "On This Computer",
+      "type": "boolean"
+    },
     "recording": {
       "minimum": 0,
       "title": "Recording",
@@ -172,7 +189,8 @@
   },
   "required": [
     "items",
-    "recording"
+    "recording",
+    "on_this_computer"
   ],
   "title": "RecordingPage",
   "type": "object"

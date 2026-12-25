@@ -43,7 +43,7 @@ def test_every_way_of_naming_a_file_goes_through_one_resolver(studio, monkeypatc
     made = studio.edits.get(edit_id)
     monkeypatch.setattr(recordings, "get", lambda value: SimpleNamespace(
         conversation_id=studio.chat, status="saved", media_ref=first["attachment_ref"], later_parts=[],
-        kind="browser")
+        kind="browser", problem="")
         if value == "rec-0000abcd" else None)
     project = SimpleNamespace(title="Sam's birthday", versions=[SimpleNamespace(number=1, edit_id=edit_id)])
     project.version = lambda number: next((item for item in project.versions if item.number == number), None)

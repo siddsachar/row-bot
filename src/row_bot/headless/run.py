@@ -126,7 +126,7 @@ def run(options: RunOptions, *, data_dir: Path, throwaway: bool) -> RunResult:
                     logger.exception("row-bot run couldn't write its output files")
                     result.stop("error", f"the output files weren't written: {type(exc).__name__}: {exc}")
             try:
-                _save_recordings(throwaway)
+                _save_recordings(throwaway, started)
             except Exception:  # noqa: BLE001 - the run's result stands
                 logger.warning("A recording the run started may not be saved", exc_info=True)
     except FolderInUse as exc:
@@ -151,13 +151,24 @@ def run(options: RunOptions, *, data_dir: Path, throwaway: bool) -> RunResult:
     return result
 
 
-def _save_recordings(throwaway: bool) -> None:
+def _save_recordings(throwaway: bool, since: float) -> None:
     """A recording the task left running stops, and its video is saved before the process and its browser go, as
     when Row-Bot quits. Bounded, and Ctrl+C skips the wait: the run's outputs are written, and its result stands."""
     recordings = sys.modules.get("row_bot.recordings")
-    left = recordings.stop_running() if recordings is not None else []
-    if not left:
+    if recordings is None:
         return
+    if left := recordings.stop_running():
+        _wait_for_videos(recordings, left, throwaway)
+    # Every recording of this run whose video isn't in its chat, one that ended before the run did included.
+    for record in recordings.list_recordings():
+        if record.status == "failed" and record.problem != "nothing_recorded" and (record.ended_at or 0) >= since:
+            kept = ", ".join(str(video) for video in recordings.kept_videos(record))
+            _say("a recording couldn't be saved to its chat" + (
+                "" if not kept else "; it goes with the run's throwaway data folder" if throwaway else
+                f". Its video is kept: {kept}"))
+
+
+def _wait_for_videos(recordings: Any, left: list, throwaway: bool) -> None:
     _say(f"saving {_recordings(len(left))} the task left running, {SAVE_SECONDS:g} seconds at most (Ctrl+C to skip)")
     unsaved = left
     deadline = time.monotonic() + SAVE_SECONDS
@@ -170,10 +181,7 @@ def _save_recordings(throwaway: bool) -> None:
     for record in unsaved:
         _say("a recording wasn't saved" + (
             ": it goes with the run's throwaway data folder" if throwaway else
-            f" in time. Its unfinished file, which may not play, until Row-Bot next opens this data folder: "
-            f"{recordings.working_path(record)}"))
-    if failed := sum(1 for record in left if record not in unsaved and record.status == "failed"):
-        _say(f"{_recordings(failed)} couldn't be saved")
+            f" in time. Its unfinished file, which may not play, is kept: {recordings.working_path(record)}"))
 
 
 def _recordings(count: int) -> str:

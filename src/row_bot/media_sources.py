@@ -445,6 +445,8 @@ def _own(text: str, conversation_id: str) -> list[Media] | None:
         record = recordings.get(text)
         if record is None or record.conversation_id != conversation_id:
             raise SourceError(f"{text} isn't a recording in this chat.")
+        if record.problem == "deleted":
+            raise SourceError(f"{text}'s video was deleted.")
         if record.status != "saved" or not record.media_ref:
             raise SourceError(f"{text} has no saved video yet.")
         label = "Screen recording" if record.kind == "screen" else "Browser recording"

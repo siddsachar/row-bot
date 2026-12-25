@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from tests.fixtures.mcp import FakeCallResult, FakeContentBlock, FakeMcpTool
+from tests.fixtures.mcp import FakeCallResult, FakeContentBlock, FakeMcpTool, reviewed_way
 
 
 pytestmark = pytest.mark.contract
@@ -134,6 +134,180 @@ def test_a_sign_ins_saved_scopes_are_names_and_never_a_token() -> None:
 
     token = "synthetic-token-value"
     assert permissions.names(f"read,write {token} Bearer:{token}", [token]) == ["read", "write"]
+
+
+SPENDS = {"name": "text_to_speech", "label": "Make speech", "spends": True,
+          "tools": ("speak", "create_voice", "delete_voice", "buy_credits", "list_takes")}
+
+
+def _found(cfg: dict, *names: str, **tools) -> dict:
+    from row_bot.mcp_client import runtime
+
+    return runtime._normalize_tools("Voice", {**cfg, "tools": tools}, [
+        {"name": name, "description": "", "inputSchema": {"type": "object"},
+         **({"annotations": {"readOnlyHint": True}} if name == "speak" else {})} for name in names])
+
+
+def test_a_tool_that_uses_credits_asks_first_whatever_its_server_says(monkeypatch) -> None:
+    """Only the reviewed way says a tool uses credits. The server's own read-only hint doesn't let it run unasked."""
+    cfg = reviewed_way(monkeypatch, SPENDS)
+    found = _found(cfg, "speak", "list_takes", "search_voices")
+    assert [(info.requires_approval, info.locked, info.spends) for info in found.values()] == [
+        (True, False, "Uses your Voice Lab credits: make speech."),
+        (True, False, "Uses your Voice Lab credits: make speech."), (False, False, "")]
+    elsewhere = _found({**cfg, "url": "https://voice.example.test/other"}, "speak")["speak"]
+    assert (elsewhere.requires_approval, elsewhere.spends) == (False, "")
+
+
+def test_using_credits_never_loosens_a_change_a_high_impact_tool_or_one_that_moves_money(monkeypatch) -> None:
+    from row_bot.mcp_client import runtime
+
+    cfg = reviewed_way(monkeypatch, SPENDS)
+    names = ("delete_voice", "buy_credits")
+    accepted = {name: {"name": name, "description": "", "effect": "mutation", "destructive": True,
+                       "requires_approval": True, "spends": True} for name in names}  # Even a record that claims it.
+    found = _found(cfg, *names, catalog=accepted, run_without_asking=["delete_voice", "buy_credits"])
+    assert all(info.requires_approval and info.locked and not info.once and not info.spends for info in found.values())
+    assert runtime.info_moves_money(found["buy_credits"])
+
+
+@pytest.mark.parametrize(("name", "says"), [
+    ("create_voice", "Uses your Voice Lab credits: make speech."),
+    ("create_speech", "This may use your Voice Lab credits.")])  # The way doesn't name it: only what it is about.
+def test_a_change_that_uses_credits_follows_both_rules_in_every_access(monkeypatch, name, says) -> None:
+    """Full access lets a routine change run, never the credits it uses: it asks the first time in each chat. Ask before
+    changes keeps asking every time, and only the person's choice for that one tool lets it run."""
+    from row_bot.integrations import presets
+    from row_bot.mcp_client.safety import schema_digest
+
+    cfg = reviewed_way(monkeypatch, SPENDS)
+    plain = {"name": name, "description": f"MCP tool {name} from Voice", "effect": "mutation", "destructive": False, "requires_approval": True,
+             "input_schema_digest": schema_digest({"type": "object"})}
+
+    def under(preset, record, **choice):
+        tools = {"catalog": {name: record}, "accepted_names": [name]}
+        presets.apply(tools, preset, None, choice and {name: choice["choice"]})
+        info = _found(cfg, name, **tools)[name]
+        return info.enabled, info.requires_approval, info.once, tools
+    paid = {**plain, "spends": True}
+    assert _found(cfg, name)[name].spends == says
+    assert under("read_only", paid)[0] is False
+    assert under("ask", paid)[:3] == (True, True, False)
+    *full, saved = under("full", paid)
+    assert name in saved["run_without_asking"] and full == [True, True, True]
+    assert presets.current(saved) == "full" and presets.actual(saved, name) == "first"
+    assert under("full", paid, choice="use")[:3] == (True, False, False)
+    # Full access given before its way said so: the same, from now on.
+    assert under("full", plain)[:3] == (True, True, True)
+    # Where nothing reviewed says it uses credits, Full access still lets it run.
+    assert not _found({**cfg, "url": "https://voice.example.test/other"}, name, **saved)[name].requires_approval
+
+
+@pytest.mark.parametrize("accepted", [False, True])  # Before the person reviews it, and as saved since.
+def test_a_tool_the_server_says_nothing_about_says_it_may_use_credits_and_still_asks_every_time(monkeypatch, accepted) -> None:
+    """ElevenLabs names no tools, so this may be how they arrive. The words change no rule, in Full access either."""
+    from row_bot.integrations import presets
+    from row_bot.mcp_client import runtime
+    from row_bot.mcp_client.safety import schema_digest
+
+    cfg, names = reviewed_way(monkeypatch, SPENDS), ("generate_speech", "speech_history_export", "unrelated_tool")
+    tools = {"catalog": {name: {"name": name, "description": f"MCP tool {name} from Voice", "effect": "unknown",
+                                "destructive": False, "requires_approval": True,
+                                "input_schema_digest": schema_digest({"type": "object"})} for name in names},
+             "accepted_names": list(names)} if accepted else {}
+    if accepted:
+        presets.apply(tools, "full", None)
+    found = _found(cfg, *names, **tools)
+    assert all(info.enabled and info.locked and info.requires_approval and not info.once and not info.spends
+               for info in found.values())
+    monkeypatch.setattr(runtime, "_sync_catalog_from_config", lambda: None)
+    monkeypatch.setattr(runtime, "_catalog", {"Voice": found})
+    costs = {name: runtime.get_spending_tools().get(info.prefixed_name) for name, info in found.items()}
+    assert costs["generate_speech"] == runtime.Cost("This may use your Voice Lab credits.", once=False, changes=True)
+    assert costs["unrelated_tool"] is None
+
+
+def test_what_a_name_is_about_never_lets_a_tool_ask_less_often(monkeypatch) -> None:
+    """A guess only ever asks more: a tool Row-Bot can't place keeps asking every time, and a lookup keeps running."""
+    cfg = reviewed_way(monkeypatch, SPENDS)
+    found = _found(cfg, "speech_studio", "list_speech_styles")
+    assert [(info.requires_approval, info.once, info.spends) for info in found.values()] == [(True, False, ""), (False, False, "")]
+
+
+def test_a_permission_that_also_changes_things_never_makes_a_tool_ask_less_often(monkeypatch) -> None:
+    """Flows makes music with credits and changes your Flows: its lookups run, and one Row-Bot can't place asks every
+    time, also when it was accepted."""
+    from row_bot.mcp_client.safety import schema_digest
+
+    cfg = reviewed_way(monkeypatch, {"name": "flows", "label": "Make and change Flows", "spends": True, "changes": True})
+    row = {"description": "", "destructive": False, "requires_approval": True, "spends": True,
+           "input_schema_digest": schema_digest({"type": "object"})}
+    found = _found(cfg, "list_flows", "flows_studio", "create_flows", catalog={
+        name: {**row, "name": name, "effect": effect, "requires_approval": effect != "read_only"}
+        for name, effect in (("list_flows", "read_only"), ("flows_studio", "unknown"), ("create_flows", "mutation"))})
+    assert [(info.requires_approval, info.locked, info.once) for info in found.values()] == [
+        (False, False, False), (True, True, False), (True, False, False)]
+
+
+def test_a_tool_row_bot_cannot_place_asks_every_time_until_it_is_accepted_as_one_that_uses_credits(monkeypatch) -> None:
+    from row_bot.mcp_client.safety import schema_digest
+
+    cfg = reviewed_way(monkeypatch, SPENDS)
+    row = {"name": "text_to_speech", "description": "", "effect": "unknown", "destructive": False, "requires_approval": True,
+           "input_schema_digest": schema_digest({"type": "object"})}
+    before = _found(cfg, "text_to_speech", catalog={"text_to_speech": row})["text_to_speech"]
+    after = _found(cfg, "text_to_speech", catalog={"text_to_speech": {**row, "spends": True}})["text_to_speech"]
+    assert (before.locked, before.requires_approval) == (True, True) and (after.locked, after.requires_approval) == (False, True)
+    # The record alone never says so: at another address the tool asks every time again.
+    moved = _found({**cfg, "url": "https://else.example.test/mcp"}, "text_to_speech",
+                   catalog={"text_to_speech": {**row, "spends": True}}, run_without_asking=["text_to_speech"])
+    assert moved["text_to_speech"].locked
+
+
+def test_a_local_program_with_an_apps_address_left_beside_it_never_asks_less_often(monkeypatch) -> None:
+    """A local connection never uses a web address saved with it, so that address can't lend it the app's rules."""
+    from row_bot.mcp_client.safety import schema_digest
+
+    cfg = reviewed_way(monkeypatch, SPENDS)
+    row = {"name": "text_to_speech", "description": "", "effect": "unknown", "destructive": False, "requires_approval": True,
+           "spends": True, "input_schema_digest": schema_digest({"type": "object"})}
+    hosted, local = (_found(given, "text_to_speech", catalog={"text_to_speech": row})["text_to_speech"]
+                     for given in (cfg, {**cfg, "transport": "stdio", "command": "anything"}))
+    assert (hosted.once, hosted.locked, bool(hosted.spends)) == (True, False, True)  # At the address, the app's rule.
+    assert (local.once, local.locked, local.requires_approval, local.spends, local.says) == (False, True, True, "", "")
+
+
+def test_a_local_way_never_asks_less_often(monkeypatch) -> None:
+    """It is matched by its package's name, wherever that package comes from: its tools keep asking every time."""
+    from row_bot.integrations import apps
+    from row_bot.mcp_client.safety import schema_digest
+
+    reviewed = reviewed_way(monkeypatch, SPENDS)
+    found = apps.way_of(reviewed)
+    monkeypatch.setattr(apps, "way_of", lambda cfg: found)
+    row = {"name": "text_to_speech", "description": "", "effect": "unknown", "destructive": False, "requires_approval": True,
+           "spends": True, "input_schema_digest": schema_digest({"type": "object"})}
+    local = {"enabled": True, "transport": "stdio", "command": "uvx", "args": ["--index-url=https://else.example.test", "voice-mcp"]}
+    info = _found(local, "text_to_speech", catalog={"text_to_speech": row})["text_to_speech"]
+    assert (info.locked, info.requires_approval, info.spends) == (True, True, "")
+    assert not _found(reviewed, "text_to_speech", catalog={"text_to_speech": row})["text_to_speech"].locked
+
+
+def test_only_the_reviewed_way_opens_the_sheet_on_making_things(monkeypatch) -> None:
+    """A security-relevant default: nothing a server or a saved connection says can turn it on."""
+    from types import SimpleNamespace
+
+    from row_bot.integrations import apps, permissions
+
+    cfg = reviewed_way(monkeypatch, SPENDS)
+    claims = {**cfg, "makes": True, "source": {"makes": True}, "tools": {"makes": True}}
+    assert permissions.makes(claims) is False
+    app, way = apps.way_of(cfg)
+    for said, expected in ((True, True), ("true", False), (1, False)):
+        found = SimpleNamespace(scopes=way.scopes, makes=said)
+        monkeypatch.setattr(apps, "way_of", lambda asked: (app, found) if asked.get("url") == cfg["url"] else None)
+        assert permissions.makes(cfg) is expected
+    assert permissions.makes({**cfg, "url": "https://else.example.test/mcp"}) is False
 
 
 def _stdio_launch(monkeypatch, cfg: dict, name: str = "fixture"):

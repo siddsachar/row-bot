@@ -3,6 +3,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { ConversationView, OutputView } from '../../api/types';
 import { takeWaitingPage } from '../pages/open-page';
+import { OverlayProvider } from '../../ui/overlays';
 import LibraryFiles from './LibraryFiles';
 
 const runtime = vi.hoisted(() => ({
@@ -171,12 +172,14 @@ function Opened() {
 
 function renderFiles() {
   render(
-    <MemoryRouter initialEntries={['/library?show=files']}>
-      <Routes>
-        <Route path="/library" element={<LibraryFiles />} />
-        <Route path="/conversations/:id" element={<Opened />} />
-      </Routes>
-    </MemoryRouter>,
+    <OverlayProvider>
+      <MemoryRouter initialEntries={['/library?show=files']}>
+        <Routes>
+          <Route path="/library" element={<LibraryFiles />} />
+          <Route path="/conversations/:id" element={<Opened />} />
+        </Routes>
+      </MemoryRouter>
+    </OverlayProvider>,
   );
 }
 
