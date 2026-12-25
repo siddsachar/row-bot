@@ -13,7 +13,7 @@ from row_bot.plugins.manifest import PluginAuthor, PluginManifest
 from .conftest import manifest_payload, write_plugin
 
 
-pytestmark = pytest.mark.subsystem
+pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
 
 
 def _saved(state: Any, plugin_id: str) -> dict[str, Any]:
