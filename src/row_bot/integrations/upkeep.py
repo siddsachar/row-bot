@@ -43,9 +43,9 @@ _WORD = re.compile(r"[\w@./~-]+")
 _REGISTRIES = {"npm": frozenset({"bunx", "npm", "npx", "pnpm", "yarn"}), "pypi": frozenset({"pip", "pipx", "pypi", "uv", "uvx"})}
 
 
-def packages_named(text: str) -> list[tuple[apps.App, str, dict]]:
+def packages_named(text: str) -> list[tuple[apps.App, apps.Way, dict]]:
     """The ended packages the directory lists that *text* names exactly ("npx -y @stripe/mcp@0.2.5"), each with its app,
-    its name and its state. A longer name, a path or an address isn't the package; nor is the same name in the other
+    its way and its state. A longer name, a path or an address isn't the package; nor is the same name in the other
     registry when the text says which it means."""
     words = {word.strip(".-/~").casefold() for word in _WORD.findall(text)}
     said = {registry for registry, tools in _REGISTRIES.items() if tools & words}
@@ -58,7 +58,7 @@ def packages_named(text: str) -> list[tuple[apps.App, str, dict]]:
             registry, _, name = way.package.partition(":")
             if name and way.lifecycle in apps.ENDED and name.casefold() in (alike if registry == "pypi" else names) and (
                     not said or registry in said) and (state := of_way(app, way)):
-                found.append((app, name, state))
+                found.append((app, way, state))
     return found
 
 

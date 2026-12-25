@@ -10,6 +10,7 @@ from row_bot import agent
 from row_bot.integrations import apps, asked, builtin, facts, plans, scope
 from row_bot.mcp_client import config
 from row_bot.tools.conversation_setup_tool import suggest_apps
+from tests.helpers.registry import use_directory
 
 CATALOG = apps.catalog()[0]
 NOT_READY = "APPS THIS MESSAGE ASKS FOR, ADDED BUT NOT READY YET"
@@ -352,8 +353,29 @@ def test_an_old_servers_package_name_brings_what_the_directory_says_of_it(chat, 
     runs = {"npm": f"npx -y {name}@1.2.3", "pypi": f"uvx {name}==1.2.3"}[registry]
     for message in (f"Install {name} for me.", f"What is `{name}`?", runs, json.dumps({"args": ["-y", name]}), f"add {name}."):
         [line] = [line for line in chat(message).splitlines() if line.startswith(PACKAGE)]
-        assert line.startswith(f"{PACKAGE}: {name} is {app.name}'s old server (") and way.note.rstrip(".") in line
+        assert line.startswith(f"{PACKAGE}: {name} is an old server for {app.name} (") and way.note.rstrip(".") in line
         assert ("no more security fixes" in line) == way.no_fixes and f"suggest_apps with {app.name} first" in line
+
+
+def test_an_old_server_the_vendor_never_made_isnt_called_its_own(chat, tmp_path, monkeypatch):
+    """The MCP project's old server for an app: it is for that app, and no card is promised when nothing replaces it."""
+    use_directory(monkeypatch, tmp_path, {
+        "id": "acme", "name": "Acme", "publisher": "Acme", "category": "developer", "summary": "Acme for people.", "refs": [],
+        "variants": ["local_mcp"], "synonyms": [], "auth": "none", "vendor": {"domains": ["acme.example"], "github_orgs": []},
+        "ways": [{"kind": "local", "auth": "none", "package": "npm:@mcp-project/server-acme", "lifecycle": "archived", "since": "2025-05-29",
+                  "note": "Made by the MCP project, not Acme, and no longer maintained.", "reviewed": "2026-12-01"}]})
+    told = chat("Install @mcp-project/server-acme for me.")
+    assert "is an old server for Acme (archived). Made by the MCP project, not Acme" in told and "help them add it" in told
+    assert not any(words in told for words in ("Acme's old", "security fixes", "suggest_apps", "the current one"))
+
+
+def test_an_old_server_offers_the_apps_card_when_the_directory_names_no_successor(chat, tmp_path, monkeypatch):
+    """GitHub's own ways are recipes, so its entry holds none to name as what replaces the MCP project's server."""
+    github = next(app for app in json.loads(apps._PATH.read_text(encoding="utf-8"))["apps"] if app["id"] == "github")
+    use_directory(monkeypatch, tmp_path, {**github, "ways": [{
+        "kind": "local", "auth": "none", "package": "npm:@mcp-project/server-hub", "lifecycle": "archived", "since": "2025-05-29",
+        "note": "Made by the MCP project, not GitHub, and no longer maintained.", "reviewed": "2026-12-01"}]})
+    assert "suggest_apps with GitHub first: its card offers the current one" in chat("Install @mcp-project/server-hub")
 
 
 @pytest.mark.parametrize(("app", "way", "registry", "name"), OLD)
