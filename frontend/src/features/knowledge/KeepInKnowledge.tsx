@@ -10,13 +10,12 @@ import type {
 import { useOptionalRuntime, useRuntime } from '../../runtime';
 import { AppLink } from '../../ui/app-link';
 import { useDialogFooter } from '../../ui/dialog-footer';
-import { humanizeToken } from '../../ui/format';
 import { useOverlay } from '../../ui/overlays';
 import { Button, ErrorState, IconButton } from '../../ui/primitives';
 import ErrorFix from '../shell/ErrorFix';
 import { modelRefName } from '../shell/model-choices';
 import { KNOWLEDGE_DOCUMENTS_HREF } from './document-words';
-import { whereItReads, whoGetsIt } from './reading-place';
+import { whereItReads, whoGetsIt, whoMakesItSearchable } from './reading-place';
 
 /** The files Knowledge can keep: the server refuses any other. */
 const KEEPABLE = /\.(pdf|docx|txt|md|html?|epub)$/i;
@@ -27,11 +26,11 @@ export const canKeep = (name: string) => KEEPABLE.test(name);
 type Depth = 'read' | 'search';
 
 /**
- * What keeping it takes, before anything starts (H2): "About 40 reads with
+ * What Read all takes, before anything starts (H2): "About 40 reads with
  * qwen3.8:27b on this computer." Then, when it leaves here, who gets it.
  */
-export function keepCostWords(review: DocumentKeepReview) {
-  if (!review.chat || !review.embedding) return [];
+export function readCostWords(review: DocumentKeepReview) {
+  if (!review.chat) return [];
   const where = whereItReads(review.chat);
   const reader = whoGetsIt(review.chat);
   const reads = review.reads ?? 0;
@@ -41,10 +40,6 @@ export function keepCostWords(review: DocumentKeepReview) {
   if (reader)
     lines.push(
       `Reading it all sends the document to ${reader}${review.chat.execution_location === 'remote' ? '' : ', and may cost money'}.`,
-    );
-  if (review.embedding.execution_location !== 'local')
-    lines.push(
-      `Making it searchable sends its text to ${humanizeToken(review.embedding.provider)}.`,
     );
   return lines;
 }
@@ -191,6 +186,8 @@ export function KeepInKnowledge({
 
   const ready =
     review?.state === 'ready' && !!review.review_id && !receipt && !unsure;
+  const searchable =
+    review?.embedding && whoMakesItSearchable(review.embedding);
   const actions = (
     <>
       <Button onClick={() => overlay.close()}>
@@ -261,12 +258,17 @@ export function KeepInKnowledge({
           <p>
             <strong>Read all</strong> has Row-Bot read every page, write a
             summary you can check, and remember what it learns.{' '}
-            {keepCostWords(review).join(' ')}
+            {readCostWords(review).join(' ')}
           </p>
           <p>
             <strong>Only make it searchable</strong> lets any chat find passages
             in it. No model reads it, and there is no summary.
           </p>
+          {searchable && (
+            <p>
+              Either way, its text goes to {searchable} to make it searchable.
+            </p>
+          )}
         </>
       )}
       {footer ? (

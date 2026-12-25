@@ -718,6 +718,10 @@ test('A chat file is kept in Knowledge from its tile, only searchable, and its p
   const tile = page.locator('.attachment-tile').filter({
     has: page.getByRole('button', { name: `Preview ${name}`, exact: true }),
   });
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await screenshot(page, info, `keep-in-knowledge-at-rest-${appearance}`);
+  }
   await tile.hover();
   const keep = tile.getByRole('button', {
     name: `Keep ${name} in Knowledge`,
@@ -737,6 +741,9 @@ test('A chat file is kept in Knowledge from its tile, only searchable, and its p
     exact: true,
   });
   await expect(dialog).toContainText('About 3 reads with gpt-4o in the cloud.');
+  await expect(dialog).toContainText(
+    'Either way, its text goes to OpenAI to make it searchable.',
+  );
   for (const appearance of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: appearance });
     await assertNoOverflow(page);
@@ -848,7 +855,7 @@ test('Document processing reviews the selected conversation and runs the admitte
   );
   // Where the content goes shows before anything starts.
   await expect(
-    processing.getByText(/sends the content of these documents to OpenAI\./),
+    processing.getByText(/Reading them sends their content to OpenAI\./),
   ).toBeVisible();
   // Selecting a batch never starts provider work on its own.
   expect(
