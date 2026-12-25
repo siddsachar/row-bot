@@ -151,29 +151,32 @@ function open(empty: boolean | 'missing' = false, vault = false, id = 'one') {
     receipt: vi.fn(),
   };
   const queue = createDocumentQueueSession(controller as never);
-  render(
-    <RuntimeContext.Provider
-      value={
-        {
-          controller,
-          platform: {},
-          documentRemovalsOwner: owner(createDocumentRemovals(transport)),
-          documentQueueOwner: owner(queue),
-        } as never
-      }
-    >
+  const runtime = {
+    controller,
+    platform: {},
+    documentRemovalsOwner: owner(createDocumentRemovals(transport)),
+    documentQueueOwner: owner(queue),
+  } as never;
+  const view = (scope: string) => (
+    <RuntimeContext.Provider value={runtime}>
       <MemoryRouter>
         <OverlayProvider>
-          <KnowledgeDocuments scope="" projectNames={{}} />
+          <KnowledgeDocuments
+            scope={scope}
+            projectNames={{ garden: 'Garden' }}
+          />
         </OverlayProvider>
       </MemoryRouter>
-    </RuntimeContext.Provider>,
+    </RuntimeContext.Provider>
   );
+  const { rerender } = render(view(''));
+  /** Choose another Scope in Knowledge's header. */
+  const choose = (scope: string) => rerender(view(scope));
   const row = async () =>
     within(
       (await screen.findByText('report.pdf')).closest('li') as HTMLElement,
     );
-  return { batches, controller, transport, queue, row };
+  return { batches, controller, transport, queue, row, choose };
 }
 
 it('removes a document where it is listed, then shows it as Removed without a reload', async () => {
@@ -499,6 +502,26 @@ it('shows only the documents in the chosen scope', async () => {
   expect(screen.getByText('Documents in Garden')).toBeVisible();
   expect(screen.getByText('1 document')).toBeVisible();
   expect(controller.savedDocuments.mock.lastCall?.[4]).toBe('garden');
+});
+
+it('offers Remove all documents only while Scope is Everything, since it removes the whole library', async () => {
+  const { row, choose } = open();
+  await row();
+  const removeAll = () =>
+    screen.queryByRole('button', { name: /^Remove all documents/ });
+  expect(removeAll()).toBeVisible();
+  for (const [scope, name] of [
+    ['garden', 'Garden'],
+    ['general', 'general memory'],
+  ]) {
+    choose(scope);
+    expect(screen.getByText(`Documents in ${name}`)).toBeVisible();
+    await row();
+    expect(removeAll()).toBeNull();
+  }
+  choose('');
+  await row();
+  expect(removeAll()).toBeVisible();
 });
 
 it("opens a document's page from its row, removes it there, and goes back to the list", async () => {

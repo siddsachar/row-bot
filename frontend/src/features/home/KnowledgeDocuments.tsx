@@ -1,7 +1,8 @@
 /**
  * Knowledge › Documents (C1): the library's home. The drop zone and what
  * reads the files, the uploads being added, the reviewed start, each
- * document's state with Retry and Remove on its row, and Remove all. The
+ * document's state with Retry and Remove on its row, and, while Scope is
+ * Everything, Remove all. The
  * panels are the ones Settings used; this view owns their wiring.
  */
 import {
@@ -560,7 +561,8 @@ export default function KnowledgeDocuments({
           />
         </div>
       </div>
-      {removals && !empty && (
+      {/* It removes the whole library's, so it never sits under one project's or General's. */}
+      {removals && !empty && !scope && (
         <div className="knowledge-documents-foot">
           <Button
             variant="ghost"

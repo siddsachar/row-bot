@@ -2254,6 +2254,134 @@ test('A document from before 4.6.0 is removed from its row, and says where its v
   expect(await copies.json()).toEqual({ in_raw: false, set_aside: 1 });
 });
 
+test('Remove all documents shows only for Everything, which is where Settings opens Knowledge', async ({
+  page,
+}, info) => {
+  const headers = {
+    'X-Fixture-Token': process.env.ROW_BOT_BROWSER_CONTROL_TOKEN!,
+    Origin: new URL(process.env.ROW_BOT_BROWSER_BASE_URL!).origin,
+  };
+  // Garden club, a project; the list is a stand-in, so no document stays.
+  const seeded = await page.request.post('/__kb2_fixture/knowledge/seeded', {
+    headers,
+  });
+  expect(seeded.ok(), await seeded.text()).toBe(true);
+  const { project_id } = await seeded.json();
+  await page.route('**/api/v1/knowledge/documents?*', (route) => {
+    const project = new URL(route.request().url()).searchParams.get('project');
+    const items = [
+      { id: 'doc-1', name: 'Allotment handbook.pdf', project: project_id },
+      { id: 'doc-2', name: 'Boiler manual.pdf', project: 'general' },
+    ]
+      .filter((item) => !project || item.project === project)
+      .map(({ id, name }) => ({
+        id,
+        name,
+        status: 'completed',
+        stage: 'finalize',
+        record_state: 'saved',
+        index_current: null,
+        index_total: null,
+        extraction_current: null,
+        extraction_total: null,
+        updated_at: '2026-01-01T09:00:00+00:00',
+        truncated: false,
+        searchability: 'unknown',
+        projects: [],
+      }));
+    return route.fulfill({
+      json: {
+        schema_version: 1,
+        revision: 'a'.repeat(64),
+        items,
+        total: items.length,
+        next_cursor: null,
+        availability: 'available',
+      },
+    });
+  });
+  try {
+    const removeAll = page.getByRole('button', {
+      name: 'Remove all documents…',
+      exact: true,
+    });
+    const phone = onPhoneWidth(page);
+    const choose = async (name: string) => {
+      if (phone) {
+        await page.getByRole('button', { name: /^Scope: / }).click();
+        // A project's row says how many memories it taught, too.
+        const row = { name: new RegExp(`^${name}`) };
+        await page
+          .getByRole('menuitem', row)
+          .or(page.getByRole('menuitemradio', row))
+          .click();
+        return;
+      }
+      const scope = page.getByRole('combobox', { name: 'Scope' });
+      const label = await scope
+        .getByRole('option', { name: new RegExp(`^${name}`) })
+        .textContent();
+      await scope.selectOption({ label: label! });
+    };
+    await page.goto(KNOWLEDGE_DOCUMENTS);
+    await expect(removeAll).toBeVisible();
+    for (const [scope, title, held, other] of [
+      [
+        'General, no project',
+        'general memory',
+        'Boiler manual.pdf',
+        'Allotment handbook.pdf',
+      ],
+      [
+        'Garden club',
+        'Garden club',
+        'Allotment handbook.pdf',
+        'Boiler manual.pdf',
+      ],
+    ]) {
+      await choose(scope);
+      await expect(
+        page.getByText(`Documents in ${title}`, { exact: true }),
+      ).toBeVisible();
+      await expect(page.getByText(held, { exact: true })).toBeVisible();
+      await expect(page.getByText(other, { exact: true })).toHaveCount(0);
+      await expect(removeAll).toHaveCount(0);
+    }
+    for (const appearance of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: appearance });
+      await assertNoOverflow(page);
+      await screenshot(page, info, `documents-in-project-${appearance}`);
+    }
+    // With the project still chosen, to Settings and its link, without a reload.
+    await page
+      .getByRole('button', {
+        name: phone ? 'More' : 'More Knowledge actions',
+        exact: true,
+      })
+      .click();
+    await page
+      .getByRole('menuitem', { name: 'Memory & documents settings' })
+      .click();
+    await expect(page).toHaveURL(/\/settings\/knowledge/);
+    await page.locator('.settings-danger-zone summary').click();
+    await page
+      .getByRole('link', { name: 'Open Documents', exact: true })
+      .click();
+    await expect(page).toHaveURL(/tab=knowledge&view=documents$/);
+    for (const name of ['Allotment handbook.pdf', 'Boiler manual.pdf'])
+      await expect(page.getByText(name, { exact: true })).toBeVisible();
+    await expect(removeAll).toBeVisible();
+    await removeAll.scrollIntoViewIfNeeded();
+    for (const appearance of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: appearance });
+      await assertNoOverflow(page);
+      await screenshot(page, info, `documents-everything-${appearance}`);
+    }
+  } finally {
+    await page.request.post('/__kb2_fixture/knowledge/removed', { headers });
+  }
+});
+
 test('A document is removed from its row, and one that stopped part way is finished there', async ({
   page,
 }, info) => {
