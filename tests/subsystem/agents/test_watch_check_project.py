@@ -74,6 +74,33 @@ def test_each_check_reads_what_its_chats_project_holds_now(world) -> None:
     assert third.instructions == ""
 
 
+def test_the_chats_own_chosen_documents_come_before_its_projects_at_each_check(world, monkeypatch) -> None:
+    from row_bot import conversation_documents
+
+    conversation_documents.point_at(CHAT, ["doc-acme"])
+    first = world.check(0)
+    assert "invoice is due" in first.found and "tomato beds" not in first.found
+    assert "Answer in metric units." in first.instructions, "it is still in its project"
+
+    conversation_documents.point_at(CHAT, [], all_documents=True)
+    second = world.check(1)
+    assert "tomato beds" in second.found and "invoice is due" in second.found
+
+    # None chosen any more: the project's again, not all of Knowledge.
+    conversation_documents.point_at(CHAT, [])
+    third = world.check(2)
+    assert "tomato beds" in third.found and "invoice is due" not in third.found
+
+    def unreadable(*_args):
+        raise OSError("disk error")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(conversation_documents, "copy_picks", unreadable)
+        fourth = world.check(3)
+    assert "tomato beds" not in fourth.found and "invoice is due" not in fourth.found
+    assert "tomato beds" in world.check(4).found, "readable again at the next check"
+
+
 def test_a_watch_from_before_the_update_is_in_its_project_from_its_next_check(world) -> None:
     from row_bot import threads
 
