@@ -9,19 +9,48 @@ the vendor is decided by rule (``verified``), never by its name.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, fields
 from datetime import date
-from functools import cache, lru_cache
+from functools import lru_cache, wraps
 import hashlib
 import json
 from pathlib import Path
 import re
+import threading
 import unicodedata
-from typing import Any
+from typing import Any, TypeVar
 from urllib.parse import urlsplit
 
 from row_bot.integrations import inputs, pack
+
+T = TypeVar("T")
+_FIRST_READ = threading.RLock()  # One for all of them: each is worked out from others.
+
+
+def _read_once(read: Callable[[], T]) -> Callable[[], T]:
+    """Remember what is read from the directory. ``functools.cache`` lets two threads that come first together each
+    make a copy, and what was made from one is then kept beside the other: an app found by its name was no longer
+    the directory's own, and no card could be offered for it until Row-Bot restarted. Compare apps by id or ``==``, never ``is``."""
+    kept: list[T] = []
+
+    @wraps(read)
+    def reader() -> T:
+        try:
+            return kept[0]
+        except IndexError:
+            pass
+        with _FIRST_READ:
+            if not kept:
+                kept.append(read())
+            return kept[0]
+
+    def clear() -> None:
+        with _FIRST_READ:
+            kept.clear()
+    reader.cache_clear = clear  # type: ignore[attr-defined]
+    return reader
+
 
 CATEGORIES = ("productivity", "developer", "data", "design", "communication", "finance", "local_tools")
 VARIANTS = ("hosted_mcp", "local_mcp", "package", "account", "channel", "api_key_tool", "broker")
@@ -235,7 +264,7 @@ def _app(row: dict) -> App:
                   "local_check": tuple(sorted((row.get("local_check") or {}).items()))})
 
 
-@cache
+@_read_once
 def catalog() -> tuple[dict[str, App], dict[str, str]]:
     """Every app by id, and the reviewed reference index (reference -> app id)."""
     raw = json.loads(_PATH.read_text(encoding="utf-8")) if _PATH.exists() else {"schema_version": 2, "apps": []}
@@ -269,7 +298,7 @@ def catalog() -> tuple[dict[str, App], dict[str, str]]:
     return apps, index
 
 
-@cache
+@_read_once
 def digest() -> str:
     """Changes whenever attachment or verification rules change, so derived indexes rebuild."""
     try:
@@ -284,7 +313,13 @@ def match(refs: list[str]) -> App | None:
     return next((apps[index[ref]] for ref in refs if ref in index), None)
 
 
-@cache
+def refer_to(refs: list[str], app: App) -> bool:
+    """Whether reviewed references name this app, whichever copy of the directory it was read from."""
+    named = match(refs)
+    return named is not None and named.id == app.id
+
+
+@_read_once
 def _shared_hosts() -> dict[str, dict[tuple, frozenset[str]]]:
     """Each host where customers can have servers of their own: the reviewed addresses there, and the headers they send."""
     found: dict[str, dict[tuple, frozenset[str]]] = {}
@@ -295,7 +330,7 @@ def _shared_hosts() -> dict[str, dict[tuple, frozenset[str]]]:
     return found
 
 
-@cache
+@_read_once
 def _blanks() -> tuple[dict[tuple, tuple[App, Way]], tuple[str, ...]]:
     """The reviewed addresses with a blank only the person can fill (their company's own host or tenant), and what
     ends the hosts where each customer has one (".app.n8n.cloud")."""
@@ -315,7 +350,7 @@ def _the_persons_own(cfg: Mapping[str, Any], app: App, way: Way) -> bool:
     if source.get("marketplace") == "curated":
         return bool(way.recipe) and str(source.get("id") or "").lower() == way.recipe
     if source.get("marketplace") == "official":
-        return match(registry_refs(str(source.get("registry_name") or ""))) is app
+        return refer_to(registry_refs(str(source.get("registry_name") or "")), app)
     return not source and not cfg.get("input_values")  # A recipe not saved yet, never a connection.
 
 
@@ -509,7 +544,7 @@ def _mixed(word: str) -> bool:
     return len({"EAST" if kind in _EAST_ASIAN else kind for kind in kinds}) > 1
 
 
-@cache
+@_read_once
 def _app_names() -> frozenset[str]:
     """What no server may call itself, alone or among other words: the directory's apps and their publishers, Row-Bot,
     and the names people trust most here."""
@@ -518,7 +553,7 @@ def _app_names() -> frozenset[str]:
                                  *(app.publisher for app in known if app.publisher)]))
 
 
-@cache
+@_read_once
 def _product_names() -> frozenset[str]:
     """Products the directory knows under one app and writes as a name ("OneDrive", never "email"). Many are ordinary
     words too ("Reader", "Drive"), so only a title that says nothing else is one."""
@@ -654,7 +689,7 @@ _FILLER = frozenset("""about and any are back but can did does find from get has
 _DETERMINERS = frozenset("a an another it me my some sure that the them this us your".split())
 
 
-@cache
+@_read_once
 def _name_index() -> tuple[re.Pattern, dict[str, App], re.Pattern | None, dict[str, App]]:
     """App names, and the synonyms only one app has, as whole-word patterns with the longest first
     ("Google Analytics" is never also "Google")."""
@@ -678,7 +713,7 @@ def _content(*texts: str) -> set[str]:
     return {re.sub(r"(?<=[^s])s$", "", word) for word in words}
 
 
-@cache
+@_read_once
 def _topics() -> tuple[dict[str, set[str]], dict[str, set[str]]]:
     """The words of what each app is for, and of each category's apps together."""
     each = {app.id: _content(app.summary, *app.synonyms, *app.jobs, *app.example_prompts) for app in catalog()[0].values()}
