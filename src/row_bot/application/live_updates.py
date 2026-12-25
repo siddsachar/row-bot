@@ -50,6 +50,7 @@ Topics (add one here, then publish it where its state changes):
   Settings in any window or by Row-Bot from a chat, so every open window shows it.
 - ``projects``: a project made, edited, archived, deleted, restored or removed, or chats moved into or out
   of one.
+- ``chat_documents``: a chat pointed at other documents (the chips above its message box).
 """
 from __future__ import annotations
 
@@ -63,7 +64,8 @@ P = ParamSpec("P")
 R = TypeVar("R")
 
 Topic = Literal["conversations", "runs", "approvals", "helpers", "processes", "monitor", "models", "notices",
-                "learning", "proactive", "skill_offers", "waits", "appearance", "links", "projects"]
+                "learning", "proactive", "skill_offers", "waits", "appearance", "links", "projects",
+                "chat_documents"]
 TOPICS: tuple[str, ...] = get_args(Topic)
 
 

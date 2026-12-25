@@ -238,15 +238,24 @@ def test_a_project_search_never_widens_while_its_documents_are_read_or_unreadabl
     assert _add(client, headers, seeds, ["upload_seeds"]).status_code == 200
 
     reading = _search(_chat_in(seeds), "contract")
-    assert reading.startswith("Nothing was searched: this project's documents are still being read.")
+    assert reading.startswith("Nothing was searched, so what this project's documents say isn't known.")
+    assert '"Seed list.txt": still being read.' in reading
 
     knowledge.waiting("upload_paused", "Uploaded brief.txt")
     assert _add(client, headers, seeds, ["upload_paused"]).status_code == 200
     assert [(item["id"], item["state"]) for item in _documents(client, headers, seeds)] == [
         ("upload_seeds", "reading"), ("upload_paused", "waiting")]
     waiting = _search(_chat_in(seeds), "contract")
-    assert waiting.startswith("Nothing was searched: this project's documents are waiting to be read.")
-    assert "Knowledge › Documents" in waiting
+    assert waiting.startswith("Nothing was searched")
+    assert '"Uploaded brief.txt": already in Knowledge but not read yet; the person presses Start reading' in waiting
+    assert "not as files in the workspace" in waiting
+
+    # One was read: it is searched, and the result names the others, so what they say isn't taken for missing.
+    assert _add(client, headers, seeds, ["doc-garden"]).status_code == 200
+    for query in ("tomato", "contract"):
+        found = _search(_chat_in(seeds), query)
+        assert "this project's 1 document" in found and "renews in March" not in found
+        assert found.index("Not searched:") < found.index('"Uploaded brief.txt"') < found.index('"Seed list.txt"')
 
     acme = _project(client, headers, "Acme")
     assert _add(client, headers, acme, ["doc-acme"]).status_code == 200
@@ -254,7 +263,7 @@ def test_a_project_search_never_widens_while_its_documents_are_read_or_unreadabl
 
     document_index.remove_document_shard("doc-acme", index_root=knowledge.index_root)  # its index is gone
     unreadable = _search(_chat_in(acme), "tomato")
-    assert "couldn't read the index of this project's documents" in unreadable
+    assert "couldn't read the index of the documents this chat searches" in unreadable
     assert "tomato" not in unreadable.split("documents.", 1)[-1].lower()  # no other document's text
 
 

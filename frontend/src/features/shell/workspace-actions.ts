@@ -5,8 +5,8 @@ export type WorkspaceActions = {
   resetLayout: () => void;
   /** Start a new chat that uses this agent profile. */
   startProfileChat?: (profile: ProfileSummary) => void;
-  /** Start a new chat with this text waiting in the composer (never sent). */
-  newChat?: (draft?: string) => void;
+  /** Start a new chat with this text waiting in the composer (never sent), pointed at `documents` in Knowledge. */
+  newChat?: (draft?: string, options?: { documents?: string[] }) => void;
   /** Start a new chat in a project, sending this first message (none: an empty chat); with `coordinator`, its coordinator (P9). */
   newProjectChat?: (
     project: string,

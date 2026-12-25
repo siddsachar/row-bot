@@ -8375,6 +8375,19 @@ def create_router(
         )
         return await respond(request, dto.KnowledgeForgetCopies, result)
 
+    @router.get("/knowledge/maintenance/commands/{command_id}/copy")
+    async def knowledge_forget_copy(command_id: UUID, request: Request) -> JSONResponse:
+        """What stays in the wiki vault when a forget's kept copy is deleted now."""
+        current = await session(request, lane="view")
+        from row_bot.application.knowledge_commands import read_forget_copy
+
+        result = await call(
+            read_forget_copy,
+            command_id=str(command_id),
+            validate=dispatch_validation(request, current),
+        )
+        return await respond(request, dto.KnowledgeForgetCopyReview, result)
+
     @router.delete("/knowledge/maintenance/commands/{command_id}/copy")
     async def knowledge_forget_copy_delete(command_id: UUID, request: Request) -> JSONResponse:
         """Delete a forget's kept copy now, before its 30 days (5.6 F2)."""
@@ -9291,6 +9304,25 @@ def create_router(
         )
         policy.validate_admission(proof)
         return policy
+
+    @router.get("/conversations/{conversation_id}/documents")
+    async def conversation_documents_view(conversation_id: str, request: Request) -> JSONResponse:
+        """The documents this chat is pointed at (5.6 H3); removed ones are left out."""
+        await session(request, lane="view")
+        await readable_conversation(conversation_id)
+        from row_bot.conversation_documents import view
+
+        return await respond(request, dto.ConversationDocuments, await call(view, conversation_id))
+
+    @router.post("/conversations/{conversation_id}/documents")
+    async def conversation_documents_point(conversation_id: str, request: Request) -> JSONResponse:
+        await session(request, lane="mutation")
+        body = await _body(request, dto.ConversationDocumentsRequest, 4 * 1024)
+        await readable_conversation(conversation_id)
+        from row_bot.conversation_documents import point_at, view
+
+        await call(lambda: point_at(conversation_id, body.document_ids, all_documents=body.all))
+        return await respond(request, dto.ConversationDocuments, await call(view, conversation_id))
 
     @router.post("/conversations/{conversation_id}/documents/processing/review")
     async def document_processing_review(

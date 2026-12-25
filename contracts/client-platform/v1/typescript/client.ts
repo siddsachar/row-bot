@@ -1193,6 +1193,11 @@ export type ConversationDeleteCommand = {
   "payload": DeletePayload;
   "type": "conversation.delete";
 };
+export type ConversationDocument = {
+  "id": string;
+  "name": string;
+  "state": "ready" | "reading" | "waiting" | "failed";
+};
 export type ConversationExportConversationActionCommand = {
   "client_session_id": string;
   "command_id": string;
@@ -8255,6 +8260,17 @@ export type ConversationComposerQuery = {
   "command_query"?: string;
   "draft"?: string;
 };
+export type ConversationDocuments = {
+  "all": boolean;
+  "conversation_id": string;
+  "items": Array<ConversationDocument>;
+  "limit": number;
+  "schema_version": 1;
+};
+export type ConversationDocumentsRequest = {
+  "all"?: boolean;
+  "document_ids"?: Array<string>;
+};
 export type ConversationLinkPage = {
   "items": Array<ConversationLinkView>;
   "messages"?: number;
@@ -8954,8 +8970,16 @@ export type KnowledgeForgetCopies = {
   "schema_version": 1;
 };
 export type KnowledgeForgetCopyDeleted = {
+  "away": Array<string>;
+  "away_count": number;
   "command_id": string;
   "status": "deleted";
+  "stays": Array<string>;
+  "stays_count": number;
+};
+export type KnowledgeForgetCopyReview = {
+  "command_id": string;
+  "vault"?: KnowledgeVaultLeaves | null;
 };
 export type KnowledgeForgetUndoReceipt = {
   "command_id": string;
@@ -13273,6 +13297,18 @@ const wireDefs: Record<string, any> = {
 "title": "ConversationDeleteCommand",
 "type": "object",
 },
+"ConversationDocument": {
+"additionalProperties": false,
+"description": "A document from Knowledge a chat is pointed at (5.6 H3); its ``documents`` search reads only those.",
+"properties": {
+"id": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Id","type":"string"},
+"name": {"maxLength":256,"title":"Name","type":"string"},
+"state": {"enum":["failed","reading","ready","waiting"],"title":"State","type":"string"},
+},
+"required": ["id","name","state"],
+"title": "ConversationDocument",
+"type": "object",
+},
 "ConversationExportConversationActionCommand": {
 "additionalProperties": false,
 "properties": {
@@ -17520,7 +17556,7 @@ const wireDefs: Record<string, any> = {
 "description": "The live revisions as the window signed in, before any of its screens read.",
 "properties": {
 "revision": {"maximum":9007199254740991,"minimum":0,"title":"Revision","type":"integer"},
-"topics": {"additionalProperties":{"maximum":9007199254740991,"minimum":0,"type":"integer"},"maxProperties":16,"propertyNames":{"enum":["appearance","approvals","conversations","helpers","learning","links","models","monitor","notices","proactive","processes","projects","runs","skill_offers","waits"]},"title":"Topics","type":"object"},
+"topics": {"additionalProperties":{"maximum":9007199254740991,"minimum":0,"type":"integer"},"maxProperties":16,"propertyNames":{"enum":["appearance","approvals","chat_documents","conversations","helpers","learning","links","models","monitor","notices","proactive","processes","projects","runs","skill_offers","waits"]},"title":"Topics","type":"object"},
 },
 "required": ["revision","topics"],
 "title": "LiveBaseline",
@@ -26069,6 +26105,32 @@ const wireSchemas: Record<string, any> = {
 "title": "ConversationComposerQuery",
 "type": "object",
 },
+"ConversationDocument": {
+"$ref": "#/$defs/ConversationDocument",
+},
+"ConversationDocuments": {
+"additionalProperties": false,
+"properties": {
+"all": {"title":"All","type":"boolean"},
+"conversation_id": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Conversation Id","type":"string"},
+"items": {"items":{"$ref":"#/$defs/ConversationDocument"},"maxItems":20,"title":"Items","type":"array"},
+"limit": {"maximum":20,"minimum":1,"title":"Limit","type":"integer"},
+"schema_version": {"const":1,"title":"Schema Version","type":"integer"},
+},
+"required": ["all","conversation_id","items","limit","schema_version"],
+"title": "ConversationDocuments",
+"type": "object",
+},
+"ConversationDocumentsRequest": {
+"additionalProperties": false,
+"description": "Point the chat at exactly these documents, at all of them, or (neither) at none in particular.",
+"properties": {
+"all": {"default":false,"title":"All","type":"boolean"},
+"document_ids": {"items":{"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","type":"string"},"maxItems":20,"title":"Document Ids","type":"array"},
+},
+"title": "ConversationDocumentsRequest",
+"type": "object",
+},
 "ConversationLinkPage": {
 "additionalProperties": false,
 "properties": {
@@ -27417,12 +27479,28 @@ const wireSchemas: Record<string, any> = {
 },
 "KnowledgeForgetCopyDeleted": {
 "additionalProperties": false,
+"description": "The kept copy is gone; by name, the vault's articles that stay for the person to delete, and the vault folders\nthat aren't connected, whose copies go once they are.",
 "properties": {
+"away": {"items":{"maxLength":512,"type":"string"},"maxItems":5,"title":"Away","type":"array"},
+"away_count": {"maximum":9007199254740991,"minimum":0,"title":"Away Count","type":"integer"},
 "command_id": {"format":"uuid","title":"Command Id","type":"string"},
 "status": {"const":"deleted","title":"Status","type":"string"},
+"stays": {"items":{"maxLength":512,"type":"string"},"maxItems":5,"title":"Stays","type":"array"},
+"stays_count": {"maximum":9007199254740991,"minimum":0,"title":"Stays Count","type":"integer"},
 },
-"required": ["command_id","status"],
+"required": ["away","away_count","command_id","status","stays","stays_count"],
 "title": "KnowledgeForgetCopyDeleted",
+"type": "object",
+},
+"KnowledgeForgetCopyReview": {
+"additionalProperties": false,
+"description": "What stays in the wiki vault when a forget's kept copy is deleted now; none when nothing does.",
+"properties": {
+"command_id": {"format":"uuid","title":"Command Id","type":"string"},
+"vault": {"anyOf":[{"$ref":"#/$defs/KnowledgeVaultLeaves"},{"type":"null"}],"default":null},
+},
+"required": ["command_id"],
+"title": "KnowledgeForgetCopyReview",
 "type": "object",
 },
 "KnowledgeForgetUndoReceipt": {
@@ -27820,7 +27898,7 @@ const wireSchemas: Record<string, any> = {
 "baseline": {"anyOf":[{"$ref":"#/$defs/LiveBaseline"},{"type":"null"}],"default":null},
 "epoch": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Epoch","type":"string"},
 "revision": {"maximum":9007199254740991,"minimum":0,"title":"Revision","type":"integer"},
-"topics": {"additionalProperties":{"maximum":9007199254740991,"minimum":0,"type":"integer"},"maxProperties":16,"propertyNames":{"enum":["appearance","approvals","conversations","helpers","learning","links","models","monitor","notices","proactive","processes","projects","runs","skill_offers","waits"]},"title":"Topics","type":"object"},
+"topics": {"additionalProperties":{"maximum":9007199254740991,"minimum":0,"type":"integer"},"maxProperties":16,"propertyNames":{"enum":["appearance","approvals","chat_documents","conversations","helpers","learning","links","models","monitor","notices","proactive","processes","projects","runs","skill_offers","waits"]},"title":"Topics","type":"object"},
 },
 "required": ["epoch","revision","topics"],
 "title": "LiveFrame",
@@ -32315,6 +32393,10 @@ export const deleteProject = (base: string, proof: SessionProof, project: string
 export const restoreProject = (base: string, proof: SessionProof, project: string, signal?: AbortSignal): Promise<ProjectRestoreResult> =>
   jsonRequest(base, `/projects/${id(project)}/restore`, 'ProjectRestoreResult', proof, 'POST', undefined, undefined, signal);
 /** A project's documents (5.6 P4): list, add from Knowledge, Always include on or off, take one out. */
+export const getConversationDocuments = (base: string, proof: SessionProof, conversation: string, signal?: AbortSignal): Promise<ConversationDocuments> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/documents`, 'ConversationDocuments', proof, 'GET', undefined, undefined, signal);
+export const pointConversationAt = (base: string, proof: SessionProof, conversation: string, body: ConversationDocumentsRequest, signal?: AbortSignal): Promise<ConversationDocuments> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/documents`, 'ConversationDocuments', proof, 'POST', body, undefined, signal);
 export const listProjectDocuments = (base: string, proof: SessionProof, project: string, signal?: AbortSignal): Promise<ProjectDocumentList> =>
   jsonRequest(base, `/projects/${id(project)}/documents`, 'ProjectDocumentList', proof, 'GET', undefined, undefined, signal);
 export const addProjectDocuments = (base: string, proof: SessionProof, project: string, body: ProjectDocumentsAddRequest, signal?: AbortSignal): Promise<ProjectDocumentList> =>
@@ -33295,6 +33377,8 @@ export const undoKnowledgeForget = (base: string, proof: SessionProof, command: 
   jsonRequest(base, `/knowledge/maintenance/commands/${id(command)}/undo`, 'KnowledgeForgetUndoReceipt', proof, 'POST', undefined, undefined, signal);
 export const getKnowledgeForgetCopies = (base: string, proof: SessionProof, source: KnowledgeForgetSource, signal?: AbortSignal): Promise<KnowledgeForgetCopies> =>
   jsonRequest(base, '/knowledge/forget-copies' + query({kind: source.kind, source_id: source.id}), 'KnowledgeForgetCopies', proof, 'GET', undefined, undefined, signal);
+export const getKnowledgeForgetCopy = (base: string, proof: SessionProof, command: string, signal?: AbortSignal): Promise<KnowledgeForgetCopyReview> =>
+  jsonRequest(base, `/knowledge/maintenance/commands/${id(command)}/copy`, 'KnowledgeForgetCopyReview', proof, 'GET', undefined, undefined, signal);
 export const deleteKnowledgeForgetCopy = (base: string, proof: SessionProof, command: string, signal?: AbortSignal): Promise<KnowledgeForgetCopyDeleted> =>
   jsonRequest(base, `/knowledge/maintenance/commands/${id(command)}/copy`, 'KnowledgeForgetCopyDeleted', proof, 'DELETE', undefined, undefined, signal);
 export const getKnowledgeRelations = (base: string, proof: SessionProof, entity: string, cursor?: string, signal?: AbortSignal): Promise<KnowledgeRelationPage> =>

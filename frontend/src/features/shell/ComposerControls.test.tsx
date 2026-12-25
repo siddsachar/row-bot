@@ -1041,3 +1041,23 @@ it("chooses the design a phone's chat writes to, or adds one, in Chat settings",
     screen.getByRole('button', { name: 'Add files and more' }),
   );
 });
+
+it("asks about a document from the phone's + (H3)", async () => {
+  const onAddDocument = vi.fn();
+  render(
+    <ComposerControls
+      onError={vi.fn()}
+      onAddDocument={onAddDocument}
+      phone
+      singleLine
+    />,
+  );
+  fireEvent.keyDown(
+    screen.getByRole('button', { name: 'Add files and more' }),
+    { key: 'Enter' },
+  );
+  fireEvent.click(
+    await screen.findByRole('menuitem', { name: /^Ask about a document/ }),
+  );
+  expect(onAddDocument).toHaveBeenCalledTimes(1);
+});

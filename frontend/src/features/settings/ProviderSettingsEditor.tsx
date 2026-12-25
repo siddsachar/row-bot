@@ -360,6 +360,11 @@ export default function ProviderSettingsEditor(
               </p>
             ) : (
               <>
+                {keyInfo?.notice && (
+                  <p className="settings-help" data-provider-notice="true">
+                    {keyInfo.notice}
+                  </p>
+                )}
                 {keyInfo && (
                   <p className="settings-key-link">
                     <a
