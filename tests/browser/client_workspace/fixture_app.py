@@ -2385,9 +2385,12 @@ def _document_reading_stream(text: str, config: dict):
         append_checkpoint_messages(thread, [AIMessage(id=message_id, content="",
             tool_calls=[{"id": tool_id, "name": "documents", "args": args}])])
         yield "tool_call", {"tool_call_id": tool_id, "message_id": result_id, "name": "documents", "args": args}
-        for done in (11, 12):
-            yield "tool_progress", {"name": "documents", "done": done, "total": 41}
-        if not predecessor._barriers[call["barrier_id"]].wait(180):
+        # Said again and again: the page opens its stream anew just after sending, and may miss the first.
+        for _ in range(360):
+            yield "tool_progress", {"name": "documents", "done": 12, "total": 41}
+            if predecessor._barriers[call["barrier_id"]].wait(0.5):
+                break
+        else:
             raise TimeoutError("The document-reading fixture was not released")
         content = "Notes from all 41 sections of Harbour lease.pdf."
         append_checkpoint_messages(thread, [ToolMessage(id=result_id, tool_call_id=tool_id, name="documents",

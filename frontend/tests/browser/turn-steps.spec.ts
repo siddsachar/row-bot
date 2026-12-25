@@ -261,4 +261,5 @@ test('a document read in full says which section it is on (5.6 H4)', async ({
     transcript(page).getByText('The lease has six deadlines.'),
   ).toBeVisible();
   await expect(live).toHaveCount(0);
+  await expect(transcript(page)).toContainText('Looked in your documents');
 });
