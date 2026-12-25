@@ -455,7 +455,7 @@ class DocumentJobService:
             if (getattr(exc, "sqlite_errorcode", 0) & 0xFF) in _PASSING_ERRORS:
                 raise
             corrupt = self.db_path.with_name(
-                f"jobs.corrupt-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S')}.db"
+                f"jobs.corrupt-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S')}-{uuid.uuid4().hex[:8]}.db"
             )
             logger.error("Recovering corrupt document-ingestion DB to %s: %s", corrupt, exc)
             if self.db_path.exists():
@@ -1118,6 +1118,53 @@ class DocumentJobService:
             ).fetchone()
         return self.get_removal(str(row["id"])) if row else None
 
+    def removed_document_ids(self) -> set[str]:
+        """Every document the person asked to remove, however far the removal got."""
+        with contextlib.closing(self._connect()) as conn:
+            removals = conn.execute("SELECT target, snapshot FROM document_removals").fetchall()
+        return {str(target) for row in removals
+                for target in (json.loads(row["snapshot"]).get("documents") or []
+                               if row["target"] == "*" else [row["target"]])}
+
+    def recorded_names(self) -> set[str]:
+        """The names of every document that has a record, or had one when the person removed it."""
+        with contextlib.closing(self._connect()) as conn:
+            snapshots = conn.execute("SELECT snapshot FROM document_removals WHERE target!='*'").fetchall()
+        records = [json.loads(row["snapshot"]).get("record") for row in snapshots]
+        return {str(row["original_name"]) for row in [*self.list_document_records(), *records] if row}
+
+    def removed_names(self) -> tuple[set[str], dict[str, tuple[float, str | None, bool]]]:
+        """For documents known only by name: the targets whose removal hasn't finished, and the vault copies that
+        removals left where they were, by file name in lower case. Each has when that was, its hash if one was saved,
+        and whether the copy may be another document's."""
+        with contextlib.closing(self._connect()) as conn:
+            removals = conn.execute("SELECT target, snapshot, result, created_at FROM document_removals "
+                                    "ORDER BY created_at, rowid").fetchall()
+        recorded = self.recorded_names()
+        unfinished: set[str] = set()
+        left: dict[str, tuple[float, str | None, bool]] = {}
+        for row in removals:
+            snapshot, result = json.loads(row["snapshot"]), json.loads(row["result"])
+            everything = row["target"] == "*"
+            targets = snapshot.get("documents") or [] if everything else [row["target"]]
+            complete = result.get("status") == "complete"
+            if complete:
+                unfinished.difference_update(targets)
+            else:
+                unfinished.update(targets)
+            copies = {item.get("kind"): item.get("sha256") for item in result.get("retained_copies") or []}
+            # Without the index from before 4.6.0 there were no old documents: a file with a newer document's name is
+            # the person's own.
+            old = snapshot.get("legacy_revision") is not None if everything else "legacy_index" in copies
+            for target in targets:
+                name = pathlib.PureWindowsPath(target).name.casefold()
+                if complete and not everything and "unverified_raw_copy" in copies:
+                    left.pop(name, None)  # It was moved aside.
+                elif old or target not in recorded:
+                    left[name] = (datetime.fromisoformat(row["created_at"]).timestamp(), copies.get("shared_raw_copy"),
+                                  bool(snapshot.get("by_name") and not snapshot.get("vault_name")))
+        return unfinished, left
+
     def removed_stored_names(self) -> set[str]:
         """Row-Bot's own names (``collision_safe_stored_name``) for every document the person asked to remove,
         however far the removal got. A document added again has a new name."""
@@ -1245,6 +1292,10 @@ class DocumentJobService:
             if expected_hash and self._source_hash(retired) != expected_hash:
                 raise DocumentJobError("Retained source differs from its saved hash; preserve for review")
             return retired
+        if not present and not pending:
+            # Nothing is left to keep. Stopping here would leave a document nobody could remove or add again.
+            logger.warning("A removed document's source was already gone")
+            return None
         if len(present) != 1:
             raise DocumentJobError("Retained source is missing or ambiguous; preserve for review")
         source = present[0]
@@ -1267,6 +1318,19 @@ class DocumentJobService:
     def _saved_source(self, staged_path: object) -> pathlib.Path:
         """A saved source's path by the data folder's name now: it may have been saved by a link's."""
         return under_present_name(str(staged_path), self.root).absolute()
+
+    def kept_source(self, record: dict[str, object]) -> pathlib.Path | None:
+        """The source Row-Bot keeps of a document in the library, only while its size and hash match the record."""
+        for home in (self.completed_root, self.staging_root):
+            path = home / str(record["document_id"]) / str(record["stored_name"])
+            try:
+                self._validate_source_path(path)
+                if (path.is_file() and path.stat().st_size == record["size_bytes"]
+                        and self._source_hash(path) == record["content_sha256"]):
+                    return path
+            except (OSError, DocumentJobError):
+                logger.warning("A document's kept source couldn't be read", exc_info=True)
+        return None
 
     def _validate_source_path(self, path: pathlib.Path) -> None:
         root = self.root.absolute()

@@ -757,6 +757,23 @@ def _dedup_and_save(
     import row_bot.knowledge_graph as kg
 
     categories = _extraction_categories()  # never self_knowledge: those are Learning's lessons
+    scopes = project_memory.Scopes()
+    # The projects these facts belong to: their chat's, or their document's (P5).
+    projects = scopes.of({"source": source, "properties": {
+        project_memory.KEY: (source_context or {}).get(project_memory.KEY)}})
+
+    def joinable(entity: dict) -> bool:
+        """Whether a document's fact may be written into a memory: this document's, or another's when neither is in
+        a project (a document's memories move with it). Never what the person or a chat said."""
+        held = str(entity.get("source") or "")
+        return held == source or (held.startswith("document:") and scopes.of(entity) == projects == frozenset())
+
+    def reachable(entity: dict) -> bool:
+        """Whether a fact from here may link to a memory: not to one that belongs only to other projects."""
+        if projects == frozenset():
+            return True
+        theirs = scopes.of(entity)
+        return theirs is not None and (not theirs or bool(theirs & (projects or frozenset())))
 
     saved_count = 0
     strict = {"validate":validate} if validate is not None else {}
@@ -798,30 +815,13 @@ def _dedup_and_save(
 
             # Check for existing memory with same subject (any category), among documents only: a
             # document never rewrites, relabels or flags something the person said.
-            existing = find_by_subject(None, subject)
-            if existing and not str(existing.get("source") or "").startswith("document:"):
-                existing = None
+            existing = find_by_subject(None, subject, joinable)
 
             # Semantic fallback — catches synonyms (e.g. "Father" vs "Dad")
-            # Use higher threshold when source classes differ to avoid merging
-            # impersonal document content with personal conversation entities.
             if not existing:
                 try:
-                    _hits = kg.semantic_search(
-                        f"{subject}: {content}", top_k=1, threshold=0.80,
-                    )
-                    if _hits:
-                        hit = _hits[0]
-                        hit_source = (hit.get("source") or "").strip()
-                        # Cross-source check: document vs non-document
-                        src_is_doc = source.startswith("document:")
-                        hit_is_doc = hit_source.startswith("document:")
-                        if src_is_doc != hit_is_doc:
-                            logger.info("Cross-source merge skipped: '%s' vs '%s' (src=%s, hit=%s)",
-                                        subject, hit.get("subject", "?"), source, hit_source)
-                            hit = None
-                        if hit:
-                            existing = hit
+                    _hits = kg.semantic_search(f"{subject}: {content}", top_k=1, threshold=0.80, accept=joinable)
+                    existing = _hits[0] if _hits else None
                 except Exception:
                     if validate is not None:
                         raise
@@ -892,7 +892,8 @@ def _dedup_and_save(
                             merged_content = old_content
                             content_changed = False
                         else:
-                            merged_content = f"{old_content}. {content}".replace(". . ", ". ")
+                            joined = " " if old_content.endswith((".", "!", "?")) else ". "
+                            merged_content = f"{old_content}{joined}{content}"
                             content_changed = True
                     except Exception as exc:
                         if validate is not None:
@@ -1002,11 +1003,11 @@ def _dedup_and_save(
 
             # Try database lookup if not in our local map
             if not src_id:
-                found = find_by_subject(None, rel.get("source_subject", "").strip())
+                found = find_by_subject(None, rel.get("source_subject", "").strip(), reachable)
                 if found:
                     src_id = found["id"]
             if not tgt_id:
-                found = find_by_subject(None, rel.get("target_subject", "").strip())
+                found = find_by_subject(None, rel.get("target_subject", "").strip(), reachable)
                 if found:
                     tgt_id = found["id"]
 
@@ -1016,9 +1017,7 @@ def _dedup_and_save(
             if not src_id:
                 try:
                     _hits = kg.semantic_search(
-                        rel.get("source_subject", "").strip(),
-                        top_k=1, threshold=0.80,
-                    )
+                        rel.get("source_subject", "").strip(), top_k=1, threshold=0.80, accept=reachable)
                     if _hits:
                         src_id = _hits[0]["id"]
                 except Exception:
@@ -1028,9 +1027,7 @@ def _dedup_and_save(
             if not tgt_id:
                 try:
                     _hits = kg.semantic_search(
-                        rel.get("target_subject", "").strip(),
-                        top_k=1, threshold=0.80,
-                    )
+                        rel.get("target_subject", "").strip(), top_k=1, threshold=0.80, accept=reachable)
                     if _hits:
                         tgt_id = _hits[0]["id"]
                 except Exception:
@@ -1473,6 +1470,12 @@ def _read_conversations(
                 if extracted:
                     from row_bot.memory_reconcile import ReconcileUnavailable
 
+                    # A project's chat: what is learned there is that project's (P5).
+                    project_id = project_memory.chat_project(tid)
+                    if project_id is None:
+                        journal_entry["errors"].append("A chat's project couldn't be read; the rest waits for the next run")
+                        finished, stopped = False, True
+                        break
                     try:
                         count = _dedup_and_save(
                             extracted,
@@ -1480,8 +1483,7 @@ def _read_conversations(
                             source_context={
                                 "thread_id": tid,
                                 "thread_name": name,
-                                # A project's chat: what is learned there is that project's (P5).
-                                "chat_project_id": project_memory.chat_project(tid) or None,
+                                "chat_project_id": project_id or None,
                             },
                             dated=dated,
                         )

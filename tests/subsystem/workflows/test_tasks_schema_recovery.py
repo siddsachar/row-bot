@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.helpers.stopped_clock import stop_clock
+
 
 pytestmark = pytest.mark.platform
 
@@ -97,6 +99,19 @@ def test_corrupt_tasks_db_is_backed_up_and_recreated(tmp_path, reload_for_data_d
     assert (backups[0] / "tasks.db").exists()
     assert (backups[0] / "tasks.db-wal").exists()
     assert (backups[0] / "tasks.db-shm").exists()
+
+
+def test_a_tasks_db_set_aside_twice_in_a_second_keeps_both_copies(tmp_path, monkeypatch, reload_for_data_dir):
+    tasks = _fresh_tasks(tmp_path, reload_for_data_dir)
+    stop_clock(monkeypatch, tasks)
+    kept = []
+    for damaged in (b"the person's workflows", b"the new one, damaged too"):
+        for file in tmp_path.glob("tasks.db*"):
+            file.unlink()
+        (tmp_path / "tasks.db").write_bytes(damaged)
+        kept.append(Path(tasks.ensure_task_schema(repair=True, force=True)["last_repair"]["backup_dir"]) / "tasks.db")
+
+    assert [copy.read_bytes() for copy in kept] == [b"the person's workflows", b"the new one, damaged too"]
 
 
 def test_workflow_migration_skips_malformed_rows_after_schema_exists(tmp_path, reload_for_data_dir):

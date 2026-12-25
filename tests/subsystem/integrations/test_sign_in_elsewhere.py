@@ -467,3 +467,22 @@ def test_a_code_sign_in_that_is_denied_or_runs_out_ends_and_the_setup_can_start_
     found, fresh = api.read_item(owner_id="owner", item_id=item_id())
     assert found["entry"]["next_action"]["kind"] == "continue_setup" and fresh is not None
     assert not config.configuration_recovery_required()
+
+
+@pytest.mark.parametrize("reviewed", [True, False])
+def test_an_app_that_answers_before_asking_gives_a_code_only_where_the_directory_says_it_signs_in(reviewed):
+    server = DeviceServer(dcr=True)
+
+    def openly(request):
+        answer = server.handle(request)
+        return httpx.Response(200, json={}) if str(request.url) == MCP and answer.status_code == 401 else answer
+
+    async def begin():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(openly)) as http:
+            return await device_code.start(http, MCP, device_storage(), callback_uri=PASTE, begin=reviewed)
+    if reviewed:
+        assert asyncio.run(begin()).user_code == "WDJB-MJHT"
+        return
+    with pytest.raises(device_code.DeviceUnavailable):
+        asyncio.run(begin())
+    assert [str(r.url) for r in server.seen] == [MCP]

@@ -234,7 +234,7 @@ def tool_families(tool_names: list[str], query: str = "") -> list[dict]:
     """What the connected apps behind these chat tools can do, briefly, for a tool search they have no answer to:
     each app's tools by the first word of their names, with counts ("agents_* (72)"), what its vendor documents
     tools for that none here is named for, what the person's sign-in wasn't allowed, whether the list is cut
-    short, and whether the app is set to only look things up. With *query*, only the
+    short, and whether the app can be allowed more (``limited``). With *query*, only the
     apps it names none of whose tools is named for what it asks. Reads what is known here; never connects."""
     from row_bot.capability_search import normalize_tokens, words_and_stems
     from row_bot.integrations import apps, permissions
@@ -268,8 +268,10 @@ def tool_families(tool_names: list[str], query: str = "") -> list[dict]:
         cfg = saved.get(server) or {}
         refused = (permissions.view(cfg) or {}).get("not_allowed", [])
         found.append({"app": _name(item)[:64], "tools": families, "cut": cut,
-                      "looks_up_only": out_of_turn(item["id"], "") == "changes_off",
-                      "missing": [topic for topic in apps.documented_tools(cfg) if not words_and_stems(topic) <= known][:MAX_FAMILIES],
+                      "limited": (limited := out_of_turn(item["id"], "") == "changes_off"),
+                      # What it wasn't allowed to do yet has its tools switched off: never said to be missing.
+                      "missing": [] if limited else [
+                          topic for topic in apps.documented_tools(cfg) if not words_and_stems(topic) <= known][:MAX_FAMILIES],
                       "not_allowed": [scope["label"] for scope in refused][:MAX_FAMILIES]})
     return sorted(found, key=lambda app: app["app"].casefold())[:8]
 
@@ -329,8 +331,11 @@ def suggestions(need: str) -> list[dict]:
         return [card if supported[id_] else {**card, "advanced": True} for id_ in chosen if (card := app_card(id_))]
 
     called = apps.named(need)
+    # With none of the directory's named, also one the person added themselves, by the name it has here.
+    added = [] if called else [_name(item) for item in _mcp_items() if not item.get("app")
+                               and re.search(rf"(?<!\w){re.escape(_name(item))}(?!\w)", need, re.IGNORECASE)]
     found, satisfied, seen = [], set(), set()
-    for query in dict.fromkeys([need, *(app.name for app in called)]):
+    for query in dict.fromkeys([need, *(app.name for app in called), *added]):
         for row in search(query, "installed"):
             app = (row.get("app") or {}).get("id") or ""
             meant = {app} & {a.id for a in called} or {a.id for a in apps.named(row["name"])} & {a.id for a in called}
@@ -437,11 +442,29 @@ def out_of_turn(item_id: str, conversation_id: str) -> str:
     if server and server in set((current_app_scope() or {}).get("exclude_servers") or []):
         return "left_out"
     row = facts.read(item_id)
-    access = plans.current_access(row) if row else None
-    if access and (access["limited"] or access["preset"] == "read_only"
-                   and any(tool["effect"] != "read_only" for tool in access["tools"])):
-        return "changes_off"
-    return ""
+    return "changes_off" if row and _reads_only(plans.current_access(row)) else ""
+
+
+def _reads_only(access: dict | None) -> bool:
+    """Whether an app was connected, or is set, to look things up and could do more."""
+    return bool(access) and (access["limited"] or access["preset"] == "read_only"
+                             and any(tool["effect"] != "read_only" for tool in access["tools"]))
+
+
+def looks_up_only(conversation_id: str) -> list[str]:
+    """The apps on in this chat that were connected to look things up, each with what it can and can't do when its
+    reviewed way says: without it, the model finds no tool for the work and says the app can't do it."""
+    from row_bot.integrations import permissions, plans
+    from row_bot.threads import get_thread_apps_off
+    off, found = set(get_thread_apps_off(conversation_id)) if conversation_id else set(), []
+    for item in _mcp_items():
+        if item["id"] in off or item["lifecycle"] != "installed" or not _reads_only(plans.current_access(item)):
+            continue
+        cfg = plans.saved_connection(item)
+        paid, beyond = permissions.paid(cfg), permissions.beyond(cfg)
+        found.append(f"{_name(item)} (it {'can look things up, and ' + paid if paid else 'only looks things up'}"
+                     + (f"; it can't {beyond} yet)" if beyond else ")"))
+    return found[:8]
 
 
 def app_card(item_id: str) -> dict | None:

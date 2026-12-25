@@ -9,7 +9,7 @@ import Screenshot from '@site/src/components/Screenshot';
 
 Documents let Row-Bot search files you add to its local document library. This is different from attaching a file to one chat: indexed documents become reusable context for future questions. Mixedbread Embed Large v1 is the recommended local embedding model; it is separate from the chat model and normal use loads it only from Row-Bot's private cache.
 
-<Screenshot id="settings-documents" alt="Settings: Documents in Row-Bot." caption="The Documents page adds and lists your documents, and links to the search model in Models." />
+<Screenshot id="settings-documents" alt="Settings: Documents in Row-Bot." caption="The Documents page links to your documents in Knowledge, sets what reads them, and links to the search model in Models." />
 
 ## Where To Find It
 
@@ -17,16 +17,15 @@ Open **Settings**, then choose **Documents** in the **Knowledge** group, or sear
 
 ## Controls
 
+- **Your documents** are in [Home › Knowledge › Documents](/docs/knowledge/#documents): add files, see how far each one is read, and remove them there. **Open Documents** goes straight to it. Row-Bot keeps a removed document's recovery copy until you let it go in **Settings › Storage › Document processing copies**.
+- **Read documents with** chooses the model that reads your documents (your default chat model unless you pick another).
 - The status line says how many documents are searchable, or that the search model has to be downloaded first.
 - **Search model** says how the search model is and opens it in [Settings › Models](/docs/settings/models#search-model). The search model serves your memories as well as your documents, so where search runs, the model, its files and the index health and rebuilds are all there.
-- **Upload documents** adds files to Row-Bot-managed storage for indexing.
-- **Your documents** lists what Row-Bot has processed, newest first, with each document's status and progress. Filter it by status, including **Removed**.
-- **Remove** (the bin on a document's row) asks once, then takes the document out of search and deletes the memories Row-Bot took from it. Row-Bot keeps a recovery copy, until you let it go in **Settings › Storage › Document processing copies**. With the [wiki vault](/docs/knowledge/wiki-vault) on, the vault keeps its own copy, in `raw/.row-bot-retired`. If a removal stops part way, **Finish removing** above the list carries it on. **Danger zone** removes all documents, after saying how many there are.
 
 ## Common Workflow
 
 1. In **Settings › Models**, under **Search model**, choose **Download** before adding a large document library.
-2. Upload a small test document and wait until it is indexed.
+2. Add a small test document in Knowledge › Documents and wait until it says **Searchable**.
 3. Ask a question in a chat that should require the document.
 4. Rebuild the document index (Settings › Models › Search index) only when you change the search model or suspect stale results.
 

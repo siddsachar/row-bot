@@ -391,13 +391,24 @@ export class FixtureTransport implements ClientTransport {
     status?: string,
     _cursor?: string,
     signal?: AbortSignal,
+    project = '',
   ): Promise<wire.DocumentSummaryPage> {
     this.available(signal);
     const words = query.trim().toLowerCase();
+    const linked = (id: string) =>
+      this.projectsData.some(
+        (each) =>
+          !each.archived &&
+          (project === 'general' || each.id === project) &&
+          this.projectDocumentLinks
+            .get(each.id)
+            ?.some((link) => link.id === id),
+      );
     const items = this.knowledgeDocuments.filter(
       (item) =>
         (!words || item.name.toLowerCase().includes(words)) &&
-        (!status || item.status === status),
+        (!status || item.status === status) &&
+        (!project || linked(item.id) === (project !== 'general')),
     );
     return {
       schema_version: 1,

@@ -2601,6 +2601,48 @@ export class HttpTransport implements ClientTransport {
       signal,
     );
   }
+  planChatFileDelete(
+    conversation: string,
+    body: wire.ChatFileRef,
+    signal?: AbortSignal,
+  ) {
+    return wire.planChatFileDelete(
+      this.base,
+      this.session(),
+      conversation,
+      body,
+      signal,
+    );
+  }
+  deleteChatFile(
+    conversation: string,
+    body: wire.ChatFileRef,
+    signal?: AbortSignal,
+  ) {
+    return wire.deleteChatFile(
+      this.base,
+      this.session(),
+      conversation,
+      body,
+      signal,
+    );
+  }
+  undoChatFileDelete(
+    conversation: string,
+    body: wire.ChatFileUndo,
+    signal?: AbortSignal,
+  ) {
+    return wire.undoChatFileDelete(
+      this.base,
+      this.session(),
+      conversation,
+      body,
+      signal,
+    );
+  }
+  deletedFile(hold: string, signal?: AbortSignal) {
+    return wire.getDeletedFile(this.base, this.session(), hold, signal);
+  }
   forgetSavedMemory(
     conversation: string,
     body: wire.SavedMemoryForgetRequest,
@@ -2848,6 +2890,7 @@ export class HttpTransport implements ClientTransport {
     status?: string,
     cursor?: string,
     signal?: AbortSignal,
+    project = '',
   ) {
     return wire.getSavedDocuments(
       this.base,
@@ -2856,6 +2899,7 @@ export class HttpTransport implements ClientTransport {
       status,
       cursor,
       signal,
+      project,
     );
   }
   cachedTools(

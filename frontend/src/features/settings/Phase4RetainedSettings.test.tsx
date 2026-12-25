@@ -2680,8 +2680,7 @@ it.each([
 
 it('the search model’s row says what stops search, as Knowledge does', async () => {
   mutation.page = 'models';
-  const line =
-    'Search model changed: rebuild 312 memories to search by meaning.';
+  const line = 'Search model changed: rebuild 312 memories.';
   render(
     <MemoryRouter>
       <SearchModel
@@ -3548,6 +3547,26 @@ it('removes a downloaded voice model only after a confirm, and offers it only on
       expect.any(AbortSignal),
     ),
   );
+});
+
+it('names a saved documents model that is not in the list, never its raw reference', () => {
+  mutation.page = 'documents';
+  render(
+    <OverlayProvider>
+      <DocumentModelSetting
+        snapshot={{
+          ...snapshot.documents,
+          processing_model: 'model:openai:gpt-4o',
+        }}
+        mutation={mutation}
+        models={[]}
+      />
+    </OverlayProvider>,
+  );
+  const picker = screen.getByLabelText('Read documents with', { exact: true });
+  expect(picker).toHaveDisplayValue('gpt-4o (not available)');
+  expect(picker).toHaveValue('model:openai:gpt-4o');
+  expect(picker.textContent).not.toContain('model:');
 });
 
 it('picks the model for documents next to the queue and saves at once (U45)', async () => {

@@ -2426,6 +2426,31 @@ export class ClientController {
         signal,
       ),
     );
+  /** What deleting a chat's file would take, or why it can't go (5.6). */
+  planChatFileDelete = (
+    conversation: string,
+    ref: string,
+    signal?: AbortSignal,
+  ) =>
+    this.query(() =>
+      this.transport.planChatFileDelete?.(conversation, { ref }, signal),
+    );
+  /** Delete it: every version and part, held for ten minutes. */
+  deleteChatFile = (conversation: string, ref: string, signal?: AbortSignal) =>
+    this.query(() =>
+      this.transport.deleteChatFile?.(conversation, { ref }, signal),
+    );
+  undoChatFileDelete = (
+    conversation: string,
+    hold_id: string,
+    signal?: AbortSignal,
+  ) =>
+    this.query(() =>
+      this.transport.undoChatFileDelete?.(conversation, { hold_id }, signal),
+    );
+  /** A file deleted in the last ten minutes, while it can be brought back. */
+  deletedFile = (hold_id: string, signal?: AbortSignal) =>
+    this.query(() => this.transport.deletedFile?.(hold_id, signal));
   /** Undo on the Remembered chip: forget the memory its save step added (G1). */
   forgetSavedMemory = (
     conversation: string,
@@ -5525,9 +5550,10 @@ export class ClientController {
     status?: string,
     cursor?: string,
     signal?: AbortSignal,
+    project = '',
   ) =>
     this.query(() =>
-      this.transport.savedDocuments?.(query, status, cursor, signal),
+      this.transport.savedDocuments?.(query, status, cursor, signal, project),
     );
   cachedTools = (
     source?: import('./types').ToolCatalogPage['items'][number]['source'],

@@ -17,6 +17,7 @@ from typing import Any
 from row_bot.refusals import BLOCKED_PREFIX
 from row_bot import file_replace
 from row_bot.data_paths import get_row_bot_data_dir
+from row_bot.new_files import write_new
 from row_bot.tools.approval_gate import gate_action
 
 logger = logging.getLogger(__name__)
@@ -1892,10 +1893,10 @@ def write_local_feedback_report(draft: dict[str, str]) -> str:
     reports = _feedback_reports_dir()
     reports.mkdir(parents=True, exist_ok=True)
     safe_slug = normalize_skill_name(draft.get("title", "feedback_report")) or "feedback_report"
-    path = reports / f"{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}_{safe_slug}.md"
+    name = f"{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}_{safe_slug}"
     body = f"# {draft.get('title', 'Feedback Report')}\n\n{draft.get('body', '')}\n"
-    path.write_text(redact_text(body, max_chars=MAX_FEEDBACK_BODY_CHARS + 500), encoding="utf-8")
-    return str(path)
+    text = redact_text(body, max_chars=MAX_FEEDBACK_BODY_CHARS + 500)
+    return str(write_new(reports, name, text.encode("utf-8"), suffix=".md"))
 
 
 def _apply_send_feedback(proposal: dict[str, Any]) -> dict[str, Any]:

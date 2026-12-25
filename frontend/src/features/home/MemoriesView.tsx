@@ -56,11 +56,28 @@ export const GENERAL = 'general';
 type SourceFilter =
   '' | 'manual' | 'extraction' | 'document' | 'wiki' | 'import' | 'other';
 
-/** True when a memory belongs to the project chosen ('' is every memory). */
+/**
+ * True when a memory belongs to the project chosen ('' is every memory). One
+ * whose projects can't be read is in none of them, general memory included.
+ */
 export function inProject(node: KnowledgeGraphNode, project: string) {
-  return (
-    !project || (node.project_id ?? '') === (project === GENERAL ? '' : project)
-  );
+  if (!project) return true;
+  if (node.project_ids === null) return false;
+  const projects = node.project_ids ?? [];
+  return project === GENERAL ? !projects.length : projects.includes(project);
+}
+
+/** What a scope says when it leaves memories out because where they belong can't be read, or ''. */
+export function leftOutWords(
+  nodes: readonly KnowledgeGraphNode[],
+  project: string,
+) {
+  const count = project
+    ? nodes.filter((node) => node.project_ids === null).length
+    : 0;
+  return count
+    ? `${plural(count, 'memory', 'memories')} left out: Row-Bot can’t read which projects ${count === 1 ? 'it belongs' : 'they belong'} to right now.`
+    : '';
 }
 
 /** The words for a project scope: "general memory", "learned in Alpha". */
@@ -97,8 +114,8 @@ export function useProjectChoices(
   return useMemo(() => {
     const counts = new Map<string, number>();
     for (const node of nodes)
-      if (node.project_id)
-        counts.set(node.project_id, (counts.get(node.project_id) ?? 0) + 1);
+      for (const id of node.project_ids ?? [])
+        counts.set(id, (counts.get(id) ?? 0) + 1);
     const ids = new Set([...Object.keys(projectNames), ...counts.keys()]);
     if (project && project !== GENERAL) ids.add(project);
     const choices = [
@@ -563,7 +580,10 @@ export default function MemoriesView({
       {visibleNodes.length === 0 &&
         (scopedOut ? (
           <div className="knowledge-stage-message">
-            <strong>{nothingInScope(project, projectNames)}</strong>
+            <strong>
+              {leftOutWords(allNodes, project) ||
+                nothingInScope(project, projectNames)}
+            </strong>
             <Button className="small" onClick={onShowEverything}>
               Show all
             </Button>
@@ -678,6 +698,12 @@ export default function MemoriesView({
                   : ''}
                 {project ? `, ${scopeWords(project, projectNames)}` : ''}
               </span>
+            </>
+          )}
+          {visibleNodes.length > 0 && leftOutWords(allNodes, project) && (
+            <>
+              <span aria-hidden>·</span>
+              <span>{leftOutWords(allNodes, project)}</span>
             </>
           )}
           {snapshot.truncated && !showingAll && onShowAll && (

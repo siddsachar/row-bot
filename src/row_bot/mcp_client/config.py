@@ -381,6 +381,7 @@ def get_cached_enablement(tool_names: dict[str, tuple[str, ...]]) -> dict[str, A
         tools = tools if type(tools) is dict else {}
         enabled = tools.get("enabled")
         approvals, allowed = tools.get("require_approval"), tools.get("run_without_asking")
+        credits = tools.get("credits_without_asking")
         result[name] = {
             "enabled": server.get("enabled"),
             "tools": {key: enabled[key] if type(enabled[key]) is bool else None for key in names
@@ -389,6 +390,8 @@ def get_cached_enablement(tool_names: dict[str, tuple[str, ...]]) -> dict[str, A
             if type(approvals) in (list, tuple) else (),
             "run_without_asking": tuple(value for value in allowed if type(value) is str and value in requested_names)
             if type(allowed) in (list, tuple) else (),
+            "credits_without_asking": tuple(value for value in credits if type(value) is str and value in requested_names)
+            if type(credits) in (list, tuple) else (),
         }
     return {"enabled": _config_cache.get("enabled"), "servers": result}
 
