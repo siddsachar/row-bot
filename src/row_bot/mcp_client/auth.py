@@ -16,7 +16,7 @@ import re
 import socket
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from types import MappingProxyType
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from uuid import uuid4
@@ -289,6 +289,25 @@ def delete_bound_credentials(ref: str, expected_binding: str) -> bool:
     _delete_parts(ref, before)
     secret_store.delete_secret(ref, namespace=_NAMESPACE)
     return True
+
+
+@_serialized
+def delete_replaced(ref: str, *, only: Collection[str] | None = None, keys_of: Collection[str] = ()) -> str:
+    """Delete the entry of a replaced sign-in: "deleted", or "absent". One whose connection isn't in ``only`` is left
+    ("kept"), and so is a key a person pasted for any connection but ``keys_of`` ("key"). An entry whose deletion had
+    already begun is finished."""
+    index = _index(ref)
+    if index is None:
+        return "absent"
+    bound = index.get("cleanup_binding")
+    if not bound:
+        data = read_credentials(ref)
+        bound = data.get("binding")
+        if ("values" in data or not data.get("tokens")) and bound not in keys_of:
+            return "key"
+    if only is not None and bound not in only:
+        return "kept"
+    return "deleted" if delete_bound_credentials(ref, bound) else "kept"
 
 
 
