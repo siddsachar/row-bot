@@ -17,6 +17,7 @@ from row_bot.integrations import apps, facts, plans, presets, uploads
 from row_bot.mcp_client import config, runtime as mcp_runtime, safety
 from tests.helpers import install_plans
 from tests.helpers.catalog_pack import catalog_readers, refuse
+from tests.helpers.turn_workers import wait_until
 from tests.subsystem.mcp.test_capability_catalog_controls import owner  # noqa: F401
 from tests.subsystem.plugins.conftest import MemoryKeyring
 
@@ -257,7 +258,7 @@ def test_a_background_plan_reports_progress_and_reads_never_step_it(item, owner,
     with pytest.raises(plans.PlanError, match="operation_pending"):
         plans.resume(ctx(), plan_id)
     queued.pop()()
-    paused = plans.read_plan(ctx(), plan_id)
+    paused = install_plans.settled(ctx(), plans.read_plan(ctx(), plan_id))
     assert (paused["state"], paused["pause"]) == ("paused", "access")
     assert [s["state"] for s in paused["steps"]] == ["done", "done", "waiting", "pending"]
     assert "catalog" not in saved().get("tools", {}), "nothing is accepted before access is confirmed"
@@ -393,11 +394,11 @@ def test_a_chats_switch_turned_off_after_agreeing_stays_off_and_is_named(item, o
     _, plan = api.read_item(owner_id="owner", item_id=item)
     assert plan["consent"]["turns_on_chats"] is not on_at_consent
     plan_id = str(uuid4())
-    paused = api.start_plan(ctx(), plan_id=plan_id, item_id=item, digest=plan["digest"], preset="ask")
+    paused = install_plans.start(ctx(), plan_id=plan_id, item_id=item, digest=plan["digest"], preset="ask")
     switch(True)
     switch(False)  # The person turns it off meanwhile (on, then off again): connecting never overrides that.
     access = next(s for s in paused["steps"] if s["type"] == "access")["access"]
-    done = plans.resume(ctx(tools_digest=access["tools_digest"]), plan_id)
+    done = install_plans.go_on(ctx(tools_digest=access["tools_digest"]), plan_id)
     assert done["state"] == "completed" and "turn on Use apps in Apps" in done["message"]
     assert registry.is_enabled("mcp") is False
 
@@ -422,7 +423,7 @@ def test_a_server_that_fails_to_start_shows_what_it_wrote(item, owner, monkeypat
     monkeypatch.setattr(mcp_runtime.McpServerRuntime, "_connect", fails)
     _, plan = api.read_item(owner_id="owner", item_id=item)
     plan_id = str(uuid4())
-    assert api.start_plan(ctx(), plan_id=plan_id, item_id=item, digest=plan["digest"])["state"] == "failed"
+    assert install_plans.start(ctx(), plan_id=plan_id, item_id=item, digest=plan["digest"])["state"] == "failed"
     # Any of the owner's signed-in devices reads the same masked lines.
     failed = plans.read_plan(ctx(), plan_id)
     step = next(s for s in failed["steps"] if s["state"] == "failed")
@@ -452,10 +453,10 @@ def test_a_refused_key_fails_the_check_and_lets_the_app_go(item, owner, monkeypa
         raise asyncio.CancelledError
     monkeypatch.setattr(mcp_runtime.McpServerRuntime, "_connect", refused)
     _, plan = api.read_item(owner_id="owner", item_id=item)
-    failed = api.start_plan(ctx(), plan_id=str(uuid4()), item_id=item, digest=plan["digest"])
+    failed = install_plans.start(ctx(), plan_id=str(uuid4()), item_id=item, digest=plan["digest"])
     assert failed["state"] == "failed" and "didn't accept the key" in failed["message"], failed
     _, remove = api.read_item(owner_id="owner", item_id=item, intent="remove")
-    removed = api.start_plan(ctx(), plan_id=str(uuid4()), item_id=item, intent="remove", digest=remove["digest"])
+    removed = install_plans.start(ctx(), plan_id=str(uuid4()), item_id=item, intent="remove", digest=remove["digest"])
     assert removed["state"] == "completed" and "Synthetic" not in config.read_saved_configuration().document["servers"]
 
 
@@ -490,7 +491,7 @@ def test_a_remove_left_unfinished_after_the_app_is_gone_can_still_be_found_and_f
 def test_a_tool_list_row_bot_cannot_keep_says_so_instead_of_claiming_a_change(item, owner):
     owner.tools[:] = [{"name": "get_one", "description": "d" * 16385, "inputSchema": {}}]
     _, plan = api.read_item(owner_id="owner", item_id=item)
-    failed = api.start_plan(ctx(), plan_id=str(uuid4()), item_id=item, digest=plan["digest"], preset="ask")
+    failed = install_plans.start(ctx(), plan_id=str(uuid4()), item_id=item, digest=plan["digest"], preset="ask")
     assert failed["state"] == "failed" and failed["message"] == plans._MESSAGES["tools_unreadable"]
 
 
@@ -499,7 +500,7 @@ def test_a_paused_plan_expires_keeps_what_was_done_and_frees_the_item(item, owne
     monkeypatch.setattr(plans, "_now", lambda: clock[0])
     _, plan = api.read_item(owner_id="owner", item_id=item)
     plan_id = str(uuid4())
-    assert api.start_plan(ctx(), plan_id=plan_id, item_id=item, digest=plan["digest"])["pause"] == "access"
+    assert install_plans.start(ctx(), plan_id=plan_id, item_id=item, digest=plan["digest"])["pause"] == "access"
     clock[0] += plans.EXPIRES - 1
     assert plans.read_plan(ctx(), plan_id)["state"] == "paused"
     clock[0] += 2
@@ -510,7 +511,7 @@ def test_a_paused_plan_expires_keeps_what_was_done_and_frees_the_item(item, owne
         plans.resume(ctx(), plan_id)
     detail, again = api.read_item(owner_id="owner", item_id=item)
     assert detail["plan"]["plan_id"] is None
-    assert api.start_plan(ctx(), plan_id=str(uuid4()), item_id=item, digest=again["digest"])["pause"] == "access"
+    assert install_plans.start(ctx(), plan_id=str(uuid4()), item_id=item, digest=again["digest"])["pause"] == "access"
 
 
 def test_turn_off_and_remove_are_consented_plans_and_cleanup_is_part_of_the_consent(item, owner):
@@ -521,7 +522,7 @@ def test_turn_off_and_remove_are_consented_plans_and_cleanup_is_part_of_the_cons
     from row_bot.application.capability_runtime_controls import read_mcp_runtime_state
     server_id = facts.read(item)["owner_ref"]
     assert read_mcp_runtime_state(server_id).state == "connected"
-    done = api.start_plan(ctx(), plan_id=str(uuid4()), item_id=item, intent="turn_off", digest=plan["digest"])
+    done = install_plans.start(ctx(), plan_id=str(uuid4()), item_id=item, intent="turn_off", digest=plan["digest"])
     assert (done["state"], done["message"]) == ("completed", "Turned off.") and saved()["enabled"] is False
     assert read_mcp_runtime_state(server_id).state in {"stopped", "missing"}  # Turning off stops the live session.
     _, keep = api.read_item(owner_id="owner", item_id=item, intent="remove")
@@ -529,7 +530,7 @@ def test_turn_off_and_remove_are_consented_plans_and_cleanup_is_part_of_the_cons
     assert keep["digest"] != clean["digest"] and (keep["consent"]["cleanup"], clean["consent"]["cleanup"]) == (False, True)
     with pytest.raises(plans.PlanError, match="plan_changed"):  # Agreeing to keep data never deletes it.
         api.start_plan(ctx(), plan_id=str(uuid4()), item_id=item, intent="remove", digest=keep["digest"], cleanup=True)
-    removed = api.start_plan(ctx(), plan_id=str(uuid4()), item_id=item, intent="remove", digest=keep["digest"])
+    removed = install_plans.start(ctx(), plan_id=str(uuid4()), item_id=item, intent="remove", digest=keep["digest"])
     assert removed["state"] == "completed" and "Synthetic" not in config.read_saved_configuration().document["servers"]
 
 
@@ -540,9 +541,11 @@ def test_a_recheck_keeps_earlier_allowances_and_applies_explicit_choices_to_earl
 
     def check_and_accept(preset, overrides=None):
         tested = test_request()
-        result = lifecycle.execute_mcp_runtime_command(owner_id="owner", key=tested["command_id"], command=tested,
-                                                       validate=lambda: None, validate_review=lambda _: None)
-        assert result["mcp_runtime"]["state"] == "tested", result
+
+        def check():  # Asked again with its own id, the command isn't run again: it says how far it is.
+            return lifecycle.execute_mcp_runtime_command(owner_id="owner", key=tested["command_id"], command=tested,
+                                                         validate=lambda: None, validate_review=lambda _: None)
+        assert wait_until(lambda: check()["status"] == "completed") and check()["mcp_runtime"]["state"] == "tested", check()
         payload = {"configuration_revision": read_mcp_configuration().revision, "server_id": tested["payload"]["server_id"],
                    "test_command_id": tested["command_id"], "preset": preset, **({"overrides": overrides} if overrides else {})}
         command = {"command_id": str(uuid4()), "type": "mcp.catalog.accept", "expected_revision": "0", "payload": payload}
@@ -565,12 +568,12 @@ def test_fix_on_a_connected_app_whose_tools_changed_checks_it_and_reaches_the_re
     _, plan = api.read_item(owner_id="owner", item_id=item, intent="fix")
     plan_id = str(uuid4())
 
-    paused = api.start_plan(ctx(), plan_id=plan_id, item_id=item, intent="fix", digest=plan["digest"])
+    paused = install_plans.start(ctx(), plan_id=plan_id, item_id=item, intent="fix", digest=plan["digest"])
 
     assert paused["pause"] == "access", (paused["message"], paused["steps"])  # Not refused by the live connection.
     access = next(s for s in paused["steps"] if s["type"] == "access")["access"]
     assert "archive_record" in {t["name"] for t in access["tools"]}
-    done = plans.resume(ctx(tools_digest=access["tools_digest"]), plan_id)
+    done = install_plans.go_on(ctx(tools_digest=access["tools_digest"]), plan_id)
     assert done["state"] == "completed", done
     assert "archive_record" in saved()["tools"]["accepted_names"]
     assert mcp_runtime._servers["Synthetic"]._ready.wait(5) and mcp_runtime._statuses["Synthetic"].status == "connected"
@@ -600,7 +603,7 @@ def test_an_app_whose_tools_changed_says_so_and_stays_listed_in_chats(item, owne
 def test_a_read_never_overwrites_progress_saved_while_it_looked(item, owner, monkeypatch):
     _, plan = api.read_item(owner_id="owner", item_id=item)
     plan_id = str(uuid4())
-    paused = api.start_plan(ctx(), plan_id=plan_id, item_id=item, digest=plan["digest"])
+    paused = install_plans.start(ctx(), plan_id=plan_id, item_id=item, digest=plan["digest"])
     assert paused["pause"] == "access"
     record, _ = plans._load("owner", plan_id)
     record.update(state="running", pause=None)  # As if its runner stopped mid-step.
@@ -976,7 +979,7 @@ def test_connecting_a_catalog_entry_saves_it_at_consent_and_reports_the_installe
     item_id = page["items"][0]["id"]
     _, plan = api.read_item(owner_id="owner", item_id=item_id, revision=page["revision"])
     plan_id = str(uuid4())
-    paused = api.start_plan(ctx(), plan_id=plan_id, item_id=item_id, revision=page["revision"], digest=plan["digest"])
+    paused = install_plans.start(ctx(), plan_id=plan_id, item_id=item_id, revision=page["revision"], digest=plan["digest"])
     assert (paused["state"], paused["pause"]) == ("paused", "access"), paused
     assert paused["steps"][0]["state"] == "done" and paused["installed_id"].startswith("mcp:")
     saved_name = next(iter(n for n in config.read_saved_configuration().document["servers"] if n != "Synthetic"))
