@@ -122,7 +122,9 @@ def test_review_reads_canonical_conversation_selection_and_constructs_no_provide
 def reader(monkeypatch, tmp_path, providers):
     """A model of the person's own at an address, with search on this computer; nothing may be asked over the network."""
     from row_bot import embedding_providers, models
-    from row_bot.providers import custom
+    from row_bot.providers import config as provider_config, custom
+    # The model is saved in this test's own settings: a later test's list of providers never has it.
+    monkeypatch.setattr(provider_config, "CONFIG_PATH", tmp_path / "providers.json")
     providers["config"].update(provider="local")
     monkeypatch.setattr(embedding_providers, "_cached_snapshot", lambda _model: tmp_path)
     monkeypatch.setattr(models, "_ollama_http_json", lambda *a, **kw: pytest.fail("Ollama was asked"))
