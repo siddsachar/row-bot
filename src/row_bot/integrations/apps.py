@@ -552,6 +552,8 @@ def recipe_refs(install: dict | None) -> list[str]:
         else:
             args = []
     else:
+        # An option that names the package counts as the package ("--package=name"), not the program after it.
+        args = [arg.removeprefix("--package=").removeprefix("--from=") for arg in args]
         args = [arg for arg in args if not arg.startswith("-")]
     if not kind or not args:
         return []

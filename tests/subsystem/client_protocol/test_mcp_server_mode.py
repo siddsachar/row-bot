@@ -27,6 +27,7 @@ from tests.helpers.access import person_window
 from tests.helpers.client_platform_fakes import (CheckpointCommit, FakeMonotonicClock, ScriptedAgentStream, StreamBarrier,
                                                  fixture_id)
 from tests.helpers.data_folder import read_every_file
+from tests.helpers.stopped_clock import stop_clock
 
 pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
 
@@ -516,6 +517,26 @@ def test_cursors_config_gets_only_row_bots_entry_after_a_preview_and_a_backup(se
     assert after["theme"] == "light" and after["mcpServers"]["other"] == {"command": "other"}
     assert after["mcpServers"]["row-bot"] == json.loads(preview["after"])["row-bot"]
     assert settings.get("/api/editors/cursor/config").json()["preview"]["action"] == "unchanged"
+
+
+def test_connecting_an_editor_twice_in_a_second_keeps_the_copy_of_the_persons_own_file(settings, home, monkeypatch):
+    from row_bot.editors import config_files
+
+    stop_clock(monkeypatch, config_files)
+    path = home / ".cursor" / "mcp.json"
+    path.parent.mkdir()
+
+    def connect_when_it_holds(text: str) -> Path:
+        path.write_text(text, encoding="utf-8")
+        preview = settings.get("/api/editors/cursor/config").json()["preview"]
+        written = settings.post("/api/editors/cursor/config", json={"fingerprint": preview["fingerprint"]}).json()
+        return Path(written["written"]["backup_path"])
+
+    texts = ['{"theme": "my own"}', '{"theme": "changed since"}', "{}"]
+    copies = [connect_when_it_holds(text) for text in texts]
+
+    assert [copy.read_text(encoding="utf-8") for copy in copies] == texts
+    assert sorted(path.parent.iterdir()) == sorted([path, *copies])
 
 
 def test_codex_and_cursor_configs_and_a_file_row_bot_will_not_change(settings, home):
