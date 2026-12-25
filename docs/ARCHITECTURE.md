@@ -723,9 +723,11 @@ installed FunASR/SenseVoice runtime, from cache only.
   persisted in `voice_settings.json`; FunASR receives the verified local path,
   `device="cpu"`, and `disable_update=True`
 - **Platform and disclosure boundary** — Intel macOS remains on Whisper because
-  matching CPU PyTorch/Torchaudio wheels are unavailable. The UI discloses the
-  ModelScope request, SDK user-agent, size, and Apache-2.0 model license before
-  install; audio, prompts, and usage data are never sent
+  matching CPU PyTorch/Torchaudio wheels are unavailable. Before
+  install, the UI shows the size and links the Apache-2.0 model license on
+  ModelScope; audio and prompts are never sent. ModelScope's SDK sends its own and
+  Python's versions, the system's version and the processor, with a new session ID
+  for each request
 - **Neural TTS** — high-quality text-to-speech via Kokoro, fully offline
 - **10 voice options** — US and British English, male and female variants
 - **Streaming TTS** — responses are spoken sentence-by-sentence as they stream in

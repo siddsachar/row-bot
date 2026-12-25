@@ -35,6 +35,12 @@ one chat can run a whole project.
   documents you had removed, or keep one you removed afterwards. If you use the wiki vault and rebuilt the document
   index before 5.6, rebuild it once more: documents you removed since then leave search.
 
+### Privacy
+
+- **Model downloads no longer report usage.** From 4.7.1 to 5.5.2, some downloads, and Learning, told Hugging Face your
+  PyTorch version and which AI coding agent had started Row-Bot, if any. ModelScope got an ID that stayed the same on
+  your computer. None of this included your chats, files or memories.
+
 ---
 
 ## v5.5.2 - Buddy Shows Where Row-Bot Works, Computer Use That Really Types, And Easier Connections

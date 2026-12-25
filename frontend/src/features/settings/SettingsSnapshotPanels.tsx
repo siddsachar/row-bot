@@ -2777,7 +2777,7 @@ export function VoiceSnapshotPanel({
                     field="sensevoice.install"
                     label="Install SenseVoice Small"
                     busyText="Downloading…"
-                    description="Downloads the Apache-2.0 SenseVoice Small model from ModelScope. No audio, prompts, or usage data are sent."
+                    description="Downloads the Apache-2.0 SenseVoice Small model from ModelScope, which sees your system's version and processor. No audio or prompts are sent."
                     presentation="icon"
                   />
                 </span>
