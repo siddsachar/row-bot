@@ -1217,9 +1217,9 @@ def test_concurrent_marker_writer_waits_and_preserves_new_marker(stack, monkeypa
                 blocked.append(not acquired)
                 writer_checked.set()
                 if not acquired:
-                    original_lock.acquire()
+                    assert original_lock.acquire(timeout=30)
             else:
-                original_lock.acquire()
+                assert original_lock.acquire(timeout=30)
             return self
         def __exit__(self, *_args):
             original_lock.release()
