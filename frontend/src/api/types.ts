@@ -1707,7 +1707,12 @@ export interface ClientTransport {
     folderGrant?: string,
     signal?: AbortSignal,
   ): Promise<Wire.WikiStatus>;
+  wikiCopies?(signal?: AbortSignal): Promise<Wire.WikiCopies>;
   openWikiFolder?(signal?: AbortSignal): Promise<Wire.WikiOpenFolderResult>;
+  deleteWikiKeptNote?(
+    note: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.WikiKeptNoteDeleted>;
   wikiArticles?(
     folderGrant: string,
     cursor?: string,

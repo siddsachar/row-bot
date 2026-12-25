@@ -2884,6 +2884,19 @@ export type KnowledgeTypeCount = {
   "count": number;
   "kind": string;
 };
+export type KnowledgeVaultLeaves = {
+  "away": Array<string>;
+  "away_count": number;
+  "folder": string;
+  "notes": Array<string>;
+  "notes_count": number;
+  "synced": Array<string>;
+  "synced_count": number;
+  "unsynced": Array<string>;
+  "unsynced_count": number;
+  "whole": Array<string>;
+  "whole_count": number;
+};
 export type KnowledgeWritePayload = {
   "entity_id": string | null;
   "fields": KnowledgeFields;
@@ -6990,6 +7003,10 @@ export type WikiArticle = {
   "vault_hash": string;
   "vault_text": string;
 };
+export type WikiArticleLeft = {
+  "reason": "unreadable" | "title" | "details" | "connection" | "both_changed" | "changed_meanwhile" | "forgotten" | "failed";
+  "title": string;
+};
 export type WikiArticleSummary = {
   "article_id": string;
   "db_revision": string | null;
@@ -7031,6 +7048,26 @@ export type WikiImportPayload = {
   "folder_grant": string;
   "review_id": string;
   "revision": string;
+};
+export type WikiKeptNote = {
+  "file": string;
+  "folder": string;
+  "id": string;
+  "name": string;
+  "whole": boolean;
+};
+export type WikiKeptNotes = {
+  "count": number;
+  "items": Array<WikiKeptNote>;
+};
+export type WikiOlderCopies = {
+  "count": number;
+  "folder": string;
+  "items": Array<WikiOlderCopy>;
+};
+export type WikiOlderCopy = {
+  "article": string;
+  "file": string;
 };
 export type WikiPublishCommand = {
   "client_session_id": string;
@@ -8927,6 +8964,7 @@ export type KnowledgeMaintenanceReview = {
   "subjects"?: Array<string>;
   "targets": Array<KnowledgeDeleteTarget>;
   "unrecorded_count"?: number;
+  "vault"?: KnowledgeVaultLeaves | null;
 };
 export type KnowledgeMemoryChangePage = {
   "availability": "available" | "missing" | "unavailable" | "corrupt";
@@ -10799,6 +10837,15 @@ export type WikiArticlePage = {
   "scope_id": string;
   "total": number;
 };
+export type WikiCopies = {
+  "notes"?: WikiKeptNotes | null;
+  "older"?: WikiOlderCopies | null;
+  "schema_version": 1;
+};
+export type WikiKeptNoteDeleted = {
+  "id": string;
+  "status": "deleted";
+};
 export type WikiOpenFolderResult = {
   "status": "opened" | "unavailable" | "not_found" | "denied";
 };
@@ -10808,6 +10855,7 @@ export type WikiReceipt = {
   "command_id": string;
   "conflicts": number;
   "count": number;
+  "left"?: Array<WikiArticleLeft>;
   "status": "completed" | "partial";
 };
 export type WikiReview = {
@@ -16225,6 +16273,26 @@ const wireDefs: Record<string, any> = {
 },
 "required": ["count","kind"],
 "title": "KnowledgeTypeCount",
+"type": "object",
+},
+"KnowledgeVaultLeaves": {
+"additionalProperties": false,
+"description": "What of the wiki vault stays when the reviewed memories go, by name: a person's own notes (in ``folder``),\narticles with edits no sync took, those with a copy whose text can't be told apart, and vault folders that\naren't connected (``away``). ``synced`` names memories with a section a sync may have taken from the vault: it\ngoes with them.",
+"properties": {
+"away": {"items":{"maxLength":512,"type":"string"},"maxItems":5,"title":"Away","type":"array"},
+"away_count": {"maximum":9007199254740991,"minimum":0,"title":"Away Count","type":"integer"},
+"folder": {"maxLength":64,"title":"Folder","type":"string"},
+"notes": {"items":{"maxLength":512,"type":"string"},"maxItems":5,"title":"Notes","type":"array"},
+"notes_count": {"maximum":9007199254740991,"minimum":0,"title":"Notes Count","type":"integer"},
+"synced": {"items":{"maxLength":512,"type":"string"},"maxItems":5,"title":"Synced","type":"array"},
+"synced_count": {"maximum":9007199254740991,"minimum":0,"title":"Synced Count","type":"integer"},
+"unsynced": {"items":{"maxLength":512,"type":"string"},"maxItems":5,"title":"Unsynced","type":"array"},
+"unsynced_count": {"maximum":9007199254740991,"minimum":0,"title":"Unsynced Count","type":"integer"},
+"whole": {"items":{"maxLength":512,"type":"string"},"maxItems":5,"title":"Whole","type":"array"},
+"whole_count": {"maximum":9007199254740991,"minimum":0,"title":"Whole Count","type":"integer"},
+},
+"required": ["away","away_count","folder","notes","notes_count","synced","synced_count","unsynced","unsynced_count","whole","whole_count"],
+"title": "KnowledgeVaultLeaves",
 "type": "object",
 },
 "KnowledgeWritePayload": {
@@ -23454,6 +23522,17 @@ const wireDefs: Record<string, any> = {
 "title": "WikiArticle",
 "type": "object",
 },
+"WikiArticleLeft": {
+"additionalProperties": false,
+"description": "An edited article a sync left as it is, and why.",
+"properties": {
+"reason": {"enum":["both_changed","changed_meanwhile","connection","details","failed","forgotten","title","unreadable"],"title":"Reason","type":"string"},
+"title": {"maxLength":256,"title":"Title","type":"string"},
+},
+"required": ["reason","title"],
+"title": "WikiArticleLeft",
+"type": "object",
+},
 "WikiArticleSummary": {
 "additionalProperties": false,
 "properties": {
@@ -23536,6 +23615,52 @@ const wireDefs: Record<string, any> = {
 },
 "required": ["article_ids","folder_grant","review_id","revision"],
 "title": "WikiImportPayload",
+"type": "object",
+},
+"WikiKeptNote": {
+"additionalProperties": false,
+"description": "A file with a person's own notes from a deleted memory's article. ``whole``: the memory's text is in it too,\nbecause Row-Bot couldn't tell the two apart.",
+"properties": {
+"file": {"maxLength":256,"title":"File","type":"string"},
+"folder": {"maxLength":512,"title":"Folder","type":"string"},
+"id": {"pattern":"^[0-9a-f]{64}$","title":"Id","type":"string"},
+"name": {"maxLength":256,"title":"Name","type":"string"},
+"whole": {"title":"Whole","type":"boolean"},
+},
+"required": ["file","folder","id","name","whole"],
+"title": "WikiKeptNote",
+"type": "object",
+},
+"WikiKeptNotes": {
+"additionalProperties": false,
+"properties": {
+"count": {"minimum":1,"title":"Count","type":"integer"},
+"items": {"items":{"$ref":"#/$defs/WikiKeptNote"},"maxItems":50,"title":"Items","type":"array"},
+},
+"required": ["count","items"],
+"title": "WikiKeptNotes",
+"type": "object",
+},
+"WikiOlderCopies": {
+"additionalProperties": false,
+"description": "Copies from before 5.6 with a person's own text that their article no longer has.",
+"properties": {
+"count": {"minimum":1,"title":"Count","type":"integer"},
+"folder": {"maxLength":512,"title":"Folder","type":"string"},
+"items": {"items":{"$ref":"#/$defs/WikiOlderCopy"},"maxItems":50,"title":"Items","type":"array"},
+},
+"required": ["count","folder","items"],
+"title": "WikiOlderCopies",
+"type": "object",
+},
+"WikiOlderCopy": {
+"additionalProperties": false,
+"properties": {
+"article": {"maxLength":512,"title":"Article","type":"string"},
+"file": {"maxLength":128,"title":"File","type":"string"},
+},
+"required": ["article","file"],
+"title": "WikiOlderCopy",
 "type": "object",
 },
 "WikiPublishCommand": {
@@ -27220,6 +27345,7 @@ const wireSchemas: Record<string, any> = {
 "subjects": {"items":{"maxLength":256,"type":"string"},"maxItems":5,"title":"Subjects","type":"array"},
 "targets": {"items":{"$ref":"#/$defs/KnowledgeDeleteTarget"},"maxItems":100,"title":"Targets","type":"array"},
 "unrecorded_count": {"default":0,"maximum":9007199254740991,"minimum":0,"title":"Unrecorded Count","type":"integer"},
+"vault": {"anyOf":[{"$ref":"#/$defs/KnowledgeVaultLeaves"},{"type":"null"}],"default":null},
 },
 "required": ["action","action_digest","catalog_revision","entity_count","review_id","schema_version","side_effects","targets"],
 "title": "KnowledgeMaintenanceReview",
@@ -31258,6 +31384,27 @@ const wireSchemas: Record<string, any> = {
 "title": "WikiArticlePage",
 "type": "object",
 },
+"WikiCopies": {
+"additionalProperties": false,
+"properties": {
+"notes": {"anyOf":[{"$ref":"#/$defs/WikiKeptNotes"},{"type":"null"}],"default":null},
+"older": {"anyOf":[{"$ref":"#/$defs/WikiOlderCopies"},{"type":"null"}],"default":null},
+"schema_version": {"const":1,"title":"Schema Version","type":"integer"},
+},
+"required": ["schema_version"],
+"title": "WikiCopies",
+"type": "object",
+},
+"WikiKeptNoteDeleted": {
+"additionalProperties": false,
+"properties": {
+"id": {"pattern":"^[0-9a-f]{64}$","title":"Id","type":"string"},
+"status": {"const":"deleted","title":"Status","type":"string"},
+},
+"required": ["id","status"],
+"title": "WikiKeptNoteDeleted",
+"type": "object",
+},
 "WikiOpenFolderResult": {
 "additionalProperties": false,
 "properties": {
@@ -31275,6 +31422,7 @@ const wireSchemas: Record<string, any> = {
 "command_id": {"format":"uuid","title":"Command Id","type":"string"},
 "conflicts": {"maximum":100000,"minimum":0,"title":"Conflicts","type":"integer"},
 "count": {"maximum":100000,"minimum":0,"title":"Count","type":"integer"},
+"left": {"items":{"$ref":"#/$defs/WikiArticleLeft"},"maxItems":50,"title":"Left","type":"array"},
 "status": {"enum":["completed","partial"],"title":"Status","type":"string"},
 },
 "required": ["action","code","command_id","conflicts","count","status"],
@@ -32522,8 +32670,12 @@ export const claimFolder = (base: string, proof: SessionProof, body: FolderGrant
   jsonRequest(base, '/resources/folder-selection/claim', 'FolderGrantView', proof, 'POST', validateWire('FolderGrantClaim', body), undefined, signal);
 export const getWikiStatus = (base: string, proof: SessionProof, folder_grant?: string, signal?: AbortSignal): Promise<WikiStatus> =>
   jsonRequest(base, '/settings/wiki' + query({folder_grant}), 'WikiStatus', proof, 'GET', undefined, undefined, signal);
+export const getWikiCopies = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<WikiCopies> =>
+  jsonRequest(base, '/settings/wiki/copies', 'WikiCopies', proof, 'GET', undefined, undefined, signal);
 export const openWikiFolder = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<WikiOpenFolderResult> =>
   jsonRequest(base, '/settings/wiki/open-folder', 'WikiOpenFolderResult', proof, 'POST', undefined, undefined, signal);
+export const deleteWikiKeptNote = (base: string, proof: SessionProof, note: string, signal?: AbortSignal): Promise<WikiKeptNoteDeleted> =>
+  jsonRequest(base, `/settings/wiki/kept-notes/${id(note)}`, 'WikiKeptNoteDeleted', proof, 'DELETE', undefined, undefined, signal);
 export const getWikiArticles = (base: string, proof: SessionProof, folder_grant: string, cursor?: string, signal?: AbortSignal): Promise<WikiArticlePage> =>
   jsonRequest(base, '/settings/wiki/articles' + query({folder_grant,cursor}), 'WikiArticlePage', proof, 'GET', undefined, undefined, signal);
 export const getWikiArticle = (base: string, proof: SessionProof, folder_grant: string, article: string, signal?: AbortSignal): Promise<WikiArticle> =>
