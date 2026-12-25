@@ -4696,7 +4696,7 @@ class GoalCommandPayload(WireModel):
     operation: GoalOperation
     objective: str | None = Field(max_length=4096)
     reason: str | None = Field(max_length=1024)
-    # A start (B3): what done means, and the command that must exit 0 first. An edit changes what done means.
+    # A start (B3): what done means, and the command that must exit 0 first. An edit changes one of them.
     done_means: str | None = Field(default=None, max_length=1000)
     check_command: str | None = Field(default=None, max_length=500)
 

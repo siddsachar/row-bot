@@ -5238,6 +5238,20 @@ button.attachment-tile-face:hover {
 .keep-going-check > svg {
   flex: none;
 }
+/* Its mark lines up with the check line it becomes. */
+.button.keep-going-offer {
+  justify-self: start;
+  max-width: 100%;
+  margin-inline-start: -8px;
+  padding-inline: 8px;
+  overflow-wrap: anywhere;
+  font-size: var(--text-12);
+}
+@media (pointer: fine) {
+  .button.keep-going-offer {
+    min-height: 28px;
+  }
+}
 .keep-going-check[data-tone='accent'] > svg {
   color: var(--accent-solid);
 }

@@ -357,6 +357,57 @@ def test_a_check_is_refused_at_run_when_its_classification_changed(owners, monke
                                      "Set the check again.")
 
 
+def test_a_check_added_while_it_works_decides_when_it_is_done(owners):
+    goals, _threads, commands, checks = owners
+    goal = _start(owners, check="")
+    added = _execute(commands, _request(commands, goals, "edit", reason=None, check_command="npm test"))
+    assert (added["check"]["command"], added["check"]["state"]) == ("npm test", "")
+
+    _claim_done(goals)
+    assert goals.get_goal(goal["id"])["status"] == "active", "its check comes first"
+    runner = Runner((0, "12 passed"))
+    checks.run_check(goal["id"], execute=runner)
+    assert runner.calls == [("npm test", _runs_in(), "approve")]
+    assert goals.get_goal(goal["id"])["status"] == "completed"
+
+
+def test_an_added_check_is_reviewed_as_one_set_at_the_start(owners):
+    import os
+
+    goals, threads, commands, _checks = owners
+    _start(owners, check="")
+
+    def add(command, **more):
+        return commands.review_goal_command(
+            _request(commands, goals, "edit", reason=None, check_command=command, **more), validate=_valid)
+
+    assert add("npm test")["disclosures"] == [
+        f"Each time Row-Bot thinks it's done, it runs `npm test` in {_runs_in()}. "
+        "It counts as done only when that exits 0."]
+    with pytest.raises(commands.GoalProfileCommandError, match="goal_check_refused"):
+        add(f"Get-Content {os.environ['ROW_BOT_DATA_DIR']}/memory.db")
+    with pytest.raises(commands.GoalProfileCommandError, match="invalid_fields"):
+        add("npm test\nrm -rf dist")
+    with pytest.raises(commands.GoalProfileCommandError, match="invalid_command"):
+        add("npm test", done_means="Done when CI passes.")
+    with pytest.raises(commands.GoalProfileCommandError, match="invalid_command"):
+        add("  ")
+    threads._set_thread_approval_mode(CONVERSATION, "block")
+    with pytest.raises(commands.GoalProfileCommandError, match="goal_check_read_only"):
+        add("npm test")
+    assert not goals.has_check(goals.get_current_goal(CONVERSATION))
+
+
+def test_a_check_is_not_swapped_while_it_runs(owners):
+    goals, _threads, commands, checks = owners
+    goal = _start(owners)
+    _claim_done(goals)
+    pending = goals.get_goal(goal["id"])
+    kind = checks.review_check(CONVERSATION, "npm run lint")
+    assert goals.set_check(goal["id"], kind, expected_revision=int(pending["revision"])) is None
+    assert goals.get_goal(goal["id"])["check_command"] == "npm test"
+
+
 def test_the_agent_cannot_set_or_loosen_the_check(owners):
     goals, _threads, _commands, _checks = owners
     goal = _start(owners, check="npm test")
