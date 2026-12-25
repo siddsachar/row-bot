@@ -44,6 +44,7 @@ export const PROVIDER_KEYS: Readonly<Record<string, ProviderKeyInfo>> = {
   },
   vercel: { url: 'https://vercel.com/ai-gateway' },
   orcarouter: { url: 'https://www.orcarouter.ai/console', prefix: 'sk-orca-' },
+  martllm: { url: 'https://martllm.com/dashboard/keys' },
 };
 
 /** Recommended first in Setup; every other API-key provider sits under "More providers". */

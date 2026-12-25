@@ -74,6 +74,7 @@ TARGETS: tuple[ProviderTarget, ...] = (
     ProviderTarget("nvidia", "NVIDIA_API_KEY", "openai/gpt-oss-120b"),
     ProviderTarget("vercel", "AI_GATEWAY_API_KEY", "anthropic/claude-haiku-4.5"),
     ProviderTarget("orcarouter", "ORCAROUTER_API_KEY", "openai/gpt-5-mini"),
+    ProviderTarget("martllm", "MARTLLM_API_KEY", "openai/gpt-5-mini"),
     ProviderTarget(
         "ollama", "", "",
         notes=f"local Ollama: runs when {OLLAMA_MODEL_ENV} names an installed model and OLLAMA_HOST answers; free",
