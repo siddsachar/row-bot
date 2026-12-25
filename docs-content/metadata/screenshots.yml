@@ -219,7 +219,7 @@ screenshots:
     <<: *desktop
     title: Knowledge Home tab
     output: knowledge-graph.png
-    alt: The Knowledge tab's graph of fictional demonstration memories, coloured by kind, with search, the Graph, List, Review and Activity views and a legend.
+    alt: The Knowledge tab's graph of fictional demonstration memories, coloured by kind, with Scope and search in the header, the Memories, Documents, Review and Activity views and a legend.
     docs_pages: [/docs/knowledge/, /docs/home/knowledge]
     route: /app-v2/?tab=knowledge
     actions:
@@ -344,11 +344,11 @@ screenshots:
     <<: *desktop
     title: Documents in Knowledge
     output: settings-documents.png
-    alt: Knowledge › Documents with the drop area for adding files, the model that reads them, and the list of your documents.
+    alt: Knowledge › Documents before any are added, with what documents are good for and the drop area for adding files.
     docs_pages: [/docs/getting-started/first-launch, /docs/operations/docker, /docs/settings/documents]
     route: /app-v2/?tab=knowledge&view=documents
     capture_selector: '#workspace-columns'
-    expected_text: ["Read documents with"]
+    expected_text: ["Give Row-Bot whole books", "Drop files here"]
   settings-tools:
     <<: *desktop
     title: Tools settings
@@ -371,13 +371,11 @@ screenshots:
     <<: *mobile
     title: Phone conversation list
     output: mobile-chat-list.png
-    alt: Row-Bot on a phone with the sidebar open, showing agents and the demonstration conversations grouped by day.
+    alt: The Chats page on a phone with search, filters and the demonstration conversations, above the bar with Home, Chats, Workflows and Settings.
     docs_pages: [/docs/mobile-native/]
-    route: /app-v2/
-    actions:
-      - click_selector: button[aria-label="Toggle navigation"]
-    capture_selector: body
-    expected_text: ["Conversations", "Demo launch checklist"]
+    route: /app-v2/library
+    capture_selector: '[aria-label="Conversation library"]'
+    expected_text: ["Chats", "Files", "Demo launch checklist"]
   mobile-chat-detail:
     <<: *mobile
     title: Phone conversation
@@ -409,21 +407,21 @@ screenshots:
     <<: *mobile
     title: Phone Knowledge
     output: mobile-knowledge.png
-    alt: The Knowledge tab on a phone with the graph of demonstration memories and its legend.
+    alt: Knowledge on a phone with search, type filters and the list of demonstration memories.
     docs_pages: [/docs/mobile-native/]
     route: /app-v2/?tab=knowledge
     capture_selector: '[data-home-tab="knowledge"]'
-    expected_text: ["36 memories"]
+    expected_text: ["Memories", "Documents", "Weekend Rides"]
     settle_ms: 2500
   mobile-settings:
     <<: *mobile
     title: Phone Settings
     output: mobile-settings.png
-    alt: Providers settings on a phone with the local Ollama connected and subscriptions not connected; no credentials are shown.
+    alt: Settings on a phone, starting with This phone and the pages a phone uses most.
     docs_pages: [/docs/mobile-native/]
-    route: /app-v2/settings/providers
+    route: /app-v2/settings
     capture_selector: body
-    expected_text: ["Providers", "Ollama Local"]
+    expected_text: ["This phone", "More settings"]
   projects-overview:
     <<: *desktop
     scenario: projects

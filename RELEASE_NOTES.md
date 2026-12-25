@@ -50,6 +50,8 @@ one chat can run a whole project.
   Dream Cycle did and what changed, with the exact record under **Details**.
 - **Knowledge on a phone** - it is a row on Home, and a memory opens in a sheet with its links, where it came from
   and its actions. Documents, Review, Activity and Scope work there too.
+- **One settings page for memory and documents** - Settings › Memory & documents holds what the Memory and Documents
+  pages did, and old links still work. Adding documents and seeing how your memories link are now in Knowledge.
 - **The search model is in Settings › Models** - it finds your memories and your documents, so it moved there from
   Settings › Documents. When search isn't working, Row-Bot says the cause and links to the setting that fixes it.
 
