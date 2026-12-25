@@ -784,11 +784,11 @@ def test_a_workflow_reaches_app_tools_through_discovery_and_their_approvals_stil
     monkeypatch.setattr(agent, "_collect_agent_tool_candidates", lambda *_: ([], [dict(entry)], {original.name}))
     monkeypatch.setattr(agent.tool_registry, "get_external_tool_loading_mode", lambda: "auto")
     monkeypatch.setattr(agent, "interrupt", lambda request: approvals.append(request) or False)
-    token = agent._background_workflow_var.set(True)
+    token = agent._current_turn_kind_var.set("workflow")
     try:
         graph = agent.get_agent_graph(["synthetic"])
     finally:
-        agent._background_workflow_var.reset(token)
+        agent._current_turn_kind_var.reset(token)
     assert original.name not in graph.tools.tools_by_name and "tool_invoke" in graph.tools.tools_by_name
     invoke = graph.tools.tools_by_name["tool_invoke"]
     assert "read-only" in invoke.invoke({"name": original.name, "arguments": {"page": "p1"}})  # The profile first,

@@ -113,6 +113,27 @@ it('says where a cloud model takes the document', async () => {
   expect(screen.queryByText(/^Either way/)).not.toBeInTheDocument();
 });
 
+it('says memory is off, and only offers to make it searchable', async () => {
+  mock.reviewDocumentKeep.mockResolvedValue({ ...review, memory_off: true });
+  show();
+  expect(
+    await screen.findByText(
+      'Memory is off, so Row-Bot only makes it searchable.',
+    ),
+  ).toBeVisible();
+  expect(screen.queryByText(/reads with/)).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Read all' })).toBeNull();
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Only make it searchable' }),
+  );
+  expect(
+    await screen.findByText(/Row-Bot is making it searchable\./),
+  ).toBeVisible();
+  expect(mock.executeDocumentKeep.mock.calls[0][0].payload.depth).toBe(
+    'search',
+  );
+});
+
 it('says a cloud search model gets the text whichever way it is kept', async () => {
   mock.reviewDocumentKeep.mockResolvedValue({
     ...review,

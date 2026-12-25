@@ -57,6 +57,7 @@ _PARENT_CONFIGURABLE_KEYS = {
     "external_discovery_active",
     "generation_id",
     "model_override",
+    "person_rules",
     "plugin_id",
     "project_workspace_id",
     "root_objective",
@@ -65,6 +66,7 @@ _PARENT_CONFIGURABLE_KEYS = {
     "runtime_surface",
     "thread_id",
     "tool_allowlist",
+    "turn_kind",
     "voice_mode",
     "voice_transport",
 }

@@ -35,7 +35,7 @@ Before 5.6, a sync could drop text you had written around a memory. If the vault
 When you forget or delete a memory, its article leaves the vault. Row-Bot keeps a copy of the article in the vault for 30 days, then deletes it, also while the vault is off. To delete the copies sooner:
 
 - **After you forget what a chat taught**, open the chat's menu, choose **Bring back what Row-Bot forgot from this chat…**, then **Delete the copy now**. The memories can't be brought back after that.
-- **After you delete one memory or remove a document**, delete the copies yourself: they are the files with the memory's text in the vault's `wiki/.row-bot-recovery` folder. Its name starts with a dot, so Obsidian and some file managers hide it.
+- **After you delete one memory or remove a document**, delete the copies yourself: they are the files with the memory's text in the vault's `wiki/.row-bot-recovery` folder. Its name starts with a dot, so Obsidian and some file managers hide it. The copy of the document itself is another file: see [When You Remove a Document](#when-you-remove-a-document).
 - **Delete all memories** deletes the copies at once.
 
 Some things stay, or go later:
@@ -46,6 +46,16 @@ Some things stay, or go later:
 - **A vault folder that isn't connected**, such as one on a USB drive, keeps the text until it is back. Row-Bot then removes it there too, except from articles with edits you haven't synced.
 
 The dialog names all of these before you confirm. **Settings › Memory & documents › Markdown copy (Obsidian)** lists the notes and the whole copies, and can delete each one for good.
+
+## When You Remove a Document
+
+Row-Bot moves the vault's copy of the document to `raw/.row-bot-retired` and deletes it after 30 days, also while the vault is off. **Delete the copy now** in [Settings › Storage › Document copies](/docs/settings/storage#removed-documents) does it sooner. For a document you removed before version 5.6, the 30 days start when you update.
+
+Only that copy goes, and only while it is exactly the file you added. Your own notes and files are never deleted this way, in `raw/.row-bot-retired` or anywhere else in the vault.
+
+- **A copy you edited stays.** It is yours, and Row-Bot says where it is if you choose **Delete the copy now**.
+- **A vault folder that isn't connected** keeps its copy until it is back. Row-Bot then deletes it there too.
+- **For a document added before version 4.6.0**, Row-Bot can't tell whether you edited the vault's copy, so that copy stays in `raw/.row-bot-retired` until you delete it.
 
 ## Privacy
 

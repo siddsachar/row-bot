@@ -392,9 +392,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install Linux build/runtime libraries
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends rsync binutils libgl1 libegl1 libglib2.0-0 libxcb-cursor0
+        run: bash scripts/ci_apt_install.sh rsync binutils libgl1 libegl1 libglib2.0-0 libxcb-cursor0
 
       - name: Validate Linux installer scripts
         run: bash -n build_linux_app.sh installer/build_linux_app.sh installer/install-linux.sh

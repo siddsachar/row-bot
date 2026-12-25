@@ -416,3 +416,23 @@ def test_a_note_for_a_workflows_next_run_waits_for_it_and_is_read_once(linked, p
     assert "not the person's request" in first
     again = workflow_turns.with_notes(tasks.get_task(task_id), "Report today's numbers.")
     assert "X content drafted" not in again, "read once"
+
+
+def test_every_tool_that_names_a_chat_gives_a_link_to_it_and_takes_one(linked, platform):  # noqa: F811
+    import json
+
+    from row_bot.tools import linked_conversations_tool as tool
+
+    platform.stream_factory = Recording(reply("Drafted."), reply("Shorter now.")).stream
+    started = json.loads(tool._start("Demo video", "Draft the script."))
+    target = started["conversation_id"]
+    link = f"[Demo video](/conversations/{target})"
+    settle(platform, target, "conversation-a")
+
+    assert started["link"] == link
+    assert f"- {link}: done" in tool._links()
+    assert tool._read(link).startswith(f"{link}: done")
+    assert tool._send(f"/conversations/{target}", "Make it shorter.", reply=False).startswith("Sent to “Demo video”")
+    settle(platform, target, "conversation-a")
+    proposed = json.loads(tool._start("Later", "Maybe.", propose=True))
+    assert "link" not in proposed, "a proposal has no chat to open yet"

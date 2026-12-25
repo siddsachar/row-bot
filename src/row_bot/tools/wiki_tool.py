@@ -53,15 +53,21 @@ class _ChatReader:
     stay out, as those memories do (P5). The person's own notes in the vault are everyone's."""
 
     def __init__(self) -> None:
-        from row_bot import project_memory
+        from row_bot import memory_switch, project_memory
         from row_bot.tool_outputs import current_thread_id
 
         self.project_id = project_memory.chat_project(current_thread_id() or "")
-        self.everything = self.project_id == ""
+        self.memory_off = memory_switch.off_this_turn()  # Off: no memory's article, only the person's own notes.
+        self.memory_on = not self.memory_off
+        self.everything = self.memory_on and self.project_id == ""
         self._scopes = project_memory.Scopes()
 
     def recallable(self, entity: dict) -> bool:
-        return not self._scopes.left_out(entity, self.project_id)
+        return self.memory_on and not self._scopes.left_out(entity, self.project_id)
+
+    def not_found(self, text: str) -> str:
+        """What to answer when nothing was found: with memory off, also why a memory's article wasn't looked at."""
+        return text if self.memory_on else f"{text} Only the person's own notes were looked at. {self.memory_off}"
 
     def may_show(self, entity_id: str) -> bool:
         """Whether an article may be shown: one that is about no memory, or about one this chat may recall. A memory
@@ -120,7 +126,9 @@ def _search_wiki(query: str, max_results: int = 10) -> str:
         results = [found for found in wiki_vault.search_vault(query, max_results=100_000)
                    if PurePath(found["path"]).stem not in _LISTS and reader.may_show(found["entity_id"])][:max_results]
     if not results:
-        return f"No wiki articles found matching '{query}'. Short memories have no article; memory search finds them."
+        return reader.not_found(f"No wiki articles found matching '{query}'."
+                                + (" Short memories have no article; memory search finds them."
+                                   if reader.memory_on else ""))
 
     lines = [f"Found {len(results)} result(s):\n"]
     for r in results:
@@ -150,7 +158,9 @@ def _read_article(subject: str) -> str:
         entity_id = _article_id(content or "")
         content = reader.without_left_out_links(content, entity_id) if content and reader.may_show(entity_id) else None
     if content is None:
-        return f"No wiki article found for '{subject}'. The entity may not exist or may be too sparse for a full article."
+        return reader.not_found(f"No wiki article found for '{subject}'."
+                                + (" The entity may not exist or may be too sparse for a full article."
+                                   if reader.memory_on else ""))
     from row_bot.tool_outputs import bounded
 
     # A very long article keeps its head and tail here; the rest stays readable by handle.

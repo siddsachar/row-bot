@@ -78,7 +78,6 @@ def test_each_kind_is_found_and_only_what_no_document_still_needs(ingestion):
     removed_earlier = _folder(base / "work" / uuid.uuid4().hex, 20)
     interrupted = _folder(base / "recovery_orphans" / f"work-{uuid.uuid4().hex}-20261201T101010123456", 5)
     gone_finish = _folder(base / "recovery_orphans" / f"finalize-{uuid.uuid4().hex}", 3)
-    recovery = _folder(base / "retired" / _removal(service, uuid.uuid4().hex, "complete"), 50)
     # Still needed: a document processing, one failed and waiting for its retry, one being removed, an unfinished
     # finish, a removal that didn't finish; and names Row-Bot doesn't make.
     kept = [
@@ -87,6 +86,7 @@ def test_each_kind_is_found_and_only_what_no_document_still_needs(ingestion):
         _folder(base / "work" / _job(service, "searchable", record=True)),
         _folder(base / "recovery_orphans" / f"finalize-{_job(service, 'failed')}"),
         _folder(base / "retired" / _removal(service, uuid.uuid4().hex, "partial")),
+        _folder(base / "retired" / _removal(service, uuid.uuid4().hex, "complete")),  # removed_copies' own.
         _folder(base / "work" / "rebuild-abc"),
         _folder(base / "work" / "My notes"),
         _folder(base / "recovery_orphans" / "something else"),
@@ -98,7 +98,7 @@ def test_each_kind_is_found_and_only_what_no_document_still_needs(ingestion):
     found = {copy.path: (copy.kind, copy.size) for copy in document_copies.found()}
 
     assert found == {finished: ("finished", 100), removed_earlier: ("removed", 20),
-                     interrupted: ("interrupted", 5), gone_finish: ("interrupted", 3), recovery: ("recovery", 50)}
+                     interrupted: ("interrupted", 5), gone_finish: ("interrupted", 3)}
     assert not set(found) & set(kept)
 
 
@@ -119,7 +119,7 @@ def test_set_aside_keeps_them_30_days_then_the_daily_pass_deletes_them(ingestion
 
     moved = storage_cleanup.set_aside_document_copies(now=NOW)
 
-    assert [copy.kind for copy in moved] == ["finished"], "a recovery copy goes only when ticked"
+    assert [copy.kind for copy in moved] == ["finished"], "a removed document's copy has its own date"
     assert not finished.exists() and recovery.is_dir()
     (item,) = document_copies.held(now=NOW)
     assert (item.kind, item.size, item.deleted_on) == ("finished", 100, "2027-01-23")
@@ -135,15 +135,22 @@ def test_set_aside_keeps_them_30_days_then_the_daily_pass_deletes_them(ingestion
     assert recovery.is_dir()
 
 
-def test_a_ticked_recovery_copy_goes_too_and_each_can_be_put_back(ingestion):
+def _held_recovery(service, name: str = "", size: int = 50) -> Path:
+    """A removed document's copy as a build before 5.6 set it aside; where it is put back to."""
+    home = service.root / "retired" / _removal(service, uuid.uuid4().hex, "complete", name=name)
+    _folder(service.root / "held" / "20261224" / "recovery" / home.name, size)
+    return home
+
+
+def test_each_can_be_put_back(ingestion):
     from row_bot import document_copies
 
     service, _notes = ingestion
     finished = _folder(service.root / "work" / _job(service, "completed", record=True), 100)
-    recovery = _folder(service.root / "retired" / _removal(service, uuid.uuid4().hex, "complete"), 50)
+    recovery = _held_recovery(service)
 
-    moved = document_copies.set_aside(include=frozenset({"recovery"}), now=NOW)
-    assert sorted(copy.kind for copy in moved) == ["finished", "recovery"]
+    moved = document_copies.set_aside(now=NOW)
+    assert [copy.kind for copy in moved] == ["finished"]
     held = {item.kind: item for item in document_copies.held(now=NOW)}
 
     assert document_copies.put_back(held["recovery"].hold_id) == "restored"
@@ -268,11 +275,11 @@ def test_each_held_copy_names_its_document_while_the_queue_knows_it(ingestion):
     _folder(base / "work" / _job(service, "completed", record=True, name="Launch checklist.md"), 60)
     interrupted = _job(service, "completed", record=True, name="Q3 plan.docx")
     _folder(base / "recovery_orphans" / f"finalize-{interrupted}", 20)
-    _folder(base / "retired" / _removal(service, uuid.uuid4().hex, "complete", name="Old budget.pdf"), 40)
+    _held_recovery(service, "Old budget.pdf", 40)
     _folder(base / "work" / uuid.uuid4().hex, 30)  # Removed before 5.5.1: no name left anywhere.
     _folder(base / "work" / _job(service, "completed", record=True, name="two\nlines\x07" + "x" * 300 + ".md"), 10)
 
-    storage_areas.free_up(storage_areas.DOCUMENTS, include=frozenset({"recovery"}))
+    storage_areas.free_up(storage_areas.DOCUMENTS)
     words = sorted(item["words"] for item in storage_areas.free_up_plan(storage_areas.DOCUMENTS)["held"])
 
     assert words[:4] == ["Copy from a document removed earlier", "Launch checklist.md · processing copy",

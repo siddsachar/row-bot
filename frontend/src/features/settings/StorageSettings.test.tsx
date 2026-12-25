@@ -220,19 +220,10 @@ function copiesPlan(
             words: '12 processing copies of finished documents',
             size_bytes: 540_000_000,
             kind: 'finished' as const,
-            optional: false,
-            note: '',
-          },
-          {
-            words: '3 recovery copies of removed documents',
-            size_bytes: 210_000_000,
-            kind: 'recovery' as const,
-            optional: true,
-            note: 'Row-Bot kept these when you removed the documents. Tick to let them go too.',
           },
         ]
       : [],
-    size_bytes: goes ? 750_000_000 : 0,
+    size_bytes: goes ? 540_000_000 : 0,
     sets_aside: true,
     deleted_on: '2027-01-23',
     held,
@@ -250,9 +241,7 @@ const HELD = {
 
 function setupCopies() {
   const view = storage(true);
-  view.areas.push(
-    area('documents', 'Document processing copies', 'free_up', 750_000_000),
-  );
+  view.areas.push(area('documents', 'Document copies', 'free_up', 750_000_000));
   const controller = setup([view]);
   vi.mocked(controller.storage).mockImplementation(async () => view);
   vi.mocked(controller.planStorageFreeUp).mockResolvedValue(copiesPlan([]));
@@ -263,45 +252,33 @@ function setupCopies() {
   Object.assign(controller, {
     putBackStorageHeld: vi.fn(async () => copiesPlan([], true, 'restored')),
     deleteStorageHeld: vi.fn(async () => copiesPlan([], true, 'deleted')),
+    deleteStorageRemoved: vi.fn(async () => copiesPlan([], false, 'deleted')),
   });
   return controller;
 }
 
-it('sets document processing copies aside for 30 days, a recovery copy only when ticked', async () => {
+it('sets document processing copies aside for 30 days', async () => {
   const user = userEvent.setup();
   const controller = setupCopies();
-  const row = (await screen.findByText('Document processing copies')).closest(
-    'li',
-  )!;
+  const row = (await screen.findByText('Document copies')).closest('li')!;
 
   await user.click(
     within(row).getByRole('button', {
-      name: 'Free up document processing copies…',
+      name: 'Free up document copies…',
     }),
   );
   const check = await within(row).findByRole('group', {
-    name: 'Free up document processing copies',
+    name: 'Free up document copies',
   });
   expect(check).toHaveTextContent(
     'Row-Bot sets these aside for 30 days, then deletes them. Until then you can put each one back.',
   );
-  const recovery = within(check).getByRole('checkbox', {
-    name: /3 recovery copies of removed documents \(210 MB\)/,
-  });
-  expect(recovery).not.toBeChecked();
-  expect(check).toHaveTextContent('Tick to let them go too.');
-  expect(
-    within(check).getByRole('button', { name: 'Set aside 540 MB' }),
-  ).toBeEnabled();
-
-  await user.click(recovery);
+  expect(within(check).queryByRole('checkbox')).toBeNull();
   await user.click(
-    within(check).getByRole('button', { name: 'Set aside 750 MB' }),
+    within(check).getByRole('button', { name: 'Set aside 540 MB' }),
   );
 
-  expect(controller.freeUpStorage).toHaveBeenCalledWith('documents', [
-    'recovery',
-  ]);
+  expect(controller.freeUpStorage).toHaveBeenCalledWith('documents');
   expect(
     await within(check).findByText(`Set aside until ${DELETED_ON}`),
   ).toBeInTheDocument();
@@ -312,7 +289,7 @@ it('sets document processing copies aside for 30 days, a recovery copy only when
   expect(held).toHaveTextContent(
     'Launch checklist.md · processing copy · 45 MB',
   );
-  expect(held).toHaveTextContent(`Deleted on ${DELETED_ON}`);
+  expect(held).toHaveTextContent(`Will be deleted on ${DELETED_ON}`);
 });
 
 it.each([
@@ -335,16 +312,14 @@ it.each([
     try {
       const user = userEvent.setup();
       setupCopies();
-      const row = (
-        await screen.findByText('Document processing copies')
-      ).closest('li')!;
+      const row = (await screen.findByText('Document copies')).closest('li')!;
       await user.click(
         within(row).getByRole('button', {
-          name: 'Free up document processing copies…',
+          name: 'Free up document copies…',
         }),
       );
       const check = await within(row).findByRole('group', {
-        name: 'Free up document processing copies',
+        name: 'Free up document copies',
       });
       await user.click(
         within(check).getByRole('button', { name: 'Set aside 540 MB' }),
@@ -355,7 +330,7 @@ it.each([
       ).toBeInTheDocument();
       expect(
         within(check).getByRole('group', { name: 'Set aside' }),
-      ).toHaveTextContent(`Deleted on ${words}`);
+      ).toHaveTextContent(`Will be deleted on ${words}`);
     } finally {
       pinned.mockRestore();
     }
@@ -368,12 +343,10 @@ it('puts a set-aside copy back, and deletes them all only after asking', async (
   vi.mocked(controller.planStorageFreeUp).mockResolvedValue(
     copiesPlan([HELD], false),
   );
-  const row = (await screen.findByText('Document processing copies')).closest(
-    'li',
-  )!;
+  const row = (await screen.findByText('Document copies')).closest('li')!;
   await user.click(
     within(row).getByRole('button', {
-      name: 'Free up document processing copies…',
+      name: 'Free up document copies…',
     }),
   );
   const held = await within(row).findByRole('group', { name: 'Set aside' });
@@ -411,12 +384,10 @@ it('asks about two set-aside copies as them', async () => {
     ...copiesPlan([HELD, other], false),
     held_bytes: 90_000_000,
   });
-  const row = (await screen.findByText('Document processing copies')).closest(
-    'li',
-  )!;
+  const row = (await screen.findByText('Document copies')).closest('li')!;
   await user.click(
     within(row).getByRole('button', {
-      name: 'Free up document processing copies…',
+      name: 'Free up document copies…',
     }),
   );
   const held = await within(row).findByRole('group', { name: 'Set aside' });
@@ -427,4 +398,211 @@ it('asks about two set-aside copies as them', async () => {
   );
   await user.click(within(held).getByRole('button', { name: 'Keep them' }));
   expect(controller.deleteStorageHeld).not.toHaveBeenCalled();
+});
+
+const LEASE = {
+  copy_id: '0123456789abcdef0123456789abcdef',
+  words: 'Lease.pdf',
+  size_bytes: 4_000_000,
+  deleted_on: '2027-01-23',
+};
+const BUDGET = {
+  ...LEASE,
+  copy_id: 'fedcba9876543210fedcba9876543210',
+  words: 'Old budget.xlsx',
+  size_bytes: 6_000_000,
+};
+
+async function openRemoved(
+  controller: ReturnType<typeof setupCopies>,
+  removed: NonNullable<StorageFreeUp['removed']>,
+  beforeUpdate = false,
+  count = removed.length,
+) {
+  vi.mocked(controller.planStorageFreeUp).mockResolvedValue({
+    ...copiesPlan([], false),
+    removed,
+    removed_count: count,
+    removed_bytes: removed.reduce((sum, item) => sum + item.size_bytes, 0),
+    removed_before_update: beforeUpdate,
+  });
+  const row = (await screen.findByText('Document copies')).closest('li')!;
+  await userEvent.click(
+    within(row).getByRole('button', { name: 'Free up document copies…' }),
+  );
+  return within(row).findByRole('group', { name: 'Removed documents' });
+}
+
+it.each([false, true])(
+  'lists what is kept of removed documents, each with the day it goes (kept before the update: %s)',
+  async (beforeUpdate) => {
+    const removed = await openRemoved(
+      setupCopies(),
+      [LEASE, { ...BUDGET, deleted_on: '' }],
+      beforeUpdate,
+    );
+    expect(removed).toHaveTextContent('Removed documents · 10 MB');
+    expect(removed).toHaveTextContent(
+      'Row-Bot keeps a copy for 30 days, then deletes it.',
+    );
+    const words = /the 30 days started with the update/;
+    if (beforeUpdate) expect(removed).toHaveTextContent(words);
+    else expect(removed).not.toHaveTextContent(words);
+    const [lease, budget] = within(removed).getAllByRole('listitem');
+    expect(lease).toHaveTextContent(
+      `Lease.pdf · 4 MBWill be deleted on ${DELETED_ON}`,
+    );
+    expect(budget).not.toHaveTextContent('deleted on');
+    expect(screen.queryByText(/Nothing else to set aside/)).toBeNull();
+  },
+);
+
+it('deletes one removed document’s copy only after asking in its row', async () => {
+  const user = userEvent.setup();
+  const controller = setupCopies();
+  const removed = await openRemoved(controller, [LEASE, BUDGET]);
+  const row = within(removed).getAllByRole('listitem')[0];
+
+  await user.click(
+    within(row).getByRole('button', { name: 'Delete the copy now' }),
+  );
+  expect(row).toHaveTextContent(
+    'Delete this copy (4 MB) now? You can’t get it back after this.',
+  );
+  await user.click(within(row).getByRole('button', { name: 'Keep it' }));
+  expect(controller.deleteStorageRemoved).not.toHaveBeenCalled();
+
+  await user.click(
+    within(row).getByRole('button', { name: 'Delete the copy now' }),
+  );
+  await user.click(
+    within(row).getByRole('button', { name: 'Delete the copy' }),
+  );
+  expect(controller.deleteStorageRemoved).toHaveBeenCalledWith(
+    'documents',
+    LEASE.copy_id,
+    false,
+  );
+  expect(removed).not.toBeInTheDocument();
+});
+
+const EARLIER = {
+  copy_id: 'vector_store.legacy-backup-20260301T101010',
+  words:
+    'Earlier search index: has the text of 3 documents that are no longer in search',
+  size_bytes: 3_000_000,
+  deleted_on: '',
+  last_text: true,
+};
+
+it('leaves an earlier index with a last text out of Delete all, and says so before deleting it', async () => {
+  const user = userEvent.setup();
+  const controller = setupCopies();
+  const removed = await openRemoved(controller, [EARLIER, LEASE, BUDGET]);
+  const row = within(removed).getAllByRole('listitem')[0];
+  expect(row).toHaveTextContent('Stays until you delete it.');
+  expect(row).not.toHaveTextContent('Will be deleted on');
+
+  await user.click(
+    within(removed).getByRole('button', { name: 'Delete all copies now' }),
+  );
+  expect(removed).toHaveTextContent('Delete all 2 copies (10 MB) now?');
+  await user.click(within(removed).getByRole('button', { name: 'Keep them' }));
+
+  vi.mocked(controller.deleteStorageRemoved).mockResolvedValue({
+    ...copiesPlan([], false, 'last_text'),
+    removed: [EARLIER],
+    removed_count: 1,
+    removed_bytes: EARLIER.size_bytes,
+  });
+  await user.click(
+    within(row).getByRole('button', { name: 'Delete the copy now' }),
+  );
+  expect(row).toHaveTextContent(
+    'Delete this earlier search index (3 MB) now? It may be the only place that has this text. It can also have text of documents you removed. You can’t get it back after this.',
+  );
+  await user.click(
+    within(row).getByRole('button', { name: 'Delete the copy' }),
+  );
+  expect(controller.deleteStorageRemoved).toHaveBeenCalledWith(
+    'documents',
+    EARLIER.copy_id,
+    true,
+  );
+  expect(await screen.findByRole('status')).toHaveTextContent(
+    'It stays: Row-Bot found text in it that may be nowhere else.',
+  );
+  expect(
+    within(removed).queryByRole('button', { name: 'Delete all copies now' }),
+  ).toBeNull();
+});
+
+it('says how many more there are than it lists, and that all of them go', async () => {
+  const user = userEvent.setup();
+  const removed = await openRemoved(setupCopies(), [LEASE, BUDGET], false, 502);
+  expect(removed).toHaveTextContent('And 500 more.');
+  await user.click(
+    within(removed).getByRole('button', { name: 'Delete all copies now' }),
+  );
+  expect(removed).toHaveTextContent('Delete all 502 copies');
+});
+
+it('deletes all of them after asking once, and says when one is still in use', async () => {
+  const user = userEvent.setup();
+  const controller = setupCopies();
+  const removed = await openRemoved(controller, [LEASE, BUDGET]);
+  vi.mocked(controller.deleteStorageRemoved).mockResolvedValue({
+    ...copiesPlan([], false, 'in_use'),
+    removed: [BUDGET],
+    removed_count: 1,
+    removed_bytes: BUDGET.size_bytes,
+  });
+
+  await user.click(
+    within(removed).getByRole('button', { name: 'Delete all copies now' }),
+  );
+  expect(removed).toHaveTextContent(
+    'Delete all 2 copies (10 MB) now? You can’t get them back after this.',
+  );
+  await user.click(
+    within(removed).getByRole('button', { name: 'Delete the copies' }),
+  );
+  expect(controller.deleteStorageRemoved).toHaveBeenCalledWith(
+    'documents',
+    null,
+    false,
+  );
+  expect(await screen.findByRole('status')).toHaveTextContent(
+    'Not everything could be deleted: something is using it.',
+  );
+  expect(within(removed).getAllByRole('listitem')).toHaveLength(1);
+  expect(
+    within(removed).queryByRole('button', { name: 'Delete all copies now' }),
+  ).toBeNull();
+});
+
+it.each([
+  [
+    { outcome: 'vault_away' as const },
+    'The copy in your wiki vault goes as soon as Row-Bot finds the vault’s folder again.',
+  ],
+  [
+    { edited_in_vault: ['raw/.row-bot-retired/0a1b/Lease-0123456789.pdf'] },
+    'You edited a copy in your wiki vault, so it stays there: raw/.row-bot-retired/0a1b/Lease-0123456789.pdf',
+  ],
+])('says what stays in the wiki vault, and why (%#)', async (after, words) => {
+  const user = userEvent.setup();
+  const controller = setupCopies();
+  const removed = await openRemoved(controller, [LEASE]);
+  vi.mocked(controller.deleteStorageRemoved).mockResolvedValue({
+    ...copiesPlan([], false, 'deleted'),
+    ...after,
+  });
+  await user.click(
+    within(removed).getByRole('button', { name: 'Delete the copy now' }),
+  );
+  await user.click(
+    within(removed).getByRole('button', { name: 'Delete the copy' }),
+  );
+  expect(await screen.findByRole('status')).toHaveTextContent(words);
 });

@@ -1,5 +1,4 @@
 import * as wire from '../../../contracts/client-platform/v1/typescript/client';
-import type { StorageFreeUpRequest } from '../../../contracts/client-platform/v1/typescript/client';
 import type {
   ClientTransport,
   OutputFilter,
@@ -429,6 +428,15 @@ export class HttpTransport implements ClientTransport {
   }
   page(pageId: string, signal?: AbortSignal) {
     return wire.getPage(this.base, this.session(), pageId, signal);
+  }
+  linkedChats(conversationId: string, ids: string[], signal?: AbortSignal) {
+    return wire.getLinkedChats(
+      this.base,
+      this.session(),
+      conversationId,
+      ids,
+      signal,
+    );
   }
   conversationLinks(conversationId: string, signal?: AbortSignal) {
     return wire.getConversationLinks(
@@ -947,8 +955,8 @@ export class HttpTransport implements ClientTransport {
   planStorageFreeUp(area: string, signal?: AbortSignal) {
     return wire.planStorageFreeUp(this.base, this.session(), area, signal);
   }
-  freeUpStorage(area: string, include: StorageFreeUpRequest['include'] = []) {
-    return wire.freeUpStorage(this.base, this.session(), area, { include });
+  freeUpStorage(area: string) {
+    return wire.freeUpStorage(this.base, this.session(), area);
   }
   putBackStorageHeld(area: string, holdId: string) {
     return wire.putBackStorageHeld(this.base, this.session(), area, {
@@ -957,6 +965,12 @@ export class HttpTransport implements ClientTransport {
   }
   deleteStorageHeld(area: string) {
     return wire.deleteStorageHeld(this.base, this.session(), area);
+  }
+  deleteStorageRemoved(area: string, copyId: string | null, lastText = false) {
+    return wire.deleteStorageRemoved(this.base, this.session(), area, {
+      copy_id: copyId,
+      last_text: lastText,
+    });
   }
   openStorageFolder(area: string) {
     return wire.openStorageFolder(this.base, this.session(), area);

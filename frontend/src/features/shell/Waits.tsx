@@ -23,7 +23,12 @@ import type { LiveUpdates } from '../../api/live-updates';
 import { useLive } from '../../live';
 import { useRuntime } from '../../runtime';
 import { clockTime } from '../../ui/format';
+import { usePhone } from '../../ui/on-your-computer';
 import { IconButton } from '../../ui/primitives';
+import NewWorkflowSheet, {
+  type NewWorkflowDraft,
+} from '../tasks/NewWorkflowSheet';
+import type { TaskEditEntry } from '../tasks/task-edit-sessions';
 
 /** One list for the window: the sidebar, Home and the open chat show the same. */
 class WaitStore {
@@ -151,7 +156,7 @@ export function useWaits(): {
 }
 
 /**
- * How a wait looks: "checks every 5 min", "every 10 min", or a time wait's
+ * How a wait looks: "checks every 5 minutes", "every day", or a time wait's
  * "at 4:25 PM", written in this device's zone and clock style (M5).
  */
 export function waitHow(wait: WaitView) {
@@ -163,10 +168,13 @@ function tokens(count: number) {
   return `${(count / 1000).toFixed(count < 10_000 ? 1 : 0)}k tokens`;
 }
 
-/** "every 10 min · 2 of 20 changes · 12k tokens · $0.04". */
+/** "Every 10 minutes · 2 of 20 changes · 12k tokens · $0.04". */
 function watchMeta(wait: WaitView) {
   const watch = wait.watch!;
-  const parts = wait.status === 'ended' ? [] : [wait.how];
+  const parts =
+    wait.status === 'ended'
+      ? []
+      : [wait.how.charAt(0).toUpperCase() + wait.how.slice(1)];
   if (watch.changes)
     parts.push(`${watch.changes} of ${watch.max_changes} changes`);
   if (watch.tokens) parts.push(tokens(watch.tokens));
@@ -185,7 +193,8 @@ function watchResult(wait: WaitView) {
         : 'Its time ran out.'
     } A workflow can keep checking.`;
   if (watch.checking) return 'Checking now…';
-  if (!watch.checked_at) return 'First check soon.';
+  if (!watch.checked_at)
+    return wait.status === 'paused' ? 'Not checked yet.' : 'First check soon.';
   return `Checked ${clockTime(watch.checked_at)}: ${watch.result || 'No change'}`;
 }
 
@@ -205,17 +214,22 @@ function watchWord(wait: WaitView) {
 /** The workflow editor's fields for "Make this a workflow". */
 export function workflowFields(wait: WaitView): TaskEditableFields {
   const draft = wait.watch!.workflow;
+  const hours = draft.every_minutes / 60;
   return {
     name: draft.name,
     description: '',
     icon: '⚡',
     prompts: [draft.prompt],
     enabled: true,
-    schedule: `interval_minutes:${draft.every_minutes}`,
+    // Whole hours open as hours in the editor, not as 1440 minutes.
+    schedule: Number.isInteger(hours)
+      ? `interval:${hours}`
+      : `interval_minutes:${draft.every_minutes}`,
     at: null,
     notify_only: false,
     notify_label: '',
     channels: null,
+    chat_project_id: draft.chat_project_id ?? '',
   };
 }
 
@@ -234,8 +248,9 @@ export function WatchCard({
   /** Under its own line on a phone (CompactWatch): no icon or name again. */
   bare?: boolean;
 }) {
-  const { taskEditSessions } = useRuntime();
+  const { controller, taskEditSessions } = useRuntime();
   const navigate = useNavigate();
+  const phone = usePhone();
   const watch = wait.watch!;
   const ended = wait.status === 'ended';
   const paused = wait.status === 'paused';
@@ -250,15 +265,48 @@ export function WatchCard({
     if (code === 'watch_lifetime_max') setAtLimit(true);
     else setProblem(code ? clientError({ code }).message : '');
   };
-  const makeWorkflow = () => {
-    // The person reviews it in the workflow editor; nothing is made until
-    // they save, and saving stops the watch.
-    const opened = taskEditSessions?.open('task', '', watch.workflow.name, {
-      key: `watch:${wait.wait_id}`,
-      fields: workflowFields(wait),
+  const [draft, setDraft] = useState<NewWorkflowDraft | null>(null);
+  const [opening, setOpening] = useState(false);
+  // The person reviews it first; nothing is made until they save, and saving
+  // stops the watch.
+  const openDraft = (from: WaitView) =>
+    taskEditSessions?.open('task', '', from.watch!.workflow.name, {
+      key: `watch:${from.wait_id}`,
+      fields: workflowFields(from),
       // Kept alive: the page may close straight after Save.
-      afterCreate: () => stop(wait.wait_id, true),
+      afterCreate: () => stop(from.wait_id, true),
     });
+  /** A phone has no editor: the same draft in a sheet, here in the chat. */
+  const reviewOnPhone = async (): Promise<TaskEditEntry | null> => {
+    setOpening(true);
+    setProblem('');
+    try {
+      // As it is now: the chat's project and the approval level may have
+      // changed since this card was read.
+      const now = (await controller.waits()).items.find(
+        (item) => item.wait_id === wait.wait_id,
+      );
+      const entry = now?.watch && openDraft(now);
+      // Held by the sheet, not by the Workflows page.
+      taskEditSessions?.close();
+      if (entry) {
+        setDraft({ entry, approval: now.watch!.workflow.approval_mode });
+        return entry;
+      }
+      setProblem('Couldn’t open this. Try again.');
+    } catch (cause) {
+      setProblem(clientError(cause).message);
+    } finally {
+      setOpening(false);
+    }
+    return null;
+  };
+  const makeWorkflow = () => {
+    if (phone) {
+      void reviewOnPhone();
+      return;
+    }
+    const opened = openDraft(wait);
     // Eight drafts already open: Workflows says so, and which to continue.
     if (opened || taskEditSessions?.getSnapshot().refused === 'full')
       navigate('/?tab=workflows');
@@ -333,6 +381,7 @@ export function WatchCard({
           <IconButton
             size="sm"
             label="Make this a workflow"
+            disabled={opening}
             onClick={makeWorkflow}
           >
             <Workflow size={14} aria-hidden />
@@ -346,13 +395,26 @@ export function WatchCard({
           <X size={14} aria-hidden />
         </IconButton>
       </span>
+      {draft && (
+        <NewWorkflowSheet
+          draft={draft}
+          description={`It runs on its own until you turn it off${ended ? '' : ', and this watch ends'}.`}
+          onClose={() => setDraft(null)}
+          onRefresh={reviewOnPhone}
+          onCreated={(taskId) => {
+            // Its own sheet, where it can be turned off.
+            navigate(`/?tab=workflows&workflow=${encodeURIComponent(taskId)}`);
+            void draft.entry.session.afterCreate?.();
+          }}
+        />
+      )}
     </Card>
   );
 }
 
 /**
  * Above the composer, one quiet line per wait: "Waiting for CI on PR 590 is
- * green · checks every 2 min" with a Stop. Nothing runs while it waits; when
+ * green · checks every 2 minutes" with a Stop. Nothing runs while it waits; when
  * it happens the conversation carries on by itself. A watch shows as a card:
  * its last check, its changes and what it used, with Check now, Pause,
  * Extend and Stop, and "Make this a workflow" once it ends.

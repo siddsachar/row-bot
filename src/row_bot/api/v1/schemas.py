@@ -3918,6 +3918,8 @@ class DocumentProcessingReview(DocumentProcessingReviewRequest):
     knowledge_projection_scope: Literal["saved_knowledge"]
     chat: DocumentProcessingChat
     embedding: DocumentProcessingEmbedding
+    # Memory is off, so the depth is "search" whatever was asked.
+    memory_off: bool = False
     review_id: str = Field(min_length=1, max_length=128)
 
 
@@ -3953,6 +3955,8 @@ class DocumentKeepReview(WireModel):
     reads: int | None = Field(ge=0)
     chat: DocumentProcessingChat | None
     embedding: DocumentProcessingEmbedding | None
+    # Memory is off, so it is only made searchable, whatever is asked.
+    memory_off: bool = False
     review_id: str | None = Field(max_length=128)
 
 
@@ -5189,6 +5193,10 @@ class StorageView(WireModel):
 
 
 StorageCopyKind = Literal["finished", "removed", "interrupted", "recovery"]
+StorageRemovedCopyId = Annotated[str, StringConstraints(pattern=(
+    r"^([a-f0-9]{32}|vector_store\.(retired-[a-f0-9]{32}|(retired|legacy-backup)-\d{8}T\d{6})"
+    r"|document_index\.(retired-\d{8}T\d{6}|rebuild-backup-[a-f0-9]{32})"
+    r"|jobs\.corrupt-\d{8}T\d{6}(-[a-f0-9]{8})?)$"))]
 StorageHoldId = Annotated[str, StringConstraints(
     pattern=r"^\d{8}-(finished|removed|interrupted|recovery)-[A-Za-z0-9_-]{1,200}$")]
 
@@ -5196,10 +5204,7 @@ StorageHoldId = Annotated[str, StringConstraints(
 class StorageFreeUpItem(WireModel):
     words: str = Field(max_length=200)
     size_bytes: int = Field(ge=0)
-    # The document processing copies (R11): each kind, and whether it goes only when ticked, with why.
-    kind: StorageCopyKind | None = None
-    optional: bool = False
-    note: str = Field(default="", max_length=300)
+    kind: StorageCopyKind | None = None  # The document processing copies (R11).
 
 
 class StorageHeldItem(WireModel):
@@ -5210,11 +5215,22 @@ class StorageHeldItem(WireModel):
     deleted_on: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
 
 
+class StorageRemovedCopy(WireModel):
+    """What Row-Bot keeps of a document the person removed, until ``deleted_on`` ("" while no clock agrees). An
+    earlier search index with ``last_text`` may have text that is nowhere else: it stays until the person deletes it."""
+    copy_id: StorageRemovedCopyId
+    words: str = Field(max_length=200)
+    size_bytes: int = Field(ge=0)
+    deleted_on: str = Field(default="", pattern=r"^(\d{4}-\d{2}-\d{2})?$")
+    last_text: bool = False
+
+
 class StorageFreeUp(WireModel):
     """What Free up deletes in an area by the clean-up rule: before (what will go) or after (what went).
 
     The document processing copies are set aside for 30 days instead (``sets_aside``, until ``deleted_on``), and
-    what is set aside is listed in ``held``; ``outcome`` says how a Put back or Delete now went."""
+    what is set aside is listed in ``held``. ``removed`` is what is kept of removed documents, each for 30 days;
+    ``outcome`` says how a Put back or a delete went."""
     area_id: StorageAreaId
     goes: list[StorageFreeUpItem] = Field(max_length=20)
     size_bytes: int = Field(ge=0)
@@ -5222,12 +5238,21 @@ class StorageFreeUp(WireModel):
     deleted_on: str = Field(default="", pattern=r"^(\d{4}-\d{2}-\d{2})?$")
     held: list[StorageHeldItem] = Field(default_factory=list, max_length=2000)
     held_bytes: int = Field(default=0, ge=0)
-    outcome: Literal["", "restored", "taken", "gone", "deleted"] = ""
+    removed: list[StorageRemovedCopy] = Field(default_factory=list, max_length=500)  # The first to go.
+    removed_count: int = Field(default=0, ge=0)  # All of them. Those with ``last_text`` are listed first.
+    removed_bytes: int = Field(default=0, ge=0)
+    removed_before_update: bool = False
+    outcome: Literal["", "restored", "taken", "gone", "deleted", "in_use", "vault_away", "last_text"] = ""
+    # Copies in the wiki vault the person edited: Delete the copy now leaves them, and says where they are.
+    edited_in_vault: list[Annotated[str, StringConstraints(max_length=400)]] = Field(default_factory=list,
+                                                                                     max_length=20)
 
 
-class StorageFreeUpRequest(WireModel):
-    """Free up: the optional kinds the person ticked (the recovery copies of removed documents)."""
-    include: list[StorageCopyKind] = Field(default_factory=list, max_length=4)
+class StorageRemovedRequest(WireModel):
+    """Delete the copy now: one removed document's, or all of them without an id. ``last_text``: the person was told
+    this earlier search index may have text that is nowhere else."""
+    copy_id: StorageRemovedCopyId | None = None
+    last_text: bool = False
 
 
 class StorageHeldRequest(WireModel):
@@ -7554,6 +7579,10 @@ class WatchWorkflowDraft(WireModel):
     name: str = Field(min_length=1, max_length=80)
     prompt: str = Field(min_length=1, max_length=4000)
     every_minutes: int = Field(ge=1, le=10080)
+    # The project of the watch's chat, or '' outside an open one.
+    chat_project_id: str = Field(default="", max_length=128)
+    # The approval level a new workflow starts at: a phone shows it before it makes one.
+    approval_mode: Literal["block", "approve", "auto", "full"]
 
 
 class WatchView(WireModel):
@@ -7587,7 +7616,7 @@ class WaitView(WireModel):
     conversation_title: str = Field(max_length=160)
     kind: Literal["process", "check", "time", "conversation", "watch", "video"]
     label: str = Field(min_length=1, max_length=120)
-    # "checks every 5 min" or "watching"; a watch's "every 10 min" or "every 5–60 min"; "" for a time wait.
+    # "checks every 5 minutes" or "watching"; a watch's "every day" or "every 5–60 minutes"; "" for a time wait.
     how: str = Field(max_length=40)
     # When a time wait carries on, "" for the others; and until when any wait waits. ISO 8601 in UTC with its
     # offset: the client writes them in the viewer's own zone (M5, M11).
@@ -11961,6 +11990,19 @@ class ConversationLinkView(WireModel):
     last: str = Field(default="", max_length=240)
     # Messages it hasn't read since before Row-Bot closed.
     waiting: int = Field(default=0, ge=0)
+
+
+class LinkedChatName(WireModel):
+    """A chat an answer links to, as the chat it is read in may know it."""
+
+    id: OpaqueId
+    # "unknown" for an id that is no chat here and for one that chat may not see, an incognito one say: the same answer.
+    state: Literal["present", "deleted", "unknown"]
+    name: str = Field(max_length=256)
+
+
+class LinkedChatNames(WireModel):
+    items: list[LinkedChatName] = Field(max_length=20)
 
 
 class ConversationLinkPage(WireModel):

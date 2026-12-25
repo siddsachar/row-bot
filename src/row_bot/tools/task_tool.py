@@ -120,15 +120,12 @@ def _local_run_at(value: str) -> str:
 
 def _project_here() -> str:
     """The project of the chat making a workflow, which the workflow joins (5.6 P7); "" outside an open one."""
-    from row_bot.chat_projects import ChatProjectError, project_of, require_open_project
+    from row_bot.chat_projects import open_project_of
     from row_bot.linked_conversations import LinkError, origin
 
     try:
-        project_id = project_of(origin().conversation_id)
-        if project_id:
-            require_open_project(project_id)
-        return project_id
-    except (LinkError, ChatProjectError):
+        return open_project_of(origin().conversation_id)
+    except LinkError:
         return ""
 
 

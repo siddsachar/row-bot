@@ -659,7 +659,7 @@ class McpClientFoundationTests(unittest.TestCase):
                 return SimpleNamespace(tools=tools)
 
             agent.clear_agent_cache()
-            bg_token = agent._background_workflow_var.set(background)
+            kind_token = agent._current_turn_kind_var.set("workflow" if background else "")
             mode_token = agent._approval_mode_var.set(mode)
             discovery_token = agent._current_external_discovery_active_var.set(False)
             try:
@@ -686,7 +686,7 @@ class McpClientFoundationTests(unittest.TestCase):
             finally:
                 agent._current_external_discovery_active_var.reset(discovery_token)
                 agent._approval_mode_var.reset(mode_token)
-                agent._background_workflow_var.reset(bg_token)
+                agent._current_turn_kind_var.reset(kind_token)
                 agent.clear_agent_cache()
                 with mcp_runtime._runtime_lock:
                     mcp_runtime._catalog.pop("Manual", None)

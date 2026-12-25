@@ -5,6 +5,7 @@ import {
   type AccessClient,
   type AccessDevice,
 } from '../../api/access';
+import { deviceDrafts } from '../../api/device-drafts';
 import { clientError } from '../../api/errors';
 import { usePlace, type PlaceWords } from '../../api/place';
 import { useOverlay } from '../../ui/overlays';
@@ -140,7 +141,9 @@ export default function AccessDevices({
         overlay.close();
         void perform(`sign-out:${device.id}`, async () => {
           await client.revokeDevice(device.id);
-          if (device.current) location.assign('/connect');
+          if (!device.current) return;
+          deviceDrafts.clear();
+          location.assign('/connect');
         });
       },
     });

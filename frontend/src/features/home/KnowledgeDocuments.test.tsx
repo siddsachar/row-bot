@@ -20,7 +20,7 @@ import KnowledgeDocuments from './KnowledgeDocuments';
 const owner = <T,>(value: T) => ({ get: () => value });
 
 /** The view over a small synthetic library whose removals really remove. */
-function open(empty: boolean | 'missing' = false, vault = false, id = 'one') {
+function open(empty: boolean | 'missing' = false, id = 'one') {
   const removed = new Set<string>();
   const batches = { status: 'running' };
   const state = {
@@ -40,7 +40,6 @@ function open(empty: boolean | 'missing' = false, vault = false, id = 'one') {
     settingsSnapshot: vi.fn(async () => {
       throw new Error('offline');
     }),
-    wikiStatus: vi.fn(async () => ({ enabled: vault })),
     savedDocuments: vi.fn(
       async () =>
         ({
@@ -197,19 +196,16 @@ it('removes a document where it is listed, then shows it as Removed without a re
   ).toBeVisible();
 });
 
-it.each([
-  [false, 'Settings › Storage.'],
-  [true, 'Settings › Storage. Your wiki vault keeps its own copy.'],
-])('says where a removed file stays (vault on: %s)', async (vault, end) => {
-  open(false, vault);
-  await screen.findByRole('button', { name: 'Remove report.pdf' });
-  await act(async () => {});
-  fireEvent.click(screen.getByRole('button', { name: 'Remove report.pdf' }));
-  const one = screen.getByRole('alertdialog', { name: 'Remove report.pdf?' });
-  expect(one.textContent).toContain(
-    `Row-Bot keeps a copy of the file until you clear it in ${end}`,
+it('says how long a removed file stays, the same for its copy in a wiki vault', async () => {
+  open();
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Remove report.pdf' }),
   );
-  if (!vault) expect(one).not.toHaveTextContent('vault');
+  expect(
+    screen.getByRole('alertdialog', { name: 'Remove report.pdf?' }),
+  ).toHaveTextContent(
+    'Row-Bot keeps a copy for 30 days, then deletes it. Settings › Storage can delete it sooner.',
+  );
 });
 
 const OLD_ID = `legacy:${'a'.repeat(64)}`;
@@ -226,7 +222,7 @@ it.each([
 ])(
   "says where an old document's vault copy stays (%s), and never that Row-Bot clears it",
   async (kind, words) => {
-    const { transport } = open(false, true, OLD_ID);
+    const { transport } = open(false, OLD_ID);
     const execute = transport.execute.getMockImplementation()!;
     transport.execute.mockImplementation(async (command) => {
       const receipt = await execute(command);
@@ -437,7 +433,6 @@ it('shows only the documents in the chosen scope', async () => {
     settingsSnapshot: vi.fn(async () => {
       throw new Error('offline');
     }),
-    wikiStatus: vi.fn(async () => ({ enabled: false })),
     // The server narrows the list to the project, so a long library misses none.
     savedDocuments: vi.fn(
       async (_query, _status, _cursor, _signal, project?: string) =>

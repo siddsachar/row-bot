@@ -2036,6 +2036,8 @@ export default function Conversation({
         // accept read as a stuck or doubled send). It comes back if the send
         // doesn't go through.
         if (controller.getDraft(target) === capturedDraft) {
+          // Until Row-Bot has it, this browser keeps the text: a phone may close the app.
+          controller.holdSending?.(target, claim.commandId, capturedDraft);
           controller.setDraft(target, { text: '', attachments: [] });
           cleared = true;
         }
@@ -2154,6 +2156,7 @@ export default function Conversation({
     } finally {
       // Not taken: back in its conversation's composer, even after switching away.
       restoreComposer();
+      if (claim) controller.releaseSending?.(target, claim.commandId);
       receiptOperation.current = false;
       if (receiptAlive.current) setBusy(false);
     }

@@ -499,6 +499,35 @@ it('names who gets the text of documents that are only made searchable', async (
   f.owner.dispose();
 });
 
+it('says memory is off, names no reader, and only makes them searchable', async () => {
+  const f = fixture();
+  const real = f.controller.reviewDocumentProcessing.getMockImplementation()!;
+  f.controller.reviewDocumentProcessing.mockImplementation(async (...args) => ({
+    ...(await real(...args)),
+    depth: 'search',
+    memory_off: true,
+  }));
+  render(
+    <DocumentProcessingPanel owner={f.owner} modelControl="Read them with" />,
+  );
+  expect(
+    await screen.findByText(
+      'Memory is off, so Row-Bot only makes them searchable.',
+    ),
+  ).toBeVisible();
+  expect(
+    screen.getByRole('heading', { name: 'Make saved documents searchable' }),
+  ).toBeVisible();
+  expect(screen.queryByText(/OpenAI|Chat model|Read them with/)).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Start reading' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Only make searchable' }));
+  await screen.findByText(/Processing started/);
+  expect(
+    f.controller.executeDocumentProcessing.mock.calls[0][1].payload,
+  ).toMatchObject({ depth: 'search', review_id: 'review' });
+  f.owner.dispose();
+});
+
 const queued = (patch: Partial<DocumentQueueItem>): DocumentQueuePage => ({
   revision: 'page',
   availability: 'available',

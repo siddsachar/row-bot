@@ -75,6 +75,7 @@ test('Hands-off is turned on once, on purpose, and reads in words while on', asy
   await expect(dialog).toContainText(
     'Payments: only you can approve them, apart from an allowance you set yourself',
   );
+  await expect(dialog).toContainText('turning memory back on');
   await views(page, info, 'hands-off-dialog');
   const size = page.viewportSize();
   await page.setViewportSize(PHONE);

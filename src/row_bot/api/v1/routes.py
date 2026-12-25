@@ -3939,6 +3939,19 @@ def create_router(
         await call(service._metadata, conversation_id)
         return await respond(request, dto.ClientQueueView, asdict(result))
 
+    @router.get("/conversations/{conversation_id}/linked-chats")
+    async def linked_chats(conversation_id: str, request: Request, ids: str) -> JSONResponse:
+        """The names of the chats an answer here links to, by their ids."""
+        await session(request)
+        from row_bot.chat_links import MAX_LOOKUPS, is_chat_id, look_up
+
+        asked = ids.split(",")
+        if len(asked) > MAX_LOOKUPS or not all(is_chat_id(item) for item in asked):
+            raise ProtocolError("invalid_command", 422)
+        await readable_conversation(conversation_id)
+        found = await call(look_up, asked, viewer=conversation_id)
+        return await respond(request, dto.LinkedChatNames, {"items": found})
+
     @router.get("/conversations/{conversation_id}/links")
     async def conversation_links(conversation_id: str, request: Request) -> JSONResponse:
         """The conversations this one started, proposed or messaged, with what each is doing."""
@@ -6569,7 +6582,7 @@ def create_router(
     @router.get("/waits")
     async def waits_page(request: Request) -> JSONResponse:
         """What conversations wait for (5.3.1): the composer, the sidebar and Home show them."""
-        await session(request)
+        await session(request, lane="view")
         return await respond(request, dto.WaitPage, await call(_wait_page))
 
     @router.post("/waits/{wait_id}/stop")
@@ -9271,7 +9284,7 @@ def create_router(
                 "model_override": selection,
                 "approval_mode": normalize_approval_mode(row.get("approval_mode")),
                 "agent_profile_id": row.get("agent_profile_id") or "",
-                "policy_revision": security.policy_revision,
+                "policy_revision": security.policy_but_memory,
             }
             freeze_profile(value)
             freeze_reasoning(value, "" if settings_scope else conversation)
@@ -12368,14 +12381,10 @@ def create_router(
     async def storage_free_up(area_id: str, request: Request) -> JSONResponse:
         current = await session(request, lane="mutation")
         chosen = storage_area(area_id, free_up=True)
-        # A page opened before 5.6 sends no body: nothing ticked.
-        body = (await _body(request, dto.StorageFreeUpRequest, 1024) if request.headers.get("content-type")
-                else dto.StorageFreeUpRequest())
         await call(dispatch_validation(request, current))
         from row_bot import storage_areas
 
-        return await respond(request, dto.StorageFreeUp, await call(storage_areas.free_up, chosen,
-                                                                     include=frozenset(body.include)))
+        return await respond(request, dto.StorageFreeUp, await call(storage_areas.free_up, chosen))
 
     def documents_area(area_id: str) -> None:
         from row_bot import storage_areas
@@ -12401,6 +12410,17 @@ def create_router(
         from row_bot import storage_areas
 
         return await respond(request, dto.StorageFreeUp, await call(storage_areas.delete_held))
+
+    @router.post("/storage/areas/{area_id}/removed/delete")
+    async def storage_delete_removed(area_id: str, request: Request) -> JSONResponse:
+        current = await session(request, lane="mutation")
+        documents_area(area_id)
+        body = await _body(request, dto.StorageRemovedRequest, 1024)
+        await call(dispatch_validation(request, current))
+        from row_bot import storage_areas
+
+        return await respond(request, dto.StorageFreeUp,
+                             await call(storage_areas.delete_removed, body.copy_id, last_text=body.last_text))
 
     @router.post("/storage/areas/{area_id}/open")
     async def storage_open(area_id: str, request: Request) -> JSONResponse:

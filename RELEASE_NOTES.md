@@ -60,9 +60,27 @@ one chat can run a whole project.
 
 ### Documents
 
+- **Removed documents are really gone after 30 days** - when you remove a document, Row-Bot deletes its copy of the file
+  30 days later, and the copy in your wiki vault unless you edited it. **This also covers documents you removed before
+  this update**: earlier versions kept those copies for good, and now their 30 days start when you update. A damaged
+  list of your documents that Row-Bot set aside goes the same way, and so does an earlier search index, unless it has
+  the last text of a document you didn't remove. That one stays until you delete it in Settings › Storage, and until
+  then it can also have text of documents you did remove. Rebuilding the document index brings back the documents it
+  can; once they are all back, the old index goes after 30 days too. To keep a file, copy it somewhere else within
+  those 30 days; to delete copies sooner, use Settings › Storage.
 - **Removed documents stay out of search** - with the wiki vault on, rebuilding the document index could bring back
   documents you had removed, or keep one you removed afterwards. If you use the wiki vault and rebuilt the document
   index before 5.6, rebuild it once more: documents you removed since then leave search.
+
+### Approvals
+
+- **Your answer decides the card** - an approval card is decided by what you answer, also when you change the chat's
+  approval level while it waits. The new level counts for what comes after, and Block lets nothing through.
+
+### Chats, Tools And Answers
+
+- **Row-Bot links to your other chats** - ask it to find a chat, and its answer has a link that opens it, under the
+  chat's current name. In chat apps, emails and exports, the name stands there instead.
 
 ### Apps
 
@@ -70,6 +88,15 @@ one chat can run a whole project.
   could stay in your system keychain if Row-Bot closed at that moment. Row-Bot now deletes it the next time it starts,
   and **Remove…** with **Also delete saved keys and data** deletes every earlier sign-in and key of that app. A
   sign-in still in use, or one you chose to keep, stays.
+
+### On Your Phone
+
+- **A message from Home always starts its own chat** - over a slow connection, a message sent from Home could open a
+  chat you were already using, and the message was lost. It now always gets a new chat, or stays on Home with a line
+  that says why. If you go elsewhere while the chat is made, the message still goes, and a notice opens it.
+- **Unsent text survives** - what you've written and not sent, on Home or in a chat, is there again after a reload or
+  after your phone closed the app. It's kept only in that browser, never for an incognito chat, and goes when you send
+  it, delete the chat or the device is signed out, and the page for connecting again then says so.
 
 ### Privacy
 
@@ -189,6 +216,10 @@ once.
   connect, never look-alikes from other people. If a service has no app of its own, the card says so and offers at most
   two well-kept community servers, marked "Not made by" that service, and none for money, email, files or accounts.
   Everyday words stay words: "send a plain text email" offers your email, not the app called Plain.
+- **Ask in your own words** - "what's on my calendar tomorrow", "post an update in our team chat" or "email Sam
+  the invoice" finds the apps that do it, and "upload the report to box" means Box however you type it. Ask for
+  something in an app you haven't connected and its card comes first, before its website or a command. While an app
+  is still connecting or waits for your sign-in, the chat says so and shows its card.
 - **Setup steps first** - a Google account that isn't connected shows only its setup steps; what Row-Bot may do with
   Gmail and Calendar comes once you're signed in. An app you can also chat from, such as Slack, says which way is which.
 - **Outlook in one step** - Outlook signs in with Row-Bot's own Microsoft app, so there's nothing to register first.
@@ -291,6 +322,12 @@ once.
 
 ### Fixes
 
+- **Stop ends a Gemini reply at once** - with a Gemini model, Stop did nothing until Google answered. It now ends the
+  request straight away, as with the other providers.
+- **Stop while a provider is busy** - when a provider is overloaded, Row-Bot waits before it tries again. Stop now ends
+  that wait too, which could last a minute.
+- **Slow OpenRouter models are asked once** - when OpenRouter sent nothing for 5 seconds, Row-Bot sent the request again,
+  and each one may be paid for. It now waits up to 10 minutes for the answer.
 - **Computer use on a Claude API key caches the chat again** - each step with a picture of the window sent the whole
   chat at full price; it is cached again, so each step costs less and starts sooner. (#1647)
 - **Apps you switched off stay off** - a chat that another chat starts now keeps the apps you switched off in the first

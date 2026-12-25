@@ -3578,6 +3578,11 @@ export type Limits = {
   "upload_chunks_in_flight"?: 4;
   "upload_ttl_seconds"?: 1800;
 };
+export type LinkedChatName = {
+  "id": string;
+  "name": string;
+  "state": "present" | "deleted" | "unknown";
+};
 export type LinkedFrom = {
   "id": string;
   "kind"?: "message" | "reply";
@@ -6078,14 +6083,19 @@ export type StorageAreaView = {
 };
 export type StorageFreeUpItem = {
   "kind"?: "finished" | "removed" | "interrupted" | "recovery" | null;
-  "note"?: string;
-  "optional"?: boolean;
   "size_bytes": number;
   "words": string;
 };
 export type StorageHeldItem = {
   "deleted_on": string;
   "hold_id": string;
+  "size_bytes": number;
+  "words": string;
+};
+export type StorageRemovedCopy = {
+  "copy_id": string;
+  "deleted_on"?: string;
+  "last_text"?: boolean;
   "size_bytes": number;
   "words": string;
 };
@@ -7045,6 +7055,8 @@ export type WatchView = {
   "workflow": WatchWorkflowDraft;
 };
 export type WatchWorkflowDraft = {
+  "approval_mode": "block" | "approve" | "auto" | "full";
+  "chat_project_id"?: string;
   "every_minutes": number;
   "name": string;
   "prompt": string;
@@ -8573,6 +8585,7 @@ export type DocumentKeepReview = {
   "conversation_id": string;
   "document_id": string | null;
   "embedding": DocumentProcessingEmbedding | null;
+  "memory_off"?: boolean;
   "name": string;
   "reads": number | null;
   "review_id": string | null;
@@ -8598,6 +8611,7 @@ export type DocumentProcessingReview = {
   "depth"?: "read" | "search";
   "embedding": DocumentProcessingEmbedding;
   "knowledge_projection_scope": "saved_knowledge";
+  "memory_off"?: boolean;
   "policy_digest": string;
   "provider_work": true;
   "review_id": string;
@@ -9227,6 +9241,9 @@ export type LearningVersionDetails = {
   "runs": Array<LearningDetailsRun>;
   "version": number;
   "versions": Array<LearningNamedValue>;
+};
+export type LinkedChatNames = {
+  "items": Array<LinkedChatName>;
 };
 export type LiveFrame = {
   "baseline"?: LiveBaseline | null;
@@ -10533,21 +10550,27 @@ export type SpeechModelsView = {
 export type StorageFreeUp = {
   "area_id": "chats" | "models" | "learning" | "sandboxes" | "videos" | "backups" | "logs" | "documents" | "duplicates";
   "deleted_on"?: string;
+  "edited_in_vault"?: Array<string>;
   "goes": Array<StorageFreeUpItem>;
   "held"?: Array<StorageHeldItem>;
   "held_bytes"?: number;
-  "outcome"?: "" | "restored" | "taken" | "gone" | "deleted";
+  "outcome"?: "" | "restored" | "taken" | "gone" | "deleted" | "in_use" | "vault_away" | "last_text";
+  "removed"?: Array<StorageRemovedCopy>;
+  "removed_before_update"?: boolean;
+  "removed_bytes"?: number;
+  "removed_count"?: number;
   "sets_aside"?: boolean;
   "size_bytes": number;
-};
-export type StorageFreeUpRequest = {
-  "include"?: Array<"finished" | "removed" | "interrupted" | "recovery">;
 };
 export type StorageHeldRequest = {
   "hold_id": string;
 };
 export type StorageOpenResult = {
   "status": "opened" | "unavailable" | "not_found";
+};
+export type StorageRemovedRequest = {
+  "copy_id"?: string | null;
+  "last_text"?: boolean;
 };
 export type StorageView = {
   "areas": Array<StorageAreaView>;
@@ -17563,6 +17586,18 @@ const wireDefs: Record<string, any> = {
 "title": "Limits",
 "type": "object",
 },
+"LinkedChatName": {
+"additionalProperties": false,
+"description": "A chat an answer links to, as the chat it is read in may know it.",
+"properties": {
+"id": {"maxLength":128,"minLength":1,"pattern":"^[A-Za-z0-9:_-]+$","title":"Id","type":"string"},
+"name": {"maxLength":256,"title":"Name","type":"string"},
+"state": {"enum":["deleted","present","unknown"],"title":"State","type":"string"},
+},
+"required": ["id","name","state"],
+"title": "LinkedChatName",
+"type": "object",
+},
 "LinkedFrom": {
 "additionalProperties": false,
 "properties": {
@@ -22067,8 +22102,6 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "kind": {"anyOf":[{"enum":["finished","interrupted","recovery","removed"],"type":"string"},{"type":"null"}],"default":null,"title":"Kind"},
-"note": {"default":"","maxLength":300,"title":"Note","type":"string"},
-"optional": {"default":false,"title":"Optional","type":"boolean"},
 "size_bytes": {"minimum":0,"title":"Size Bytes","type":"integer"},
 "words": {"maxLength":200,"title":"Words","type":"string"},
 },
@@ -22087,6 +22120,20 @@ const wireDefs: Record<string, any> = {
 },
 "required": ["deleted_on","hold_id","size_bytes","words"],
 "title": "StorageHeldItem",
+"type": "object",
+},
+"StorageRemovedCopy": {
+"additionalProperties": false,
+"description": "What Row-Bot keeps of a document the person removed, until ``deleted_on`` (\"\" while no clock agrees). An\nearlier search index with ``last_text`` may have text that is nowhere else: it stays until the person deletes it.",
+"properties": {
+"copy_id": {"pattern":"^([a-f0-9]{32}|vector_store\\.(retired-[a-f0-9]{32}|(retired|legacy-backup)-\\d{8}T\\d{6})|document_index\\.(retired-\\d{8}T\\d{6}|rebuild-backup-[a-f0-9]{32})|jobs\\.corrupt-\\d{8}T\\d{6}(-[a-f0-9]{8})?)$","title":"Copy Id","type":"string"},
+"deleted_on": {"default":"","pattern":"^(\\d{4}-\\d{2}-\\d{2})?$","title":"Deleted On","type":"string"},
+"last_text": {"default":false,"title":"Last Text","type":"boolean"},
+"size_bytes": {"minimum":0,"title":"Size Bytes","type":"integer"},
+"words": {"maxLength":200,"title":"Words","type":"string"},
+},
+"required": ["copy_id","size_bytes","words"],
+"title": "StorageRemovedCopy",
 "type": "object",
 },
 "SubmitPayload": {
@@ -23711,11 +23758,13 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "description": "What \"Make this a workflow\" fills the workflow editor with (B4); the person reviews it and saves.",
 "properties": {
+"approval_mode": {"enum":["approve","auto","block","full"],"title":"Approval Mode","type":"string"},
+"chat_project_id": {"default":"","maxLength":128,"title":"Chat Project Id","type":"string"},
 "every_minutes": {"maximum":10080,"minimum":1,"title":"Every Minutes","type":"integer"},
 "name": {"maxLength":80,"minLength":1,"title":"Name","type":"string"},
 "prompt": {"maxLength":4000,"minLength":1,"title":"Prompt","type":"string"},
 },
-"required": ["every_minutes","name","prompt"],
+"required": ["approval_mode","every_minutes","name","prompt"],
 "title": "WatchWorkflowDraft",
 "type": "object",
 },
@@ -26726,6 +26775,7 @@ const wireSchemas: Record<string, any> = {
 "conversation_id": {"pattern":"^[A-Za-z0-9_-]{1,128}$","title":"Conversation Id","type":"string"},
 "document_id": {"anyOf":[{"pattern":"^[A-Za-z0-9_-]{1,128}$","type":"string"},{"type":"null"}],"title":"Document Id"},
 "embedding": {"anyOf":[{"$ref":"#/$defs/DocumentProcessingEmbedding"},{"type":"null"}]},
+"memory_off": {"default":false,"title":"Memory Off","type":"boolean"},
 "name": {"maxLength":256,"minLength":1,"title":"Name","type":"string"},
 "reads": {"anyOf":[{"minimum":0,"type":"integer"},{"type":"null"}],"title":"Reads"},
 "review_id": {"anyOf":[{"maxLength":128,"type":"string"},{"type":"null"}],"title":"Review Id"},
@@ -26769,6 +26819,7 @@ const wireSchemas: Record<string, any> = {
 "depth": {"default":"read","enum":["read","search"],"title":"Depth","type":"string"},
 "embedding": {"$ref":"#/$defs/DocumentProcessingEmbedding"},
 "knowledge_projection_scope": {"const":"saved_knowledge","title":"Knowledge Projection Scope","type":"string"},
+"memory_off": {"default":false,"title":"Memory Off","type":"boolean"},
 "policy_digest": {"pattern":"^[0-9a-f]{64}$","title":"Policy Digest","type":"string"},
 "provider_work": {"const":true,"title":"Provider Work","type":"boolean"},
 "review_id": {"maxLength":128,"minLength":1,"title":"Review Id","type":"string"},
@@ -27938,6 +27989,15 @@ const wireSchemas: Record<string, any> = {
 },
 "required": ["budget_tokens_per_task","comparison_note","data","files","method","runs","version","versions"],
 "title": "LearningVersionDetails",
+"type": "object",
+},
+"LinkedChatNames": {
+"additionalProperties": false,
+"properties": {
+"items": {"items":{"$ref":"#/$defs/LinkedChatName"},"maxItems":20,"title":"Items","type":"array"},
+},
+"required": ["items"],
+"title": "LinkedChatNames",
 "type": "object",
 },
 "LiveFrame": {
@@ -30803,14 +30863,19 @@ const wireSchemas: Record<string, any> = {
 },
 "StorageFreeUp": {
 "additionalProperties": false,
-"description": "What Free up deletes in an area by the clean-up rule: before (what will go) or after (what went).\n\nThe document processing copies are set aside for 30 days instead (``sets_aside``, until ``deleted_on``), and\nwhat is set aside is listed in ``held``; ``outcome`` says how a Put back or Delete now went.",
+"description": "What Free up deletes in an area by the clean-up rule: before (what will go) or after (what went).\n\nThe document processing copies are set aside for 30 days instead (``sets_aside``, until ``deleted_on``), and\nwhat is set aside is listed in ``held``. ``removed`` is what is kept of removed documents, each for 30 days;\n``outcome`` says how a Put back or a delete went.",
 "properties": {
 "area_id": {"enum":["backups","chats","documents","duplicates","learning","logs","models","sandboxes","videos"],"title":"Area Id","type":"string"},
 "deleted_on": {"default":"","pattern":"^(\\d{4}-\\d{2}-\\d{2})?$","title":"Deleted On","type":"string"},
+"edited_in_vault": {"items":{"maxLength":400,"type":"string"},"maxItems":20,"title":"Edited In Vault","type":"array"},
 "goes": {"items":{"$ref":"#/$defs/StorageFreeUpItem"},"maxItems":20,"title":"Goes","type":"array"},
 "held": {"items":{"$ref":"#/$defs/StorageHeldItem"},"maxItems":2000,"title":"Held","type":"array"},
 "held_bytes": {"default":0,"minimum":0,"title":"Held Bytes","type":"integer"},
-"outcome": {"default":"","enum":["","deleted","gone","restored","taken"],"title":"Outcome","type":"string"},
+"outcome": {"default":"","enum":["","deleted","gone","in_use","last_text","restored","taken","vault_away"],"title":"Outcome","type":"string"},
+"removed": {"items":{"$ref":"#/$defs/StorageRemovedCopy"},"maxItems":500,"title":"Removed","type":"array"},
+"removed_before_update": {"default":false,"title":"Removed Before Update","type":"boolean"},
+"removed_bytes": {"default":0,"minimum":0,"title":"Removed Bytes","type":"integer"},
+"removed_count": {"default":0,"minimum":0,"title":"Removed Count","type":"integer"},
 "sets_aside": {"default":false,"title":"Sets Aside","type":"boolean"},
 "size_bytes": {"minimum":0,"title":"Size Bytes","type":"integer"},
 },
@@ -30820,15 +30885,6 @@ const wireSchemas: Record<string, any> = {
 },
 "StorageFreeUpItem": {
 "$ref": "#/$defs/StorageFreeUpItem",
-},
-"StorageFreeUpRequest": {
-"additionalProperties": false,
-"description": "Free up: the optional kinds the person ticked (the recovery copies of removed documents).",
-"properties": {
-"include": {"items":{"enum":["finished","interrupted","recovery","removed"],"type":"string"},"maxItems":4,"title":"Include","type":"array"},
-},
-"title": "StorageFreeUpRequest",
-"type": "object",
 },
 "StorageHeldItem": {
 "$ref": "#/$defs/StorageHeldItem",
@@ -30849,6 +30905,19 @@ const wireSchemas: Record<string, any> = {
 },
 "required": ["status"],
 "title": "StorageOpenResult",
+"type": "object",
+},
+"StorageRemovedCopy": {
+"$ref": "#/$defs/StorageRemovedCopy",
+},
+"StorageRemovedRequest": {
+"additionalProperties": false,
+"description": "Delete the copy now: one removed document's, or all of them without an id. ``last_text``: the person was told\nthis earlier search index may have text that is nowhere else.",
+"properties": {
+"copy_id": {"anyOf":[{"pattern":"^([a-f0-9]{32}|vector_store\\.(retired-[a-f0-9]{32}|(retired|legacy-backup)-\\d{8}T\\d{6})|document_index\\.(retired-\\d{8}T\\d{6}|rebuild-backup-[a-f0-9]{32})|jobs\\.corrupt-\\d{8}T\\d{6}(-[a-f0-9]{8})?)$","type":"string"},{"type":"null"}],"default":null,"title":"Copy Id"},
+"last_text": {"default":false,"title":"Last Text","type":"boolean"},
+},
+"title": "StorageRemovedRequest",
 "type": "object",
 },
 "StorageView": {
@@ -32282,7 +32351,7 @@ async function pace(proof: SessionProof | undefined, path: string, method: strin
     || method === 'GET' && path === '/boards'
     // A guide Row-Bot cited, the rest of a reply, a memory, a file or a workflow's runs: what the
     // person's click opened in place (OPENED_BY_CLICK in the generator).
-    || method === 'GET' && /^(?:\/guides\/page|\/conversations\/[^\/?]+\/text\/[^\/?]+|\/knowledge\/entities\/[^\/?]+|\/knowledge\/entities\/[^\/?]+\/provenance|\/knowledge\/entities\/editor|\/knowledge\/relations|\/knowledge\/review\/overview|\/knowledge\/import\/sources|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/preview|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/directory|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/file|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/diff|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/change\-sets\/[^\/?]+|\/tasks\/[^\/?]+\/run\-review|\/tasks\/[^\/?]+\/runs|\/tasks\/[^\/?]+\/editing|\/tasks\/[^\/?]+\/settings|\/proactive\/moments\/[^\/?]+|\/workspace\-folders|\/settings\/models\/local\-model|\/storage\/areas\/[^\/?]+\/free\-up|\/row\-bot\-sandboxes\/[^\/?]+\/items|\/outputs|\/settings\/snapshot)(?:\?|$)/.test(path)
+    || method === 'GET' && /^(?:\/guides\/page|\/conversations\/[^\/?]+\/text\/[^\/?]+|\/knowledge\/entities\/[^\/?]+|\/knowledge\/entities\/[^\/?]+\/provenance|\/knowledge\/entities\/editor|\/knowledge\/relations|\/knowledge\/review\/overview|\/knowledge\/import\/sources|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/preview|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/directory|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/file|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/diff|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/change\-sets\/[^\/?]+|\/tasks\/[^\/?]+\/run\-review|\/tasks\/[^\/?]+\/runs|\/tasks\/[^\/?]+\/editing|\/tasks\/[^\/?]+\/settings|\/proactive\/moments\/[^\/?]+|\/workspace\-folders|\/settings\/models\/local\-model|\/storage\/areas\/[^\/?]+\/free\-up|\/row\-bot\-sandboxes\/[^\/?]+\/items|\/outputs|\/settings\/snapshot|\/waits)(?:\?|$)/.test(path)
     // What a design's panel reads as it shows: the server counts these as views too (ARTIFACT_PANEL_READS).
     || method === 'GET' && /^(?:\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/editing|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/palette|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/lifecycle|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/design\-controls|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/design\-review|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/presentation|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/publication)(?:\?|$)/.test(path)
     // A sandbox's card in a chat reads its sandbox, and again while it starts (§5). So do an app's card and page.
@@ -32416,6 +32485,9 @@ export const getQueue = (base: string, proof: SessionProof, conversation: string
 /** The conversations this one started or proposed, with their state (5.3.1 C). */
 export const getConversationLinks = (base: string, proof: SessionProof, conversation: string, signal?: AbortSignal): Promise<ConversationLinkPage> =>
   jsonRequest(base, `/conversations/${id(conversation)}/links`, 'ConversationLinkPage', proof, 'GET', undefined, undefined, signal);
+/** The names of the chats an answer in this one links to. */
+export const getLinkedChats = (base: string, proof: SessionProof, conversation: string, ids: string[], signal?: AbortSignal): Promise<LinkedChatNames> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/linked-chats` + query({ids: ids.join(',')}), 'LinkedChatNames', proof, 'GET', undefined, undefined, signal);
 /** Messages that have not been sent or discarded yet, oldest first, in one page. */
 export const getWaitingMessages = (base: string, proof: SessionProof, conversation: string, signal?: AbortSignal): Promise<ClientQueueView> =>
   jsonRequest(base, `/conversations/${id(conversation)}/queue` + query({waiting:'true',limit:256}), 'ClientQueueView', proof, 'GET', undefined, undefined, signal);
@@ -33123,12 +33195,14 @@ export const getStorage = (base: string, proof: SessionProof, signal?: AbortSign
   jsonRequest(base, '/storage', 'StorageView', proof, 'GET', undefined, undefined, signal);
 export const planStorageFreeUp = (base: string, proof: SessionProof, area: string, signal?: AbortSignal): Promise<StorageFreeUp> =>
   jsonRequest(base, `/storage/areas/${id(area)}/free-up`, 'StorageFreeUp', proof, 'GET', undefined, undefined, signal);
-export const freeUpStorage = (base: string, proof: SessionProof, area: string, body: StorageFreeUpRequest, signal?: AbortSignal): Promise<StorageFreeUp> =>
-  jsonRequest(base, `/storage/areas/${id(area)}/free-up`, 'StorageFreeUp', proof, 'POST', validateWire('StorageFreeUpRequest', body), undefined, signal);
+export const freeUpStorage = (base: string, proof: SessionProof, area: string, signal?: AbortSignal): Promise<StorageFreeUp> =>
+  jsonRequest(base, `/storage/areas/${id(area)}/free-up`, 'StorageFreeUp', proof, 'POST', undefined, undefined, signal);
 export const putBackStorageHeld = (base: string, proof: SessionProof, area: string, body: StorageHeldRequest, signal?: AbortSignal): Promise<StorageFreeUp> =>
   jsonRequest(base, `/storage/areas/${id(area)}/held/put-back`, 'StorageFreeUp', proof, 'POST', validateWire('StorageHeldRequest', body), undefined, signal);
 export const deleteStorageHeld = (base: string, proof: SessionProof, area: string, signal?: AbortSignal): Promise<StorageFreeUp> =>
   jsonRequest(base, `/storage/areas/${id(area)}/held/delete`, 'StorageFreeUp', proof, 'POST', undefined, undefined, signal);
+export const deleteStorageRemoved = (base: string, proof: SessionProof, area: string, body: StorageRemovedRequest, signal?: AbortSignal): Promise<StorageFreeUp> =>
+  jsonRequest(base, `/storage/areas/${id(area)}/removed/delete`, 'StorageFreeUp', proof, 'POST', validateWire('StorageRemovedRequest', body), undefined, signal);
 export const openStorageFolder = (base: string, proof: SessionProof, area: string, signal?: AbortSignal): Promise<StorageOpenResult> =>
   jsonRequest(base, `/storage/areas/${id(area)}/open`, 'StorageOpenResult', proof, 'POST', undefined, undefined, signal);
 export const removeProjectsPython = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<DownloadsLocationView> =>

@@ -455,6 +455,19 @@ def _where_actions(host: Host | None, *, link_logged: bool) -> str:
     return f'<div class="where-actions">{button}{logs}</div>' if button or logs else ""
 
 
+UNSENT_CLEARED = "Text you hadn't sent on this device was cleared when it was signed out."
+# A device that isn't signed in keeps nothing its person wrote there (`frontend/src/api/device-drafts.ts`). When
+# there was something, the page says that it went, never what it was.
+FORGET_UNSENT = f"""<p class="lead" id="unsent-cleared" role="status" hidden>{escape(UNSENT_CLEARED)}</p>
+<script>
+try {{
+  const unsent = Object.keys(localStorage).filter((key) => key.startsWith('row-bot:unsent:'));
+  unsent.forEach((key) => localStorage.removeItem(key));
+  document.getElementById('unsent-cleared').hidden = !unsent.length;
+}} catch {{}}
+</script>"""
+
+
 def render_setup_page(
     *,
     owned: bool,
@@ -521,6 +534,7 @@ def render_setup_page(
   <img class="glyph" src="/static/row_bot_glyph_256.png" alt="" width="56" height="56">
   {claim}
   {owner}
+  {FORGET_UNSENT}
   <noscript><p class="lead">{escape(NO_SCRIPT)}</p></noscript>
 </main>
 <script id="setup-state" type="application/json">{state}</script>

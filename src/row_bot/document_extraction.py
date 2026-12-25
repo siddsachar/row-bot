@@ -24,6 +24,7 @@ from row_bot.document_jobs import (
     DocumentJob,
     DocumentJobService,
 )
+from row_bot import memory_switch
 from row_bot.log_redaction import memory_logger
 
 logger = memory_logger(__name__)
@@ -551,12 +552,15 @@ def _hierarchical_reduce(
     service: Any,
     title: str,
 ) -> str:
+    """One article from the section summaries, or "" when there is none or memory goes off meanwhile."""
     map_count = sum(1 for _ in service.iter_map_summaries(job.id))
     if map_count == 0:
         return ""
     if map_count == 1:
         if service.count_reduce_summaries(job.id, 1) == 0:
             service.raise_if_cancelled(job.id)
+            if not memory_switch.memory_on():
+                return ""
             reduced = _reduce_summaries(
                 title,
                 [_one_summary(service.iter_map_summaries(job.id))],
@@ -579,6 +583,8 @@ def _hierarchical_reduce(
             if group_index < completed_groups:
                 continue
             service.raise_if_cancelled(job.id)
+            if not memory_switch.memory_on():
+                return ""
             reduced = _reduce_summaries(title, group)
             service.raise_if_cancelled(job.id)
             service.store_reduce_summary(job.id, target_level, group_index, reduced)
@@ -696,7 +702,7 @@ def _commit_knowledge_rows(
         if user_id:
             kg.add_relation(user_id, hub["id"], "uploaded", source=source_label, **strict)
 
-    extracted = _extract_from_summary(title, article)
+    extracted = _extract_from_summary(title, article) if memory_switch.memory_on() else []
     entities = [
         entry
         for entry in extracted
@@ -712,6 +718,7 @@ def _commit_knowledge_rows(
             _cross_window_dedup(entities + relations),
             source=source_label,
             source_context=context,
+            stop=lambda: not memory_switch.memory_on(),
             **strict,
             **({"invoke":_llm_call} if strict else {}),
         )
@@ -740,6 +747,14 @@ def _commit_knowledge_rows(
     return saved
 
 
+def _left_searchable(job: DocumentJob, service: Any, result: dict[str, Any]) -> dict[str, Any]:
+    """Memory is off: the document stays searchable, never "Read in full", and no memories are taken from it."""
+    logger.info("Memory is off: no memories are taken from document %s", job.id)
+    service.leave_searchable(job.id)
+    result["status"] = "completed"
+    return result
+
+
 def extract_document_job(job: DocumentJob, service: Any, *, source_path: str | None = None,
                          original_extension: str | None = None) -> dict[str, Any]:
     """Resume bounded map/reduce extraction for one already-searchable job."""
@@ -764,6 +779,9 @@ def extract_document_job(job: DocumentJob, service: Any, *, source_path: str | N
             document_id=job.id,
             **({**_strict_effects(), "expected_sha256":job.content_sha256} if _worker_policy.get() is not None else {}),
         )
+        if not memory_switch.memory_on():
+            return _left_searchable(job, service, result)
+        service.leave_searchable(job.id, False)  # Left so before a restart, with memory on again since.
         completed_window = service.last_map_window(job.id)
         window_size, overlap = _job_map_window(job, service)
         window_count = 0
@@ -775,6 +793,8 @@ def extract_document_job(job: DocumentJob, service: Any, *, source_path: str | N
             if window_index <= completed_window:
                 continue
             service.raise_if_cancelled(job.id)
+            if not memory_switch.memory_on():
+                return _left_searchable(job, service, result)
             summary = _map_summarize_window(
                 window,
                 title,
@@ -797,11 +817,13 @@ def extract_document_job(job: DocumentJob, service: Any, *, source_path: str | N
         )
         service.raise_if_cancelled(job.id)
         article = _hierarchical_reduce(job, service, title)
+        service.raise_if_cancelled(job.id)
+        if not memory_switch.memory_on():
+            return _left_searchable(job, service, result)
         if not article or len(article.strip()) < 50:
             logger.warning("Knowledge reduction produced no substantial article for document %s", job.id)
             result["status"] = "completed"
             return result
-        service.raise_if_cancelled(job.id)
         summary_count = sum(
             1 for _index, summary in service.iter_map_summaries(job.id) if summary.strip()
         )
@@ -824,6 +846,8 @@ def extract_document_job(job: DocumentJob, service: Any, *, source_path: str | N
             current=1,
             total=1,
         )
+        if not memory_switch.memory_on():  # Off while its memories were being saved: not all of them are.
+            return _left_searchable(job, service, result)
         result["status"] = "completed"
         return result
     except DocumentCancelled:
@@ -847,6 +871,9 @@ class _CompatibilityCheckpoint:
     def raise_if_cancelled(self, _job_id: str) -> None:
         if self.stop_event and self.stop_event.is_set():
             raise DocumentCancelled("Compatibility extraction stopped")
+
+    def leave_searchable(self, _job_id: str, left: bool = True) -> None:
+        return  # It keeps no record of the document.
 
     def last_map_window(self, _job_id: str) -> int:
         return max(self.maps, default=-1)

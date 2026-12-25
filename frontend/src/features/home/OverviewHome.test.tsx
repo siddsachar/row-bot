@@ -28,6 +28,7 @@ import { provideLive } from '../../live';
 import { OverlayProvider } from '../../ui/overlays';
 import OverviewHome, { type OverviewHomeProps } from './OverviewHome';
 import AttentionIndicator from '../shell/AttentionIndicator';
+import { setHomeDraft } from '../shell/new-chat';
 import { voiceReasons } from '../shell/voice-reasons';
 
 const runtime = vi.hoisted(() => ({
@@ -337,6 +338,7 @@ function sections() {
 }
 
 beforeEach(() => {
+  setHomeDraft('');
   for (const handler of Object.values(handlers)) handler.mockReset();
   runtime.approval.mockReset().mockResolvedValue({
     id: 'approval-mail',
@@ -1106,7 +1108,7 @@ it('lists what conversations wait for under Waiting, not Needs you, each with St
         conversation_title: 'Ship 5.3.1',
         kind: 'check',
         label: 'CI on PR 590 is green',
-        how: 'checks every 2 min',
+        how: 'checks every 2 minutes',
         until: '2026-09-26T11:30',
         status: 'waiting',
       },
@@ -1116,7 +1118,7 @@ it('lists what conversations wait for under Waiting, not Needs you, each with St
 
   const waiting = await screen.findByRole('list', { name: 'Waiting' });
   expect(waiting).toHaveTextContent(
-    'CI on PR 590 is greenShip 5.3.1 · checks every 2 min',
+    'CI on PR 590 is greenShip 5.3.1 · checks every 2 minutes',
   );
   expect(screen.queryByRole('list', { name: 'Needs you' })).toBeNull();
   // Not "All quiet" while something is waited for.

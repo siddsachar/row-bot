@@ -82,7 +82,7 @@ describe('document upload retained staging', () => {
       screen.queryByRole('list', { name: 'Selected documents' }),
     ).toBeNull();
     expect(screen.getByRole('status')).toHaveTextContent(
-      '1 document added. Reading starts below once Row-Bot has checked where it runs; a cloud model asks you first.',
+      '1 document added. Reading starts below, unless a cloud model needs your OK or memory is off.',
     );
     fireEvent.click(screen.getByRole('button', { name: 'Show in the list' }));
     expect(onView).toHaveBeenCalledOnce();

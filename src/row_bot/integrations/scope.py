@@ -7,9 +7,10 @@ ignored. Nothing here changes approvals, which still apply when a tool runs.
 """
 from __future__ import annotations
 
+import json
 import re
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from row_bot.integrations import facts
 
@@ -116,6 +117,73 @@ def chat_apps(conversation_id: str) -> list[dict]:
 def turned_off() -> list[str]:
     """The apps added here but turned off everywhere, by name: a mention of one is ignored, and its card turns it on."""
     return [_name(item) for item in _items() if item["lifecycle"] == "off"][:8]
+
+
+def awaiting_account() -> set[str]:
+    """The built-in tools whose account isn't set up here (Gmail without a Google account): switching one on
+    does nothing, so they are an app to connect, not a tool that is off."""
+    from row_bot.integrations import builtin
+    return {tool for row in builtin.rows() if row["id"].startswith("builtin:account:") and row["lifecycle"] == "available"
+            for tool in row.get("tools") or ()}
+
+
+def apps_to_connect(message: str, messages: Iterable[Any] = ()) -> list[str]:
+    """The apps a person's message asks to work in that Row-Bot could connect, by name. Not one that is here in any
+    state (turned off, or ``apps_not_ready``), nor one whose card this chat has shown before and the person left."""
+    from row_bot.integrations import apps, builtin, plans
+    from row_bot.integrations.asked import apps_asked
+    called = [app for app in apps_asked(message) if app.refs and not app.note]
+    if not called:
+        return []
+    added = [item for item in _items() if item["lifecycle"] != "available"]
+    here = {(item.get("app") or {}).get("id") for item in added}
+    here |= {app.id for item in added for app, _ in apps.names_in(_name(item))}  # The person's own "Todoist" server.
+    for app in called:  # Signed in to GitHub here; a channel only when the app is nothing else (Telegram, not Slack).
+        channel_only = all(ref.startswith("channel:") for ref in app.refs)
+        if any(row["lifecycle"] != "available" and (channel_only or not row["id"].startswith("builtin:channel:"))
+               for row in builtin.app_ways(app)):
+            here.add(app.id)
+    shown = _cards_shown(messages)
+    waiting = [app for app in called if app.id not in here and app.name not in shown]
+    setting_up = plans.being_set_up() if waiting else set()
+    return [app.name for app in waiting if app.id not in setting_up]
+
+
+def apps_not_ready(message: str, messages: Iterable[Any] = (), conversation_id: str = "") -> list[str]:
+    """The apps a person's message asks for, or asks about being ready, that are added or being set up here but can't
+    be used yet (connecting, signed out, a key missing), by name. Not one with another way that is ready, one switched
+    off (its own line says so), or one whose card this chat has shown."""
+    from row_bot.integrations import apps, plans
+    from row_bot.integrations.asked import apps_asked, apps_checked
+    from row_bot.threads import get_thread_apps_off
+    called = {app.id: app for app in [*apps_asked(message), *apps_checked(message)] if app.refs and not app.note}
+    if not called:
+        return []
+    off = set(get_thread_apps_off(conversation_id)) if conversation_id else set()
+    states: dict[str, set[str]] = {}
+    for item in _items():
+        if item["lifecycle"] == "available":
+            continue
+        state = "off" if item["lifecycle"] != "installed" or item["id"] in off else item["readiness"]
+        for ident in {(item.get("app") or {}).get("id"), *(app.id for app, _ in apps.names_in(_name(item)))} & set(called):
+            states.setdefault(ident, set()).add(state)
+    waiting = {ident for ident, found in states.items() if not found & {"ready", "off"}}
+    shown = _cards_shown(messages)
+    waiting |= plans.being_set_up() & (set(called) - set(states))
+    return [app.name for app in called.values() if app.id in waiting and app.name not in shown]
+
+
+def _cards_shown(messages: Iterable[Any]) -> set[str]:
+    """The names on the app cards a chat has shown so far."""
+    names: set[str] = set()
+    for message in messages:
+        if getattr(message, "type", "") != "tool" or getattr(message, "name", "") != "suggest_apps":
+            continue
+        try:
+            names.update(str(name) for name in json.loads(message.content).get("names") or [])
+        except (AttributeError, TypeError, ValueError):
+            continue  # Shortened to save room: no longer read as a card.
+    return names
 
 
 def servers_off(conversation_id: str) -> set[str]:
@@ -305,18 +373,21 @@ _SENSITIVE = frozenset("accounts bank banking billing credentials credit crypto 
                        "payment payments payroll storage tax taxes transactions wallet".split())
 
 
-def suggestions(need: str) -> list[dict]:
+def suggestions(need: str, message: str = "") -> list[dict]:
     """Apps that could do what a chat needs, from what is set up here and the local catalogs only (no
     network). One the person added answers alone: unfinished or off, its card turns it on, where adding it
     again would be refused; ready, it comes back marked ``ready`` (it is only out of this turn). Then an app
     the need names answers alone, by its own ways: never lookalikes beside it, even when Row-Bot can't set it
     up by itself (``advanced``). Otherwise apps a vendor or Row-Bot stands behind, and only when there are
-    none, community servers (``_community``). Only ids come back; nothing is installed."""
+    none, community servers (``_community``). One nobody stands behind says what it does (``about``) and, when its
+    words don't cover what the need or the person's ``message`` asks for, what is missing (``unsaid``); it is left
+    out when another one covers it. Only ids come back; nothing is installed."""
     from row_bot.application.client_integrations import app_ways, read_items
     from row_bot.integrations import apps
     need = " ".join(str(need or "").split())[:200]
     if not need:
         return []
+    asked = (need, " ".join(str(message or "").split())[:2000])
 
     def search(query: str, where: str) -> list[dict]:
         return read_items(owner_id="chat-suggestions", query=query, kind="app", scope=where, limit=24)["items"]
@@ -330,14 +401,24 @@ def suggestions(need: str) -> list[dict]:
         supported = {way["id"]: way["supported"] for way in ways}
         return [card if supported[id_] else {**card, "advanced": True} for id_ in chosen if (card := app_card(id_))]
 
+    def working(those: list[apps.App]) -> list[dict]:
+        """The way to connect each app that does the work; one Row-Bot can't set up by itself only when no other does."""
+        cards = [card for app in those for card in own(app)[:1]]
+        return [card for card in cards if not card.get("advanced")] or cards
+
     called = apps.named(need)
     # With none of the directory's named, also one the person added themselves, by the name it has here.
     added = [] if called else [_name(item) for item in _mcp_items() if not item.get("app")
                                and re.search(rf"(?<!\w){re.escape(_name(item))}(?!\w)", need, re.IGNORECASE)]
+    if not called and not added and apps.made_here(need):
+        return []  # A presentation is a design here: an app only when one is named.
+    sure = [] if called else apps.doing(need, sure=True)
     found, satisfied, seen = [], set(), set()
-    for query in dict.fromkeys([need, *(app.name for app in called), *added]):
+    for query in dict.fromkeys([need, *(app.name for app in called or sure), *added]):
         for row in search(query, "installed"):
             app = (row.get("app") or {}).get("id") or ""
+            if query not in {need, *added} and not called and app not in {a.id for a in sure}:
+                continue
             meant = {app} & {a.id for a in called} or {a.id for a in apps.named(row["name"])} & {a.id for a in called}
             if called and not meant or row["id"] in seen:
                 continue  # "Canva" never means an added "Canvas".
@@ -357,22 +438,28 @@ def suggestions(need: str) -> list[dict]:
     if called:
         for app in called:
             if app.id not in satisfied:
-                found += own(app) or (_community(app.name, app) if not app.refs else [])
-        return _once(found)
+                found += own(app) or (_community(app.name, app, texts=asked) if not app.refs else [])
+        return _once(found, *asked)
     if found:  # The person already chose these: no lookalikes from the catalog beside them.
-        return _once(found)
-    listed = [row for row in search(need, "catalog") if row["compatibility"] != "unsupported"]
-    backed = [row for row in listed if row["label"] != "community"]
-    backed = [row for row in backed if row["match"] != "description"] or backed  # A mention alone never pads the card.
+        return _once(found, *asked)
     guessed = apps.named(need, loosely=True)
+    if does := working(sure):
+        return _fitting(_once([*(card for app in guessed if apps.on_topic(app, need) for card in own(app)), *does], *asked))
+    listed = [row for row in search(need, "catalog") if row["compatibility"] != "unsupported"]
+    plain = {app.id for app in apps.only_words(need)} - {app.id for app in guessed}
+    listed = [row for row in listed if (row.get("app") or {}).get("id") not in plain]  # "A sanity check" isn't Sanity.
+    backed = [row for row in listed if row["label"] != "community"]
+    said = [row for row in backed if row["match"] != "description"]
+    # A mention alone never pads the card, and one word of an everyday request isn't enough: "find a job" isn't CircleCI.
+    backed = said or ([] if apps.asks_for_one_thing(need) else backed)
     if backed:  # An app perhaps named ("tickets in plain") comes first, never instead of what the words ask for.
         found = [card for app in guessed if apps.on_topic(app, need) for card in own(app)]
-        return _once([*found, *filter(None, (app_card(row["id"]) for row in backed))])
+        return _fitting(_once([*found, *filter(None, (app_card(row["id"]) for row in backed))], *asked))
     for app in guessed:
         found += own(app)
-    if not found and (task := apps.task_in(need)):  # "send a plain text email" asks to send an email.
-        return suggestions(task)
-    return _once(found) or _once(card for name in _brands(need) for card in _community(need, name=name)) or _community(need)
+    return _once(found or working(apps.doing(need)), *asked) or _once(
+        (card for name in _brands(need) for card in _community(need, name=name, texts=asked)), *asked) or _once(
+        _community(need, texts=asked), *asked)
 
 
 def _brands(need: str) -> list[str]:
@@ -381,16 +468,70 @@ def _brands(need: str) -> list[str]:
     return [word for at, word in written if at] or [word for _, word in written]
 
 
-def _once(cards: Iterable[dict]) -> list[dict]:
+# What a person asks an app to do that changes something, whether the app must be where it happens ("post on
+# Reddit": "send me the top posts" is Row-Bot's own work), and the words a listing uses for the same. Looking
+# things up isn't here, as nearly every app does and few say so; nor is writing or making, which Row-Bot does itself.
+_MANAGES = frozenset("automate automates automation control controls manage management manages".split())
+_DOES = tuple((frozenset(asked.split()), there, _MANAGES | frozenset(f"{asked} {also}".split())) for asked, there, also in (
+    ("listen pause play queue resume skip stream", False, "playback player"),
+    ("book buy order purchase reserve", False, "booking bookings checkout payment payments purchases reservations"),
+    ("archive cancel delete remove trash", False, "edit modify organise organize"),
+    ("post publish schedule share tweet upload", True, "comment compose create draft submit write"),
+    ("email forward message reply send", True, "chat compose post write"),
+    ("add change edit insert log move record rename save update", True,
+     "capture compose create draft modify organise organize post publish track upload write"),
+))
+_CLAUSES = re.compile(r"[^\w\s'’-]+|\s[-–—]\s|\b(?:and|then|but)\b")
+_POLITE = re.compile(r"^(?:(?:can|could|would|you|i|we|want|need|like|would|let|me|to|please|just|also|help|hey|ok|okay)\s+)*", re.IGNORECASE)
+
+
+def unsaid(says: str, *asked: str) -> str:
+    """The action asked for ("play") that an app's own words don't say it does, or "". The first text that asks
+    for one counts: what the model asked for, then the person's message, since a model often passes a name alone."""
+    listed = {word for word in re.findall(r"[^\W_]+", says.casefold())}
+    said = listed | {form for word in listed if word.endswith("ing") for form in (word[:-3], word[:-3] + "e", word[:-4])}
+    for text in asked:
+        found = []
+        for clause in _CLAUSES.split(text.casefold()):
+            words = re.findall(r"[^\W_]+", _POLITE.sub("", clause.strip()))
+            if not words or words[1:2] in (["me"], ["us"]) or words[:2] in (["log", "in"], ["log", "out"], ["log", "into"]):
+                continue
+            places = [words[at + 1:] for at, word in enumerate(words) if at and word in {"at", "in", "into", "on", "onto", "to"}]
+            # The last place named is where it happens, or the one right after the action ("post on Reddit that ...").
+            places = places[-1:] + (places[:1] if words[1:2] and words[1] in {"in", "on", "to"} else [])
+            there = any(set(place[:2]) & listed - {"a", "an", "my", "our", "the"} for place in places)
+            found += [(words[0], also) for actions, needs, also in _DOES if words[0] in actions and (there or not needs)]
+        if found:
+            return "" if any(also & said for _, also in found) else found[0][0]
+    return ""
+
+
+def _claims(card: dict, *asked: str) -> dict:
+    """What an app to add that nobody stands behind says it does (its maker's words), and what it doesn't."""
+    from row_bot.integrations import sources
+    listed = None if card.get("ready") or card.get("action") else sources.catalog_entry(card["item_id"])
+    if listed is None or listed[0]["verified"]:
+        return {}
+    says = listed[0]["description"]
+    return {"about": says, "unsaid": unsaid(f"{card['name']} {says}", *asked)}
+
+
+def _once(cards: Iterable[dict], *asked: str) -> list[dict]:
     kept: dict[str, dict] = {}
     for card in cards:
-        kept.setdefault(card["item_id"], card)
+        if card["item_id"] not in kept:
+            kept[card["item_id"]] = card if "about" in card else {**card, **_claims(card, *asked)}
     return list(kept.values())[:MAX_SUGGESTIONS]
 
 
-def _community(need: str, vendor: App | None = None, name: str = "") -> list[dict]:
-    """At most two community servers, when no vendor or reviewed way does the work: well kept (as a community
-    best match must be) and not archived, or published from the domain of the name asked for. For a ``vendor``
+def _fitting(cards: list[dict]) -> list[dict]:
+    """Without those whose words don't cover what is asked for, when another one's do."""
+    return [card for card in cards if not card.get("unsaid")] or cards
+
+
+def _community(need: str, vendor: App | None = None, name: str = "", *, texts: tuple[str, ...] = ()) -> list[dict]:
+    """At most two community servers, when no vendor or reviewed way does the work, whose words cover what the
+    ``texts`` ask for before others: well kept (as a community best match must be) and not archived, or published from the domain of the name asked for. For a ``vendor``
     with no app of its own, only ones named after it; for a ``name`` the catalog doesn't know, only what is
     published from that name's own domain. Never for money, email, files or accounts."""
     from row_bot.application.client_integrations import read_items
@@ -415,8 +556,8 @@ def _community(need: str, vendor: App | None = None, name: str = "") -> list[dic
         own_domain = not vendor and not namespace.startswith("io.github.") and index.owner_label(namespace) in asked
         well_kept = not name and sources.standing(listed[0], now) >= sources.BEST_STANDING
         if (own_domain or well_kept) and (card := app_card(row["id"])):
-            kept.append((not own_domain, {**card, "about": listed[0]["description"][:160]}))
-    return [card for _, card in sorted(kept, key=lambda item: item[0])][:MAX_COMMUNITY]
+            kept.append((not own_domain, {**card, **_claims(card, *texts)}))
+    return _fitting([card for _, card in sorted(kept, key=lambda item: item[0])])[:MAX_COMMUNITY]
 
 
 def without_own_app(need: str) -> list[str]:

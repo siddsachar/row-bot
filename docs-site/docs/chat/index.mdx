@@ -107,7 +107,7 @@ What a fork does not do:
 - **Approvals** sets how actions are reviewed in this conversation, and its menu says what each level does:
   - **Ask** asks before anything that makes changes;
   - **Auto**: a reviewer approves what you asked for, and the rest asks;
-  - **Hands-off**: only payments and downloads of software or models ask; every other action runs and is recorded. The first time you choose it on this computer, a dialog lists what it skips; after that, choosing it in a chat turns it on with no further warning. New chats start at the level you last chose (Hands-off counts as **Auto**), and at **Auto** until you choose one;
+  - **Hands-off**: only payments, downloads of software or models and turning memory back on ask; every other action runs and is recorded. The first time you choose it on this computer, a dialog lists what it skips; after that, choosing it in a chat turns it on with no further warning. New chats start at the level you last chose (Hands-off counts as **Auto**), and at **Auto** until you choose one;
   - **Block**: nothing that makes changes runs.
 
   See [Approvals](/docs/chat/tools-approvals-and-terminal).
@@ -256,7 +256,7 @@ The details beside a conversation show what it is working on, its outputs and go
 
 A chat can wait for something and carry on by itself when it happens: a background process to finish, a check to pass (a build, a CI run, a deploy, a page showing a word), a time, or another conversation or workflow to finish. Nothing runs while it waits, so it costs nothing.
 
-- **Conversation details** list what it waits for and how often it looks, such as **CI on PR 590 is green · checks every 2 min**, each with **Stop waiting** (with details hidden, one line above the message box says the same). The conversation shows an hourglass in the sidebar, and **Home › Waiting** lists every wait.
+- **Conversation details** list what it waits for and how often it looks, such as **CI on PR 590 is green · checks every 2 minutes**, each with **Stop waiting** (with details hidden, one line above the message box says the same). The conversation shows an hourglass in the sidebar, and **Home › Waiting** lists every wait.
 - When it happens, a turn starts in that chat: **Checked back: …**, with what happened. If the wait runs out first (2 hours unless Row-Bot set longer, at most a day; a time can be up to a week ahead), the turn says so.
 - A check that runs a command asks once, by the chat's approval level, showing the exact command and how often it runs; a read-only command such as `git status` asks nothing. A check never reads Row-Bot's own data.
 - Waits for a time or a check survive a restart. A wait for a background process ends when Row-Bot quits, and says so. A chat waits for at most five things at once.
@@ -342,6 +342,13 @@ In the native Windows and macOS apps, drag Buddy from the sidebar onto the deskt
 <Screenshot id="conversation-library" alt="Row-Bot conversation library with search, the type filter and selected conversations." caption="The conversation library searches titles and messages, filters by type, and acts on a selection from the bar at the top." />
 
 In the library, **Search titles and messages** as you type: every matching title comes first, then messages, newest first, with plain-text excerpts; **Continue search** looks further back. Filter by type (All, Chats, Designs, Code, Workflows) or, on a computer, by [project](/docs/projects/), and select conversations. The selection bar at the top pins or unpins them, moves them to a project, exports them as Markdown or PDF, or deletes them; **Clear selection** (Esc) starts again. Exported files go to Row-Bot's Exports folder; **Show in folder** opens it.
+
+You can also ask Row-Bot, in your own words: "find the chat where we planned the kitchen", or "which chat was about the boat trip?". It answers with a link that shows the chat's name; select it to open that chat. A few things to know:
+
+- The link opens the chat and does nothing else, and it always shows the chat's current name, also after you rename it. For a chat you deleted, it says **(deleted)**.
+- It opens the chat, not one message in it. To jump to a message, search in the library or with ⌘K (Ctrl+K).
+- Row-Bot doesn't find or name incognito chats from another chat.
+- In a chat app such as Telegram or Slack, in an email, and in what you copy or export, the chat's name stands in place of the link.
 
 Deleting a conversation stops its running work, then removes its messages, drafts, attachments, media, tool sessions, workflow state and agent state after you confirm. Bound designs and code folders remain. Developer worktrees with changes and containers with unimported work are kept and reported, so deletion does not discard source work. Deleting one conversation from the sidebar or the details card offers **Undo** for a few seconds; deleting a selection in the library asks first ("Delete 3 conversations?") and cannot be undone, so export anything you need before confirming.
 

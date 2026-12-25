@@ -45,6 +45,8 @@ class ExecutionHandle:
     input_checkpoint_revision: str = ""
     # Platform turns advance goals and may start a follow-up turn when done.
     followups: bool = False
+    # What started the turn (``workflow_turns.turn_kind``); a card it waits on keeps it for the turn that goes on.
+    turn_kind: str = ""
     # The admitted input's message id (a stopped reply is keyed on it).
     submission_id: str = ""
     # Why the provider couldn't answer, in its own words, for the turn's error (signed out, a plan's limit).

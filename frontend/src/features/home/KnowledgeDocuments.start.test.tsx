@@ -4,7 +4,7 @@ import type { DocumentProcessingOwner } from '../knowledge/DocumentProcessingPan
 import { useStartWhenLocal } from './KnowledgeDocuments';
 
 /** A processing check that comes back for one upload, read where it says. */
-function owner(chat: string, embedding: string) {
+function owner(chat: string, embedding: string, memory_off = false) {
   const listeners = new Set<() => void>();
   let snapshot: Record<string, unknown> = { review: null, busy: false };
   const fake = {
@@ -21,6 +21,7 @@ function owner(chat: string, embedding: string) {
           batch_id: batch,
           chat: { execution_location: chat },
           embedding: { execution_location: embedding },
+          memory_off,
         },
       };
       listeners.forEach((listener) => listener());
@@ -57,6 +58,16 @@ it('waits for Start reading when the documents would leave this computer', () =>
     act(() => processing.checked('batch'));
     expect(processing.confirm).not.toHaveBeenCalled();
   }
+});
+
+it('waits while memory is off, so the person sees it will not be read', () => {
+  const processing = owner('local', 'local', true);
+  const { result } = renderHook(() =>
+    useStartWhenLocal(processing as unknown as DocumentProcessingOwner),
+  );
+  result.current.current = 'batch';
+  act(() => processing.checked('batch'));
+  expect(processing.confirm).not.toHaveBeenCalled();
 });
 
 it('never starts an upload the person only chose to process later', () => {

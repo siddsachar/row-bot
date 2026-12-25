@@ -2164,19 +2164,12 @@ export default function Workspace() {
         {creation.error && (
           <aside className="shell-recovery" role="alert">
             <span>{creation.error}</span>
-            {creation.pending && (
-              <Button
-                disabled={creation.creatingChat}
-                onClick={() => void creation.newChat()}
-              >
-                Check new chat
-              </Button>
-            )}
-            {creation.canReview && (
-              <Button onClick={creation.reviewMissingReceipt}>
-                Stop checking
-              </Button>
-            )}
+            <Button
+              disabled={creation.creatingChat}
+              onClick={() => void creation.tryAgain()}
+            >
+              Try again
+            </Button>
           </aside>
         )}
         {homeOpen && state.error && state.status === 'reconnecting' ? (
@@ -2394,7 +2387,10 @@ export default function Workspace() {
                         >
                           <Home
                             onAsk={(text, options) =>
-                              void creation.newChat(text, undefined, options)
+                              void creation.newChat(text, undefined, {
+                                ...options,
+                                home: true,
+                              })
                             }
                             asking={creation.creatingChat}
                             onPanel={(panel, options) =>

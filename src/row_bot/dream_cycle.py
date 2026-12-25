@@ -42,7 +42,7 @@ from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 
 from row_bot.data_paths import get_row_bot_data_dir
-from row_bot import memory_backups, memory_traces, project_memory
+from row_bot import memory_backups, memory_switch, memory_traces, project_memory
 from row_bot.log_redaction import memory_logger, where_failed
 
 logger = memory_logger(__name__)
@@ -359,6 +359,7 @@ def is_dreaming() -> bool:
 
 # ── LLM helper ───────────────────────────────────────────────────────────────
 
+MEMORY_OFF = "Memory is off, so memories were left as they are"
 NO_MODEL_SKIP = "Skipped — no model is chosen yet. Choose a model in Row-Bot."
 
 
@@ -600,6 +601,8 @@ def _decide_pairs(pairs: list[tuple[dict, dict, float]]) -> list[tuple[dict, dic
 
     decided: list[tuple[dict, dict, float, str]] = []
     for start in range(0, len(pairs), _PAIRS_PER_CALL):
+        if not memory_switch.memory_on():
+            return []
         chunk = pairs[start:start + _PAIRS_PER_CALL]
         try:
             raw = _llm_call(_compare_prompt(chunk), answer=_compare_answer())
@@ -647,6 +650,8 @@ def _supersede(older: dict, newer: dict, similarity: float) -> dict | None:
 def _settle_pairs(pairs: list[tuple[dict, dict, float]], summary: dict, status) -> None:
     """Ask about *pairs* and act on each answer, recording merges and supersessions in *summary*."""
     for older, newer, similarity, decision in _decide_pairs(pairs):
+        if not memory_switch.memory_on():
+            return
         try:
             lesson = _is_lesson(older) or _is_lesson(newer)
             if decision == "same":
@@ -718,6 +723,8 @@ def _merge_entities(entity_a: dict, entity_b: dict) -> dict | None:
             logger.warning("Dream merge LLM call failed: %s", exc)
             return None
 
+    if not memory_switch.memory_on():
+        return None  # Switched off while the model answered.
     return merge_into(survivor, duplicate, merged_desc)
 
 
@@ -961,6 +968,8 @@ def _read_conversations(entities: list[dict], mention_ids: set[str] | frozenset[
     scopes = project_memory.Scopes()
     fillable: dict[str, set[str]] = {}  # A chat's project -> the memories its chats may fill in
     for tid, *_rest in _list_threads() or []:
+        if not memory_switch.memory_on():
+            return _Conversations()
         try:
             messages = _get_thread_messages(tid)
             if not messages:
@@ -1170,6 +1179,8 @@ def _enrich_entity(
         turned_down()
         return None
 
+    if not memory_switch.memory_on():
+        return None  # Switched off while the model answered.
     try:
         kg.update_entity(entity["id"], enriched)
     except Exception as exc:
@@ -1402,6 +1413,8 @@ def _infer_relation(entity_a: dict, entity_b: dict, excerpt: str,
         rel_properties["evidence"] = evidence[:500]
     rel_properties["co_occurrences"] = co_occurrence_count
 
+    if not memory_switch.memory_on():
+        return None  # Switched off while the model answered.
     # Add the relation
     try:
         rel = kg.add_relation(
@@ -1962,6 +1975,7 @@ def _run_dream_cycle(on_status=None) -> dict:
         # Shown on Settings › Preferences: plain words, not "entities".
         summary["summary"] = (
             f"Skipped — waits for {min_entities} saved memories; there are {entity_count} so far"
+            if memory_switch.memory_on() else MEMORY_OFF
         )
         _prepare_tomorrow(summary, _status)  # Tomorrow's preparation doesn't wait for memories.
         _with_prepared(summary)
@@ -1969,9 +1983,11 @@ def _run_dream_cycle(on_status=None) -> dict:
         _append_journal(summary)
         return summary
 
-    all_entities = kg.list_entities(limit=100_000)
-    _status(f"Starting dream cycle — {entity_count} entities")
-    if not _backup_before_first_whole_graph_cycle(cfg):
+    # Off, the night leaves memories alone; its other work (insights, preparing tomorrow) goes on.
+    remembering = memory_switch.memory_on()
+    all_entities = kg.list_entities(limit=100_000) if remembering else []
+    _status(f"Starting dream cycle — {entity_count} entities" if remembering else MEMORY_OFF)
+    if remembering and not _backup_before_first_whole_graph_cycle(cfg):
         summary["errors"].append("Skipped: memory could not be backed up before the first whole-graph cycle")
         summary["summary"] = "Skipped — memory could not be backed up first; it will try again next night"
         _prepare_tomorrow(summary, _status)
@@ -1988,7 +2004,7 @@ def _run_dream_cycle(on_status=None) -> dict:
         _settle_pairs(candidates, summary, _status)
 
         # What is left after the merges and replacements, read again.
-        entities = [entity for entity in kg.list_entities(limit=100_000)
+        entities = [entity for entity in (kg.list_entities(limit=100_000) if memory_switch.memory_on() else [])
                     if _active(entity) and not _is_user(entity)]
 
         # ── OP2: Description enrichment ──────────────────────────────
@@ -2001,7 +2017,7 @@ def _run_dream_cycle(on_status=None) -> dict:
 
         asked = 0
         for entity in thin_entities:
-            if asked >= _ENRICH_PER_NIGHT:
+            if asked >= _ENRICH_PER_NIGHT or not memory_switch.memory_on():
                 break
             excerpts = conversations.mentions.get(entity["id"], [])
             if len(excerpts) < 2:
@@ -2027,7 +2043,8 @@ def _run_dream_cycle(on_status=None) -> dict:
         summary["decayed"] = []
         summary["pruned"] = []
         try:
-            summary["decayed"], summary["pruned"] = _decay_inferences(_status)
+            if memory_switch.memory_on():
+                summary["decayed"], summary["pruned"] = _decay_inferences(_status)
             if summary["decayed"] or summary["pruned"]:
                 _status(
                     f"Decayed {len(summary['decayed'])} stale inference(s), "
@@ -2042,6 +2059,8 @@ def _run_dream_cycle(on_status=None) -> dict:
         pairs = _find_cooccurring_pairs(entities, conversations)
 
         for entity_a, entity_b, excerpt, co_count in pairs[:15]:  # Cap inferences per cycle
+            if not memory_switch.memory_on():
+                break
             try:
                 result = _infer_relation(
                     entity_a, entity_b, excerpt,
@@ -2091,6 +2110,8 @@ def _run_dream_cycle(on_status=None) -> dict:
     duration = (datetime.now(timezone.utc) - start_time).total_seconds()
     summary["duration_s"] = round(duration, 1)
     parts = [f"{m} merge(s), {e} enrichment(s), {r} inference(s)"]
+    if not memory_switch.memory_on():
+        parts = [MEMORY_OFF, *(parts if m or e or r else [])]  # Switched off before the night or during it.
     if summary["superseded"]:
         parts.append(f"{len(summary['superseded'])} replaced by newer memories")
     if d or p:

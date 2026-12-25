@@ -5,6 +5,7 @@ import {
   OpenConversationRequests,
   publishBuddyTarget,
 } from './features/buddy/BuddyFollow';
+import { deviceDrafts } from './api/device-drafts';
 import { bindDraftSync } from './draft-sync';
 import { shareBuddyVoice } from './features/buddy/living/voice';
 import { reloadAfterUpdate } from './api/stale-build';
@@ -191,6 +192,8 @@ async function start() {
       fixtureTransport = transport;
     },
   });
+  // What is written and not sent survives a reload and a phone closing the app.
+  controller.keepDraftsOnDevice(deviceDrafts);
   const disposeActiveConversationSession = bindActiveConversationSession(
     controller,
     location.pathname.replace(/^\/app-v2(?:\/|$)/, '/') || '/',
