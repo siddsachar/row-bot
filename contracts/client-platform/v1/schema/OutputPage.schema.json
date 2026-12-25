@@ -1,5 +1,72 @@
 {
   "$defs": {
+    "DeletedChatFile": {
+      "additionalProperties": false,
+      "description": "Something deleted from a chat's Files that Undo can still bring back, for this many more seconds.",
+      "properties": {
+        "conversation_id": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Conversation Id",
+          "type": "string"
+        },
+        "hold_id": {
+          "pattern": "^del-[0-9a-f]{12}$",
+          "title": "Hold Id",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "video",
+            "image",
+            "audio",
+            "document",
+            "file"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "parts": {
+          "minimum": 1,
+          "title": "Parts",
+          "type": "integer"
+        },
+        "seconds_left": {
+          "maximum": 600,
+          "minimum": 0,
+          "title": "Seconds Left",
+          "type": "integer"
+        },
+        "size_bytes": {
+          "minimum": 0,
+          "title": "Size Bytes",
+          "type": "integer"
+        },
+        "title": {
+          "maxLength": 240,
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        },
+        "versions": {
+          "minimum": 1,
+          "title": "Versions",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "hold_id",
+        "conversation_id",
+        "title",
+        "kind",
+        "parts",
+        "versions",
+        "size_bytes",
+        "seconds_left"
+      ],
+      "title": "DeletedChatFile",
+      "type": "object"
+    },
     "OutputCounts": {
       "additionalProperties": false,
       "description": "How many outputs each filter lists in one chat.",
@@ -131,6 +198,14 @@
           "title": "Kind",
           "type": "string"
         },
+        "later_parts": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 1000,
+          "title": "Later Parts",
+          "type": "array"
+        },
         "mime_type": {
           "maxLength": 64,
           "title": "Mime Type",
@@ -238,6 +313,14 @@
         }
       ],
       "default": null
+    },
+    "deleted": {
+      "items": {
+        "$ref": "#/$defs/DeletedChatFile"
+      },
+      "maxItems": 200,
+      "title": "Deleted",
+      "type": "array"
     },
     "items": {
       "items": {

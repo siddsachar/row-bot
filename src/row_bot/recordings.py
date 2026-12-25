@@ -52,7 +52,7 @@ _STOPPED_BY = frozenset({"you", "agent", "limit", "size", "disk", "conversation"
 # Who started it: Row-Bot in a turn, or the person.
 StartedBy = Literal["agent", "person"]
 # Why a recording has no video, as the client words it.
-Problem = Literal["", "not_saved", "too_large", "nothing_recorded"]
+Problem = Literal["", "not_saved", "too_large", "nothing_recorded", "deleted"]
 
 KINDS = ("browser", "screen")
 # A screen recording's time limit; also the longest a browser recording Row-Bot started runs.
@@ -602,6 +602,51 @@ def latest_for(conversation_id: str, kind: Kind) -> Recording | None:
     return next((record for record in list_recordings(conversation_id) if record.kind == kind), None)
 
 
+def in_parts() -> dict[str, tuple[tuple[str, ...], ...]]:
+    """Each conversation's recordings saved in several files: the references of its parts, in order. What joins
+    them is the recording's own record, never the files' names."""
+
+    _ensure_loaded()
+    found: dict[str, tuple[tuple[str, ...], ...]] = {}
+    with _LOCK:
+        for record in _RECORDS.values():
+            if record.status == "saved" and record.media_ref and record.later_parts:
+                found[record.conversation_id] = (*found.get(record.conversation_id, ()),
+                                                 (record.media_ref, *record.later_parts))
+    return found
+
+
+def of_file(ref: str) -> Recording | None:
+    """The saved recording one of whose files this is."""
+
+    return next((record for record in list_recordings(ref.rpartition(":")[0]) if record.status == "saved"
+                 and ref and ref in (record.media_ref, *record.later_parts)), None)
+
+
+def set_deleted(recording_id: str, deleted: bool) -> None:
+    """The person deleted this recording's video, or undid it: its record keeps the files' references until they
+    are gone for good (``forget_video``)."""
+
+    record = get(recording_id)
+    if record is None or not record.media_ref:
+        return
+    with _LOCK:
+        record.status, record.problem = ("failed", "deleted") if deleted else ("saved", "")
+    _save(record)
+    _changed()
+
+
+def forget_video(recording_id: str) -> None:
+    """A deleted recording's files are gone: its record stays, for its card, without them."""
+
+    record = get(recording_id)
+    if record is None or record.problem != "deleted":
+        return
+    with _LOCK:
+        record.media_ref, record.later_parts, record.size_bytes = "", [], 0
+    _save(record)
+
+
 def _forget_old(conversation_id: str) -> None:
     finished_records = [record for record in list_recordings(conversation_id) if not record.active]
     for record in finished_records[KEEP_PER_CONVERSATION:]:
@@ -641,6 +686,7 @@ def view(record: Recording) -> dict[str, Any]:
         "later_parts": record.later_parts,
         "mime_type": record.mime_type or None,
         "size_bytes": record.size_bytes or None,
+        **({"media_ref": None, "later_parts": [], "size_bytes": None} if record.problem == "deleted" else {}),
         "problem": record.problem,
     }
 
@@ -719,6 +765,8 @@ def summary(record: Recording) -> str:
                 + (f" Beats: {beats}. The video tool makes scenes from them (recording={record.recording_id})."
                    if beats else f" The video tool makes a scene of each burst of what was done "
                    f"(recording={record.recording_id})." if record.actions else ""))
+    if record.problem == "deleted":
+        return f"Recording {record.recording_id}: its video was deleted."
     reason = {
         "too_large": "the video was too large to save to the chat",
         "nothing_recorded": "nothing was recorded",

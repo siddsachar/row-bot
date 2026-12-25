@@ -30,6 +30,7 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Iterable
 
 from row_bot import file_replace, kept_copies, profile_restore
+from row_bot.chat_file_delete import HELD
 from row_bot.profile_restore import SECRET_ENTRIES, SECRET_NAMES, is_outside, kept_in_place, outside_profile
 
 if TYPE_CHECKING:
@@ -115,6 +116,9 @@ def _files(data_dir: Path, outside: dict) -> list[Path]:
             # What the person removed (5.6 F2): its 30-day copy is only for Undo, and a backup that kept it
             # would outlive the 30 days.
             if relative.parts[0] in kept_copies.FOLDERS:
+                continue
+            # A chat's deleted files, kept ten minutes for Undo.
+            if relative.parts[0] == "media" and len(relative.parts) > 3 and relative.parts[2] == HELD:
                 continue
             if relative.parts[0] == "media" and (_UPLOAD_STAGING.fullmatch(path.name)
                                                  or _LIVE_PIECE.fullmatch(path.name)):

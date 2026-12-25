@@ -84,6 +84,66 @@ it('opens no hint when focus comes back to its button after a finger press, but 
   );
 });
 
+it('leaves no hint behind when a menu closes by mouse, and shows it again on hover and on keyboard focus', async () => {
+  const user = userEvent.setup();
+  const choose = vi.fn();
+  render(
+    <>
+      <Menu
+        label="Model"
+        hint="Model: Complete model name"
+        actions={[{ label: 'Another model', onSelect: choose }]}
+      >
+        Short label
+      </Menu>
+      <Button>After</Button>
+    </>,
+  );
+  const button = screen.getByRole('button', { name: 'Model' });
+  const settled = () =>
+    act(() => new Promise((resolve) => setTimeout(resolve, 500)));
+
+  // Resting the mouse on the button shows the hint; pressing it puts it away.
+  await user.hover(button);
+  expect(await screen.findByRole('tooltip')).toBeVisible();
+  await user.click(button);
+  expect(screen.queryByRole('tooltip')).toBeNull();
+  await user.click(
+    await screen.findByRole('menuitem', { name: 'Another model' }),
+  );
+  expect(choose).toHaveBeenCalledOnce();
+  // Focus is back on the button, for the next key. The hint stays closed.
+  expect(button).toHaveFocus();
+  await settled();
+  expect(screen.queryByRole('tooltip')).toBeNull();
+
+  // The next key is a keyboard user's again.
+  await user.tab();
+  await user.tab({ shift: true });
+  expect(button).toHaveFocus();
+  expect(await screen.findByRole('tooltip')).toBeVisible();
+  await user.keyboard('{Escape}');
+  expect(screen.queryByRole('tooltip')).toBeNull();
+  // So is a menu closed by its keys: the hint comes with the focus.
+  await user.keyboard('{Enter}');
+  await user.keyboard('{Enter}');
+  expect(choose).toHaveBeenCalledTimes(2);
+  expect(button).toHaveFocus();
+  expect(await screen.findByRole('tooltip')).toBeVisible();
+
+  // And by mouse, resting on it still works after a choice.
+  await user.click(button);
+  await user.click(
+    await screen.findByRole('menuitem', { name: 'Another model' }),
+  );
+  await settled();
+  expect(screen.queryByRole('tooltip')).toBeNull();
+  // A real mouse leaves the button for the menu; the simulated one doesn't.
+  fireEvent.pointerLeave(button);
+  await user.hover(button);
+  expect(await screen.findByRole('tooltip')).toBeVisible();
+});
+
 it('forwards compact menu styling and disabled state to its actual trigger', () => {
   const view = render(
     <Menu

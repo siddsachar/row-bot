@@ -600,6 +600,7 @@ def _fork_thread_for_duplicate(
             _set_thread_project_id,
             copy_validated_summary_state,
         )
+        from row_bot.chat_file_delete import HELD
         from row_bot.threads import _thread_ui_media_path, _MEDIA_DIR
     except Exception:
         logger.debug("Thread module unavailable; skipping thread fork", exc_info=True)
@@ -670,6 +671,7 @@ def _fork_thread_for_duplicate(
         if old_media_dir.exists():
             shutil.copytree(
                 old_media_dir, _MEDIA_DIR / new_thread_id, dirs_exist_ok=True,
+                ignore=shutil.ignore_patterns(HELD),  # Files deleted there, kept ten minutes for Undo.
             )
     except Exception:
         logger.exception(

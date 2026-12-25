@@ -13,6 +13,7 @@ import logging
 import pathlib
 import re
 import time
+import uuid
 from collections.abc import Callable, Iterable
 from contextlib import aclosing
 from dataclasses import dataclass, field
@@ -799,6 +800,13 @@ def _capture_generated_files(
     used_video_gen: bool,
 ) -> list[str]:
     files: list[str] = []
+
+    def save(data: bytes, filename: str) -> None:
+        try:
+            files.append(_save_channel_output(data, filename))
+        except OSError:  # The others still go.
+            log.warning("A picture for a plugin channel's reply couldn't be saved, so it isn't sent", exc_info=True)
+
     try:
         from row_bot.channels.media_capture import (
             grab_generated_images,
@@ -809,9 +817,10 @@ def _capture_generated_files(
         if used_vision:
             image = grab_vision_capture(config)
             if image:
-                files.append(_save_channel_output(image, "vision.png"))
+                save(image, "vision.png")
         if used_image_gen:
-            files.extend(_save_channel_output(image, "generated-image.png") for image in grab_generated_images(config))
+            for image in grab_generated_images(config):
+                save(image, "generated-image.png")
         if used_video_gen:
             files.extend(grab_generated_videos(config))
     except Exception:
@@ -836,8 +845,11 @@ def _save_channel_output(data: bytes, filename: str) -> str:
         except OSError:
             log.debug("An old channel output couldn't be deleted", exc_info=True)
     safe_name = pathlib.Path(filename).name or "output.bin"
-    path = output_dir / f"{int(time.time() * 1000)}_{safe_name}"
-    path.write_bytes(data)
+    # Every plugin channel and chat saves here, often at the same moment: a name of its own, never written over, so
+    # no chat is sent another's picture.
+    path = output_dir / f"{int(time.time() * 1000)}_{uuid.uuid4().hex}_{safe_name}"
+    with path.open("xb") as output:
+        output.write(data)
     return str(path)
 
 

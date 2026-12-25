@@ -162,6 +162,19 @@
   -webkit-user-select: none;
   user-select: none;
 }
+/* A row with its own ⋯ (Files): the row opens, the button acts. */
+.phone-row[data-menu] {
+  display: flex;
+  align-items: center;
+}
+.phone-row[data-menu] > .phone-row-main {
+  flex: 1;
+  min-width: 0;
+  padding-right: 4px;
+}
+.phone-row[data-menu] > .phone-row-more {
+  flex: none;
+}
 .phone-row + .phone-row {
   border-top: 1px solid var(--border-hairline);
 }

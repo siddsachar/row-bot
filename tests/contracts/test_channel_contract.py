@@ -585,25 +585,63 @@ def test_two_pictures_and_a_clip_from_one_chat_app_turn_all_go_once_in_order(
     assert (images, videos) == ([], [])  # Sent once: the next turn attaches nothing of them.
 
 
-def test_a_plugin_channel_attaches_every_picture_and_clip_in_order(chat_app_chat):
-    import base64
+@pytest.fixture
+def plugin_channel(monkeypatch):
+    """A plugin channel's runtime with its clock stopped, so everything it saves is saved at the same instant."""
+    import time
+    from types import SimpleNamespace
 
-    from row_bot import agent
-    from row_bot.plugins.channel_runtime import _capture_generated_files
-    from row_bot.tools import image_gen_tool, video_gen_tool
+    from row_bot.plugins import channel_runtime
 
-    token = agent._current_thread_id_var.set(chat_app_chat)
-    try:
-        for picture in _PICTURES:
-            image_gen_tool._set_pending_image(base64.b64encode(picture).decode())
-        video_gen_tool._set_pending_video({"path": "clip-one.mp4"})
-    finally:
-        agent._current_thread_id_var.reset(token)
+    now = time.time()
+    monkeypatch.setattr(channel_runtime, "time", SimpleNamespace(time=lambda: now))
+    return channel_runtime
 
-    files = _capture_generated_files({"configurable": {"thread_id": chat_app_chat}},
-                                     used_vision=False, used_image_gen=True, used_video_gen=True)
+
+def _plugin_turn_files(channel_runtime, thread_id: str) -> list[str]:
+    return channel_runtime._capture_generated_files({"configurable": {"thread_id": thread_id}},
+                                                    used_vision=False, used_image_gen=True, used_video_gen=True)
+
+
+def _make(thread_id: str, *made: tuple[str, object]) -> None:
+    list(_making(thread_id, list(made)).stream_agent("", [], {}))
+
+
+def test_a_plugin_channel_attaches_every_picture_and_clip_in_order(chat_app_chat, plugin_channel):
+    _make(chat_app_chat, *(("image", picture) for picture in _PICTURES), ("video", "clip-one.mp4"))
+
+    files = _plugin_turn_files(plugin_channel, chat_app_chat)
 
     assert [Path(path).read_bytes() for path in files[:2]] == _PICTURES and files[2:] == ["clip-one.mp4"]
+    assert all(path.endswith("_generated-image.png") for path in files[:2])  # The app it goes to may show the name.
+
+
+def test_two_chats_on_plugin_channels_at_the_same_instant_each_get_their_own_picture(chat_app_chat, plugin_channel):
+    from row_bot import threads
+
+    other = threads.create_thread("Another person's chat", seed_default_skills=False)
+    _make(chat_app_chat, ("image", _PICTURES[0]))
+    _make(other, ("image", _PICTURES[1]))
+
+    [mine], [theirs] = (_plugin_turn_files(plugin_channel, chat) for chat in (chat_app_chat, other))
+
+    assert (Path(mine).read_bytes(), Path(theirs).read_bytes()) == tuple(_PICTURES)
+
+
+def test_a_picture_a_plugin_channel_cant_save_doesnt_keep_the_others_back(monkeypatch, chat_app_chat, plugin_channel):
+    save = plugin_channel._save_channel_output
+
+    def full_disk_for_the_first(data, filename):
+        if data == _PICTURES[0]:
+            raise OSError("No space left on device")
+        return save(data, filename)
+
+    monkeypatch.setattr(plugin_channel, "_save_channel_output", full_disk_for_the_first)
+    _make(chat_app_chat, *(("image", picture) for picture in _PICTURES), ("video", "clip-one.mp4"))
+
+    picture, clip = _plugin_turn_files(plugin_channel, chat_app_chat)
+
+    assert (Path(picture).read_bytes(), clip) == (_PICTURES[1], "clip-one.mp4")
 
 
 @pytest.mark.parametrize("channel_name", ["telegram", "slack", "discord", "whatsapp"])
