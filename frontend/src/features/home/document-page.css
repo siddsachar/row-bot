@@ -111,7 +111,14 @@ button.document-page-fact:hover {
 
 /* On a phone the page is its own screen: the list comes back with Documents. */
 @media (max-width: 767px) {
+  /* The way back has its own 44px, so it needs no room above it. */
+  .knowledge-documents:has(> .document-page) {
+    padding-top: 0;
+  }
+
   .document-page {
+    gap: var(--space-3, 12px);
+    padding-block-start: 0;
     padding-inline: 0;
   }
 

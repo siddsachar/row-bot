@@ -1,4 +1,11 @@
-import { useContext, useEffect, useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import {
   ArrowLeft,
   MessageSquarePlus,
@@ -24,20 +31,51 @@ import { documentFailure } from '../knowledge/document-words';
 import './document-page.css';
 
 type Summary = NonNullable<DocumentDetail['document']>;
-type Section = DocumentDetail['sections']['items'][number];
-type Fact = DocumentDetail['facts']['items'][number];
+type Lists = Pick<DocumentDetail, 'sections' | 'facts'>;
+type Part = keyof Lists;
+
+const EMPTY = {
+  schema_version: 1 as const,
+  revision: '',
+  items: [],
+  total: null,
+  next_cursor: null,
+  availability: 'available' as const,
+};
+const NOTHING: Lists = { sections: EMPTY, facts: EMPTY };
+
+/** A list with its next page after it. */
+function joined<P extends { items: unknown[]; next_cursor: string | null }>(
+  list: P,
+  next: P,
+): P {
+  return {
+    ...list,
+    items: [...list.items, ...next.items],
+    next_cursor: next.next_cursor,
+  };
+}
 
 /** Read again while a document is being read, so its page follows along. */
 const WORKING = new Set(['staging', 'queued', 'indexing', 'extracting']);
-const FOLLOW_MS = 3000;
+export const FOLLOW_MS = 3000;
+const RETRY_MAX_MS = 30_000;
 
-/** "Read with qwen3.8:27b on this computer" (C2): only when its processing recorded the model. */
+/** "Read with qwen3.8:27b on this computer" (C2): only when its processing recorded the model, and
+ * where it ran only when Row-Bot knows. The person's own server is named, never called the cloud. */
 export function readWithWords(reader: DocumentDetail['read_with']) {
   if (!reader) return '';
   const model = modelRefName(reader.model_ref);
-  return reader.execution_location === 'local'
-    ? `Read with ${model} ${currentPlace().on}`
-    : `Read with ${model} in the cloud`;
+  switch (reader.execution_location) {
+    case 'local':
+      return `Read with ${model} ${currentPlace().on}`;
+    case 'cloud':
+      return `Read with ${model} in the cloud`;
+    case 'remote':
+      return `Read with ${model}${reader.connection ? ` through ${reader.connection}` : ''}`;
+    default:
+      return `Read with ${model}`;
+  }
 }
 
 function fileWords(detail: DocumentDetail) {
@@ -72,36 +110,64 @@ export default function DocumentPage({
   const workspace = useContext(WorkspaceActionsContext);
   const [detail, setDetail] = useState<DocumentDetail | null>(null);
   const [problem, setProblem] = useState('');
-  const [sections, setSections] = useState<Section[]>([]);
-  const [facts, setFacts] = useState<Fact[]>([]);
-  const [cursors, setCursors] = useState<{
-    sections: string | null;
-    facts: string | null;
-  }>({ sections: null, facts: null });
-  const [more, setMore] = useState('');
+  const [lists, setLists] = useState<Lists>(NOTHING);
+  // What is on the page, for a read that starts later than it was drawn.
+  const shown = useRef<Lists>(NOTHING);
+  const [more, setMore] = useState<Part | ''>('');
   const [tick, setTick] = useState(0);
+  // Reads that failed in a row: the page tries again by itself, more slowly.
+  const [failures, setFailures] = useState(0);
+
+  /** One read of the page, with as much of each list as is asked for (by default, as is open). */
+  const readPage = useCallback(
+    async (signal?: AbortSignal, want?: Partial<Record<Part, number>>) => {
+      const read = await controller.documentDetail(
+        id,
+        undefined,
+        undefined,
+        signal,
+      );
+      if (!read || signal?.aborted) return;
+      const next: Lists = { sections: read.sections, facts: read.facts };
+      for (const part of ['sections', 'facts'] as const) {
+        const open = shown.current[part];
+        const pages = want?.[part] ?? 0;
+        // Nothing changed: keep what the person opened as it is.
+        if (!pages && open.revision === read[part].revision) {
+          if (open.items.length) next[part] = open as never;
+          continue;
+        }
+        const length = Math.max(pages, open.items.length);
+        while (next[part].next_cursor && next[part].items.length < length) {
+          const cursor = next[part].next_cursor;
+          const rest = await controller.documentDetail(
+            id,
+            part === 'sections' ? cursor : undefined,
+            part === 'facts' ? cursor : undefined,
+            signal,
+          );
+          if (!rest || signal?.aborted) return;
+          next[part] = joined(next[part], rest[part]) as never;
+        }
+      }
+      shown.current = next;
+      setLists(next);
+      setDetail(read);
+      setProblem('');
+      setFailures(0);
+    },
+    [controller, id],
+  );
 
   useEffect(() => {
     const abort = new AbortController();
-    controller
-      .documentDetail(id, undefined, undefined, abort.signal)
-      .then((read) => {
-        if (abort.signal.aborted || !read) return;
-        setDetail(read);
-        setProblem('');
-        setSections(read.sections.items);
-        setFacts(read.facts.items);
-        setCursors({
-          sections: read.sections.next_cursor,
-          facts: read.facts.next_cursor,
-        });
-      })
-      .catch((error: unknown) => {
-        if (abort.signal.aborted) return;
-        setProblem(clientError(error).message);
-      });
+    readPage(abort.signal).catch((error: unknown) => {
+      if (abort.signal.aborted) return;
+      setProblem(clientError(error).message);
+      setFailures((value) => value + 1);
+    });
     return () => abort.abort();
-  }, [controller, id, changes, tick]);
+  }, [readPage, changes, tick]);
 
   const working = Boolean(
     detail?.document &&
@@ -109,31 +175,43 @@ export default function DocumentPage({
     !detail.document.waiting,
   );
   useEffect(() => {
-    if (!working) return;
+    if (!working && !failures) return;
     const timer = window.setTimeout(
       () => setTick((value) => value + 1),
-      FOLLOW_MS,
+      Math.min(FOLLOW_MS * 2 ** Math.max(0, failures - 1), RETRY_MAX_MS),
     );
     return () => window.clearTimeout(timer);
-  }, [working, detail]);
+  }, [working, detail, failures]);
 
-  const showMore = async (part: 'sections' | 'facts') => {
-    const cursor = cursors[part];
-    if (!cursor || more) return;
+  const showMore = async (part: Part) => {
+    const from = shown.current[part];
+    if (!from.next_cursor || more) return;
     setMore(part);
     try {
       const read = await controller.documentDetail(
         id,
-        part === 'sections' ? cursor : undefined,
-        part === 'facts' ? cursor : undefined,
+        part === 'sections' ? from.next_cursor : undefined,
+        part === 'facts' ? from.next_cursor : undefined,
       );
       if (!read) return;
-      if (part === 'sections')
-        setSections((items) => [...items, ...read.sections.items]);
-      else setFacts((items) => [...items, ...read.facts.items]);
-      setCursors((value) => ({ ...value, [part]: read[part].next_cursor }));
+      // The page read itself again meanwhile: its lists are the newer ones.
+      if (
+        shown.current[part] === from &&
+        read[part].revision === from.revision
+      ) {
+        shown.current = {
+          ...shown.current,
+          [part]: joined(from, read[part]),
+        };
+        setLists(shown.current);
+      } else await readPage(undefined, { [part]: from.items.length + 1 });
     } catch (error) {
-      setProblem(clientError(error).message);
+      // The list changed since this page of it: read it again, that much longer.
+      if (clientError(error).code === 'cursor_expired')
+        await readPage(undefined, { [part]: from.items.length + 1 }).catch(
+          (again: unknown) => setProblem(clientError(again).message),
+        );
+      else setProblem(clientError(error).message);
     } finally {
       setMore('');
     }
@@ -150,7 +228,10 @@ export default function DocumentPage({
       <section className="document-page" aria-label="Document" aria-busy>
         {back}
         {problem ? (
-          <p role="alert">This document couldn't be read: {problem}</p>
+          <p role="alert">
+            This document's page couldn't be opened: {problem} Row-Bot tries
+            again by itself.
+          </p>
         ) : (
           <p className="muted">Reading the document…</p>
         )}
@@ -174,6 +255,10 @@ export default function DocumentPage({
   const editor = knowledgeOwner?.get();
   const file = fileWords(detail);
   const added = detail.created_at;
+  // Clear finished takes a document's upload, and its sections go with it.
+  const cleared =
+    item.record_state === 'record_only' && !item.id.startsWith('legacy:');
+  const { sections, facts } = lists;
   const readWith = readWithWords(detail.read_with);
   const ask = workspace?.newChat;
 
@@ -191,6 +276,17 @@ export default function DocumentPage({
                 Added{' '}
                 <time dateTime={added} title={absoluteTime(added)}>
                   {relativeTime(added)}
+                </time>
+              </span>
+            )}
+            {!added && detail.completed_at && (
+              <span>
+                Read{' '}
+                <time
+                  dateTime={detail.completed_at}
+                  title={absoluteTime(detail.completed_at)}
+                >
+                  {relativeTime(detail.completed_at)}
                 </time>
               </span>
             )}
@@ -229,7 +325,7 @@ export default function DocumentPage({
         </div>
       </header>
 
-      <Part
+      <PagePart
         title="Summary"
         action={
           editor && detail.summary_id ? (
@@ -259,19 +355,19 @@ export default function DocumentPage({
                   : 'Row-Bot writes a summary once it has read the whole document.'}
           </p>
         )}
-      </Part>
+      </PagePart>
 
-      {detail.sections.total ? (
-        <Part title={`Sections · ${detail.sections.total}`}>
+      {sections.total ? (
+        <PagePart title={`Sections · ${sections.total}`}>
           <ol className="document-page-sections">
-            {sections.map((section) => (
+            {sections.items.map((section) => (
               <li key={section.index} value={section.index + 1}>
                 {section.summary}
                 {section.truncated ? '…' : ''}
               </li>
             ))}
           </ol>
-          {cursors.sections && (
+          {sections.next_cursor && (
             <Button
               variant="ghost"
               className="settings-link"
@@ -281,13 +377,20 @@ export default function DocumentPage({
               Show more sections
             </Button>
           )}
-        </Part>
+        </PagePart>
+      ) : cleared ? (
+        <PagePart title="Sections">
+          <p className="muted">
+            Row-Bot's notes on each section went when its finished upload was
+            cleared. The document is still in Knowledge.
+          </p>
+        </PagePart>
       ) : null}
 
-      {detail.facts.total ? (
-        <Part title={`Facts found · ${detail.facts.total}`}>
+      {facts.total ? (
+        <PagePart title={`Facts found · ${facts.total}`}>
           <ul className="document-page-facts">
-            {facts.map((fact) => (
+            {facts.items.map((fact) => (
               <li key={fact.id}>
                 {editor ? (
                   <button
@@ -308,7 +411,7 @@ export default function DocumentPage({
               </li>
             ))}
           </ul>
-          {cursors.facts && (
+          {facts.next_cursor && (
             <Button
               variant="ghost"
               className="settings-link"
@@ -318,14 +421,14 @@ export default function DocumentPage({
               Show more facts
             </Button>
           )}
-        </Part>
+        </PagePart>
       ) : null}
       {problem && <p role="alert">{problem}</p>}
     </section>
   );
 }
 
-function Part({
+function PagePart({
   title,
   action,
   children,

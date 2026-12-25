@@ -203,11 +203,15 @@ export default function KnowledgeDocuments({
   // A document's own page (C2) opens in place of the list, in the address.
   const [search, setSearch] = useSearchParams();
   const openDocument = search.get('doc');
-  const showDocument = (id: string | null) =>
+  const pageOf = (item: Summary) => {
+    const next = new URLSearchParams(search);
+    next.set('doc', item.id);
+    return `?${next}`;
+  };
+  const closeDocument = () =>
     setSearch((current) => {
       const next = new URLSearchParams(current);
-      if (id) next.set('doc', id);
-      else next.delete('doc');
+      next.delete('doc');
       return next;
     });
   const notify = useNotify();
@@ -479,7 +483,7 @@ export default function KnowledgeDocuments({
           key={openDocument}
           id={openDocument}
           changes={changes}
-          onBack={() => showDocument(null)}
+          onBack={closeDocument}
           onRemove={
             removals
               ? (item) => remove(item.id, item.name, listOnlyDocument(item))
@@ -547,7 +551,7 @@ export default function KnowledgeDocuments({
             onLoaded={loaded}
             onRemove={(id, label, { listOnly }) => remove(id, label, listOnly)}
             onRetry={queue ? retry : undefined}
-            onOpen={(item) => showDocument(item.id)}
+            pageOf={pageOf}
             searchModel={
               <AppLink className="settings-link" to={SEARCH_MODEL_HREF}>
                 Get the search model

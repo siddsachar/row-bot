@@ -1,0 +1,16 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "ref": {
+      "maxLength": 300,
+      "minLength": 3,
+      "title": "Ref",
+      "type": "string"
+    }
+  },
+  "required": [
+    "ref"
+  ],
+  "title": "ChatFileRef",
+  "type": "object"
+}

@@ -220,16 +220,14 @@ it("on a phone too, choosing a view or a project leaves a document's page", asyn
   const user = userEvent.setup();
   open([item('one', 'report.pdf')], { projectNames: { garden: 'Garden' } });
   const openReport = async () => {
-    await user.click(
-      await screen.findByRole('button', { name: 'Open report.pdf' }),
-    );
+    await user.click(await screen.findByRole('link', { name: 'report.pdf' }));
     await waitFor(() => expect(page()).toBeVisible());
   };
   await user.click(screen.getByRole('radio', { name: 'Documents' }));
   await openReport();
   await user.click(screen.getByRole('radio', { name: 'Memories' }));
   await user.click(screen.getByRole('radio', { name: 'Documents' }));
-  await screen.findByRole('button', { name: 'Open report.pdf' });
+  await screen.findByRole('link', { name: 'report.pdf' });
   expect(page()).toBeNull();
 
   await openReport();

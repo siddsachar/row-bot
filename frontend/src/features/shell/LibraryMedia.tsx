@@ -1,6 +1,13 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { LayoutGrid, RefreshCw, Search, Tag } from 'lucide-react';
+import {
+  LayoutGrid,
+  MoreHorizontal,
+  RefreshCw,
+  Search,
+  Tag,
+  Trash2,
+} from 'lucide-react';
 import { clientError } from '../../api/errors';
 import type { OutputView } from '../../api/types';
 import { useRuntime } from '../../runtime';
@@ -11,17 +18,20 @@ import {
   IconButton,
   Input,
   ListSkeleton,
+  Menu,
   Segmented,
 } from '../../ui/primitives';
 import { absoluteTime } from '../../ui/format';
 import { KeepInKnowledgeButton } from '../knowledge/KeepInKnowledge';
 import { formatBytes } from './MediaPreview';
 import { shortTime } from './conversation-groups';
+import { useDeleteFile } from './deleted-files';
 import {
   OUTPUT_ICONS,
   OUTPUT_KIND_WORDS,
   SHOW_OPTIONS,
   outputTitles,
+  partsWords,
   versionWords,
   type OutputShow,
 } from './outputs';
@@ -191,6 +201,7 @@ const EMPTY: Record<OutputShow, { title: string; body: string }> = {
  */
 export default function LibraryMedia() {
   const { controller } = useRuntime();
+  const deleteFile = useDeleteFile();
   const [items, setItems] = useState<OutputView[] | null>(null);
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
@@ -340,6 +351,7 @@ export default function LibraryMedia() {
                       {[
                         OUTPUT_KIND_WORDS[item.kind],
                         versionWords(item),
+                        partsWords(item),
                         formatBytes(item.size),
                         `In ${chat}`,
                       ]
@@ -372,6 +384,30 @@ export default function LibraryMedia() {
                 >
                   {shortTime(item.updated_at, now)}
                 </time>
+                <Menu
+                  label={`Actions for ${title}`}
+                  iconOnly
+                  variant="ghost"
+                  className="icon-action icon-action-sm media-library-menu"
+                  actions={[
+                    {
+                      label: 'Delete…',
+                      icon: <Trash2 size={16} />,
+                      danger: true,
+                      onSelect: (opener) =>
+                        void deleteFile(item, title, {
+                          returnFocusTo: opener,
+                          onDeleted: () =>
+                            setItems((list) =>
+                              (list ?? []).filter((entry) => entry !== item),
+                            ),
+                          onBack: () => setAttempt((n) => n + 1),
+                        }),
+                    },
+                  ]}
+                >
+                  <MoreHorizontal size={16} aria-hidden />
+                </Menu>
               </li>
             );
           })}

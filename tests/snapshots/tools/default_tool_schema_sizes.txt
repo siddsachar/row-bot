@@ -71,6 +71,7 @@ link_memories: 578
 list_memories: 453
 make_music: 642
 media_bring: 305
+media_delete: 433
 media_find: 660
 media_tag: 590
 page_create: 779
@@ -128,4 +129,4 @@ workspace_read_file: 628
 workspace_write_file: 680
 youtube_search: 665
 youtube_transcript: 720
-TOTAL (130 tools): 91351
+TOTAL (131 tools): 91784

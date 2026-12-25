@@ -57,11 +57,11 @@ async function settle() {
 
 function renderMedia() {
   render(
-    <MemoryRouter>
-      <OverlayProvider>
+    <OverlayProvider>
+      <MemoryRouter>
         <LibraryMedia />
-      </OverlayProvider>
-    </MemoryRouter>,
+      </MemoryRouter>
+    </OverlayProvider>,
   );
 }
 

@@ -130,6 +130,20 @@ def _files(message: Any) -> list[dict[str, Any]]:
     return list(message.additional_kwargs.get("platform_attachments") or [])
 
 
+def waiting_files(conversation_id: str) -> set[str]:
+    """The files sent with this chat's messages that still wait their turn."""
+    from row_bot.runtime import admissions
+    with admissions.transaction() as conn:
+        waiting = {row["submission_id"] for row in conn.execute(
+            "SELECT submission_id FROM generation_passes WHERE conversation_id=? AND state='queued'",
+            (conversation_id,))}
+    if not waiting:
+        return set()
+    messages = _staged(conversation_id)[1].get("messages", [])
+    return {str(item["attachment_ref"]) for message in messages if str(message.id) in waiting
+            for item in _files(message)}
+
+
 def enqueue(service: Any, conversation_id: str, submission_id: str, text: str, *, command_id: str = "",
             files: Sequence[dict[str, Any]] = ()) -> dict:
     from langchain_core.messages import HumanMessage
