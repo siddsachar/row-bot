@@ -407,11 +407,11 @@ screenshots:
     <<: *mobile
     title: Phone Knowledge
     output: mobile-knowledge.png
-    alt: Knowledge on a phone with search, type filters and the list of demonstration memories.
+    alt: The Knowledge tab on a phone with the graph of demonstration memories and its legend.
     docs_pages: [/docs/mobile-native/]
     route: /app-v2/?tab=knowledge
     capture_selector: '[data-home-tab="knowledge"]'
-    expected_text: ["Memories", "Documents", "Weekend Rides"]
+    expected_text: ["36 memories"]
     settle_ms: 2500
   mobile-settings:
     <<: *mobile
