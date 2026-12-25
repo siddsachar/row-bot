@@ -14,8 +14,9 @@
 .phone-chats .library-toolbar > * {
   min-width: 0;
 }
-/* Chats | Files are the page's title: its words, the other one quiet. */
-.segmented.phone-chats-switch {
+/* The parts of a page (Chats | Files, Knowledge's three): words, the open one
+   dark and the others quiet. */
+.segmented.phone-switch {
   display: flex;
   gap: 0;
   /* The words start where a title does, inside their tap areas. */
@@ -26,10 +27,10 @@
   overflow-x: auto;
   scrollbar-width: none;
 }
-.segmented.phone-chats-switch::-webkit-scrollbar {
+.segmented.phone-switch::-webkit-scrollbar {
   display: none;
 }
-.segmented.phone-chats-switch .segmented-option {
+.segmented.phone-switch .segmented-option {
   flex: none;
   min-width: var(--phone-tap);
   min-height: var(--phone-tap);
@@ -37,13 +38,18 @@
   background: none;
   box-shadow: none;
   color: var(--text-muted);
-  font-size: var(--phone-heading);
-  line-height: var(--phone-heading-line);
+  font-size: var(--phone-body);
+  line-height: var(--phone-row-line);
   font-weight: var(--weight-medium);
 }
-.segmented.phone-chats-switch .segmented-option[aria-checked='true'] {
+.segmented.phone-switch .segmented-option[aria-checked='true'] {
   color: var(--text-primary);
   font-weight: var(--weight-semibold);
+}
+/* In the header they are the page's title. */
+.segmented.phone-chats-switch .segmented-option {
+  font-size: var(--phone-heading);
+  line-height: var(--phone-heading-line);
 }
 .phone-chats .library-toolbar,
 .library-files {
@@ -321,7 +327,12 @@
   gap: 8px;
   margin: 0;
   color: var(--text-secondary);
-  font-size: var(--text-13);
+  font-size: var(--phone-meta);
+  line-height: var(--phone-meta-line);
+}
+/* Its ✕ is under the icons above it. */
+.library-scope > .icon-action {
+  margin-inline-end: -12px;
 }
 .library-scope > span:not(.project-mark) {
   flex: 1;
