@@ -163,7 +163,7 @@ function SuggestedApp({
                 })
               }
             >
-              Allow changes
+              Allow more
             </Button>
           ) : ready ? (
             <Button variant="primary" onClick={() => onContinue()}>
@@ -192,6 +192,9 @@ function SuggestedApp({
           ) : null}
         </span>
       </div>
+      {readsOnly && !control.plan && access.note && (
+        <p className="settings-help">{access.note}</p>
+      )}
       {control.error && <p role="alert">{control.error}</p>}
       <PlanProgress control={control} name={name} />
       <ConsentSheet control={control} name={name} cleanupOffered={false} />

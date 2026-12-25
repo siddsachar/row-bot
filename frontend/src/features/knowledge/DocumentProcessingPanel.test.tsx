@@ -1,4 +1,10 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { ClientController } from '../../api/controller';
@@ -49,7 +55,7 @@ function fixture() {
     },
     reviewDocumentProcessing: vi.fn<
       DocumentProcessingController['reviewDocumentProcessing']
-    >(async (conversation_id, batch_id) => ({
+    >(async (conversation_id, batch_id, _revision, depth = 'read') => ({
       schema_version: 1,
       action: 'document.batch.process',
       conversation_id,
@@ -58,11 +64,12 @@ function fixture() {
       policy_digest: 'policy',
       provider_work: true,
       knowledge_projection_scope: 'saved_knowledge',
+      depth,
       review_id: 'review',
       chat: {
         provider_id: 'openai',
         model_ref: 'model:openai:synthetic',
-        execution_location: 'remote',
+        execution_location: 'cloud',
       },
       embedding: { provider: 'local', execution_location: 'local' },
     })),
@@ -101,11 +108,11 @@ it('shows where the content goes before it starts, then starts in one click with
   const f = fixture();
   const admitted = vi.fn();
   render(<DocumentProcessingPanel owner={f.owner} onAdmitted={admitted} />);
-  // Choosing a batch checks it at once (no provider work): the cloud note
+  // Choosing a batch checks it at once (no provider work): who gets it
   // shows before anything starts.
   expect(
     await screen.findByText(
-      /sends the content of these documents to the cloud/,
+      /sends the content of these documents to OpenAI\./i,
     ),
   ).toBeVisible();
   expect(f.controller.reviewDocumentProcessing).toHaveBeenCalledTimes(1);
@@ -120,6 +127,7 @@ it('shows where the content goes before it starts, then starts in one click with
       conversation_id: 'chat',
       batch_id: 'client_batch',
       revision: 'full-reviewed-scope',
+      depth: 'read',
       review_id: 'review',
     },
   });
@@ -370,6 +378,7 @@ it('processes from Settings without any conversation and says a refusal in words
     SETTINGS_PROCESSING_SCOPE,
     'client_settings',
     'row-revision',
+    'read',
   );
   expect(screen.queryByText(/^Conversation:/)).not.toBeInTheDocument();
   expect(
@@ -379,13 +388,15 @@ it('processes from Settings without any conversation and says a refusal in words
   expect(
     await screen.findByRole('button', { name: 'Start reading' }),
   ).toBeVisible();
-  expect(screen.getByText(/runs on this device|cloud models/)).toBeVisible();
+  expect(
+    screen.getByText(/runs on this computer|sends the content/),
+  ).toBeVisible();
   f.owner.dispose();
 });
 
 afterEach(() => setPlace(null));
 
-it('says where local processing runs: this device here, the Row-Bot server elsewhere (U7)', async () => {
+it('says where local processing runs: this computer here, the Row-Bot server elsewhere (U7)', async () => {
   const local = async () => {
     const f = fixture();
     f.controller.reviewDocumentProcessing.mockImplementationOnce(
@@ -407,9 +418,9 @@ it('says where local processing runs: this device here, the Row-Bot server elsew
   };
   let shown = await local();
   expect(
-    await screen.findByText(/^Everything runs on this device\./),
+    await screen.findByText(/^Everything runs on this computer\./),
   ).toBeVisible();
-  expect(screen.getByText(/^Embeddings: .* · on this device$/)).toBeVisible();
+  expect(screen.getByText(/^Embeddings: .* · on this computer$/)).toBeVisible();
   shown.view.unmount();
   shown.owner.dispose();
   setPlace({ kind: 'hosted', host_name: 'PikaPods' });
@@ -420,10 +431,40 @@ it('says where local processing runs: this device here, the Row-Bot server elsew
     ),
   ).toBeVisible();
   expect(
-    screen.getByText(/^Embeddings: .* · on your Row-Bot server$/),
+    screen.getByText(/^Embeddings: .* · on your Row-Bot server at PikaPods$/),
   ).toBeVisible();
   shown.view.unmount();
   shown.owner.dispose();
+});
+
+it("names the person's own server before anything is sent to it, never the cloud", async () => {
+  const f = fixture();
+  f.controller.reviewDocumentProcessing.mockImplementationOnce(
+    async (conversation_id, batch_id) => ({
+      ...(await fixture().controller.reviewDocumentProcessing(
+        conversation_id,
+        batch_id,
+        'row-revision',
+      )),
+      chat: {
+        provider_id: 'custom_openai_rack',
+        model_ref: 'model:custom_openai_rack:qwen3.8',
+        execution_location: 'remote',
+        connection: 'Rack server',
+      },
+    }),
+  );
+  render(<DocumentProcessingPanel owner={f.owner} />);
+  expect(
+    await screen.findByText('Chat model: qwen3.8 · through Rack server'),
+  ).toBeVisible();
+  expect(
+    screen.getByText(
+      /^Processing sends the content of these documents to Rack server\./,
+    ),
+  ).toBeVisible();
+  expect(screen.queryByText(/cloud/)).not.toBeInTheDocument();
+  f.owner.dispose();
 });
 
 const queued = (patch: Partial<DocumentQueueItem>): DocumentQueuePage => ({
@@ -530,3 +571,34 @@ it('leads to the model settings when there is no model to choose here', async ()
 function Where() {
   return <output aria-label="Location">{useLocation().pathname}</output>;
 }
+
+it('only makes documents searchable, with the models it showed', async () => {
+  const f = fixture();
+  render(<DocumentProcessingPanel owner={f.owner} />);
+  const press = await screen.findByRole('button', {
+    name: 'Only make searchable',
+  });
+  // Another model since: its new check shows, and nothing starts.
+  const changed = await f.controller.reviewDocumentProcessing(
+    'chat',
+    'client_batch',
+    'row-revision',
+    'search',
+  );
+  f.controller.reviewDocumentProcessing.mockResolvedValueOnce({
+    ...changed,
+    chat: { ...changed.chat, model_ref: 'model:openai:another' },
+  });
+  fireEvent.click(press);
+  await waitFor(() =>
+    expect(f.controller.reviewDocumentProcessing).toHaveBeenCalledTimes(4),
+  );
+  await waitFor(() => expect(press).toBeEnabled());
+  expect(f.controller.executeDocumentProcessing).not.toHaveBeenCalled();
+  fireEvent.click(press);
+  await screen.findByText(/Processing started/);
+  expect(
+    f.controller.executeDocumentProcessing.mock.calls[0][1].payload.depth,
+  ).toBe('search');
+  f.owner.dispose();
+});

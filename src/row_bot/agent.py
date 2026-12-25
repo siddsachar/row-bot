@@ -41,6 +41,7 @@ from row_bot import external_content as _external_content
 from row_bot import history_hygiene
 from row_bot import turn_context
 from row_bot.turn_context import is_hidden_message, is_person_message, is_turn_context_message
+from row_bot.log_redaction import what_failed
 from row_bot.prompt_context import (
     cache_eligible_message_ids,
     section_messages,
@@ -1453,10 +1454,11 @@ def _setup_guidance(tool_names: list[str]) -> str:
         )
         parts.append(
             "APPS: if the work needs an app, account or channel you have no tool for (email, a calendar, "
-            "Notion, a messaging channel), or a change in an app that only looks things up, call suggest_apps "
-            "(changes: true for a change) so the person gets a card to connect it or allow changes, then stop. When the "
-            "person names an app or service, the need is its name alone (\"ElevenLabs\"), not the task. Only the person connects "
-            "apps; never suggest installing anything another way."
+            "Notion, a messaging channel), or needs an app to do what it can't yet (the turn context lists them), "
+            "call suggest_apps (changes: true for that) so the person gets a card to "
+            "connect it or allow more, then stop; don't just say the app or its tool can't. When the "
+            "person names an app or service, the need is its name alone (\"ElevenLabs\"), not the task. Only the person "
+            "connects apps; never suggest installing anything another way."
         )
     return (" " + " ".join(parts)) if parts else ""
 
@@ -1586,6 +1588,7 @@ def _runtime_turn_fields(tool_names: list[str]) -> list:
     off: list[str] = []
     switched_off: list[str] = []
     everywhere: list[str] = []
+    reading: list[str] = []
     if "row_bot_status" in tool_names:
         try:
             from row_bot.tools.row_bot_status_tool import _tool_display_label
@@ -1598,12 +1601,17 @@ def _runtime_turn_fields(tool_names: list[str]) -> list:
         except Exception:
             off = []
         try:
-            from row_bot.integrations.scope import chat_apps, turned_off
+            from row_bot.integrations.scope import chat_apps, looks_up_only, turned_off
             thread = _current_thread_id_var.get("")
             switched_off = [app["name"] for app in chat_apps(thread) if not app["on"]][:8] if thread else []
             everywhere = list(turned_off())
         except Exception:
             switched_off, everywhere = [], []
+        try:
+            reading = looks_up_only(_current_thread_id_var.get(""))
+        except Exception:
+            logger.debug("Which apps only look things up is unavailable", exc_info=True)
+            reading = []
     fields.extend([
         ContextField("tools_off", f"TOOLS THAT ARE OFF: {', '.join(off)}." if off else "",
                      "TOOLS THAT ARE OFF: none."),
@@ -1612,6 +1620,11 @@ def _runtime_turn_fields(tool_names: list[str]) -> list:
         ContextField("apps_off_here",
                      f"APPS SWITCHED OFF IN THIS CHAT: {', '.join(switched_off)}." if switched_off else "",
                      "APPS SWITCHED OFF IN THIS CHAT: none."),
+        ContextField("apps_reading",
+                     f"APPS THAT CAN'T DO EVERYTHING YET: {'; '.join(reading)}. When the person asks for one of these "
+                     "by name to do what it can't, call suggest_apps (changes: true); don't use another tool in its "
+                     "place." if reading else "",
+                     "APPS THAT CAN'T DO EVERYTHING YET: none."),
     ])
     return fields
 
@@ -2502,7 +2515,7 @@ def _gather_turn_context_values(messages: list, *, shown_skill_ids: frozenset[st
     try:
         memories, recall_block = _turn_recall(messages, max_tokens)
     except Exception as exc:
-        logger.debug("Auto-recall failed (non-fatal): %s", exc)
+        logger.debug("Auto-recall failed (non-fatal): %s", what_failed(exc))
     return TurnContextValues(
         now=now,
         fields=tuple(fields),
@@ -6243,20 +6256,24 @@ def _own_approval_card(tool_name: str, given: dict) -> tuple[str, str, bool] | N
         return None
 
 
-def _wrap_with_interrupt_gate(tool, *, always_ask: bool = False, money: bool = False) -> None:
+def _wrap_with_interrupt_gate(tool, *, always_ask: bool = False, money: bool = False, spends=None) -> None:
     """Keep sync and async targets behind the same current approval decision, resolved by the approval level
     (``approval_gate``): the person under Ask, the reviewer first under Auto, the level itself under Hands-off.
     ``always_ask``: an app tool its app's access says to ask about (a routine change without Full access, or a
     high-impact one); the reviewer is told so, and decides as for any other action. A calendar change that invites
     other people or tells an event's guests is the person's own to approve under Auto (``CALENDAR_GUESTS_RISK``).
-    ``money``: an app tool that moves money, which only the person approves, at every level (PAY0)."""
+    ``money``: an app tool that moves money, which only the person approves, at every level (PAY0).
+    ``spends``: an app tool that uses the account's credits (``runtime.Cost``): its card says so, and when it asks
+    only about them the person's yes covers it for the rest of the chat."""
     from functools import wraps
-    from row_bot.approval_rules import APP_ASKS_RISK, CHANGE_RISK
-    from row_bot.tools.approval_gate import (CALENDAR_GUESTS_RISK, call_binding, payment_approval,
+    from row_bot.approval_rules import APP_ASKS_RISK, CHANGE_RISK, SPENDS_RISK
+    from row_bot.tools.approval_gate import (CALENDAR_GUESTS_RISK, approved_first, call_binding, first_in_chat,
+                                             payment_approval,
                                              resolve_approval_line, with_approval)
 
     label = _DESTRUCTIVE_LABELS.get(tool.name, tool.name)
-    risks = (CHANGE_RISK,) + ((APP_ASKS_RISK,) if always_ask else ())
+    risks = (((CHANGE_RISK,) if spends is None or spends.changes else ()) + ((SPENDS_RISK,) if spends else ())
+             + ((APP_ASKS_RISK,) if always_ask else ()))
     # BaseTool's default async implementation delegates to its own _run. Keep
     # that delegate on an unwrapped copy so async calls ask exactly once.
     original = tool.model_copy()
@@ -6295,6 +6312,8 @@ def _wrap_with_interrupt_gate(tool, *, always_ask: bool = False, money: bool = F
                 sent = {**(args[0] if len(args) == 1 and isinstance(args[0], dict)
                            else {"input": args[0] if len(args) == 1 else list(args)}), **sent}
             description = approval_fields(sent) or "Nothing else is sent with it."
+            if spends:
+                description = f"{spends.says}\n{description}"
         else:
             # One value says itself ("Delete file: summary.md"); several name what each is.
             args_str = (_argument(next(iter(given.values()))) if len(given) == 1 and not args else
@@ -6328,6 +6347,8 @@ def _wrap_with_interrupt_gate(tool, *, always_ask: bool = False, money: bool = F
                                              blocked_message="", cancelled_message="Action cancelled by user.",
                                              approval_callback=lambda payload: interrupt(payload))
             return (None, line) if refused is None else (refused, "")
+        if spends and spends.once:
+            payload = first_in_chat(payload)
         outcome, line = resolve_approval_line(
             payload,
             approval_mode=mode,
@@ -6336,6 +6357,7 @@ def _wrap_with_interrupt_gate(tool, *, always_ask: bool = False, money: bool = F
             approval_callback=lambda payload: interrupt(payload),
         )
         if outcome == "allow":
+            approved_first(payload)
             return None, line
         return with_approval(line, "Action cancelled by user."), ""
 
@@ -6364,7 +6386,8 @@ def _wrap_with_interrupt_gate(tool, *, always_ask: bool = False, money: bool = F
 
 def _gate_changes(lc_tools: list, destructive_names: set[str], approval_mode: str,
                   app_asks: set[str] | frozenset[str] = frozenset(),
-                  money: set[str] | frozenset[str] = frozenset()) -> list:
+                  money: set[str] | frozenset[str] = frozenset(),
+                  spends: Mapping[str, Any] | None = None) -> list:
     """The tools a graph offers at this level, each change behind the approval gate.
 
     Workflows and chats gate alike: Block leaves the changes out; every other level wraps them, and the gate
@@ -6377,7 +6400,8 @@ def _gate_changes(lc_tools: list, destructive_names: set[str], approval_mode: st
         return [t for t in lc_tools if t.name not in destructive_names]
     for t in lc_tools:
         if t.name in destructive_names and not (t.metadata or {}).get("row_bot_gates_itself"):
-            _wrap_with_interrupt_gate(t, always_ask=t.name in app_asks, money=t.name in money)
+            _wrap_with_interrupt_gate(t, always_ask=t.name in app_asks, money=t.name in money,
+                                      spends=(spends or {}).get(t.name))
     return lc_tools
 
 
@@ -7373,10 +7397,12 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
     app_asks = {str(getattr(entry["tool"], "name", "") or "") for entry in app_entries} & destructive_names
     # Those that move money only the person approves, at every level (PAY0).
     app_money: set[str] = set()
+    app_spends: dict[str, Any] = {}  # Those that use credits say so, and most ask the first time in each chat.
     if app_entries:
         from row_bot.mcp_client import runtime as mcp_runtime
 
         app_money = app_asks & mcp_runtime.get_money_tool_names()
+        app_spends = {name: cost for name, cost in mcp_runtime.get_spending_tools().items() if name in app_asks}
     # Which built-in tool each chat tool came from, so its app is named later without building any tool.
     from row_bot.integrations.builtin import remember_tools
     remember_tools({str(getattr(entry["tool"], "name", "") or ""): str(entry["parent"])
@@ -7515,7 +7541,7 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
             lc_tools = eager_core_tools + external_tools
 
             # Append tools from enabled plugins (totally separate registry)
-            lc_tools = _gate_changes(lc_tools, destructive_names, approval_mode, app_asks, app_money)
+            lc_tools = _gate_changes(lc_tools, destructive_names, approval_mode, app_asks, app_money, app_spends)
 
             lc_tools = _apply_provider_tool_schema_compatibility(
                 lc_tools,

@@ -58,3 +58,15 @@ def test_it_is_refused_while_a_server_has_the_data_folder_and_changes_nothing(pr
 
     assert run() == 0  # The server has stopped: the system dropped its lock.
     assert (profile / "recovery").is_dir() and _paths(profile) != paths
+
+
+def test_two_resets_in_a_second_keep_both_databases(tmp_path, monkeypatch):
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr("row_bot.tasks.ensure_task_schema", lambda **_kwargs: {"status": "ok"})
+    monkeypatch.setattr(launcher.time, "strftime", lambda *_args: "20261116-090000")
+    for held in (b"the person's workflows", b"the new one"):
+        (tmp_path / "tasks.db").write_bytes(held)
+        assert launcher._reset_tasks_db() == 0
+
+    kept = {copy.read_bytes() for copy in (tmp_path / "recovery").rglob("tasks.db")}
+    assert kept == {b"the person's workflows", b"the new one"}

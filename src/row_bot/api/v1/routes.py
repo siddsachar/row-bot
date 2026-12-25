@@ -1202,6 +1202,11 @@ _STATUS.update(
         "process_policy_denied": 403,
         "process_unavailable": 404,
         "recording_unavailable": 404,
+        "recording_not_kept": 409,
+        "recording_no_room": 507,
+        "recording_cut_short": 409,
+        "recording_too_large": 413,
+        "recording_not_saved": 409,
         "local_address_unavailable": 404,
         "video_edit_unavailable": 404,
         "video_project_unavailable": 404,
@@ -5517,7 +5522,7 @@ def create_router(
         security.consume_nonce(current, "integrations:plan:" + body.item_id, body.digest, body.digest,
             body.consent_token, str(body.plan_id))
         result = await call(start_plan, context, plan_id=str(body.plan_id), item_id=body.item_id, revision=body.revision,
-            intent=body.intent, digest=body.digest, preset=body.preset, overrides=dict(body.overrides), cleanup=body.cleanup,
+            intent=body.intent, digest=body.digest, preset=body.preset, overrides=dict(body.overrides), spends=list(body.spends), cleanup=body.cleanup,
             background=True)
         return await respond(request, dto.InstallPlan, result)
 
@@ -6209,7 +6214,8 @@ def create_router(
         from row_bot.application.recording_views import read_recordings
 
         result = await call(read_recordings, (conversation_id or "")[:256] or None)
-        return await respond(request, dto.RecordingPage, result)
+        here = on_this_computer(await _context(request))
+        return await respond(request, dto.RecordingPage, {**result, "on_this_computer": here})
 
     @router.get("/recordings/{recording_id}")
     async def recording(request: Request, recording_id: str) -> JSONResponse:
@@ -6230,6 +6236,31 @@ def create_router(
         if result is None:
             raise ProtocolError("recording_unavailable", 404)
         return await respond(request, dto.RecordingView, result)
+
+    @router.post("/recordings/{recording_id}/save")
+    async def save_recording_route(request: Request, recording_id: str) -> JSONResponse:
+        await session(request, lane="mutation")
+        from row_bot.application.recording_views import save_recording
+        from row_bot.recordings import SaveAgainError
+
+        try:
+            result = await call(save_recording, _recording_id(recording_id))
+        except SaveAgainError as error:
+            code = f"recording_{error.code}"
+            raise ProtocolError(code, _STATUS[code]) from None
+        if result is None:
+            raise ProtocolError("recording_unavailable", 404)
+        return await respond(request, dto.RecordingView, result)
+
+    @router.post("/recordings/{recording_id}/reveal")
+    async def reveal_recording_route(request: Request, recording_id: str) -> JSONResponse:
+        await session(request, lane="mutation")
+        # Show in folder opens the file manager on this computer's screen.
+        require_this_computer(await _context(request))
+        from row_bot.application.recording_views import reveal_recording
+
+        result = await call(reveal_recording, _recording_id(recording_id))
+        return await respond(request, dto.ArtifactExportRevealResult, result)
 
     # Video edits (F3): a person sees and stops every one; stopping needs no approval.
     def _edit_id(value: str) -> str:
@@ -9268,7 +9299,7 @@ def create_router(
                 for row in snapshot["batches"]
             ):
                 raise ProtocolError("document_queue_changed", 409)
-            return policy.review(body.batch_id, common._digest(snapshot))
+            return policy.review(body.batch_id, common._digest(snapshot), body.depth)
 
         value = await call(review)
         value["review_id"] = security.approval_nonce(
@@ -9337,7 +9368,9 @@ def create_router(
             jobs = None
             if previous is None:
                 reviewed = policy.review(
-                    body.payload["batch_id"], body.payload["revision"]
+                    body.payload["batch_id"],
+                    body.payload["revision"],
+                    body.payload.get("depth", "read"),
                 )
                 validate_review(wire, reviewed)
                 jobs = document_service()
@@ -9358,6 +9391,124 @@ def create_router(
         return await respond(
             request, dto.DocumentProcessingReceipt, await call(execute)
         )
+
+    @router.post("/conversations/{conversation_id}/documents/keep/review")
+    async def document_keep_review(
+        conversation_id: str, request: Request
+    ) -> JSONResponse:
+        """What keeping this chat's file in Knowledge would do (H2). Read only."""
+        current = await session(request, lane="mutation")
+        body = await _body(request, dto.DocumentKeepReviewRequest, 1024)
+        await readable_conversation(conversation_id)
+        validate = dispatch_validation(request, current)
+        security.bind_worker_validation(current, validate)
+        from row_bot.application.attachment_documents import read_keep_review
+        from row_bot.runtime.admissions import keyed_digest
+
+        value = await call(
+            lambda: read_keep_review(
+                conversation_id,
+                body.attachment_ref,
+                policy=processing_policy(current.id, conversation_id),
+                validate=validate,
+            )
+        )
+        view = {
+            **{
+                key: value[key]
+                for key in dto.DocumentKeepReview.model_fields
+                if key in value
+            },
+            **value["files"][0],
+            "review_id": None,
+        }
+        if value["state"] == "ready":
+            view["review_id"] = security.approval_nonce(
+                current,
+                "document-keep:" + conversation_id,
+                value["intent_digest"],
+                keyed_digest(value),
+            )
+        return await respond(request, dto.DocumentKeepReview, view)
+
+    @router.get("/conversations/{conversation_id}/documents/keep/commands/{command_id}")
+    async def document_keep_receipt(
+        conversation_id: str, command_id: UUID, request: Request
+    ) -> JSONResponse:
+        current = await session(request)
+        validate = dispatch_validation(request, current)
+        security.bind_worker_validation(current, validate)
+        from row_bot.application.attachment_documents import read_keep_command
+
+        value = await call(
+            lambda: read_keep_command(
+                command_id=str(command_id),
+                policy=processing_policy(current.id, conversation_id),
+                validate=validate,
+            )
+        )
+        return await respond(request, dto.DocumentKeepReceipt, value)
+
+    @router.post("/conversations/{conversation_id}/documents/keep/commands")
+    async def document_keep_command(
+        conversation_id: str, request: Request
+    ) -> JSONResponse:
+        current = await session(request, lane="mutation")
+        body = await _body(request, Command, 4096)
+        if (
+            body.type != "document.keep"
+            or body.payload.get("conversation_id") != conversation_id
+            or request.headers.get("idempotency-key") != str(body.command_id)
+        ):
+            raise ProtocolError("invalid_command", 422)
+        if str(body.client_session_id) != current.id:
+            raise ProtocolError("action_denied", 403)
+        validate = dispatch_validation(request, current)
+        security.bind_worker_validation(current, validate)
+        from row_bot.application.attachment_documents import execute_keep
+        from row_bot.runtime.admissions import keyed_digest, read_command_metadata
+
+        wire = body.model_dump(mode="json")
+
+        def validate_action(kind: str) -> None:
+            validate()
+            if kind != "document.keep":
+                raise ProtocolError("action_denied", 403)
+
+        def validate_review(original: dict, review: dict) -> None:
+            validate()
+            security.consume_nonce(
+                current,
+                "document-keep:" + conversation_id,
+                review["intent_digest"],
+                keyed_digest(review),
+                original["payload"]["review_id"],
+                original["command_id"],
+            )
+
+        def execute() -> dict:
+            jobs = None
+            if read_command_metadata(current.id, str(body.command_id)) is None:
+                jobs = document_service()
+                jobs.processing_policy_resolver = resolve_processing_policy
+            value = asyncio.run(
+                execute_keep(
+                    wire,
+                    service=jobs,
+                    key=str(body.command_id),
+                    policy=processing_policy(current.id, conversation_id),
+                    validate=validate,
+                    validate_action=validate_action,
+                    validate_review=validate_review,
+                )
+            )
+            if jobs is not None and value.get("processing") == "admitted":
+                from row_bot.document_jobs import ensure_document_supervisor
+
+                ensure_document_supervisor(jobs)
+            return value
+
+        return await respond(request, dto.DocumentKeepReceipt, await call(execute))
 
     @router.post("/documents/uploads/review")
     async def document_upload_review(request: Request) -> JSONResponse:

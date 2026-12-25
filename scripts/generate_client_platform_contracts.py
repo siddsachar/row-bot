@@ -64,6 +64,7 @@ MODELS = {name: getattr(schemas, name) for name in (
     "DocumentQueuePage", "DocumentControlReviewRequest", "DocumentControlReview", "DocumentControlReceipt",
     "DocumentUploadReviewRequest", "DocumentUploadReview", "DocumentUploadReceipt",
     "DocumentProcessingReviewRequest", "DocumentProcessingReview", "DocumentProcessingReceipt",
+    "DocumentKeepReviewRequest", "DocumentKeepReview", "DocumentKeepReceipt",
     "WikiStatus", "WikiArticlePage", "WikiArticle", "WikiReviewRequest", "WikiReview", "WikiReceipt", "WikiOpenFolderResult", "WikiCopies",
     "WikiKeptNoteDeleted",
     "ChannelPage", "ChannelActionRequest", "ChannelActionReview", "ChannelReceipt", "ChannelLink",
@@ -251,6 +252,8 @@ OPERATIONS = (
     ("get", "/recordings", None, "RecordingPage"),
     ("get", "/recordings/{recording_id}", None, "RecordingView"),
     ("post", "/recordings/{recording_id}/stop", None, "RecordingView"),
+    ("post", "/recordings/{recording_id}/save", None, "RecordingView"),
+    ("post", "/recordings/{recording_id}/reveal", None, "ArtifactExportRevealResult"),
     ("get", "/workspace-folders", None, "WorkspaceFolderPage"),
     ("get", "/conversations/{conversation_id}/sandbox", None, "SandboxStatusView"),
     ("post", "/conversations/{conversation_id}/sandbox/prepare", "SandboxStartPayload", "SandboxJobView"),
@@ -413,6 +416,9 @@ OPERATIONS = (
     ("get", "/documents/uploads/commands/{command_id}", None, "DocumentUploadReceipt"),
     ("post", "/documents/uploads/commands", "bytes", "DocumentUploadReceipt"),
     ("post", "/conversations/{conversation_id}/documents/processing/review", "DocumentProcessingReviewRequest", "DocumentProcessingReview"),
+    ("post", "/conversations/{conversation_id}/documents/keep/review", "DocumentKeepReviewRequest", "DocumentKeepReview"),
+    ("get", "/conversations/{conversation_id}/documents/keep/commands/{command_id}", None, "DocumentKeepReceipt"),
+    ("post", "/conversations/{conversation_id}/documents/keep/commands", "Command", "DocumentKeepReceipt"),
     ("get", "/conversations/{conversation_id}/documents/processing/commands/{command_id}", None, "DocumentProcessingReceipt"),
     ("post", "/conversations/{conversation_id}/documents/processing/commands", "Command", "DocumentProcessingReceipt"),
     ("get", "/settings/wiki", None, "WikiStatus"),
@@ -1249,6 +1255,12 @@ export const getRecording = (base: string, proof: SessionProof, recording: strin
 /** Stop a recording; its video is saved to its conversation's files. It needs no approval. */
 export const stopRecording = (base: string, proof: SessionProof, recording: string, signal?: AbortSignal): Promise<RecordingView> =>
   jsonRequest(base, `/recordings/${id(recording)}/stop`, 'RecordingView', proof, 'POST', undefined, undefined, signal);
+/** Try again to save a recording whose video couldn't be saved to its chat and was kept. */
+export const saveRecording = (base: string, proof: SessionProof, recording: string, signal?: AbortSignal): Promise<RecordingView> =>
+  jsonRequest(base, `/recordings/${id(recording)}/save`, 'RecordingView', proof, 'POST', undefined, undefined, signal);
+/** Show a kept recording in its folder, on Row-Bot's own computer only. */
+export const revealRecording = (base: string, proof: SessionProof, recording: string, signal?: AbortSignal): Promise<ArtifactExportRevealResult> =>
+  jsonRequest(base, `/recordings/${id(recording)}/reveal`, 'ArtifactExportRevealResult', proof, 'POST', undefined, undefined, signal);
 /** The folders in one folder of the Developer workspace root (F19): folders only, checked against the root. */
 export const getWorkspaceFolders = (base: string, proof: SessionProof, path = '', signal?: AbortSignal): Promise<WorkspaceFolderPage> =>
   jsonRequest(base, '/workspace-folders' + query({path: path || undefined}), 'WorkspaceFolderPage', proof, 'GET', undefined, undefined, signal);
@@ -2179,6 +2191,12 @@ export const executeDocumentProcessing = (base: string, proof: SessionProof, con
   jsonRequest(base, `/conversations/${id(conversation)}/documents/processing/commands`, 'DocumentProcessingReceipt', proof, 'POST', validateWire('Command', body), body.command_id, signal);
 export const getDocumentProcessingReceipt = (base: string, proof: SessionProof, conversation: string, command: string, signal?: AbortSignal): Promise<DocumentProcessingReceipt> =>
   jsonRequest(base, `/conversations/${id(conversation)}/documents/processing/commands/${id(command)}`, 'DocumentProcessingReceipt', proof, 'GET', undefined, undefined, signal);
+export const reviewDocumentKeep = (base: string, proof: SessionProof, conversation: string, body: DocumentKeepReviewRequest, signal?: AbortSignal): Promise<DocumentKeepReview> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/documents/keep/review`, 'DocumentKeepReview', proof, 'POST', validateWire('DocumentKeepReviewRequest', body), undefined, signal);
+export const executeDocumentKeep = (base: string, proof: SessionProof, conversation: string, body: Command, signal?: AbortSignal): Promise<DocumentKeepReceipt> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/documents/keep/commands`, 'DocumentKeepReceipt', proof, 'POST', validateWire('Command', body), body.command_id, signal);
+export const getDocumentKeepReceipt = (base: string, proof: SessionProof, conversation: string, command: string, signal?: AbortSignal): Promise<DocumentKeepReceipt> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/documents/keep/commands/${id(command)}`, 'DocumentKeepReceipt', proof, 'GET', undefined, undefined, signal);
 export async function uploadDocuments(base: string, proof: SessionProof, command: Command, files: readonly File[], signal?: AbortSignal): Promise<DocumentUploadReceipt> {
   validateWire('Command', command);
   if (command.type !== 'document.upload') throw new Error('invalid_command');

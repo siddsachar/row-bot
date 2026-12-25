@@ -4,7 +4,7 @@ Recordings: every one listed (running ones first), one read live, Stop for any o
 approval; the finished video is saved to the conversation's files. A recording also stops when
 its conversation is deleted and when Row-Bot quits, and one a crash cut short is marked on the
 next start. Local addresses: a conversation's grants listed, and Remove. Nothing records here:
-the capture is a fake that "writes" a tiny MP4.
+the capture is a fake that "writes" a tiny MP4. A video that couldn't be saved: test_kept_recordings.py.
 """
 
 from __future__ import annotations
@@ -137,7 +137,7 @@ def test_one_screen_recording_at_a_time(service, data):  # noqa: F811
     _start(other, "browser")  # A browser recording isn't the screen.
 
 
-def test_a_recording_cut_short_by_a_crash_is_marked_and_its_files_go(service, data, monkeypatch):  # noqa: F811
+def test_a_recording_cut_short_before_it_had_a_video_is_marked_and_its_other_files_go(service, data, monkeypatch):  # noqa: F811
     from row_bot import threads
 
     chat = threads.create_thread("Demo", seed_default_skills=False)

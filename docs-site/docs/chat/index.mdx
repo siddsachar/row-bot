@@ -106,7 +106,7 @@ If you ask for something none of your apps can do, Row-Bot can suggest apps from
 
 - **Details** opens the app's page in Settings › Apps.
 - **Connect** (or **Sign in**, **Set up** or whatever the app needs next) opens the same **Connect _app_** sheet and setup as Settings › Apps, right in the chat, ending with **Here's what _app_ can do** and **Allow**. For an app built into Row-Bot, **Set up** opens its own settings instead.
-- An app you added but turned off offers **Turn on** instead of connecting it again. An app set to look things up only offers **Allow changes** when the work is a change.
+- An app you added but turned off offers **Turn on** instead of connecting it again. An app that wasn't connected to do the work, such as one that only looks things up, offers **Allow more**, and says what it can't do yet. If it needs a new sign-in for that, you sign in again there.
 - When the app is ready, its row offers **Continue**. That sends "It's connected now. Please continue with my request." as your next message.
 
 Suggesting is all Row-Bot does on its own: it looks only in the local catalog, and never installs or connects anything, agrees for you, or asks for keys in the chat. If no app fits, it says so and doesn't point you to websites or downloads.
@@ -226,6 +226,13 @@ A chat can wait for something and carry on by itself when it happens: a backgrou
 Attach files with **+ › Attach file**, by dropping them on the conversation, or by pasting. Each file shows as a small tile above the text: pictures show a preview, other files their type, name and size. Tiles show upload progress and offer **Retry** if an upload fails. You can keep adding files while others upload; **Send** waits for them. Click a tile to preview it, or × to remove it.
 
 Row-Bot reads pictures, PDFs, Word documents (.docx), EPUB books, web pages, text and code files, and tables (.csv, .tsv, .xlsx, .xls, .json, .jsonl), up to 200 MB each. Older Word files (.doc) can't be read: save them as .docx first. A file's text goes into the message, up to about a third of what the model can take in. A longer file is cut at a whole page, line, paragraph or section, and its tile says how much the model sees, such as **Sees 1–15 of 310 pages**. Row-Bot is told what's missing and reads the rest of the file when a question needs it.
+
+To use a document in every chat, choose **Keep in Knowledge** (the books icon) on its tile, on the message you sent it with, or on its row in **Library › Media › Uploads**. It works for PDFs, Word documents (.docx), EPUB books, web pages, and text and Markdown files. Row-Bot first shows which model would read it, where that model runs, and about how many reads it takes. Nothing starts until you choose:
+
+- **Read all** reads every page, writes a summary you can check, and remembers what it learns.
+- **Only make it searchable** lets any chat find passages in it. No model reads it, and there is no summary.
+
+Row-Bot keeps its own copy, so nothing is uploaded again and deleting the chat doesn't remove it. A file that is already there says **Already in Knowledge** and links to its page. See [Knowledge](/docs/knowledge).
 
 ## Context And Usage
 

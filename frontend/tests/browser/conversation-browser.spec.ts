@@ -367,3 +367,37 @@ test('a running recording with no card in the chat shows at its foot, with Stop 
   await stop.click();
   await expect(row).toHaveCount(0);
 });
+
+test("a recording whose video couldn't be saved says where it is, and is saved when asked again (5.6)", async ({
+  page,
+}, info) => {
+  await page.setViewportSize(DESKTOP);
+  await newConversation(page);
+  await send(page, 's3 unsaved browser recording fixture');
+
+  await expect(
+    page.getByText("I've gone through the sign-up flow."),
+  ).toBeVisible();
+  const card = page.getByRole('group', { name: /^Browser recording: / });
+  await expect(card).toHaveAccessibleName(
+    "Browser recording: The video couldn't be saved.",
+  );
+  await expect(
+    card.getByText(/^It's kept on this computer, in /),
+  ).toBeVisible();
+  await expect(
+    card.getByRole('button', { name: 'Show in folder' }),
+  ).toBeVisible();
+  await closeBrowserPane(page);
+  await everywhere(page, info, 'recording-kept', () =>
+    card.scrollIntoViewIfNeeded(),
+  );
+
+  // Kept through a reload; once there's room, saved to the chat as any recording.
+  await page.reload();
+  await card.getByRole('button', { name: 'Try saving again' }).click();
+  await expect(card.getByText(/^It's kept on/)).toHaveCount(0);
+  const working = page.getByText('1 working file', { exact: true });
+  await working.click();
+  await expect(card.locator('video')).toBeVisible();
+});

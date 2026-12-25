@@ -1,5 +1,7 @@
 """Actual temporary MCP Test ownership, saved catalogs and no retest on acceptance."""
+import asyncio
 import json
+import threading
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -84,6 +86,34 @@ def execute(request, **callbacks):
     return controls.execute_mcp_catalog_command(owner_id=callbacks.get("owner_id", "synthetic-owner"),
         key=request["command_id"], command=request, validate=callbacks.get("validate", lambda: None),
         validate_review=callbacks.get("validate_review", lambda _: None))
+
+
+def test_a_check_that_ends_while_it_is_looked_at_is_never_called_unconfirmed(owner, monkeypatch):
+    """Between reading its record and asking whether it still runs, a check can end: that is an answer, not a doubt."""
+    answer, listed, asked = threading.Event(), owner.runtime._list_pages, lifecycle._in_flight
+
+    async def slowly(*args):
+        while not answer.is_set():
+            await asyncio.sleep(0.01)
+        return await listed(*args)
+    monkeypatch.setattr(owner.runtime, "_list_pages", slowly)
+    request = test_request()
+    started = lifecycle.execute_mcp_runtime_command(owner_id="synthetic-owner", key=request["command_id"], command=request,
+        validate=lambda: None, validate_review=lambda _: None, observe_seconds=0)
+    assert started["status"] == "partial"
+    check = next(iter(owner.runtime._servers.values()))
+
+    def ends_first(*args):
+        answer.set()
+        assert check._finished.wait(10)
+        return asked(*args)
+
+    def look():
+        return lifecycle.reconcile_mcp_runtime_operation(owner_id="synthetic-owner", command_id=request["command_id"],
+                                                         validate=lambda: None)
+    assert (look()["settled"], look()["running"]) == (False, True)
+    monkeypatch.setattr(lifecycle, "_in_flight", ends_first)
+    assert look()["settled"] and len(tools(request)) == 3 and owner.calls.count("connect") == 1
 
 
 def test_actual_test_metadata_survives_cleanup_and_explicit_acceptance_never_retests(owner, monkeypatch):

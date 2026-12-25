@@ -34,6 +34,7 @@ from typing import Any
 
 from row_bot.editors.catalog import SERVER_NAME, Editor
 from row_bot.editors.store import EditorError
+from row_bot.new_files import write_new
 
 logger = logging.getLogger(__name__)
 
@@ -305,8 +306,10 @@ def write(editor: Editor, fingerprint: str) -> dict[str, Any]:
     backup = None
     path.parent.mkdir(parents=True, exist_ok=True)
     if data is not None:
-        backup = path.with_name(path.name + BACKUP_SUFFIX + datetime.now().strftime("%Y%m%d-%H%M%S"))
-        shutil.copy2(path, backup)
+        # A new file each time: the first copy is the person's own file, from before Row-Bot changed it.
+        backup = write_new(path.parent, path.name + BACKUP_SUFFIX + datetime.now().strftime("%Y%m%d-%H%M%S"), data,
+                           mode=0o600)
+        shutil.copystat(path, backup)
     handle, temporary = tempfile.mkstemp(prefix=path.name + ".", suffix=".row-bot.tmp", dir=path.parent)
     try:
         with os.fdopen(handle, "wb") as stream:

@@ -109,12 +109,71 @@ def test_review_reads_canonical_conversation_selection_and_constructs_no_provide
         batch, _ = uploaded(client, headers)
         review, _ = reviewed(client, headers, identifier, batch)
         assert review["conversation_id"] == identifier
-        assert review["chat"]["model_ref"] == "model:openai:gpt-4o"
+        assert review["chat"] == {"provider_id": "openai", "model_ref": "model:openai:gpt-4o",
+                                  "execution_location": "cloud"}
         assert review["knowledge_projection_scope"] == "saved_knowledge"
         assert review["provider_work"] and review["embedding"]["execution_location"] == "remote"
         assert providers["factory"] == providers["start"] == []
         assert queue.service.get_batch(batch).status == "paused"
         assert "synthetic-processing-credential" not in str(review)
+
+
+@pytest.fixture
+def reader(monkeypatch, tmp_path, providers):
+    """A model of the person's own at an address, with search on this computer; nothing may be asked over the network."""
+    from row_bot import embedding_providers, models
+    from row_bot.providers import custom
+    providers["config"].update(provider="local")
+    monkeypatch.setattr(embedding_providers, "_cached_snapshot", lambda _model: tmp_path)
+    monkeypatch.setattr(models, "_ollama_http_json", lambda *a, **kw: pytest.fail("Ollama was asked"))
+    monkeypatch.setattr(models, "list_local_models", lambda *a, **kw: pytest.fail("Ollama was asked"))
+
+    def use(kind, address):
+        if kind == "ollama":
+            monkeypatch.setenv("OLLAMA_HOST", address)
+            return "model:ollama:qwen3.8:27b"
+        monkeypatch.setenv("OLLAMA_HOST", "127.0.0.1")
+        custom.save_custom_endpoint({"id": "rack", "name": "Rack server", "base_url": address,
+                                     "execution_location": kind, "auth_required": False,
+                                     "manual_models": ["qwen3.8"]})
+        return f"model:{custom.custom_provider_id('rack')}:qwen3.8"
+    return use
+
+
+@pytest.mark.parametrize("kind, address, named", [
+    ("local", "http://nas.local:8000/v1", "Rack server"),  # Marked private: another computer all the same.
+    ("local", "http://192.168.1.20:8000/v1", "Rack server"),
+    ("remote", "https://models.example/v1", "Rack server"),
+    ("remote", "http://127.0.0.1:8000/v1", "Rack server"),  # Here, but the person says it passes on.
+    ("ollama", "192.168.1.30", None),
+])
+def test_nothing_goes_to_another_computer_before_start_reading(service, queue, providers, reader, kind, address, named):
+    identifier = conversation(model=reader(kind, address))
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        batch, _ = uploaded(client, headers)
+        review, command = reviewed(client, headers, identifier, batch)
+        # "local" is what starts reading by itself after Add and read (KnowledgeDocuments.start.test.tsx).
+        assert review["chat"]["execution_location"] == "remote" and review["embedding"]["execution_location"] == "local"
+        assert named is None or review["chat"]["connection"] == named
+        assert address not in str(review)
+        # Added and looked at: no worker takes it, and no model is even set up.
+        assert queue.service.get_batch(batch).status == "paused"
+        assert queue.service.claim_next("worker") is None
+        assert providers["factory"] == providers["chat"] == providers["embed"] == providers["start"] == []
+        # Start reading.
+        assert send(client, headers, identifier, command).json()["processing"] == "admitted"
+        assert queue.service.claim_next("worker").batch_id == batch
+
+
+@pytest.mark.parametrize("kind, address", [("local", "http://127.0.0.1:8000/v1"), ("ollama", "127.0.0.1")])
+def test_a_model_on_this_computer_may_start_by_itself(service, queue, providers, reader, kind, address):
+    identifier = conversation(model=reader(kind, address))
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        batch, _ = uploaded(client, headers)
+        review, _ = reviewed(client, headers, identifier, batch)
+        assert review["chat"]["execution_location"] == review["embedding"]["execution_location"] == "local"
 
 
 def test_saved_default_is_used_only_when_conversation_has_no_override(service, queue, providers):
