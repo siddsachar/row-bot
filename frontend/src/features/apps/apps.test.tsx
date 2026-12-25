@@ -1186,6 +1186,33 @@ it('shows the recovery banner for an unfinished change, and Retry continues the 
   );
 });
 
+it.each([
+  [['Node.js', 'an npm package'], 'Downloads Node.js and an npm package.'],
+  [
+    ['a Python package, and Python 3.12 the first time (about 25 MB)'],
+    'Downloads a Python package, and Python 3.12 the first time (about 25 MB).',
+  ],
+])(
+  'says what setting up downloads as one sentence',
+  async (downloads, said) => {
+    show('/settings/apps/item?id=mcp%3Acurated%3Aredis-mcp', {
+      integrationDetail: vi.fn(async () => detail()),
+      reviewInstallPlan: vi.fn(async () =>
+        plan({
+          consent: {
+            ...plan({}).consent,
+            destinations: [],
+            runs_locally: true,
+            downloads,
+          },
+        }),
+      ),
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
+    expect(await screen.findByText(said)).toBeVisible();
+  },
+);
+
 it('removes only with a danger confirmation, and cleanup is part of what is agreed', async () => {
   const installed = entry({
     id: 'mcp:abc',
