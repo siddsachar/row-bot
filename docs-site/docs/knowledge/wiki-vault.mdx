@@ -43,7 +43,9 @@ The dialog names all of these before you confirm. **Settings › Memory & docume
 
 ## When You Remove a Document
 
-Row-Bot moves the vault's copy of the document to `raw/.row-bot-retired` and deletes it after 30 days, also while the vault is off. **Delete the copy now** in [Settings › Storage › Document copies](/docs/settings/storage#removed-documents) does it sooner.
+Row-Bot moves the vault's copy of the document to `raw/.row-bot-retired` and deletes it after 30 days, also while the vault is off. **Delete the copy now** in [Settings › Storage › Document copies](/docs/settings/storage#removed-documents) does it sooner. For a document you removed before version 5.6, the 30 days start when you update.
+
+Only that copy goes, and only while it is exactly the file you added. Your own notes and files are never deleted this way, in `raw/.row-bot-retired` or anywhere else in the vault.
 
 - **A copy you edited stays.** It is yours, and Row-Bot says where it is if you choose **Delete the copy now**.
 - **A vault folder that isn't connected** keeps its copy until it is back. Row-Bot then deletes it there too.
