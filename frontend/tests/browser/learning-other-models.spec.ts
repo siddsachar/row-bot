@@ -1,6 +1,6 @@
 import type { Locator, Page, TestInfo } from '@playwright/test';
 import { accessibility, assertNoOverflow, expect, test } from './evidence';
-import { fixtureHeaders } from './surface-helpers';
+import { fixtureHeaders, trainWithoutDownload } from './surface-helpers';
 
 // Learning (preview), C1 Part 4 (O138): any open model. Settings › Starting model has Recommended (the certified
 // models), then Other models: any chat model on Hugging Face, offered only after an automatic check on this
@@ -85,12 +85,7 @@ async function onLearning(page: Page, engine = true) {
   await page.goto('/app-v2/settings/learning');
   // Learning is on by default (O195): training a personal model is the person's own
   // step, and turning it on asks to download.
-  await page.getByRole('switch', { name: 'Train during quiet hours' }).click();
-  await page
-    .getByRole('dialog', { name: /^Download the training engine/ })
-    .getByRole('button', { name: 'Not now', exact: true })
-    .click();
-  await expect(notice(page, 'Not downloading for now.')).toBeVisible();
+  await trainWithoutDownload(page);
   if (engine) await l2b(page, 'state', 'installed');
   await models(page, 'models');
 }
