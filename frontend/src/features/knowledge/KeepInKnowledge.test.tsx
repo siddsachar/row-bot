@@ -99,12 +99,35 @@ it('says where a cloud model takes the document', async () => {
       model_ref: 'model:openai:gpt-4o',
       execution_location: 'cloud',
     },
+  });
+  show();
+  expect(
+    await screen.findByText(/reads with gpt-4o in the cloud\./),
+  ).toHaveTextContent(
+    /Reading it all sends the document to OpenAI, and may cost money\.$/,
+  );
+  expect(screen.getByText(/lets any chat find passages/)).not.toHaveTextContent(
+    /OpenAI/,
+  );
+  // Search runs here, so only searchable keeps it here.
+  expect(screen.queryByText(/^Either way/)).not.toBeInTheDocument();
+});
+
+it('says a cloud search model gets the text whichever way it is kept', async () => {
+  mock.reviewDocumentKeep.mockResolvedValue({
+    ...review,
     embedding: { provider: 'openai', execution_location: 'remote' },
   });
   show();
   expect(
-    await screen.findByText(/reads with gpt-4o in the cloud\..*may cost money/),
-  ).toHaveTextContent(/Making it searchable sends its text to/);
+    await screen.findByText(
+      'Either way, its text goes to OpenAI to make it searchable.',
+    ),
+  ).toBeVisible();
+  // The reader is here: nothing says that reading sends it anywhere.
+  expect(
+    screen.getByText(/reads with qwen3.8:27b on this computer\./),
+  ).not.toHaveTextContent(/sends|OpenAI/);
 });
 
 it("names the person's own server, and never calls it the cloud or paid", async () => {

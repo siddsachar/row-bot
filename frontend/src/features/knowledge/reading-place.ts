@@ -28,6 +28,19 @@ export function whereItReads(reader: ReadingModel) {
   }
 }
 
+/**
+ * Who gets a document's text to make it searchable, or nothing when that runs
+ * here. It goes there however the document is kept, read by a model or not.
+ */
+export function whoMakesItSearchable(embedding: {
+  provider: string;
+  execution_location: string;
+}) {
+  return embedding.execution_location === 'local'
+    ? ''
+    : humanizeToken(embedding.provider);
+}
+
 /** Who gets the document when it is read, or nothing when it stays here. */
 export function whoGetsIt(reader: ReadingModel) {
   if (reader.execution_location === 'local') return '';

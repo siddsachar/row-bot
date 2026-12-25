@@ -129,9 +129,9 @@ def reader(monkeypatch, tmp_path, providers):
     monkeypatch.setattr(models, "list_local_models", lambda *a, **kw: pytest.fail("Ollama was asked"))
 
     def use(kind, address):
-        if kind == "ollama":
+        if kind.startswith("ollama"):
             monkeypatch.setenv("OLLAMA_HOST", address)
-            return "model:ollama:qwen3.8:27b"
+            return "model:ollama:qwen3.8:" + ("397b-cloud" if kind == "ollama cloud" else "27b")
         monkeypatch.setenv("OLLAMA_HOST", "127.0.0.1")
         custom.save_custom_endpoint({"id": "rack", "name": "Rack server", "base_url": address,
                                      "execution_location": kind, "auth_required": False,
@@ -146,6 +146,7 @@ def reader(monkeypatch, tmp_path, providers):
     ("remote", "https://models.example/v1", "Rack server"),
     ("remote", "http://127.0.0.1:8000/v1", "Rack server"),  # Here, but the person says it passes on.
     ("ollama", "192.168.1.30", None),
+    ("ollama cloud", "127.0.0.1", None),  # Ollama is here, but it passes this model on to its cloud.
 ])
 def test_nothing_goes_to_another_computer_before_start_reading(service, queue, providers, reader, kind, address, named):
     identifier = conversation(model=reader(kind, address))
@@ -154,7 +155,8 @@ def test_nothing_goes_to_another_computer_before_start_reading(service, queue, p
         batch, _ = uploaded(client, headers)
         review, command = reviewed(client, headers, identifier, batch)
         # "local" is what starts reading by itself after Add and read (KnowledgeDocuments.start.test.tsx).
-        assert review["chat"]["execution_location"] == "remote" and review["embedding"]["execution_location"] == "local"
+        where = "cloud" if kind == "ollama cloud" else "remote"
+        assert review["chat"]["execution_location"] == where and review["embedding"]["execution_location"] == "local"
         assert named is None or review["chat"]["connection"] == named
         assert address not in str(review)
         # Added and looked at: no worker takes it, and no model is even set up.
