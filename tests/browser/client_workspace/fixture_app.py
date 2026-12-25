@@ -5684,14 +5684,20 @@ _KB2_MEMORIES = (
     ("preference", "Prefers seed catalogues", "Likes paper catalogues to plan with.", False, False),
     ("person", "Ana Ruiz", "Runs the allotment society.", False, True),
 )
+_KB2_DOCUMENT_PROJECTS: list = []  # The real read of documents' projects, while "unreadable" stands in for it.
 
 
 @app.post("/__kb2_fixture/knowledge/{state}")
 def kb2_knowledge(state: str, x_fixture_token: str = Header(default="")) -> dict:
+    """The state "unreadable" is "seeded" with a document's memory as well, while nobody can read which projects documents are
+    in: the server leaves it out of every project. Any other state ends that."""
     predecessor._authorize(x_fixture_token)
-    if state not in {"seeded", "removed"}:
+    if state not in {"seeded", "unreadable", "removed"}:
         raise HTTPException(status_code=422, detail="Unknown knowledge state")
     from row_bot import chat_projects
+
+    if _KB2_DOCUMENT_PROJECTS:
+        chat_projects.document_projects = _KB2_DOCUMENT_PROJECTS.pop()
     from row_bot import knowledge_graph as kg
     from row_bot.project_memory import KEY
 
@@ -5709,6 +5715,16 @@ def kb2_knowledge(state: str, x_fixture_token: str = Header(default="")) -> dict
             properties |= {"status": "needs_review", "review_reason": "Two chats named a different organiser."}
         kg.save_entity(kind, subject, description, source="manual", entity_id=f"kb2-{index}",
                        properties=properties)
+    if state == "unreadable":
+        import sqlite3
+
+        kg.save_entity("fact", "Shed key", "On the hook by the door.", source="document:kb2", entity_id="kb2-document")
+
+        def locked():
+            raise sqlite3.OperationalError("database is locked")
+
+        _KB2_DOCUMENT_PROJECTS.append(chat_projects.document_projects)
+        chat_projects.document_projects = locked
     return {"state": state, "project_id": project["id"]}
 
 
