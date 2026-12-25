@@ -867,9 +867,12 @@ function accessChoices(plan: InstallPlan, name: string, spends: string[]) {
             sentence(
               some(makes ? [...ticked, ...onlyReads] : reads, 'and', 'more'),
             ) || 'Reads and searches.',
-            cannot.length
-              ? `It can’t ${some(cannot, 'or', 'make other changes')}.`
-              : '',
+            // With no permission just for reading, the sign-in asks for them all: what the app lets it do is no limit.
+            !onlyReads.length
+              ? `${name}’s sign-in can’t be for reading only, so Row-Bot keeps changes off.`
+              : cannot.length
+                ? `It can’t ${some(cannot, 'or', 'make other changes')}.`
+                : '',
           ]
             .filter(Boolean)
             .join(' ')
@@ -921,8 +924,13 @@ function SignInAsks({
 }) {
   if (!permissions.length) return null;
   const paid = permissions.filter((item) => item.kind === 'spends');
+  const reading = permissions.some((item) => item.kind === 'reads');
   const asked = permissions.filter(
-    (item) => !readOnly || item.kind === 'reads' || spends.includes(item.name),
+    (item) =>
+      !readOnly ||
+      !reading ||
+      item.kind === 'reads' ||
+      spends.includes(item.name),
   );
   return (
     <>

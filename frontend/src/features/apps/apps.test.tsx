@@ -948,6 +948,40 @@ it.each([
   },
 );
 
+it('never says an app can’t do what the only permission it has covers', async () => {
+  const reviewed = plan();
+  const controller = {
+    integrationDetail: vi.fn(async () => detail()),
+    reviewInstallPlan: vi.fn(async () => ({
+      ...reviewed,
+      consent: {
+        ...reviewed.consent,
+        permissions: [
+          {
+            name: 'mcp',
+            label: 'Use Notion tools as you',
+            kind: 'changes' as const,
+          },
+        ],
+      },
+    })),
+  };
+  show('/settings/apps/item?id=mcp%3Acurated%3Anotion', controller);
+  fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
+  const consent = await screen.findByRole('dialog', { name: 'Connect Notion' });
+  const [look, make] = within(consent).getAllByRole('radio');
+  expect(look.closest('label')).toHaveTextContent(
+    'Look things upReads and searches. Notion’s sign-in can’t be for reading only, so Row-Bot keeps changes off.',
+  );
+  // Whichever they choose, that permission is what Row-Bot asks for, and it stays named as one that makes changes.
+  for (const choice of [look, make]) {
+    fireEvent.click(choice);
+    expect(
+      within(consent).getByText('Use Notion tools as you').closest('li'),
+    ).toHaveTextContent('Makes changes');
+  }
+});
+
 it.each([
   ['off', 'Read access only.'],
   ['ask', 'Read access and your credits only.'],
