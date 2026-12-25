@@ -8,7 +8,12 @@ import { Button, ErrorState, Hint } from '../../ui/primitives';
 import ErrorFix from '../shell/ErrorFix';
 import type { DocumentQueuePage } from './DocumentJobs';
 import { finishedBatch } from './document-words';
-import { whereItReads, whoGetsIt, type ReadingModel } from './reading-place';
+import {
+  whereItReads,
+  whoGetsIt,
+  whoMakesItSearchable,
+  type ReadingModel,
+} from './reading-place';
 
 /**
  * The processing scope Settings › Documents uses instead of a conversation:
@@ -365,18 +370,26 @@ function readerWords(chat: DocumentProcessingReview['chat']) {
     words.push(humanizeToken(chat.provider_id));
   return [...words, whereItReads(chat)].filter(Boolean).join(' · ');
 }
-/** Who gets the documents before anything is sent: names, never "the cloud" for the person's own server. */
-function leavingWords({ chat, embedding }: DocumentProcessingReview) {
-  const names = new Set([
-    whoGetsIt(chat),
-    embedding.execution_location === 'local'
-      ? ''
-      : humanizeToken(embedding.provider),
-  ]);
-  names.delete('');
-  return names.size
-    ? `Processing sends the content of these documents to ${[...names].join(' and ')}.`
+/**
+ * Who gets the documents before anything is sent, for each way to go on: names,
+ * never "the cloud" for the person's own server.
+ */
+function leavingWords({ chat, embedding, depth }: DocumentProcessingReview) {
+  const reader = depth === 'search' ? '' : whoGetsIt(chat);
+  const searchable = whoMakesItSearchable(embedding);
+  const lines = [];
+  if (reader) lines.push(`Reading them sends their content to ${reader}.`);
+  if (searchable)
+    lines.push(
+      `${depth === 'search' ? 'Their' : 'Either way, their'} text goes to ${searchable} to make them searchable.`,
+    );
+  return lines.length
+    ? lines.join(' ')
     : `Everything runs ${currentPlace().on}.`;
+}
+function searchOnlyWords({ embedding }: DocumentProcessingReview) {
+  const searchable = whoMakesItSearchable(embedding);
+  return `Any chat can then find passages in them. No model reads them, and there is no summary.${searchable && ` Their text still goes to ${searchable}.`}`;
 }
 function modelName(ref: string) {
   return ref.replace(/^model:[^:]+:/, '');
@@ -474,9 +487,11 @@ export function DocumentProcessingPanel({
       )}
       {state.review && (
         <div>
-          <p title={state.review.chat.model_ref}>
-            Chat model: {readerWords(state.review.chat)}
-          </p>
+          {state.review.depth !== 'search' && (
+            <p title={state.review.chat.model_ref}>
+              Chat model: {readerWords(state.review.chat)}
+            </p>
+          )}
           <p>
             Embeddings: {humanizeToken(state.review.embedding.provider)} ·{' '}
             {state.review.embedding.execution_location === 'local'
@@ -500,7 +515,7 @@ export function DocumentProcessingPanel({
         </Button>
       )}
       {!state.original && state.review && (
-        <Hint label="Any chat can then find passages in them. No model reads them, and there is no summary.">
+        <Hint label={searchOnlyWords(state.review)}>
           <Button
             disabled={state.busy}
             onClick={() => invoke(() => owner.startSearchOnly())}
