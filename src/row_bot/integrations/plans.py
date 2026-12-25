@@ -148,7 +148,7 @@ def _mcp_steps(row: dict, cfg: dict, intent: str) -> tuple[list[dict], dict, dic
     requirements = facts._requirements(cfg)
     setup = facts.mcp_setup({"requirements": requirements}, cfg)
     codes = {b["code"] for b in row.get("blockers", [])}
-    signed_in = setup["credential_configured"] and "expired" not in codes
+    signed_in = setup["credential_configured"] and not codes & {"expired", "key_refused"}
     hosted = cfg.get("transport", "stdio") != "stdio"
     app = apps.match(facts._mcp_refs(cfg))
     steps = [_step("consent", title="Before you connect")]
@@ -215,7 +215,8 @@ def _mcp_steps(row: dict, cfg: dict, intent: str) -> tuple[list[dict], dict, dic
                            sign_in={"method": method, "authorization_url": None}))
     installed = row["lifecycle"] != "available"
     accepted = setup["catalog_accepted"] and "tools_not_accepted" not in codes
-    retest = bool(codes & {"connection_failed", "tools_changed", "expired", "tools_not_accepted", "sign_in_required", "key_required"})
+    retest = bool(codes & {"connection_failed", "tools_changed", "expired", "key_refused", "tools_not_accepted",
+                           "sign_in_required", "key_required"})
     checked = installed and accepted and not (intent == "fix" and retest)
     steps.append(_step("test", "done" if checked or intent == "access" else "pending", "Check the connection"))
     steps.append(_step("access", "done" if checked and intent != "access" else "pending", f"Choose what {name} can do",
@@ -1552,9 +1553,11 @@ def _connection_failed(record: dict) -> PlanError:
                          "for an update.", log)
     name = _saved(record["target"], record["server_id"])[0]
     if runtime is not None and name and runtime.get_passive_server_statuses((name,)).get(name, {}).get("sign_in_failed"):
-        way = "sign-in" if any(s["type"] == "sign_in" for s in record["steps"]) else "key"
-        return PlanError("mcp_connection_failed", f"{record['name']} didn't accept the {way}. Check it and what it may "
-                         "reach, then remove the app and connect it again.")
+        if any(s["type"] == "sign_in" for s in record["steps"]):
+            return PlanError("mcp_connection_failed", f"{record['name']} didn't accept the sign-in. Close this, then sign "
+                             "in again.")
+        return PlanError("mcp_connection_failed", f"{record['name']} didn't accept the key. Check it and what it may "
+                         "reach, then close this and add it again.")
     return PlanError("mcp_connection_failed", "It didn't start. What it wrote last is below." if log else "", log)
 
 
