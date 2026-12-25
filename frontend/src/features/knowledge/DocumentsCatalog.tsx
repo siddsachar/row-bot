@@ -70,6 +70,9 @@ export function documentState(item: DocumentSummary) {
   if (waitsForSearchModel(item)) return 'Waiting for the search model';
   // Its name is all those versions kept, so there is no reading state to show.
   if (item.id.startsWith('legacy:')) return 'Added before 4.6.0';
+  // Clear finished took its upload; its record says when it was read in full.
+  if (item.record_state === 'record_only' && item.updated_at)
+    return statuses.completed;
   const counted = (
     label: string,
     current: number | null,
@@ -111,7 +114,7 @@ function progress(label: string, current: number | null, total: number | null) {
 }
 
 /** The open projects whose chats search a document (5.6 P4): one quiet line, each a link. */
-function DocumentProjects({
+export function DocumentProjects({
   projects,
 }: {
   projects: NonNullable<DocumentSummary['projects']>;
@@ -153,6 +156,7 @@ export default function DocumentsCatalog({
   changes,
   onRemove,
   onRetry,
+  pageOf,
   searchModel,
   onLoaded,
 }: {
@@ -166,6 +170,8 @@ export default function DocumentsCatalog({
   ) => void;
   /** Read a document that couldn't be read again (its job's reviewed retry). */
   onRetry?: (item: DocumentSummary) => void;
+  /** The address of a document's own page (C2): its name links there. */
+  pageOf?: (item: DocumentSummary) => string;
   /** Where to get the search model, for documents waiting for it. */
   searchModel?: ReactNode;
   /** Each first page read, unfiltered or not: the view's empty state follows it. */
@@ -268,105 +274,120 @@ export default function DocumentsCatalog({
                 <span className="settings-row-icon" data-tone="1" aria-hidden>
                   <FileText size={16} aria-hidden />
                 </span>
-                <details>
-                  <summary>
+                <div className="settings-document-body">
+                  {pageOf && !listOnlyDocument(item) ? (
+                    <AppLink
+                      className="settings-document-name"
+                      to={pageOf(item)}
+                    >
+                      {item.name}
+                    </AppLink>
+                  ) : (
                     <span className="settings-document-name">{item.name}</span>
-                    <span
-                      className="status-indicator"
-                      data-tone={
-                        removed || item.waiting
-                          ? undefined
-                          : waitsForModel
-                            ? 'warning'
-                            : statusTones[item.status]
+                  )}
+                  <details>
+                    <summary>
+                      <span
+                        className="status-indicator"
+                        data-tone={
+                          removed || item.waiting
+                            ? undefined
+                            : waitsForModel
+                              ? 'warning'
+                              : statusTones[item.status]
+                        }
+                      >
+                        <span
+                          className="status-indicator-dot"
+                          data-pulse={
+                            working.has(item.status) && !item.waiting
+                              ? 'true'
+                              : undefined
+                          }
+                          aria-hidden
+                        />
+                        <span>{documentState(item)}</span>
+                      </span>
+                      {item.updated_at ? (
+                        <small>
+                          <time
+                            dateTime={item.updated_at}
+                            title={absoluteTime(item.updated_at)}
+                          >
+                            {relativeTime(item.updated_at)}
+                          </time>
+                        </small>
+                      ) : null}
+                      {failure && (
+                        <span className="settings-document-reason">
+                          {failure}
+                        </span>
+                      )}
+                      {waitsForModel && (
+                        <span className="settings-document-reason">
+                          Row-Bot needs its search model to read this. Get it,
+                          then press Retry.
+                        </span>
+                      )}
+                    </summary>
+                    <div className="settings-document-detail">
+                      {item.truncated && (
+                        <p className="muted">This name is shortened.</p>
+                      )}
+                      {note && <p>{note}</p>}
+                      {listOnlyDocument(item) && (
+                        <p className="muted">
+                          It never reached search. Remove takes it off this
+                          list.
+                        </p>
+                      )}
+                      <dl>
+                        {progress('Read', item.index_current, item.index_total)}
+                        {progress(
+                          'Knowledge found',
+                          item.extraction_current,
+                          item.extraction_total,
+                        )}
+                        <dt>Updated</dt>
+                        <dd>
+                          {item.updated_at
+                            ? absoluteTime(item.updated_at) || item.updated_at
+                            : 'Unknown'}
+                        </dd>
+                      </dl>
+                    </div>
+                  </details>
+                  {/* Links stay out of the summary: a control can't hold another. */}
+                  {item.projects?.length ? (
+                    <DocumentProjects projects={item.projects} />
+                  ) : null}
+                  {waitsForModel && searchModel}
+                </div>
+                <div className="settings-document-actions">
+                  {retry && (
+                    <Button
+                      variant="ghost"
+                      className="settings-link"
+                      aria-label={`Retry ${item.name}`}
+                      onClick={() => onRetry(item)}
+                    >
+                      Retry
+                    </Button>
+                  )}
+                  {onRemove && !removed && (
+                    <IconButton
+                      size="sm"
+                      label={`Remove ${item.name}`}
+                      onClick={() =>
+                        onRemove(item.id, item.name, {
+                          listOnly: listOnlyDocument(item),
+                        })
                       }
                     >
-                      <span
-                        className="status-indicator-dot"
-                        data-pulse={
-                          working.has(item.status) && !item.waiting
-                            ? 'true'
-                            : undefined
-                        }
-                        aria-hidden
-                      />
-                      <span>{documentState(item)}</span>
-                    </span>
-                    {item.updated_at ? (
-                      <small>
-                        <time
-                          dateTime={item.updated_at}
-                          title={absoluteTime(item.updated_at)}
-                        >
-                          {relativeTime(item.updated_at)}
-                        </time>
-                      </small>
-                    ) : null}
-                    {failure && (
-                      <span className="settings-document-reason">
-                        {failure}
-                      </span>
-                    )}
-                    {waitsForModel && (
-                      <span className="settings-document-reason">
-                        Row-Bot needs its search model to read this. Get it,
-                        then press Retry.
-                      </span>
-                    )}
-                    {item.projects?.length ? (
-                      <DocumentProjects projects={item.projects} />
-                    ) : null}
-                  </summary>
-                  <div className="settings-document-detail">
-                    {item.truncated && (
-                      <p className="muted">This name is shortened.</p>
-                    )}
-                    {note && <p>{note}</p>}
-                    {listOnlyDocument(item) && (
-                      <p className="muted">
-                        It never reached search. Remove takes it off this list.
-                      </p>
-                    )}
-                    <dl>
-                      {progress('Read', item.index_current, item.index_total)}
-                      {progress(
-                        'Knowledge found',
-                        item.extraction_current,
-                        item.extraction_total,
-                      )}
-                      <dt>Updated</dt>
-                      <dd>
-                        {item.updated_at
-                          ? absoluteTime(item.updated_at) || item.updated_at
-                          : 'Unknown'}
-                      </dd>
-                    </dl>
-                  </div>
-                </details>
-                {waitsForModel && searchModel}
-                {retry && (
-                  <Button
-                    variant="ghost"
-                    className="settings-link"
-                    aria-label={`Retry ${item.name}`}
-                    onClick={() => onRetry(item)}
-                  >
-                    Retry
-                  </Button>
-                )}
-                {onRemove && !removed && (
-                  <IconButton
-                    size="sm"
-                    label={`Remove ${item.name}`}
-                    onClick={() =>
-                      onRemove(item.id, item.name, {
-                        listOnly: listOnlyDocument(item),
-                      })
-                    }
-                  >
-                    <Trash2 size={15} aria-hidden />
-                  </IconButton>
-                )}
+                      <Trash2 size={15} aria-hidden />
+                    </IconButton>
+                  )}
+                </div>
               </li>
             );
           })}

@@ -146,6 +146,7 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
     onScopeChange,
     initialView,
     initialDocument,
+    onDocument,
     loading,
     error,
     reload,
@@ -190,7 +191,7 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
     if (initialView === 'graph' || initialView === 'list')
       setMemoriesAs(initialView);
   }, [initialView]);
-  const setView = useCallback((next: KnowledgeView) => {
+  const showView = useCallback((next: KnowledgeView) => {
     setViewState(next);
     if (next === 'graph' || next === 'list') setMemoriesAs(next);
     try {
@@ -199,10 +200,22 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
       // A private window may refuse storage; the view still changes.
     }
   }, []);
+  // Choosing a view or a scope leaves the document's page that was open.
+  const closeDocument = () => {
+    if (initialDocument) onDocument?.(null);
+  };
+  const setView = (next: KnowledgeView) => {
+    showView(next);
+    closeDocument();
+  };
   // '' everything, GENERAL general memory only, or one project's id.
   const [project, setProject] = useState(initialProject);
   useEffect(() => setProject(initialProject), [initialProject]);
   useEffect(() => onScopeChange?.(project), [onScopeChange, project]);
+  const chooseProject = (next: string) => {
+    setProject(next);
+    closeDocument();
+  };
   const [checked, setChecked] = useState<ReadonlySet<string>>(() => new Set());
   const [selectedId, setSelectedId] = useState<string | null>(null);
   // A memory opened from the library search or the review queue that the
@@ -390,7 +403,8 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
 
   function openDocument(id: string) {
     setDocumentFocus(id);
-    setView('documents');
+    showView('documents');
+    onDocument?.(id);
   }
 
   function toggleChecked(id: string) {
@@ -503,12 +517,13 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
           cleanUp={cleanUpSlot}
           projectNames={projectNames}
           project={project}
-          onProjectChange={setProject}
+          onProjectChange={chooseProject}
           view={shownView}
           // The desktop alone remembers the view it opens on.
-          onViewChange={(next) =>
-            setViewState(next === 'memories' ? memoriesAs : next)
-          }
+          onViewChange={(next) => {
+            setViewState(next === 'memories' ? memoriesAs : next);
+            closeDocument();
+          }}
           reviewOpened={reviewOpened}
         />
         {cleanUpOnce}
@@ -534,7 +549,7 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
           <div className="knowledge-header-row">
             <ScopePicker
               value={project}
-              onChange={setProject}
+              onChange={chooseProject}
               counts={snapshot?.project_counts ?? NO_COUNTS}
               projectNames={projectNames}
             />

@@ -491,3 +491,27 @@ def test_a_reviewed_upload_waiting_to_be_read_says_so_in_knowledge_and_the_proje
     assert (listed["upload_review"]["waiting"], states["upload_review"]) == (True, "waiting")
     assert (listed["upload_paused"]["waiting"], states["upload_paused"]) == (False, "reading")
     assert listed["doc-garden"]["waiting"] is False
+
+
+def test_a_documents_page_reads_over_the_api_with_its_projects_and_a_missing_one_reads_as_none(
+    service, knowledge
+) -> None:
+    """C2: GET /knowledge/documents/{id} is the document's page; it changes nothing and pages its parts."""
+    client = _client(service)
+    _, headers = bootstrap(client)
+    garden = _project(client, headers, "Garden")
+    assert _add(client, headers, garden, ["doc-garden"]).status_code == 200
+
+    read = client.get("/api/v1/knowledge/documents/doc-garden", headers=headers)
+    assert read.status_code == 200, read.text
+    page = read.json()
+    assert page["document"]["name"] == "Garden notes.txt"
+    assert [project["name"] for project in page["document"]["projects"]] == ["Garden"]
+    assert {"sections", "facts", "summary", "read_with"} <= set(page)
+
+    missing = client.get("/api/v1/knowledge/documents/not-here", headers=headers)
+    assert missing.status_code == 200 and missing.json()["document"] is None
+    refused = client.get("/api/v1/knowledge/documents/doc-garden", headers=headers,
+                         params={"sections_cursor": "not-a-cursor!"})
+    assert refused.status_code == 410
+    assert client.get("/api/v1/knowledge/documents/doc-garden").status_code in {401, 403}
