@@ -24,6 +24,7 @@ import pathlib
 import re
 import secrets
 import stat
+import sys
 from collections.abc import Callable
 from typing import Any
 
@@ -790,6 +791,47 @@ def is_available() -> bool:
         return ok
     except SecretStoreError:
         return False
+
+
+def opens_without_asking() -> bool:
+    """Whether secrets can be read and deleted now without the system asking the person to unlock anything. A keychain
+    that is locked, missing, or of a kind that can't say without asking counts as no."""
+    if _docs_capture_active():
+        return False
+    if _backend_override is not None:
+        return True
+    if _test_mode_active():
+        return False
+    if sys.platform == "win32":
+        return True  # The Credential Manager opens with the person's Windows sign-in.
+    try:
+        import keyring  # type: ignore
+        chosen = keyring.get_keyring()
+        kinds = {type(backend).__module__.rpartition(".")[2] for backend in getattr(chosen, "backends", None) or [chosen]}
+        if kinds == {"fail"}:  # A server without a keychain: its encrypted records.
+            return persistent_server_store_configured()
+        if kinds == {"macOS"}:
+            return _mac_keychain_open()
+        return bool(kinds) and kinds <= {"SecretService", "libsecret"} and _secret_service_open()
+    except Exception:
+        return False
+
+
+def _mac_keychain_open() -> bool:
+    import ctypes
+    security = ctypes.CDLL("/System/Library/Frameworks/Security.framework/Security")
+    ask = security.SecKeychainGetStatus  # Of the default keychain; it never shows a prompt.
+    ask.argtypes, ask.restype = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)], ctypes.c_int32
+    status = ctypes.c_uint32()
+    return ask(None, ctypes.byref(status)) == 0 and bool(status.value & 1)  # kSecUnlockStateStatus
+
+
+def _secret_service_open() -> bool:
+    import contextlib
+
+    import secretstorage  # type: ignore
+    with contextlib.closing(secretstorage.dbus_init()) as connection:
+        return not secretstorage.Collection(connection).is_locked()  # The default one; never made or unlocked here.
 
 
 def get_secret(name: str, *, namespace: str = "api_keys", service: str | None = None) -> str | None:
