@@ -77,6 +77,53 @@ async function library(page: Page, items: ReturnType<typeof saved>[]) {
   });
 }
 
+/** One document's own page (C2), with a summary, sections and a fact. */
+async function documentPage(page: Page, item: ReturnType<typeof saved>) {
+  const part = (items: object[]) => ({
+    items,
+    total: items.length,
+    next_cursor: null,
+  });
+  await page.route(`**/api/v1/knowledge/documents/${item.id}*`, (route) =>
+    route.fulfill({
+      json: {
+        schema_version: 1,
+        availability: 'available',
+        document: item,
+        extension: '.pdf',
+        size_bytes: 482_000,
+        created_at: '2026-01-01T09:00:00+00:00',
+        completed_at: '2026-01-01T09:04:00+00:00',
+        read_with: null,
+        summary_id: 'summary-1',
+        summary:
+          'How the allotments are run: plots, watering, sheds and the yearly seed swap.',
+        summary_truncated: false,
+        sections: part([
+          {
+            index: 0,
+            summary: 'Who looks after which plot.',
+            truncated: false,
+          },
+          { index: 1, summary: 'When the water is on.', truncated: false },
+        ]),
+        facts: part([
+          {
+            id: 'fact-1',
+            entity_type: 'fact',
+            subject: 'Seed swap',
+            description: 'It is held on the first Saturday of March.',
+            updated_at: '2026-01-01T09:04:00+00:00',
+            truncated: false,
+            saved_state: 'saved',
+            semantic_state: 'unknown',
+          },
+        ]),
+      },
+    }),
+  );
+}
+
 const documents = (page: Page) =>
   page.getByRole('region', { name: 'Documents', exact: true });
 const view = (page: Page, name: string | RegExp) =>
@@ -194,6 +241,63 @@ for (const phone of PHONES)
         shown.getByText('Seed swap minutes.docx', { exact: true }),
       ).toBeVisible();
       await accessibility(page, info, `phone-documents-${width}`);
+    });
+
+    test('A document’s page fills the phone, and the bar above it is the one way back to its row', async ({
+      page,
+    }, info) => {
+      const project = await gardenClub(page, 'seeded');
+      const handbook = saved(
+        'doc-1',
+        'Allotment handbook 2026.pdf',
+        'completed',
+        project,
+      );
+      await library(page, [
+        ...Array.from({ length: 12 }, (_, index) =>
+          saved(`other-${index}`, `Minutes ${index + 1}.docx`, 'completed'),
+        ),
+        handbook,
+      ]);
+      await documentPage(page, handbook);
+      await page.goto('/app-v2/?tab=knowledge&view=documents');
+      const row = documents(page).getByRole('button', {
+        name: `Open ${handbook.name}`,
+        exact: true,
+      });
+      await row.scrollIntoViewIfNeeded();
+      await row.tap();
+      await expect(page).toHaveURL(/[?&]doc=doc-1/);
+      const opened = page.getByRole('region', {
+        name: handbook.name,
+        exact: true,
+      });
+      // It starts at its top, however far down the list its row was.
+      await expect(
+        opened.getByRole('heading', { name: handbook.name, exact: true }),
+      ).toBeInViewport({ ratio: 1 });
+      await expect(
+        opened.getByText(/^How the allotments are run/),
+      ).toBeVisible();
+      await expect(
+        page.getByRole('radiogroup', { name: 'Knowledge view' }),
+      ).toHaveCount(0);
+      // The tab bar's Home is not a way back; the bar above has just the one.
+      await expect(page.locator('.phone-home-back')).toHaveText('Documents');
+      const back = page.getByRole('button', { name: 'Documents', exact: true });
+      await expect(back).toHaveCount(1);
+      expect((await back.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      await bothLooks(page, info, `phone-document-page-${width}`);
+      await accessibility(page, info, `phone-document-page-${width}`);
+      await back.tap();
+      await expect(page).not.toHaveURL(/[?&]doc=/);
+      await expect(row).toBeInViewport({ ratio: 1 });
+      // The phone's own Back closes it too.
+      await row.tap();
+      await expect(opened).toBeVisible();
+      await page.goBack();
+      await expect(row).toBeVisible();
+      await expect(opened).toHaveCount(0);
     });
 
     test('Home’s Knowledge row says when search needs its model, in full, and still opens Knowledge', async ({

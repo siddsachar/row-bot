@@ -857,6 +857,48 @@ class DocumentSummaryPage(WireModel):
     availability: Literal["available", "missing", "unavailable"]
 
 
+class DocumentSection(WireModel):
+    index: int = Field(ge=0, le=9007199254740991)
+    summary: str = Field(max_length=2000)
+    truncated: bool
+
+
+class DocumentSectionPage(WireModel):
+    schema_version: Literal[1]
+    revision: str = Field(min_length=64, max_length=64)
+    items: list[DocumentSection] = Field(max_length=100)
+    total: int | None = Field(ge=0)
+    next_cursor: str | None = Field(max_length=1024)
+    availability: Literal["available", "missing", "unavailable"]
+
+
+class DocumentReader(WireModel):
+    model_ref: str = Field(min_length=1, max_length=512)
+    provider_id: str = Field(min_length=1, max_length=128)
+    execution_location: Literal["local", "remote", "cloud", "unknown"]
+
+
+class DocumentDetail(WireModel):
+    """A document's page (5.6 C2): read only, its sections and facts paged."""
+
+    schema_version: Literal[1]
+    availability: Literal["available", "missing", "unavailable"]
+    # None when the library has no such document.
+    document: DocumentSummary | None
+    extension: str = Field(max_length=16)
+    size_bytes: int | None = Field(ge=0, le=9007199254740991)
+    created_at: str = Field(max_length=64)
+    completed_at: str = Field(max_length=64)
+    # The model that read it, when its reviewed processing recorded one (5.6 and later).
+    read_with: DocumentReader | None
+    # The hub memory holding the summary Row-Bot wrote; empty when it has none yet.
+    summary_id: str = Field(max_length=128, pattern=r"^[A-Za-z0-9:_-]*$")
+    summary: str = Field(max_length=20000)
+    summary_truncated: bool
+    sections: DocumentSectionPage
+    facts: EntitySummaryPage
+
+
 class ToolCatalogRow(WireModel):
     id: str = Field(min_length=1, max_length=256)
     label: str = Field(max_length=256)

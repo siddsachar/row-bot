@@ -80,6 +80,8 @@ export default function PhoneKnowledge(
     reviewOpened: boolean;
     /** Grows by one each time adding documents is asked for: the file picker opens. */
     documentAdds: number;
+    /** The document last opened: its row shows again on the way back. */
+    documentFocus?: string | null;
   },
 ) {
   const {
@@ -117,6 +119,7 @@ export default function PhoneKnowledge(
     onViewChange: setView,
     reviewOpened,
     documentAdds,
+    documentFocus,
   } = props;
   const view = phoneView(shellView);
   const [dreamError, setDreamError] = useState('');
@@ -158,6 +161,8 @@ export default function PhoneKnowledge(
   const reviewShown = available && view === 'review';
   // Documents need no memories: what these say of themselves stays off them.
   const documentsShown = view === 'documents';
+  // A document's own page fills the screen: Home's bar is the one way back.
+  const documentOpen = documentsShown && Boolean(initialDocument);
   const open = (id: string) =>
     setOpened(nodes.find((node) => node.id === id) ?? null);
   const more: MenuAction[] = [
@@ -216,57 +221,58 @@ export default function PhoneKnowledge(
   }
 
   return (
-    <section
-      className="knowledge-home phone-memory"
-      aria-labelledby="knowledge-home-title"
-    >
-      <header className="phone-knowledge-head">
-        <h2 id="knowledge-home-title">Knowledge</h2>
-        {projects.offered && (view === 'memories' || documentsShown) && (
-          <Menu
-            // The whole name, however much of it the button has room for.
-            label={`Scope: ${projects.current}`}
-            hint="Show everything, general memory or one project"
-            variant="secondary"
-            className={
-              project ? 'phone-knowledge-scope scoped' : 'phone-knowledge-scope'
-            }
-            actions={projects.choices.map((choice, index) => ({
-              label: choice.label,
-              icon:
-                choice.value === '' ? (
-                  <Layers size={16} />
-                ) : choice.value === GENERAL ? (
-                  <FolderMinus size={16} />
-                ) : (
-                  <Folder size={16} />
-                ),
-              selected: choice.value === project,
-              separatorBefore: index === 2,
-              onSelect: () => onProjectChange(choice.value),
-            }))}
-          >
-            <span>{projects.current}</span>
-          </Menu>
-        )}
-        {available && view === 'memories' && shown.length > 0 && (
-          <IconButton
-            label={graph ? 'Show as a list' : 'Show as a graph'}
-            onClick={() => setGraph(!graph)}
-          >
-            {graph ? (
-              <Rows3 size={20} aria-hidden />
-            ) : (
-              <Network size={20} aria-hidden />
-            )}
-          </IconButton>
-        )}
-        {available && more.length > 0 && (
-          <Menu label="More" iconOnly variant="ghost" actions={more}>
-            <MoreVertical size={20} aria-hidden />
-          </Menu>
-        )}
-      </header>
+    <section className="knowledge-home phone-memory" aria-label="Knowledge">
+      {!documentOpen && (
+        <header className="phone-knowledge-head">
+          <h2>Knowledge</h2>
+          {projects.offered && (view === 'memories' || documentsShown) && (
+            <Menu
+              // The whole name, however much of it the button has room for.
+              label={`Scope: ${projects.current}`}
+              hint="Show everything, general memory or one project"
+              variant="secondary"
+              className={
+                project
+                  ? 'phone-knowledge-scope scoped'
+                  : 'phone-knowledge-scope'
+              }
+              actions={projects.choices.map((choice, index) => ({
+                label: choice.label,
+                icon:
+                  choice.value === '' ? (
+                    <Layers size={16} />
+                  ) : choice.value === GENERAL ? (
+                    <FolderMinus size={16} />
+                  ) : (
+                    <Folder size={16} />
+                  ),
+                selected: choice.value === project,
+                separatorBefore: index === 2,
+                onSelect: () => onProjectChange(choice.value),
+              }))}
+            >
+              <span>{projects.current}</span>
+            </Menu>
+          )}
+          {available && view === 'memories' && shown.length > 0 && (
+            <IconButton
+              label={graph ? 'Show as a list' : 'Show as a graph'}
+              onClick={() => setGraph(!graph)}
+            >
+              {graph ? (
+                <Rows3 size={20} aria-hidden />
+              ) : (
+                <Network size={20} aria-hidden />
+              )}
+            </IconButton>
+          )}
+          {available && more.length > 0 && (
+            <Menu label="More" iconOnly variant="ghost" actions={more}>
+              <MoreVertical size={20} aria-hidden />
+            </Menu>
+          )}
+        </header>
+      )}
       {!documentsShown && error && (
         <div className="phone-memory-empty" role="alert">
           <strong>Memories could not be refreshed</strong>
@@ -286,7 +292,7 @@ export default function PhoneKnowledge(
           <Button onClick={reload}>Try again</Button>
         </div>
       )}
-      {(snapshot || documentsShown) && (
+      {(snapshot || documentsShown) && !documentOpen && (
         <Segmented
           className="phone-knowledge-views"
           label="Knowledge view"
@@ -297,7 +303,9 @@ export default function PhoneKnowledge(
           options={views}
         />
       )}
-      {((available && view === 'memories') || documentsShown) && searchStatus}
+      {((available && view === 'memories') || documentsShown) &&
+        !documentOpen &&
+        searchStatus}
       {available && view === 'memories' && leftOut && shown.length > 0 && (
         <p className="phone-memory-note">{leftOut}</p>
       )}
@@ -336,7 +344,7 @@ export default function PhoneKnowledge(
         <KnowledgeDocuments
           scope={project}
           projectNames={projectNames}
-          focusId={initialDocument}
+          focusId={documentFocus}
           addRequest={documentAdds}
         />
       )}

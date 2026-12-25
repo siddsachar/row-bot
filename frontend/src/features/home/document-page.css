@@ -1,0 +1,121 @@
+/* A document's page (C2), in Knowledge › Documents. */
+.document-page {
+  display: grid;
+  gap: var(--space-4, 16px);
+  width: min(100%, 760px);
+  margin: 0 auto;
+  padding: var(--space-3, 12px) 0 var(--space-6, 32px);
+}
+
+.document-page-back {
+  justify-self: start;
+  gap: var(--space-1, 4px);
+  /* Its words line up with the title under them. */
+  margin-inline-start: calc(-1 * var(--space-3, 12px));
+}
+
+.document-page-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3, 12px);
+}
+
+.document-page-head h2 {
+  margin: 0 0 var(--space-1, 4px);
+  overflow-wrap: anywhere;
+}
+
+.document-page-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1, 4px) var(--space-3, 12px);
+  margin: 0 0 var(--space-1, 4px);
+  color: var(--text-secondary);
+}
+
+.document-page-reason {
+  margin: var(--space-1, 4px) 0;
+  color: var(--status-danger-text);
+}
+
+.document-page-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1, 4px);
+}
+
+.document-page-part {
+  display: grid;
+  gap: var(--space-2, 8px);
+  padding-top: var(--space-3, 12px);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.document-page-part-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2, 8px);
+}
+
+.document-page-part-head h3 {
+  margin: 0;
+}
+
+.document-page-summary {
+  margin: 0;
+  line-height: 1.55;
+  white-space: pre-line;
+}
+
+.document-page-sections {
+  display: grid;
+  gap: var(--space-2, 8px);
+  margin: 0;
+  padding-left: var(--space-5, 24px);
+  line-height: 1.5;
+}
+
+.document-page-facts {
+  display: grid;
+  gap: var(--space-1, 4px);
+  /* A fact's words line up with its heading. */
+  margin: 0 calc(-1 * var(--space-2, 8px));
+  padding: 0;
+  list-style: none;
+}
+
+.document-page-fact {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  padding: var(--space-2, 8px);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+button.document-page-fact:hover {
+  background: var(--surface-hover);
+  cursor: pointer;
+}
+
+.document-page-fact > span {
+  color: var(--text-secondary);
+}
+
+/* On a phone the page is its own screen: the list comes back with Documents. */
+@media (max-width: 767px) {
+  .document-page {
+    padding-inline: 0;
+  }
+
+  .document-page-head {
+    flex-direction: column;
+  }
+}

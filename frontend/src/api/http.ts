@@ -2860,6 +2860,21 @@ export class HttpTransport implements ClientTransport {
       project,
     );
   }
+  documentDetail(
+    documentId: string,
+    sectionsCursor?: string,
+    factsCursor?: string,
+    signal?: AbortSignal,
+  ) {
+    return wire.getDocumentDetail(
+      this.base,
+      this.session(),
+      documentId,
+      sectionsCursor,
+      factsCursor,
+      signal,
+    );
+  }
   cachedTools(
     source?: wire.ToolCatalogPage['items'][number]['source'],
     query = '',

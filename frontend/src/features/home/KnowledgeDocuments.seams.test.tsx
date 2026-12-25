@@ -1,6 +1,6 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useSearchParams } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { DocumentSummaryPage } from '../../api/types';
 import { RuntimeContext } from '../../runtime';
@@ -10,9 +10,41 @@ import {
   type DocumentUploadOwner,
 } from '../knowledge/DocumentUploadPanel';
 import KnowledgeHome from './KnowledgeHome';
-import { chooseFrom, openView, props } from './knowledge-test-data';
+import {
+  chooseFrom,
+  openView,
+  props,
+  windowWidth,
+} from './knowledge-test-data';
 
-// Knowledge's header over the real Documents view (C1 inside B2).
+// Knowledge's header over the real Documents view (C1 inside B2), with a
+// stand-in for a document's own page (C2, tested on its own).
+vi.mock('./DocumentPage', () => ({
+  default: ({ id, onBack }: { id: string; onBack?: () => void }) => (
+    <section aria-label="Document page">
+      {id}
+      {onBack && <button onClick={onBack}>All documents</button>}
+    </section>
+  ),
+}));
+
+/** Knowledge as Home shows it: the address says which document is open. */
+function InHome(more: object) {
+  const [search, setSearch] = useSearchParams();
+  return (
+    <>
+      <button onClick={() => setSearch({})}>Home’s bar</button>
+      <KnowledgeHome
+        {...props({
+          cleanUp: <p>Clean-up</p>,
+          initialDocument: search.get('doc') ?? undefined,
+          onDocument: (id) => setSearch(id ? { doc: id } : {}),
+          ...more,
+        })}
+      />
+    </>
+  );
+}
 
 const item = (id: string, name: string, more = {}) =>
   ({
@@ -84,7 +116,7 @@ function open(items: DocumentSummaryPage['items'], more = {}) {
     >
       <MemoryRouter>
         <OverlayProvider>
-          <KnowledgeHome {...props({ cleanUp: <p>Clean-up</p>, ...more })} />
+          <InHome {...more} />
         </OverlayProvider>
       </MemoryRouter>
     </RuntimeContext.Provider>,
@@ -126,16 +158,99 @@ it('+ Add › Documents opens the file picker from another view, and only then',
   expect(picker).toHaveBeenCalledTimes(2);
 });
 
-it('a document chosen in the header search is brought into view once the list has it', async () => {
-  const user = userEvent.setup();
-  open([item('one', 'report.pdf'), item('two', 'lease.pdf')]);
-  await user.type(
-    screen.getByRole('combobox', { name: 'Search memories and documents' }),
-    'lease',
+const page = () => screen.queryByRole('region', { name: 'Document page' });
+async function choose(user: ReturnType<typeof userEvent.setup>, name: string) {
+  const box = screen.getByRole('combobox', {
+    name: 'Search memories and documents',
+  });
+  await user.clear(box);
+  await user.type(box, name);
+  await user.click(
+    await screen.findByRole('option', { name: new RegExp(name) }),
   );
-  await user.click(await screen.findByRole('option', { name: /lease\.pdf/ }));
+}
+
+it('a document chosen in the header search opens its page, and Back leads to its row', async () => {
+  const user = userEvent.setup();
+  open([
+    item('one', 'report.pdf'),
+    item('two', 'lease.pdf'),
+    item('three', 'later.pdf'),
+  ]);
+  await choose(user, 'lease');
+  await waitFor(() => expect(page()).toHaveTextContent('two'));
+  await user.click(screen.getByRole('button', { name: 'All documents' }));
   await waitFor(() =>
     expect(scrolled).toHaveBeenCalledWith(expect.stringContaining('lease.pdf')),
+  );
+  expect(page()).toBeNull();
+  // One the list's first page doesn't have opens too, straight from another.
+  await choose(user, 'lease');
+  await choose(user, 'later');
+  await waitFor(() => expect(page()).toHaveTextContent('three'));
+});
+
+it("choosing a view, a project or files to add leaves a document's page", async () => {
+  const user = userEvent.setup();
+  open([item('one', 'report.pdf')], { projectNames: { garden: 'Garden' } });
+  await choose(user, 'report');
+  await waitFor(() => expect(page()).toBeVisible());
+  await openView(user, 'Activity');
+  await openView(user, 'Documents');
+  expect(
+    await screen.findByRole('region', { name: 'Documents' }),
+  ).toBeVisible();
+  expect(page()).toBeNull();
+
+  await choose(user, 'report');
+  await waitFor(() => expect(page()).toBeVisible());
+  await chooseFrom(user, 'Add', 'Documents');
+  await waitFor(() => expect(picker).toHaveBeenCalledOnce());
+  expect(page()).toBeNull();
+
+  await choose(user, 'report');
+  await waitFor(() => expect(page()).toBeVisible());
+  await user.selectOptions(
+    screen.getByRole('combobox', { name: 'Scope' }),
+    'general',
+  );
+  expect(await screen.findByText('Documents in general memory')).toBeVisible();
+  expect(page()).toBeNull();
+});
+
+it("on a phone a document's page is the whole screen, and Back leads to its row in the same project", async () => {
+  windowWidth(390);
+  const user = userEvent.setup();
+  open(
+    [item('one', 'report.pdf', { projects: [{ id: 'garden', name: 'G' }] })],
+    {
+      projectNames: { garden: 'Garden' },
+      searchStatus: <p>Search needs its model</p>,
+    },
+  );
+  await user.click(screen.getByRole('radio', { name: 'Documents' }));
+  await user.click(screen.getByRole('button', { name: /^Scope: / }));
+  await user.click(await screen.findByRole('menuitem', { name: 'Garden' }));
+  expect(await screen.findByText('Search needs its model')).toBeVisible();
+  await user.click(
+    await screen.findByRole('button', { name: 'Open report.pdf' }),
+  );
+  await waitFor(() => expect(page()).toBeVisible());
+  // Nothing of Knowledge's own around it, nor a way back of its own: the bar
+  // Home shows above it has that.
+  expect(screen.queryByRole('heading', { name: 'Knowledge' })).toBeNull();
+  expect(screen.queryByRole('radiogroup')).toBeNull();
+  expect(screen.queryByText('Search needs its model')).toBeNull();
+  expect(within(page()!).queryByRole('button')).toBeNull();
+
+  scrolled.mockClear();
+  await user.click(screen.getByRole('button', { name: 'Home’s bar' }));
+  expect(await screen.findByText('Documents in Garden')).toBeVisible();
+  expect(page()).toBeNull();
+  await waitFor(() =>
+    expect(scrolled).toHaveBeenCalledWith(
+      expect.stringContaining('report.pdf'),
+    ),
   );
 });
 

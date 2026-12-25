@@ -180,6 +180,56 @@ class DocumentSummaryPage:
 
 
 @dataclass(frozen=True)
+class DocumentSection:
+    """One stored section summary of a document: what Row-Bot read in that part (C2)."""
+
+    index: int
+    summary: str
+    truncated: bool
+
+
+@dataclass(frozen=True)
+class DocumentSectionPage:
+    schema_version: int
+    revision: str
+    items: tuple[DocumentSection, ...]
+    total: int | None
+    next_cursor: str | None
+    availability: Literal["available", "missing", "unavailable"]
+
+
+@dataclass(frozen=True)
+class DocumentReader:
+    """The model that read a document, as its reviewed processing captured it (C2)."""
+
+    model_ref: str
+    provider_id: str
+    execution_location: str
+
+
+@dataclass(frozen=True)
+class DocumentDetail:
+    """A document's page (C2): its row, the file, who read it, its summary, sections and facts found.
+
+    ``document`` is ``None`` when the library has no such document. Sections and facts are paged.
+    """
+
+    schema_version: int
+    availability: Literal["available", "missing", "unavailable"]
+    document: DocumentSummary | None
+    extension: str
+    size_bytes: int | None
+    created_at: str
+    completed_at: str
+    read_with: DocumentReader | None
+    summary_id: str
+    summary: str
+    summary_truncated: bool
+    sections: DocumentSectionPage
+    facts: EntitySummaryPage
+
+
+@dataclass(frozen=True)
 class MemoryConversation:
     """A chat a memory came from or was used in, as it stands now.
 
@@ -1663,6 +1713,7 @@ def list_saved_documents(
     status: str | None = None,
     cursor: str | None = None,
     limit: int = 50,
+    document_id: str | None = None,
     project: str = "",
     linked: Collection[str] = (),
 ) -> DocumentSummaryPage:
@@ -1671,12 +1722,20 @@ def list_saved_documents(
     Newest first. ``removed`` filters like a status: a removed document keeps its job's old one.
     With a *project*, only its documents, whose ids are *linked*; with ``GENERAL``, only those not *linked* to any.
     The total and the cursor count what is left.
+    ``document_id`` reads just that document, with the same states as its row (C2).
     """
-    term, key, offset, expected = _parameters("documents", query, (status, project or None), cursor, limit)
+    if document_id is not None and (
+        not isinstance(document_id, str) or not re.fullmatch(r"[A-Za-z0-9:_-]{1,128}", document_id)
+    ):
+        raise KnowledgeViewError("invalid_knowledge_query")
+    kind = "documents" if document_id is None else "documents:" + document_id
+    term, key, offset, expected = _parameters(kind, query, (status, project or None), cursor, limit)
     if status is not None and status not in _STATUSES | {"unknown", "removed"}:
         raise KnowledgeViewError("invalid_knowledge_query")
     root = get_row_bot_data_dir(create=False)
     marker_availability, markers = _legacy_document_markers(root)
+    if document_id is not None:
+        markers = tuple(marker for marker in markers if marker["id"] == document_id)
     if marker_availability == "unavailable":
         return _document_page_unavailable(expected)
     database = root / "document_ingestion" / "jobs.db"
@@ -1727,6 +1786,7 @@ def list_saved_documents(
               ('staging','queued','indexing','searchable','extracting','completed','failed','cancelled','skipped_duplicate')
               THEN status ELSE 'unknown' END)=?)
               AND (?='' OR instr(lower(name),lower(?))>0)
+              AND (? IS NULL OR catalog.id=?)
               AND (?='' OR (catalog.id IN (SELECT value FROM json_each(?)))=?)) matched
         FROM catalog ORDER BY legacy_order, updated_at DESC, catalog_order
     """
@@ -1761,8 +1821,8 @@ def list_saved_documents(
         database,
         required,
         removal_projection,
-        (marker_json, status, status, term, term, project, json.dumps(sorted(linked)),
-         int(project != GENERAL)),
+        (marker_json, status, status, term, term, document_id, document_id, project,
+         json.dumps(sorted(linked)), int(project != GENERAL)),
         _document,
         DocumentSummaryPage,
         key,
@@ -2035,3 +2095,118 @@ def read_knowledge_graph(*, limit: int = 250) -> KnowledgeGraphSnapshot:
             conn.close()
     except (OSError, sqlite3.Error, ValueError, TypeError, AttributeError):
         return _empty_graph_snapshot("unavailable")
+
+
+_DETAIL_SUMMARY_CHARS = 20000
+_DETAIL_SECTION_CHARS = 2000
+_READER_LOCATIONS = {"local", "remote", "cloud", "unknown"}
+
+
+def _empty_section_page(availability: str) -> DocumentSectionPage:
+    return DocumentSectionPage(1, hashlib.sha256(availability.encode()).hexdigest(), (), None, None, availability)
+
+
+def _reader(context) -> DocumentReader | None:
+    value = context.get("read_with") if isinstance(context, dict) else None
+    if not isinstance(value, dict):
+        return None
+    model_ref, provider, location = (value.get(key) for key in ("model_ref", "provider_id", "execution_location"))
+    if not (isinstance(model_ref, str) and 1 <= len(model_ref) <= 512 and isinstance(provider, str)
+            and 1 <= len(provider) <= 128 and location in _READER_LOCATIONS):
+        return None
+    return DocumentReader(model_ref, provider, location)
+
+
+def read_document_detail(
+    document_id: str,
+    *,
+    sections_cursor: str | None = None,
+    facts_cursor: str | None = None,
+    limit: int = 50,
+) -> DocumentDetail:
+    """One document's page (C2), read passively like every view here: nothing is initialized or written.
+
+    Its row as the library shows it, the file, the model that read it (when its processing recorded one),
+    the summary Row-Bot wrote (its hub memory), the stored section summaries and the facts found in it,
+    both paged. A document read before sections were stored, or added only, shows what it has.
+    """
+    page = list_saved_documents(document_id=document_id, limit=1)
+    empty_facts = EntitySummaryPage(1, hashlib.sha256(b"missing").hexdigest(), (), None, None, "missing")
+    if page.availability == "unavailable":
+        return DocumentDetail(1, "unavailable", None, "", None, "", "", None, "", "", False,
+                              _empty_section_page("unavailable"), empty_facts)
+    document = page.items[0] if page.items else None
+    if document is None:
+        return DocumentDetail(1, page.availability, None, "", None, "", "", None, "", "", False,
+                              _empty_section_page("missing"), empty_facts)
+    jobs = get_row_bot_data_dir(create=False) / "document_ingestion" / "jobs.db"
+    extension, size, created, completed = "", None, "", ""
+    sections = _empty_section_page("missing")
+    if document.record_state in {"saved", "job_only", "partial", "removed"}:
+        file_page = _read(
+            jobs,
+            {"document_jobs": "id extension size_bytes created_at completed_at"},
+            "SELECT substr(extension,1,16) extension, size_bytes, substr(created_at,1,64) created_at,"
+            " substr(completed_at,1,64) completed_at, 1 matched FROM document_jobs WHERE id=?",
+            (document.id,),
+            lambda row: _RawValue(json.dumps([_text(row["extension"]), _number(row["size_bytes"]),
+                                              _text(row["created_at"]), _text(row["completed_at"])])),
+            _RawPage, "document-file:" + document.id, 0, None, 1,
+        )
+        if file_page.items:
+            extension, size, created, completed = json.loads(file_page.items[0].value)
+        term, key, offset, expected = _parameters(
+            "document-sections:" + document.id, "", None, sections_cursor, limit
+        )
+        del term
+        sections = _read(
+            jobs,
+            {"document_map_summaries": "job_id window_index summary"},
+            f"SELECT window_index, substr(summary,1,{_DETAIL_SECTION_CHARS}) summary,"
+            f" length(summary)>{_DETAIL_SECTION_CHARS} truncated, 1 matched"
+            " FROM document_map_summaries WHERE job_id=? ORDER BY window_index",
+            (document.id,),
+            lambda row: DocumentSection(_number(row["window_index"]) or 0, _text(row["summary"]),
+                                        bool(row["truncated"])),
+            DocumentSectionPage, key, offset, expected, limit,
+        )
+    # The hub memory carries the summary; every memory Row-Bot took from the document shares its source.
+    sources = ["document:" + document.id]
+    if document.record_state in {"record_only", "job_only"} or document.id.startswith("legacy:"):
+        sources.append("document:" + document.name)
+    marks = ",".join("?" for _ in sources)
+    memory = get_memory_db_path(create_parent=False)
+    hub_page = _read(
+        memory,
+        {"entities": "id entity_type description properties source created_at"},
+        f"SELECT substr(id,1,129) id, substr(description,1,{_DETAIL_SUMMARY_CHARS}) description,"
+        f" length(description)>{_DETAIL_SUMMARY_CHARS} truncated,"
+        " CASE WHEN json_valid(properties) THEN substr(json_extract(properties,'$.source_context'),1,65536)"
+        " END context, 1 matched"
+        f" FROM entities WHERE entity_type='media' AND source IN ({marks}) ORDER BY created_at, id LIMIT 1",
+        tuple(sources),
+        lambda row: _RawValue(json.dumps([_identity(row["id"]), _text(row["description"]),
+                                          bool(row["truncated"]), row["context"]])),
+        _RawPage, "document-hub:" + document.id, 0, None, 1,
+    )
+    hub_id, summary, summary_truncated, reader = "", "", False, None
+    if hub_page.items:
+        hub_id, summary, summary_truncated, context = json.loads(hub_page.items[0].value)
+        try:
+            reader = _reader(json.loads(context)) if isinstance(context, str) else None
+        except ValueError:
+            reader = None
+    term, key, offset, expected = _parameters("document-facts:" + document.id, "", None, facts_cursor, limit)
+    del term
+    facts = _read(
+        memory,
+        {"entities": "id entity_type subject description source updated_at"},
+        "SELECT substr(id,1,129) id, substr(entity_type,1,64) entity_type, substr(subject,1,256) subject,"
+        " substr(description,1,1000) description, substr(updated_at,1,64) updated_at,"
+        " (length(subject)>256 OR length(description)>1000 OR length(entity_type)>64) truncated, 1 matched"
+        f" FROM entities WHERE source IN ({marks}) AND id!=? ORDER BY updated_at DESC, id",
+        (*sources, hub_id),
+        _entity, EntitySummaryPage, key, offset, expected, limit,
+    )
+    return DocumentDetail(1, "available", document, extension, size, created, completed, reader, hub_id,
+                          summary, summary_truncated, sections, facts)

@@ -2404,6 +2404,8 @@
   color: var(--text-primary);
   font: inherit;
   font-size: var(--text-13);
+  /* A narrow box ends its hint in …, not part way through a word. */
+  text-overflow: ellipsis;
 }
 .knowledge-search-input:focus-visible {
   outline: 2px solid var(--focus-ring);

@@ -8498,6 +8498,35 @@ def create_router(
             item["projects"] = using.get(item["id"], [])
         return await respond(request, dto.DocumentSummaryPage, page)
 
+    @router.get("/knowledge/documents/{document_id}")
+    async def saved_document_detail(
+        document_id: str,
+        request: Request,
+        sections_cursor: str | None = None,
+        facts_cursor: str | None = None,
+    ) -> JSONResponse:
+        await session(request, lane="view")
+        from row_bot.knowledge_views import read_document_detail
+
+        detail = asdict(
+            await call(
+                read_document_detail,
+                document_id,
+                sections_cursor=sections_cursor,
+                facts_cursor=facts_cursor,
+            )
+        )
+        if detail["document"] is not None:
+            try:
+                from row_bot.chat_projects import projects_using
+
+                using = await call(projects_using, [detail["document"]["id"]])
+            except Exception:
+                logger.debug("Projects using the document unavailable", exc_info=True)
+                using = {}
+            detail["document"]["projects"] = using.get(detail["document"]["id"], [])
+        return await respond(request, dto.DocumentDetail, detail)
+
     @router.post("/knowledge/documents/removal-review")
     async def document_removal_review(request: Request) -> JSONResponse:
         current = await session(request, lane="mutation")

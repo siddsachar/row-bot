@@ -114,6 +114,9 @@ const mock = vi.hoisted(() => ({
     knowledgeEntityDetail: vi.fn(),
     savedEntities: vi.fn(),
     savedDocuments: vi.fn(),
+    documentDetail: vi.fn(),
+    settingsSnapshot: vi.fn(),
+    wikiStatus: vi.fn(),
     reviewKnowledgeMaintenance: vi.fn(),
     executeKnowledgeMaintenance: vi.fn(),
     reviewKnowledge: vi.fn(),
@@ -1194,6 +1197,27 @@ it('a phone opens ?tab=knowledge as the memory list, read as before', async () =
       expect.any(AbortSignal),
     ),
   );
+});
+
+it('a phone’s bar leads from a document’s page back to Documents, and only from there to Home', async () => {
+  onPhone();
+  mock.controller.settingsSnapshot.mockRejectedValue(new Error('offline'));
+  mock.controller.wikiStatus.mockResolvedValue({ enabled: false });
+  mock.controller.documentDetail.mockResolvedValue({
+    schema_version: 1,
+    availability: 'available',
+    document: null,
+  });
+  show('/?tab=knowledge&doc=doc-9');
+  expect(
+    await screen.findByText(/This document isn't in Knowledge/),
+  ).toBeVisible();
+  expect(screen.queryByRole('link', { name: 'Home' })).toBeNull();
+  // The one way back on the screen.
+  await userEvent.click(screen.getByRole('button', { name: 'Documents' }));
+  expect(location()).toBe('/?tab=knowledge');
+  expect(await screen.findByRole('radio', { name: 'Documents' })).toBeChecked();
+  expect(screen.getByRole('link', { name: 'Home' })).toBeVisible();
 });
 
 it('a phone reads Dream Cycle for Knowledge’s Activity, so it can run there', async () => {
