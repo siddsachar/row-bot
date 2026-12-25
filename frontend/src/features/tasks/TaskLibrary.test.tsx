@@ -1048,6 +1048,8 @@ it('says when Row-Bot switched a workflow off after failed runs in a row', async
     within(row('Paused report')).queryByText(/failed 5 times/),
   ).not.toBeInTheDocument();
 
+  // Reached with the keyboard: focus after a mouse press opens no label.
+  fireEvent.keyDown(document.body, { key: 'Tab' });
   act(() => off.closest<HTMLElement>('.workflow-off')!.focus());
   expect(await screen.findByRole('tooltip')).toHaveTextContent(
     'Row-Bot switched it off. Turn it back on when it’s fixed.',
