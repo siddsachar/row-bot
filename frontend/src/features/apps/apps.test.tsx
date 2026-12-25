@@ -2334,6 +2334,14 @@ it('changes settings after setup: Yes/No, a saved key never shown, and Stop besi
       choices: ['true', 'false'],
       format: 'boolean',
     }),
+    input({
+      key: 'region',
+      label: 'Where your account is',
+      name: 'region',
+      default: 'api.eu',
+      choices: ['api', 'api.eu'],
+      choice_labels: ['US / global', 'EU'],
+    }),
   ];
   const ready = entry({
     id: 'mcp:github',
@@ -2378,6 +2386,7 @@ it('changes settings after setup: Yes/No, a saved key never shown, and Stop besi
     within(section).getByText('Saved in your system keychain'),
   ).toBeVisible();
   expect(within(section).queryByText('true')).toBeNull();
+  expect(within(section).getByText('EU')).toBeVisible();
   fireEvent.click(
     within(section).getByRole('button', { name: 'Change settings' }),
   );
@@ -2397,7 +2406,7 @@ it('changes settings after setup: Yes/No, a saved key never shown, and Stop besi
     expect(controller.startInstallPlan).toHaveBeenCalledWith(
       expect.objectContaining({
         intent: 'settings',
-        inputs: { token: '', read_only: 'false' },
+        inputs: { token: '', read_only: 'false', region: 'api.eu' },
       }),
     ),
   );

@@ -513,6 +513,28 @@ def test_a_password_an_app_can_do_without_is_offered_once_and_never_waited_for(o
         secret_store._set_backend_for_tests(None)
 
 
+def test_connecting_shows_settings_it_could_do_without_before_it_uses_their_defaults(owner, monkeypatch):
+    """Found in the acceptance pass: Redis's consent said "You add a few settings", then setup used this computer's
+    own address without ever showing them, and said Ready."""
+    async def nothing_there(server):
+        raise RuntimeError("Connection closed")
+    monkeypatch.setattr("row_bot.mcp_client.runtime.McpServerRuntime._connect", nothing_there)
+    secret_store._set_backend_for_tests(MemoryKeyring())
+    try:
+        facts.invalidate()
+        item = "mcp:curated:semantic-scholar-mcp"  # Its key only raises a limit.
+        _, plan = api.read_item(owner_id="owner", item_id=item)
+        plan_id = str(uuid4())
+        shown = api.start_plan(context(), plan_id=plan_id, item_id=item, digest=plan["digest"])
+        step = next(s for s in shown["steps"] if s["type"] == "inputs")
+        assert (shown["pause"], step["state"], step["message"]) == ("inputs", "waiting", "Check these settings, then continue.")
+        after = plans.resume(context(), plan_id)  # Continued with the key left empty: it is never asked for twice.
+        assert after["pause"] != "inputs"
+        assert next(s for s in after["steps"] if s["type"] == "inputs")["state"] == "done"
+    finally:
+        secret_store._set_backend_for_tests(None)
+
+
 ELEVENLABS_RECORD = {"server": {"name": "io.elevenlabs/mcp", "title": "ElevenLabs", "version": "1.0.0",
                                 "description": "Manage ElevenLabs voice agents and generate speech, music, sound effects, images, and video.",
                                 "remotes": [{"type": "streamable-http", "url": "https://api.us.elevenlabs.io/v1/mcp"}]},
