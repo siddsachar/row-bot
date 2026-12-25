@@ -9,6 +9,7 @@ import pytest
 from row_bot import microsoft_account, sandbox_outbox
 from row_bot.tools import gmail_tool, outlook_tool
 from tests.helpers.fake_google_mcp import FakeGoogleWorkspace
+from tests.helpers.stopped_clock import stop_clock
 
 pytestmark = pytest.mark.subsystem
 
@@ -60,6 +61,31 @@ def test_in_a_sandbox_gmail_writes_the_email_to_the_made_up_outbox_and_sends_not
     written = (sandbox / said.split(": ", 1)[1]).read_text(encoding="utf-8")
     assert written.startswith("# Order 12") and "to ana@example.com" in written and "Your tea ships today." in written
     assert "Email outbox · to ana@example.com" in written, "named as Outlook's are, never made up (F10)"
+
+
+def test_messages_with_one_subject_written_at_the_same_instant_are_all_in_the_outbox(sandbox, monkeypatch):
+    """Two workflows deliver at once: each message has a file of its own, and the line names that file."""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    stop_clock(monkeypatch, sandbox_outbox)
+    writers = 8
+    together = Barrier(writers)
+
+    def deliver(number: int) -> list[str]:
+        names = []
+        for turn in range(10):
+            together.wait(30)
+            names.append(sandbox_outbox.write("Slack outbox", "you", "Order replies", f"Message {number}.{turn}"))
+        return names
+
+    with ThreadPoolExecutor(writers) as pool:
+        named = list(pool.map(deliver, range(writers)))
+
+    for number, names in enumerate(named):
+        for turn, name in enumerate(names):
+            assert (sandbox / name).read_text(encoding="utf-8").endswith(f"\n\nMessage {number}.{turn}\n")
+    assert len(list((sandbox / "outbox").iterdir())) == writers * 10
 
 
 def test_in_a_sandbox_outlook_sends_replies_and_forwards_only_to_the_made_up_outbox(sandbox, monkeypatch):

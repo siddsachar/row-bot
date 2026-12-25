@@ -185,7 +185,7 @@ def test_the_github_account_token_and_githubs_hosted_connection_never_share_a_cr
     writes the GitHub account's token, and the account never picks up the connection's."""
     monkeypatch.delenv("GITHUB_TOKEN", raising=False)
     api_keys.set_key("GITHUB_TOKEN", "account-token-1111")
-    monkeypatch.setattr(auth, "discover_sign_in", lambda url: {"required": False})
+    monkeypatch.setattr(auth, "discover_sign_in", lambda url, **_: {"required": False})
     _, plan = api.read_item(owner_id="owner", item_id="mcp:curated:github-hosted")  # The page shows the account.
     read = []
     original = api_keys.get_key

@@ -4456,7 +4456,8 @@ def _run_direct(args: argparse.Namespace, menu_bar: _HostMenuBar | None = None) 
             _end_native_host(native_host)
 
 def _timestamp() -> str:
-    return time.strftime("%Y%m%d-%H%M%S")
+    """When, for a recovery folder's name, and a few letters so that two made in one second are two folders."""
+    return f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:8]}"
 
 
 def _backup_family(path: Path, backup_dir: Path) -> list[tuple[Path, Path]]:

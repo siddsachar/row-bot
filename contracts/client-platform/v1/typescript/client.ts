@@ -4458,7 +4458,10 @@ export type PlanConsent = {
   "cleanup"?: boolean;
   "destinations": Array<string>;
   "downloads": Array<string>;
+  "makes"?: boolean;
+  "permissions"?: Array<PlanPermission>;
   "runs_locally": boolean;
+  "signed_in"?: PlanSignedIn | null;
   "turns_on_chats"?: boolean;
   "turns_on_mcp"?: boolean;
 };
@@ -4487,6 +4490,11 @@ export type PlanLocalApp = {
   "help_url": string;
   "label": string;
 };
+export type PlanPermission = {
+  "kind": "reads" | "changes" | "spends";
+  "label": string;
+  "name": string;
+};
 export type PlanReview = {
   "digest": string;
   "items": Array<PlanReviewItem>;
@@ -4510,6 +4518,10 @@ export type PlanSignIn = {
   "method": "oauth_dcr" | "oauth_cimd" | "oauth_preregistered" | "oauth_client" | "api_key";
   "received"?: boolean;
 };
+export type PlanSignedIn = {
+  "allowed": Array<AppPermission>;
+  "limited": boolean;
+};
 export type PlanStep = {
   "access"?: PlanAccess | null;
   "id": string;
@@ -4527,11 +4539,13 @@ export type PlanStep = {
 };
 export type PlanTool = {
   "always_asks"?: boolean;
+  "beyond_sign_in"?: boolean;
   "description"?: string;
-  "effect": "read_only" | "mutation" | "interaction" | "unknown";
+  "effect": "read_only" | "mutation" | "interaction" | "unknown" | "spends";
   "name": string;
-  "state": "use" | "ask" | "off";
+  "state": "use" | "ask" | "first" | "off";
   "title": string;
+  "uses_credits"?: boolean;
   "view"?: boolean;
   "view_only"?: boolean;
 };
@@ -9729,7 +9743,7 @@ export type PendingApprovalPage = {
 };
 export type PlanContinueRequest = {
   "inputs"?: { [key: string]: string };
-  "overrides"?: { [key: string]: "use" | "ask" | "off" } | null;
+  "overrides"?: { [key: string]: "use" | "ask" | "first" | "off" } | null;
   "preset"?: "read_only" | "ask" | "full" | "";
   "review_digest"?: string;
   "tools_digest"?: string;
@@ -9750,10 +9764,11 @@ export type PlanStartRequest = {
   "inputs"?: { [key: string]: string };
   "intent"?: "connect" | "add" | "turn_on" | "fix" | "access" | "settings" | "sign_in" | "turn_off" | "remove" | "update" | "";
   "item_id": string;
-  "overrides"?: { [key: string]: "use" | "ask" | "off" };
+  "overrides"?: { [key: string]: "use" | "ask" | "first" | "off" };
   "plan_id": string;
   "preset"?: "read_only" | "ask" | "full" | "";
   "revision"?: string;
+  "spends"?: Array<string>;
   "tools_digest"?: string;
 };
 export type PluginCatalogPage = {
@@ -19036,7 +19051,10 @@ const wireDefs: Record<string, any> = {
 "cleanup": {"default":false,"title":"Cleanup","type":"boolean"},
 "destinations": {"items":{"type":"string"},"maxItems":16,"title":"Destinations","type":"array"},
 "downloads": {"items":{"type":"string"},"maxItems":16,"title":"Downloads","type":"array"},
+"makes": {"default":false,"title":"Makes","type":"boolean"},
+"permissions": {"items":{"$ref":"#/$defs/PlanPermission"},"maxItems":64,"title":"Permissions","type":"array"},
 "runs_locally": {"title":"Runs Locally","type":"boolean"},
+"signed_in": {"anyOf":[{"$ref":"#/$defs/PlanSignedIn"},{"type":"null"}],"default":null},
 "turns_on_chats": {"default":false,"title":"Turns On Chats","type":"boolean"},
 "turns_on_mcp": {"default":false,"title":"Turns On Mcp","type":"boolean"},
 },
@@ -19088,6 +19106,18 @@ const wireDefs: Record<string, any> = {
 "title": "PlanLocalApp",
 "type": "object",
 },
+"PlanPermission": {
+"additionalProperties": false,
+"description": "One thing an app's sign-in can allow, in the words of its reviewed way.",
+"properties": {
+"kind": {"enum":["changes","reads","spends"],"title":"Kind","type":"string"},
+"label": {"maxLength":128,"title":"Label","type":"string"},
+"name": {"maxLength":256,"title":"Name","type":"string"},
+},
+"required": ["kind","label","name"],
+"title": "PlanPermission",
+"type": "object",
+},
 "PlanReview": {
 "additionalProperties": false,
 "description": "What a step found that nobody could know before it ran (exact packages and their checksums, or\nwhat a recipe runs): shown in place, and the step continues only with this digest.",
@@ -19136,6 +19166,17 @@ const wireDefs: Record<string, any> = {
 "title": "PlanSignIn",
 "type": "object",
 },
+"PlanSignedIn": {
+"additionalProperties": false,
+"description": "A sign-in saved before setup finished: what the service allowed, and whether it only looks things up.",
+"properties": {
+"allowed": {"items":{"$ref":"#/$defs/AppPermission"},"maxItems":200,"title":"Allowed","type":"array"},
+"limited": {"title":"Limited","type":"boolean"},
+},
+"required": ["allowed","limited"],
+"title": "PlanSignedIn",
+"type": "object",
+},
 "PlanStep": {
 "additionalProperties": false,
 "properties": {
@@ -19161,11 +19202,13 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "always_asks": {"default":true,"title":"Always Asks","type":"boolean"},
+"beyond_sign_in": {"default":false,"title":"Beyond Sign In","type":"boolean"},
 "description": {"default":"","maxLength":512,"title":"Description","type":"string"},
-"effect": {"enum":["interaction","mutation","read_only","unknown"],"title":"Effect","type":"string"},
+"effect": {"enum":["interaction","mutation","read_only","spends","unknown"],"title":"Effect","type":"string"},
 "name": {"maxLength":256,"title":"Name","type":"string"},
-"state": {"enum":["ask","off","use"],"title":"State","type":"string"},
+"state": {"enum":["ask","first","off","use"],"title":"State","type":"string"},
 "title": {"maxLength":128,"title":"Title","type":"string"},
+"uses_credits": {"default":false,"title":"Uses Credits","type":"boolean"},
 "view": {"default":false,"title":"View","type":"boolean"},
 "view_only": {"default":false,"title":"View Only","type":"boolean"},
 },
@@ -28943,7 +28986,7 @@ const wireSchemas: Record<string, any> = {
 "additionalProperties": false,
 "properties": {
 "inputs": {"additionalProperties":{"maxLength":16384,"type":"string"},"maxProperties":16,"propertyNames":{"maxLength":128},"title":"Inputs","type":"object"},
-"overrides": {"anyOf":[{"additionalProperties":{"enum":["ask","off","use"],"type":"string"},"maxProperties":256,"propertyNames":{"maxLength":512,"minLength":1},"type":"object"},{"type":"null"}],"default":null,"title":"Overrides"},
+"overrides": {"anyOf":[{"additionalProperties":{"enum":["ask","first","off","use"],"type":"string"},"maxProperties":256,"propertyNames":{"maxLength":512,"minLength":1},"type":"object"},{"type":"null"}],"default":null,"title":"Overrides"},
 "preset": {"anyOf":[{"const":"","type":"string"},{"enum":["ask","full","read_only"],"type":"string"}],"default":"","title":"Preset"},
 "review_digest": {"default":"","maxLength":80,"title":"Review Digest","type":"string"},
 "tools_digest": {"default":"","maxLength":64,"title":"Tools Digest","type":"string"},
@@ -29003,10 +29046,11 @@ const wireSchemas: Record<string, any> = {
 "inputs": {"additionalProperties":{"maxLength":16384,"type":"string"},"maxProperties":16,"propertyNames":{"maxLength":128},"title":"Inputs","type":"object"},
 "intent": {"anyOf":[{"const":"","type":"string"},{"enum":["access","add","connect","fix","remove","settings","sign_in","turn_off","turn_on","update"],"type":"string"}],"default":"","title":"Intent"},
 "item_id": {"maxLength":512,"minLength":1,"title":"Item Id","type":"string"},
-"overrides": {"additionalProperties":{"enum":["ask","off","use"],"type":"string"},"maxProperties":256,"propertyNames":{"maxLength":512,"minLength":1},"title":"Overrides","type":"object"},
+"overrides": {"additionalProperties":{"enum":["ask","first","off","use"],"type":"string"},"maxProperties":256,"propertyNames":{"maxLength":512,"minLength":1},"title":"Overrides","type":"object"},
 "plan_id": {"format":"uuid","title":"Plan Id","type":"string"},
 "preset": {"anyOf":[{"const":"","type":"string"},{"enum":["ask","full","read_only"],"type":"string"}],"default":"","title":"Preset"},
 "revision": {"default":"","maxLength":64,"title":"Revision","type":"string"},
+"spends": {"items":{"maxLength":256,"minLength":1,"type":"string"},"maxItems":64,"title":"Spends","type":"array"},
 "tools_digest": {"default":"","maxLength":64,"title":"Tools Digest","type":"string"},
 },
 "required": ["consent_token","digest","item_id","plan_id"],

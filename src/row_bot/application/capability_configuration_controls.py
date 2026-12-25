@@ -51,7 +51,7 @@ _PRIVATE_FIELDS = ("command", "args", "cwd", "url", "env", "headers", "input_val
 _CHOICES = {"auth", "managed_launch", "sign_in_scopes"}
 # Which catalog record a connection was added from: only Row-Bot's own installs say.
 _RECORDED = {"source"}
-_TOOL_CHOICES = {"run_without_asking", "catalog", "accepted_names", "server_title"}
+_TOOL_CHOICES = {"run_without_asking", "credits_without_asking", "catalog", "accepted_names", "server_title"}
 
 
 class CapabilityConfigurationError(ValueError):
