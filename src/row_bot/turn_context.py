@@ -28,7 +28,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
@@ -168,11 +168,13 @@ def neutralize_content(content: Any) -> Any:
 
 @dataclass(frozen=True)
 class ContextField:
-    """One value of the turn context: its full text, and what to say when it becomes empty."""
+    """One value of the turn context: its full text, and what to say when it becomes empty. *about* is what else
+    makes it new when it changes: the same text is said again."""
 
     key: str
     text: str
     cleared: str = ""
+    about: str = ""
 
 
 @dataclass(frozen=True)
@@ -291,7 +293,7 @@ def render(values: TurnContextValues, baseline: Baseline) -> tuple[str, dict[str
     lines = [date_time_line(values.now, with_date=full or baseline.fields.get("date") != digests["date"])]
     blocks: list[str] = []
     for item in values.fields:
-        digest = _digest(item.text)
+        digest = _digest(item.text + item.about)
         if item.text:
             digests[item.key] = digest  # an absent key reads as empty
         if full:
@@ -334,7 +336,9 @@ def build_message(
     """The persisted turn-context message for one turn (or a re-snapshot of it after compaction)."""
     from langchain_core.messages import HumanMessage
 
-    text, data = render(values, baseline)
+    left_out = sorted(left_out)
+    note = ContextField(DELETED_FIELD, DELETED_NOTE if left_out else "", DELETED_CLEARED, about=" ".join(left_out))
+    text, data = render(replace(values, fields=(*values.fields, note)), baseline)
     meta = {
         "version": SCHEMA_VERSION,
         "turn_id": str(turn_id),
@@ -343,7 +347,7 @@ def build_message(
         # When the turn began, in local time: memory extraction dates what was said by it.
         "at": values.now.isoformat(timespec="seconds"),
         **data,
-        **({"left_out": sorted(left_out)} if left_out else {}),  # Deleted memories' ids (``without_deleted``).
+        **({"left_out": left_out} if left_out else {}),  # Deleted memories' ids (``without_deleted``).
     }
     suffix = f"-{sequence}" if sequence else ""
     return HumanMessage(
@@ -373,6 +377,11 @@ READ_DELETED = ("[This named a memory that was deleted since, so it isn't shown 
                 "now.]")
 # In a recall block: without it, a model takes its own earlier answer for something it made up, and says so.
 RECALL_DELETED = "[A memory shown here was deleted since. Answers in this chat may have come from it.]"
+# Said once, in the first turn after each delete, and again when a full snapshot is due. It names no memory.
+DELETED_FIELD = "deleted_memories"
+DELETED_NOTE = ("A saved memory shown earlier in this chat was deleted since. Earlier answers that used it came from it "
+                "and were not made up. What else it said is no longer known.")
+DELETED_CLEARED = "The memory deleted earlier in this chat is saved again."
 # Where a model's thinking is kept for its next request, by provider: beside the reply, or as blocks of it.
 _THINKING_KEYS = frozenset({"reasoning_content", "reasoning_details", "reasoning", "responses_reasoning_replay"})
 _THINKING_BLOCKS = frozenset({"thinking", "redacted_thinking", "reasoning"})

@@ -433,6 +433,22 @@ def test_a_memory_undone_and_deleted_again_during_a_turn_goes_from_the_next(env)
     assert "notes.txt" not in sent and "Here." in sent
 
 
+def test_the_first_turn_after_a_delete_says_once_that_an_earlier_answer_was_not_made_up(env):
+    note, back = "were not made up", "is saved again"
+    env.memories = [MEMORY_A]
+    state = env.new_turn(None, "Where are my notes?", "turn-1")
+    env.call(state, "turn-1")
+    said = []
+    env.memories = []
+    for number, deleted in enumerate((set(), {"mem_a"}, {"mem_a"}, set()), start=2):
+        env.deleted = deleted
+        state["messages"].append(AIMessage(content="In a file."))
+        state = env.new_turn(state, "And now?", f"turn-{number}")
+        text = str(env.call(state, f"turn-{number}")[-1].content)
+        said.append((note in text, back in text))
+    assert said == [(False, False), (True, False), (False, False), (False, True)]
+
+
 def test_a_message_sent_while_a_turn_works_does_not_end_it(env):
     env.memories = [MEMORY_A]
     state = env.new_turn(None, "Forget where my notes are.", "turn-1")
