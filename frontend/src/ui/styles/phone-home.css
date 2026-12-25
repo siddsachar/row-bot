@@ -215,6 +215,7 @@
   min-width: 0;
 }
 .phone-approval-action {
+  overflow-wrap: anywhere;
   color: var(--text-primary);
   font-size: var(--phone-body);
   line-height: var(--phone-row-line);
@@ -225,11 +226,15 @@
   font-size: var(--phone-meta);
   line-height: var(--phone-meta-line);
 }
+/* An ordinary text shows whole; of a longer one six lines, and then Review
+   stands where Approve would (PhoneApprovalCard measures it). */
 .phone-approval-reason {
   display: -webkit-box;
   overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 6;
   color: var(--text-muted);
   font-size: var(--phone-meta);
   line-height: var(--phone-meta-line);

@@ -10,11 +10,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ClientController } from '../../../api/controller';
 import type { PresenceEvent } from '../../../api/types';
 import type { BuddyPetRequest, ClientPlatform } from '../../../platform/types';
+import { textRoom } from '../../../../tests/text-room';
 import { storyboard } from './fake-driver';
 import Surface from './Surface';
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
@@ -364,6 +366,7 @@ describe("Buddy's stage and pill pages", () => {
   });
 
   it('answers a plain yes-or-no from the pill, as the card answers it; a payment stays on its card', async () => {
+    textRoom();
     const pending = {
       id: 'approval-1',
       source: 'conversation',
@@ -433,5 +436,30 @@ describe("Buddy's stage and pill pages", () => {
     );
     await act(async () => {});
     expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+    cleanup();
+
+    // More is said than the pill can show: denied here, approved on its card.
+    const more = harness(
+      storyboard('approval', display).map((beat) => beat.event),
+      {
+        pendingApprovals: async () => ({ items: [pending] }),
+        approval: async () => ({ ...view, reason: 'To ana@example.com' }),
+        intent,
+      },
+    );
+    render(
+      <Surface
+        controller={more.controller}
+        platform={more.platform}
+        surface="pill"
+        params={params('pill')}
+      />,
+    );
+    await act(async () => {});
+    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Deny' })).toBeEnabled();
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Read it in Row-Bot to approve',
+    );
   });
 });

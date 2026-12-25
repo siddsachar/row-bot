@@ -162,6 +162,7 @@ export default function Surface({
     source.kind === 'storyboard' && scene.state === 'waiting'
       ? {
           words: 'Send from Outlook?',
+          whole: true,
           answers: { approve: 'Approve', reject: 'Deny' },
           busy: false,
           decide: () => undefined,

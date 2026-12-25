@@ -52,7 +52,9 @@ import {
   actionWords,
   answeredWords,
   answerWords,
+  fieldsWritten,
   LONG_REASON,
+  reasonWords,
   settingChangeTitle,
 } from './approval-inline';
 import XPostDetails, { XPostEditor } from './XPostDetails';
@@ -216,17 +218,6 @@ function plainArguments(summary: string): string[] {
     // Not JSON: show it as it is.
   }
   return [summary];
-}
-
-/** An app tool's reason is written in words already, as labelled fields (B332); others read their call in words. */
-function reasonWords(view: ApprovalView): string {
-  const reason = view.reason || view.summary || '';
-  return fieldsWritten(view) ? reason : plainApprovalReason(reason);
-}
-
-/** Whether the server wrote an app tool's arguments as labelled fields (one from before names its tool first). */
-function fieldsWritten(view: ApprovalView): boolean {
-  return Boolean(view.app?.tool && !/^mcp_/.test(view.reason || ''));
 }
 
 const ALLOW_IN_CHAT =
@@ -681,7 +672,7 @@ export default function ApprovalCard({
   const argument =
     post || (view && fieldsWritten(view))
       ? ''
-      : keyArgument(view?.safe_argument_summary);
+      : keyArgument(view?.safe_argument_summary, 400);
   const settled = busy || Boolean(resolution);
   // A payment's button says what it does: "Pay £60.00". When an earlier
   // payment may have gone through, the person says they checked.
@@ -1077,7 +1068,13 @@ export default function ApprovalCard({
                   <ReasonText text={reasonWords(view)} />
                 </span>
                 <MoreInDetails
-                  texts={isLong(reasonWords(view)) ? [reasonWords(view)] : []}
+                  texts={
+                    isLong(reasonWords(view))
+                      ? [reasonWords(view)]
+                      : argument.length >= 400
+                        ? [argument]
+                        : []
+                  }
                 />
               </>
             )}

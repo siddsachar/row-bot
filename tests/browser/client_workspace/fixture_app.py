@@ -5906,7 +5906,7 @@ def phone_e2_graph(state: str, x_fixture_token: str = Header(default="")) -> dic
     return {"state": state, "memories": 300 if state == "seeded" else 0}
 
 
-_C1_PROMPTS = frozenset({"c1 commit fixture", "c1 working fixture"})
+_C1_PROMPTS = frozenset({"c1 commit fixture", "c1 long approval fixture", "c1 working fixture"})
 # A "c1 working fixture" turn keeps working until its conversation is released here (or stopped).
 _C1_WORKING: dict[str, threading.Event] = {}
 
@@ -5930,6 +5930,19 @@ def _c1_stream(text: str, config: dict, stop_event=None):
             yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"),
                                  "tool": "developer_commit_changes", "label": "Commit changes",
                                  "description": "Commit 3 changed files: Tidy the release notes", "args": args}]
+            return
+        if text == "c1 long approval fixture":
+            # Under 700 characters, and still more than a phone's card on Home holds: the last name is what matters.
+            tool_id = fixture_id(identity + ":tool")
+            command = ("send-notes --to " + " ".join(f"volunteer{number}@example.com" for number in range(1, 16))
+                       + " --bcc press@example.com")
+            args = {"command": command}
+            append_checkpoint_messages(thread, [AIMessage(id=fixture_id(identity + ":tool-call"), content="",
+                tool_calls=[{"id": tool_id, "name": "run_command", "args": args}])])
+            yield "tool_call", {"tool_call_id": tool_id, "name": "run_command", "args": args}
+            yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"),
+                                 "tool": "run_command", "label": "Run a command",
+                                 "description": "Run shell command: " + command, "args": args}]
             return
         release = _C1_WORKING.setdefault(thread, threading.Event())
         yield "token", "Working through the launch checklist."
