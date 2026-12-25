@@ -11,6 +11,7 @@ from typing import Any
 from row_bot.integrations import apps
 
 ENDED = frozenset({"archived", "deprecated", "moved"})  # Never suggested or leading; adding one is "Install anyway".
+FINISHES = frozenset({"continue_setup", "fix", "turn_on"})  # Not worth doing for an ended one that has a successor.
 _REGISTRY = "Its publisher marked it deprecated in the MCP Registry."
 _REPOSITORY = "Its source repository is archived, so it gets no more updates."
 

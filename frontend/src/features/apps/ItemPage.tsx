@@ -50,6 +50,7 @@ import {
   asApp,
   attentionOrder,
   ended,
+  outdated,
   idPath,
   ItemCard,
   placedName,
@@ -714,14 +715,10 @@ function Detail({
       ? detail.plan.unsupported_reason
       : undefined;
   // Finishing what its vendor replaced is still there, in the menu: the page leads to what replaces it.
-  const outdated =
-    entry.lifecycle !== 'available' &&
-    ended(entry) &&
-    Boolean(about.successor) &&
-    ['continue_setup', 'fix', 'turn_on'].includes(action.kind);
+  const old = outdated(detail);
   const usable = refused === undefined && !recovering && !control.plan;
   const primary =
-    action.kind !== 'none' && usable && !outdated ? (
+    action.kind !== 'none' && usable && !old ? (
       <Button
         // Adding what is no longer kept up is a choice, not what the page leads to.
         variant={
@@ -736,7 +733,7 @@ function Detail({
       </Button>
     ) : null;
   const menu: MenuAction[] = [];
-  if (outdated && usable && !control.busy)
+  if (old && usable && !control.busy)
     menu.push({ label: action.label, onSelect: start });
   if (about.actions.includes('turn_off'))
     menu.push({
@@ -840,7 +837,7 @@ function Detail({
         <UpkeepNotice
           detail={detail}
           busy={control.busy}
-          leads={outdated}
+          leads={old}
           onSwitch={() => void control.review('switch', 'Switch')}
         />
       )}
@@ -883,7 +880,7 @@ function Detail({
           <p className="settings-help" role="status">
             {/* What is left, in words: never a stop with no reason (G33). What was replaced is not worth finishing. */}
             Setup stopped before it finished.
-            {!outdated &&
+            {!old &&
               `${blocking ? ` ${blocking}` : ''} Anything already done is kept.`}
           </p>
         )}

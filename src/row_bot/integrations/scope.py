@@ -415,7 +415,8 @@ def suggestions(need: str, message: str = "") -> list[dict]:
     sure = [] if called else apps.doing(need, sure=True)
     found, satisfied, seen = [], set(), set()
     for query in dict.fromkeys([need, *(app.name for app in called or sure), *added]):
-        for row in search(query, "installed"):
+        # An old server its vendor ended comes after what replaced it, unless it is the one that works.
+        for row in sorted(search(query, "installed"), key=lambda row: upkeep.ended(row) and row["readiness"] != "ready"):
             app = (row.get("app") or {}).get("id") or ""
             if query not in {need, *added} and not called and app not in {a.id for a in sure}:
                 continue
@@ -431,7 +432,7 @@ def suggestions(need: str, message: str = "") -> list[dict]:
                 ready = row["lifecycle"] == "installed" and row["readiness"] == "ready"
                 # Added but off or unfinished: its card offers what it needs ("Turn on"), never to connect again.
                 found.append({**card, "ready": True} if ready else {**card, "starting": True} if row["readiness"] == "working"
-                             else {**card, "action": row["next_action"]["label"]})
+                             else {**card, "action": row["next_action"]["label"], **_replaced(row)})
                 channel = next((ref for ref in getattr(apps.catalog()[0].get(app), "refs", ())
                                 if ref.startswith("channel:") and "builtin:" + ref != row["id"]), "")
                 found += filter(None, [app_card("builtin:" + channel)] if channel else [])
@@ -504,6 +505,17 @@ def unsaid(says: str, *asked: str) -> str:
         if found:
             return "" if any(also & said for _, also in found) else found[0][0]
     return ""
+
+
+def _replaced(row: dict) -> dict:
+    """For an added server its vendor ended before it was usable here: its card offers what replaces it, as its page
+    does, not to finish the old one."""
+    from row_bot.application.client_integrations import read_item
+    from row_bot.integrations import upkeep
+    if not upkeep.ended(row) or row["next_action"]["kind"] not in upkeep.FINISHES:
+        return {}
+    after = read_item(owner_id="chat-suggestions", item_id=row["id"])[0]["about"]["successor"]
+    return {"action": "Switch", "ended": row["upkeep"]["state"]} if after and not after["installed"] else {}
 
 
 def _claims(card: dict, *asked: str) -> dict:

@@ -17,6 +17,7 @@ import type { ClientPlatform } from '../../platform';
 import { RuntimeContext } from '../../runtime';
 import { WorkspaceActionsContext } from '../shell/workspace-actions';
 import AppsArea from './AppsArea';
+import ChatConnect from './ChatConnect';
 import { ItemCard } from './parts';
 import { ResultRow } from './SearchResults';
 
@@ -341,6 +342,78 @@ it('leads to Switch when setup of a replaced server never finished, and keeps fi
     await screen.findByRole('menuitem', { name: 'Continue setup' }),
   );
   await waitFor(() => expect(controller.reviewInstallPlan).toHaveBeenCalled());
+});
+
+const unfinished = {
+  upkeep: old,
+  readiness: 'needs_setup',
+  next_action: { kind: 'continue_setup', label: 'Continue setup' },
+} as Partial<IntegrationEntry>;
+
+function chat(value: IntegrationDetail, reviewed?: InstallPlan) {
+  const controller = {
+    integrationDetail: vi.fn().mockResolvedValue(value),
+    reviewInstallPlan: vi.fn().mockResolvedValue(reviewed),
+  };
+  render(
+    <RuntimeContext.Provider
+      value={{
+        controller: controller as unknown as ClientController,
+        platform: {} as ClientPlatform,
+      }}
+    >
+      <MemoryRouter>
+        <ChatConnect
+          apps={[
+            {
+              item_id: 'mcp:abc',
+              name: 'Acme',
+              icon: 'letter:A',
+              publisher: 'Acme',
+              no_app_from: '',
+            },
+          ]}
+          onContinue={vi.fn()}
+        />
+      </MemoryRouter>
+    </RuntimeContext.Provider>,
+  );
+  return controller;
+}
+
+it('offers Switch on a chat card, never to finish what was replaced', async () => {
+  const controller = chat(
+    detail(unfinished, { successor }),
+    plan('switch', { replaces: 'Acme' }),
+  );
+  fireEvent.click(await screen.findByRole('button', { name: 'Switch' }));
+  expect(
+    await screen.findByRole('dialog', { name: 'Switch Acme' }),
+  ).toBeVisible();
+  expect(controller.reviewInstallPlan).toHaveBeenCalledWith(
+    expect.objectContaining({ item_id: 'mcp:abc', intent: 'switch' }),
+  );
+  expect(screen.getByText('Deprecated')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Continue setup' })).toBeNull();
+});
+
+it('leads a chat card to the new one when it is already added', async () => {
+  chat(
+    detail(unfinished, {
+      successor: { ...successor, id: 'mcp:new', installed: true },
+    }),
+  );
+  expect(
+    await screen.findByRole('link', { name: 'Finish the new one' }),
+  ).toHaveAttribute('href', '/settings/apps/item?id=mcp%3Anew');
+  expect(screen.queryByRole('button', { name: 'Switch' })).toBeNull();
+});
+
+it('still offers to finish an ended server on a chat card when nothing replaces it', async () => {
+  chat(detail(unfinished));
+  expect(
+    await screen.findByRole('button', { name: 'Continue setup' }),
+  ).toBeVisible();
 });
 
 it.each([

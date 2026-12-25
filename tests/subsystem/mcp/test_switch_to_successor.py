@@ -15,6 +15,7 @@ from row_bot.application import client_integrations as api
 from row_bot.application import client_mcp_auth, client_monitor
 from row_bot.integrations import apps, facts, plans, presets, sources, upkeep
 from row_bot.mcp_client import auth, config, marketplace
+from row_bot.tools import conversation_setup_tool
 from tests.helpers.registry import use_directory
 from tests.subsystem.integrations.test_sign_in import CALLBACK, MCP, FakeAuthorizationServer, signed_in, until_waiting
 from tests.subsystem.mcp.test_capability_catalog_controls import owner  # noqa: F401
@@ -305,3 +306,32 @@ def test_home_needs_you_only_when_an_old_server_gets_no_security_fixes(old, tmp_
     assert [(p["title"], p["detail"]) for p in found] == (
         [("Acme gets no more security fixes", "Acme says to use its hosted server.")] if no_fixes else [])
     assert all("fix=1" not in json.dumps(p) for p in found)  # Its page, never a fix started by itself.
+
+
+def ask_for(need="Acme"):
+    return json.loads(conversation_setup_tool.suggest_apps(need))
+
+
+def test_a_chat_offers_what_replaces_an_old_server_that_was_never_usable(old):
+    answer = ask_for()
+    assert answer["apps"] == [old]
+    assert "offers Switch" in answer["next"] and "deprecated" in answer["next"] and "Continue setup" not in answer["next"]
+
+
+def test_a_chat_offers_to_finish_an_old_server_that_nothing_replaces(old, monkeypatch, tmp_path):
+    use_directory(monkeypatch, tmp_path, acme({key: value for key, value in OLD.items() if key != "successor"}))
+    facts.invalidate()
+    answer = ask_for()
+    assert "offers Continue setup" in answer["next"] and "Switch" not in answer["next"]
+
+
+def test_a_chat_shows_the_new_server_when_both_are_added(old):
+    document = config.read_saved_configuration().document
+    document["servers"]["Acme new"] = {"enabled": True, "transport": "streamable_http", "url": HOSTED["endpoint"],
+                                       "source": {"marketplace": "curated", "id": "acme-hosted"}}
+    config.CONFIG_PATH.write_text(json.dumps(document), encoding="utf-8")
+    config._config_cache = None
+    facts.invalidate()
+    new = next(row["id"] for row in facts.inventory()[0] if row["kind"] == "mcp" and row["id"] != old)
+    answer = ask_for()
+    assert answer["apps"] == [new] and "Switch" not in answer["next"]
