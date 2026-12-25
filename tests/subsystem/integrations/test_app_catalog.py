@@ -234,3 +234,17 @@ def test_a_way_that_does_not_hold_together_is_refused(tmp_path, monkeypatch, way
     assert known["example"].ways[0].lead and refs["endpoint:mcp.example.test"] == refs["npm:@example/mcp"] == "example"
     with pytest.raises((ValueError, TypeError)):
         load(ways)
+
+
+def test_a_thousand_tools_never_search_the_whole_directory_a_thousand_times(monkeypatch):
+    """An app's reviewed way is asked about for each of its tools, on the thread every connected app shares."""
+    from row_bot.mcp_client import runtime
+    app, way = next((app, way) for app in apps.catalog()[0].values() for way in app.ways
+                    if way.kind == "hosted" and any(scope.spends for scope in way.scopes) and "{" not in way.endpoint)
+    cfg = {"transport": "streamable_http", "url": way.endpoint}
+    assert apps.way_of(cfg) == (app, way)
+    read, place = [], apps._place
+    monkeypatch.setattr(apps, "_place", lambda url: read.append(url) or place(url))
+    tools = [{"name": f"create_thing_{n}", "description": "Create a thing", "inputSchema": {}} for n in range(1000)]
+    assert len(runtime._normalize_tools(app.name, cfg, tools)) == 1000
+    assert len(read) < 100 * len(tools)  # Each lookup reads its own way's addresses, not every app's.

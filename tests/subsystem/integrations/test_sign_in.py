@@ -2,6 +2,7 @@
 on, and Row-Bot signs in with its published client metadata (CIMD), a registered client (DCR) or the
 person's own OAuth app, whose secret stays in the keychain. Fakes only; nothing leaves this machine."""
 # ruff: noqa: F811 -- shared isolated fixtures
+import asyncio
 import json
 from pathlib import Path
 import threading
@@ -115,6 +116,23 @@ def signed_in(plan_id):
             return plan
         time.sleep(0.02)
     raise AssertionError("sign-in did not finish")
+
+
+def until_access(plan_id):
+    """Carry on to the access choice as the page does: a check still running after a few seconds is looked at again
+    until it is done, then the plan is continued."""
+    plan = plans.resume(context(), plan_id)
+    for _ in range(600):
+        if plan["pause"] == "access":
+            return next(s for s in plan["steps"] if s["type"] == "access")["access"]
+        assert plan["state"] == "running" or plan["pause"] == "resume", (
+            f"the plan is {plan['state']} ({plan['pause']}: {plan['message']}) at its {plan['current_step']} step")
+        if plan["pause"] == "resume":
+            plan = plans.resume(context(), plan_id)
+        else:
+            time.sleep(0.05)
+            plan = plans.read_plan(context(), plan_id)
+    raise AssertionError(f"no access to choose: the plan is still at its {plan['current_step']} step")
 
 
 def until_waiting(plan_id, kind="sign_in", ctx=None):
@@ -781,9 +799,38 @@ def test_access_says_both_that_a_sign_in_only_reads_and_that_the_app_offers_more
                    preset="ask" if grants else "read_only")
     approve(until_waiting(plan_id))
     signed_in(plan_id)
-    note = next(s for s in plans.resume(context(), plan_id)["steps"] if s["type"] == "access")["access"]["note"]
+    note = until_access(plan_id)["note"]
     assert "offers more tools than Row-Bot can use: it has the first 1000, and this list shows 256." in note
     assert all(sentence in note for sentence in said) and len(note) <= 256, note
+
+
+def test_an_app_that_answers_slowly_still_reaches_its_access(hosted, owner, monkeypatch):
+    """A check that outlasts one look goes on by itself: the plan says it is running, never that it failed."""
+    from row_bot.application import capability_runtime_controls as lifecycle
+    from row_bot.mcp_client import runtime
+    hosted(dcr=True, scopes=["read:jira", "write:jira"])
+    answer, listed, sent = threading.Event(), runtime._list_pages, lifecycle.execute_mcp_runtime_command
+
+    async def slowly(*args):
+        while not answer.is_set():
+            await asyncio.sleep(0.01)
+        return await listed(*args)
+    monkeypatch.setattr(runtime, "_list_pages", slowly)
+    monkeypatch.setattr(lifecycle, "execute_mcp_runtime_command",
+                        lambda **given: sent(**{**given, "observe_seconds": 0.05}))  # One look, without its five seconds.
+    _, plan = api.read_item(owner_id="owner", item_id=item_id())
+    plan_id = str(uuid4())
+    api.start_plan(context(), plan_id=plan_id, item_id=item_id(), digest=plan["digest"], preset="read_only")
+    approve(until_waiting(plan_id))
+    signed_in(plan_id)
+    try:
+        waiting = plans.resume(context(), plan_id)
+        assert (waiting["state"], waiting["pause"], waiting["current_step"], waiting["message"]) == ("running", None, "test", "")
+        assert plans.read_plan(context(), plan_id)["state"] == "running"
+    finally:
+        answer.set()
+    monkeypatch.setattr(lifecycle, "execute_mcp_runtime_command", sent)
+    assert len(until_access(plan_id)["tools"]) == 3 and owner.calls.count("connect") == 1  # Checked once, not again.
 
 
 def test_signing_in_again_asks_for_changes_that_were_asked_for_and_not_allowed(hosted):

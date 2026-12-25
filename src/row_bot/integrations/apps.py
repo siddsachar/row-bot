@@ -375,6 +375,23 @@ def _saved_addresses(cfg: Mapping[str, Any]) -> list[str]:
         return [url]  # Still a template: known only by that exact template.
 
 
+_WAYS: tuple[dict, list, dict] | None = None
+
+
+def _ways() -> tuple[list[tuple[App, Way]], dict[Any, list[int]]]:
+    """Every reviewed way, and which of them each address, package and recipe can mean: an app is looked up for each
+    of its tools, and one can offer a thousand."""
+    global _WAYS
+    known = catalog()[0]
+    if _WAYS is None or _WAYS[0] is not known:
+        every, index = [(app, way) for app in known.values() for way in app.ways], {}
+        for number, (_, way) in enumerate(every):
+            for key in {*map(_place, way.addresses()), way.package, ("recipe", way.recipe)}:
+                index.setdefault(key, []).append(number)
+        _WAYS = known, every, index
+    return _WAYS[1], _WAYS[2]
+
+
 def way_of(cfg: Mapping[str, Any] | None) -> tuple[App, Way] | None:
     """The reviewed way a saved connection or a recipe uses: by its exact address (any region), else its package.
     An address only on the same host is the app's (``match``), but not one of its reviewed ways, and a recipe's id
@@ -386,7 +403,9 @@ def way_of(cfg: Mapping[str, Any] | None) -> tuple[App, Way] | None:
     recipe = str(source.get("id") or "").lower() if isinstance(source, Mapping) and source.get("marketplace") == "curated" else ""
     places, packages = set(map(_place, _saved_addresses(cfg))) if cfg.get("url") else set(), [] if cfg.get("url") else recipe_refs(dict(cfg))
     runs = bool(cfg.get("url") or cfg.get("command"))
-    found = [(app, way) for app in catalog()[0].values() for way in app.ways
+    every, index = _ways()
+    keys = [*places, *([_place(str(cfg["url"]))] if cfg.get("url") else packages), *([] if runs else [("recipe", recipe)])]
+    found = [(app, way) for app, way in (every[number] for number in sorted({n for key in keys for n in index.get(key, ())}))
              if (places and (places <= set(map(_place, way.addresses())) or {_place(str(cfg["url"]))} <= set(map(_place, way.addresses())))
                  or way.package and way.package in packages or not runs and recipe and way.recipe == recipe)]
     return next((pair for pair in found if recipe and pair[1].recipe == recipe), found[0] if found else None)
