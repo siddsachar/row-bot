@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 
 from row_bot import sound
-from row_bot.voice import cloud_speech, cloud_tts, runtime
+from row_bot.voice import cloud_tts, runtime
 from tests.fixtures import elevenlabs
 
 pytestmark = pytest.mark.subsystem
@@ -13,14 +13,8 @@ pytestmark = pytest.mark.subsystem
 @pytest.fixture
 def eleven(monkeypatch, tmp_path):
     """The person chose ElevenLabs' George in Settings › Voice, with their key saved."""
-    monkeypatch.setattr(runtime, "load_voice_runtime_settings", lambda: runtime.VoiceRuntimeSettings(
-        speech_output_provider="elevenlabs", cloud_voices={"elevenlabs": "JBFqnCBsd6RMkjVDRZzb"}))
     monkeypatch.setattr(sound, "_pronunciations_path", lambda: tmp_path / "pronunciations.json")
-    with elevenlabs.running() as fake:
-        monkeypatch.setattr(cloud_tts, "ELEVENLABS_API", fake.url)
-        monkeypatch.setattr(cloud_speech, "api_key", lambda _option: elevenlabs.KEY)
-        monkeypatch.setattr(cloud_tts.CloudSpeechOutput.__init__, "__kwdefaults__",
-                            {**cloud_tts.CloudSpeechOutput.__init__.__kwdefaults__, "key": lambda _option: elevenlabs.KEY})
+    with elevenlabs.chosen(monkeypatch) as fake:
         yield fake
 
 
@@ -58,8 +52,7 @@ def test_a_speed_stays_within_what_elevenlabs_speaks(eleven):
 def test_a_missing_key_is_said_and_no_other_voice_speaks(eleven, monkeypatch):
     from row_bot import tts
 
-    monkeypatch.setattr(cloud_tts.CloudSpeechOutput.__init__, "__kwdefaults__",
-                        {**cloud_tts.CloudSpeechOutput.__init__.__kwdefaults__, "key": lambda _option: ""})
+    elevenlabs.save_key(monkeypatch, "")
     monkeypatch.setattr(tts.TTSService, "synthesize_wav_bytes", lambda *_a, **_k: pytest.fail("another voice spoke"))
     with pytest.raises(sound.SoundError, match="key isn't saved"):
         sound.speak("Hello there.", cloud_agreed=True)

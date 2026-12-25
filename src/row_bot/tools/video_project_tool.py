@@ -235,7 +235,7 @@ def _make(project, number: int | None, approved: list[str] | None = None) -> str
         refusal, heard = speech_model_consent("video")
         if refusal:
             return refusal
-    narrated = target is not None and video_projects.needs_voice(target)
+    narrated = target is not None and video_projects.own_voice_lines(target)
     both = _both_downloads_consent() if narrated else None
     if both is not None:
         refusal, line = both
@@ -253,14 +253,47 @@ def _make(project, number: int | None, approved: list[str] | None = None) -> str
             if refusal:
                 return refusal
             line = "\n".join(part for part in (line, voiced) if part)
-    version = video_projects.make(project, number, download=download)
+    cloud = video_projects.cloud_lines(project, target) if target is not None else None
+    before = 0
+    if cloud is not None:  # One card for the whole video, after what it needs to be made at all.
+        from row_bot import cloud_narration
+        from row_bot.tools.sound_tool import cloud_voice_consent
+
+        scenes = len(cloud.lines)
+        refusal, agreed = cloud_voice_consent(
+            "video", cloud.voice, cloud.lines, cloud.characters,
+            f"a video with {scenes} narrated scene{'s' if scenes != 1 else ''}", project.conversation_id,
+            note="Characters in it keep their own voices, on this computer." if cloud.others else "")
+        if refusal:
+            return refusal
+        line = "\n".join(part for part in (line, agreed) if part)
+        before = cloud_narration.sent(project.conversation_id, cloud.voice)
+    version = video_projects.make(project, number, download=download, cloud_agreed=cloud is not None)
     made = _wait_for(project.project_id, project.conversation_id, version.number, MAKE_SECONDS)
     fresh = video_projects.get(project.project_id, project.conversation_id) or project
     text = video_projects.summary(fresh, version.number)
+    if cloud is not None:
+        text += "\n" + _cloud_result(fresh, version.number, cloud, before)
     if not made:
         text += "\n" + _check_back(fresh, version.number)
     line = "\n".join(part for part in (*(approved or []), heard, line) if part)
     return with_approval(line, text) if line else text
+
+
+def _cloud_result(project, number: int, cloud, before: int) -> str:
+    """What a video's result says of its cloud voice: the characters that went, a speed it had to change, and how to
+    go on when a line of it couldn't be said."""
+    from row_bot import cloud_narration, video_projects
+    from row_bot.tools.sound_tool import OWN_VOICE, _sent_words
+
+    voice = cloud.voice
+    text = f"Narrated by {voice.label}. {_sent_words(voice, cloud_narration.sent(project.conversation_id, voice) - before)}"
+    if any(speed and voice.speed(speed) != speed for _line, speed in cloud.lines):
+        text += f" {voice.company} speaks at {voice.speeds[1]:g}× at most, so the lines are at that speed."
+    version = project.version(number)
+    if version is not None and version.status == "failed" and video_projects.cloud_lines(project, version):
+        text += f" The lines it said are kept, and making it again sends only the rest. {OWN_VOICE}"
+    return text
 
 
 def _with(approved: list[str], text: str) -> str:

@@ -13,7 +13,7 @@ from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
 from row_bot.refusals import BLOCKED_PREFIX
-from row_bot import disk_space
+from row_bot import disk_space, sound
 from row_bot.data_paths import models_folder_words
 from row_bot.tools import registry
 from row_bot.tools.base import BaseTool
@@ -105,6 +105,68 @@ def voice_consent(tool: str, purpose: str) -> tuple[str, str]:
     return "", line
 
 
+# How the model goes on when a cloud voice didn't speak: the person chooses, and no voice changes by itself.
+OWN_VOICE = ("Row-Bot's own voices are free and stay on this computer: offer one (voice: af_heart), and use it only "
+             "if the person says so.")
+
+
+def cloud_voice_consent(tool: str, voice: sound.CloudVoice, lines: list[tuple[str, float]], characters: int, what: str,
+                        conversation: str, *, note: str = "") -> tuple[str, str]:
+    """(refusal, approval line) for words the person's cloud voice would say (5.6). The first time in each chat the
+    person is asked, under Ask and Auto alike, and again when a job goes well beyond their yes
+    (``cloud_narration.covers``); Hands-off runs it, Block refuses it. *what* is what the words are for."""
+    from row_bot import cloud_narration
+    from row_bot.agent import is_background_workflow
+    from row_bot.approval_policy import normalize_approval_mode
+    from row_bot.tools.approval_gate import approval_check, call_binding, current_approval_mode, person_approval, \
+        with_approval
+
+    problem = sound.cloud_problem(voice, [text for text, _speed in lines])
+    if problem:
+        return f"Not made: {problem} {OWN_VOICE}", ""
+    if not characters:  # Every line is paid for already: nothing is sent.
+        return "", ""
+    company, count = voice.company, f"{characters:,} character{'s' if characters != 1 else ''}"
+    shown = " ".join(" ".join(text.split()) for text, _speed in lines)
+    payload = {
+        "tool": tool, "label": f"Use your {company} voice",
+        "question": f"Send {count} to {company} for {what}?",
+        "description": (f"{voice.voice_name}, the {company} voice chosen in Settings › Voice, will say these words. "
+                        f"They go to {company} and use your {company} credits.{' ' + note if note else ''}\n"
+                        f"If you approve, Row-Bot asks again in this chat only after about "
+                        f"{cloud_narration.covers(characters):,} characters.\n"
+                        "If you don't, nothing is sent, and Row-Bot can use its own voice on this computer instead."),
+        "risk_class": "medium",
+        "args": {"voice": voice.label, "characters": characters,
+                 "words": shown if len(shown) <= 300 else shown[:299].rstrip() + "…"}}
+    mode = normalize_approval_mode(current_approval_mode())
+    if mode in {"block", "full"}:
+        refusal, line = approval_check(
+            payload, risks=(f"sends words to {company} and uses the person's credits there",),
+            blocked_message=(f"{BLOCKED_PREFIX}this would send words to {company} and use credits there, which needs "
+                             f"approval, but this chat is on Block. Nothing was sent. {OWN_VOICE}"))
+        return refusal or "", line
+    if cloud_narration.agreed(conversation, voice, characters):
+        return "", ""
+    if is_background_workflow():
+        return (f"Not made: {company} is chosen in Settings › Voice, and using its credits needs the person's yes, but "
+                "nobody is here to ask while this workflow runs. Nothing was sent. The person can put the workflow on "
+                "Hands-off, or have it use one of Row-Bot's own voices (voice: af_heart)."), ""
+    approved, line = person_approval(
+        payload, binding=call_binding(tool, {"voice": voice.said_as(0), "lines": [list(item) for item in lines]}),
+        reason=f"Only you can decide what goes to {company} the first time in a chat.")
+    if not approved:
+        return with_approval(line, f"The person said no. Nothing was sent to {company}. {OWN_VOICE}"), ""
+    cloud_narration.agree(conversation, voice, characters)
+    return "", line
+
+
+def _sent_words(voice: sound.CloudVoice, characters: int) -> str:
+    """What a result says went to a cloud voice."""
+    return (f"{characters:,} characters went to {voice.company}." if characters
+            else f"Nothing new went to {voice.company}: these words were already made in this chat.")
+
+
 def speech_model_consent(tool: str, purpose: str = "To transcribe this") -> tuple[str, str]:
     """(refusal, approval line): the Whisper speech model, downloaded the first time a transcript needs it after
     the person agrees (by the approval level), as Row-Bot's voice is. Nothing to ask when it's there. purpose
@@ -145,21 +207,48 @@ def speech_model_consent(tool: str, purpose: str = "To transcribe this") -> tupl
 
 def _speak(text: str, name: str = "", voice: str = "", speed: float = 0.0,
            pronunciations: dict[str, str] | None = None, remember: bool = False) -> str:
-    from row_bot import sound
+    from row_bot import cloud_narration
     from row_bot.tools.approval_gate import with_approval
 
-    refusal, line = voice_consent("speak", "Speaking")
+    cloud = None if voice else sound.cloud_voice()
+    chat, before, capped = _conversation(), 0, ""
+    if cloud is not None:
+        if not chat:
+            return "Not made: this works in a conversation."
+        try:
+            text = sound.checked_words(text, speed=speed)
+        except ValueError as error:
+            return f"Not made: {error}"
+        lines = [(text, speed)]
+        refusal, line = cloud_voice_consent("speak", cloud, lines,
+                                            cloud_narration.to_send(chat, cloud, lines, pronunciations),
+                                            "a voice file", chat)
+        before = cloud_narration.sent(chat, cloud)
+        if speed and cloud.speed(speed) != speed:
+            capped = f" {cloud.company} speaks at {cloud.speeds[1]:g}× at most, so it's {cloud.speed(speed):g}×."
+    else:
+        refusal, line = voice_consent("speak", "Speaking")
     if refusal:
         return refusal
     try:
         # Kept before speaking, so a word taught here is said right in this file too.
         kept = sound.remember_pronunciations(pronunciations or {}) if remember and pronunciations else []
-        speech = sound.speak(text, voice=voice, speed=speed, pronunciations=pronunciations)
-        saved = _save(_name(name, "voice", ".wav"), speech.wav)
+        if cloud is not None:
+            kept_file, speech = cloud_narration.say(chat, _name(name, "voice", ".wav"), text, voice=cloud, speed=speed,
+                                                    pronunciations=pronunciations, agreed_to=True)
+            saved = str(kept_file["name"])
+        else:
+            speech = sound.speak(text, voice=voice, speed=speed, pronunciations=pronunciations)
+            saved = _save(_name(name, "voice", ".wav"), speech.wav)
+    except sound.CloudVoiceError as error:
+        text = f"Not made: {error} {OWN_VOICE}"
+        return with_approval(line, text) if line else text
     except ValueError as error:
         return f"Not made: {error}"
     text = (f"{_made(saved)}\nVoice file: {speech.seconds:.1f} seconds, voice {speech.voice}. Use it by that name "
             "in the video tools or send_file.")
+    if cloud is not None:
+        text += f" {_sent_words(cloud, cloud_narration.sent(chat, cloud) - before)}{capped}"
     taught = [word for word in kept if str((pronunciations or {}).get(word) or "").strip()]
     forgot = [word for word in kept if word not in taught]
     if taught:

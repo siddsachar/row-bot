@@ -1005,6 +1005,18 @@ def _update(project: Project, number: int, **changes: Any) -> None:
         _save(fresh)
 
 
+def _voiced(project: Project, number: int, scene: Scene) -> None:
+    """Keep one scene's voice as soon as it is made: a line paid for is there whatever happens to the next."""
+    with _LOCK:
+        fresh = get(project.project_id, project.conversation_id)
+        version = fresh.version(number) if fresh is not None else None
+        kept = next((item for item in version.scenes if item.scene_id == scene.scene_id), None) if version else None
+        if fresh is None or kept is None or kept.line != scene.line:
+            return
+        kept.voice, kept.voiced, kept.voiced_as = scene.voice, scene.voiced, scene.voiced_as
+        _save(fresh)
+
+
 def _set_export(project: Project, number: int, shape: str, *, edit_id: str = "", problem: str = "",
                 reason: str = "") -> None:
     """One shape's export, its problem (and the *reason* the person reads), or neither; the other shapes' stay, also when two end at once."""
@@ -1029,11 +1041,9 @@ def narrator(version: Version) -> tuple[str, float]:
     return version.voice or kit.voice, version.voice_speed or kit.voice_speed
 
 
-def _said_as(voice: str, speed: float) -> str:
-    from row_bot import sound
-
-    cloud = None if voice else sound.cloud_voice()
-    return cloud.said_as(speed) if cloud is not None else f"{voice or 'settings'}@{speed:g}"
+def _said_as(voice: str, speed: float, cloud: Any = None) -> str:
+    """Who a line is said by: *cloud* is the cloud voice chosen in Settings, which says what no voice is named for."""
+    return cloud.said_as(speed) if cloud is not None and not voice else f"{voice or 'settings'}@{speed:g}"
 
 
 def voice_of(version: Version, scene: Scene, narrated: tuple[str, float] | None = None) -> tuple[str, float]:
@@ -1046,12 +1056,53 @@ def voice_of(version: Version, scene: Scene, narrated: tuple[str, float] | None 
 def needs_voice(version: Version) -> list[Scene]:
     """The scenes whose line must be voiced: none yet, its words changed, or another voice or speed chosen (the
     narrator's, or its character's)."""
+    from row_bot import sound
+
     if not _says_lines(version):
         return []
     narrated = narrator(version)
+    cloud = sound.cloud_voice()
     return [scene for scene in version.scenes
             if scene.line and (not scene.voice or scene.voiced != scene.line
-                               or scene.voiced_as not in ("given", _said_as(*voice_of(version, scene, narrated))))]
+                               or scene.voiced_as not in ("given", _said_as(*voice_of(version, scene, narrated), cloud)))]
+
+
+@dataclass(frozen=True)
+class CloudLines:
+    """The lines of a version that a cloud voice still has to say (5.6): what its card or dialog asks about."""
+
+    voice: Any  # sound.CloudVoice
+    lines: list[tuple[str, float]]
+    characters: int
+    # Its characters' lines keep their own voices, on this computer.
+    others: bool
+
+
+def cloud_lines(project: Project, version: Version) -> CloudLines | None:
+    """What making *version* would send to the cloud voice chosen in Settings; None when no line of it goes there."""
+    from row_bot import cloud_narration, sound
+
+    voice = sound.cloud_voice()
+    if voice is None:
+        return None
+    narrated = narrator(version)
+    spoken = [(scene, *voice_of(version, scene, narrated)) for scene in needs_voice(version)]
+    lines = [(scene.line, speed) for scene, named, speed in spoken if not named]
+    if not lines:
+        return None
+    return CloudLines(voice, lines, cloud_narration.to_send(project.conversation_id, voice, lines),
+                      any(scene.speaker and scene.speaker in version.cast for scene in version.scenes))
+
+
+def own_voice_lines(version: Version) -> bool:
+    """Whether a line of *version* still to voice is said by one of Row-Bot's own voices, on this computer."""
+    from row_bot import sound
+
+    waiting = needs_voice(version)
+    if sound.cloud_voice() is None:
+        return bool(waiting)
+    narrated = narrator(version)
+    return any(voice_of(version, scene, narrated)[0] for scene in waiting)
 
 
 def render_of(version: Version, shape: str = "") -> tuple[Any, bool]:
@@ -1133,7 +1184,7 @@ def _start_export(project: Project, version: Version, made: Any, shape: str, dow
 def make(project: Project, number: int | None = None, *, download: bool = False,
          cloud_agreed: bool = False) -> Version:
     """Make a version's video in the background: voice the lines that need it, then one edit with the checks.
-    *cloud_agreed*: the person agreed to its lines going to the cloud voice they chose (``sound.speak``)."""
+    *cloud_agreed*: the person agreed to its lines going to the cloud voice they chose (``cloud_lines``)."""
     version = project.version(number)
     if version is None:
         raise ProjectError("That version isn't kept any more.")
@@ -1372,7 +1423,7 @@ def scene_footage(source: str, ref: str) -> Any:
 def _make(project_id: str, conversation_id: str, number: int, download: bool, shape: str = "",
           cloud_agreed: bool = False) -> None:
     """Voice what needs it, then make the version's video (or, with ``shape``, the same in that shape)."""
-    from row_bot import sound, video_brand, video_edits
+    from row_bot import cloud_narration, sound, video_brand, video_edits
     from row_bot.media_sources import SourceError
     from row_bot.tools.sound_tool import _save as save_sound
     from row_bot.tools.sound_tool import _source as sound_source
@@ -1389,12 +1440,21 @@ def _make(project_id: str, conversation_id: str, number: int, download: bool, sh
     reason = ""
     try:
         narrated = narrator(version)
-        for scene in needs_voice(version):  # Each line in its speaker's voice, with the person's pronunciations.
+        cloud = sound.cloud_voice()  # One narrator for the whole film, also when Settings change meanwhile.
+        # An export is the made version in another shape: it keeps that version's own voices.
+        waiting = [scene for scene in needs_voice(version)
+                   if not shape or not scene.voice or scene.voiced != scene.line]
+        for scene in waiting:  # Each line in its speaker's voice, with the person's pronunciations.
             voice, speed = voice_of(version, scene, narrated)
-            speech = sound.speak(scene.line, voice=voice, speed=speed, cloud_agreed=cloud_agreed)
-            scene.voice = save_sound(_file_name(project.title, ".wav", scene.scene_id), speech.wav,
-                                     conversation_id)
-            scene.voiced, scene.voiced_as = scene.line, _said_as(voice, speed)
+            named = _file_name(project.title, ".wav", scene.scene_id)
+            if cloud is not None and not voice:
+                kept, _speech = cloud_narration.say(conversation_id, named, scene.line, voice=cloud, speed=speed,
+                                                    agreed_to=cloud_agreed)
+                scene.voice = str(kept["name"])
+            else:
+                scene.voice = save_sound(named, sound.speak(scene.line, voice=voice, speed=speed).wav, conversation_id)
+            scene.voiced, scene.voiced_as = scene.line, _said_as(voice, speed, cloud)
+            _voiced(project, number, scene)
         lasts: dict[str, float] = {}
         sounds: dict[str, tuple[Any, bytes, str]] = {}
         for scene in version.scenes if _says_lines(version) else []:
@@ -1404,7 +1464,7 @@ def _make(project_id: str, conversation_id: str, number: int, download: bool, sh
             sounds[scene.voice] = (path, data or b"", suffix)
             lasts[scene.voice] = _voice_seconds(path, data, suffix)
         if _says_lines(version) and not shape:
-            _update(project, number, scenes=version.scenes, status="rendering")
+            _update(project, number, status="rendering")
         found, missing, refused = footage(project, version)
         if missing or refused:
             reason = _footage_reason(missing, refused)

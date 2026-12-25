@@ -32,6 +32,18 @@ OUTPUT_RATE = 24_000
 KEY_MISSING = "cloud_key_missing"
 FAILED = "cloud_voice_failed"
 DESIGN_FAILED = "voice_design_failed"
+# Why a cloud voice didn't speak, as far as its answer says ("" it doesn't).
+REASONS = ("key", "credits", "voice", "plan", "busy", "offline", "cut")
+_ELEVENLABS_REASONS = {
+    "invalid_api_key": "key", "missing_api_key": "key", "insufficient_permissions": "key", "missing_permissions": "key",
+    "insufficient_credits": "credits", "quota_exceeded": "credits",
+    "voice_not_found": "voice", "voice_does_not_exist": "voice",
+    "subscription_required": "plan", "feature_not_available": "plan", "voice_access_denied": "plan",
+    "rate_limit_exceeded": "busy", "concurrent_limit_exceeded": "busy", "too_many_concurrent_requests": "busy",
+    "system_busy": "busy",
+}
+_STATUS_REASONS = {401: "key", 402: "credits", 404: "voice", 429: "busy", 500: "busy", 502: "busy", 503: "busy",
+                   504: "busy"}
 ELEVENLABS_API = "https://api.elevenlabs.io/v1"
 ELEVENLABS_MODEL = "eleven_flash_v2_5"
 CARTESIA_URL = "https://api.cartesia.ai/tts/bytes"
@@ -100,6 +112,18 @@ def _gemini_audio(lines: Iterator[str]) -> Iterator[bytes]:
             yield base64.b64decode(delta["data"])
 
 
+def _refused(status: int, body: bytes) -> str:
+    """Why a request was refused: by its error's own code where it is a known one, else by its status. Nothing else
+    of the answer is read, since it can quote the words."""
+    try:
+        detail = json.loads(body).get("detail")
+        codes = [detail.get("code"), detail.get("status")] if isinstance(detail, dict) else []
+    except (ValueError, AttributeError):
+        codes = []
+    return next((_ELEVENLABS_REASONS[code] for code in codes if isinstance(code, str) and code in _ELEVENLABS_REASONS),
+                _STATUS_REASONS.get(status, ""))
+
+
 def wav_bytes(pcm16: bytes, sample_rate: int = OUTPUT_RATE) -> bytes:
     out = io.BytesIO()
     with wave.open(out, "wb") as writer:
@@ -165,12 +189,14 @@ class CloudSpeechOutput:
         if self._client is None:
             self._client = (self._client_factory or http_client)()
         carry = b""
+        answered = False
         try:
             with self._client.stream("POST", url, headers=headers, json=body) as response:
                 if response.status_code != 200:
                     # Only the status: a provider's error text can quote the words.
                     logger.warning("%s speech failed: HTTP %s", self.option.company, response.status_code)
-                    raise VoiceProviderError(FAILED)
+                    raise VoiceProviderError(FAILED, _refused(response.status_code, response.read()))
+                answered = True
                 pieces = (_gemini_audio(response.iter_lines()) if self.option.id == "gemini_tts"
                           else response.iter_bytes())
                 for piece in pieces:
@@ -181,7 +207,9 @@ class CloudSpeechOutput:
                         yield data[:whole]
         except httpx.HTTPError as exc:
             logger.warning("%s speech failed: %s", self.option.company, type(exc).__name__)
-            raise VoiceProviderError(FAILED) from None
+            # Never connected: nothing was sent. Later than that, the words were, and may have been charged.
+            unsent = not answered and isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout))
+            raise VoiceProviderError(FAILED, "offline" if unsent else "cut") from None
 
     def synthesize(self, text: str, *, language: str | None = None) -> SynthesizedSpeech:
         found, speaks = self.language_of(text, language)

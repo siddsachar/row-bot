@@ -26,6 +26,30 @@ class FakeElevenLabs:
         return [request["text"] for request in self.asked]
 
 
+GEORGE = "JBFqnCBsd6RMkjVDRZzb"
+
+
+@contextlib.contextmanager
+def chosen(monkeypatch: Any) -> Iterator[FakeElevenLabs]:
+    """The person chose ElevenLabs' George in Settings › Voice, with their key saved; the stand-in answers."""
+    from row_bot.voice import cloud_tts, runtime
+
+    monkeypatch.setattr(runtime, "load_voice_runtime_settings", lambda: runtime.VoiceRuntimeSettings(
+        speech_output_provider="elevenlabs", cloud_voices={"elevenlabs": GEORGE}))
+    save_key(monkeypatch, KEY)
+    with running() as fake:
+        monkeypatch.setattr(cloud_tts, "ELEVENLABS_API", fake.url)
+        yield fake
+
+
+def save_key(monkeypatch: Any, key: str) -> None:
+    from row_bot.voice import cloud_speech, cloud_tts
+
+    made = cloud_tts.CloudSpeechOutput.__init__
+    monkeypatch.setattr(cloud_speech, "api_key", lambda _option: key)
+    monkeypatch.setattr(made, "__kwdefaults__", {**made.__kwdefaults__, "key": lambda _option: key})
+
+
 def seconds_of(text: str) -> float:
     """How long the stand-in takes to say *text*: a tenth of a second a word."""
     return len(text.split()) / 10
