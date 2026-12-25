@@ -272,7 +272,7 @@ def test_deleting_the_copy_now_makes_the_forget_final_and_touches_no_other(clien
 
     deleted = api.delete_forget_copy(command_id=ours, validate=lambda: None)
 
-    assert deleted == {"command_id": ours, "status": "deleted"}
+    assert deleted == {"command_id": ours, "status": "deleted", "stays": [], "stays_count": 0, "away": [], "away_count": 0}
     remaining = [entry.read_text(encoding="utf-8") for entry in kg._forget_folder().iterdir()]
     assert len(remaining) == 1 and "clinic" not in "".join(remaining)
     assert api.read_forget_copies(kind="chat", source_id="chat-a", validate=lambda: None)["copies"] == []

@@ -10,7 +10,7 @@ import { Button, type MenuAction } from '../../ui/primitives';
 import { useOverlay } from '../../ui/overlays';
 import { useRuntime } from '../../runtime';
 import { useBackgroundReady } from '../../shell-settled';
-import { VaultLeaves } from './vault-leaves';
+import { named, VaultLeaves } from './vault-leaves';
 import './forget-by-source.css';
 
 const memories = (count: number) =>
@@ -260,6 +260,47 @@ function KeptCopy({
     // Said in the dialog: a notice waits until it closes.
     onProblem(error.message);
   };
+  const deleteNow = () => {
+    setBusy(true);
+    onProblem('');
+    void controller.deleteKnowledgeForgetCopy(copy.command_id).then(
+      ({ stays, stays_count, away, away_count }) =>
+        done(
+          // Never "deleted" while a vault folder that isn't connected still has a copy.
+          (away.length > 0
+            ? `The ${what} forgotten ${learned} can’t be brought back now. These wiki vault folders aren’t connected: ${named(away, away_count)}. The copies there go once they are back, except from articles with edits you haven’t synced.`
+            : `Deleted the copy of ${what} forgotten ${learned}.`) +
+            (stays.length > 0
+              ? ` Still in your vault: ${named(stays, stays_count)}.`
+              : ''),
+        ),
+      failed,
+    );
+  };
+  // What stays in the wiki vault is read first, so the question names it.
+  const askToDelete = async (opener: HTMLElement) => {
+    setBusy(true);
+    onProblem('');
+    try {
+      const { vault } = await controller.knowledgeForgetCopy(copy.command_id);
+      setBusy(false);
+      overlay.open({
+        kind: 'alert',
+        title: 'Delete the copy now?',
+        description: `The ${what} forgotten ${learned}${copy.forgotten_at ? ` on ${day(copy.forgotten_at)}` : ''} can’t be brought back after this.`,
+        content: vault ? (
+          <div className="forget-review">
+            <VaultLeaves leaves={vault} gone="forgotten" />
+          </div>
+        ) : undefined,
+        confirmLabel: 'Delete the copy',
+        returnFocusTo: opener,
+        onConfirm: deleteNow,
+      });
+    } catch (cause) {
+      failed(cause);
+    }
+  };
   return (
     <li className="forget-copy">
       <p>
@@ -285,26 +326,7 @@ function KeptCopy({
         <Button
           variant="ghost"
           disabled={busy}
-          onClick={(event) =>
-            overlay.open({
-              kind: 'alert',
-              title: 'Delete the copy now?',
-              description: `The ${what} forgotten ${learned}${copy.forgotten_at ? ` on ${day(copy.forgotten_at)}` : ''} can’t be brought back after this.`,
-              confirmLabel: 'Delete the copy',
-              returnFocusTo: event.currentTarget,
-              onConfirm: () => {
-                setBusy(true);
-                onProblem('');
-                void controller
-                  .deleteKnowledgeForgetCopy(copy.command_id)
-                  .then(
-                    () =>
-                      done(`Deleted the copy of ${what} forgotten ${learned}.`),
-                    failed,
-                  );
-              },
-            })
-          }
+          onClick={(event) => void askToDelete(event.currentTarget)}
         >
           Delete the copy now
         </Button>

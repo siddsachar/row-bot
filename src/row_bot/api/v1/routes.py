@@ -8375,6 +8375,19 @@ def create_router(
         )
         return await respond(request, dto.KnowledgeForgetCopies, result)
 
+    @router.get("/knowledge/maintenance/commands/{command_id}/copy")
+    async def knowledge_forget_copy(command_id: UUID, request: Request) -> JSONResponse:
+        """What stays in the wiki vault when a forget's kept copy is deleted now."""
+        current = await session(request, lane="view")
+        from row_bot.application.knowledge_commands import read_forget_copy
+
+        result = await call(
+            read_forget_copy,
+            command_id=str(command_id),
+            validate=dispatch_validation(request, current),
+        )
+        return await respond(request, dto.KnowledgeForgetCopyReview, result)
+
     @router.delete("/knowledge/maintenance/commands/{command_id}/copy")
     async def knowledge_forget_copy_delete(command_id: UUID, request: Request) -> JSONResponse:
         """Delete a forget's kept copy now, before its 30 days (5.6 F2)."""

@@ -465,15 +465,15 @@ surfaces:
     status: ready
     source_files: [frontend/src/features/apps/Library.tsx, src/row_bot/mcp_client/marketplace.py]
   mobile_chat_list:
-    title: Phone sidebar and conversations
-    app_route: /app-v2/ at phone width
+    title: Phone Chats
+    app_route: /app-v2/library at phone width
     state: paired fictional device and demo threads
     scenario: mobile
     docs_page: /docs/mobile-native/
     screenshot_id: mobile-chat-list
     capture_type: automated
     status: ready
-    source_files: [frontend/src/features/shell/Navigation.tsx, frontend/src/features/shell/layout.ts]
+    source_files: [frontend/src/features/shell/ConversationLibrary.tsx, frontend/src/features/shell/PhoneTabBar.tsx]
   mobile_chat_detail:
     title: Phone conversation
     app_route: /app-v2/conversations/<conversation id> at phone width
@@ -516,8 +516,8 @@ surfaces:
     source_files: [frontend/src/features/home/PhoneKnowledge.tsx]
   mobile_settings:
     title: Phone settings
-    app_route: /app-v2/settings/providers at phone width
-    state: authenticated owner session and inert provider configuration in compact presentation
+    app_route: /app-v2/settings at phone width
+    state: authenticated owner session in compact presentation
     scenario: mobile
     docs_page: /docs/mobile-native/
     screenshot_id: mobile-settings
