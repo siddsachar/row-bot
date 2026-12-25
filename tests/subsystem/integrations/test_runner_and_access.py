@@ -15,6 +15,7 @@ from row_bot.application import client_integrations as api
 from row_bot.application.client_platform import ClientPlatformError
 from row_bot.integrations import apps, facts, plans, presets, uploads
 from row_bot.mcp_client import config, runtime as mcp_runtime, safety
+from tests.helpers import install_plans
 from tests.helpers.catalog_pack import catalog_readers, refuse
 from tests.subsystem.mcp.test_capability_catalog_controls import owner  # noqa: F401
 from tests.subsystem.plugins.conftest import MemoryKeyring
@@ -40,9 +41,9 @@ def ctx(**fields):
 def connect(item_id, preset, overrides=None):
     _, plan = api.read_item(owner_id="owner", item_id=item_id)
     plan_id = str(uuid4())
-    paused = api.start_plan(ctx(), plan_id=plan_id, item_id=item_id, digest=plan["digest"], preset=preset)
+    paused = install_plans.start(ctx(), plan_id=plan_id, item_id=item_id, digest=plan["digest"], preset=preset)
     access = next(s for s in paused["steps"] if s["type"] == "access")["access"]
-    done = plans.resume(ctx(tools_digest=access["tools_digest"]), plan_id, overrides=overrides)
+    done = install_plans.go_on(ctx(tools_digest=access["tools_digest"]), plan_id, overrides=overrides)
     assert done["state"] == "completed", done
     return access
 
