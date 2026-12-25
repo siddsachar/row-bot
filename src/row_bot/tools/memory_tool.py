@@ -24,7 +24,7 @@ from row_bot.tools import registry
 import row_bot.memory as memory_db
 import row_bot.knowledge_graph as kg
 import row_bot.memory_evolution as memory_evo
-from row_bot import project_memory
+from row_bot import memory_switch, project_memory
 
 
 # ── Pydantic schemas for structured input ────────────────────────────────────
@@ -689,7 +689,8 @@ class MemoryTool(BaseTool):
 
     def as_langchain_tools(self) -> list:
         # When to save, link, update or explore is in the system prompt's MEMORY GUIDELINES.
-        return [
+        # Asked each time: a turn that began while memory was on still holds them. Forgetting works either way.
+        return memory_switch.asked_each_time([
             StructuredTool.from_function(
                 func=_save_memory,
                 name="save_memory",
@@ -735,7 +736,7 @@ class MemoryTool(BaseTool):
                 ),
                 args_schema=_ExploreConnectionsInput,
             ),
-        ]
+        ], except_for=frozenset({"delete_memory"}))
 
     def execute(self, query: str) -> str:
         return "Use save_memory, search_memory, list_memories, update_memory, delete_memory, link_memories, or explore_connections instead."

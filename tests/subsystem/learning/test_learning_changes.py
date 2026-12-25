@@ -425,6 +425,16 @@ def test_automatic_mode_uses_a_change_that_passes_its_tests_by_itself(store, mem
     assert changes.view_state(proposal) == "in_use" and changes.block(proposal)["used_by"] == "automatic"
 
 
+def test_automatic_mode_leaves_a_lesson_for_the_person_while_memory_is_off(store, memories, learning_on, monkeypatch):
+    save_learning_settings(learning_on, apply_mode="automatic")
+    monkeypatch.setattr("row_bot.memory_switch.memory_on", lambda: False)
+    change = _tested(store)
+
+    assert changes.view_state(changes.get(change)) == "ready"  # a lesson is a memory
+    assert memories.list_entities() == []
+    assert changes.view_state(changes.use(change)) == "in_use"  # the person may still use it
+
+
 def test_automatic_mode_never_uses_a_change_resting_only_on_tool_or_web_content(store, memories, learning_on):
     save_learning_settings(learning_on, apply_mode="automatic")
     change = _tested(store, never_automatic=True)

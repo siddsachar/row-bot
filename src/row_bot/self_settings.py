@@ -1527,8 +1527,16 @@ _TOOL_ROWS = {
 
 # What turning a tool off means, in one line on its card, where it isn't plain from its name.
 _OFF_MEANS = {
-    "memory": ". Row-Bot stops remembering what it learns and recalling it; what it remembers now is kept.",
+    "memory": ". Row-Bot stops recalling memories and saving new ones; what it remembers now is kept. What you say "
+              "while it's off is never read for memories later.",
 }
+# What the model tells the person comes from here, not from its own guess.
+MEMORY_TURNED_OFF = (
+    "Memory is off. From the next message on, Row-Bot recalls no memories and saves no new ones, in any chat. What it "
+    "remembered before is kept, and what is said while memory is off is never read for memories later. Memories already "
+    "recalled in this chat are still in it. Tell the person this in a sentence or two; memory is turned on again in "
+    "[Settings › Memory & documents](/settings/knowledge)."
+)
 
 
 def _tool_row(name: str) -> tuple[str, str, str]:
@@ -1604,6 +1612,8 @@ def tool_change(name: str, label: str, on: bool, *, why: str = "") -> Change:
             return f"Failed to {'enable' if on else 'disable'} tool '{label}'. The setting did not take effect."
         if on:
             return _turned_on(name, label)
+        if name == "memory":
+            return MEMORY_TURNED_OFF
         return f"MCP client and tool '{label}' disabled." if name == "mcp" else f"Tool '{label}' disabled."
 
     if on:

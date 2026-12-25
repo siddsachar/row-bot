@@ -148,7 +148,9 @@ it('says a switched-off memory is paused, with its memories kept', () => {
   expect(screen.getByText('Memory paused')).toBeVisible();
   const memory = screen.getByRole('switch', { name: 'Remember and recall' });
   expect(memory).not.toBeChecked();
-  expect(memory).toHaveAccessibleDescription(/your memories are kept\.$/);
+  expect(memory).toHaveAccessibleDescription(
+    /your memories are kept\. What you say while it’s off is never read for memories later\.$/,
+  );
 });
 
 it('sends Remove all documents to Knowledge, where it is reviewed', () => {

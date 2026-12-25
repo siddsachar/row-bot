@@ -669,8 +669,9 @@ def test_turning_memory_off_says_what_that_means_on_its_card(profile, level, per
     self_settings.change("tool_toggle", "memory:off")
 
     [card] = person["cards"]
-    assert card["description"] == ("Memory: On → Off. Row-Bot stops remembering what it learns and recalling it; "
-                                   "what it remembers now is kept.")
+    assert card["description"] == ("Memory: On → Off. Row-Bot stops recalling memories and saving new ones; "
+                                   "what it remembers now is kept. What you say while it's off is never read for "
+                                   "memories later.")
 
 
 def test_dark_mode_from_a_chat_is_saved_and_every_open_window_reads_it_again(profile, level, person):

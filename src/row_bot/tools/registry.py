@@ -16,7 +16,7 @@ import pathlib
 from typing import TYPE_CHECKING
 
 from row_bot.data_paths import get_row_bot_data_dir
-from row_bot import tool_configuration
+from row_bot import memory_switch, tool_configuration
 
 if TYPE_CHECKING:
     from row_bot.tools.base import BaseTool
@@ -197,6 +197,8 @@ def set_enabled(name: str, value: bool) -> None:
             raise KeyError(f"Unknown tool '{name}'")
         saved = tool_configuration.read_saved(_config_path())
         document = tool_configuration.editable_document(saved)
+        if tool.name == memory_switch.TOOL:
+            memory_switch.note_switch(document, bool(value))
         tool_configuration.tools_map(document)[tool.name] = value
         _write_config_atomic(_config_path(), document, expected_digest=saved.digest)
         _enabled[tool.name] = value

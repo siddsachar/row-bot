@@ -66,11 +66,13 @@ def _tasks(args: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def _memory(args: dict[str, Any], conversation_id: str = "") -> list[dict[str, Any]]:
-    from row_bot import knowledge_graph, project_memory
+    from row_bot import knowledge_graph, memory_switch, project_memory
 
     query = str(args.get("query") or "").strip()[:200]
     if not query:
         raise SourceProblem("A memory search needs words to look for.")
+    if not memory_switch.memory_on():
+        raise SourceProblem("Memory is off in Settings › Memory & documents.")
     kind = str(args.get("type") or "").strip()[:40] or None
     # As in the chat's own searches: another project's memories stay out of a project's chat (P5).
     project_id, scopes = project_memory.chat_project(conversation_id), project_memory.Scopes()

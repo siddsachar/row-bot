@@ -24,6 +24,7 @@ from row_bot.document_jobs import (
     DocumentJob,
     DocumentJobService,
 )
+from row_bot import memory_switch
 from row_bot.log_redaction import memory_logger
 
 logger = memory_logger(__name__)
@@ -696,7 +697,7 @@ def _commit_knowledge_rows(
         if user_id:
             kg.add_relation(user_id, hub["id"], "uploaded", source=source_label, **strict)
 
-    extracted = _extract_from_summary(title, article)
+    extracted = _extract_from_summary(title, article) if memory_switch.memory_on() else []
     entities = [
         entry
         for entry in extracted
@@ -712,6 +713,7 @@ def _commit_knowledge_rows(
             _cross_window_dedup(entities + relations),
             source=source_label,
             source_context=context,
+            stop=lambda: not memory_switch.memory_on(),
             **strict,
             **({"invoke":_llm_call} if strict else {}),
         )
@@ -740,6 +742,13 @@ def _commit_knowledge_rows(
     return saved
 
 
+def _left_searchable(job: DocumentJob, result: dict[str, Any]) -> dict[str, Any]:
+    """Memory is off: the document stays searchable, and no memories are taken from it."""
+    logger.info("Memory is off: no memories are taken from document %s", job.id)
+    result["status"] = "completed"
+    return result
+
+
 def extract_document_job(job: DocumentJob, service: Any, *, source_path: str | None = None,
                          original_extension: str | None = None) -> dict[str, Any]:
     """Resume bounded map/reduce extraction for one already-searchable job."""
@@ -764,6 +773,8 @@ def extract_document_job(job: DocumentJob, service: Any, *, source_path: str | N
             document_id=job.id,
             **({**_strict_effects(), "expected_sha256":job.content_sha256} if _worker_policy.get() is not None else {}),
         )
+        if not memory_switch.memory_on():
+            return _left_searchable(job, result)
         completed_window = service.last_map_window(job.id)
         window_size, overlap = _job_map_window(job, service)
         window_count = 0
@@ -775,6 +786,8 @@ def extract_document_job(job: DocumentJob, service: Any, *, source_path: str | N
             if window_index <= completed_window:
                 continue
             service.raise_if_cancelled(job.id)
+            if not memory_switch.memory_on():
+                return _left_searchable(job, result)
             summary = _map_summarize_window(
                 window,
                 title,
@@ -802,6 +815,8 @@ def extract_document_job(job: DocumentJob, service: Any, *, source_path: str | N
             result["status"] = "completed"
             return result
         service.raise_if_cancelled(job.id)
+        if not memory_switch.memory_on():
+            return _left_searchable(job, result)
         summary_count = sum(
             1 for _index, summary in service.iter_map_summaries(job.id) if summary.strip()
         )

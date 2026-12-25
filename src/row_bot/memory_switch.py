@@ -1,0 +1,167 @@
+"""Whether memory is on, and what was said while it was off.
+
+Settings › Memory & documents › Remember and recall is saved as the memory tool's switch
+(``tools_config.json``). Switching a tool off only takes its tools away, so every path that recalls or saves
+memories by itself asks ``memory_on()`` here: automatic recall, reading chats, Dream Cycle, documents,
+Proactive's dates, Learning's lessons, the wiki tool, live pages and connected editors. What the person does
+by hand (import, editing, export, forgetting) doesn't ask.
+
+Off means off for good for what is said meanwhile: the same save that turns the switch keeps when memory was
+off (``global.memory_off_periods``), and chats from those times are never read for memories later.
+"""
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import functools
+import logging
+from typing import Any
+
+from row_bot import tool_configuration
+
+logger = logging.getLogger(__name__)
+
+TOOL = "memory"
+PERIODS = "memory_off_periods"
+_MOST_PERIODS = 64  # Older ones join into one, which also covers the time between them.
+
+# What a recalling or saving tool answers while memory is off: facts only, for the model and the person.
+MEMORY_OFF = ("Memory is off in Settings › Memory & documents, so Row-Bot isn't recalling or saving anything. "
+              "What it remembered before is kept.")
+
+
+def _is_on(document: dict) -> bool:
+    return bool(tool_configuration.tools_map(document).get(TOOL, True))  # Nothing saved yet: on, its default.
+
+
+def memory_on() -> bool:
+    """Whether Row-Bot may recall and save memories by itself, as saved now. Settings that can't be read are off."""
+    try:
+        return _is_on(tool_configuration.read_saved().document)
+    except tool_configuration.ToolConfigurationError:
+        logger.debug("Memory is treated as off: the tool settings can't be read")
+        return False
+
+
+def _now() -> datetime:
+    # Whole seconds, as a turn keeps when it began: one begun just after memory went off is never "before" it.
+    return datetime.now(timezone.utc).replace(microsecond=0)
+
+
+def _moment(value: object) -> datetime | None:
+    try:
+        moment = datetime.fromisoformat(str(value or ""))
+    except ValueError:
+        return None
+    return moment.astimezone(timezone.utc)  # A time saved without its zone is this computer's.
+
+
+Period = tuple[datetime | None, datetime | None]  # None: before anything known, or still off.
+
+
+def _saved(document: dict) -> list[Period]:
+    """The periods as saved. One that can't be read makes everything until now unread, never the reverse."""
+    settings = document.get("global")
+    rows = settings.get(PERIODS) if isinstance(settings, dict) else None
+    if rows is None:
+        return []
+    periods: list[Period] = []
+    for row in rows if isinstance(rows, list) else [None]:
+        if not isinstance(row, list) or len(row) != 2 or any(end is not None and _moment(end) is None for end in row):
+            return [(None, None)]
+        periods.append((_moment(row[0]), _moment(row[1])))
+    return periods
+
+
+def note_switch(document: dict, on: bool) -> None:
+    """Keep in *document* (the tool settings about to be saved) that memory goes on or off now.
+
+    Called before the switch itself is changed in it. Memory found off with no start kept (switched off before
+    Row-Bot noted it, or in the file by hand) counts as off since the last time it is known to have been on.
+    """
+    periods, was = _saved(document), _is_on(document)
+    still_off = bool(periods) and periods[-1][1] is None
+    if on and still_off:
+        periods[-1] = (periods[-1][0], _now())
+    elif on and not was:
+        periods.append((periods[-1][1] if periods else None, _now()))
+    elif not on and not still_off:
+        periods.append((_now() if was else periods[-1][1] if periods else None, None))
+    else:
+        return
+    if len(periods) > _MOST_PERIODS:
+        joined = len(periods) - _MOST_PERIODS
+        periods[:joined + 1] = [(periods[0][0], periods[joined][1])]
+    settings = document.setdefault("global", {})
+    settings[PERIODS] = [[moment and moment.isoformat() for moment in period] for period in periods]
+
+
+def off_before_reset() -> dict:
+    """The tool settings to start again from when a file that couldn't be read is set aside: whether memory was
+    off, and since when, is lost with it, so nothing said until now is read for memories."""
+    return {"tools": {}, "tool_configs": {}, "global": {PERIODS: [[None, _now().isoformat()]]}}
+
+
+def settle() -> None:
+    """Memory is on while a period is still open (an older Row-Bot turned it on): it ended by now."""
+    with tool_configuration.LOCK:
+        saved = tool_configuration.read_saved()
+        periods = _saved(saved.document)
+        if not periods or periods[-1][1] is not None or not _is_on(saved.document):
+            return
+        document = tool_configuration.editable_document(saved)
+        note_switch(document, True)
+        tool_configuration.legacy_publish(tool_configuration.configuration_path(), document,
+                                          expected_digest=saved.digest)
+
+
+@dataclass(frozen=True)
+class OffPeriods:
+    """When memory was off."""
+
+    periods: tuple[Period, ...] = ()
+
+    def __bool__(self) -> bool:
+        return bool(self.periods)
+
+    def covers(self, moment: datetime) -> bool:
+        """Whether memory was off at *moment*."""
+        at = moment.astimezone(timezone.utc)
+        return any((start is None or at >= start) and (end is None or at < end) for start, end in self.periods)
+
+    def may_cover(self, after: datetime | None, before: datetime | None) -> bool:
+        """Whether something said at an unknown time, after *after* and before *before*, may be from an off period
+        (None: that side isn't known)."""
+        after, before = (side and side.astimezone(timezone.utc) for side in (after, before))
+        return any(not ((before is not None and start is not None and before <= start)
+                        or (after is not None and end is not None and after >= end)) for start, end in self.periods)
+
+
+def off_periods() -> OffPeriods:
+    """When memory was off, up to now. Settings that can't be read: always, so nothing is read."""
+    try:
+        document = tool_configuration.read_saved().document
+    except tool_configuration.ToolConfigurationError:
+        return OffPeriods(((None, None),))
+    periods = _saved(document)
+    if not _is_on(document) and (not periods or periods[-1][1] is not None):
+        periods.append((periods[-1][1] if periods else None, None))
+    return OffPeriods(tuple(periods))
+
+
+def asked_each_time(tools: Iterable[Any], *, except_for: frozenset[str] = frozenset()) -> list[Any]:
+    """The agent's memory *tools*, each asking first: a turn or a workflow that began while memory was on still
+    holds them after it goes off. Those named in *except_for* are left as they are."""
+    tools = list(tools)
+    for tool in tools:
+        if tool.name not in except_for:
+            tool.func = _asking(tool.func)
+    return tools
+
+
+def _asking(func: Callable[..., Any]) -> Callable[..., Any]:
+    @functools.wraps(func)
+    def asked(*args: Any, **kwargs: Any) -> Any:
+        return func(*args, **kwargs) if memory_on() else MEMORY_OFF
+    return asked

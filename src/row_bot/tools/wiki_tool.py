@@ -53,15 +53,16 @@ class _ChatReader:
     stay out, as those memories do (P5). The person's own notes in the vault are everyone's."""
 
     def __init__(self) -> None:
-        from row_bot import project_memory
+        from row_bot import memory_switch, project_memory
         from row_bot.tool_outputs import current_thread_id
 
         self.project_id = project_memory.chat_project(current_thread_id() or "")
-        self.everything = self.project_id == ""
+        self.memory_on = memory_switch.memory_on()  # Off: no memory's article, only the person's own notes.
+        self.everything = self.memory_on and self.project_id == ""
         self._scopes = project_memory.Scopes()
 
     def recallable(self, entity: dict) -> bool:
-        return not self._scopes.left_out(entity, self.project_id)
+        return self.memory_on and not self._scopes.left_out(entity, self.project_id)
 
     def may_show(self, entity_id: str) -> bool:
         """Whether an article may be shown: one that is about no memory, or about one this chat may recall. A memory
