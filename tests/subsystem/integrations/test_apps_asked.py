@@ -251,14 +251,68 @@ def test_the_line_holds_catalog_names_only_and_is_absent_otherwise(chat):
     assert len(asked.apps_asked("Move my notes from Notion to Trello, Asana, ClickUp and Todoist")) == 0  # A list, not a request.
 
 
-def test_reading_the_names_costs_next_to_nothing(chat):
+def test_reading_an_everyday_message_costs_next_to_nothing():
     messages = ["Good morning, what's the weather?", "x " * 10_000, "We put the poster designs in Canva. " * 500]
     asked.apps_asked("warm up")
     started = time.perf_counter()
     for _ in range(20):
         for message in messages:
             asked.apps_asked(message)
-    assert (time.perf_counter() - started) / 60 < 0.05  # Far above what it takes; a pattern that runs away fails this.
+    assert (time.perf_counter() - started) / 60 < 0.05
+
+
+WORST = {
+    **{f"a lone {mark}": f"Summarise this. The 6{mark} screen " + "word " * 4000 for mark in "\"“”«»'’`"},
+    **{f"only {mark}": mark * 20_000 for mark in "\"“”«»'’`.!?:,-> \n"},
+    **{f"{mark} and words": f"{mark} a b c d " * 2000 for mark in "\"“«`"},
+    "no spaces": "a" * 20_000, "base64": "aGVsbG8gd29ybGQrLw9" * 1052, "a.a.a.": "a." * 10_000, "ab.ab.": "ab." * 6666,
+    "an address": "http://a.example/" + "a/" * 9990, "fences": "```\na " * 3333, "quoted lines": "> a\n" * 5000,
+    "marks then a letter": "!" * 19_999 + "x", "is and spaces": "is" + " " * 19_990 + "ready",
+    **{f"{word} over and over": f"{word} " * (20_000 // (len(word) + 1)) for word in (
+        "please", "in", "is", "this", "that", "to-do", "write", "Box", "x", "the file", "attached Figma", "tell Sam that Box is",
+        "find in Box,", "In X?", "what is", "not", "my")}}
+
+
+@pytest.mark.parametrize("shape", WORST)
+def test_no_text_makes_reading_it_slow(shape):
+    """One inch mark in a long paste took a minute (56 s for 2,000 characters): reading never goes over a text twice."""
+    asked.apps_asked("Find my poster designs in Canva")  # The directory is read once, before the clock.
+    text = WORST[shape][:20_000]
+    for message in (text, text[:380], f"{text[:380]}\n{'z ' * 300}\n{text[:379]}!"):  # Whole, and as the lines that are read.
+        started = time.perf_counter()
+        asked.apps_asked(message), asked.apps_checked(message)
+        assert time.perf_counter() - started < 0.5, len(message)
+
+
+@pytest.mark.parametrize("shape", WORST)
+def test_no_text_makes_suggesting_apps_slow(chat, shape):
+    scope.suggestions("post to instagram", "Post the poster to Instagram")
+    text = WORST[shape]
+    for need, message in ((text[:300], text), ("post to instagram", text[:3000])):
+        started = time.perf_counter()
+        scope.suggestions(need, message)
+        assert time.perf_counter() - started < 3
+
+
+@pytest.mark.parametrize("message", [
+    "email Priya that GitHub is down", "tell the team that we moved to Notion", "tell Sam Figma is ready", "post that GitHub is down",
+    "Let Priya know that Stripe has a new fee", "say that our Slack is down", "message Sam that the page in Notion is out of date",
+    "Reply to Priya that it's in Figma", "Tell Priya the page in Notion is out of date", "Email Sam that GitHub's down",
+    "summarise the Figma file I uploaded", "Summarise the attached Notion export", "What does the Canva design I've attached say?",
+    "read the Trello board I pasted"])
+def test_words_to_pass_on_and_a_file_already_given_name_no_app(chat, message):
+    assert chat(message) == ""
+
+
+@pytest.mark.parametrize(("message", "name"), [
+    ("In Slack, tell Sam that GitHub is down", "Slack"), ("Message Sam in Slack that the build is done", "Slack"),
+    ("Post that update in Slack", "Slack"), ("Find the design that we made in Canva", "Canva"),
+    ("Tell me which issues in Linear are open", "Linear"), ("How many invoices in Stripe are overdue?", "Stripe"),
+    ("Upload the attached report to Box", "Box"), ("Find the file I uploaded to Box", "Box"),
+    ("add the notes I pasted to my Notion", "Notion"), ("in Asana, make a task", "Asana"), ("In asana, make a task", "Asana"),
+    ('Find the 6" screen spec in Notion', "Notion"), ('Find "Q3 plan" in Notion', "Notion")])
+def test_an_app_beside_words_to_pass_on_or_a_file_is_still_asked_for(chat, message, name):
+    assert chat(message).startswith(f"APPS THIS MESSAGE ASKS FOR, NOT CONNECTED: {name}. ")
 
 
 def test_setups_under_way_are_read_from_the_saved_plans(chat, monkeypatch):

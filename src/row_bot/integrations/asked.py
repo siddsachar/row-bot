@@ -15,9 +15,11 @@ _PLACES = frozenset("from in into on through to using via".split())
 _OURS = frozenset({"my", "our"})
 _SMALL = frozenset("a about account all and any app are as at before by for from if in into is it my not now on or our "
                    "please so that the then this to today tomorrow using via was when where with yesterday".split())
-# Text that isn't the person asking: code, quoted lines, anything in quotation marks longer than a title, addresses.
-_NOT_ASKING = re.compile(r"```.*?(?:```|\Z)|`[^`\n]*`|^\s*>.*$|[\"“«](?:[^\"”»\n]*\s){3}[^\"”»\n]*[\"”»]|\S*\w\.[a-z]{2,}\S*",
-                         re.DOTALL | re.MULTILINE)
+# Text that isn't the person asking: code, and anything in quotation marks longer than a title. Read on the whole
+# message, so each pattern passes over a character once: what is left out between two marks is every mark there is.
+_CODE = re.compile(r"`[^`\n]*`")
+_QUOTED = re.compile(r"[\"“«][^\"“”«»\n]*[\"”»]")
+_ADDRESS = re.compile(r"\w\.[a-z]{2}")
 _SENTENCE_ENDS = re.compile(r"[.!?]+(?=\s|$)|\n")
 _GOES_THERE = re.compile(r"\b(?:open|visit|browse|go to|look at)\s+$", re.IGNORECASE)  # "go to fly.io": the page.
 _HANDED_OVER = re.compile(r"\A([^\n:]{0,160}\b(?:this|these|following|below)\b[^\n:]{0,60})[:\n].*", re.DOTALL)
@@ -50,6 +52,20 @@ _WEB_SEARCH = re.compile(r"\bgoogle(?= (?:for|how|it|that|the|this|what|when|whe
                          r"(?: on| in)? google\b)(?! (?:[A-Z]|calendar|docs|drive|mail|photos|sheets))")
 
 
+# Words to pass on: "email Priya that GitHub is down", "tell the team that we moved to Notion"; not "email me", "post that in Slack".
+_SAID = re.compile(
+    r"\b(?:say|announce|mention|remind\s+\w+|(?:tell|email|message|text|dm|notify|inform|warn|write(?:\s+to)?|reply(?:\s+to)?|let)\s+"
+    r"(?!(?:me|us)\b)(?:[\w'’-]+\s+){0,3}[\w'’-]+)\s+that\b", re.IGNORECASE)
+_STATED = re.compile(r"\s*(?:['’]s\s+(?:been|down|not|ready)|(?:is|are|was|were|has|have|had|will|went|isn['’]t|hasn['’]t|won['’]t|can['’]t|"
+                     r"doesn['’]t|didn['’]t)\b)", re.IGNORECASE)
+_TELLS = re.compile(r"\b(?:tell|email|message|text|dm|notify|inform|warn|remind|let|post|say|announce)\s+(?!(?:me|us)\b)", re.IGNORECASE)
+# A file the person gave Row-Bot: "the Figma file I uploaded"; where to put one is still the app ("the attached report to Box").
+_GIVEN = re.compile(r"\battached\b|\b(?:i|we)(?:['’]ve|\s+have)?\s+(?:just\s+)?(?:uploaded|pasted|dropped|sent\s+you|gave\s+you|"
+                    r"shared\s+(?:here|with\s+you))\b", re.IGNORECASE)
+_PUTS = frozenset("in into on through to using via with".split())
+_MOST_NAMES = 12  # More places than that is a list, or a word said over and over.
+
+
 # What an order starts with besides the actions apps list as their jobs.
 _ORDERS = frozenset("assign bring clean comment connect copy deactivate disable duplicate enable follow give invite invoice merge mute "
                     "pin point resend revoke rotate sort star sync tell unsubscribe".split())
@@ -66,11 +82,20 @@ def _asks(sentence: str) -> bool:
 
 def _not_asked(text: str) -> str:
     """A text without what isn't the person asking; an app whose name is an address (monday.com) stays."""
-    def left(hit: re.Match) -> str:
-        found = apps.names_in(word := hit.group().strip(".,;:!?()"))
-        named = any(name.span() == (0, len(word)) for _, name in found)
-        return hit.group() if named and not _GOES_THERE.search(text, max(0, hit.start() - 12), hit.start()) else " "
-    return _NOT_ASKING.sub(left, text)
+    def quoted(hit: re.Match) -> str:
+        return " " if len(hit.group().split()) > 3 else hit.group()
+
+    def kept(line: str) -> str:
+        words = _QUOTED.sub(quoted, _CODE.sub(" ", line)).split()
+        for at, word in enumerate(words):
+            if _ADDRESS.search(word):
+                name = word.strip(".,;:!?()")
+                named = len(name) < 40 and any(hit.span() == (0, len(name)) for _, hit in apps.names_in(name))
+                if not named or _GOES_THERE.search(" ".join(words[max(0, at - 2):at]) + " "):
+                    words[at] = " "
+        return " ".join(words)
+    outside = " ".join(text.split("```")[::2])
+    return "\n".join(kept(line) for line in outside.split("\n") if not line.lstrip().startswith(">"))
 
 
 def _own_words(message: str) -> str:
@@ -78,14 +103,15 @@ def _own_words(message: str) -> str:
     text = _HANDED_OVER.sub(r"\1", str(message or "")[:20_000].strip())
     text = _WEB_SEARCH.sub(" ", _not_asked(text)).strip()
     if len(text) > _MOST:
-        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        lines = [line.strip() for line in text.split("\n") if line.strip()]
         text = "\n".join(line for line in dict.fromkeys((lines[0], lines[-1])) if len(line) <= _MOST) if lines else ""
     return text
 
 
-def _everyday_word(app: apps.App, name: str, before: list[str], after: list[str], sentence: str) -> bool:
-    """Whether a name that is also a word is the app here: its place in the sentence says so, never the word alone."""
-    last, following = before[-1] if before else "", after[0] if after else ""
+def _everyday_word(app: apps.App, name: str, before: list[str], after: list[str], sentence: str, paused: bool) -> bool:
+    """Whether a name that is also a word is the app here: its place in the sentence says so, never the word alone.
+    ``paused``: a comma or the like comes right after it, so the next word says nothing of it ("In Asana, make a task")."""
+    last, following = before[-1] if before else "", after[0] if after and not paused else ""
     if following and following not in _SMALL and following.isalpha() and not apps.on_topic(app, following):
         return False  # "Linear regression", "Front door", "in Plain text".
     if len(app.name) < 3 and last not in _OURS and not apps.on_topic(app, sentence):
@@ -95,13 +121,14 @@ def _everyday_word(app: apps.App, name: str, before: list[str], after: list[str]
         return name == app.name or not app.ordinary_name or apps.on_topic(app, sentence)
     if name != app.name or not before:
         return False
-    return apps.on_topic(app, following or sentence)
+    return apps.on_topic(app, after[0] if after else sentence)
 
 
 def apps_checked(message: str) -> list[apps.App]:
     """The apps a person's message asks about being ready ("Is Langfuse ready to use?"): only for one added here."""
     text = _own_words(message)
-    return list({app.id: app for app, hit in apps.names_in(text)
+    hits = apps.names_in(text)
+    return list({app.id: app for app, hit in (hits if len(hits) <= _MOST_NAMES else ())
                  if (hit.group() == app.name or not app.ordinary_name)
                  and _IS_IT.search(text, 0, hit.start()) and _READY.match(text, hit.end())}.values())
 
@@ -112,7 +139,8 @@ def apps_asked(message: str) -> list[apps.App]:
     if not text or _ABOUT_THEM.match(text) or _THEIR_WAY.search(text) or _WRITES_CODE.search(text):
         return []
     found: dict[str, apps.App] = {}
-    for app, hit in apps.names_in(text):
+    hits = apps.names_in(text)
+    for app, hit in hits if len(hits) <= _MOST_NAMES else ():
         if set(app.domains) <= {"modelcontextprotocol.io"}:
             continue  # Git, files and web pages: Row-Bot's own work on this computer.
         start = max((end.end() for end in _SENTENCE_ENDS.finditer(text, 0, hit.start())), default=0)
@@ -123,13 +151,19 @@ def apps_asked(message: str) -> list[apps.App]:
         if _TALKED_OF.search(ahead) or _TALKED_OF_NEXT.match(behind):
             continue
         before, after = re.findall(r"\w+", ahead.casefold()), re.findall(r"\w+", behind.casefold())
+        place = next((word for word in reversed(before) if word not in _OURS), "")
+        if _SAID.search(ahead) or _STATED.match(behind) and (place not in _PLACES or _TELLS.search(ahead)):
+            continue  # In what is to be said, or what a statement is about.
+        if place not in _PUTS and _GIVEN.search(ahead + " " + behind):
+            continue
         if before[-1:] == ["of"] and not (after and apps.on_topic(app, after[0])):
             continue  # "the founder of Stripe".
         if app.category in {"developer", "data"} and set(before[:3]) & _CODE_VERBS and before[-1] not in _PLACES:
             continue  # "write a Playwright test", "run terraform plan": work on this computer.
         word = app.ordinary_name or app.name.casefold() in _ALSO_WORDS
         alone = "connect" in before and {*before, *after} <= {"connect", "me", "my", "the", "please", "app", "account", "to"}
-        if word and not alone and not _everyday_word(app, hit.group(), before, after, ahead + " " + behind):
+        if word and not alone and not _everyday_word(app, hit.group(), before, after, ahead + " " + behind,
+                                                       behind.lstrip()[:1] in {",", ":", ";", "–", "—"}):
             continue
         found.setdefault(app.id, app)
     return list(found.values()) if len(found) <= 3 else []  # More than three is a list of apps, not a request.
