@@ -3880,12 +3880,16 @@ DocumentControlAction = Literal[
 class DocumentProcessingReviewRequest(WireModel):
     batch_id: KnowledgeId
     revision: KnowledgeRevision
+    # "search" only makes the documents searchable: no model reads them.
+    depth: Literal["read", "search"] = "read"
 
 
 class DocumentProcessingChat(WireModel):
     provider_id: str = Field(min_length=1, max_length=128)
     model_ref: str = Field(min_length=1, max_length=512)
-    execution_location: str = Field(min_length=1, max_length=32)
+    # "remote" is a server the person connected, by its name; "cloud" a known cloud provider.
+    execution_location: Literal["local", "remote", "cloud", "unknown"]
+    connection: str = Field(default="", max_length=128)
 
 
 class DocumentProcessingEmbedding(WireModel):
@@ -3916,6 +3920,45 @@ class DocumentProcessingReceipt(WireModel):
     code: Literal["document_processing_uncertain"] | None = None
     batch_id: KnowledgeId | None = None
     processing: Literal["admitted"] | None = None
+
+
+class DocumentKeepReviewRequest(WireModel):
+    attachment_ref: str = Field(min_length=1, max_length=256)
+
+
+class DocumentKeepReview(WireModel):
+    """What Keep in Knowledge would do with a chat's file (H2); nothing has happened yet."""
+
+    schema_version: Literal[1]
+    action: Literal["document.keep"]
+    conversation_id: KnowledgeId
+    attachment_ref: str = Field(min_length=1, max_length=256)
+    name: str = Field(min_length=1, max_length=256)
+    size_bytes: int = Field(ge=1, le=256 * 1024**2)
+    state: Literal["ready", "in_knowledge", "adding", "no_text", "unreadable"]
+    document_id: KnowledgeId | None
+    # About how many times the model is called to read all of it.
+    reads: int | None = Field(ge=0)
+    chat: DocumentProcessingChat | None
+    embedding: DocumentProcessingEmbedding | None
+    review_id: str | None = Field(max_length=128)
+
+
+class DocumentKeepPayload(WireModel):
+    conversation_id: KnowledgeId
+    attachment_ref: str = Field(min_length=1, max_length=256)
+    depth: Literal["read", "search"]
+    review_id: str = Field(min_length=1, max_length=128)
+
+
+class DocumentKeepReceipt(WireModel):
+    command_id: UUID
+    status: Literal["completed", "partial"]
+    code: Literal["document_upload_uncertain"] | None = None
+    batch_id: KnowledgeId | None = None
+    document_id: KnowledgeId | None = None
+    # "paused": kept, and waiting in Knowledge for the person to start reading it.
+    processing: Literal["admitted", "paused", "duplicate"] | None = None
 
 
 class DocumentUploadFile(WireModel):
@@ -7086,12 +7129,17 @@ class RecordingView(WireModel):
     # Why there is no video: not saved, too large for the chat, or nothing was recorded.
     # deleted: the person deleted its video.
     problem: Literal["", "not_saved", "too_large", "nothing_recorded", "deleted"]
+    # Where a video that couldn't be saved to the chat is kept on Row-Bot's computer ("": there is none).
+    kept_in: str = Field(max_length=2048)
+    kept_bytes: int = Field(ge=0)
 
 
 class RecordingPage(WireModel):
     """Recordings: those running now first, then finished ones, newest first."""
     items: list[RecordingView] = Field(max_length=200)
     recording: int = Field(ge=0)
+    # Whether this device is Row-Bot's own computer, where a kept video's folder can be opened.
+    on_this_computer: bool
 
 
 VideoEditId = Annotated[str, StringConstraints(pattern=r"^edit-[0-9a-f]{8}$")]
@@ -10199,6 +10247,7 @@ class Command(WireModel):
         "document.job.retry",
         "document.jobs.clear_finished",
         "document.upload",
+        "document.keep",
         "document.batch.process",
         "wiki.configure",
         "wiki.publish",
@@ -10389,6 +10438,7 @@ COMMAND_PAYLOADS = {
     "document.job.retry": DocumentControlPayload,
     "document.jobs.clear_finished": DocumentClearPayload,
     "document.upload": DocumentUploadPayload,
+    "document.keep": DocumentKeepPayload,
     "document.batch.process": DocumentProcessingPayload,
     "wiki.configure": WikiConfigurePayload,
     "wiki.publish": WikiPublishPayload,
@@ -13187,7 +13237,8 @@ AccessPresetId = Literal["read_only", "ask", "full"]
 NextActionKind = Literal["connect", "add", "install", "set_up", "continue_setup", "sign_in", "add_key", "install_runtime", "open_app",
                          "turn_on", "fix", "retry", "try", "delete_data", "turn_off", "remove", "update", "none"]
 PlanIntent = Literal["connect", "add", "turn_on", "fix", "access", "settings", "sign_in", "turn_off", "remove", "update"]
-ToolState = Literal["use", "ask", "off"]
+# ``first``: a change that uses the account's credits, asked the first time in each chat.
+ToolState = Literal["use", "ask", "first", "off"]
 ToolOverrides = dict[Annotated[str, StringConstraints(min_length=1, max_length=512)], ToolState]
 
 
@@ -13481,8 +13532,13 @@ class PlanTool(WireModel):
     name: str = Field(max_length=256)
     title: str = Field(max_length=128)
     description: str = Field(default="", max_length=512)
-    effect: Literal["read_only", "mutation", "interaction", "unknown"]
+    # ``spends``: it uses the account's credits and does nothing more, so it asks the first time in each chat.
+    effect: Literal["read_only", "mutation", "interaction", "unknown", "spends"]
     state: ToolState
+    # It uses the account's credits, also when it changes something as well.
+    uses_credits: bool = False
+    # Its app's sign-in was made to look things up and doesn't cover it: allowing it signs in once more.
+    beyond_sign_in: bool = False
     # Destructive, high impact or unknown: it asks every time, whatever the preset.
     always_asks: bool = True
     # It shows an interactive view in chat (MCP Apps); ``view_only``: only that view calls it.
@@ -13518,6 +13574,26 @@ class PlanStep(WireModel):
     plain_http: bool = False
 
 
+class PlanPermission(WireModel):
+    """One thing an app's sign-in can allow, in the words of its reviewed way."""
+
+    name: str = Field(max_length=256)
+    label: str = Field(max_length=128)
+    kind: Literal["reads", "changes", "spends"]
+
+
+class AppPermission(WireModel):
+    name: str = Field(max_length=256)
+    label: str = Field(max_length=128)
+
+
+class PlanSignedIn(WireModel):
+    """A sign-in saved before setup finished: what the service allowed, and whether it only looks things up."""
+
+    allowed: list[AppPermission] = Field(max_length=200)
+    limited: bool
+
+
 class PlanConsent(WireModel):
     destinations: list[str] = Field(max_length=16)
     runs_locally: bool
@@ -13527,6 +13603,11 @@ class PlanConsent(WireModel):
     turns_on_chats: bool = False  # Also lets chats use apps: half of "Use apps" (B308).
     # Remove only: also delete saved keys and data.
     cleanup: bool = False
+    permissions: list[PlanPermission] = Field(default_factory=list, max_length=64)
+    # Its reviewed way says its main job is making things: the sheet opens with every use of credits ticked.
+    makes: bool = False
+    # Signed in already: what to allow was chosen then, so the sheet shows it instead of asking.
+    signed_in: PlanSignedIn | None = None
 
 
 class InstallPlan(WireModel):
@@ -13572,11 +13653,6 @@ class IntegrationWay(WireModel):
     publisher: str = Field(max_length=160)
     supported: bool
     recommended: bool = False
-
-
-class AppPermission(WireModel):
-    name: str = Field(max_length=256)
-    label: str = Field(max_length=128)
 
 
 class AppPermissions(WireModel):
@@ -13649,6 +13725,8 @@ class PlanStartRequest(WireModel):
         default_factory=dict, max_length=16)
     tools_digest: str = Field(default="", max_length=64)
     overrides: ToolOverrides = Field(default_factory=dict, max_length=256)
+    # Looking things up only: the permissions that use credits the person ticked as well, by name.
+    spends: list[Annotated[str, StringConstraints(min_length=1, max_length=256)]] = Field(default_factory=list, max_length=64)
     cleanup: bool = False
 
 

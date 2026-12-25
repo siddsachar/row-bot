@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import gzip
 import io
-import logging
 import tarfile
 import zipfile
 from collections.abc import Callable, Iterator
@@ -19,8 +18,10 @@ from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import IO
 
+from row_bot.log_redaction import memory_logger
 
-logger = logging.getLogger(__name__)
+
+logger = memory_logger(__name__)
 
 MAX_MEMBERS = 200_000
 MAX_TOTAL_BYTES = 64 * 1024 ** 3

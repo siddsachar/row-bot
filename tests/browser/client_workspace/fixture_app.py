@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import json
 import base64
 import functools
@@ -1720,6 +1721,25 @@ class _S3Capture:
         recordings.finished(self.record, reason, self.path)
 
 
+@_contextlib.contextmanager
+def _s3_disk_full(thread: str):
+    """Saving a file to *thread* fails as on a full disk; other chats save as ever."""
+    from row_bot.application import attachments
+
+    real = attachments.register_attachment
+
+    def full(conversation, *args, **fields):
+        if conversation == thread:
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return real(conversation, *args, **fields)
+
+    attachments.register_attachment = full
+    try:
+        yield
+    finally:
+        attachments.register_attachment = real
+
+
 def _s3_steps(thread: str, identity: str, steps):
     """Each scripted step: its call, then its result (with any media), as the real tool wrapper saves them."""
     from row_bot.threads import append_checkpoint_messages
@@ -1806,7 +1826,9 @@ def _s3_stream(text: str, config: dict):
         else:  # Recording Row-Bot's browser.
             # "... ends with the reply": the turn ends without stopping it, and the agent's turn seam stops it;
             # "... no change": stopped as the recorder stops one after 10 minutes of the same page (5.6).
-            ended = "turn" if "ends with the reply" in text else "idle" if "no change" in text else ""
+            # "unsaved ...": its video can't be saved to the chat as the turn ends (the disk is full), so it's kept.
+            ended = ("turn" if "ends with the reply" in text or "unsaved" in text else
+                     "idle" if "no change" in text else "")
 
             def start():
                 record = recordings.start(thread, "browser", max_minutes=None, turn=call["generation_id"],
@@ -1828,7 +1850,9 @@ def _s3_stream(text: str, config: dict):
             if ended == "idle":
                 recordings.stop(made[0].recording_id, by="idle")
             else:
-                recordings.end_turn(thread, call["generation_id"])
+                with _s3_disk_full(thread) if "unsaved" in text else _contextlib.nullcontext():
+                    recordings.end_turn(thread, call["generation_id"])
+                    recordings.wait(made[0], 10)
             recordings.wait(made[0], 10)
         yield from _natural_final(call, thread, final, "s3")
     finally:
@@ -4646,7 +4670,7 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         args = {"setting": "dream_window", "value": "2-6"}
         content = ("Approval: asked; approved by you\nDream cycle window set to 2:00–6:00.\n"
                    'Undo: row_bot_update_setting {"setting": "dream_window", "value": "1-5", "now": "2-6", '
-                   '"label": "Dream Cycle", "where": "Settings › Memory › Dream Cycle", '
+                   '"label": "Dream Cycle", "where": "Settings › Memory & documents › Dream Cycle", '
                    '"href": "/settings/knowledge#dream-cycle", "before": "1:00–5:00", "after": "2:00–6:00"}')
         try:
             # The change itself, saved as Settings saves it, so the card's Undo puts it back for real.
@@ -4769,7 +4793,7 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
             yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"),
                                  "tool": "row_bot_update_setting", "label": "Change the Dream Cycle hours",
                                  "description": "Dream Cycle: 1:00–5:00 → 2:00–6:00", "args": args,
-                                 "change": {"label": "Dream Cycle", "where": "Settings › Memory › Dream Cycle",
+                                 "change": {"label": "Dream Cycle", "where": "Settings › Memory & documents › Dream Cycle",
                                             "href": "/settings/knowledge#dream-cycle", "before": "1:00–5:00",
                                             "after": "2:00–6:00", "tier": "preference"}}]
         finally:
@@ -5684,14 +5708,20 @@ _KB2_MEMORIES = (
     ("preference", "Prefers seed catalogues", "Likes paper catalogues to plan with.", False, False),
     ("person", "Ana Ruiz", "Runs the allotment society.", False, True),
 )
+_KB2_DOCUMENT_PROJECTS: list = []  # The real read of documents' projects, while "unreadable" stands in for it.
 
 
 @app.post("/__kb2_fixture/knowledge/{state}")
 def kb2_knowledge(state: str, x_fixture_token: str = Header(default="")) -> dict:
+    """The state "unreadable" is "seeded" with a document's memory as well, while nobody can read which projects documents are
+    in: the server leaves it out of every project. Any other state ends that."""
     predecessor._authorize(x_fixture_token)
-    if state not in {"seeded", "removed"}:
+    if state not in {"seeded", "unreadable", "removed"}:
         raise HTTPException(status_code=422, detail="Unknown knowledge state")
     from row_bot import chat_projects
+
+    if _KB2_DOCUMENT_PROJECTS:
+        chat_projects.document_projects = _KB2_DOCUMENT_PROJECTS.pop()
     from row_bot import knowledge_graph as kg
     from row_bot.project_memory import KEY
 
@@ -5709,6 +5739,16 @@ def kb2_knowledge(state: str, x_fixture_token: str = Header(default="")) -> dict
             properties |= {"status": "needs_review", "review_reason": "Two chats named a different organiser."}
         kg.save_entity(kind, subject, description, source="manual", entity_id=f"kb2-{index}",
                        properties=properties)
+    if state == "unreadable":
+        import sqlite3
+
+        kg.save_entity("fact", "Shed key", "On the hook by the door.", source="document:kb2", entity_id="kb2-document")
+
+        def locked():
+            raise sqlite3.OperationalError("database is locked")
+
+        _KB2_DOCUMENT_PROJECTS.append(chat_projects.document_projects)
+        chat_projects.document_projects = locked
     return {"state": state, "project_id": project["id"]}
 
 
@@ -6476,7 +6516,7 @@ def p4_document_processing(x_fixture_token: str = Header(default="")) -> dict:
     def forbid(*args, **kwargs):
         raise AssertionError('Uncaptured provider construction is forbidden')
     runtime.create_chat_model = forbid
-    # Settings › Documents processes without a conversation, reading with the
+    # Knowledge › Documents processes without a conversation, reading with the
     # model picked for documents (as a person would pick it there).
     (predecessor.DATA / 'document_processing.json').write_text(
         json.dumps({'model': 'model:openai:gpt-4o'}), encoding='utf-8')
@@ -8469,25 +8509,36 @@ def p4_integration_skills(x_fixture_token: str = Header(default="")) -> dict:
 
 
 @app.post("/__p5_fixture/apps")
-def p5_apps(more_tools: int = 0, x_fixture_token: str = Header(default=""),
+def p5_apps(more_tools: int = 0, credits: bool = False, x_fixture_token: str = Header(default=""),
             x_fixture_origin: str = Header(default="")) -> dict:
     """Apps end to end on this machine only: synthetic servers, keychain and sign-in page.
 
-    *more_tools* are offered after the first three, all in pages of 100, as ElevenLabs pages its tools."""
+    *more_tools* are offered after the first three, all in pages of 100, as ElevenLabs pages its tools. *credits*:
+    Sentry's way of connecting describes its permissions, and one of them uses the account's credits."""
     p4_provider_credentials(x_fixture_token)
     _elsewhere["mode"] = "this_computer"  # Signed in from this computer unless a spec says otherwise (F27).
     import asyncio
     import secrets
     from types import SimpleNamespace
     from row_bot.application import client_mcp_auth
-    from row_bot.integrations import permissions
+    from row_bot.integrations import apps, permissions
     from row_bot.mcp_client import auth, runtime
     _sign_in_grants.clear()
+    _ways.setdefault("real", apps.way_of)
+    apps.way_of = _ways["real"]
     tools = [{'name': 'search_pages', 'description': 'Find pages by title or text.', 'inputSchema': {'type': 'object'}},
              {'name': 'update_page', 'description': 'Change the text of a page.', 'inputSchema': {'type': 'object'}},
              {'name': 'delete_page', 'description': 'Delete a page for good.', 'inputSchema': {'type': 'object'}}]
     tools += [{'name': f'get_report_{n}', 'description': 'Read one report.', 'inputSchema': {'type': 'object'}}
               for n in range(more_tools)]
+    if credits:
+        tools.append({'name': 'text_to_speech', 'description': 'Read a page aloud.', 'inputSchema': {'type': 'object'}})
+        way = apps.Way(kind="hosted", scopes=tuple(
+            apps.Scope(name=name, label=label, reads=name.endswith(":read"), spends=name == "text_to_speech")
+            for name, label in (("pages:read", "See your pages"), ("comments:read", "See comments"),
+                                ("pages:write", "Change your pages"), ("text_to_speech", "Make speech"))))
+        apps.way_of = lambda cfg: ((apps.catalog()[0]["sentry"], way) if "sentry" in str((cfg or {}).get("url"))
+                                   else _ways["real"](cfg))
 
     async def list_tools(params=None):
         start = int(params.cursor) if params is not None else 0
@@ -8498,7 +8549,7 @@ def p5_apps(more_tools: int = 0, x_fixture_token: str = Header(default=""),
     runtime.sdk_available = lambda: True
     runtime.McpServerRuntime._connect = connect
     # Synthetic hosted apps never ask for a sign-in they don't declare; declared ones register a client.
-    auth.discover_sign_in = lambda url: {"required": False, "metadata": True, "dcr": True}
+    auth.discover_sign_in = lambda url, **_: {"required": False, "metadata": True, "dcr": True}
 
     async def run_oauth(flow, label, client):
         state = secrets.token_urlsafe(24)
@@ -8512,12 +8563,14 @@ def p5_apps(more_tools: int = 0, x_fixture_token: str = Header(default=""),
         auth.write_credentials(flow.ref, {"tokens": {"access_token": "synthetic-access", "token_type": "Bearer"}})
         asked, granted = _sign_in_grants.pop(0) if _sign_in_grants else ("", "")
         client_mcp_auth._publish(flow, {"mode": "oauth", "credential_ref": flow.ref, "binding": auth.binding(flow.name, flow.cfg),
-            "callback_uri": flow.callback_uri, "label": label, "operation_id": flow.command_id},
+            "callback_uri": flow.callback_uri, "label": label, "operation_id": flow.command_id,
+            **({"read_only": True} if credits and flow.read_only else {})},
             permissions.record(flow.ref, permissions.names(asked), permissions.names(granted)))
     client_mcp_auth._run_oauth = run_oauth
     return {'ready': True}
 
 
+_ways: dict = {}  # The reviewed ways as shipped, put back by every seed.
 _sign_in_grants: list[tuple[str, str]] = []  # What the next sign-ins ask for and are granted; none names no scopes.
 
 
@@ -8605,7 +8658,7 @@ def p5_connect_anything(x_fixture_token: str = Header(default=""), x_fixture_ori
     from urllib.parse import unquote, urlsplit
     from row_bot.integrations import apps, facts, plans
     from row_bot.mcp_client import auth, config, packages, requirements
-    auth.discover_sign_in = lambda url: ({"required": True, "metadata": True, "dcr": False, "cimd": True}
+    auth.discover_sign_in = lambda url, **_: ({"required": True, "metadata": True, "dcr": False, "cimd": True}
         if urlsplit(url).hostname == "signs-in.example.test" else {"required": False, "metadata": True, "dcr": True})
     requirements.check_requirement = lambda requirement, env=None: requirements.RuntimeCheck(requirement=requirement, available=True)
     registry = _synthetic_registry()
@@ -8713,7 +8766,7 @@ def s7_sign_in_elsewhere(mode: str = "paste", x_fixture_token: str = Header(defa
             ctx = replace(ctx, remote=True, redirect_uri=_ELSEWHERE_PUBLIC if _elsewhere["mode"] == "public" else "")
         return original(ctx, record, step)
     plans._HANDLERS[("mcp", "sign_in")] = plans._HANDLERS[("mcp", "allow_changes")] = elsewhere
-    auth.discover_sign_in = lambda url: {"required": False, "metadata": True, "dcr": True, "device": mode == "device"}
+    auth.discover_sign_in = lambda url, **_: {"required": False, "metadata": True, "dcr": True, "device": mode == "device"}
 
     async def run_device(flow, label, client):
         with client_mcp_auth._LOCK:
@@ -11087,7 +11140,8 @@ def n6_install_count_sent(x_fixture_token: str = Header(default="")) -> dict:
 # --- N10: Outlook through your own Microsoft app, and Microsoft 365's tenant (B398) ----------------------
 # The Outlook account's states are seeded in an in-memory keychain (this run's own, restored by reset); a
 # sign-in from another device gets a fixed code and never an answer, so its wait stays on screen. The
-# approval cards come from the real Outlook card writer. Microsoft 365's Registry check answers with the
+# approval cards come from the real Outlook card writer. Row-Bot can't sign in to Microsoft's own servers, so the
+# record that needs a tenant's ID is at another host; its Registry check answers with the
 # record the catalog lists (or, for the error, as removed); nothing reaches Microsoft or the Registry.
 _N10_CLIENT = "11111111-2222-3333-4444-555555555555"
 _N10_ADDRESS = "you@yourdomain.com"
@@ -11097,7 +11151,7 @@ _N10_WORK_IQ = {"server": {
     "name": "com.microsoft/workiq-admintools", "title": "Admin MCP Server", "version": "1.0.0",
     "description": "MCP Server containing tools relating to Microsoft Admin Center",
     "remotes": [{"type": "streamable-http",
-                 "url": "https://agent365.svc.cloud.microsoft/agents/tenants/{tenant_id}/servers/mcp_AdminTools",
+                 "url": "https://tenants.example.test/agents/tenants/{tenant_id}/servers/mcp_AdminTools",
                  "variables": {"tenant_id": {"description": "Microsoft Entra tenant ID", "isRequired": True}}}]},
     "_meta": {"io.modelcontextprotocol.registry/official": {"status": "active"}}}
 

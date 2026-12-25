@@ -161,22 +161,21 @@ for (const appearance of ['light', 'dark'] as const) {
     ).not.toBeChecked();
     await shoot(page, info, 'c-review', appearance);
 
-    // Leaving the panel keeps them waiting in Settings › Memory › Import
-    // memories, to review later (W13). A phone imports from Knowledge's ⋯ menu
-    // instead (5.6 E1), so this goes on at the computer's width.
+    // Leaving the panel keeps them waiting in Knowledge › Import memories, to
+    // review later (W13): + Add on a computer, the ⋯ menu on a phone.
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
-    await page.goto('/app-v2/settings/memory');
-    if (phone(info)) {
-      await expect(
-        page.getByRole('link', { name: /^Your memories \(/ }),
-      ).toBeVisible();
-      await expect(
-        page.getByRole('button', { name: 'Import memories' }),
-      ).toHaveCount(0);
-      await page.setViewportSize({ width: 1280, height: 800 });
-    }
-    await page.getByRole('button', { name: 'Import memories' }).click();
+    await page.goto('/app-v2/?tab=knowledge');
+    await page
+      .getByRole('button', { name: phone(info) ? 'More' : 'Add', exact: true })
+      .click();
+    await page
+      .getByRole('menuitem', {
+        name: phone(info)
+          ? /^Import memories/
+          : /^Import from another assistant/,
+      })
+      .click();
     const later = page.getByRole('dialog', { name: 'Import memories' });
     const waiting = later.getByRole('list', {
       name: 'Waiting for you to check',

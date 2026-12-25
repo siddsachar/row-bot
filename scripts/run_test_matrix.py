@@ -209,6 +209,8 @@ BROWSER_SMOKE_SPECS = (
     # Knowledge's header and views (5.6 B2): + Add › Memory, Review beside the clean-up suggestions, Activity's
     # Dream Cycle, and Scope to a project or general memory; light and dark. Appended likewise.
     "knowledge-header",
+    # A document's page (5.6 C2): read, being read, removed and failed, light and dark. Appended likewise.
+    "document-page",
     # Knowledge's Documents on a phone (5.6 E2): beside Memories, following Scope, from Review and from an empty
     # library with the file picker; Home's Knowledge row when search needs its model. Appended likewise.
     "phone-documents",
@@ -250,6 +252,7 @@ BROWSER_PHONE_SPECS = (
     "settings-claude-plan", "install-count", "hosted-first-run", "place-words", "memory-guidance",
     "hosted-settings", "backup-model", "hermes-import", "first-run-local", "storage", "conversation-reconnect",
     "home-overview", "learning-jobs", "learning-practice", "learning-runs-in", "pasted-keys", "copy-diagnostics",
+    "document-page",
 )
 # Performance budgets and pixel baselines (recorded on Windows): a quiet local machine only.
 BROWSER_BUDGET_SPECS = ("unified-startup", "unified-memory", "unified-performance", "polish-snapshots", "buddy-stage-budget",

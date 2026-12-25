@@ -48,6 +48,7 @@ import ForYou from '../proactive/ForYou';
 import ResourceSetup from './ResourceSetup';
 import { setupDeferred } from './setup-later';
 import { loadedPage } from './loaded-page';
+import { saveProblem, useSaveFile } from './save-file';
 import KnowledgeEditorDialog from '../knowledge/KnowledgeEditorDialog';
 import MemoryImportDialog from '../knowledge/MemoryImportDialog';
 import { memoryImportIO } from '../knowledge/memory-import-io';
@@ -153,6 +154,8 @@ export default function Home({
     [state.conversations],
   );
   const overlay = useOverlay();
+  const saveFile = useSaveFile();
+  const exporting = useRef(false);
   const navigate = useNavigate();
   // A phone has no Home sub-tabs (D2): each still opens from its address.
   const phone = usePhone();
@@ -696,6 +699,15 @@ export default function Home({
       });
     });
   };
+  /** Export memories of the scope shown, saved the one way every Export is. */
+  const exportMemories = async (scope: string) => {
+    if (!saveFile || exporting.current) return;
+    exporting.current = true;
+    const result = await saveFile({ kind: 'memory_export', scope });
+    exporting.current = false;
+    const problem = saveProblem(result, 'your memories');
+    if (problem) overlay.notify(problem, 'warning');
+  };
   /** Archive, restore or mark reviewed, reviewed at the revision shown. */
   const changeMemory = async (
     id: string,
@@ -917,6 +929,7 @@ export default function Home({
                     />
                   }
                   cleanUpWaiting={cleanUpWaiting}
+                  onExportMemories={saveFile ? exportMemories : undefined}
                   onMemorySettings={() => navigate('/settings/knowledge')}
                   onSearchSettings={() => navigate(SEARCH_MODEL_HREF)}
                   searchStatus={<SearchHealth />}

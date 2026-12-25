@@ -292,11 +292,11 @@ def _query_memory() -> str:
 
             vault = wiki_vault.get_vault_stats()
             if vault.get("enabled"):
-                # Rebuilt from Settings › Knowledge (D7: the agent has no rebuild tool).
+                # Rebuilt from Settings › Memory & documents (D7: the agent has no rebuild tool).
                 lines.append(f"- Wiki vault: {vault['articles']} articles, {vault['conversations']} exported "
-                             f"conversations, at {vault['vault_path']} (rebuilt from Settings › Knowledge)")
+                             f"conversations, at {vault['vault_path']} (rebuilt from Settings › Memory & documents)")
             else:
-                lines.append("- Wiki vault: off (Settings › Knowledge)")
+                lines.append("- Wiki vault: off (Settings › Memory & documents)")
         except Exception:
             pass
         try:

@@ -648,12 +648,14 @@ describe('Knowledge’s other parts on a phone', () => {
     );
   });
 
-  it('shows one project’s memories, or general memory, and says when there are none', async () => {
+  it('shows and exports one project’s memories, or general memory', async () => {
     windowWidth(390);
     const user = userEvent.setup();
+    const onExportMemories = vi.fn();
     render(
       <KnowledgeHome
         {...props({
+          onExportMemories,
           projectNames: { p1: 'Launch' },
           snapshot: savedMemories(
             populated.nodes.map((node) =>
@@ -663,6 +665,15 @@ describe('Knowledge’s other parts on a phone', () => {
         })}
       />,
     );
+    // Export takes the memories of the scope chosen, and says which.
+    const exports = async (words: string, scope: string) => {
+      await user.click(screen.getByRole('button', { name: 'More' }));
+      const item = screen.getByRole('menuitem', { name: /^Export memories/ });
+      expect(item).toHaveTextContent(words);
+      await user.click(item);
+      expect(onExportMemories).toHaveBeenLastCalledWith(scope);
+    };
+    await exports('Markdown files, one per memory', '');
     await user.click(screen.getByRole('button', { name: 'Scope: Everything' }));
     // The same choices as on a computer, with each project's count.
     expect(
@@ -672,11 +683,13 @@ describe('Knowledge’s other parts on a phone', () => {
       screen.getByRole('menuitem', { name: 'Launch · 1 memory' }),
     );
     expect(phoneRows()).toEqual(['Alpha project']);
+    await exports('Only memories learned in Launch', 'p1');
     await user.click(screen.getByRole('button', { name: 'Scope: Launch' }));
     await user.click(
       screen.getByRole('menuitem', { name: 'General, no project' }),
     );
     expect(phoneRows()).toEqual(['User', 'Quiet preference']);
+    await exports('Only general memory', 'general');
   });
 
   it('offers no project in Review or Activity, which always show everything, and keeps the one chosen', async () => {

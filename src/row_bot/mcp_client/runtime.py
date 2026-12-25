@@ -34,9 +34,10 @@ from row_bot.mcp_client.logging import log_event, redact
 from row_bot.windows_start_paths import check_start
 from row_bot.mcp_client.requirements import apply_managed_runtime_env, missing_command_message, resolve_command
 from row_bot.mcp_client.results import normalize_call_result
+from row_bot.integrations import permissions
 from row_bot.integrations.presets import locked as recorded_locked
 from row_bot.mcp_client.safety import (asks_first, classify_tool_effect, hints, is_destructive_tool, moves_money,
-                                       prefixed_tool_name,
+                                       prefixed_tool_name, saved_hints,
                                        sanitize_name_component, saved_schema_digest, schema_digest, server_title)
 
 logger = logging.getLogger(__name__)
@@ -92,6 +93,18 @@ class McpToolInfo:
     visibility: tuple[str, ...] = ("model", "app")  # Who may call it: the agent ("model"), its view ("app").
     locked: bool = False  # Asks every time in every approval mode: destructive, unknown effect, or recorded so.
     annotations: dict[str, bool] = field(default_factory=dict)  # Its readOnlyHint/destructiveHint, kept with its catalog.
+    spends: str = ""  # What using it costs, in words, when its app's reviewed way says it uses credits.
+    says: str = ""  # What its card says about credits: ``spends``, or that it may use them (no rule follows from that).
+    once: bool = False  # It asks only about those credits, so a yes covers it for the rest of the chat.
+
+
+@dataclass(frozen=True)
+class Cost:
+    """How an app tool that uses the account's credits asks: ``says`` on its card, ``once`` in each chat or every
+    time, and whether it also ``changes`` something there."""
+    says: str
+    once: bool = False
+    changes: bool = False
 
 
 @dataclass
@@ -618,8 +631,31 @@ def _accepted_tool_matches(server_cfg: dict, info: McpToolInfo) -> bool:
     if type(names) is not list or info.name not in names:
         return False
     old = accepted.get(info.name)
-    return (isinstance(old, dict) and old.get("description") == info.description and old.get("effect") == info.effect
-            and saved_schema_digest(old) == schema_digest(info.input_schema))
+    if not (isinstance(old, dict) and old.get("description") == info.description
+            and saved_schema_digest(old) == schema_digest(info.input_schema)):
+        return False
+    # The server says exactly what it said then, so only Row-Bot's own reading of the tool may differ (an update taught
+    # it GitLab's merge requests): the same tool. Today's reading and what was recorded both still make it ask.
+    return old.get("effect") == info.effect or saved_hints(old.get("annotations", {})) == info.annotations
+
+
+def _gate(server_cfg: dict, info: McpToolInfo, effect: str) -> None:
+    """Whether one tool asks under its saved policy: every time whatever the access (``locked``), at all, or once in
+    each chat for the credits it uses. One Row-Bot couldn't place stops asking every time only once the person
+    accepted it as one that uses credits; a change that uses them follows both rules."""
+    tools_cfg = server_cfg.get("tools", {}) if isinstance(server_cfg.get("tools"), dict) else {}
+    recorded = (tools_cfg.get("catalog") or {}).get(info.name)
+    recorded = recorded if isinstance(recorded, dict) else {}
+    costs = bool(info.spends) and effect == "mutation"
+    agreed = bool(info.spends) and not costs and (effect != "unknown" or recorded.get("spends") is True)
+    approvals, allowed = set(tools_cfg.get("require_approval") or []), set(tools_cfg.get("run_without_asking") or [])
+    locked = (info.destructive or (effect == "unknown" and not agreed)
+              or (bool(recorded) and recorded_locked({**recorded, "spends": agreed})))
+    requires = asks_first(info.name, info.destructive, effect, approvals, allowed, spends=agreed, costs=costs,
+                          credits_allowed=set(tools_cfg.get("credits_without_asking") or []))
+    info.locked, info.requires_approval = locked, requires or locked  # Locked asks in Ask too.
+    # A change whose own rule asks as well (it isn't allowed to run) asks every time.
+    info.once = requires and not locked and (agreed or costs and info.name in allowed - approvals)
 
 
 def _normalize_tools(server_name: str, server_cfg: dict[str, Any], tools: list[Any]) -> dict[str, McpToolInfo]:
@@ -627,8 +663,6 @@ def _normalize_tools(server_name: str, server_cfg: dict[str, Any], tools: list[A
     saved_enabled = dict(tool_cfg.get("enabled") or {})
     include = set(tool_cfg.get("include") or [])
     exclude = set(tool_cfg.get("exclude") or [])
-    approval_overrides = set(tool_cfg.get("require_approval") or [])
-    allowed = set(tool_cfg.get("run_without_asking") or [])
     normalized: dict[str, McpToolInfo] = {}
     for tool in tools:
         tool_name = str(_tool_attr(tool, "name", default="") or "").strip()
@@ -645,10 +679,7 @@ def _normalize_tools(server_name: str, server_cfg: dict[str, Any], tools: list[A
         destructive = is_destructive_tool(tool_name, description, tool)
         effect = classify_tool_effect(tool_name, description, tool)
         enabled = bool(saved_enabled.get(tool_name, True))
-        recorded = (tool_cfg.get("catalog") or {}).get(tool_name)
-        locked = destructive or effect == "unknown" or (isinstance(recorded, dict) and recorded_locked(recorded))
-        requires = asks_first(tool_name, destructive, effect, approval_overrides, allowed) or locked  # Locked asks in Ask too.
-        normalized[tool_name] = McpToolInfo(
+        normalized[tool_name] = info = McpToolInfo(
             server_name=server_name,
             name=tool_name,
             prefixed_name=prefixed_tool_name(server_name, tool_name),
@@ -656,15 +687,16 @@ def _normalize_tools(server_name: str, server_cfg: dict[str, Any], tools: list[A
             input_schema=schema if isinstance(schema, dict) else {},
             enabled=enabled,
             destructive=destructive,
-            requires_approval=requires,
             source=dict(server_cfg.get("source") or {}),
             effect=effect,
             title=" ".join(str(title or "").split())[:96],
             ui=view,
             visibility=visibility,
-            locked=locked,
             annotations=hints(tool),
+            spends="" if destructive else permissions.spending(server_cfg, tool_name, effect),
         )
+        info.says = info.spends or ("" if destructive else permissions.said(server_cfg, tool_name, effect))
+        _gate(server_cfg, info, effect)
     for info in normalized.values():
         info.enabled = info.enabled and _accepted_tool_matches(server_cfg, info)
     return normalized
@@ -678,16 +710,10 @@ def _sync_catalog_from_config(config: dict[str, Any] | None = None) -> None:
             server_cfg = servers_cfg.get(server_name, {}) if isinstance(servers_cfg.get(server_name, {}), dict) else {}
             tools_cfg = server_cfg.get("tools", {}) if isinstance(server_cfg.get("tools"), dict) else {}
             enabled_map = dict(tools_cfg.get("enabled") or {})
-            approval_overrides = set(tools_cfg.get("require_approval") or [])
-            allowed = set(tools_cfg.get("run_without_asking") or [])
             for info in tools.values():
                 effect = info.effect or classify_tool_effect(info.name, info.description)
                 info.enabled = bool(enabled_map.get(info.name, True)) and _accepted_tool_matches(server_cfg, info)
-                recorded = (tools_cfg.get("catalog") or {}).get(info.name)
-                info.locked = info.destructive or effect == "unknown" or (isinstance(recorded, dict)
-                                                                          and recorded_locked(recorded))
-                info.requires_approval = (asks_first(info.name, info.destructive, effect, approval_overrides, allowed)
-                                          or info.locked)
+                _gate(server_cfg, info, effect)
             status = _statuses.get(server_name)
             if status:
                 status.tool_count = len(tools)
@@ -754,6 +780,15 @@ def _own_folder(server_name: str) -> str:
     return str(folder)
 
 
+class McpSignInEnded(RuntimeError):
+    """A service stopped accepting the sign-in or key an app was connected with."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        super().__init__(f"{name} no longer accepts the saved sign-in or key, so this wasn't done. The person can sign in "
+                         "again, or change the key, on its page in Settings > Apps.")
+
+
 class McpServerRuntime:
     def __init__(self, name: str, cfg: dict[str, Any]) -> None:
         self.name = name
@@ -787,6 +822,7 @@ class McpServerRuntime:
         self._release_epoch = 0
         self._child_pid: int | None = None  # The local program this connection started, if any.
         self._exit_error: Exception | None = None  # How the connection ended, when it ended with an error.
+        self._ending, self._ended = asyncio.Event(), asyncio.Event()  # Its session is over; its close has finished.
 
     def _confirm_release(self) -> bool:
         """Persist exact completion before forgetting a client-owned transport."""
@@ -860,7 +896,10 @@ class McpServerRuntime:
             log_event("mcp.server.failed", level=logging.WARNING, server=self.name, error=redact(str(exc), self._redact),
                       traceback=redact(traceback.format_exc(), self._redact))
         finally:
-            await self.close()
+            try:
+                await self.close()
+            finally:
+                self._ended.set()
             released = self._confirm_release()
             with _runtime_lock:
                 if released and self._release_confirmed and _servers.get(self.name) is self:
@@ -1020,6 +1059,26 @@ class McpServerRuntime:
         log_event("mcp.tools.discovered", server=self.name, tools=len(normalized), pages=pages, more=more)
         mcp_config.clear_agent_cache_if_loaded()
 
+    async def _answer(self, request: Any) -> Any:
+        """A request's answer, or why there won't be one. When a service refuses a request (a sign-in that ended),
+        the SDK ends the session without telling a request that is still waiting: it would wait for its whole
+        timeout, holding up every other call, and then say nothing."""
+        asking, ending = asyncio.ensure_future(request), asyncio.ensure_future(self._ending.wait())
+        try:
+            await asyncio.wait({asking, ending}, return_when=asyncio.FIRST_COMPLETED)
+            if asking.done() and (asking.cancelled() or asking.exception() is None or not self._ending.is_set()):
+                return asking.result()
+        finally:
+            for task in (asking, ending):
+                task.cancel()
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(self._ended.wait(), timeout=5)  # Why it ended is known once it has closed.
+        failure = _failure(self._exit_error) if self._exit_error is not None else ""
+        if any(code in failure for code in _SIGN_IN_FAILURES):
+            raise McpSignInEnded(self.name)
+        raise RuntimeError(f"The connection to {self.name} ended before it answered. If this was a change, check whether "
+                           "it was made before trying again.")
+
     async def call_tool(self, tool_name: str, arguments: dict[str, Any], *,
                         deadline: float | None = None,
                         validate: Callable[[], None] | None = None) -> str:
@@ -1036,7 +1095,7 @@ class McpServerRuntime:
                 if not self.session:
                     raise RuntimeError(f"MCP server '{self.name}' is not connected")
                 log_event("mcp.tool.call", server=self.name, tool=tool_name)
-                result = await self.session.call_tool(tool_name, arguments or {})
+                result = await self._answer(self.session.call_tool(tool_name, arguments or {}))
                 # Whole: the caller shows the model up to the server's output_limit, with a handle to the rest.
                 return normalize_call_result(result, output_limit=0)
 
@@ -1047,7 +1106,7 @@ class McpServerRuntime:
             async with self._session_lock:
                 if not self.session:
                     raise RuntimeError(f"MCP server '{self.name}' is not connected")
-                result = await self.session.read_resource(uri)
+                result = await self._answer(self.session.read_resource(uri))
         for item in getattr(result, "contents", None) or []:
             if getattr(item, "mimeType", None) != VIEW_MEDIA_TYPE or str(getattr(item, "uri", "")) != uri:
                 continue
@@ -1071,7 +1130,7 @@ class McpServerRuntime:
                 if validate is not None:
                     validate()
                 log_event("mcp.tool.call", server=self.name, tool=tool_name, initiator="view")
-                result = await self.session.call_tool(tool_name, arguments or {})
+                result = await self._answer(self.session.call_tool(tool_name, arguments or {}))
         dumped = result.model_dump(mode="json", by_alias=True, exclude_none=True)
         found = {key: dumped[key] for key in ("content", "structuredContent", "isError") if key in dumped}
         if len(json.dumps(found, default=str)) > MAX_VIEW_BYTES:
@@ -1083,7 +1142,7 @@ class McpServerRuntime:
             raise RuntimeError(f"MCP server '{self.name}' is not connected")
         if not hasattr(self.session, "list_resources"):
             return "This MCP server/session does not expose resource listing."
-        resources, _pages, more = await asyncio.wait_for(_list_pages(self.session.list_resources, "resources"),
+        resources, _pages, more = await asyncio.wait_for(self._answer(_list_pages(self.session.list_resources, "resources")),
                                                          timeout=float(self.cfg.get("tool_timeout", 120)))
         if not resources:
             return "No MCP resources found."
@@ -1100,7 +1159,7 @@ class McpServerRuntime:
     async def read_resource(self, uri: str) -> str:
         if not self.session:
             raise RuntimeError(f"MCP server '{self.name}' is not connected")
-        result = await asyncio.wait_for(self.session.read_resource(uri), timeout=float(self.cfg.get("tool_timeout", 120)))
+        result = await asyncio.wait_for(self._answer(self.session.read_resource(uri)), timeout=float(self.cfg.get("tool_timeout", 120)))
         contents = list(getattr(result, "contents", []) or [])
         if not contents:
             return "MCP resource returned no content."
@@ -1120,7 +1179,7 @@ class McpServerRuntime:
             raise RuntimeError(f"MCP server '{self.name}' is not connected")
         if not hasattr(self.session, "list_prompts"):
             return "This MCP server/session does not expose prompt listing."
-        prompts, _pages, more = await asyncio.wait_for(_list_pages(self.session.list_prompts, "prompts"),
+        prompts, _pages, more = await asyncio.wait_for(self._answer(_list_pages(self.session.list_prompts, "prompts")),
                                                        timeout=float(self.cfg.get("tool_timeout", 120)))
         if not prompts:
             return "No MCP prompts found."
@@ -1136,7 +1195,7 @@ class McpServerRuntime:
     async def get_prompt(self, name: str, arguments: dict[str, Any] | None = None) -> str:
         if not self.session:
             raise RuntimeError(f"MCP server '{self.name}' is not connected")
-        result = await asyncio.wait_for(self.session.get_prompt(name, arguments or {}), timeout=float(self.cfg.get("tool_timeout", 120)))
+        result = await asyncio.wait_for(self._answer(self.session.get_prompt(name, arguments or {})), timeout=float(self.cfg.get("tool_timeout", 120)))
         messages = list(getattr(result, "messages", []) or [])
         description = getattr(result, "description", "") or ""
         parts = [description] if description else []
@@ -1168,6 +1227,7 @@ class McpServerRuntime:
             return
         self._connected_admitted = False
         self.session = None
+        self._ending.set()
         if self.exit_stack:
             try:
                 await self.exit_stack.aclose()
@@ -1640,6 +1700,8 @@ def _call_tool_sync(server_name: str, tool_name: str, kwargs: dict[str, Any], *,
     with _runtime_lock:
         runtime = _servers.get(server_name)
     if not runtime:
+        if get_passive_server_statuses((server_name,)).get(server_name, {}).get("sign_in_failed"):
+            raise McpSignInEnded(server_name)  # It ended at an earlier call, or since.
         raise RuntimeError(f"MCP server '{server_name}' is not running")
     timeout = float(runtime.cfg.get("tool_timeout", 120))
     deadline = time.monotonic() + timeout
@@ -1664,7 +1726,11 @@ def _make_tool_func(server_name: str, tool_name: str, *, enforce_policy: bool = 
         # An optional argument the model left out arrives as None; an app gets only what was given, since many
         # refuse a null where their schema says string (an explicit None can't pass a typed field anyway).
         given = {key: value for key, value in kwargs.items() if value is not None}
-        return _call_tool_sync(server_name, tool_name, given, expected=expected)
+        try:
+            return _call_tool_sync(server_name, tool_name, given, expected=expected)
+        except McpSignInEnded as ended:  # In a chat, its card has the button.
+            raise RuntimeError(f"{ended} If you have suggest_apps, call it with the need \"{server_name}\": it shows the "
+                               "person a card to do that here.") from None
 
     return _run
 
@@ -1991,6 +2057,16 @@ def get_money_tool_names() -> set[str]:
                 if info_moves_money(info)}
 
 
+def get_spending_tools() -> dict[str, Cost]:
+    """App tools that ask and use the account's credits, or may, by name: what their card says about that, and whether
+    a yes covers the rest of the chat or that call alone."""
+    _sync_catalog_from_config()
+    with _runtime_lock:
+        return {info.prefixed_name: Cost(info.says, info.once, info.effect == "mutation" or not info.spends)
+                for tools in _catalog.values() for info in tools.values()
+                if info.enabled and info.says and info.requires_approval}
+
+
 def get_plugin_destructive_tool_names(
     plugin_id: str,
     allow_names: Iterable[str] | None = None,
@@ -2047,17 +2123,18 @@ def get_passive_tool_records() -> list[dict[str, Any]]:
     with _runtime_lock:
         infos = [(info.server_name, info.name, info.prefixed_name, info.destructive,
                   info.effect or classify_tool_effect(info.name, info.description),
-                  info.source.get("plugin_id") if type(info.source) is dict else None, info.enabled)
+                  info.source.get("plugin_id") if type(info.source) is dict else None, info.enabled,
+                  bool(info.spends) and (info.effect == "mutation" or not info.locked))
                  for info in islice((info for tools in _catalog.values() for info in tools.values()), 10001)]
     requested: dict[str, list[str]] = {}
     for server_name, name, *_ in infos:
         requested.setdefault(server_name, []).append(name)
     config = mcp_config.get_cached_enablement({server: tuple(names) for server, names in requested.items()})
     records = []
-    for server_name, name, identity, destructive, effect, plugin_id, runtime_enabled in infos:
+    for server_name, name, identity, destructive, effect, plugin_id, runtime_enabled, spends in infos:
         enabled = None
         configured = None
-        requires = True if destructive is True or effect in {"unknown", "mutation"} else None
+        requires = True if destructive is True or effect in {"unknown", "mutation"} or spends else None
         if type(plugin_id) is str and plugin_id:
             # Overlay tool toggles cannot be resolved without plugin declarations;
             # cached disabled owners are definitive, enabled owners are not enough.
@@ -2071,7 +2148,9 @@ def get_passive_tool_records() -> list[dict[str, Any]]:
             elif config["enabled"] is True and server["enabled"] is True and type(destructive) is bool:
                 enabled = server["tools"].get(name, True)
             if server is not None and type(destructive) is bool:
-                requires = asks_first(name, destructive, effect, server["require_approval"], server["run_without_asking"])
+                requires = asks_first(name, destructive, effect, server["require_approval"], server["run_without_asking"],
+                                      spends=spends and effect != "mutation", costs=spends and effect == "mutation",
+                                      credits_allowed=server["credits_without_asking"])
         if runtime_enabled is False:
             enabled = False
         records.append({"id": identity, "label": name, "server_name": server_name,

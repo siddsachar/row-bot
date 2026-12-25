@@ -12,7 +12,6 @@ from collections import Counter
 from dataclasses import asdict, dataclass, field
 import hashlib
 import json
-import logging
 import stat
 import re
 import sqlite3
@@ -22,10 +21,10 @@ from pathlib import PurePosixPath
 from typing import Any, Literal
 
 from row_bot.data_paths import get_memory_db_path, get_row_bot_data_dir, get_threads_db_path
+from row_bot.log_redaction import memory_logger
 from row_bot.project_memory import GENERAL_KEY, KEY as PROJECT_KEY, Scopes
 
-logger = logging.getLogger(__name__)
-
+logger = memory_logger(__name__)
 
 
 class KnowledgeViewError(ValueError):
@@ -373,8 +372,9 @@ _STAGES = {
 
 
 _SQLITE_VALUE_LIMIT = 16 * 1024 * 1024
-_SQLITE_STEP_LIMIT = 10_000_000
-_QUERY_SECONDS = 2.0
+# Bounds on runaway work. A list of 100,000 memories takes 19M steps; their map's first read, from a cold disk, 2 s.
+_SQLITE_STEP_LIMIT = 30_000_000
+_QUERY_SECONDS = 5.0
 # The graph opens on up to 2,000 best-connected memories; "Show all" asks for up
 # to this many, with at most _GRAPH_EDGE_LIMIT links between them (B251).
 _GRAPH_NODE_LIMIT = 5000
@@ -1865,6 +1865,15 @@ def list_saved_documents(
 
     def removal_projection(conn, ordinary_tables):
         projected = _waiting_projection(conn, ordinary_tables, sql)
+        # Only made searchable (H2): "searchable" once done, never "completed", which means read in full.
+        # A store this version hasn't opened for writing yet has no such column.
+        if any(row[1] == "read_depth" for row in conn.execute('PRAGMA table_info("document_records")')):
+            projected = projected.replace(
+                "SELECT j.id, j.original_name name, j.status,",
+                "SELECT j.id, j.original_name name, CASE WHEN j.status='completed' AND r.read_depth='search' AND j.completed_at=r.completed_at "
+                "THEN 'searchable' ELSE j.status END status,",
+                1,
+            )
         # Legacy stores without the K07 table remain readable. When present,
         # consult its canonical snapshot within this same read transaction.
         if "document_removals" not in ordinary_tables:
@@ -2018,21 +2027,22 @@ def read_knowledge_graph(*, limit: int = 250, project: str = "") -> KnowledgeGra
             ).fetchone()[0])
             rows = conn.execute(
                 """
-                WITH degree AS (
-                  SELECT entity_id,COUNT(*) relation_count FROM (
-                    SELECT source_id entity_id FROM relations
-                    UNION ALL SELECT target_id entity_id FROM relations
-                  ) GROUP BY entity_id
+                WITH linked AS (
+                  -- Counted through the relations' own indexes: grouping every link took most of this read's work.
+                  SELECT id, (SELECT COUNT(*) FROM relations WHERE source_id=entities.id)
+                    + (SELECT COUNT(*) FROM relations WHERE target_id=entities.id) relation_count
+                  FROM entities WHERE ?='' OR in_scope(id)
+                ), chosen AS (
+                  SELECT e.rowid,l.relation_count FROM linked l JOIN entities e ON e.id=l.id
+                  ORDER BY (lower(trim(e.subject))='user') DESC,l.relation_count DESC,e.updated_at DESC,e.id LIMIT ?
                 )
                 SELECT substr(e.id,1,129) id,substr(e.entity_type,1,65) entity_type,
                   substr(e.subject,1,257) subject,substr(e.description,1,1025) description,
                   substr(e.aliases,1,4097) aliases,substr(e.properties,1,65537) properties,
                   substr(e.source,1,4097) source,substr(e.updated_at,1,129) updated_at,
-                  COALESCE(d.relation_count,0) relation_count
-                FROM entities e LEFT JOIN degree d ON d.entity_id=e.id
-                WHERE ?='' OR in_scope(e.id)
-                ORDER BY (lower(trim(e.subject))='user') DESC,
-                  COALESCE(d.relation_count,0) DESC,e.updated_at DESC,e.id LIMIT ?
+                  c.relation_count
+                FROM chosen c JOIN entities e ON e.rowid=c.rowid
+                ORDER BY (lower(trim(e.subject))='user') DESC,c.relation_count DESC,e.updated_at DESC,e.id
                 """,
                 (project, limit + 1),
             ).fetchall()

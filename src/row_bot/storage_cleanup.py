@@ -1,13 +1,14 @@
 """Row-Bot's own leftovers, cleaned up in the idle pass by one rule (S4).
 
 Of each kind below, the newest 3 always stay, and any other older than 30 days is deleted: copies a restore set
-aside, crash reports, copies of the memory database kept before a change, logs from Row-Bot's old name, and
-temporary ``.part`` files a write or download left behind. Sandboxes unused for 30 days go too, after a week's
-notice (``sandboxes.sweep_idle``).
+aside, crash reports, logs from Row-Bot's old name, and temporary ``.part`` files a write or download left
+behind. Sandboxes unused for 30 days go too, after a week's notice (``sandboxes.sweep_idle``).
 
 Nothing else is ever touched: never the person's chats, files, media, models or backups, never Learning's data,
 never a sandbox's own folder (its own Row-Bot cleans up after itself), and never a link. Video drafts are the
 video projects' own to keep. Each pass that deletes something, or gives a sandbox notice, says so in Activity.
+
+Copies of memory.db kept before a change go by their own recorded date (``memory_backups``).
 
 Document processing copies the person set aside in Settings › Storage (``document_copies``) are deleted here 30
 days later; Settings › Storage can put them back until then, or delete them at once.
@@ -64,8 +65,6 @@ def _kinds(data: Path, workspace: Path | None) -> list[_Kind]:
         _Kind(("copy set aside by a restore", "copies set aside by a restore"), BACKUPS, data,
               re.compile(re.escape(ASIDE_PREFIX) + r".+")),
         _Kind(("crash report", "crash reports"), LOGS, data / "crashes", re.compile(r".+")),
-        _Kind(("copy of the memory database", "copies of the memory database"), BACKUPS, data,
-              re.compile(r"memory\.db\.pre-.+")),
         _Kind(("log from Row-Bot's old name", "logs from Row-Bot's old name"), LOGS, data, re.compile(r"thoth_.+")),
     ]
     if workspace is not None:

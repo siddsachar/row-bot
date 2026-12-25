@@ -4,6 +4,7 @@ chosen before the read's limit cuts, so "none here" is only said when it is true
 from __future__ import annotations
 
 import sqlite3
+from collections import Counter
 from dataclasses import asdict
 
 import pytest
@@ -118,6 +119,70 @@ def test_the_memory_named_so_comes_before_every_mention_of_it(library):
 
     assert ids[0] == "z-exact" and ids[-2:] == ["z-within", "a-mention"]
     assert ids[1:-2] == sorted(f"truck{number}" for number in range(CROWD))
+
+
+def test_a_memorys_links_are_counted_as_they_are_saved(library):
+    """Archived, deleted and gone memories, links both ways, several links between two, and one to itself."""
+    kg = library["kg"]
+    kg.add_relation("truck1", "truck0", "follows")  # Back the other way.
+    kg.add_relation("truck0", "truck1", "follows")  # A second link of another kind.
+    kg.add_relation("truck2", "general", "parked_in")
+    kg.update_entity("truck3", "Sold.", properties={"status": "archived"})
+    assert kg.delete_entity("truck5")
+    conn = kg._get_conn()
+    # What only an older or damaged file holds: a link to itself, and links whose other memory is gone.
+    conn.execute("PRAGMA foreign_keys=OFF")
+    conn.executemany(
+        "INSERT INTO relations(id,source_id,target_id,relation_type,created_at,updated_at) VALUES(?,?,?,'uses','a','a')",
+        [("own", "truck7", "truck7"), ("gone-to", "truck8", "missing"), ("gone-from", "missing", "truck8")])
+    conn.commit()
+    links = Counter()
+    for source, target in conn.execute("SELECT source_id,target_id FROM relations"):
+        links.update([source, target])
+    saved = {row[0]: row[1] for row in conn.execute("SELECT id,updated_at FROM entities")}
+    conn.close()
+    expected = sorted(sorted(saved), key=lambda entity: (links[entity], saved[entity]), reverse=True)
+
+    graph = views.read_knowledge_graph(limit=1000)
+
+    assert {node.id: node.relation_count for node in graph.nodes} == {entity: links[entity] for entity in saved}
+    assert [node.id for node in graph.nodes] == expected  # The most linked first, then the newest.
+    counted = {node.id: node.relation_count for node in graph.nodes}
+    assert (counted["truck0"], counted["truck4"], counted["truck7"], counted["truck8"]) == (4, 1, 4, 4)
+    assert next(node for node in graph.nodes if node.id == "truck3").status == "archived"
+    assert "truck5" not in counted
+    # The same counts inside a project, and after a cut.
+    fleet = views.read_knowledge_graph(limit=5, project=library["Fleet"])
+    assert [(node.id, node.relation_count) for node in fleet.nodes] == [
+        (entity, links[entity]) for entity in expected if entity.startswith("truck") or entity == "both"][:5]
+
+
+@pytest.mark.slow
+def test_a_very_large_library_still_has_its_map_its_list_and_its_search(library, monkeypatch):
+    """60,000 memories and their links: the map, the list and the search all stopped working before that."""
+    monkeypatch.setattr(views, "_QUERY_SECONDS", 60)  # The work is what counts here, not a busy computer's clock.
+    size = 60_000
+    conn = library["kg"]._get_conn()
+    conn.executemany(
+        "INSERT INTO entities(id,entity_type,subject,description,properties,source,created_at,updated_at) "
+        "VALUES(?,'fact',?,?,'{}','manual','a','a')",
+        [(f"n{n}", f"Note {n}", "One of very many notes. " * 12) for n in range(size)])
+    conn.executemany(
+        "INSERT INTO relations(id,source_id,target_id,relation_type,created_at,updated_at) VALUES(?,?,?,'uses','a','a')",
+        [(f"l{n}-{step}", f"n{n}", f"n{(n + step) % size}") for n in range(size) for step in (1, 7, 13)])
+    conn.commit()
+    conn.close()
+
+    everything = views.read_knowledge_graph(limit=2000)
+    assert (everything.availability, everything.total_entities) == ("available", size + CROWD + 4)
+    assert len(everything.nodes) == 2000 and everything.nodes[0].relation_count == 6 and everything.edges
+    orchard = views.read_knowledge_graph(limit=2000, project=library["Orchard"])
+    assert {node.id for node in orchard.nodes} == {"pump", "manual", "both"}
+
+    assert views.list_saved_entities().total == size + CROWD + 4
+    assert [item.id for item in views.list_saved_entities(query="Note 59999").items] == ["n59999"]
+    assert [item.id for item in views.list_saved_entities(query="valve", project=library["Orchard"]).items] == [
+        "manual", "pump"]
 
 
 def test_the_client_reads_one_project(library):

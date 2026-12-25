@@ -66,6 +66,9 @@ _READ_OBJECTS = {"commit", "run", "order", "post", "comment", "share", "invite",
 # otherwise it may be a second verb ("search_book_flight"). After another word it is part of a noun ("workflow run").
 _NOUN_AFTER = {"id", "ids", "detail", "details", "status", "statuses", "log", "logs", "info", "history", "items",
                "files", "metadata", "summary", "count", "artifacts", "usage", "jobs", "comments", "reviews"}
+# Names of one thing whose first word reads as a verb by itself: GitLab's merge requests, Stripe's payment intents.
+_ONE_THING = {"merge": {"request", "requests"},
+              "payment": {"intent", "intents", "method", "methods", "link", "links"}}
 # In a description, an object is a noun after one of these ("for a commit", "a specific workflow run"), never
 # straight after a joining word ("or post a new one").
 _BEFORE_A_NOUN = {"a", "an", "the", "each", "this", "that", "its", "their", "your", "one", "of", "for", "by", "from",
@@ -181,7 +184,8 @@ def _read_objects(name: str) -> set[str] | None:
             continue
         base, plural = found
         after = words[index + 1] if index + 1 < len(words) else ""
-        if not plural and index == 1 and after and after not in _NOUN_AFTER:
+        if (not plural and index == 1 and after and after not in _NOUN_AFTER
+                and after not in _ONE_THING.get(base, ())):
             return None
         objects.add(base)
     return objects
@@ -196,7 +200,8 @@ def _without_objects(words: str, objects: set[str]) -> str:
         found = _object(word)
         if found and found[0] in objects and (index == 0 or parts[index - 1] not in _JOINING) and (
                 found[1] or _BEFORE_A_NOUN & set(parts[max(0, index - 3):index])
-                or (index + 1 < len(parts) and parts[index + 1] in _NOUN_AFTER)):
+                or (index + 1 < len(parts)
+                    and (parts[index + 1] in _NOUN_AFTER or parts[index + 1] in _ONE_THING.get(found[0], ())))):
             continue
         kept.append(word)
     return "_".join(kept)
@@ -268,10 +273,21 @@ def _sensitive_change(name: str, description: str = "") -> bool:
     return _changes(name) and bool(_SENSITIVE_RE.search(name) or _REPOSITORY_RE.search(sanitize_name_component(description)))
 
 
-def asks_first(name: str, destructive: bool, effect: str, approvals, allowed) -> bool:
+def can_spend(destructive: bool | None, effect: str) -> bool:
+    """Whether a tool its app's reviewed way says uses credits may be treated as that alone. One whose name (or a hint)
+    says it changes something keeps that rule as well (``asks_first``'s ``costs``); a high-impact one asks every time."""
+    return destructive is False and effect != "mutation"
+
+
+def asks_first(name: str, destructive: bool, effect: str, approvals, allowed, spends: bool = False,
+               costs: bool = False, credits_allowed=()) -> bool:
     """The invocation gate. High-impact and unknown tools always ask; a routine change asks
-    unless the user allowed it to run without asking (Full access, or that one tool)."""
-    return bool(destructive or effect == "unknown" or name in approvals or (effect == "mutation" and name not in allowed))
+    unless the user allowed it to run without asking (Full access, or that one tool). ``spends``: it uses the
+    account's credits, so it asks (the first time in each chat) unless the user allowed that one tool. ``costs``: a
+    change that uses them too, so Full access alone doesn't let it run without asking (``credits_allowed`` does)."""
+    return bool(destructive or (effect == "unknown" and not spends) or name in approvals
+                or (costs and name not in credits_allowed)
+                or ((effect == "mutation" or spends) and name not in allowed))
 
 
 def classify_tool_effect(tool_name: str, description: str = "", tool_obj: Any = None) -> str:

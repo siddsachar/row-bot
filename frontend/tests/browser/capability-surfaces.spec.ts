@@ -992,27 +992,42 @@ test('profile library manages profiles and starts a selected chat', async ({
   await screenshot(page, info, 'slice4-profile-library');
   await assertNoOverflow(page);
 
-  await dialog.getByRole('button', { name: 'View General Assistant' }).click();
-  await expect(
-    dialog.getByRole('region', { name: 'Profile details' }),
-  ).toBeVisible();
-  await dialog.getByRole('button', { name: 'Close details' }).click();
-  // Focus returns to View, which shows its label; Escape dismisses the label
+  const view = dialog.getByRole('button', { name: 'View General Assistant' });
+  const details = dialog.getByRole('region', { name: 'Profile details' });
+  const closeDetails = dialog.getByRole('button', { name: 'Close details' });
+  const label = page.getByRole('tooltip');
+  const reopenLibrary = async () => {
+    await expect(dialog).toHaveCount(0);
+    if (page.viewportSize()!.width < 1024) {
+      const toggle = page.getByRole('button', { name: 'Toggle navigation' });
+      await expect(toggle).toBeFocused();
+      await toggle.click();
+    } else await expect(entry).toBeFocused();
+    await entry.click();
+  };
+  // Closed with the mouse, focus returns to View without its label, so one
+  // Escape closes the dialog.
+  await view.click();
+  await expect(details).toBeVisible();
+  await closeDetails.click();
+  await expect(view).toBeFocused();
+  // Off the button that is now under the pointer: resting on it shows its label.
+  await page.mouse.move(0, 0);
+  await expect(label).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await reopenLibrary();
+  // Closed with the keyboard, View shows its label; Escape dismisses the label
   // first, then the dialog.
-  await expect(
-    dialog.getByRole('button', { name: 'View General Assistant' }),
-  ).toBeFocused();
-  await expect(page.getByRole('tooltip')).toHaveText('View General Assistant');
+  await view.press('Enter');
+  await expect(details).toBeVisible();
+  await closeDetails.press('Enter');
+  await expect(view).toBeFocused();
+  await expect(label).toHaveText('View General Assistant');
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('tooltip')).toHaveCount(0);
+  await expect(label).toHaveCount(0);
+  await expect(dialog).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(dialog).toHaveCount(0);
-  if (page.viewportSize()!.width < 1024) {
-    const toggle = page.getByRole('button', { name: 'Toggle navigation' });
-    await expect(toggle).toBeFocused();
-    await toggle.click();
-  } else await expect(entry).toBeFocused();
-  await entry.click();
+  await reopenLibrary();
   await dialog
     .getByRole('button', { name: 'Duplicate General Assistant' })
     .click();

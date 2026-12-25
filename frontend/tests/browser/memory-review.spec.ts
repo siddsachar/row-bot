@@ -41,23 +41,10 @@ for (const appearance of ['light', 'dark'] as const) {
   }, info) => {
     await fixture(page, '/__mr_fixture/seed');
     await page.emulateMedia({ colorScheme: appearance });
-    await page.goto('/app-v2/settings/knowledge');
-    const entry = page.getByRole('button', {
-      name: 'Review memory',
-      exact: true,
-    });
-    if (phone(info)) {
-      // A phone cleans up in Knowledge › Review (5.6 E1), not from here.
-      await expect(
-        page.getByRole('link', { name: /^Your memories \(/ }),
-      ).toBeVisible();
-      await expect(entry).toHaveCount(0);
-      return;
-    }
-    // Settings › Memory offers it, above the Dream Cycle's overnight tidy-up.
-    await entry.scrollIntoViewIfNeeded();
-    await expect(entry).toBeVisible();
-    await shoot(page, info, 'p-dream-cycle-entry', appearance);
+    test.skip(
+      phone(info),
+      'A phone cleans up in Knowledge › Review too (5.6 E1): phone-memory opens it there.',
+    );
     // Knowledge › Review holds the same clean-up inline (5.6 plan 3.3).
     await page.goto('/app-v2/?tab=knowledge');
     await page

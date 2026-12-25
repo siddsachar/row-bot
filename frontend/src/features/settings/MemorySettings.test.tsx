@@ -1,4 +1,6 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import type { ReactElement } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import type {
   EntitySummaryPage,
@@ -6,8 +8,6 @@ import type {
   SettingsSnapshot,
 } from '../../api/types';
 import MemorySettings, { type KnowledgeMaintenanceIO } from './MemorySettings';
-import type { MemoryImportIO } from '../knowledge/memory-import-io';
-import type { MemoryReviewIO } from '../knowledge/memory-review-io';
 import { PHONE_LAYOUT } from '../../ui/use-media';
 import {
   SettingsDraftOwner,
@@ -53,33 +53,111 @@ function pending<T>() {
   return { promise, resolve };
 }
 
-it('keeps only settings: the memory switch, graph health and a row to your memories in Knowledge', async () => {
-  render(
-    <MemorySettings snapshot={snapshot} loadCatalog={async () => catalog()} />,
+/** A phone-width window, as `usePhone` reads it, for the rest of the test. */
+function onPhoneWidth() {
+  const media = vi.mocked(window.matchMedia);
+  const original = media.getMockImplementation();
+  media.mockImplementation(
+    (query: string) =>
+      ({
+        matches: query === PHONE_LAYOUT,
+        media: query,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      }) as unknown as MediaQueryList,
   );
-  expect(screen.getByRole('switch', { name: 'Enable Memory' })).toBeChecked();
-  // The whole row opens Home › Knowledge, with what it holds as its description.
-  const memories = screen.getByRole('link', { name: 'Your memories' });
-  expect(memories).toHaveAttribute('href', '/app-v2/?tab=knowledge');
-  expect(memories).toHaveAccessibleDescription(
-    /^Browse, search and edit them in Home › Knowledge/,
+  onTestFinished(() => {
+    media.mockImplementation(original!);
+  });
+}
+
+/** The page, as Settings shows it. */
+const show = (page: ReactElement) =>
+  render(<MemoryRouter>{page}</MemoryRouter>);
+
+/** Saved settings nothing here changes. */
+const idle = (page: SettingsMutationIO['page']): SettingsMutationIO => ({
+  revision: 'saved-a',
+  page,
+  review: vi.fn(),
+  execute: vi.fn(),
+  receipt: vi.fn(),
+  drafts: new SettingsDraftOwner(),
+  onSnapshot: vi.fn(),
+});
+
+const documents = {
+  availability: 'available',
+  indexed_documents: 3,
+  processing_model: null,
+  embedding: { provider: 'local' },
+  local_runtime: { state: 'ready', detail: '' },
+} as unknown as SettingsSnapshot['documents'];
+
+it.each(['computer', 'phone'])(
+  'keeps only switches, with one row to what Row-Bot knows, on a %s',
+  async (device) => {
+    if (device === 'phone') onPhoneWidth();
+    show(
+      <MemorySettings
+        snapshot={snapshot}
+        documents={documents}
+        documentsMutation={idle('documents')}
+        models={[
+          { model_ref: 'model:local:one', label: 'One', available: true },
+        ]}
+        loadCatalog={async () => catalog()}
+      />,
+    );
+    await act(async () => undefined);
+    expect(screen.getByText('599 memories')).toBeVisible();
+    expect(screen.getByText('3 documents')).toBeVisible();
+    // The whole row opens Home › Knowledge, with what it holds as its description.
+    const known = screen.getByRole('link', {
+      name: 'Your memories and documents',
+    });
+    expect(known).toHaveAttribute('href', '/?tab=knowledge');
+    expect(known).toHaveAccessibleDescription(
+      'Browse, search, add, import, review and export them in Knowledge.',
+    );
+    expect(
+      screen.getByRole('switch', { name: 'Remember and recall' }),
+    ).toBeChecked();
+    // What reads documents, and where the search model is set.
+    const reading = screen.getByRole('region', { name: 'Documents' });
+    expect(
+      within(reading).getByRole('combobox', { name: 'Read documents with' }),
+    ).toBeVisible();
+    expect(reading).toHaveTextContent(
+      /A model that isn't on this computer is sent the text/,
+    );
+    expect(
+      within(reading).getByRole('link', { name: 'Open in Models' }),
+    ).toHaveAttribute('href', '/settings/models#search-model');
+    // Doing things with them, and how they link, is Knowledge's.
+    for (const name of ['Import memories', 'Review memory', 'Add memory'])
+      expect(screen.queryByRole('button', { name })).toBeNull();
+    expect(screen.queryByText(/956 links/)).toBeNull();
+    expect(screen.queryByRole('searchbox')).toBeNull();
+    expect(screen.queryByRole('list')).toBeNull();
+  },
+);
+
+it('says a switched-off memory is paused, with its memories kept', () => {
+  show(<MemorySettings snapshot={{ ...snapshot, memory_enabled: false }} />);
+  expect(screen.getByText('Memory paused')).toBeVisible();
+  const memory = screen.getByRole('switch', { name: 'Remember and recall' });
+  expect(memory).not.toBeChecked();
+  expect(memory).toHaveAccessibleDescription(/your memories are kept\.$/);
+});
+
+it('sends Remove all documents to Knowledge, where it is reviewed', () => {
+  show(<MemorySettings snapshot={snapshot} />);
+  fireEvent.click(screen.getByText('Danger zone'));
+  expect(screen.getByRole('link', { name: 'Open Documents' })).toHaveAttribute(
+    'href',
+    '/?tab=knowledge&view=documents',
   );
-  // Graph health: totals, types and how connected the graph is.
-  expect(screen.getByText('599 memories · 956 links')).toBeVisible();
-  expect(screen.getByText('Fact 411 · Person 23')).toBeVisible();
-  expect(screen.getByText('The largest holds 538 memories.')).toBeVisible();
-  // Browsing, search, filters, review, bulk actions and the logs live in
-  // Knowledge now (B264).
-  await act(async () => undefined);
-  expect(screen.queryByRole('searchbox')).toBeNull();
-  expect(screen.queryByRole('combobox')).toBeNull();
-  expect(screen.queryByRole('checkbox')).toBeNull();
-  expect(screen.queryByRole('list')).toBeNull();
-  expect(
-    screen.queryByRole('heading', { name: 'Stored Knowledge' }),
-  ).toBeNull();
-  expect(screen.queryByText('Recent recall decisions')).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Add memory' })).toBeNull();
 });
 
 it('saves the Memory switch on one click with its exact reviewed request', async () => {
@@ -110,8 +188,8 @@ it('saves the Memory switch on one click with its exact reviewed request', async
     drafts: new SettingsDraftOwner(),
     onSnapshot: vi.fn(),
   } satisfies SettingsMutationIO;
-  render(<MemorySettings snapshot={snapshot} settingsMutation={mutation} />);
-  fireEvent.click(screen.getByRole('switch', { name: 'Enable Memory' }));
+  show(<MemorySettings snapshot={snapshot} settingsMutation={mutation} />);
+  fireEvent.click(screen.getByRole('switch', { name: 'Remember and recall' }));
   await act(async () => undefined);
   expect(mutation.review).toHaveBeenCalledWith({
     settings_revision: 'saved-a',
@@ -152,12 +230,14 @@ it('stops waiting for a Memory switch that was cut short and shows what is saved
     drafts: new SettingsDraftOwner(),
     onSnapshot: vi.fn(),
   } satisfies SettingsMutationIO;
-  render(<MemorySettings snapshot={snapshot} settingsMutation={mutation} />);
-  fireEvent.click(screen.getByRole('switch', { name: 'Enable Memory' }));
+  show(<MemorySettings snapshot={snapshot} settingsMutation={mutation} />);
+  fireEvent.click(screen.getByRole('switch', { name: 'Remember and recall' }));
   fireEvent.click(await screen.findByRole('button', { name: /^Check/ }));
   expect(await screen.findByText(/This was cut short/)).toBeVisible();
   expect(screen.queryByRole('button', { name: /^Check/ })).toBeNull();
-  expect(screen.getByRole('switch', { name: 'Enable Memory' })).toBeEnabled();
+  expect(
+    screen.getByRole('switch', { name: 'Remember and recall' }),
+  ).toBeEnabled();
   expect(mutation.onSnapshot).toHaveBeenCalledWith(now);
 });
 
@@ -201,7 +281,7 @@ it('Delete all reads the saved catalog itself and runs the reviewed deletion', a
     receipt: vi.fn(),
   };
   const onMutation = vi.fn();
-  render(
+  show(
     <MemorySettings
       snapshot={snapshot}
       loadCatalog={() => read.promise}
@@ -247,7 +327,7 @@ it.each(['missing', 'unavailable'] as const)(
       execute: vi.fn(),
       receipt: vi.fn(),
     };
-    render(
+    show(
       <MemorySettings
         snapshot={snapshot}
         loadCatalog={async () => catalog(availability)}
@@ -260,62 +340,3 @@ it.each(['missing', 'unavailable'] as const)(
     ).toBeDisabled();
   },
 );
-
-/** A phone-width window, as `usePhone` reads it, for the rest of the test. */
-function onPhoneWidth() {
-  const media = vi.mocked(window.matchMedia);
-  const original = media.getMockImplementation();
-  media.mockImplementation(
-    (query: string) =>
-      ({
-        matches: query === PHONE_LAYOUT,
-        media: query,
-        addEventListener: vi.fn(),
-        removeEventListener: vi.fn(),
-      }) as unknown as MediaQueryList,
-  );
-  onTestFinished(() => {
-    media.mockImplementation(original!);
-  });
-}
-
-it('on a phone opens Your memories with their count, where the graph, import and clean-up are', () => {
-  onPhoneWidth();
-  render(
-    <MemorySettings
-      snapshot={snapshot}
-      importIO={{} as MemoryImportIO}
-      reviewIO={{} as MemoryReviewIO}
-    />,
-  );
-  expect(screen.getByRole('switch', { name: 'Enable Memory' })).toBeChecked();
-  expect(
-    screen.getByRole('link', { name: 'Your memories (599)' }),
-  ).toHaveAttribute('href', '/app-v2/?tab=knowledge');
-  expect(screen.queryByRole('link', { name: 'Your memories' })).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Import memories' })).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Review memory' })).toBeNull();
-  expect(
-    screen.queryByRole('region', { name: 'How your memories link' }),
-  ).toBeNull();
-  // The graph is in Knowledge there too (5.6 E2): nothing to send them away for.
-  expect(screen.queryByText(/on your computer/)).toBeNull();
-});
-
-it('on a phone a link to the graph numbers says to open them on the computer', () => {
-  onPhoneWidth();
-  window.history.replaceState(
-    null,
-    '',
-    '/app-v2/settings/knowledge#memory-graph',
-  );
-  onTestFinished(() => window.history.replaceState(null, '', '/'));
-  render(<MemorySettings snapshot={snapshot} />);
-  const notice = screen.getByRole('region', { name: 'How your memories link' });
-  expect(notice).toHaveTextContent('Open this on your computer');
-  expect(notice).toHaveTextContent('These numbers need a bigger screen.');
-  expect(
-    within(notice).getByRole('link', { name: 'Go to Home' }),
-  ).toHaveAttribute('href', '/app-v2/');
-  expect(screen.queryByText('Groups of linked memories')).toBeNull();
-});

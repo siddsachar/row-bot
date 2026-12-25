@@ -150,7 +150,7 @@ describe('knowledge states', () => {
     );
     expect(screen.getByText('Knowledge unavailable')).toBeVisible();
     expect(
-      screen.getByText('The knowledge graph has not been created yet.'),
+      screen.getByText('Row-Bot hasn’t saved any memories yet.'),
     ).toBeVisible();
     expect(screen.queryByText('No memories yet')).not.toBeInTheDocument();
 
@@ -164,7 +164,7 @@ describe('knowledge states', () => {
       />,
     );
     expect(
-      screen.getByText('The knowledge graph could not be read safely.'),
+      screen.getByText(/couldn’t read your memories safely/),
     ).toBeVisible();
     const more = await openMenu(user, 'More Knowledge actions');
     expect(
@@ -1492,6 +1492,34 @@ describe('memories learned in a project (5.6 P5)', () => {
     expect(screen.queryByRole('button', { name: /^Scope:/ })).toBeNull();
   });
 
+  it('exports the memories of the scope chosen, and says which', async () => {
+    const user = userEvent.setup();
+    const onExportMemories = vi.fn();
+    render(
+      <KnowledgeHome
+        {...props({
+          onExportMemories,
+          projectNames: { 'p-writing': 'Writing' },
+        })}
+      />,
+    );
+    for (const [scope, words] of [
+      ['p-writing', 'Only memories learned in Writing'],
+      ['general', 'Only general memory'],
+    ]) {
+      await user.selectOptions(
+        screen.getByRole('combobox', { name: 'Scope' }),
+        scope,
+      );
+      const menu = await openMenu(user, 'More Knowledge actions');
+      expect(menu).toHaveTextContent(words);
+      await user.click(
+        within(menu).getByRole('menuitem', { name: /^Export memories/ }),
+      );
+      expect(onExportMemories).toHaveBeenLastCalledWith(scope);
+    }
+  });
+
   it('has no Scope while every memory is general and there are no projects', () => {
     render(<KnowledgeHome {...props()} />);
     expect(
@@ -1863,7 +1891,7 @@ describe('the Knowledge header and views', () => {
     await user.click(
       within(menu).getByRole('menuitem', { name: 'Export memories' }),
     );
-    expect(onExportMemories).toHaveBeenCalledOnce();
+    expect(onExportMemories).toHaveBeenCalledExactlyOnceWith('');
     await chooseFrom(
       user,
       'More Knowledge actions',

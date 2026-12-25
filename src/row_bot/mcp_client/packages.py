@@ -17,10 +17,11 @@ every cache and configuration the tools use lives in Row-Bot's own data folder.
 from __future__ import annotations
 
 import base64
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 import hashlib
 import io
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -42,7 +43,11 @@ from row_bot.windows_start_paths import StartPathTooLong, advice, check_start
 if TYPE_CHECKING:
     from row_bot.mcp_client.bundles import Bundle
 
-_NAME = r"(?:@[a-z0-9_.-]+/)?[a-z0-9_.-]+"
+logger = logging.getLogger(__name__)
+
+_NAME = r"(?:@[a-z0-9_.-]+/)?[a-z0-9_][a-z0-9_.-]*"  # Never an option ("-p") or a folder ("..").
+_PROGRAM = r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}"
+_NPM_VERSION = r"\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?"
 _PREVIEWS = TtlCache(1200, 32, full="mcp_package_preview_capacity")
 _MAX = 64 * 1024 * 1024
 _TREE = {"max_files": 60000, "max_bytes": 1024 * 1024 * 1024}  # A locked dependency tree, not one archive.
@@ -52,20 +57,35 @@ PYTHON = "3.12"
 
 
 def requirement(cfg: dict) -> tuple[str, str, list[str]] | None:
+    """The npm package a recipe names, its version and the server's own arguments; None for another program."""
     command = Path(str(cfg.get("command", ""))).name.lower().removesuffix(".cmd").removesuffix(".exe")
     if command not in {"npx", "uvx", "npm", "uv", "pip", "pip3"}:
         return None
     args = list(cfg.get("args", []))
     if command != "npx":
         raise ValueError("mcp_package_recipe_unsupported")
+    name, version, _program, rest = _npx(args)
+    return name, version, rest
+
+
+def _npx(args: list) -> tuple[str, str, str, list[str]]:
+    """``npx [-y] name[@version] args…``, or ``npx [-y] -p name@version program args…`` for a program that isn't
+    called like its package: one package, at one exact version. Returns its name, version, program and arguments."""
+    args, program = list(args), ""
+    if any(not isinstance(value, str) or len(value) > 4096 for value in args) or len(args) > 128:
+        raise ValueError("mcp_package_recipe_unsupported")
     if args[:1] in (["-y"], ["--yes"]):
         args.pop(0)
-    if not args or not isinstance(args[0], str):
+    named = bool(args) and (args[0] in {"-p", "--package"} or args[0].startswith("--package="))
+    if named:
+        args[:1] = [args[0].removeprefix("--package=")] if "=" in args[0] else []
+        if len(args) < 2 or not re.fullmatch(_PROGRAM, args[1]):  # Another option here can name a second package.
+            raise ValueError("mcp_package_recipe_unsupported")
+        program = args.pop(1)
+    match = re.fullmatch(r"(" + _NAME + r")(?:@([A-Za-z0-9_.+-]+))?", args[0]) if args else None
+    if not match or named and not re.fullmatch(_NPM_VERSION, match[2] or ""):
         raise ValueError("mcp_package_recipe_unsupported")
-    match = re.fullmatch(r"(" + _NAME + r")(?:@([A-Za-z0-9_.+-]+))?", args[0])
-    if not match or any(not isinstance(v, str) or len(v) > 4096 for v in args[1:]) or len(args) > 128:
-        raise ValueError("mcp_package_recipe_unsupported")
-    return match[1], match[2] or "latest", args[1:]
+    return match[1], match[2] or "latest", program, args[1:]
 
 
 def kind(cfg: dict) -> str | None:
@@ -78,15 +98,17 @@ def kind(cfg: dict) -> str | None:
 
 
 def _pypi(cfg: dict) -> tuple[str, str, list[str]]:
-    """``uvx --from name==version entry args…``: a pinned requirement and its console script."""
+    """``uvx --from name==version entry args…`` or ``uvx name@version args…``: a pinned requirement and its console script."""
     args = [str(arg) for arg in cfg.get("args", [])]
     if args[:1] == ["--from"] and len(args) >= 3:
         spec, entry, rest = args[1], args[2], args[3:]
     else:
         spec, rest = (args[0] if args else ""), args[1:]
+        # uvx's own short form. A version starts with a digit: never "latest", a range or an address.
+        spec = re.sub(r"(?<=[A-Za-z0-9._-])@(?=[0-9][A-Za-z0-9.!+_-]*\Z)", "==", spec, count=1)
         entry = re.split(r"[=@\[]", spec, maxsplit=1)[0]
     if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}(\[[A-Za-z0-9,_-]+\])?(==[A-Za-z0-9.!+_-]{1,64})?", spec)
-            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", entry)):
+            or not re.fullmatch(_PROGRAM, entry)):
         raise ValueError("mcp_package_recipe_unsupported")  # The lock pins whatever version this resolves to.
     return spec, entry, rest
 
@@ -225,9 +247,10 @@ def resolve(cfg: dict, *, check: Callable[[], None] = lambda: None) -> dict:
 
 
 def _npm_lock(cfg: dict, check: Callable[[], None]) -> dict:
-    name, version, _args = requirement(cfg) or ("", "", [])
+    name, version, program, _args = _npx(cfg.get("args", []))
     metadata = json.loads(_fetch(NPM_REGISTRY + quote(name, safe="@") + "/" + quote(version, safe=""), maximum=4 * 1024 * 1024))
-    if metadata.get("name") != name or not re.fullmatch(r"\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?", metadata.get("version", "")):
+    if (metadata.get("name") != name or not re.fullmatch(_NPM_VERSION, metadata.get("version", ""))
+            or re.fullmatch(_NPM_VERSION, version) and metadata["version"] != version):
         raise ValueError("mcp_package_invalid")
     dist = metadata.get("dist") or {}
     root = {"path": "", "name": name, "version": metadata["version"], "resolved": dist.get("tarball", ""),
@@ -247,7 +270,7 @@ def _npm_lock(cfg: dict, check: Callable[[], None]) -> dict:
     if len(items) > 4000:
         raise ValueError("mcp_package_too_large")
     return {"kind": "npm", "layout": layout, "name": name, "version": metadata["version"], "items": items,
-            "entry": "", "integrity": root["integrity"]}
+            "entry": program, "integrity": root["integrity"]}
 
 
 def _has_scripts(manifest: dict) -> bool:
@@ -342,6 +365,18 @@ def _uv_env() -> dict:
                 UV_PYTHON_PREFERENCE="only-managed", UV_NO_PROGRESS="1", PYTHONDONTWRITEBYTECODE="1")
 
 
+def python_download(cfg: dict) -> str:
+    """What preparing this app downloads besides its package, in words: Row-Bot's own Python, the first time only."""
+    from row_bot.mcp_client.requirements import runtimes_dir
+
+    found = kind(cfg)
+    if found != "pypi" and not (found == "mcpb" and str(cfg.get("command", "")).startswith("python")):
+        return ""
+    if any(runtimes_dir().glob(f"uv-python/cpython-{PYTHON}*")):
+        return ""
+    return f"Python {PYTHON} the first time (about {25 if sys.platform in {'win32', 'darwin'} else 35} MB)"
+
+
 def _venv_python(venv: Path) -> Path:
     return venv / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
 
@@ -375,9 +410,13 @@ def _pypi_lock(cfg: dict, check: Callable[[], None]) -> dict:
     for item in items:
         item["integrity"] = item["hashes"][0]
     name = spec.split("==", 1)[0].split("[", 1)[0].lower()
-    version = next((item["version"] for item in items if item["name"].split("[", 1)[0] == name), "")
-    return {"kind": "pypi", "name": name, "version": version, "items": items, "entry": entry,
-            "integrity": next((item["integrity"] for item in items if item["name"].split("[", 1)[0] == name), items[0]["integrity"])}
+
+    def called(value: str) -> str:  # As PyPI compares names: "Notes_MCP" is "notes-mcp".
+        return re.sub(r"[-_.]+", "-", value.split("[", 1)[0]).lower()
+    own = next((item for item in items if called(item["name"]) == called(name)), None)
+    if own is None:
+        raise ValueError("mcp_package_lock_invalid")  # What the person reviews is always about the package the recipe names.
+    return {"kind": "pypi", "name": name, "version": own["version"], "items": items, "entry": entry, "integrity": own["integrity"]}
 
 
 def _oci_lock(cfg: dict, check: Callable[[], None]) -> dict:
@@ -486,6 +525,8 @@ def _archive(url: str, integrity: str, root: Path) -> None:
             if count > 8192 or total > _MAX:
                 raise ValueError("mcp_package_too_large")
             parts = member.name.removeprefix("./").split("/", 1)
+            if member.isdir() and len(parts) == 1:
+                continue  # The archive's own top folder, listed by itself (@types/trusted-types): nothing to write.
             if len(parts) != 2 or not parts[0]:
                 raise ValueError("unsafe_package_path")
             path = parts[1].rstrip("/") if member.isdir() else parts[1]
@@ -568,6 +609,28 @@ def inspect(owner_id: str, cfg: dict, lock: dict | None = None, *, check: Callab
     return summary
 
 
+def forget(package_id: str, connections: Iterable[dict]) -> None:
+    """Delete a removed connection's own package folder, unless one of the CONNECTIONS left still starts from it.
+    Nothing the person made is in it: a package whose folder changed no longer starts."""
+    if (not _PACKAGE_ID.fullmatch(package_id)
+            or any((cfg.get("managed_launch") or {}).get("id") == package_id for cfg in connections)):
+        return
+    going = _staging_folder()
+    for wait in (0, 0.5, 1.5):  # Windows holds a program's folder for a moment after it stops.
+        time.sleep(wait)
+        try:
+            _folder(package_id).rename(going)  # All of it or nothing: never half a package under its own name.
+            break
+        except FileNotFoundError:
+            return
+        except OSError:
+            continue
+    else:
+        logger.warning("A removed app's package folder is still in use, so it was left in place")
+        return
+    shutil.rmtree(going, ignore_errors=True)
+
+
 def arguments(cfg: dict) -> list[str]:
     """The package's own arguments in a recipe (after the package or image)."""
     found = kind(cfg)
@@ -591,7 +654,9 @@ def _install_npm(lock: dict, root: Path) -> str:
         bins = {lock["name"].rsplit("/", 1)[-1]: bins}
     if type(bins) is not dict or not bins:
         raise ValueError("mcp_package_recipe_unsupported")
-    entry = str(bins.get(lock["name"].rsplit("/", 1)[-1]) or next(iter(bins.values()))).removeprefix("./")
+    if lock["entry"] and lock["entry"] not in bins:
+        raise ValueError("mcp_package_entry_missing")  # Only the program the recipe names, never another one of its own.
+    entry = str(bins.get(lock["entry"] or lock["name"].rsplit("/", 1)[-1]) or next(iter(bins.values()))).removeprefix("./")
     entry = entry if lock["layout"] == "package" else "node_modules/" + lock["name"] + "/" + entry
     if not contained_path(root, entry).is_file():
         raise ValueError("mcp_package_invalid")

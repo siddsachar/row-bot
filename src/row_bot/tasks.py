@@ -427,8 +427,9 @@ def _has_invalid_sqlite_header(path: pathlib.Path) -> bool:
 def _backup_task_db_files(reason: str) -> pathlib.Path:
     data_dir = pathlib.Path(_DB_PATH).expanduser().parent
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    backup_dir = data_dir / "recovery" / f"tasks-db-{reason}-{stamp}"
-    backup_dir.mkdir(parents=True, exist_ok=True)
+    # A folder of its own: a second copy in the same second would replace the first, which has the workflows.
+    backup_dir = data_dir / "recovery" / f"tasks-db-{reason}-{stamp}-{uuid.uuid4().hex[:8]}"
+    backup_dir.mkdir(parents=True)
     for suffix in ("", "-wal", "-shm"):
         src = pathlib.Path(_DB_PATH + suffix)
         if src.exists():

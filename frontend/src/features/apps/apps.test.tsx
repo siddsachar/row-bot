@@ -882,6 +882,228 @@ it('connects after one consent, follows the plan, and shows the access chosen th
   );
 });
 
+it.each([
+  [
+    false,
+    { preset: 'read_only' },
+    'Look things upSee your voices. It can’t make speech or change your flows.',
+    'Look things up and make changesMake speech and change your flows.',
+  ],
+  [
+    true,
+    { preset: 'read_only', spends: ['speech'] },
+    'Make thingsMake speech and see your voices. It can’t change your flows.',
+    'Make things and change your accountAlso change your flows.',
+  ],
+])(
+  'opens with what does its job allowed (makes: %s) and nothing that changes the account, and says what each choice does',
+  async (makes, sent, first, second) => {
+    const reviewed = plan();
+    const controller = {
+      integrationDetail: vi.fn(async () => detail()),
+      reviewInstallPlan: vi.fn(async () => ({
+        ...reviewed,
+        consent: {
+          ...reviewed.consent,
+          makes,
+          permissions: [
+            {
+              name: 'flows',
+              label: 'Change your flows',
+              kind: 'changes' as const,
+            },
+            {
+              name: 'voices',
+              label: 'See your voices',
+              kind: 'reads' as const,
+            },
+            { name: 'speech', label: 'Make speech', kind: 'spends' as const },
+          ],
+        },
+      })),
+      startInstallPlan: vi.fn(async () => plan({ state: 'running' })),
+      installPlan: vi.fn(async () => plan({ state: 'running' })),
+    };
+    show('/settings/apps/item?id=mcp%3Acurated%3Anotion', controller);
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
+    const consent = await screen.findByRole('dialog', {
+      name: 'Connect Notion',
+    });
+    const [look, make] = within(consent).getAllByRole('radio');
+    expect(look.closest('label')).toHaveTextContent(first);
+    expect(make.closest('label')).toHaveTextContent(
+      `${second} Changes always ask you first. Using your Notion credits asks the first time in each chat.`,
+    );
+    expect(look).toBeChecked();
+    fireEvent.click(within(consent).getByRole('button', { name: 'Connect' }));
+    await waitFor(() =>
+      expect(controller.startInstallPlan).toHaveBeenCalledWith(
+        expect.objectContaining(sent),
+      ),
+    );
+    const [started] = controller.startInstallPlan.mock.calls[0] as unknown as [
+      { spends?: string[] },
+    ];
+    expect(started.spends).toEqual('spends' in sent ? sent.spends : undefined);
+  },
+);
+
+it.each([
+  ['off', 'Read access only.'],
+  ['ask', 'Read access and your credits only.'],
+] as const)(
+  'says what the sign-in covers when a use of credits is %s',
+  async (state, said) => {
+    const value = detail();
+    const [reads, speaks] = access.tools;
+    show('/settings/apps/item?id=mcp%3Anotes', {
+      integrationDetail: vi.fn(async () => ({
+        ...value,
+        entry: entry({ installed: true, lifecycle: 'installed' }),
+        about: {
+          ...value.about,
+          signed_in: true,
+          access: {
+            ...access,
+            limited: true,
+            tools: [reads, { ...speaks, effect: 'spends' as const, state }],
+          },
+        },
+      })),
+    });
+    expect(
+      await screen.findByText(`Saved in your system keychain. ${said}`),
+    ).toBeVisible();
+  },
+);
+
+it('looks things up only once every use of credits is unticked', async () => {
+  const reviewed = plan();
+  const controller = {
+    integrationDetail: vi.fn(async () => detail()),
+    reviewInstallPlan: vi.fn(async () => ({
+      ...reviewed,
+      consent: {
+        ...reviewed.consent,
+        makes: true,
+        permissions: [
+          { name: 'voices', label: 'See your voices', kind: 'reads' as const },
+          { name: 'speech', label: 'Make speech', kind: 'spends' as const },
+        ],
+      },
+    })),
+  };
+  show('/settings/apps/item?id=mcp%3Acurated%3Anotion', controller);
+  fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
+  const consent = await screen.findByRole('dialog', { name: 'Connect Notion' });
+  const speech = within(consent).getByRole('checkbox', { name: 'Make speech' });
+  expect(speech).toBeChecked();
+  fireEvent.click(speech);
+  expect(
+    within(consent).getByRole('radio', { name: /^Look things up/ }),
+  ).toBeChecked();
+});
+
+it('says what a sign-in asks for, and leaves out what uses credits unless it is ticked', async () => {
+  const reviewed = plan();
+  const controller = {
+    integrationDetail: vi.fn(async () => detail()),
+    reviewInstallPlan: vi.fn(async () => ({
+      ...reviewed,
+      consent: {
+        ...reviewed.consent,
+        permissions: [
+          { name: 'voices', label: 'See your voices', kind: 'reads' as const },
+          {
+            name: 'agents',
+            label: 'Change your agents',
+            kind: 'changes' as const,
+          },
+          { name: 'speech', label: 'Make speech', kind: 'spends' as const },
+        ],
+      },
+    })),
+    startInstallPlan: vi.fn(async () => plan({ state: 'running' })),
+    installPlan: vi.fn(async () => plan({ state: 'running' })),
+  };
+  show('/settings/apps/item?id=mcp%3Acurated%3Anotion', controller);
+  fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
+  const consent = await screen.findByRole('dialog', { name: 'Connect Notion' });
+  fireEvent.click(within(consent).getByText('What Row-Bot asks Notion for'));
+  const asked = () =>
+    within(consent)
+      .getAllByRole('listitem')
+      .map((item) => item.textContent)
+      .filter((text) => /voices|agents|speech/.test(text ?? ''));
+  expect(asked()).toEqual(['See your voices']);
+  const speech = within(consent).getByRole('checkbox', { name: 'Make speech' });
+  expect(speech).not.toBeChecked();
+  expect(
+    within(consent).queryByText(/first time it uses your credits/),
+  ).toBeNull();
+  fireEvent.click(speech);
+  expect(asked()).toEqual(['See your voices', 'Make speechUses your credits']);
+  expect(
+    within(consent).getByText(/first time it uses your credits/),
+  ).toBeVisible();
+  fireEvent.click(within(consent).getByRole('button', { name: 'Connect' }));
+  await waitFor(() =>
+    expect(controller.startInstallPlan).toHaveBeenCalledWith(
+      expect.objectContaining({ preset: 'read_only', spends: ['speech'] }),
+    ),
+  );
+});
+
+it.each([true, false])(
+  'carrying on after the sign-in shows what was allowed, with nothing left to tick (limited: %s)',
+  async (limited) => {
+    const reviewed = plan({
+      intent: 'fix',
+      steps: [
+        step('consent', 'pending'),
+        step('sign_in', 'done'),
+        step('access', 'pending'),
+        step('enable', 'pending'),
+      ],
+    });
+    const controller = {
+      integrationDetail: vi.fn(async () => detail()),
+      reviewInstallPlan: vi.fn(async () => ({
+        ...reviewed,
+        consent: {
+          ...reviewed.consent,
+          signed_in: {
+            allowed: [{ name: 'voices', label: 'See your voices' }],
+            limited,
+          },
+        },
+      })),
+      startInstallPlan: vi.fn(async () => plan({ state: 'running' })),
+      installPlan: vi.fn(async () => plan({ state: 'running' })),
+    };
+    show('/settings/apps/item?id=mcp%3Acurated%3Anotion', controller);
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
+    const sheet = await screen.findByRole('dialog');
+    expect(sheet).toHaveTextContent('You’re signed in already.');
+    expect(within(sheet).queryAllByRole('checkbox')).toEqual([]);
+    expect(within(sheet).queryAllByRole('radio')).toEqual([]);
+    fireEvent.click(within(sheet).getByText('Allowed when you signed in'));
+    expect(within(sheet).getByText('See your voices')).toBeVisible();
+    // Only a sign-in that allows changes leaves something to choose next.
+    const later = /its Access can allow more later/;
+    const next = /Next, you choose what it can do/;
+    expect(within(sheet).queryAllByText(later)).toHaveLength(limited ? 1 : 0);
+    expect(within(sheet).queryAllByText(next)).toHaveLength(limited ? 0 : 1);
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Connect' }));
+    await waitFor(() => expect(controller.startInstallPlan).toHaveBeenCalled());
+    const [sent] = controller.startInstallPlan.mock.calls[0] as unknown as [
+      object,
+    ];
+    expect(sent).not.toHaveProperty('preset');
+    expect(sent).not.toHaveProperty('spends');
+  },
+);
+
 it('carries on by itself when what a step started has finished, once a step, never spinning beside Continue (G25)', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   const at = (current: string, state: 'running' | 'paused') =>
@@ -963,6 +1185,33 @@ it('shows the recovery banner for an unfinished change, and Retry continues the 
     ),
   );
 });
+
+it.each([
+  [['Node.js', 'an npm package'], 'Downloads Node.js and an npm package.'],
+  [
+    ['a Python package, and Python 3.12 the first time (about 25 MB)'],
+    'Downloads a Python package, and Python 3.12 the first time (about 25 MB).',
+  ],
+])(
+  'says what setting up downloads as one sentence',
+  async (downloads, said) => {
+    show('/settings/apps/item?id=mcp%3Acurated%3Aredis-mcp', {
+      integrationDetail: vi.fn(async () => detail()),
+      reviewInstallPlan: vi.fn(async () =>
+        plan({
+          consent: {
+            ...plan({}).consent,
+            destinations: [],
+            runs_locally: true,
+            downloads,
+          },
+        }),
+      ),
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
+    expect(await screen.findByText(said)).toBeVisible();
+  },
+);
 
 it('removes only with a danger confirmation, and cleanup is part of what is agreed', async () => {
   const installed = entry({
@@ -2085,6 +2334,14 @@ it('changes settings after setup: Yes/No, a saved key never shown, and Stop besi
       choices: ['true', 'false'],
       format: 'boolean',
     }),
+    input({
+      key: 'region',
+      label: 'Where your account is',
+      name: 'region',
+      default: 'api.eu',
+      choices: ['api', 'api.eu'],
+      choice_labels: ['US / global', 'EU'],
+    }),
   ];
   const ready = entry({
     id: 'mcp:github',
@@ -2129,6 +2386,7 @@ it('changes settings after setup: Yes/No, a saved key never shown, and Stop besi
     within(section).getByText('Saved in your system keychain'),
   ).toBeVisible();
   expect(within(section).queryByText('true')).toBeNull();
+  expect(within(section).getByText('EU')).toBeVisible();
   fireEvent.click(
     within(section).getByRole('button', { name: 'Change settings' }),
   );
@@ -2148,7 +2406,7 @@ it('changes settings after setup: Yes/No, a saved key never shown, and Stop besi
     expect(controller.startInstallPlan).toHaveBeenCalledWith(
       expect.objectContaining({
         intent: 'settings',
-        inputs: { token: '', read_only: 'false' },
+        inputs: { token: '', read_only: 'false', region: 'api.eu' },
       }),
     ),
   );

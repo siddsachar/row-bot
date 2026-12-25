@@ -41,7 +41,7 @@ Choose a view under the header. Knowledge opens on the view you chose last.
 
   Knowledge opens with up to 2,000 memories of the scope you chose, the most connected first, and says how many there are. **Show all** loads up to 5,000. Search finds the rest too.
 - **Documents** is your document library. See [Documents](#documents) below.
-- **Review** is what needs you. Its count is the memories Row-Bot was unsure about: **Mark as reviewed**, **Edit memory** or **Archive memory** settles each one. Documents Row-Bot couldn't read are listed there too, with **Retry**. **Clean-up suggestions** reads your memories with your chat model and suggests what to remove, rewrite or merge; nothing changes until you approve it in a list, memory is backed up first, and you can undo the review. A review stays open while you look at Knowledge's other views; leaving Knowledge drops it.
+- **Review** is what needs you. Its count is the memories Row-Bot was unsure about: **Mark as reviewed**, **Edit memory** or **Archive memory** settles each one. Documents Row-Bot couldn't read are listed there too, with **Retry**. **Clean-up suggestions** reads your memories with your chat model and suggests what to remove, rewrite or merge; nothing changes until you approve it in a list, memory is backed up first, and you can undo the review. Row-Bot keeps that backup for 30 days, then deletes it. A review stays open while you look at Knowledge's other views; leaving Knowledge drops it.
 - **Activity** shows recent recalls (memory used or skipped in a conversation), recent changes, and [Dream Cycle](#dream-cycle) with its last runs. Each says in plain words what happened; **Details** shows the record as Row-Bot stores it, which helps when you ask for support.
 
 **Filters** narrow the graph and list by source, status and how a memory is kept (**Kept as**, such as core memories, which are always recalled), show or hide you as the central memory, and can hide unconnected memories. The button shows how many filters are on.
@@ -51,12 +51,13 @@ Choose a view under the header. Knowledge opens on the view you chose last.
 Give Row-Bot whole books, manuals and reports. It reads every page on your computer, writes a summary you can check, links what it learns to your memory, and cites the page when it answers.
 
 - **Drop files** on the drop zone, or **Choose files…**: PDF, Word (.docx), text, Markdown, web pages or EPUB, up to 256 MB each. An old Word file (.doc) needs saving as .docx first. Spreadsheets go in a chat instead.
-- **Read documents with** chooses the model that reads them. **Add and read** adds the files and starts reading them: when everything runs on this computer it starts at once; with a cloud model, Row-Bot shows what goes where and waits for **Start reading**. **Add only** adds them to read later; they say **Not read yet**.
+- **Read documents with** chooses the model that reads them. **Add and read** adds the files and starts reading them: when everything runs on this computer it starts at once; with a cloud model, or a server of yours on another computer, Row-Bot shows what goes where and waits for **Start reading**, or **Only make searchable**, which lets chats find passages in them without a model reading them or writing a summary. With a cloud search model, their text goes to that model's provider either way. **Add only** adds them to read later; they say **Not read yet**.
+- A tunnel or proxy on this computer that passes text on to another one looks like this computer to Row-Bot. Add such a server with **Execution location** set to **Remote/proxy**, and reading waits for **Start reading** too.
 - **Being added** lists the uploads still being added, with **Pause**, **Resume** and **Cancel**. Finished uploads fold away under **Finished**, where you can clear them.
 - Each document's row says where it is: **Queued**, **Reading 12 of 41**, **Searchable**, **Finding knowledge**, **Read in full**, or **Couldn't read** with the reason and **Retry**. While the search model is missing, rows say **Waiting for the search model**, with the way to get it.
 - **Remove** (the bin on a row) asks once, then takes the document out of search and deletes the memories Row-Bot took from it. Row-Bot keeps a copy of the file, which no backup includes, until you clear it in **Settings › Storage** (**Document processing copies**). With the [wiki vault](/docs/knowledge/wiki-vault) on, the vault keeps its own copy in `raw/.row-bot-retired`; delete that one there. **Remove all documents…** at the foot of the list says how many first. For a document added before version 4.6.0, Row-Bot can't tell whether you edited the vault's copy, so it moves that copy to the vault's `raw/.row-bot-retired` folder and leaves it there until you delete it.
 - With a [project](/docs/projects/) chosen in Knowledge, the list shows that project's documents; each row names the projects that use it.
-- **Open** (on a row) shows the document's own page: its type and size, the model that read it and where, the **Summary** Row-Bot wrote (**Edit summary** corrects it like any memory), its **Sections**, and the **Facts found** in it, each opening as a memory. **Ask about this** starts a new chat about it; **Retry** and **Remove** work as on its row. A document only made searchable, or read before Row-Bot kept its sections, shows what it has.
+- **A document's name** opens its own page: its type and size, the model that read it and where, the **Summary** Row-Bot wrote (**Edit summary** corrects it like any memory), its **Sections**, and the **Facts found** in it, each opening as a memory. **Ask about this** starts a new chat about it; **Retry** and **Remove** work as on its row. A document only made searchable, or read before Row-Bot kept its sections, shows what it has.
 
 ## A Memory's Details
 
@@ -65,13 +66,15 @@ Select a memory to see its description, type, how it is kept, status, source, co
 - **Edit memory** corrects it.
 - **Merge or replace** folds a duplicate into another memory and moves its connections.
 - **Archive memory** keeps it but stops it being recalled; **Restore memory** brings it back.
-- **Delete memory** removes it, its connections and its search entries after you confirm.
+- **Delete memory** removes it, its connections and its search entries after you confirm. Its words go from Row-Bot's own history too: Monitor still lists what Dream Cycle did with it, as "A memory deleted since". A copy set aside by a [restore](/docs/operations/#restore) can still hold it: that is a `before-restore-<time>` folder in Row-Bot's data folder, which you can delete yourself.
 
 Select several memories to delete them together, up to 100 at a time. Use **+ Add › Memory** to save something yourself.
 
+**⋯ › Export memories** saves a .zip with one Markdown file per memory, the same memories as data for another app, and a report of anything left out. With a **Scope** chosen, it holds only that scope's memories.
+
 ## Dream Cycle
 
-Dream Cycle tidies memory overnight: it merges duplicates, enriches thin memories and infers missing links. Turn it on and choose its hours in **Settings › Memory › Overnight tidy-up**. **Run Dream Cycle** in Knowledge › **Activity** reviews what it would do and runs it now after you confirm. Activity lists its last runs, with what each merged, filled in and linked; its full history is in [Monitor](/docs/monitor/).
+Dream Cycle tidies memory overnight: it merges duplicates, enriches thin memories and infers missing links. Turn it on and choose its hours in **Settings › Memory › Overnight tidy-up**. Before its first night, Row-Bot makes one backup of your memory, keeps it for 30 days, then deletes it. **Run Dream Cycle** in Knowledge › **Activity** reviews what it would do and runs it now after you confirm. Activity lists its last runs, with what each merged, filled in and linked; its full history is in [Monitor](/docs/monitor/).
 
 ## Common Workflow
 

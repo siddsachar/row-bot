@@ -15,7 +15,7 @@ export const settingsGroups = [
   {
     id: 'knowledge',
     label: 'Knowledge',
-    leaves: ['knowledge', 'documents', 'tracker'],
+    leaves: ['knowledge', 'tracker'],
   },
   {
     id: 'capabilities',
@@ -46,8 +46,7 @@ const leafLabels: Record<SettingsLeafId, string> = {
   proactive: 'Proactive',
   models: 'Models',
   voice: 'Voice',
-  knowledge: 'Memory',
-  documents: 'Documents',
+  knowledge: 'Memory & documents',
   tracker: 'Tracker',
   tools: 'Tools',
   skills: 'Skills',
@@ -73,8 +72,8 @@ export const settingsKeywords: Record<SettingsLeafId, string> = {
   models:
     'main model default brain thinking reasoning catalog star favourite vision camera image video reading limit context steps helpers providers api key credentials ollama openai anthropic claude chatgpt codex grok xai gemini subscription sign in cloud connect',
   voice: 'dictation talk speech microphone tts read aloud whisper',
-  knowledge: 'knowledge memories wiki graph vault',
-  documents: 'files upload pdf library embedding index search model',
+  knowledge:
+    'knowledge memory memories remember documents files upload pdf library embedding index search model wiki graph vault obsidian markdown',
   tracker: 'habits tracking health',
   tools:
     'utilities built-in search web research custom tools api key tavily wolfram',
@@ -139,6 +138,8 @@ export const settingsRedirects: Record<
   mcp: { leaf: 'apps' },
   wiki: { leaf: 'knowledge', anchor: 'wiki-vault' },
   memory: { leaf: 'knowledge' },
+  // Memory and Documents became one page (D1).
+  documents: { leaf: 'knowledge', anchor: 'documents' },
   cloud: { leaf: 'models', anchor: 'connections' },
   // Providers merged into Models (5.3.3).
   providers: { leaf: 'models', anchor: 'connections' },
@@ -155,12 +156,15 @@ export const settingsRedirects: Record<
 
 /**
  * Rows that moved to another page (`page#row`), and where they are now: the
- * search model serves memories and documents, so it's in Models (A1).
+ * search model serves memories and documents, so it's in Models (A1); the
+ * documents themselves are in Knowledge (C1).
  */
 export const movedSettingsRows: Record<
   string,
   { leaf: SettingsLeafId; anchor: string }
 > = {
+  'documents#document-upload': { leaf: 'knowledge', anchor: 'your-documents' },
+  'documents#your-documents': { leaf: 'knowledge', anchor: 'your-documents' },
   'documents#embedding': { leaf: 'models', anchor: 'search-model' },
   'documents#search-model-files': {
     leaf: 'models',
@@ -180,11 +184,19 @@ export const movedSettingsRows: Record<
   ),
 };
 
-/** Where a row that moved is now ("/settings/models#search-model"), or undefined. */
+/**
+ * Where a row that isn't on its old page is now ("/settings/models#search-model",
+ * or a place in Home such as Knowledge › Activity), or undefined.
+ */
 export function movedSettingsRow(page: string, anchor = '') {
-  const row =
-    movedSettingsRows[`${page.toLowerCase()}#${anchor.replace(/^#/, '')}`];
-  return row && `/settings/${row.leaf}#${row.anchor}`;
+  const written = anchor.replace(/^#/, '');
+  const moved = movedSettingsRows[`${page.toLowerCase()}#${written}`];
+  const at = moved ?? { leaf: resolveSetting(page)?.id, anchor: written };
+  const row = settingsRows.find(
+    (item) => item.leaf === at.leaf && item.anchor === at.anchor,
+  );
+  if (row?.href?.startsWith('/?')) return row.href;
+  return moved && `/settings/${moved.leaf}#${moved.anchor}`;
 }
 
 /** Former Settings pages that now live in a conversation's Context card. */
@@ -271,7 +283,7 @@ export function settingsHref(value: string, anchor = '') {
   const leaf = resolveSetting(key);
   if (!leaf) return undefined;
   const section = anchor || redirect?.anchor;
-  const moved = section && movedSettingsRow(leaf.id, section);
+  const moved = section && movedSettingsRow(key, section);
   if (moved) return moved;
   return section ? `${leaf.href}#${section.replace(/^#/, '')}` : leaf.href;
 }
@@ -306,7 +318,7 @@ export type SettingsRow = {
   anchor: string;
   label: string;
   keywords?: string;
-  /** A row that is its own page (an app). */
+  /** A row that is its own page (an app), or lives in Home (Knowledge's). */
   href?: string;
 };
 
@@ -605,21 +617,36 @@ export const settingsRows: SettingsRow[] = [
   },
   {
     leaf: 'knowledge',
-    anchor: 'memory-graph',
-    label: 'Graph health',
-    keywords: 'memory graph entities relations',
+    anchor: 'memory_enabled',
+    label: 'Remember and recall',
+    keywords: 'enable memory on off pause forget',
+  },
+  {
+    leaf: 'knowledge',
+    anchor: 'processing_model',
+    label: 'Read documents with',
+    keywords: 'reading model files pdf extraction',
   },
   {
     leaf: 'knowledge',
     anchor: 'wiki-vault',
-    label: 'Wiki vault',
-    keywords: 'obsidian markdown vault path folder',
+    label: 'Markdown copy (Obsidian)',
+    keywords: 'wiki vault publish path folder',
+  },
+  // In Knowledge, found here by the names Settings gave them.
+  {
+    leaf: 'knowledge',
+    anchor: 'your-documents',
+    label: 'Add documents',
+    keywords: 'upload files drop library remove',
+    href: '/?tab=knowledge&view=documents',
   },
   {
-    leaf: 'documents',
-    anchor: 'document-upload',
-    label: 'Upload documents',
-    keywords: 'add files drop',
+    leaf: 'knowledge',
+    anchor: 'memory-graph',
+    label: 'How your memories link',
+    keywords: 'graph health entities relations groups',
+    href: '/?tab=knowledge&view=activity',
   },
   {
     leaf: 'tracker',
@@ -960,7 +987,7 @@ export type SettingsLink = { to: string; label: string };
 
 /**
  * Where a link Row-Bot wrote goes in Settings, with the row's own name
- * ("Memory › Dream Cycle"), never the words the model wrote. Accepts
+ * ("Memory & documents › Dream Cycle"), never the words the model wrote. Accepts
  * `/settings/…` and `/app-v2/settings/…`. Null when the page or row isn't
  * there, so a stale link reads as plain text instead of landing nowhere.
  */

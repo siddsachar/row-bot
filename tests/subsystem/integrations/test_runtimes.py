@@ -60,6 +60,25 @@ def test_the_exact_lock_is_reviewed_before_anything_is_installed(npm_server):
     assert not tools.calls  # A self-contained package never runs npm at all.
 
 
+def test_removing_an_app_deletes_the_package_downloaded_for_it(npm_server, tmp_path):
+    """Remove says it removes the app from this computer; its package stayed (Redis's is 100 MB)."""
+    _, plan = api.read_item(owner_id="owner", item_id=item())
+    plan_id = str(uuid4())
+    paused = api.start_plan(context(), plan_id=plan_id, item_id=item(), digest=plan["digest"])
+    digest = next(s for s in paused["steps"] if s["type"] == "runtime")["review"]["digest"]
+    asked = plans.resume(context(review_digest=digest), plan_id)
+    access = next(s for s in asked["steps"] if s["type"] == "access")["access"]
+    assert plans.resume(context(tools_digest=access["tools_digest"]), plan_id)["state"] == "completed"
+    folder = tmp_path / "mcp_packages" / config.read_saved_configuration().document["servers"]["Synthetic"]["managed_launch"]["id"]
+    assert folder.is_dir()
+    _, off = api.read_item(owner_id="owner", item_id=item(), intent="turn_off")
+    assert api.start_plan(context(), plan_id=str(uuid4()), item_id=item(), intent="turn_off", digest=off["digest"])["state"] == "completed"
+    assert folder.is_dir()  # Off only: turning it on needs no download.
+    _, remove = api.read_item(owner_id="owner", item_id=item(), intent="remove")
+    removed = api.start_plan(context(), plan_id=str(uuid4()), item_id=item(), intent="remove", digest=remove["digest"])
+    assert removed["state"] == "completed" and not folder.exists() and "_package_folder" not in removed
+
+
 def test_a_container_app_needs_docker_on_this_computer(owner, monkeypatch):
     document = json.loads(config.CONFIG_PATH.read_text())
     document["servers"]["Synthetic"] = {"transport": "stdio", "command": "docker", "enabled": False,
@@ -222,7 +241,7 @@ def test_a_hermes_recipe_is_read_after_consent_and_shown_before_it_is_saved(owne
               "auth": {"type": "none"}}
     monkeypatch.setattr(hermes_mcp, "read_recipe", lambda name, pin: reads.append((name, pin)) or hermes_mcp.normalize_recipe(
         recipe, name=name, pin=pin, source_url="https://github.com/NousResearch/hermes-agent"))
-    monkeypatch.setattr("row_bot.mcp_client.auth.discover_sign_in", lambda url: {"required": False})
+    monkeypatch.setattr("row_bot.mcp_client.auth.discover_sign_in", lambda url, **_: {"required": False})
     row = facts.finish(facts.entry("mcp", "hermes_mcp:notes", "notes", installed=False, lifecycle="available"))
     reference = {"kind": "hermes_mcp", "name": "notes", "pin": "e" * 40}
     plan = plans.compute(row, reference)

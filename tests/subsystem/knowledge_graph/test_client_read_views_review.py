@@ -54,7 +54,8 @@ def test_computed_entity_view_is_rejected_without_evaluation(tmp_path, monkeypat
 def test_document_completed_content_mismatch_is_partial(document_store):
     service, jobs = document_store
     with sqlite3.connect(service.db_path) as connection:
-        connection.execute("INSERT INTO document_records VALUES(?,?,?,?,?,?,?,?)",
+        connection.execute("INSERT INTO document_records (document_id,original_name,stored_name,staged_path,"
+            "content_sha256,size_bytes,searchable_at,completed_at) VALUES(?,?,?,?,?,?,?,?)",
                            (jobs[0].id, jobs[0].original_name, jobs[0].stored_name, jobs[0].staged_path,
                             "different-saved-content", 999, "saved", "done"))
     result = views.list_saved_documents(status="completed")

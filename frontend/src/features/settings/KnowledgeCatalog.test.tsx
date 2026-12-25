@@ -4,7 +4,7 @@ import { expect, it, vi } from 'vitest';
 import type { DocumentSummaryPage } from '../../api/types';
 import DocumentsCatalog from '../knowledge/DocumentsCatalog';
 
-// The saved-library list (SavedCatalog) through Settings › Documents.
+// The saved-library list (SavedCatalog) through Knowledge › Documents.
 function documents(): DocumentSummaryPage {
   return {
     schema_version: 1,

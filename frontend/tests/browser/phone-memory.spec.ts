@@ -15,12 +15,12 @@ import { asPairedPhone, onPhone, PHONES, tapPath } from './phone-helpers';
 import { fixtureHeaders } from './surface-helpers';
 
 // Knowledge on a phone (B4, 5.6 E1): Home's Knowledge row, or Settings ›
-// Memory › Your memories, opens a searchable list with labelled type chips; a
+// Memory & documents, opens a searchable list with labelled type chips; a
 // tap opens a memory in a sheet, whose Edit opens the editor; the bin deletes
 // it. Review holds the clean-up suggestions; Import and Activity (with Dream
-// Cycle) are in the ⋯ menu. The graph (E2) is one tap from the list; a link to
-// its numbers says they are on the computer. Earlier specs in the same backend
-// save memories too, so nothing here counts them all.
+// Cycle) are in the ⋯ menu. The graph (E2) is one tap from the list; its
+// numbers are in Activity (D1). Earlier specs in the same backend save
+// memories too, so nothing here counts them all.
 
 /** Six memories of five kinds, saved afresh ("seeded") or taken away. */
 async function memories(page: Page, state: 'seeded' | 'removed') {
@@ -47,22 +47,26 @@ const list = (page: Page) => page.getByRole('list', { name: 'Memories' });
 const row = (page: Page, subject: string) =>
   list(page).getByRole('button', { name: new RegExp(`^${subject}`) });
 
-/** Home › Settings › Memory › Your memories, counted. */
+/** Home › Settings › Memory & documents › Your memories and documents, counted. */
 async function openFromSettings(page: Page): Promise<number> {
   await page.goto('/app-v2/');
   return tapPath(page, [
     page.getByRole('navigation', { name: 'Main' }).getByRole('link', {
       name: 'Settings',
     }),
-    page.getByRole('link', { name: /^Memory/ }),
-    page.getByRole('link', { name: /^Your memories \(\d+\)$/ }),
+    page.getByRole('link', { name: 'Memory & documents' }),
+    page.getByRole('link', { name: 'Your memories and documents' }),
   ]);
 }
 
-/** Garden club, a project with two memories of its own: its id. */
+/**
+ * Garden club, a project with two memories of its own: its id. "unreadable"
+ * adds a document's memory while the server can't read which projects
+ * documents are in, so it leaves that memory out.
+ */
 async function gardenClub(
   page: Page,
-  state: 'seeded' | 'removed',
+  state: 'seeded' | 'unreadable' | 'removed',
 ): Promise<string> {
   const response = await page.request.post(
     `/__kb2_fixture/knowledge/${state}`,
@@ -99,7 +103,7 @@ for (const phone of PHONES)
       await asPairedPhone(page);
     });
 
-    test('Settings › Memory › Your memories opens a list to search and filter by a type chip', async ({
+    test('Settings › Memory & documents opens a list to search and filter by a type chip', async ({
       page,
     }, info) => {
       expect(await openFromSettings(page)).toBe(3);
@@ -500,7 +504,9 @@ for (const phone of PHONES)
       }
     });
 
-    test('a link to the graph numbers says so', async ({ page }, info) => {
+    test('the graph waits behind its button, and its numbers are in Activity, where their old link leads (D1)', async ({
+      page,
+    }, info) => {
       await page.goto('/app-v2/?tab=knowledge');
       await expect(row(page, 'Book Club')).toBeVisible();
       await expect(page.locator('.knowledge-network-shell')).toHaveCount(0);
@@ -508,25 +514,32 @@ for (const phone of PHONES)
         await expect(page.getByRole('button', { name })).toHaveCount(0);
 
       await page.goto('/app-v2/settings/knowledge');
+      // The computer's page: only switches, and one row to what Row-Bot knows.
       await expect(
-        page.getByRole('link', { name: /^Your memories \(\d+\)$/ }),
+        page.getByRole('link', { name: 'Your memories and documents' }),
       ).toBeVisible();
-      for (const name of ['Import memories', 'Review memory'])
-        await expect(page.getByRole('button', { name })).toHaveCount(0);
-      await expect(page.getByText('Groups of linked memories')).toHaveCount(0);
-      await screenshot(page, info, `phone-memory-settings-${width}`);
+      await expect(
+        page.getByRole('combobox', { name: 'Read documents with' }),
+      ).toBeVisible();
+      // The row keeps its space inside its card.
+      const words = page.getByText('Your memories and documents', {
+        exact: true,
+      });
+      const card = page.getByRole('region', { name: 'In Knowledge' });
+      expect(
+        (await words.boundingBox())!.y - (await card.boundingBox())!.y,
+      ).toBeGreaterThanOrEqual(10);
+      await bothLooks(page, info, `phone-memory-settings-${width}`);
+      await accessibility(page, info, `phone-memory-settings-${width}`);
 
-      // Settings search's "Graph health" leads here.
       await page.goto('/app-v2/settings/knowledge#memory-graph');
-      const notice = page.getByRole('region', {
+      await expect(page).toHaveURL(/\?tab=knowledge&view=activity$/);
+      const links = page.getByRole('region', {
         name: 'How your memories link',
       });
-      await expect(notice).toContainText('Open this on your computer');
-      await expect(notice).toBeInViewport();
-      await assertNoOverflow(page);
-      await screenshot(page, info, `phone-memory-notice-${width}`);
-      await tapPath(page, [notice.getByRole('link', { name: 'Go to Home' })]);
-      await expect(page).toHaveURL(/\/app-v2\/?$/);
+      await expect(links).toContainText(/\d+ memories · \d+ links?/);
+      await links.scrollIntoViewIfNeeded();
+      await bothLooks(page, info, `phone-memory-links-${width}`);
     });
 
     test('says what stops search, only when there is something to do (A2)', async ({
@@ -583,17 +596,11 @@ for (const phone of PHONES)
       }
       // In a project whose list leaves a memory out, both lines leave room for the list.
       health = 'rebuild';
-      const project = await gardenClub(page, 'seeded');
-      await page.route('**/api/v1/knowledge/graph?*', async (route) => {
-        const response = await route.fetch();
-        const graph = await response.json();
-        for (const node of graph.nodes)
-          if (node.subject === 'Book Club') node.project_ids = null;
-        await route.fulfill({ response, json: graph });
-      });
+      const project = await gardenClub(page, 'unreadable');
       await page.goto(`/app-v2/?tab=knowledge&project=${project}`);
       const fix = page.getByRole('link', { name: 'Rebuild', exact: true });
-      const leftOut = page.getByText(/^1 memory left out:/);
+      // Earlier specs' document memories count too.
+      const leftOut = page.getByText(/^\d+ memor(y|ies) left out:/);
       for (const part of [
         fix,
         leftOut,
@@ -627,7 +634,7 @@ for (const phone of PHONES)
 test.describe('desktop', () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
-  test('keeps the graph, its labelled controls, + Add, Review, and Settings › Memory as they were', async ({
+  test('keeps the graph, its labelled controls, + Add and Review; Settings › Memory & documents only has switches', async ({
     page,
   }, info) => {
     await memories(page, 'seeded');
@@ -654,15 +661,26 @@ test.describe('desktop', () => {
 
     await page.goto('/app-v2/settings/knowledge');
     await expect(
-      page.getByRole('link', { name: 'Your memories', exact: true }),
+      page.getByRole('link', { name: 'Your memories and documents' }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole('combobox', { name: 'Read documents with' }),
     ).toBeVisible();
     for (const name of ['Import memories', 'Review memory'])
-      await expect(page.getByRole('button', { name })).toBeVisible();
-    await expect(page.getByText('Groups of linked memories')).toBeVisible();
-    // The phone's row carries the count; the computer's says what Knowledge holds.
-    await expect(
-      page.getByRole('link', { name: /^Your memories \(/ }),
-    ).toHaveCount(0);
-    await screenshot(page, info, 'phone-memory-desktop-settings');
+      await expect(page.getByRole('button', { name })).toHaveCount(0);
+    await bothLooks(page, info, 'memory-documents-settings');
+    await accessibility(page, info, 'memory-documents-settings');
+    const danger = page.locator('.settings-danger-zone details');
+    await danger.locator('summary').click();
+    await danger.scrollIntoViewIfNeeded();
+    await bothLooks(page, info, 'memory-documents-danger');
+    await danger.getByRole('link', { name: 'Open Documents' }).click();
+    await expect(page).toHaveURL(/\?tab=knowledge&view=documents$/);
+
+    await page.goto('/app-v2/settings/knowledge#memory-graph');
+    const links = page.getByRole('region', { name: 'How your memories link' });
+    await expect(links).toContainText(/\d+ memories · \d+ links?/);
+    await links.scrollIntoViewIfNeeded();
+    await bothLooks(page, info, 'memory-links');
   });
 });

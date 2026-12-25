@@ -138,6 +138,22 @@ def read_mcp_runtime_state(server_id: str, *, validate: Callable[[], None] = lam
                            owner.cleanup_complete and owner._finished.is_set(), enabled)
 
 
+# How a connection is used, not what it is: changing these never ends one that is open.
+_USE = {"enabled", "tools", "label", "trust_level", "connect_timeout", "tool_timeout", "output_limit"}
+
+
+def _require_connection_kept(name: str, server: dict, target: dict | None) -> None:
+    """Whether an open connection may still send: turned on, and saved with the address, program, settings and sign-in
+    it was opened with. A change elsewhere in the configuration (another app, or what this one may do) is not its."""
+    document = config.read_saved_configuration(target).document
+    raw = (document.get("servers") or {}).get(name)
+    current = config.normalize_server_config(name, raw) if isinstance(raw, dict) else {}
+    if document.get("enabled") is not True or not current.get("enabled"):
+        raise CapabilityRuntimeError("mcp_runtime_disabled")
+    if any(current.get(key) != server.get(key) for key in {*current, *server} - _USE):
+        raise CapabilityRuntimeError("mcp_runtime_review_stale")
+
+
 def _review(revision: str, server_id: str, operation: str, runtime_id: str | None,
              validate: Callable[[], None], target: dict | None) -> tuple[dict, str, dict]:
     validate()
@@ -375,7 +391,18 @@ def execute_mcp_runtime_command(*, owner_id: str, key: str, command: dict,
         admissions.reject_command(owner_id, key, getattr(error, "code", "action_denied"))
         raise
 
+    from row_bot.mcp_client import runtime
+
     def authority() -> None:
+        if operation == "connect":
+            with runtime._runtime_lock:
+                opened = runtime._servers.get(name)
+            if (opened is not None and opened._connected_admitted
+                    and opened.runtime_id == progress.get("_mcp_runtime", {}).get("runtime_id")):
+                # The review was for starting it. Once open it belongs to the saved configuration, as one opened
+                # when Row-Bot starts does.
+                _require_connection_kept(name, server, mcp_target)
+                return
         current, _, _ = _review(revision, server_id, operation, expected_id, validate, mcp_target)
         if current != reviewed:
             raise CapabilityRuntimeError("mcp_runtime_review_stale")
@@ -393,7 +420,6 @@ def execute_mcp_runtime_command(*, owner_id: str, key: str, command: dict,
                 configuration_digest=config.read_saved_configuration(mcp_target).digest)
         _persist_progress(owner_id, key, progress)
 
-    from row_bot.mcp_client import runtime
     if operation == "disconnect":
         checkpoint(expected_id)
         authority()
@@ -441,6 +467,15 @@ def execute_mcp_runtime_command(*, owner_id: str, key: str, command: dict,
 def reconcile_mcp_runtime_operation(*, owner_id: str, command_id: str, validate: Callable[[], None]) -> dict:
     """Inspect the already admitted runtime; never authorize a new launch. ``running``: it is still connecting,
     checking or stopping, and settles by itself."""
+    found = _reconciled(owner_id, command_id, validate)
+    if not found["settled"] and not found["running"]:
+        # It may have ended during that look. A runtime records how it ended before it is let go, so one more look
+        # finds that; only what is still unknown then is unconfirmed.
+        found = _reconciled(owner_id, command_id, validate)
+    return found
+
+
+def _reconciled(owner_id: str, command_id: str, validate: Callable[[], None]) -> dict:
     validate()
     metadata = admissions.read_command_metadata(owner_id, command_id)
     if metadata is None or metadata["type"] != "mcp.runtime.control":

@@ -36,6 +36,7 @@ import type {
 import {
   GENERAL,
   availabilityCopy,
+  exportWords,
   inProject,
   leftOutWords,
   nothingInScope,
@@ -197,7 +198,8 @@ export default function PhoneKnowledge(
           {
             label: 'Export memories',
             icon: <Download size={16} aria-hidden />,
-            onSelect: () => onExportMemories(),
+            description: exportWords(project, projectNames),
+            onSelect: () => onExportMemories(project),
           },
         ]
       : []),

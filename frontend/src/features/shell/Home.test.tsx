@@ -90,6 +90,7 @@ const taskPage = (items: unknown[] = []) => ({
 const mock = vi.hoisted(() => ({
   overlayOpen: vi.fn(),
   overlayNotify: vi.fn(),
+  saveFile: vi.fn(),
   taskEditSessions: { open: vi.fn() },
   state: {
     status: 'ready',
@@ -170,6 +171,11 @@ vi.mock('../../ui/overlays', async (load) => {
     useOverlay: () => ({ open: mock.overlayOpen, notify: mock.overlayNotify }),
   };
 });
+
+vi.mock('./save-file', async (load) => ({
+  ...(await load<typeof import('./save-file')>()),
+  useSaveFile: () => mock.saveFile,
+}));
 
 // Buddy's card on a phone's Home is the sidebar's own (its tests are its own).
 vi.mock('../buddy/BuddySurface', async (load) => ({
@@ -629,6 +635,39 @@ it('keeps a Dream Cycle outcome visible after the refresh it triggers', async ()
     'Dream Cycle completed with errors.',
   );
   expect(screen.getByRole('button', { name: 'Retry Dream' })).toBeEnabled();
+});
+
+it('exports memories once at a time and says when it could not', async () => {
+  let finish = (_result: unknown) => {};
+  mock.saveFile.mockImplementation(
+    () => new Promise((resolve) => (finish = resolve)),
+  );
+  show();
+  chooseTab('Knowledge');
+  const choose = async () => {
+    fireEvent.pointerDown(
+      await screen.findByRole('button', { name: 'More Knowledge actions' }),
+      { button: 0, ctrlKey: false },
+    );
+    fireEvent.click(
+      await screen.findByRole('menuitem', { name: /^Export memories/ }),
+    );
+  };
+  await choose();
+  await choose();
+  expect(mock.saveFile).toHaveBeenCalledExactlyOnceWith({
+    kind: 'memory_export',
+    scope: '',
+  });
+  await act(async () =>
+    finish({ status: 'unavailable', reason: 'knowledge_unavailable' }),
+  );
+  expect(mock.overlayNotify).toHaveBeenCalledExactlyOnceWith(
+    "Memory couldn't be read. Try again.",
+    'warning',
+  );
+  await choose();
+  expect(mock.saveFile).toHaveBeenCalledTimes(2);
 });
 
 it('keeps Knowledge and Monitor as passive, truthful boundaries', async () => {

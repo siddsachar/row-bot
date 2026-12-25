@@ -9,19 +9,48 @@ the vendor is decided by rule (``verified``), never by its name.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, fields
 from datetime import date
-from functools import cache, lru_cache
+from functools import lru_cache, wraps
 import hashlib
 import json
 from pathlib import Path
 import re
+import threading
 import unicodedata
-from typing import Any
+from typing import Any, TypeVar
 from urllib.parse import urlsplit
 
 from row_bot.integrations import inputs, pack
+
+T = TypeVar("T")
+_FIRST_READ = threading.RLock()  # One for all of them: each is worked out from others.
+
+
+def _read_once(read: Callable[[], T]) -> Callable[[], T]:
+    """Remember what is read from the directory. ``functools.cache`` lets two threads that come first together each
+    make a copy, and what was made from one is then kept beside the other: an app found by its name was no longer
+    the directory's own, and no card could be offered for it until Row-Bot restarted. Compare apps by id or ``==``, never ``is``."""
+    kept: list[T] = []
+
+    @wraps(read)
+    def reader() -> T:
+        try:
+            return kept[0]
+        except IndexError:
+            pass
+        with _FIRST_READ:
+            if not kept:
+                kept.append(read())
+            return kept[0]
+
+    def clear() -> None:
+        with _FIRST_READ:
+            kept.clear()
+    reader.cache_clear = clear  # type: ignore[attr-defined]
+    return reader
+
 
 CATEGORIES = ("productivity", "developer", "data", "design", "communication", "finance", "local_tools")
 VARIANTS = ("hosted_mcp", "local_mcp", "package", "account", "channel", "api_key_tool", "broker")
@@ -48,11 +77,13 @@ SHARED_HOSTING = ("netlify.app", "vercel.app", "github.io", "herokuapp.com", "pa
 @dataclass(frozen=True)
 class Scope:
     """One permission a vendor's sign-in offers, in plain words. ``reads``: it only looks things up. ``spends``:
-    it uses the account's credits. Neither: it changes something there."""
+    it uses the account's credits. ``changes``: it changes something there as well, so only its tools that say they
+    change something count as using credits. None of them: it changes something there."""
     name: str
     label: str
     reads: bool = False
     spends: bool = False
+    changes: bool = False
     tools: tuple[str, ...] = ()  # The tools it lets work (or how their names start), when its own name isn't in theirs.
 
 
@@ -208,7 +239,8 @@ def _valid_ways(app: App) -> bool:
                 or (way.client_url and not _address(way.client_url)) or (way.docs_url and not _address(way.docs_url)) or bool(way.endpoint) != (way.kind == "hosted")
                 or (way.regions and way.regions[0].endpoint != way.endpoint) or not all(region.label for region in way.regions)
                 or len(set(names)) != len(names) or not all(scope.name and 0 < len(scope.label) <= 128 for scope in way.scopes)
-                or any(scope.reads and scope.spends for scope in way.scopes) or type(way.lead) is not bool or type(way.makes) is not bool
+                or any(scope.reads and scope.spends or scope.changes and not scope.spends or type(scope.changes) is not bool
+                       for scope in way.scopes) or type(way.lead) is not bool or type(way.makes) is not bool
                 or any(not re.fullmatch(r"[A-Za-z0-9_-]{3,128}", tool) for scope in way.scopes for tool in scope.tools)
                 # A read-only address that differs only in its query can't be told from the full one.
                 or (way.read_endpoint and _place(way.read_endpoint) in map(_place, (way.endpoint, *(r.endpoint for r in way.regions), *way.also)))
@@ -232,7 +264,7 @@ def _app(row: dict) -> App:
                   "local_check": tuple(sorted((row.get("local_check") or {}).items()))})
 
 
-@cache
+@_read_once
 def catalog() -> tuple[dict[str, App], dict[str, str]]:
     """Every app by id, and the reviewed reference index (reference -> app id)."""
     raw = json.loads(_PATH.read_text(encoding="utf-8")) if _PATH.exists() else {"schema_version": 2, "apps": []}
@@ -266,7 +298,7 @@ def catalog() -> tuple[dict[str, App], dict[str, str]]:
     return apps, index
 
 
-@cache
+@_read_once
 def digest() -> str:
     """Changes whenever attachment or verification rules change, so derived indexes rebuild."""
     try:
@@ -281,7 +313,13 @@ def match(refs: list[str]) -> App | None:
     return next((apps[index[ref]] for ref in refs if ref in index), None)
 
 
-@cache
+def refer_to(refs: list[str], app: App) -> bool:
+    """Whether reviewed references name this app, whichever copy of the directory it was read from."""
+    named = match(refs)
+    return named is not None and named.id == app.id
+
+
+@_read_once
 def _shared_hosts() -> dict[str, dict[tuple, frozenset[str]]]:
     """Each host where customers can have servers of their own: the reviewed addresses there, and the headers they send."""
     found: dict[str, dict[tuple, frozenset[str]]] = {}
@@ -292,7 +330,7 @@ def _shared_hosts() -> dict[str, dict[tuple, frozenset[str]]]:
     return found
 
 
-@cache
+@_read_once
 def _blanks() -> tuple[dict[tuple, tuple[App, Way]], tuple[str, ...]]:
     """The reviewed addresses with a blank only the person can fill (their company's own host or tenant), and what
     ends the hosts where each customer has one (".app.n8n.cloud")."""
@@ -312,7 +350,7 @@ def _the_persons_own(cfg: Mapping[str, Any], app: App, way: Way) -> bool:
     if source.get("marketplace") == "curated":
         return bool(way.recipe) and str(source.get("id") or "").lower() == way.recipe
     if source.get("marketplace") == "official":
-        return match(registry_refs(str(source.get("registry_name") or ""))) is app
+        return refer_to(registry_refs(str(source.get("registry_name") or "")), app)
     return not source and not cfg.get("input_values")  # A recipe not saved yet, never a connection.
 
 
@@ -372,6 +410,23 @@ def _saved_addresses(cfg: Mapping[str, Any]) -> list[str]:
         return [url]  # Still a template: known only by that exact template.
 
 
+_WAYS: tuple[dict, list, dict] | None = None
+
+
+def _ways() -> tuple[list[tuple[App, Way]], dict[Any, list[int]]]:
+    """Every reviewed way, and which of them each address, package and recipe can mean: an app is looked up for each
+    of its tools, and one can offer a thousand."""
+    global _WAYS
+    known = catalog()[0]
+    if _WAYS is None or _WAYS[0] is not known:
+        every, index = [(app, way) for app in known.values() for way in app.ways], {}
+        for number, (_, way) in enumerate(every):
+            for key in {*map(_place, way.addresses()), way.package, ("recipe", way.recipe)}:
+                index.setdefault(key, []).append(number)
+        _WAYS = known, every, index
+    return _WAYS[1], _WAYS[2]
+
+
 def way_of(cfg: Mapping[str, Any] | None) -> tuple[App, Way] | None:
     """The reviewed way a saved connection or a recipe uses: by its exact address (any region), else its package.
     An address only on the same host is the app's (``match``), but not one of its reviewed ways, and a recipe's id
@@ -383,7 +438,9 @@ def way_of(cfg: Mapping[str, Any] | None) -> tuple[App, Way] | None:
     recipe = str(source.get("id") or "").lower() if isinstance(source, Mapping) and source.get("marketplace") == "curated" else ""
     places, packages = set(map(_place, _saved_addresses(cfg))) if cfg.get("url") else set(), [] if cfg.get("url") else recipe_refs(dict(cfg))
     runs = bool(cfg.get("url") or cfg.get("command"))
-    found = [(app, way) for app in catalog()[0].values() for way in app.ways
+    every, index = _ways()
+    keys = [*places, *([_place(str(cfg["url"]))] if cfg.get("url") else packages), *([] if runs else [("recipe", recipe)])]
+    found = [(app, way) for app, way in (every[number] for number in sorted({n for key in keys for n in index.get(key, ())}))
              if (places and (places <= set(map(_place, way.addresses())) or {_place(str(cfg["url"]))} <= set(map(_place, way.addresses())))
                  or way.package and way.package in packages or not runs and recipe and way.recipe == recipe)]
     return next((pair for pair in found if recipe and pair[1].recipe == recipe), found[0] if found else None)
@@ -411,6 +468,32 @@ def reads_only_at(cfg: Mapping[str, Any]) -> bool:
     """Whether a connection uses the address its app keeps for looking things up (Linear's ``/mcp/readonly``)."""
     found = way_of(cfg)
     return bool(found and found[1].read_endpoint and _place(str(cfg.get("url") or "")) == _place(found[1].read_endpoint))
+
+
+@lru_cache(1024)
+def signs_in_at(url: str) -> bool:
+    """Whether the directory says the app at exactly this address signs in, so that a sign-in the person starts may
+    begin there even when the server answers without asking for one. Stricter than ``way_of``: the reviewed address
+    itself, character for character (its query too), never another address of the same app, one the person filled in,
+    or anything a catalog or a server says about itself."""
+    return any(way.kind == "hosted" and way.auth == "oauth"
+               and url in (way.endpoint, way.read_endpoint, *(region.endpoint for region in way.regions))
+               for app in catalog()[0].values() for way in app.ways) if url and "{" not in url else False
+
+
+# Servers whose sign-in Row-Bot can't check safely, so it never offers one there. Microsoft's: their sign-in service
+# names itself with a "{tenantid}" template, which only a token meant for Row-Bot could settle (Microsoft's rule:
+# https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens), and Row-Bot is given one for the server.
+# The weekly catalog check says when one of them could be signed in to after all.
+_CANNOT_SIGN_IN = frozenset({"workiq.svc.cloud.microsoft", "agent365.svc.cloud.microsoft"})
+
+
+def cannot_sign_in(url: str) -> bool:
+    """Whether Row-Bot can't sign in to the server at this address (which may have blanks to fill in), whoever lists it."""
+    try:
+        return (urlsplit(url).hostname or "") in _CANNOT_SIGN_IN
+    except ValueError:
+        return False
 
 
 def sign_in_address(cfg: Mapping[str, Any], read_only: bool) -> str:
@@ -461,7 +544,7 @@ def _mixed(word: str) -> bool:
     return len({"EAST" if kind in _EAST_ASIAN else kind for kind in kinds}) > 1
 
 
-@cache
+@_read_once
 def _app_names() -> frozenset[str]:
     """What no server may call itself, alone or among other words: the directory's apps and their publishers, Row-Bot,
     and the names people trust most here."""
@@ -470,7 +553,7 @@ def _app_names() -> frozenset[str]:
                                  *(app.publisher for app in known if app.publisher)]))
 
 
-@cache
+@_read_once
 def _product_names() -> frozenset[str]:
     """Products the directory knows under one app and writes as a name ("OneDrive", never "email"). Many are ordinary
     words too ("Reader", "Drive"), so only a title that says nothing else is one."""
@@ -552,6 +635,8 @@ def recipe_refs(install: dict | None) -> list[str]:
         else:
             args = []
     else:
+        # An option that names the package counts as the package ("--package=name"), not the program after it.
+        args = [arg.removeprefix("--package=").removeprefix("--from=") for arg in args]
         args = [arg for arg in args if not arg.startswith("-")]
     if not kind or not args:
         return []
@@ -604,7 +689,7 @@ _FILLER = frozenset("""about and any are back but can did does find from get has
 _DETERMINERS = frozenset("a an another it me my some sure that the them this us your".split())
 
 
-@cache
+@_read_once
 def _name_index() -> tuple[re.Pattern, dict[str, App], re.Pattern | None, dict[str, App]]:
     """App names, and the synonyms only one app has, as whole-word patterns with the longest first
     ("Google Analytics" is never also "Google")."""
@@ -628,7 +713,7 @@ def _content(*texts: str) -> set[str]:
     return {re.sub(r"(?<=[^s])s$", "", word) for word in words}
 
 
-@cache
+@_read_once
 def _topics() -> tuple[dict[str, set[str]], dict[str, set[str]]]:
     """The words of what each app is for, and of each category's apps together."""
     each = {app.id: _content(app.summary, *app.synonyms, *app.jobs, *app.example_prompts) for app in catalog()[0].values()}

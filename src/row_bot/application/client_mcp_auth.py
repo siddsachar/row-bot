@@ -20,6 +20,14 @@ from row_bot.runtime import admissions
 from row_bot.developer.edits import FileEditRecovery
 
 _LOCK = threading.RLock()
+PROBLEMS = {  # Why a sign-in stopped, for the reasons a person can understand.
+    "mcp_sign_in_not_published": ("This service doesn't publish how to sign in at its address, so Row-Bot can't sign in to it. "
+                                  "Its documentation may offer another way to connect."),
+    "mcp_auth_redirect_refused": "This service sent the sign-in to another address, so Row-Bot stopped. Existing sign-ins were kept.",
+    "mcp_auth_denied": "The sign-in wasn't allowed, so nothing changed. Try again when you're ready.",
+    "mcp_auth_client_refused": ("The service didn't accept that client ID and secret, so nothing changed. Copy both again from "
+                                "its page, then try again."),
+}
 _FLOWS: dict[tuple[str, str], "Flow"] = {}
 _TTL = 300
 # How a sign-in's answer comes back. "this_computer" and "public": the service sends the browser to the callback
@@ -53,12 +61,14 @@ class Flow:
     document: bool = False  # Name Row-Bot by its client ID metadata document (the plan's choice).
     read_only: bool = False  # Ask only for the reads of what the server lists ("Look things up").
     held: dict = field(default_factory=dict)  # The saved connection as it was; ``cfg`` has the address this signs in at.
+    also: tuple[str, ...] = ()  # Then also these, which use credits: the person ticked each.
     ref: str = field(default_factory=lambda: uuid4().hex)
     # Its sign-in thread has ended: what it recorded is final, so its receipt and saved settings say how it ended.
     finished: bool = False
     delivery: str = "this_computer"  # One of DELIVERIES.
     expires_at: float = field(default_factory=lambda: time.time() + _TTL)  # Wall clock: only shown, never decides.
     device: dict | None = None  # The code and page a device sign-in shows while it waits.
+    problem: str = ""  # Why it failed, in plain words, when that is known.
     answered: str = ""  # The digest of the state its one answer brought, to tell a reused address apart.
 
     def active_authority(self) -> None:
@@ -120,11 +130,11 @@ def review_auth(*, server_id: str, configuration_revision: str, action: str, mod
 
 def _receipt(flow: Flow, *, message: str = "") -> dict:
     return {"command_id": flow.command_id, "server_id": flow.server_id, "state": flow.state,
-        "message": message or {"starting": "Contacting the authorization service.", "waiting": "Continue sign-in in your browser.",
+        "message": message or (flow.problem if flow.state == "failed" else "") or {"starting": "Contacting the authorization service.", "waiting": "Continue sign-in in your browser.",
             "signed_in": "Signed in; test the connection and review its tools.",
             "uncertain": "Local binding cleared; owned runtime or credential cleanup is incomplete. Use Cancel or clear sign-in to retry cleanup of the original operation.",
             "disconnected": "Local account binding cleared. Remote revocation was not verified; revoke the app or token in the service's account security controls. Configuration and tool permissions are retained.", "cancelled": "Sign-in cancelled.",
-            "expired": "Sign-in expired. Start a new sign-in.", "failed": "Sign-in failed; existing credentials were kept."}.get(flow.state, "Inspect connection setup."),
+            "expired": "Sign-in expired. Start a new sign-in.", "failed": "The sign-in didn't finish, so nothing changed. Try again."}.get(flow.state, "Inspect connection setup."),
         "authorization_url": (flow.authorization_url or None) if flow.state == "waiting" else None,
         "delivery": flow.delivery,
         # While it waits: when its link or code stops working, whether its answer came (it is finishing), its code.
@@ -145,6 +155,11 @@ def _persist(flow: Flow, *, complete: bool = False, private: dict | None = None)
     else:
         admissions.command_progress(flow.owner_id, flow.command_id, result)
     return result
+
+
+def _declared(flow: Flow) -> dict[str, bool]:
+    """Which permissions looking things up asks for: what the reviewed way says reads, and what the person ticked."""
+    return {**permissions.reads(flow.cfg), **{name: True for name in flow.also}}
 
 
 def _publish(flow: Flow, metadata: dict, scopes: dict | None = None) -> None:
@@ -189,16 +204,19 @@ async def _run_oauth(flow: Flow, label: str, client: dict | None):
         if not flow.code:
             raise auth.McpAuthError("mcp_auth_denied")
         return flow.code, flow.oauth_state
-    provider = auth.oauth_provider(url, flow.callback_uri, storage, redirect=redirect, callback=callback,
+    import httpx
+    begin = False
+    if apps.signs_in_at(url):  # Reviewed, and the person pressed Connect or Sign in: see ``auth.oauth_provider``.
+        async with httpx.AsyncClient(timeout=30, follow_redirects=False, trust_env=False, transport=auth.PublicTransport()) as http:
+            begin = await auth.answers_openly(http, url)
+    provider = auth.oauth_provider(url, flow.callback_uri, storage, redirect=redirect, callback=callback, begin=begin,
                                    client_metadata_url=auth.CLIENT_METADATA_URL if not client and flow.document else None,
                                    scope=str((flow.cfg.get("source") or {}).get("oauth_scope") or ""), read_only=flow.read_only,
-                                   declared=permissions.reads(flow.cfg))
-    import httpx
+                                   declared=_declared(flow))
     async with httpx.AsyncClient(auth=provider, timeout=30, follow_redirects=False, trust_env=False, transport=auth.PublicTransport()) as client_http:
         # This explicit unauthenticated request drives only authorization. Tool
         # discovery is a separate reviewed runtime command after sign-in.
-        await client_http.post(url, headers={"MCP-Protocol-Version": "2025-11-25", "Accept": "application/json, text/event-stream"},
-            json={"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "Row-Bot", "version": "1"}}})
+        await client_http.post(url, headers=auth.OPENING, json=auth.INITIALIZE)
     _save_sign_in(flow, storage, label)
 
 
@@ -228,7 +246,7 @@ def _save_sign_in(flow: Flow, storage: auth.TokenStorage, label: str) -> None:
     tokens, asked = storage.data["tokens"], getattr(storage, "asked", "")
     hidden = [str(tokens.get(key) or "") for key in ("access_token", "refresh_token", "id_token")]
     granted = permissions.names(str(tokens.get("scope") or asked), hidden)
-    reads = auth.limited(getattr(storage, "listed", ""), " ".join(granted), permissions.reads(flow.cfg)) or apps.reads_only_at(flow.cfg)
+    reads = auth.limited(getattr(storage, "listed", ""), " ".join(granted), _declared(flow)) or apps.reads_only_at(flow.cfg)
     _publish(flow, {"mode": "oauth", "credential_ref": flow.ref, "binding": storage.binding,
         "callback_uri": flow.callback_uri, "label": label, "operation_id": flow.command_id, **({"read_only": True} if reads else {})},
         permissions.record(flow.ref, permissions.names(asked, hidden), granted,
@@ -246,7 +264,8 @@ async def _run_device(flow: Flow, label: str, client: dict | None) -> bool:
         try:
             code = await device_code.start(http, _address(flow), storage, callback_uri=flow.callback_uri,
                                            scope=str((flow.cfg.get("source") or {}).get("oauth_scope") or ""),
-                                           read_only=flow.read_only, declared=permissions.reads(flow.cfg))
+                                           read_only=flow.read_only, declared=_declared(flow),
+                                           begin=apps.signs_in_at(_address(flow)))
         except device_code.DeviceUnavailable:
             return False
         flow.authority()
@@ -279,7 +298,11 @@ def _finish_oauth(flow: Flow, label: str, client: dict | None):
         if old:
             auth.delete_bound_credentials(old, auth.binding(flow.name, flow.held))
         _persist(flow, complete=True)
-    except Exception:
+    except Exception as error:
+        code = getattr(error, "code", "")
+        if client and "invalid_client" in str(error):  # The person's own app; only the service's error code is read.
+            code = "mcp_auth_client_refused"
+        flow.problem = PROBLEMS.get(code, "") or flow.problem
         # Publication can succeed before a state/receipt failure. Never remove
         # potentially active credentials or overwrite the retained edit proof.
         try:
@@ -311,7 +334,7 @@ def _running(owner_id: str, command_id: str) -> Flow | None:
 def execute_auth(*, owner_id: str, command_id: str, server_id: str, configuration_revision: str,
         action: str, mode: str = "oauth", label: str = "", bindings: list | None = None,
         values: dict | None = None, client: dict | None = None, redirect_uri: str = "", metadata_document: bool = False,
-        read_only: bool = False, validate: Callable[[], None] = lambda: None,
+        read_only: bool = False, also: tuple[str, ...] = (), validate: Callable[[], None] = lambda: None,
         validate_review: Callable[[dict], None] = lambda review: None, target: dict | None = None,
         delivery: str = "this_computer") -> dict:
     """``delivery``: how the sign-in's answer comes back (see ``DELIVERIES``). A pasted address or a code always
@@ -323,7 +346,7 @@ def execute_auth(*, owner_id: str, command_id: str, server_id: str, configuratio
     intent = {"server_id": server_id, "configuration_revision": configuration_revision, "action": action,
         "mode": mode, "label": label, "bindings": bindings or [], "target": target}
     wire = {"command_id": command_id, "type": "mcp.auth." + action, **intent,
-        "input_digest": admissions.keyed_digest([values, client, redirect_uri, metadata_document, *([True] if read_only else []),
+        "input_digest": admissions.keyed_digest([values, client, redirect_uri, metadata_document, *([True] if read_only else []), *([list(also)] if also else []),
                                                  *([delivery] if delivery != "this_computer" else [])])}
     existing = admissions.read_command_metadata(owner_id, command_id)
     if existing:
@@ -340,9 +363,12 @@ def execute_auth(*, owner_id: str, command_id: str, server_id: str, configuratio
     validate_review(review)
     config.require_configuration_write_available(target=target)
     saved, name, cfg = _server(server_id, target)
-    signs_in_at = {**cfg, "url": apps.sign_in_address(cfg, read_only)} if action == "start" and mode == "oauth" else cfg
+    # A ticked use of credits needs the app's full address, asked there for that and the reads alone. One already at
+    # its read-only address stays there.
+    only_reads = read_only and (not also or apps.reads_only_at(cfg))
+    signs_in_at = {**cfg, "url": apps.sign_in_address(cfg, only_reads)} if action == "start" and mode == "oauth" else cfg
     flow = Flow(owner_id, command_id, server_id, name, target, configuration_revision, signs_in_at, redirect_uri, validate,
-                document=metadata_document, read_only=read_only, held=cfg, delivery=delivery)
+                document=metadata_document, read_only=read_only, also=also, held=cfg, delivery=delivery)
     admissions.claim_command(owner_id, command_id, wire, targets.admission_target(target), exclusive_target=True,
         initial_result={"command_id": command_id, "server_id": server_id, "state": "starting",
             "_mcp_auth": {"target": flow.target, "server_id": server_id, "credential_ref": flow.ref}})
@@ -485,6 +511,7 @@ def _answer(flow: Flow, state: str, code: str, error: str) -> None:
     flow.callback_used, flow.answered = True, _digest(state)
     if error or not code:
         flow.state = "failed"
+        flow.problem = PROBLEMS["mcp_auth_denied"] if error == "access_denied" else ""
     else:
         flow.code = code
     flow.event.set()

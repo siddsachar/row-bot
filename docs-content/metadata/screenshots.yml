@@ -273,16 +273,16 @@ screenshots:
     expected_text: ["Which model does each job", "Brain"]
   settings-knowledge:
     <<: *desktop
-    title: Memory settings
+    title: Memory & documents settings
     output: settings-knowledge.png
-    alt: Memory settings with memory on, graph health for the demonstration memories, and the wiki vault.
+    alt: Memory & documents settings with memory on, the model that reads documents, the overnight tidy-up and the Markdown copy.
     docs_pages: [/docs/settings/knowledge]
     route: /app-v2/settings/knowledge
     capture_selector: '#workspace-columns'
     # The vault path is the capture profile's local folder.
     masks: ['input[aria-label="Vault path"]']
     mask_color: "#ECEFF2"
-    expected_text: ["Memory", "graph health and the wiki vault", "Graph health"]
+    expected_text: ["Memory", "Remember and recall", "Markdown copy (Obsidian)"]
   settings-buddy:
     <<: *desktop
     title: Buddy settings
@@ -342,13 +342,13 @@ screenshots:
     expected_text: ["Habits", "symptoms and health events", "Morning walk"]
   settings-documents:
     <<: *desktop
-    title: Documents settings
+    title: Documents in Knowledge
     output: settings-documents.png
-    alt: Documents settings with the drop area for adding files, the model that reads them, and the list of your documents.
+    alt: Knowledge › Documents with the drop area for adding files, the model that reads them, and the list of your documents.
     docs_pages: [/docs/getting-started/first-launch, /docs/operations/docker, /docs/settings/documents]
-    route: /app-v2/settings/documents
+    route: /app-v2/?tab=knowledge&view=documents
     capture_selector: '#workspace-columns'
-    expected_text: ["Files Row-Bot can search and learn from", "Add documents"]
+    expected_text: ["Read documents with"]
   settings-tools:
     <<: *desktop
     title: Tools settings

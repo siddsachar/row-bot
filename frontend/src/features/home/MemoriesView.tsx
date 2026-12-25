@@ -74,6 +74,17 @@ export function scopeWords(
     : `learned in ${projectNames[project] ?? 'this project'}`;
 }
 
+/** What Export memories will hold, said in the menu before it is chosen. */
+export function exportWords(
+  project: string,
+  projectNames: Readonly<Record<string, string>>,
+) {
+  if (!project) return 'Markdown files, one per memory';
+  return project === GENERAL
+    ? 'Only general memory'
+    : `Only memories ${scopeWords(project, projectNames)}`;
+}
+
 /** What a scope with no memories says, on a computer and a phone. */
 export function nothingInScope(
   project: string,
@@ -136,10 +147,11 @@ export function availabilityCopy(
   availability: KnowledgeGraphSnapshot['availability'],
 ) {
   if (availability === 'missing')
-    return 'The knowledge graph has not been created yet.';
+    return 'Row-Bot hasn’t saved any memories yet.';
   if (availability === 'corrupt')
-    return 'The knowledge graph could not be read safely.';
-  return 'The knowledge graph is unavailable in this client context.';
+    return 'Row-Bot couldn’t read your memories safely, so it left them as they are.';
+  // Busy or locked storage, or more memories than one read has time for.
+  return 'Row-Bot couldn’t read your memories just now. They were not changed. A very large library can take longer than Row-Bot waits.';
 }
 
 export function TypeDot({ type }: { type: string }) {

@@ -28,7 +28,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import logging
 import os
 import pathlib
 import re
@@ -45,8 +44,9 @@ from typing import Any, Literal
 
 from row_bot import file_replace, wiki_notes
 from row_bot.data_paths import get_row_bot_data_dir, under_present_name
+from row_bot.log_redaction import memory_logger
 
-logger = logging.getLogger(__name__)
+logger = memory_logger(__name__)
 
 # ── Data / config paths ─────────────────────────────────────────────────────
 
@@ -1000,7 +1000,7 @@ def _export_entity_projection(entity: dict, *, rollups: dict[str, tuple[str, str
         _, conflicts = _publish(manifest, {relative: _stage_article(entity, manifest, names, own, relative, **strict)},
                                 **strict)
         if conflicts:
-            logger.warning("Wiki export retained conflicting article: %s", relative)
+            logger.warning("Wiki export retained the conflicting article of memory %s", entity["id"])
             return WikiProjectionOutcome(False, "conflict", None, revision)
         obsolete = {name for name, item in manifest["files"].items()
                     if name != relative and item.get("entity_id") == str(entity["id"])}
@@ -1146,7 +1146,7 @@ def _retire_deleted(manifest: dict, identifier: str, **strict: Any) -> None:
         try:
             changed |= _set_notes_aside(manifest, _Copy.of(path))
         except (wiki_notes.NotTaken, OSError, ValueError):
-            logger.warning("The notes in the vault copy %s were not set aside yet", path.name)
+            logger.warning("The notes in a vault copy were not set aside yet")
     if changed:
         _write_manifest(manifest, **strict)
 
@@ -1446,7 +1446,7 @@ def _copies(unread: list[pathlib.Path] | None = None) -> Iterator[_Copy]:
         except (OSError, ValueError):
             if unread is not None:
                 unread.append(path)
-            logger.debug("Recovery copy %s left in place", path.name, exc_info=True)
+            logger.debug("A recovery copy was left in place", exc_info=True)
 
 
 def _saved_ids() -> set[str]:
@@ -1624,7 +1624,7 @@ def prune_recovery_copies(*, everything: bool = False, manifest: dict | None = N
             left.add(copy.entity_id)
         except (OSError, ValueError):
             left.add(copy.entity_id)
-            logger.debug("Recovery copy %s left in place", copy.path.name, exc_info=True)
+            logger.debug("The recovery copy of memory %s was left in place", copy.entity_id, exc_info=True)
     if changed:
         _write_manifest(manifest)  # Before the copies go: an Undo reads the notes from here.
     for copy in going:
@@ -1633,7 +1633,7 @@ def prune_recovery_copies(*, everything: bool = False, manifest: dict | None = N
             removed += 1
         except OSError:
             left.add(copy.entity_id)
-            logger.debug("Recovery copy %s left in place", copy.path.name, exc_info=True)
+            logger.debug("The recovery copy of memory %s was left in place", copy.entity_id, exc_info=True)
     # After 30 days an Undo is over: the notes file alone has the notes.
     over = {name for name, record in _set_aside(manifest).items()
             if name not in left and float(record.get("at") or 0) <= cutoff}
@@ -1916,7 +1916,7 @@ def delete_kept_notes(identifier: str) -> bool:
                         copy.notes()  # One that can't be split has a line of its own on the page.
                         copy.delete()
                     except (wiki_notes.NotTaken, OSError, ValueError):
-                        logger.debug("Recovery copy %s left in place", copy.path.name, exc_info=True)
+                        logger.debug("The recovery copy of memory %s was left in place", copy.entity_id, exc_info=True)
                 manifest["set_aside"] = {name: record for name, record in _set_aside(manifest).items()
                                          if name not in gone}
                 _write_manifest(manifest)
@@ -2447,7 +2447,7 @@ def export_conversation(
         lines.append("")
 
     md_path.write_text("\n".join(lines), encoding="utf-8")
-    logger.debug("Conversation exported: %s", md_path)
+    logger.debug("Conversation exported: %s", thread_id)
     return md_path
 
 
@@ -2476,9 +2476,11 @@ def _forgotten_articles() -> Callable[[pathlib.Path], bool]:
 
 
 def search_vault(query: str, max_results: int = 10) -> list[dict]:
-    """Simple text search across all .md files in the vault.
+    """The articles and the person's own pages that hold *query*, best first: the one named so, then those with it
+    in their title, then those that only mention it; by title and path within each, whatever order the disk lists
+    them in. The lists Row-Bot writes (``index.md`` and each kind's ``_index.md``) are left out.
 
-    Returns list of dicts with 'path', 'title', 'snippet'.
+    Returns list of dicts with 'path', 'title', 'snippet', 'entity_id'.
     """
     if not is_enabled():
         return []
@@ -2489,7 +2491,8 @@ def search_vault(query: str, max_results: int = 10) -> list[dict]:
         return []
 
     query_lower = query.lower()
-    results = []
+    wanted = query_lower.strip()
+    found: list[tuple[int, str, str, dict]] = []
     forgotten = _forgotten_articles()
 
     for md_file in wiki_dir.rglob("*.md"):
@@ -2500,6 +2503,10 @@ def search_vault(query: str, max_results: int = 10) -> list[dict]:
         except OSError:
             continue
 
+        relative = md_file.relative_to(wiki_dir).as_posix()
+        if _ROLLUP.fullmatch(relative) and _GENERATED_HEADER.match(text):
+            continue
+
         if query_lower in text.lower():
             # Extract title from first heading
             title = md_file.stem
@@ -2507,6 +2514,7 @@ def search_vault(query: str, max_results: int = 10) -> list[dict]:
             for line in text.split("\n"):
                 if line.startswith("# "):
                     title = line[2:].strip()
+                    break
                 if line.startswith("id: "):
                     raw_entity_id = line[4:].strip()
                     if raw_entity_id.startswith('"') and raw_entity_id.endswith('"'):
@@ -2523,17 +2531,17 @@ def search_vault(query: str, max_results: int = 10) -> list[dict]:
             end = min(len(text), idx + len(query) + 80)
             snippet = text[start:end].replace("\n", " ").strip()
 
-            results.append({
+            name = title.lower()
+            rank = 0 if name == wanted else 1 if wanted in name else 2
+            found.append((rank, name, relative, {
                 "path": str(md_file.relative_to(vault)),
                 "title": title,
                 "snippet": snippet,
                 "entity_id": entity_id,
-            })
+            }))
 
-            if len(results) >= max_results:
-                break
-
-    return results
+    found.sort(key=lambda hit: hit[:3])
+    return [result for *_, result in found[:max(max_results, 1)]]
 
 
 def read_article(subject: str) -> str | None:
@@ -2622,7 +2630,7 @@ def open_in_editor(entity: dict) -> bool:
             subprocess.Popen(["xdg-open", str(md_path)])
         return True
     except Exception as exc:
-        logger.warning("Failed to open %s: %s", md_path, exc)
+        logger.warning("Failed to open an article: %s", exc)
         return False
 
 
@@ -2966,10 +2974,8 @@ def sync_article(
             reason="external_vault_edit",
             source=parsed.get("source", ""),
             new_status=merged_props.get("status"),
-            details={"vault_path": str(filepath)},
         )
-        logger.info("Imported vault changes for entity %s (%s)",
-                     entity_id, parsed.get("subject"))
+        logger.info("Imported vault changes for entity %s", entity_id)
         return None
     except Exception as exc:
         if authority_error is not None:

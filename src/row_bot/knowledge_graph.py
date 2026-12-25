@@ -27,13 +27,14 @@ Public API is consumed by ``memory.py`` (thin backward-compatible wrapper),
 from __future__ import annotations
 
 import bisect
+import errno
 import hashlib
 import itertools
 import json
-import logging
 import os
 import pathlib
 import re
+import shutil
 import sqlite3
 import time
 import uuid
@@ -51,10 +52,11 @@ import threading
 import networkx as nx
 import numpy as np
 
-from row_bot import kept_copies
+from row_bot import kept_copies, memory_traces
 from row_bot.data_paths import get_row_bot_data_dir
+from row_bot.log_redaction import memory_logger
 
-logger = logging.getLogger(__name__)
+logger = memory_logger(__name__)
 
 # Lock protecting the in-memory NetworkX graph.  Multiple threads
 # (live saves, extraction timer, dream daemon) mutate the graph
@@ -440,6 +442,7 @@ def _get_conn() -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
+    conn.execute("PRAGMA secure_delete=ON")  # A deleted memory's words are overwritten, not left in the file.
     return conn
 
 
@@ -502,6 +505,23 @@ def _clear_fts_index() -> None:
         conn.close()
 
 
+def _write_fts_rows(conn: sqlite3.Connection) -> None:
+    """The search index written anew from the saved memories; each entry has its memory's rowid."""
+    conn.execute(f"DELETE FROM {_FTS_TABLE}")
+    conn.execute(f"""INSERT INTO {_FTS_TABLE}(rowid,entity_id,subject,aliases,tags,description)
+        SELECT rowid,id,subject,aliases,tags,description FROM entities""")
+
+
+def _fts_rows_match(conn: sqlite3.Connection) -> bool:
+    """Whether every search entry has its memory's rowid and words."""
+    return not conn.execute("""SELECT EXISTS(
+        SELECT 1 FROM entities e LEFT JOIN entities_fts f ON f.rowid=e.rowid
+        WHERE f.entity_id IS NOT e.id OR f.subject IS NOT e.subject
+            OR f.aliases IS NOT e.aliases OR f.tags IS NOT e.tags
+            OR f.description IS NOT e.description
+    ) OR (SELECT COUNT(*) FROM entities)!=(SELECT COUNT(*) FROM entities_fts)""").fetchone()[0]
+
+
 def rebuild_fts_index(*, validate: Callable[[], None] | None = None) -> int:
     """Reconcile lexical rows in one source transaction, or report failure."""
     conn = _get_conn()
@@ -511,9 +531,7 @@ def rebuild_fts_index(*, validate: Callable[[], None] | None = None) -> int:
             validate()
         if not _ensure_fts(conn):
             raise KnowledgeProjectionIncomplete("Memory lexical indexing is unavailable")
-        conn.execute(f"DELETE FROM {_FTS_TABLE}")
-        conn.execute(f"""INSERT INTO {_FTS_TABLE}(rowid,entity_id,subject,aliases,tags,description)
-            SELECT rowid,id,subject,aliases,tags,description FROM entities""")
+        _write_fts_rows(conn)
         count = conn.execute("SELECT COUNT(*) FROM entities").fetchone()[0]
         conn.execute("UPDATE knowledge_projection_state SET lexical_error=NULL WHERE singleton=1")
         if validate is not None:
@@ -531,13 +549,7 @@ def _lexical_projection_current() -> bool:
         conn.execute("BEGIN")
         if _projection_state(conn)["lexical_error"] is not None:
             return False
-        mismatch = conn.execute("""SELECT EXISTS(
-            SELECT 1 FROM entities e LEFT JOIN entities_fts f ON f.rowid=e.rowid
-            WHERE f.entity_id IS NOT e.id OR f.subject IS NOT e.subject
-                OR f.aliases IS NOT e.aliases OR f.tags IS NOT e.tags
-                OR f.description IS NOT e.description
-        ) OR (SELECT COUNT(*) FROM entities)!=(SELECT COUNT(*) FROM entities_fts)""").fetchone()[0]
-        return not mismatch
+        return _fts_rows_match(conn)
     except sqlite3.DatabaseError:
         return False
     finally:
@@ -2858,6 +2870,81 @@ def _learning_memories_deleted(entities: Iterable[Any] = (), *, everything: bool
         logger.warning("Learning could not mark the lessons of deleted memories", exc_info=True)
 
 
+def saved_ids() -> set[str]:
+    conn = _get_conn()
+    try:
+        return {str(row[0]) for row in conn.execute("SELECT id FROM entities")}
+    finally:
+        conn.close()
+
+
+_OLD_TABLE = "memories_v35_backup"  # The memories as they were before the knowledge graph; same ids, never read.
+
+
+def drop_deleted_text(there: set[str]) -> None:
+    """Take out what memory.db keeps of memories that are gone (not in *there*): their rows in the old table, and
+    their words in the search index, which marks an entry deleted and drops it only when it is tidied."""
+    conn = _get_conn()
+    try:
+        if _has_table(conn, _OLD_TABLE):
+            conn.execute("BEGIN IMMEDIATE")
+            old = [str(row[0]) for row in conn.execute(
+                f"SELECT id FROM {_OLD_TABLE} WHERE id NOT IN (SELECT id FROM entities)")]
+            conn.executemany(f"DELETE FROM {_OLD_TABLE} WHERE id=?", [(item,) for item in old if item not in there])
+            conn.commit()
+        if _has_table(conn, _FTS_TABLE):
+            conn.execute(f"INSERT INTO {_FTS_TABLE}({_FTS_TABLE}) VALUES('optimize')")
+            conn.commit()
+        _empty_write_ahead_log(conn)
+    finally:
+        conn.close()
+
+
+#: memory.db's ``user_version`` once it has been compacted. In the file, so a restored older copy is compacted too.
+_COMPACTED = 1
+
+
+def compact_once() -> bool:
+    """Rewrite memory.db once: versions before 5.6 left the words of deleted memories in its unused space, and only
+    later deletes are overwritten. False, and logged, when the database was busy or the disk short; it is done
+    only once it succeeded, so the next sweep tries again.
+
+    ``VACUUM`` may give the memories other rowids, and the search index goes by them: it is checked in the same step.
+    """
+    try:
+        conn = _get_conn()
+        try:
+            if conn.execute("PRAGMA user_version").fetchone()[0] >= _COMPACTED:
+                return True
+            # The new copy is written beside the old one before it replaces it.
+            if shutil.disk_usage(os.path.dirname(DB_PATH)).free < 3 * os.path.getsize(DB_PATH):
+                raise OSError(errno.ENOSPC, "not enough free space")
+            conn.execute("VACUUM")
+            conn.execute("BEGIN IMMEDIATE")
+            if _has_table(conn, _FTS_TABLE) and not _fts_rows_match(conn):
+                _write_fts_rows(conn)
+            conn.commit()
+            _empty_write_ahead_log(conn)
+            conn.execute(f"PRAGMA user_version={_COMPACTED}")
+            return True
+        finally:
+            conn.close()
+    except Exception as error:
+        logger.warning("memory.db keeps the words of memories deleted long ago until the next sweep (%s)", error)
+        return False
+
+
+def _empty_write_ahead_log(conn: sqlite3.Connection) -> None:
+    """The write-ahead log still holds the pages as they were, for as long as anything has the database open."""
+    if conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
+        raise sqlite3.OperationalError("memory.db is being read")
+
+
+def _empty_old_table(conn: sqlite3.Connection) -> None:
+    if _has_table(conn, _OLD_TABLE):
+        conn.execute(f"DELETE FROM {_OLD_TABLE}")
+
+
 def delete_entity(entity_id: str) -> bool:
     """Delete an entity and its relations.  Returns True if deleted."""
     # Capture entity data before deletion for wiki cleanup
@@ -2883,6 +2970,7 @@ def delete_entity(entity_id: str) -> bool:
                 _wiki_drop_from_indexes()
             except Exception as exc:
                 logger.warning("The wiki article of a deleted memory was not retired yet (%s)", type(exc).__name__)
+        memory_traces.clean_up()
     return deleted
 
 
@@ -2995,6 +3083,7 @@ def delete_reviewed_entities(
             captured = [dict(row) for row in conn.execute("SELECT * FROM entities ORDER BY id")]
             conn.execute("DELETE FROM relations")
             conn.execute("DELETE FROM entities")
+            _empty_old_table(conn)
         else:
             for identifier, revision in expected_revisions.items():
                 row = conn.execute("SELECT * FROM entities WHERE id=?", (identifier,)).fetchone()
@@ -3043,6 +3132,7 @@ def delete_reviewed_entities(
             cleanup["wiki"] = "failed"
     else:
         cleanup = _cleanup_deleted(captured)
+    memory_traces.clean_up()
     return {
         "deleted": [str(row["id"]) for row in captured],
         "stale": stale,
@@ -3269,7 +3359,8 @@ def delete_forgotten_copy(hold_id: str) -> dict[str, Any]:
         held = kept_copies.read(path) or {}
     except OSError:
         held = {}
-    if not kept_copies.remove(path):
+    # Row-Bot's own records first: when they can't be written now, the copy stays and the person can try again.
+    if not memory_traces.clean_up(releasing=hold_id) or not kept_copies.remove(path):
         raise ValueError("knowledge_copy_not_deleted")
     try:
         from row_bot import memory_evolution
@@ -3353,6 +3444,7 @@ def delete_entities_by_source(source: str, *, retry_entities: list[dict] | None 
                                        **({"validate": validate} if validate is not None else {}))
     if cleanup_entities:
         wiki_vault.drop_from_indexes(**({"validate": validate} if validate is not None else {}))
+    memory_traces.clean_up()
 
     return len(current_ids)
 
@@ -3385,8 +3477,9 @@ def delete_entities_by_source_prefix(prefix: str) -> int:
     conn.close()
 
     total = 0
-    for (src,) in sources:
-        total += delete_entities_by_source(src)
+    with memory_traces.together():
+        for (src,) in sources:
+            total += delete_entities_by_source(src)
     return total
 
 
@@ -3682,7 +3775,7 @@ def add_relation(
     """
     # Block self-loops (entity pointing to itself)
     if source_id == target_id:
-        logger.debug("Rejected self-loop relation: %s --[%s]--> %s", source_id, relation_type, target_id)
+        logger.debug("Rejected self-loop relation: %s → %s", source_id, target_id)
         return None
 
     # Block vague/meaningless relation types
@@ -3710,8 +3803,8 @@ def add_relation(
     # Warn on unknown relation types (but still accept to avoid breakage)
     if relation_type not in VALID_RELATION_TYPES:
         logger.warning(
-            "Unknown relation type '%s' (%s → %s) — not in VALID_RELATION_TYPES",
-            relation_type, source_id, target_id,
+            "Unknown relation type (%s → %s) — not in VALID_RELATION_TYPES",
+            source_id, target_id,
         )
 
     try:
@@ -4565,6 +4658,7 @@ def delete_all_entities() -> int:
     conn = _get_conn()
     conn.execute("DELETE FROM relations")
     cur = conn.execute("DELETE FROM entities")
+    _empty_old_table(conn)
     conn.commit()
     conn.close()
     count = cur.rowcount
@@ -4585,10 +4679,12 @@ def delete_all_entities() -> int:
         wiki_vault.clear_wiki_folder()
     except Exception as exc:
         logger.debug("Wiki cleanup skipped: %s", exc)
+    memory_traces.clean_up()
 
     return count
 
 
+@memory_traces.together()
 def consolidate_duplicates(threshold: float = 0.90) -> int:
     """Scan all entities and merge near-duplicates by subject.
 
@@ -4705,8 +4801,8 @@ def consolidate_duplicates(threshold: float = 0.90) -> int:
                 deleted_ids.add(drop["id"])
                 removed += 1
                 logger.info(
-                    "Consolidated duplicate: kept %s (%s), removed %s",
-                    keep["id"], keep["subject"], drop["id"],
+                    "Consolidated duplicate: kept %s, removed %s",
+                    keep["id"], drop["id"],
                 )
 
     # Reload graph after bulk consolidation

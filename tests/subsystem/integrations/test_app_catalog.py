@@ -1,7 +1,10 @@
 """The featured app catalog: real routes, sourced facts, findable by name and job, featured first."""
+from concurrent.futures import ThreadPoolExecutor
+import contextlib
 import json
 from pathlib import Path
 import re
+import threading
 
 import pytest
 
@@ -9,6 +12,7 @@ from row_bot.application import client_integrations as api
 from row_bot.integrations import apps, icons, index, inputs
 from row_bot.integrations.safe import TtlCache
 from row_bot.mcp_client import marketplace, registry_snapshot
+from tests.helpers.registry import use_directory
 
 ROUTES = ("curated:", "registry:", "endpoint:", "account:", "channel:", "tool:", "hermes:", "bundled:")
 BUILT_IN = ("account:", "channel:", "tool:")
@@ -167,7 +171,8 @@ def test_elevenlabs_is_known_by_any_of_its_addresses_and_says_what_its_permissio
     assert apps.way_of({"transport": "streamable_http", "url": "https://api.us.elevenlabs.io/v1/mcp"}) == (app, hosted)
     assert hosted.makes and not any(way.makes for other in apps.catalog()[0].values() for way in other.ways if other is not app)
     assert {scope.name for scope in hosted.scopes if scope.spends} == {
-        "text_to_speech", "voice_generation", "image_video_generation"}
+        "text_to_speech", "voice_generation", "image_video_generation", "flows"}
+    assert [scope.name for scope in hosted.scopes if scope.changes] == ["flows"]
     assert {scope.name for scope in hosted.scopes if scope.reads} == {
         "convai_read", "speech_history_read", "pronunciation_dictionaries_read", "ads_read", "user_read", "workspace_members_read"}
     # The server ElevenLabs archived is known, leads to the hosted one, and is never the way a card opens.
@@ -213,6 +218,7 @@ LOCAL = {"kind": "local", "auth": "api_key", "package": "npm:@example/mcp", "rev
     [{**HOSTED, "endpoint": "http://mcp.example.test/mcp"}],
     [{**HOSTED, "regions": [{"label": "EU", "endpoint": "https://eu.example.test/mcp"}]}],  # The default comes first.
     [{**HOSTED, "scopes": [{"name": "make", "label": "Make", "reads": True, "spends": True}]}],
+    [{**HOSTED, "scopes": [{"name": "make", "label": "Make", "changes": True}]}],
     [{**HOSTED, "scopes": [{"name": "make", "label": ""}]}],
     [{**HOSTED, "read_endpoint": "https://mcp.example.test/mcp?readonly=true"}],  # The full address would pass for it.
     [{**HOSTED, "client": "anyone"}],
@@ -232,3 +238,42 @@ def test_a_way_that_does_not_hold_together_is_refused(tmp_path, monkeypatch, way
     assert known["example"].ways[0].lead and refs["endpoint:mcp.example.test"] == refs["npm:@example/mcp"] == "example"
     with pytest.raises((ValueError, TypeError)):
         load(ways)
+
+
+def test_a_thousand_tools_never_search_the_whole_directory_a_thousand_times(monkeypatch):
+    """An app's reviewed way is asked about for each of its tools, on the thread every connected app shares."""
+    from row_bot.mcp_client import runtime
+    app, way = next((app, way) for app in apps.catalog()[0].values() for way in app.ways
+                    if way.kind == "hosted" and any(scope.spends for scope in way.scopes) and "{" not in way.endpoint)
+    cfg = {"transport": "streamable_http", "url": way.endpoint}
+    assert apps.way_of(cfg) == (app, way)
+    read, place = [], apps._place
+    monkeypatch.setattr(apps, "_place", lambda url: read.append(url) or place(url))
+    tools = [{"name": f"create_thing_{n}", "description": "Create a thing", "inputSchema": {}} for n in range(1000)]
+    assert len(runtime._normalize_tools(app.name, cfg, tools)) == 1000
+    assert len(read) < 100 * len(tools)  # Each lookup reads its own way's addresses, not every app's.
+
+
+def test_two_threads_that_come_first_together_read_the_directory_once(tmp_path, monkeypatch):
+    """Nightly 51697482651: each kept a copy of its own, the names from one and the apps from the other, and no card
+    could be offered for a named app until Row-Bot restarted."""
+    use_directory(monkeypatch, tmp_path)
+    meet, reads, shipped = threading.Barrier(2), [], apps._PATH
+
+    class Slow:
+        """The file, with the first reader waiting for the second one, which a single read never lets in."""
+        def exists(self):
+            return True
+
+        def read_text(self, **options):
+            reads.append(threading.get_ident())
+            with contextlib.suppress(threading.BrokenBarrierError):
+                meet.wait(timeout=0.3)
+            return shipped.read_text(**options)
+
+    monkeypatch.setattr(apps, "_PATH", Slow())
+    with ThreadPoolExecutor(2) as pool:
+        directory, index = pool.submit(apps.catalog), pool.submit(apps._name_index)
+        known, by_name = directory.result(timeout=20)[0], index.result(timeout=20)[1]
+    assert len(reads) == 1
+    assert known["notion"] is by_name["notion"] is apps.catalog()[0]["notion"]

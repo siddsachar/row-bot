@@ -133,7 +133,7 @@ export type KnowledgeHomeProps = MemoryPanelServices & {
   onAdd?: () => void;
   /** Import memories: what other assistants know, reviewed before it is saved. */
   onImport?: () => void;
-  /** Documents: the files Row-Bot searches and learns from (Settings › Documents). */
+  /** Documents: the files Row-Bot searches and learns from. */
   onDocuments?: () => void;
   /** Review's clean-up suggestions: keep, merge, rewrite or remove, approved in a list. */
   cleanUp?: ReactNode;
@@ -141,8 +141,8 @@ export type KnowledgeHomeProps = MemoryPanelServices & {
   cleanUpWaiting?: boolean;
   /** The search status pill (the search model's state, one line and its action). */
   searchStatus?: ReactNode;
-  /** ⋯ › Export memories. */
-  onExportMemories?: () => void;
+  /** ⋯ › Export memories: those of the scope chosen ('' is every memory). */
+  onExportMemories?: (scope: string) => void;
   /** ⋯ › Memory & documents settings. */
   onMemorySettings?: () => void;
   /** ⋯ › Search model settings. */

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import type { PlanAccess } from '../../api/types';
 import AccessSheet from './AccessSheet';
@@ -15,6 +15,7 @@ const access: PlanAccess = {
       description: '',
       effect: 'mutation',
       state: 'off',
+      beyond_sign_in: true,
       always_asks: false,
       view: false,
       view_only: false,
@@ -87,4 +88,113 @@ it('lets its Access allow changes later, which signs in once more', () => {
   expect(
     screen.getByRole('radio', { name: /^Ask before changes/ }),
   ).toBeEnabled();
+});
+
+it('says a custom choice is custom, so picking Ask before changes allows changes', () => {
+  const speech = {
+    ...access.tools[0],
+    name: 'text_to_speech',
+    title: 'Text to speech',
+    state: 'ask' as const,
+    beyond_sign_in: false,
+  };
+  const agent = {
+    ...access.tools[0],
+    name: 'create_agent',
+    title: 'Create agent',
+    state: 'off' as const,
+  };
+  const onAllow = vi.fn();
+  render(
+    <AccessSheet
+      open
+      name="Voice Lab"
+      access={{ ...access, preset: 'custom', tools: [speech, agent] }}
+      change
+      busy={false}
+      onAllow={onAllow}
+      onCancel={vi.fn()}
+    />,
+  );
+  const save = () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    return onAllow.mock.lastCall![0];
+  };
+  const custom = { text_to_speech: 'ask', create_agent: 'off' };
+  expect(screen.getByRole('radio', { name: /^Custom/ })).toBeChecked();
+  // Nothing changed, nothing more to sign in for.
+  expect(save()).toMatchObject({ preset: 'read_only', overrides: custom });
+  fireEvent.click(screen.getByRole('radio', { name: /^Ask before changes/ }));
+  expect(save()).toMatchObject({ preset: 'ask', overrides: {} });
+  fireEvent.click(screen.getByRole('radio', { name: /^Custom/ }));
+  expect(save()).toMatchObject({ overrides: custom });
+});
+
+it('shows a change that uses credits as one that asks the first time in each chat in Full access', () => {
+  const paid = {
+    ...access.tools[0],
+    name: 'create_voice',
+    title: 'Create voice',
+    effect: 'mutation' as const,
+    state: 'first' as const,
+    always_asks: false,
+    uses_credits: true,
+  };
+  render(
+    <AccessSheet
+      open
+      name="Voice Lab"
+      access={{ ...access, preset: 'custom', limited: false, tools: [paid] }}
+      change
+      busy={false}
+      onAllow={vi.fn()}
+      onCancel={vi.fn()}
+    />,
+  );
+  const choice = screen.getByRole('combobox', {
+    name: 'What Create voice may do',
+    hidden: true,
+  });
+  expect(choice).toHaveDisplayValue('Ask the first time in each chat');
+  expect(screen.getByText('Makes changes, uses credits')).toBeInTheDocument();
+});
+
+it('groups tools that use credits, and lets one the sign-in allowed ask the first time in each chat', () => {
+  const speech = {
+    ...access.tools[0],
+    name: 'text_to_speech',
+    title: 'Text to speech',
+    effect: 'spends' as const,
+    state: 'ask' as const,
+    beyond_sign_in: false,
+  };
+  render(
+    <AccessSheet
+      open
+      name="Voice Lab"
+      access={{ ...access, tools: [...access.tools, speech] }}
+      change={false}
+      busy={false}
+      onAllow={vi.fn()}
+      onCancel={vi.fn()}
+    />,
+  );
+  expect(screen.getAllByText('Uses credits')[0]).toBeVisible();
+  expect(screen.getByText(/You allowed it to use your credits/)).toBeVisible();
+  // So it never says that looking things up is all it does.
+  expect(screen.getByText(/^It looks things up, as you chose/)).toBeVisible();
+  const choice = screen.getByRole('combobox', {
+    name: 'What Text to speech may do',
+    hidden: true,
+  });
+  // What the sign-in covers can be picked; a change it doesn't cover still can't.
+  expect(
+    within(choice).getByRole('option', {
+      name: 'Ask the first time in each chat',
+      hidden: true,
+    }),
+  ).toBeEnabled();
+  expect(
+    screen.getByRole('option', { name: 'Ask first', hidden: true }),
+  ).toBeDisabled();
 });
