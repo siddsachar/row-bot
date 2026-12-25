@@ -115,7 +115,7 @@ def test_graph_stats_mermaid_vis_json_delete_all_and_consolidation(tmp_path, mon
     project = kg.save_entity("project", "Graph Project", "Project target.")
     kg.add_relation(alice_short["id"], project["id"], "works_on", source="test")
 
-    def fake_semantic(query, top_k=5, threshold=0.9):
+    def fake_semantic(query, top_k=5, threshold=0.9, accept=None):
         if "Alice Merge" in query:
             return [{**alice_long, "score": 0.99}, {**alice_short, "score": 0.99}]
         return []

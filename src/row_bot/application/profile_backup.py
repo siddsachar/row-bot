@@ -30,6 +30,7 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Iterable
 
 from row_bot import file_replace, kept_copies, profile_restore
+from row_bot.chat_file_delete import HELD
 from row_bot.profile_restore import SECRET_ENTRIES, SECRET_NAMES, is_outside, kept_in_place, outside_profile
 
 if TYPE_CHECKING:
@@ -48,6 +49,7 @@ _UPLOAD_STAGING = re.compile(r"upload_[a-z0-9_]{8}")
 # A running reply's text as it streams (live_content): rewritten every moment, and the finished message is
 # saved with the chat, so a backup never holds it (U11).
 _LIVE_PIECE = re.compile(r"live_[a-z0-9_]{8}")
+_REMOVAL = re.compile(r"[0-9a-f]{32}")
 # A video project's drawn scene clips, music and effects (video_projects.scene_cache): working renders,
 # keyed by what made them, that the next make draws again. The finished videos are in media.
 _SCENE_RENDERS = re.compile(r".+-scenes")
@@ -84,6 +86,13 @@ def _app_version() -> str:
     return __version__
 
 
+def _removed_from_vault(parts: tuple[str, ...]) -> bool:
+    """A removed document's copy in the wiki vault (``raw/.row-bot-retired/<removal>``): what the person asked to be
+    rid of never goes into a backup, as ``document_ingestion`` doesn't."""
+    return any(part == ".row-bot-retired" and _REMOVAL.fullmatch(parts[at + 1])
+               for at, part in enumerate(parts[:-1]))
+
+
 def _files(data_dir: Path, outside: dict) -> list[Path]:
     """Every file a backup holds, in a stable order."""
     chosen: list[Path] = []
@@ -108,11 +117,16 @@ def _files(data_dir: Path, outside: dict) -> list[Path]:
             # would outlive the 30 days.
             if relative.parts[0] in kept_copies.FOLDERS:
                 continue
+            # A chat's deleted files, kept ten minutes for Undo.
+            if relative.parts[0] == "media" and len(relative.parts) > 3 and relative.parts[2] == HELD:
+                continue
             if relative.parts[0] == "media" and (_UPLOAD_STAGING.fullmatch(path.name)
                                                  or _LIVE_PIECE.fullmatch(path.name)):
                 continue
             if (relative.parts[0] == "video-projects" and len(relative.parts) > 3
                     and _SCENE_RENDERS.fullmatch(relative.parts[2])):
+                continue
+            if _removed_from_vault(relative.parts):
                 continue
             chosen.append(path)
     return chosen

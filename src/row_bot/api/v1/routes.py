@@ -782,6 +782,7 @@ _STATUS.update(
             "wiki_conflict",
             "wiki_cancelled",
             "wiki_enumeration_incomplete",
+            "wiki_note_not_deleted",
         ),
         409,
     )
@@ -4992,6 +4993,15 @@ def create_router(
         result = await call(read_wiki_copies, validate=dispatch_validation(request, current))
         return await respond(request, dto.WikiCopies, result)
 
+    @router.delete("/settings/wiki/kept-notes/{note_id}")
+    async def wiki_kept_note_delete(note_id: str, request: Request) -> JSONResponse:
+        """Delete one file of the person's own notes from a deleted memory's article."""
+        current = await session(request, lane="mutation")
+        from row_bot.application.wiki_commands import delete_kept_note
+
+        result = await call(delete_kept_note, note_id, validate=dispatch_validation(request, current))
+        return await respond(request, dto.WikiKeptNoteDeleted, result)
+
     @router.get("/settings/wiki/articles")
     async def wiki_articles(
         request: Request, folder_grant: str, cursor: str | None = None, limit: int = 50
@@ -7203,6 +7213,69 @@ def create_router(
             raise ProtocolError("not_found", 404) from None
         return await respond(request, dto.OutputPage, page)
 
+    @router.post("/conversations/{conversation_id}/files/delete-plan")
+    async def chat_file_delete_plan(conversation_id: str, request: Request) -> JSONResponse:
+        """What Delete on one tile of the chat's Files takes, or what uses it: read before the person is asked."""
+        await session(request, lane="view")
+        body = await _body(request, dto.ChatFileRef, 1024)
+        await readable_conversation(conversation_id)
+        from row_bot.chat_file_delete import DeleteError, in_use, item
+
+        def plan() -> dict | None:
+            try:
+                found = item(body.ref, conversation_id)
+            except DeleteError:
+                return None
+            return {"title": found.title[:240], "parts": found.parts, "versions": found.versions,
+                    "size_bytes": found.size_bytes, "why": in_use(found)[:600]}
+
+        planned = await call(plan)
+        if planned is None:
+            raise ProtocolError("not_found", 404)
+        return await respond(request, dto.ChatFileDeletePlan, planned)
+
+    async def _file_delete_call(method: Callable, *args: Any) -> dict:
+        from row_bot.chat_file_delete import DeleteError
+
+        def run() -> dict:
+            try:
+                return {"item": method(*args), "why": ""}
+            except DeleteError as exc:
+                return {"item": None, "why": str(exc)[:600]}
+
+        return await call(run)
+
+    @router.post("/conversations/{conversation_id}/files/delete")
+    async def chat_file_delete(conversation_id: str, request: Request) -> JSONResponse:
+        """The person deletes one tile of the chat's Files: gone in ten minutes, Undo until then."""
+        await session(request, lane="mutation")
+        body = await _body(request, dto.ChatFileRef, 1024)
+        await readable_conversation(conversation_id)
+        from row_bot.chat_file_delete import delete
+
+        return await respond(request, dto.ChatFileDeleteResult,
+                             await _file_delete_call(delete, body.ref, conversation_id))
+
+    @router.get("/deleted-files/{hold_id}")
+    async def deleted_file(hold_id: str, request: Request) -> JSONResponse:
+        """What a step deleted, for its card: no item once it can't be undone any more."""
+        await session(request, lane="view")
+        from row_bot.chat_file_delete import find, undone
+
+        item = await call(find, hold_id[:32])
+        return await respond(request, dto.ChatFileDeleteResult, {
+            "item": item, "why": "", "back": item is None and await call(undone, hold_id[:32])})
+
+    @router.post("/conversations/{conversation_id}/files/undo-delete")
+    async def chat_file_undo_delete(conversation_id: str, request: Request) -> JSONResponse:
+        await session(request, lane="mutation")
+        body = await _body(request, dto.ChatFileUndo, 1024)
+        await readable_conversation(conversation_id)
+        from row_bot.chat_file_delete import undo
+
+        return await respond(request, dto.ChatFileDeleteResult,
+                             await _file_delete_call(undo, body.hold_id, conversation_id))
+
     @router.put("/media/tags")
     async def media_tags(request: Request) -> JSONResponse:
         await session(request, lane="mutation")
@@ -8456,10 +8529,16 @@ def create_router(
         status: str | None = None,
         cursor: str | None = None,
         limit: int = 50,
+        project: str = "",
     ) -> JSONResponse:
         await session(request)
-        from row_bot.knowledge_views import list_saved_documents
+        from row_bot.chat_projects import document_projects
+        from row_bot.knowledge_views import GENERAL, list_saved_documents
 
+        # As the memories learned from them: an archived project keeps its documents, so they aren't general. When
+        # the projects can't be read, the list can't be read either, rather than say a document is in none.
+        belongs = await call(document_projects) if project else {}
+        linked = [item for item, projects in belongs.items() if project == GENERAL or project in projects]
         page = asdict(
             await call(
                 list_saved_documents,
@@ -8467,6 +8546,8 @@ def create_router(
                 status=status,
                 cursor=cursor,
                 limit=limit,
+                project=project,
+                linked=linked,
             )
         )
         try:

@@ -14,22 +14,25 @@ import {
   windowWidth,
 } from './knowledge-test-data';
 
+vi.mock('./KnowledgeDocuments', () => import('./knowledge-documents-standin'));
+
 describe('on a phone', () => {
-  it('opens Documents from the ⋯ menu and from its empty state', async () => {
+  it('opens Documents beside Memories, and asks for them from its empty state', async () => {
     windowWidth(390);
     const user = userEvent.setup();
     const onDocuments = vi.fn();
     const { rerender } = render(
       <KnowledgeHome {...props({ snapshot: imported, onDocuments })} />,
     );
-    await user.click(screen.getByRole('button', { name: 'More' }));
-    await user.click(screen.getByRole('menuitem', { name: 'Documents' }));
-    expect(onDocuments).toHaveBeenCalledOnce();
+    await user.click(screen.getByRole('radio', { name: 'Documents' }));
+    expect(screen.getByText('The document list')).toBeVisible();
+    await user.click(screen.getByRole('radio', { name: 'Memories' }));
+    expect(screen.queryByText('The document list')).toBeNull();
 
     rerender(<KnowledgeHome {...props({ snapshot: empty, onDocuments })} />);
     expect(screen.getByText('No memories yet')).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Add documents' }));
-    expect(onDocuments).toHaveBeenCalledTimes(2);
+    expect(onDocuments).toHaveBeenCalledOnce();
   });
 
   it('lists memories to search, filter by type and delete; the graph, filters and Dream Cycle are not there', async () => {
@@ -73,9 +76,13 @@ describe('on a phone', () => {
     ).toEqual(['All', 'Preferences', 'Facts', 'People', 'Imported']);
     for (const name of ['Filters', 'Run Dream Cycle', 'Refresh knowledge'])
       expect(screen.queryByRole('button', { name })).toBeNull();
+    // Its views are Memories and Documents: no graph.
+    const views = screen.getByRole('radiogroup', { name: 'Knowledge view' });
     expect(
-      screen.queryByRole('radiogroup', { name: 'Knowledge view' }),
-    ).toBeNull();
+      within(views)
+        .getAllByRole('radio')
+        .map((view) => view.textContent),
+    ).toEqual(['Memories', 'Documents']);
     expect(screen.queryByRole('group', { name: 'Memory types' })).toBeNull();
     expect(screen.queryByRole('table')).toBeNull();
     expect(screen.queryByLabelText('Knowledge statistics')).toBeNull();
@@ -190,14 +197,14 @@ describe('a memory’s sheet on a phone', () => {
     const loadDetail = vi.fn(async () => ({
       ...detail('alpha'),
       revision: 'r1',
-      project_id: 'p1',
+      project_ids: ['p1', 'p2'],
       can_archive: true,
     }));
     const loadProvenance = vi.fn(async () => ({
       schema_version: 1 as const,
       entity_id: 'alpha',
       revision: 'r1',
-      project_id: 'p1',
+      project_ids: ['p1', 'p2'],
       message_index: null,
       changed_at: '',
       availability: 'available' as const,
@@ -223,13 +230,16 @@ describe('a memory’s sheet on a phone', () => {
           onEdit,
           onLifecycle,
           onOpenConversation: vi.fn(),
-          projectNames: { p1: 'Launch' },
+          projectNames: { p1: 'Launch', p2: 'Garden' },
         })}
       />,
     );
     await user.click(screen.getByRole('button', { name: /^Alpha project/ }));
     const sheet = await screen.findByRole('dialog', { name: 'Alpha project' });
     expect(onEdit).not.toHaveBeenCalled();
+    expect(
+      await within(sheet).findByText(/^Learned in Launch and Garden/),
+    ).toBeVisible();
     expect(
       await within(sheet).findByRole('button', {
         name: 'Open the chat “Planning Alpha”',
@@ -490,7 +500,7 @@ describe('Knowledge’s other parts on a phone', () => {
           snapshot: {
             ...populated,
             nodes: populated.nodes.map((node) =>
-              node.id === 'alpha' ? { ...node, project_id: 'p1' } : node,
+              node.id === 'alpha' ? { ...node, project_ids: ['p1'] } : node,
             ),
           },
         })}
@@ -574,6 +584,55 @@ describe('Knowledge’s other parts on a phone', () => {
     await user.click(screen.getByRole('radio', { name: /^Review/ }));
     expect(screen.getByText('Clean-up')).toBeVisible();
     expect(localStorage.getItem('row-bot.knowledge-view.v1')).toBe('activity');
+  });
+
+  it('says when it can’t read which projects some memories belong to', async () => {
+    windowWidth(390);
+    const user = userEvent.setup();
+    render(
+      <KnowledgeHome
+        {...props({
+          initialProject: 'p1',
+          projectNames: { p1: 'Launch', p2: 'Garden' },
+          loadDetail: vi.fn(async (id: string) => ({
+            ...detail(id),
+            project_ids: null,
+          })),
+          onLifecycle: vi.fn(async () => true),
+          snapshot: {
+            ...populated,
+            nodes: populated.nodes.map((node) => ({
+              ...node,
+              project_ids:
+                node.id === 'alpha' ? null : node.is_user ? [] : ['p1'],
+            })),
+          },
+        })}
+      />,
+    );
+    const words =
+      '1 memory left out: Row-Bot can’t read which projects it belongs to right now.';
+    expect(phoneRows()).toEqual(['Quiet preference']);
+    expect(screen.getByText(words)).toBeVisible();
+    // Garden may have one: "nothing yet" would be wrong.
+    await user.click(screen.getByRole('button', { name: 'Scope: Launch' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Garden' }));
+    expect(screen.getByText(words)).toBeVisible();
+    expect(screen.queryByText('Nothing learned in Garden yet.')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Show all' }));
+    expect(phoneRows()).toHaveLength(3);
+    expect(screen.queryByText(words)).toBeNull();
+    // Its own page says so too, and offers no move it couldn't make.
+    await user.click(screen.getByRole('button', { name: /^Alpha project/ }));
+    const sheet = await screen.findByRole('dialog', { name: 'Alpha project' });
+    expect(
+      await within(sheet).findByText(
+        /can’t read which projects this belongs to right now/,
+      ),
+    ).toBeVisible();
+    expect(
+      within(sheet).queryByRole('button', { name: 'Move to general memory' }),
+    ).toBeNull();
   });
 
   it('says a project a link asked for has no memories yet, with one tap to all of them', async () => {

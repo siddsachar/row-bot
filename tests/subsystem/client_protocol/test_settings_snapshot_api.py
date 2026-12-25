@@ -388,7 +388,7 @@ def test_older_copies_with_the_persons_notes_are_a_read_of_their_own_and_setting
     client, headers, data, _ = api
     wiki = data / "saved-vault" / "wiki"
     _write(wiki / ".row-bot-ownership.json", {"version": 1, "files": {}, "naming": 2})
-    article = '---\nid: "ada"\ntype: person\nsubject: "Ada"\nsource: live\n---\n\n# Ada\n\nKeeps the records.\n'
+    article = '---\nid: "c"\ntype: person\nsubject: "Ada"\nsource: live\n---\n\n# Ada\n\nKeeps the records.\n'
     links = "\n\n## Connections\n\n- knows → [[Bob]]\n"
     recovery = wiki / ".row-bot-recovery"
     for name, text in {"plain": article + links, "notes": article + links + "\n## My notes\n\nCall first.\n"}.items():
@@ -1394,6 +1394,37 @@ def test_a_rebuild_refused_by_the_search_model_says_why_and_how_to_fix_it(api, m
     assert body["status"] == "rejected"
     assert body["action_result"] == {"code": "failed", "message": "OpenAI refused the API key saved in Row-Bot.",
                                      "remediation": "Check it in Settings › Models, or save a new one."}
+
+
+def test_a_rebuild_with_no_documents_says_so_and_is_no_fault(api, monkeypatch):
+    from row_bot import documents
+
+    client, headers, _data, _ = api
+    monkeypatch.setattr(documents, "rebuild_vector_store_from_vault", lambda: 0)
+    request = {"settings_revision": client.get(BASE, headers=headers).json()["revision"], "page": "documents",
+               "field": "vectors.rebuild", "value": True}
+    body = _execute(client, headers, request, _review(client, headers, request), str(uuid4())).json()
+    assert body["status"] == "completed"
+    assert body["action_result"]["message"] == "There are no documents to index."
+
+
+def test_a_refused_rebuild_says_why_and_what_to_do(api, monkeypatch):
+    from row_bot import documents
+
+    client, headers, _data, _ = api
+
+    def refused():
+        raise documents.DocumentRebuildRefused(["Lease.pdf"])
+
+    monkeypatch.setattr(documents, "rebuild_vector_store_from_vault", refused)
+    request = {"settings_revision": client.get(BASE, headers=headers).json()["revision"], "page": "documents",
+               "field": "vectors.rebuild", "value": True}
+    body = _execute(client, headers, request, _review(client, headers, request), str(uuid4())).json()
+    assert body["status"] == "rejected"
+    assert body["action_result"] == {
+        "code": "failed",
+        "message": "Row-Bot has no readable copy of “Lease.pdf”, so search was left as it was.",
+        "remediation": "Remove it in Knowledge › Documents, then rebuild. If you still have the file, add it again."}
 
 
 def test_system_cua_override_is_reviewed_and_redacts_its_path(api, monkeypatch):

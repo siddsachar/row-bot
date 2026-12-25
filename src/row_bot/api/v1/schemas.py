@@ -695,10 +695,12 @@ class DocumentSummary(WireModel):
     truncated: bool
     searchability: Literal["unknown"]
     error_code: str | None = Field(default=None, max_length=64, pattern=r"^[a-z0-9_]+$")
-    # The open projects that use it (5.6 Projects P4), at most 20.
-    projects: list[DocumentProject] = Field(default_factory=list, max_length=20)
+    # The open projects that use it (5.6 Projects P4).
+    projects: list[DocumentProject] = Field(default_factory=list, max_length=10000)
     # A reviewed upload waiting, paused, for the person to start reading it (5.6 Projects P4).
     waiting: bool = False
+    # The upload it came in, so Knowledge › Documents can read it again from its row (C1).
+    batch_id: OpaqueId | None = None
 
 
 class EntitySummaryPage(WireModel):
@@ -761,8 +763,8 @@ class KnowledgeEntityDetail(WireModel):
     can_resolve: bool
     # The app an imported memory came from ("ChatGPT"); empty for any other source.
     source_label: str = Field(max_length=128)
-    # The project whose chats taught it; empty for general memory.
-    project_id: str = Field(default="", pattern=r"^[A-Za-z0-9_-]{0,128}$")
+    # The projects whose chats or documents taught it; empty for general memory, null while they can't be read.
+    project_ids: list[OpaqueId] | None = Field(default_factory=list, max_length=10000)
 
 
 class KnowledgeRecallCandidate(WireModel):
@@ -812,7 +814,7 @@ class KnowledgeMemoryProvenance(WireModel):
     message_index: int | None = Field(ge=0, le=2147483647)
     document: KnowledgeMemoryDocument | None
     app_label: str = Field(max_length=128)
-    project_id: str = Field(pattern=r"^[A-Za-z0-9_-]{0,128}$")
+    project_ids: list[OpaqueId] | None = Field(max_length=10000)
     learned_at: str = Field(max_length=128)
     changed_at: str = Field(max_length=128)
     recall_count: int | None = Field(ge=0, le=9007199254740991)
@@ -1310,9 +1312,31 @@ class WikiOlderCopies(WireModel):
     items: list[WikiOlderCopy] = Field(max_length=50)
 
 
+class WikiKeptNote(WireModel):
+    """A file with a person's own notes from a deleted memory's article. ``whole``: the memory's text is in it too,
+    because Row-Bot couldn't tell the two apart."""
+
+    id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    name: str = Field(max_length=256)
+    folder: str = Field(max_length=512)
+    file: str = Field(max_length=256)
+    whole: bool
+
+
+class WikiKeptNotes(WireModel):
+    count: int = Field(ge=1)
+    items: list[WikiKeptNote] = Field(max_length=50)
+
+
+class WikiKeptNoteDeleted(WireModel):
+    id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    status: Literal["deleted"]
+
+
 class WikiCopies(WireModel):
     schema_version: Literal[1]
     older: WikiOlderCopies | None = None
+    notes: WikiKeptNotes | None = None
 
 
 class WikiSettingsSnapshot(WireModel):
@@ -2151,8 +2175,14 @@ class SubscriptionProbeStatus(WireModel):
     operation: SubscriptionProbeState | None
 
 
+# The list's id for a document from before 4.6.0 is its name's hash.
 DocumentTarget = Annotated[
-    str, StringConstraints(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
+    str,
+    StringConstraints(
+        min_length=1,
+        max_length=128,
+        pattern=r"^(?:[A-Za-z0-9_-]+|legacy:[0-9a-f]{64})$",
+    ),
 ]
 
 
@@ -2165,6 +2195,8 @@ class DocumentRemovalReview(WireModel):
     document_id: DocumentTarget | None
     source_revision: str = Field(pattern=r"^[0-9a-f]{64}$")
     source_count: int = Field(ge=0, le=9007199254740991)
+    # How many of them Row-Bot knows only by name (from before 4.6.0): it never deletes their vault copies.
+    by_name_count: int = Field(default=0, ge=0, le=9007199254740991)
     retains_copies: Literal[True]
     review_id: str = Field(min_length=1, max_length=128)
     source_command_id: UUID | None = None
@@ -2215,6 +2247,8 @@ class DocumentRemovalOutcome(WireModel):
     retained_kinds: list[
         Literal[
             "raw_copy",
+            "unverified_raw_copy",
+            "shared_raw_copy",
             "document_source",
             "document_index",
             "legacy_index",
@@ -2223,7 +2257,7 @@ class DocumentRemovalOutcome(WireModel):
             "interrupted_source_copies",
             "legacy_index_created_after_request",
         ]
-    ] = Field(max_length=8)
+    ] = Field(max_length=10)
     stages: list[DocumentRemovalStage] = Field(max_length=10)
     stage_counts: DocumentRemovalStageCounts
     failure_codes: list[Annotated[str, StringConstraints(max_length=64)]] = Field(
@@ -2458,8 +2492,8 @@ class KnowledgeGraphNode(WireModel):
     tier: Literal["core", "semantic", "episodic", "resource"]
     # The app an imported memory came from ("ChatGPT"); empty for any other source.
     source_label: str = Field(max_length=128)
-    # The project whose chats taught it; empty for general memory.
-    project_id: str = Field(default="", pattern=r"^[A-Za-z0-9_-]{0,128}$")
+    # The projects whose chats or documents taught it; empty for general memory, null while they can't be read.
+    project_ids: list[OpaqueId] | None = Field(default_factory=list, max_length=10000)
 
 
 class KnowledgeGraphEdge(WireModel):
@@ -3564,6 +3598,24 @@ class KnowledgeMaintenanceRequest(WireModel):
     source: KnowledgeForgetSource | None = None
 
 
+class KnowledgeVaultLeaves(WireModel):
+    """What of the wiki vault stays when the reviewed memories go, by name: a person's own notes (in ``folder``),
+    articles with edits no sync took, those with a copy whose text can't be told apart, and vault folders that
+    aren't connected (``away``). ``synced`` names memories with a section a sync may have taken from the vault: it
+    goes with them."""
+    folder: str = Field(max_length=64)
+    notes: list[Annotated[str, StringConstraints(max_length=512)]] = Field(max_length=5)
+    unsynced: list[Annotated[str, StringConstraints(max_length=512)]] = Field(max_length=5)
+    whole: list[Annotated[str, StringConstraints(max_length=512)]] = Field(max_length=5)
+    away: list[Annotated[str, StringConstraints(max_length=512)]] = Field(max_length=5)
+    synced: list[Annotated[str, StringConstraints(max_length=512)]] = Field(max_length=5)
+    notes_count: int = Field(ge=0, le=9007199254740991)
+    unsynced_count: int = Field(ge=0, le=9007199254740991)
+    whole_count: int = Field(ge=0, le=9007199254740991)
+    away_count: int = Field(ge=0, le=9007199254740991)
+    synced_count: int = Field(ge=0, le=9007199254740991)
+
+
 class KnowledgeMaintenanceReview(WireModel):
     schema_version: Literal[1]
     action: KnowledgeMaintenanceAction
@@ -3576,6 +3628,7 @@ class KnowledgeMaintenanceReview(WireModel):
     kept_elsewhere_count: int = Field(default=0, ge=0, le=9007199254740991)
     unrecorded_count: int = Field(default=0, ge=0, le=9007199254740991)
     subjects: list[Annotated[str, StringConstraints(max_length=256)]] = Field(default_factory=list, max_length=5)
+    vault: KnowledgeVaultLeaves | None = None
     side_effects: list[
         Literal[
             "entities",
@@ -3993,7 +4046,8 @@ class WikiArticleLeft(WireModel):
 
     title: str = Field(max_length=256)
     reason: Literal[
-        "unreadable", "title", "details", "connection", "both_changed", "changed_meanwhile", "failed"
+        "unreadable", "title", "details", "connection", "both_changed", "changed_meanwhile",
+        "forgotten", "failed"
     ]
 
 
@@ -6979,7 +7033,8 @@ class RecordingView(WireModel):
     # Every part together.
     size_bytes: int | None = Field(ge=0)
     # Why there is no video: not saved, too large for the chat, or nothing was recorded.
-    problem: Literal["", "not_saved", "too_large", "nothing_recorded"]
+    # deleted: the person deleted its video.
+    problem: Literal["", "not_saved", "too_large", "nothing_recorded", "deleted"]
 
 
 class RecordingPage(WireModel):
@@ -7929,7 +7984,9 @@ class MediaItem(WireModel):
     name: str = Field(min_length=1, max_length=240)
     kind: Literal["image", "video", "audio"]
     mime_type: str = Field(max_length=64)
+    # Every part together, for a long recording saved in several files.
     size: int = Field(ge=1)
+    parts: int = Field(default=1, ge=1, le=1001)
     added_at: str = Field(max_length=40)
     conversation_id: str = Field(min_length=1, max_length=256)
     conversation_title: str = Field(default="", max_length=256)
@@ -7978,6 +8035,8 @@ class OutputView(OutputVersionView):
     version_count: int = Field(ge=1)
     working_count: int = Field(ge=0)
     updated_at: str = Field(max_length=40)
+    # A long recording's later parts, in order, after its first (``ref``); ``size`` is every part together.
+    later_parts: list[str] = Field(default_factory=list, max_length=1000)
     tags: list[MediaTag] = Field(default_factory=list, max_length=12)
 
 
@@ -7988,9 +8047,51 @@ class OutputCounts(WireModel):
     working: int = Field(ge=0)
 
 
+ChatFileHoldId = Annotated[str, StringConstraints(pattern=r"^del-[0-9a-f]{12}$")]
+
+
+class ChatFileRef(WireModel):
+    ref: str = Field(min_length=3, max_length=300)
+
+
+class ChatFileDeletePlan(WireModel):
+    """What deleting one tile of a chat's Files takes, or why it can't be deleted now (``why``: what uses it)."""
+    title: str = Field(min_length=1, max_length=240)
+    parts: int = Field(ge=1)
+    versions: int = Field(ge=1)
+    size_bytes: int = Field(ge=0)
+    why: str = Field(default="", max_length=600)
+
+
+class DeletedChatFile(WireModel):
+    """Something deleted from a chat's Files that Undo can still bring back, for this many more seconds."""
+    hold_id: ChatFileHoldId
+    conversation_id: str = Field(min_length=1, max_length=256)
+    title: str = Field(min_length=1, max_length=240)
+    kind: Literal["video", "image", "audio", "document", "file"]
+    parts: int = Field(ge=1)
+    versions: int = Field(ge=1)
+    size_bytes: int = Field(ge=0)
+    seconds_left: int = Field(ge=0, le=600)
+
+
+class ChatFileUndo(WireModel):
+    hold_id: ChatFileHoldId
+
+
+class ChatFileDeleteResult(WireModel):
+    """What a delete or its Undo did: the item, or None and why it wasn't done, in words."""
+    item: DeletedChatFile | None
+    why: str = Field(default="", max_length=600)
+    # A deleted file a step's card asks about: Undo brought it back, and it is still there.
+    back: bool = False
+
+
 class OutputPage(WireModel):
     """A chat's outputs, or every chat's (Library › Media, the phone's Files): newest first."""
     items: list[OutputView] = Field(max_length=500)
+    # One chat's: what was deleted from it and can still be undone, newest first.
+    deleted: list[DeletedChatFile] = Field(default_factory=list, max_length=200)
     counts: OutputCounts | None = None
     # The page after this one (pass it as ``before``); None on the last page.
     next: str | None = Field(default=None, max_length=64)
@@ -11578,6 +11679,8 @@ class TraceSpecialization(WireModel):
         "computer_use_setup",
         # A memory a save_memory step saved (G1): the Remembered chip, with Edit and (for a new one) Undo.
         "memory_saved",
+        # Something a media_delete step deleted from a chat's Files: its card offers Undo while it still works.
+        "file_deleted",
     ]
     skill_id: str = Field(default="", max_length=180)
     display_name: str = Field(default="", max_length=180)
@@ -11631,6 +11734,8 @@ class TraceSpecialization(WireModel):
     # Redo send the step's result message id; only "added" can be undone.
     memory_id: str = Field(default="", max_length=128, pattern=r"^[A-Za-z0-9_-]{0,128}$")
     memory_action: Literal["", "added", "updated", "replaced", "unchanged"] = ""
+    # file_deleted: what was deleted (its title in display_name), re-read by this id until it's gone for good.
+    hold_id: str = Field(default="", max_length=16, pattern=r"^(del-[0-9a-f]{12})?$")
 
 
 class TranscriptTraceItem(WireModel):

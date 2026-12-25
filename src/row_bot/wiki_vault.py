@@ -18,7 +18,8 @@ Vault structure::
     │   ├── project/
     │   └── index.md           ← master index of all entities
     ├── conversations/         ← optional conversation exports
-    └── raw/                   ← user-uploaded files for ingestion
+    ├── raw/                   ← user-uploaded files for ingestion
+    └── Kept notes/            ← what a person wrote in articles of memories deleted since
 
 Settings are stored in ``~/.row-bot/wiki_config.json``.
 """
@@ -31,10 +32,13 @@ import logging
 import os
 import pathlib
 import re
+import sqlite3
 import threading
 import time
 import uuid
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
+from contextlib import contextmanager, suppress
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
@@ -116,7 +120,8 @@ def configure_vault(*, enabled: bool, vault_path: pathlib.Path, expected_revisio
     with _export_lock:
         validate()
         return update_saved_model_settings(
-            lambda raw: {**raw, "enabled": enabled, "vault_path": str(vault_path), "wiki_command": proof},
+            lambda raw: {**_moving_to(raw, str(vault_path)), "enabled": enabled, "vault_path": str(vault_path),
+                         "wiki_command": proof},
             path=_CONFIG_PATH, expected_revision=expected_revision, validate=validate)
 
 
@@ -136,17 +141,155 @@ def set_enabled(enabled: bool) -> None:
             _ensure_vault_dirs()
 
 
+# A vault folder used before, while its copies are cleaned up.
+_working_in: ContextVar[pathlib.Path | None] = ContextVar("wiki_vault_working_in", default=None)
+
+
 def get_vault_path() -> pathlib.Path:
     """Return the configured vault root as a Path."""
-    return pathlib.Path(_load_config()["vault_path"])
+    return _working_in.get() or pathlib.Path(_load_config()["vault_path"])
+
+
+def _moving_to(cfg: dict[str, Any], new: str) -> dict[str, Any]:
+    """The settings with the folder the vault leaves remembered: what Row-Bot wrote there stays its to clean up."""
+    old = str(cfg.get("vault_path") or _DEFAULT_CONFIG["vault_path"])
+    known = [path for path in cfg.get("past_vaults") or [] if isinstance(path, str)]
+    if (pathlib.Path(old) / "wiki" / ".row-bot-ownership.json").is_file():
+        known.append(old)
+    moved = os.path.normcase(new)
+    past = list({os.path.normcase(path): path for path in known if os.path.normcase(path) != moved}.values())
+    return {**cfg, "past_vaults": past} if past or "past_vaults" in cfg else cfg
+
+
+def _vaults_known() -> list[pathlib.Path]:
+    """The vault, on or off, then the folders used before."""
+    cfg = _load_config()
+    past = [str(under_present_name(path, _CONFIG_PATH.parent)) for path in cfg.get("past_vaults") or []
+            if isinstance(path, str) and path]
+    return list({os.path.normcase(path): pathlib.Path(path) for path in (cfg["vault_path"], *past)}.values())
+
+
+def _vaults_written() -> list[pathlib.Path]:
+    """Those that are there and have files Row-Bot wrote."""
+    return [folder for folder in _vaults_known() if (folder / "wiki" / ".row-bot-ownership.json").is_file()]
+
+
+def _vaults_away() -> list[pathlib.Path]:
+    """Folders Row-Bot wrote to that aren't there now, or are empty, as an unmounted drive's is. The default one was
+    never written unless it was seen."""
+    default, seen = os.path.normcase(str(_DEFAULT_CONFIG["vault_path"])), _vaults_seen()
+    return [folder for folder in _vaults_known()
+            if (not folder.is_dir() and os.path.normcase(str(folder)) != default)
+            or str(folder) in seen and not (folder / "wiki" / ".row-bot-ownership.json").is_file()]
+
+
+def _away_with_copies() -> list[str]:
+    """The names of folders that aren't there now and may still hold deleted memories' text. One whose drive is
+    missing may; one gone from a drive that is there was moved or deleted, and is named for 30 days."""
+    recent, seen = time.time() - RECOVERY_KEEP_DAYS * 86400, _vaults_seen()
+    return list(dict.fromkeys(folder.name or str(folder) for folder in _vaults_away()
+                              if folder.is_dir() or not folder.parent.is_dir() or seen.get(str(folder), 0) > recent))
+
+
+def _vaults_seen() -> dict[str, float]:
+    """When Row-Bot last found each folder it wrote to. Kept apart from the settings: a Settings page open
+    meanwhile would find those changed."""
+    try:
+        seen = json.loads(_CONFIG_PATH.with_name("wiki_vaults_seen.json").read_text(encoding="utf-8"))
+        return {str(folder): float(at) for folder, at in seen.items()}
+    except (OSError, ValueError, TypeError, AttributeError):
+        return {}
+
+
+def _note_vaults_seen() -> None:
+    """Once a day at most, for each folder that is there."""
+    from row_bot.providers.config import write_provider_metadata
+    seen, now = _vaults_seen(), time.time()
+    new = {str(folder): now for folder in _vaults_written() if not 0 <= now - seen.get(str(folder), 0) < 86400}
+    if new:
+        try:
+            write_provider_metadata(_CONFIG_PATH.with_name("wiki_vaults_seen.json"), {**seen, **new})
+        except OSError:
+            logger.debug("When the vault folders were last there wasn't written down", exc_info=True)
+
+
+def _owe_deletion(folders: Iterable[pathlib.Path], entity: dict) -> None:
+    """Remember a deleted memory for folders that aren't there now (an unplugged drive): its article goes when they
+    are back."""
+    from row_bot.providers.config import provider_config_transaction
+    with provider_config_transaction(_CONFIG_PATH):
+        cfg = _load_config()
+        owed = dict(cfg.get("owed_deletions") or {})
+        for folder in folders:
+            owed[str(folder)] = {**(owed.get(str(folder)) or {}), str(entity["id"]): _entity_type(entity)}
+        _save_config({**cfg, "owed_deletions": owed})
+
+
+def _owe_copies(folders: Iterable[pathlib.Path], identifiers: Collection[str]) -> None:
+    """Remember copies the person had deleted today, for folders that aren't there now: they go when those are back."""
+    from row_bot.providers.config import provider_config_transaction
+    with provider_config_transaction(_CONFIG_PATH):
+        cfg = _load_config()
+        owed = dict(cfg.get("owed_copies") or {})
+        new = {**owed, **{str(folder): sorted({*(owed.get(str(folder)) or []), *identifiers}) for folder in folders}}
+        if new != owed:
+            _save_config({**cfg, "owed_copies": new})
+
+
+def _settle_copies() -> None:
+    """Delete the copies owed to folders that are back; one that still can't be deleted stays owed."""
+    from row_bot.providers.config import provider_config_transaction
+    for folder in _vaults_written():
+        waiting = set((_load_config().get("owed_copies") or {}).get(str(folder)) or [])
+        if not waiting or _delete_copies_in(folder, waiting)[2]:
+            continue
+        with provider_config_transaction(_CONFIG_PATH):
+            cfg = _load_config()
+            left = dict(cfg.get("owed_copies") or {})
+            now = sorted(set(left.pop(str(folder), None) or []) - waiting)
+            _save_config({**cfg, "owed_copies": {**left, **({str(folder): now} if now else {})}})
+
+
+def _settle_deletions() -> None:
+    """Take back the articles of memories deleted while their folder wasn't there. Undone deletions are left alone."""
+    from row_bot.providers.config import provider_config_transaction
+    owed = _load_config().get("owed_deletions") or {}
+    for folder in _vaults_written():
+        waiting = owed.get(str(folder))
+        if not waiting:
+            continue
+        with _export_lock, _in_vault(folder):
+            gone = [{"id": identifier, "entity_type": kind} for identifier, kind in waiting.items()
+                    if identifier not in _saved_ids()]
+            for entity in gone:
+                _retire_deleted(_read_manifest(), str(entity["id"]))
+        drop_from_indexes()
+        with provider_config_transaction(_CONFIG_PATH):
+            cfg = _load_config()
+            left = dict(cfg.get("owed_deletions") or {})
+            now = {name: kind for name, kind in (left.pop(str(folder), None) or {}).items() if name not in waiting}
+            _save_config({**cfg, "owed_deletions": {**left, **({str(folder): now} if now else {})}})
+
+
+@contextmanager
+def _in_vault(folder: pathlib.Path) -> Iterator[None]:
+    if folder == get_vault_path():
+        yield
+        return
+    token = _working_in.set(folder)
+    try:
+        yield
+    finally:
+        _working_in.reset(token)
 
 
 def set_vault_path(path: str) -> None:
     """Change the vault root directory."""
     from row_bot.providers.config import provider_config_transaction
     with _export_lock, provider_config_transaction(_CONFIG_PATH):
-        cfg = _load_config()
-        cfg["vault_path"] = str(pathlib.Path(path).resolve())
+        new = str(pathlib.Path(path).resolve())
+        cfg = _moving_to(_load_config(), new)
+        cfg["vault_path"] = new
         _save_config(cfg)
         if cfg.get("enabled"):
             _ensure_vault_dirs()
@@ -232,10 +375,11 @@ def _article_relative(entity: dict, manifest: dict, claimed: set[str] | None = N
 def _article_names(manifest: dict) -> dict[str, str]:
     """Entity ID → the file name (without ``.md``) of its managed article, for links.
 
-    A readable name wins over an old hashed one kept for review.
+    A readable name wins over an old hashed one kept for review, and the newest over one an unsynced edit keeps.
     """
     names: dict[str, str] = {}
-    for relative, entry in sorted(manifest["files"].items(), key=lambda item: not _HASHED_NAME.search(item[0])):
+    for relative, entry in sorted(manifest["files"].items(), key=lambda item: (
+            not _HASHED_NAME.search(item[0]), str(item[1].get("source_updated_at") or ""))):
         if entry.get("entity_id") and entry.get("managed") is not False and relative.endswith(".md"):
             names[entry["entity_id"]] = relative.rpartition("/")[2][:-3]
     return names
@@ -367,8 +511,8 @@ def _stage(content: str, entity: dict | None = None, *, existing: dict | None = 
            wrote: dict | None = None, own: wiki_notes.OwnText | None = None) -> dict:
     """Retain candidates privately until a complete publication is ready.
 
-    *wrote* records Row-Bot's own lines and *own* the person's text among them. A candidate without any is named
-    by its hash, so the clean-up can tell that nobody wrote in it since.
+    *wrote* records Row-Bot's own lines and *own* the person's text among them. A candidate is named by its hash, so
+    the clean-up can tell that nobody wrote in it since; ``own-`` before it says it carries such text.
     """
     data = content.encode("utf-8")
     content_hash = _digest(data)
@@ -380,7 +524,7 @@ def _stage(content: str, entity: dict | None = None, *, existing: dict | None = 
     if not reusable:
         if validate is not None:
             validate()
-        name = uuid.uuid4().hex if own else f"{content_hash[:16]}-{uuid.uuid4().hex[:16]}"
+        name = f"{'own-' if own else ''}{content_hash[:16]}-{uuid.uuid4().hex[:16]}"
         relative = f".row-bot-recovery/{name}.candidate"
         path = _wiki_path(relative)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -422,11 +566,15 @@ def _row_bot_only(path: pathlib.Path, entry: dict) -> bool:
         return False
 
 
-def _retain_existing(path: pathlib.Path, entry: dict, *, validate: Callable[[], None] | None = None) -> bool:
+def _retain_existing(path: pathlib.Path, entry: dict, *, validate: Callable[[], None] | None = None,
+                     carried: bool = False, aside: list[pathlib.Path] | None = None) -> bool:
     """Move the current name into recovery before inspecting or replacing it.
 
     Even an external atomic replacement racing this rename is retained. Restoring
     an unexpected version never overwrites a newly created external file.
+
+    The note beside a copy says whose text it holds: ``own`` is the person's, and *carried* that an article that
+    takes this one's place has it. *aside* collects the copies made.
     """
     if validate is not None:
         validate()
@@ -436,23 +584,33 @@ def _retain_existing(path: pathlib.Path, entry: dict, *, validate: Callable[[], 
     backup.with_suffix(".json").write_text(json.dumps({
         "original": path.relative_to(get_vault_path() / "wiki").as_posix(),
         "expected_hash": expected, "retained": backup.name, "row_bot_only": _row_bot_only(path, entry),
+        "carried": carried, **({"entity_id": entry["entity_id"]} if entry.get("entity_id") else {}),
+        **({"own": entry.get("own") or {}} if "wrote" in entry else {}),
     }), encoding="utf-8")
     if validate is not None:
         validate()
     os.rename(path, backup)
     if _digest(backup.read_bytes()) == expected:
+        if aside is not None:
+            aside.append(backup)
         return True
     try:
         if validate is not None:
             validate()
         os.link(backup, path, follow_symlinks=False)
     except FileExistsError:
-        pass
+        return False
+    # The edited article is back under its own name. A second name for it would keep its text after the person
+    # deletes the article.
+    backup.unlink()
+    backup.with_suffix(".json").unlink()
     return False
 
 
-def _publish(manifest: dict, staged: dict[str, dict], *, validate: Callable[[], None] | None = None) -> tuple[int, list[str]]:
-    """Publish a prepared batch; retain both versions on conflicts or interruption."""
+def _publish(manifest: dict, staged: dict[str, dict], *, validate: Callable[[], None] | None = None,
+             aside: list[pathlib.Path] | None = None) -> tuple[int, list[str]]:
+    """Publish a prepared batch; retain both versions on conflicts or interruption. *aside* collects the copies made
+    of what was replaced."""
     strict = {"validate":validate} if validate is not None else {}
     manifest["pending"] = staged
     _write_manifest(manifest, **strict)
@@ -467,9 +625,11 @@ def _publish(manifest: dict, staged: dict[str, dict], *, validate: Callable[[], 
         if target.exists():
             if old is not None and old.get("managed") is not False and old["hash"] == entry["hash"] and _digest(target.read_bytes()) == entry["hash"]:
                 manifest["files"][relative] = entry
+                _notes_are_back(manifest, entry)
                 published += 1
                 continue
-            if old is None or old.get("managed") is False or not _retain_existing(target, old, **strict):
+            if old is None or old.get("managed") is False or not _retain_existing(
+                    target, old, carried=old.get("entity_id") == entry.get("entity_id"), aside=aside, **strict):
                 conflicts.append(relative)
                 continue
         # link is atomic no-replace; an external creator wins the name.
@@ -481,6 +641,7 @@ def _publish(manifest: dict, staged: dict[str, dict], *, validate: Callable[[], 
             conflicts.append(relative)
             continue
         manifest["files"][relative] = entry
+        _notes_are_back(manifest, entry)
         published += 1
     manifest.pop("pending", None)
     previous_conflicts = manifest.get("conflicts", {})
@@ -501,13 +662,16 @@ def _prune_now_and_then(manifest: dict) -> None:
     if _last_prune and time.monotonic() - _last_prune < 86400:
         return
     _last_prune = time.monotonic()
+    _note_vaults_seen()
     try:
         prune_recovery_copies(manifest=manifest)
     except (OSError, ValueError):
         logger.debug("Recovery copies were not pruned", exc_info=True)
 
 
-def _retire(manifest: dict, relatives: set[str], *, validate: Callable[[], None] | None = None) -> int:
+def _retire(manifest: dict, relatives: set[str], *, validate: Callable[[], None] | None = None,
+            carried: Collection[str] = (), aside: list[pathlib.Path] | None = None) -> int:
+    """Put articles aside; *carried* names the memories whose own text another article has now."""
     removed = 0
     for relative in relatives:
         if validate is not None:
@@ -518,7 +682,8 @@ def _retire(manifest: dict, relatives: set[str], *, validate: Callable[[], None]
         path = _wiki_path(relative)
         if not path.exists():
             manifest["files"].pop(relative)
-        elif _retain_existing(path, entry, **({"validate": validate} if validate is not None else {})):
+        elif _retain_existing(path, entry, carried=entry.get("entity_id") in carried, aside=aside,
+                              **({"validate": validate} if validate is not None else {})):
             manifest["files"].pop(relative)
             removed += 1
     if validate is not None:
@@ -628,7 +793,7 @@ def _render_article(entity: dict, names: dict[str, str], own: wiki_notes.OwnText
                 parts += [note, ""]
 
     theirs = {name for name, _block in wiki_notes.detail_blocks(own.details)}
-    wrote = wiki_notes.record(details.removeprefix("---\n").removesuffix("\n---"), links)
+    wrote = wiki_notes.record(details.removeprefix("---\n").removesuffix("\n---"), links, desc)
     wrote["details"] = {name: mark for name, mark in wrote["details"].items() if name not in theirs}
     return "\n".join(parts) + "\n", wrote
 
@@ -642,9 +807,11 @@ def _articles_of(manifest: dict) -> dict[str, list[tuple[str, dict]]]:
     return found
 
 
-def _own_text(entity: dict, articles: Iterable[tuple[str, dict]], names: dict[str, str]) -> wiki_notes.OwnText:
-    """The person's text an export of *entity* has to carry over from its *articles*."""
-    own = wiki_notes.OwnText()
+def _own_text(entity: dict, manifest: dict, articles: Iterable[tuple[str, dict]],
+              names: dict[str, str]) -> wiki_notes.OwnText:
+    """The person's text an export of *entity* has to carry over from its *articles*, or from the notes set aside
+    when it was forgotten: an Undo brings it back."""
+    own = wiki_notes.OwnText.load((_set_aside(manifest).get(str(entity["id"])) or {}).get("own"))
     for relative, entry in articles:
         if "wrote" in entry:
             own = own.join(wiki_notes.OwnText.load(entry.get("own")))
@@ -669,7 +836,7 @@ def _read_own_text(text: str, entity: dict, entry: dict, names: dict[str, str], 
     return wiki_notes.read(
         text, subjects=[str(name) for name in (parsed.get("subject"), entity.get("subject"), entry.get("subject")) if name],
         description=str(entity.get("description") or ""), links=wrote["links"], details=wrote.get("details"),
-        saved=get_properties(entity), known=wiki_notes.OwnText.load(entry.get("own")), strict=strict)
+        lines=wrote.get("lines"), saved=get_properties(entity), known=wiki_notes.OwnText.load(entry.get("own")), strict=strict)
 
 
 def _wrote_before(text: str, entity: dict, names: dict[str, str]) -> dict:
@@ -713,20 +880,24 @@ def _render_type_index(entity_type: str, entities: list[dict], names: dict[str, 
             sparse_entities.append(e)
 
     if full_entities:
-        for e in full_entities:
-            lines.append(f"- {_wiki_link(e['id'], e.get('subject', '?'), names)}")
+        lines += [_list_item(e, names) for e in full_entities]
         lines.append("")
 
     if sparse_entities:
         lines.append("## Quick Notes")
         lines.append("")
-        for e in sparse_entities:
-            subj = e.get("subject", "?")
-            desc = (e.get("description", "") or "").strip()
-            lines.append(f"- **{subj}**: {desc}" if desc else f"- **{subj}**")
+        lines += [_list_item(e, names) for e in sparse_entities]
         lines.append("")
 
     return "\n".join(lines) + "\n"
+
+
+def _list_item(entity: dict, names: dict[str, str]) -> str:
+    """A memory in its kind's list: a link to its article, or a short one's whole text."""
+    subject, description = entity.get("subject", "?"), entity.get("description", "") or ""
+    if len(description) >= _MIN_CONTENT_LENGTH:
+        return f"- {_wiki_link(entity['id'], subject, names)}"
+    return f"- **{subject}**: {description.strip()}" if description.strip() else f"- **{subject}**"
 
 
 def _render_master_index(all_entities: list[dict]) -> str:
@@ -808,7 +979,7 @@ def _export_entity_projection(entity: dict, *, rollups: dict[str, tuple[str, str
     revision = _source_revision(entity)
     manifest = _manifest_for_write(**strict)
     names = _article_names(manifest)
-    own = _own_text(entity, _articles_of(manifest).get(str(entity["id"]), ()), names)
+    own = _own_text(entity, manifest, _articles_of(manifest).get(str(entity["id"]), ()), names)
     # A person's own text keeps the article, however short the memory gets.
     sparse = len(entity.get("description", "") or "") < _MIN_CONTENT_LENGTH and not own
     path = relative = None
@@ -834,7 +1005,7 @@ def _export_entity_projection(entity: dict, *, rollups: dict[str, tuple[str, str
         obsolete = {name for name, item in manifest["files"].items()
                     if name != relative and item.get("entity_id") == str(entity["id"])}
     if obsolete:
-        _retire(manifest, obsolete, **strict)
+        _retire(manifest, obsolete, carried={str(entity["id"])}, **strict)
     # Explicitly unmanaged imports stay preserved; edited generated articles
     # still owned by this projection require review and cannot be acknowledged.
     unresolved = any(name in manifest["files"] and manifest["files"][name].get("managed") is not False
@@ -864,7 +1035,9 @@ def export_entity_projection(entity: dict) -> WikiProjectionOutcome:
             current = conn.execute("SELECT * FROM entities WHERE id=?", (entity.get("id"),)).fetchone()
             if current is None or dict(current) != entity:
                 return WikiProjectionOutcome(False, "stale", None, revision)
-            return _export_entity_projection(entity)
+            outcome = _export_entity_projection(entity)
+            _refresh_stale_lists()
+            return outcome
         finally:
             conn.close()
 
@@ -911,6 +1084,8 @@ def export_entities_projection(entities: Iterable[dict], *,
                 else:
                     outcome = _export_entity_projection(entity, rollups=rollups, **({"validate":validate} if validate is not None else {}))
                 outcomes.append(outcome)
+            if enabled and outcomes:
+                _refresh_stale_lists(**({"validate": validate} if validate is not None else {}))
             return outcomes
         finally:
             conn.close()
@@ -921,77 +1096,831 @@ def export_entity(entity: dict) -> pathlib.Path | None:
     if not is_enabled():
         return None
     with _export_lock:
-        return _export_entity_projection(entity).path
+        path = _export_entity_projection(entity).path
+        _refresh_stale_lists()
+        return path
 
 
 def delete_entity_md(entity: dict, *, only_if_entity_absent: bool = False,
                      validate: Callable[[], None] | None = None) -> None:
-    """Retire only unchanged generated copies belonging to the deleted ID."""
-    if not is_enabled():
-        return
+    """Retire the unchanged generated copies belonging to the deleted ID, in every folder Row-Bot wrote them to and
+    with the vault off too. The person's own text in them goes to the notes folder at once. In a folder that isn't
+    there now it is done once the folder is back; when that is the vault in use, and its drive is missing, this also
+    raises OSError, so nobody reports the deletion as finished."""
+    strict = {"validate": validate} if validate is not None else {}
     with _export_lock:
+        enabled = is_enabled()
+        folders = _vaults_written()
+        current = get_vault_path()
+        away = _vaults_away()
+        if enabled and current not in folders and current not in away:
+            folders.insert(0, current)
+        if not folders and not away:
+            return
         if validate is not None:
             validate()
-        manifest = _manifest_for_write(**({"validate": validate} if validate is not None else {}))
         if only_if_entity_absent:
             from row_bot import knowledge_graph as kg
             # Writers commit SQLite before waiting to export. Guarding this read
             # with the export lock protects already published and later exports.
             if kg.get_entity(str(entity["id"])) is not None:
                 return
-        _retire(manifest, {name for name, item in manifest["files"].items()
-                           if item.get("entity_id") == str(entity["id"])},
-                **({"validate": validate} if validate is not None else {}))
+        if away:
+            _owe_deletion(away, entity)
+        _note_vaults_seen()
+        for folder in folders:
+            with _in_vault(folder):
+                manifest = _manifest_for_write(**strict) if enabled and folder == current else _read_manifest()
+                _retire_deleted(manifest, str(entity["id"]), **strict)
+        if enabled and current in away and not current.is_dir() and (current.exists() or not current.parent.is_dir()):
+            raise OSError("The wiki vault's folder isn't there now")
 
+
+def _retire_deleted(manifest: dict, identifier: str, **strict: Any) -> None:
+    """Put a deleted memory's articles aside in the folder worked in, and the person's own text in the notes folder."""
+    aside: list[pathlib.Path] = []
+    _retire(manifest, {name for name, item in manifest["files"].items() if item.get("entity_id") == identifier},
+            aside=aside, **strict)
+    changed = _forget_conflicts(manifest, {identifier})
+    for path in aside:
+        try:
+            changed |= _set_notes_aside(manifest, _Copy.of(path))
+        except (wiki_notes.NotTaken, OSError, ValueError):
+            logger.warning("The notes in the vault copy %s were not set aside yet", path.name)
+    if changed:
+        _write_manifest(manifest, **strict)
+
+
+def drop_from_indexes(*, validate: Callable[[], None] | None = None) -> None:
+    """Take what deleted memories left out of every folder's lists. Raises OSError when a list couldn't be written."""
+    strict = {"validate": validate} if validate is not None else {}
+    failed: list[str] = []
+    with _export_lock:
+        for folder in _vaults_written():
+            with _in_vault(folder):
+                failed += _refresh_stale_lists(**strict)
+    if failed:
+        raise OSError("A wiki list couldn't be written")
+
+
+def _refresh_stale_lists(*, validate: Callable[[], None] | None = None) -> list[str]:
+    """Rewrite each list in the folder worked in that has a line no saved memory has now: a short memory's whole
+    text is in its kind's list, under the name and the kind it had then. Called with the export lock held; returns
+    the names of the lists that couldn't be written.
+
+    A list the person edited stays as it is. In a folder that isn't exported to now, lines only go.
+    """
+    strict = {"validate": validate} if validate is not None else {}
+    exported = _working_in.get() is None and is_enabled()
+    if not _manifest_path().is_file():
+        return []
+    # Every export asks, and nearly always nothing is stale: look first without checking each article's path.
+    manifest = json.loads(_manifest_path().read_text(encoding="utf-8"))
+    lists = [relative for relative in {**manifest["files"], **(manifest.get("conflicts") or {})}
+             if _list_kind(relative) not in {"", "all"}]
+    if not lists:
+        return []
+    by_kind: dict[str, list[dict]] = {}
+    for entity in saved_entities_read_only(
+            f"id, entity_type, subject, substr(description, 1, {_MIN_CONTENT_LENGTH}) AS description"):
+        by_kind.setdefault(str(entity["entity_type"]), []).append(entity)
+
+    def look(relative: str) -> tuple[str | None, bool]:
+        return _stale_list(manifest, relative, by_kind.get(_list_kind(relative), []), only_drop=not exported)
+
+    stale, failed = [], []
+    for relative in lists:
+        try:
+            if look(relative) != (None, False):
+                stale.append(relative)
+        except OSError:
+            stale.append(relative)
+    if stale:
+        manifest = _manifest_for_write(**strict) if exported else _read_manifest()
+    for relative in stale:
+        try:
+            content, unnamed = look(relative)
+            if unnamed:
+                del manifest["files"][relative]["candidate"]
+                _write_manifest(manifest, **strict)
+            if content is not None:
+                aside: list[pathlib.Path] = []
+                _publish(manifest, {relative: _stage(content, **strict)}, aside=aside, **strict)
+                for replaced in aside:  # An Undo writes the list anew, so its old text isn't kept for one.
+                    _Copy.of(replaced).delete()
+        except OSError as error:
+            logger.warning("The wiki list %s couldn't be written (%s)", relative, type(error).__name__)
+            failed.append(_list_name(_list_kind(relative)))
+    return failed
+
+
+def _stale_list(manifest: dict, relative: str, entities: list[dict], *, only_drop: bool) -> tuple[str | None, bool]:
+    """What a list, or the version of it that waits for a review, should say instead, or None when every line of it
+    still holds; and whether Row-Bot's own copy of it does not, when the person changed or deleted the list: that
+    copy then goes with the clean-up. With *only_drop* nothing new is added."""
+    names = _article_names(manifest)
+
+    def fresh(data: bytes) -> str | None:
+        old = _lines(data)
+        listed = [entity for entity in entities if not only_drop
+                  or _lines(_list_item(entity, names).encode("utf-8")) <= old]
+        content = _render_type_index(_list_kind(relative), listed, names)
+        return None if old <= _lines(content.encode("utf-8")) else content
+
+    def fresh_copy(entry: dict | None) -> str | None:
+        copy = _wiki_path(str(entry["candidate"])) if entry and entry.get("candidate") else None
+        return fresh(copy.read_bytes()) if copy is not None and copy.is_file() else None
+
+    path, entry = _wiki_path(relative), manifest["files"].get(relative)
+    content, unnamed = None, False
+    if entry is not None and entry.get("managed") is not False:
+        data = path.read_bytes() if path.is_file() else None
+        if data is not None and _digest(data) == entry["hash"]:
+            content = fresh(data)
+        else:
+            unnamed = fresh_copy(entry) is not None
+    return content or fresh_copy((manifest.get("conflicts") or {}).get(relative)), unnamed
+
+
+def _lines(data: bytes) -> set[str]:
+    return {line.strip() for line in wiki_notes.normal(data.decode("utf-8", errors="replace")).split("\n")}
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# A deleted memory's copies: its own text goes, the person's notes stay
+# ═════════════════════════════════════════════════════════════════════════════
 
 RECOVERY_KEEP_DAYS = 30
+NOTES_FOLDER = "Kept notes"
+_HASHED_FOLDER = re.compile(r"hashed-names-(\d{4}-\d{2}-\d{2})")
+_COPY_ID = re.compile(r"^id:[ \t]*(.+?)[ \t]*$", re.MULTILINE)
 
 
-def prune_recovery_copies(*, everything: bool = False, manifest: dict | None = None) -> int:
-    """Remove recovery copies of Row-Bot's own, unedited output older than ``RECOVERY_KEEP_DAYS`` (all of
-    them with ``everything``). A copy that holds a person's text, or that can't be told, is always kept: before
-    5.6 a sync left such text in the copy alone. So is a copy the ownership manifest still names. Called with
-    the export lock held; returns how many files went.
+def _set_aside(manifest: dict) -> dict[str, dict]:
+    """Each deleted memory's own-text record: ``own`` and ``unsure`` as an Undo and the notes file need them, the
+    notes file's name and hash, the copies they came from, and when."""
+    found = manifest.get("set_aside")
+    return found if isinstance(found, dict) else {}
+
+
+@dataclass(frozen=True)
+class _Copy:
+    """One file kept aside: a replaced or retired article, a staged one, or one the naming tidy moved."""
+
+    path: pathlib.Path
+    note: dict[str, Any]  # What was written down beside it; empty when nothing was.
+    entity_id: str | None
+    aside: float  # When it was put aside.
+    subject: str = ""
+    kind: str = ""  # A list of memories rather than an article: which kind of memory it lists.
+
+    @classmethod
+    def of(cls, path: pathlib.Path, aside: float | None = None) -> _Copy:
+        """Whose copy it is needs its note, or its first lines: remembered while neither file changes, since a
+        dialog asks of thousands."""
+        stats = [path.stat()]
+        with suppress(OSError):
+            stats.append(path.with_suffix(".json").stat())
+        written = tuple((stat.st_mtime_ns, stat.st_size) for stat in stats)
+        known = _known_copies.get(str(path))
+        if known is None or known[0] != written or known[1] != aside:
+            known = _known_copies[str(path)] = (written, aside, cls._read(path, aside))
+        return known[2]
+
+    @classmethod
+    def _read(cls, path: pathlib.Path, aside: float | None) -> _Copy:
+        note: dict[str, Any] = {}
+        sidecar = path.with_suffix(".json")
+        if path.suffix == ".retained" and sidecar.is_file():
+            note = json.loads(sidecar.read_text(encoding="utf-8"))
+            if not isinstance(note, dict):
+                raise ValueError("Invalid recovery note")
+            aside = sidecar.stat().st_mtime  # The copy itself keeps the time it was written.
+        identifier, subject, kind = note.get("entity_id"), "", ""
+        if not identifier and note.get("original"):
+            kind = _list_kind(str(note["original"]))
+        if not identifier and not kind:
+            with path.open(encoding="utf-8", errors="replace") as handle:
+                head = handle.read(4096)
+            found = _COPY_ID.search(head.partition("\n# ")[0])
+            if not found and not note and head.startswith(_AUTO_HEADER.strip()):
+                title = re.match(r"\s*# (.+)", head[len(_AUTO_HEADER.strip()):])
+                kind = title.group(1).strip().lower() if title else ""
+            if found:
+                try:
+                    identifier = json.loads(found.group(1))
+                except ValueError:
+                    identifier = found.group(1).strip("\"'")
+                title = re.search(r"^# (.+)", head, re.MULTILINE)
+                subject = title.group(1).strip() if title else ""
+        return cls(path, note, str(identifier) if identifier else None,
+                   path.stat().st_mtime if aside is None else aside, subject, kind)
+
+    def name(self) -> str:
+        """Its article's name, as a person knows it."""
+        if self.kind:
+            return _list_name(self.kind)
+        if self.note.get("original"):
+            return pathlib.PurePosixPath(str(self.note["original"])).stem
+        return self.subject or self.path.name
+
+    def unedited_candidate(self) -> bool:
+        name = self.path.name.removeprefix("own-")
+        return self.path.suffix == ".candidate" and name.startswith(f"{_digest(self.path.read_bytes())[:16]}-")
+
+    def only_name(self) -> bool:
+        """Whether deleting it deletes its bytes: a candidate is the published article or its copy by another name."""
+        return self.path.stat().st_nlink < 2
+
+    def notes(self) -> tuple[wiki_notes.OwnText, list[str]]:
+        """The person's own text that is only here, and the lines that may be theirs. Raises NotTaken when it can't
+        be told apart from the memory's."""
+        nothing: tuple[wiki_notes.OwnText, list[str]] = (wiki_notes.OwnText(), [])
+        if self.path.suffix == ".candidate":
+            # One staged since 5.6 is the article by another name. If that name is gone, Row-Bot's own copy of the
+            # article was split already, or the person replaced or deleted the article.
+            if "-" in self.path.name or not self.only_name():
+                return nothing
+        data = self.path.read_bytes()
+        if self.path.suffix == ".retained":
+            if _digest(data) != self.note.get("expected_hash"):
+                original = _wiki_path(str(self.note["original"])) if self.note.get("original") else None
+                if original is not None and original.is_file() and os.path.samefile(original, self.path):
+                    return nothing
+                raise wiki_notes.NotTaken(wiki_notes.UNREADABLE)  # An edit no sync took.
+            if self.note.get("carried") is True:
+                return nothing
+        return self._own()
+
+    def _own(self) -> tuple[wiki_notes.OwnText, list[str]]:
+        if self.path.suffix == ".retained":
+            if self.note.get("row_bot_only") is True or self.kind:  # No sync ever takes a list.
+                return wiki_notes.OwnText(), []
+            if "own" in self.note:
+                return wiki_notes.OwnText.load(self.note["own"]), []
+        return _notes_unrecorded(self.path)
+
+    def nothing_lost(self, articles: Iterable[str]) -> bool:
+        """Whether a saved memory's copy, or a list's, can go: it holds nothing but Row-Bot's own output, or every
+        line of the person's text in it is in one of the memory's articles now."""
+        if self.path.suffix == ".candidate":
+            # Its name is the hash it was written with; an edit in place changed the candidate too. With a second
+            # name for the same file (the article or its retained copy), nothing is lost here.
+            if not self.only_name() or self.unedited_candidate() and not self.path.name.startswith("own-"):
+                return True
+        elif self.path.suffix != ".retained" or _digest(self.path.read_bytes()) != self.note.get("expected_hash"):
+            return False
+        try:
+            own, unsure = self._own()
+        except wiki_notes.NotTaken:
+            return False
+        lines = {line.strip() for line in unsure if line.strip()}
+        return not own and not lines or any(
+            not own.missing_from(text) and lines <= {line.strip() for line in wiki_notes.normal(text).split("\n")}
+            for text in articles)
+
+    def delete(self) -> None:
+        self.path.unlink()
+        if self.path.suffix == ".retained":
+            self.path.with_suffix(".json").unlink(missing_ok=True)
+
+
+def _list_kind(relative: str) -> str:
+    """Which kind of memory a list Row-Bot writes is for; empty for an article."""
+    path = pathlib.PurePosixPath(relative)
+    return path.parent.name or "all" if path.name in {"_index.md", "index.md"} else ""
+
+
+def _list_name(kind: str) -> str:
+    return f"the list of kind “{kind}”"
+
+
+def _names_in_list(data: bytes) -> set[str]:
+    """The short memories whose whole text a list holds."""
+    return {name for name in re.findall(r"^- \*\*(.+?)\*\*(?::|[ \t]*$)",
+                                        wiki_notes.normal(data.decode("utf-8", errors="replace")), re.MULTILINE)}
+
+
+def _candidates_in_use(manifest: dict) -> set[str]:
+    """File names of the staged copies that are a published file's, or a waiting one's, other name."""
+    return {str(entry.get("candidate") or "").rpartition("/")[2] for section in ("files", "conflicts", "pending")
+            for entry in (manifest.get(section) or {}).values() if isinstance(entry, dict)}
+
+
+_known_copies: dict[str, tuple[tuple[tuple[int, int], ...], float | None, _Copy]] = {}
+
+
+def _notes_unrecorded(path: pathlib.Path) -> tuple[wiki_notes.OwnText, list[str]]:
+    """The person's own text, and the lines that may be theirs, in a file from before 5.6."""
+    try:
+        text = path.read_bytes().decode("utf-8")
+    except UnicodeError:
+        raise wiki_notes.NotTaken(wiki_notes.UNREADABLE) from None
+    try:
+        # Written with its memory's save, so before anyone could edit it.
+        saved = datetime.fromisoformat(str((_parse_entity_text(text) or {}).get("updated_at") or ""))
+        if 0 <= path.stat().st_mtime - saved.timestamp() <= 2:
+            return wiki_notes.OwnText(), []
+    except (ValueError, OverflowError):
+        pass
+    return wiki_notes.read_copy(text)
+
+
+def _copies(unread: list[pathlib.Path] | None = None) -> Iterator[_Copy]:
+    """Every copy in the recovery folder, and the hashed articles the naming tidy moved out. *unread* collects those
+    that can't be opened, so nobody can say whose they are."""
+    folder = get_vault_path() / "wiki" / ".row-bot-recovery"
+    found = [(path, None) for path in folder.iterdir()
+             if path.suffix in {".retained", ".candidate"}] if folder.is_dir() else []
+    retired = get_vault_path() / "raw" / ".row-bot-retired"
+    if retired.is_dir() and not retired.is_symlink() and not retired.is_junction():
+        for tidied in retired.iterdir():
+            named = _HASHED_FOLDER.fullmatch(tidied.name)
+            if named and tidied.is_dir() and not tidied.is_symlink() and not tidied.is_junction():
+                moved = datetime.fromisoformat(named.group(1)).timestamp()
+                found += [(tidied / relative, moved) for relative in _markdown_files(tidied)]
+    for path, moved in found:
+        try:
+            if not path.is_symlink() and path.is_file():
+                yield _Copy.of(path, moved)
+        except (OSError, ValueError):
+            if unread is not None:
+                unread.append(path)
+            logger.debug("Recovery copy %s left in place", path.name, exc_info=True)
+
+
+def _saved_ids() -> set[str]:
+    import row_bot.knowledge_graph as kg
+
+    conn = kg._get_conn()
+    try:
+        return {str(row[0]) for row in conn.execute("SELECT id FROM entities")}
+    finally:
+        conn.close()
+
+
+def _notes_path(name: str) -> pathlib.Path:
+    """A file in the notes folder, never through a link."""
+    if not name or name in {".", ".."} or any(part in name for part in ("/", "\\", ":")):
+        raise ValueError("Invalid notes file name")
+    folder = get_vault_path() / NOTES_FOLDER
+    for path in (folder, folder / name):
+        if path.is_symlink() or path.is_junction():
+            raise ValueError("Linked notes folder")
+    return folder / name
+
+
+def _set_notes_aside(manifest: dict, copy: _Copy) -> bool:
+    """Write the person's own text in a deleted memory's copy to the notes folder, once; whether the manifest
+    changed. The memory's own text never goes there. Raises when the copy can't be split or the file not written:
+    the copy then stays."""
+    own, unsure = copy.notes()
+    if not own and not unsure:
+        return False
+    saved = _set_aside(manifest).get(str(copy.entity_id)) or {}
+    had, had_unsure = wiki_notes.OwnText.load(saved.get("own")), list(saved.get("unsure") or [])
+    both, lines = had.join(own), [*had_unsure, *(line for line in unsure if line not in had_unsure)]
+    record = {**saved, "own": both.saved(), "unsure": lines,
+              "copies": sorted({*(saved.get("copies") or []), copy.path.name})}
+    if both != had or lines != had_unsure or not saved:
+        subject = str((_parse_entity_text(copy.path.read_text(encoding="utf-8")) or {}).get("subject")
+                      or copy.name())
+        data = wiki_notes.notes_file(subject, both, lines).encode("utf-8")
+        old = _notes_path(saved["notes"]) if saved.get("notes") else None
+        # A file the person changed, moved or deleted since stays that way: what is new goes in another.
+        if old is None or not old.is_file() or _digest(old.read_bytes()) != saved.get("hash"):
+            old = None
+            if saved:
+                new = [line for line in unsure if line not in had_unsure]
+                data = wiki_notes.notes_file(subject, own, new).encode("utf-8")
+        target = _write_notes(subject, data, old)
+        record.update(notes=target.name, hash=_digest(data), at=time.time())
+    if record == saved:
+        return False
+    manifest["set_aside"] = {**_set_aside(manifest), str(copy.entity_id): record}
+    return True
+
+
+def _write_notes(subject: str, data: bytes, old: pathlib.Path | None) -> pathlib.Path:
+    """Write one notes file and read it back: over *old*, else under a free name, never over another file."""
+    folder = _notes_path("x").parent
+    folder.mkdir(parents=True, exist_ok=True)
+    temporary = _notes_path(f".row-bot-{uuid.uuid4().hex}.tmp")
+    try:
+        with temporary.open("xb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if old is not None:
+            file_replace.replace(temporary, old)
+            target = old
+        else:
+            stem = _safe_filename(subject)
+            for number in range(1, 1000):
+                target = _notes_path(f"{stem}.md" if number == 1 else f"{stem} ({number}).md")
+                try:
+                    os.link(temporary, target)
+                    break
+                except FileExistsError:
+                    continue
+            else:
+                raise ValueError("No free name for a notes file")
+    finally:
+        temporary.unlink(missing_ok=True)
+    if target.read_bytes() != data:
+        raise OSError("A notes file wasn't written whole")
+    return target
+
+
+def _notes_are_back(manifest: dict, entry: dict) -> None:
+    """The memory came back and its article carries the notes: their file goes, unless the person changed it or
+    lines in it aren't in the article."""
+    record = _set_aside(manifest).get(str(entry.get("entity_id")))
+    if record is None:
+        return
+    manifest["set_aside"] = {name: item for name, item in _set_aside(manifest).items() if name != entry["entity_id"]}
+    try:
+        path = _notes_path(str(record.get("notes") or ""))
+        if not record.get("unsure") and path.is_file() and _digest(path.read_bytes()) == record.get("hash"):
+            path.unlink()
+        for name in record.get("copies") or []:
+            sidecar = _wiki_path(f".row-bot-recovery/{name}").with_suffix(".json")
+            if name.endswith(".retained") and sidecar.is_file():
+                put_aside = sidecar.stat()
+                note = json.loads(sidecar.read_text(encoding="utf-8"))
+                sidecar.write_text(json.dumps({**note, "carried": True}), encoding="utf-8")
+                os.utime(sidecar, ns=(put_aside.st_atime_ns, put_aside.st_mtime_ns))
+    except (OSError, ValueError):
+        logger.debug("A notes file stays although its notes are back in the article", exc_info=True)
+
+
+def _forget_conflicts(manifest: dict, gone: Collection[str]) -> bool:
+    """Drop deleted memories' versions kept for a review that can't happen any more: their files go with the rest."""
+    conflicts = manifest.get("conflicts") or {}
+    kept = {relative: entry for relative, entry in conflicts.items() if entry.get("entity_id") not in gone}
+    if len(kept) == len(conflicts):
+        return False
+    manifest["conflicts"] = kept
+    return True
+
+
+def prune_recovery_copies(*, everything: bool = False, manifest: dict | None = None,
+                          only: Collection[str] = ()) -> int:
+    """Remove copies older than ``RECOVERY_KEEP_DAYS`` (all of them with ``everything``; now those of the memories
+    in *only*, and of the lists, which may hold their text). Called with the export lock held; returns how many files went.
+
+    A saved memory's copy goes only if all of the person's own text in it is in the article now: before 5.6 a sync
+    left that text in the copy alone. A deleted memory's copy goes once the person's own text is in the notes
+    folder; one that can't be split stays whole, and the settings page lists it.
 
     Every replaced or retired article used to stay in ``.row-bot-recovery`` for good, so the folder grew
     with each save and kept the text of deleted memories (memory audit, Nov 2026).
     """
-    folder = get_vault_path() / "wiki" / ".row-bot-recovery"
-    if not folder.is_dir():
-        return 0
     manifest = manifest if manifest is not None else _read_manifest()
-    named = {str(entry.get("candidate") or "") for section in ("files", "conflicts", "pending")
-             for entry in (manifest.get(section) or {}).values() if isinstance(entry, dict)}
     cutoff = time.time() - RECOVERY_KEEP_DAYS * 86400
     removed = 0
-    for path in list(folder.iterdir()):
+    copies = list(_copies())
+    if not copies:
+        return 0
+    saved = _saved_ids()
+    changed = _forget_conflicts(manifest, {str(entry.get("entity_id")) for entry in
+                                           (manifest.get("conflicts") or {}).values() if entry.get("entity_id")} - saved)
+    of_deleted = {relative for relative, entry in manifest["files"].items()
+                  if entry.get("entity_id") and entry["entity_id"] not in saved}
+    for relative in of_deleted:  # An edited article that stayed; the person deleted it since.
+        if not _wiki_path(relative).exists():
+            del manifest["files"][relative]
+            changed = True
+    named = {str(entry.get("candidate") or "") for section in ("files", "conflicts", "pending")
+             for relative, entry in (manifest.get(section) or {}).items()
+             if isinstance(entry, dict) and not (section == "files" and relative in of_deleted)}
+    going: list[_Copy] = []
+    left: set[str | None] = set()
+    owned = _articles_of(manifest)
+
+    def now(copy: _Copy) -> Iterator[str]:
+        for relative in {*(name for name, _ in owned.get(str(copy.entity_id), ())), str(copy.note.get("original") or "")}:
+            if not relative:
+                continue
+            path = _wiki_path(relative)
+            if path.is_file() and not (copy.path.suffix == ".candidate" and os.path.samefile(path, copy.path)):
+                yield path.read_text(encoding="utf-8", errors="replace")
+
+    for copy in copies:
         try:
-            if path.is_symlink() or not path.is_file():
+            if f".row-bot-recovery/{copy.path.name}" in named:
                 continue
-            # A retained file keeps the time it was written; the note beside it has the time it was put aside.
-            sidecar = path.with_suffix(".json")
-            aside = sidecar if path.suffix == ".retained" and sidecar.is_file() else path
-            if not everything and aside.stat().st_mtime > cutoff:
+            due = everything or copy.entity_id in only or bool(only and copy.kind) or copy.aside <= cutoff
+            if copy.entity_id is not None and copy.entity_id not in saved:
+                changed |= _set_notes_aside(manifest, copy)
+            elif not due or not copy.nothing_lost(now(copy)):
+                left.add(copy.entity_id)
                 continue
-            if path.suffix == ".candidate":
-                if f".row-bot-recovery/{path.name}" in named:
-                    continue
-                # Its name is the hash it was written with; an edit in place changed the candidate too. With a
-                # second name for the same file (the article or its retained copy), nothing is lost here.
-                if path.stat().st_nlink < 2 and not path.name.startswith(f"{_digest(path.read_bytes())[:16]}-"):
-                    continue
-                path.unlink()
-                removed += 1
-            elif path.suffix == ".retained":
-                saved = json.loads(sidecar.read_text(encoding="utf-8")) if sidecar.is_file() else {}
-                if saved.get("row_bot_only") is not True or _digest(path.read_bytes()) != saved.get("expected_hash"):
-                    continue  # The person wrote in it, or it can't be told: kept.
-                path.unlink()
-                sidecar.unlink()
-                removed += 1
+            if due:
+                going.append(copy)
+            else:
+                left.add(copy.entity_id)
+        except wiki_notes.NotTaken:
+            left.add(copy.entity_id)
         except (OSError, ValueError):
-            logger.debug("Recovery copy %s left in place", path.name, exc_info=True)
+            left.add(copy.entity_id)
+            logger.debug("Recovery copy %s left in place", copy.path.name, exc_info=True)
+    if changed:
+        _write_manifest(manifest)  # Before the copies go: an Undo reads the notes from here.
+    for copy in going:
+        try:
+            copy.delete()
+            removed += 1
+        except OSError:
+            left.add(copy.entity_id)
+            logger.debug("Recovery copy %s left in place", copy.path.name, exc_info=True)
+    # After 30 days an Undo is over: the notes file alone has the notes.
+    over = {name for name, record in _set_aside(manifest).items()
+            if name not in left and float(record.get("at") or 0) <= cutoff}
+    if over:
+        manifest["set_aside"] = {name: item for name, item in _set_aside(manifest).items() if name not in over}
+        _write_manifest(manifest)
     return removed
+
+
+def clean_up_vaults() -> None:
+    """The 30-day clean-up of every folder Row-Bot wrote to, whatever is exported and with the vault off too. Run by
+    the kept copies' sweep."""
+    _note_vaults_seen()
+    try:
+        _settle_deletions()
+        _settle_copies()
+    except Exception as error:  # Still owed: tried again at the next sweep.
+        logger.warning("Articles of deleted memories couldn't be taken back yet (%s)", type(error).__name__)
+    for folder in _vaults_written():
+        with _in_vault(folder):
+            for copy in _copies():  # Read once without the lock: in an old vault a first look is slow.
+                with suppress(OSError):
+                    copy.path.read_bytes()
+        with _export_lock, _in_vault(folder):
+            try:
+                _refresh_stale_lists()  # Older versions left lines of memories renamed or deleted since.
+                prune_recovery_copies()
+            except Exception as error:  # A folder that can't be read now is tried again at the next sweep.
+                logger.warning("The vault's old copies couldn't be cleaned up (%s)", type(error).__name__)
+
+
+@dataclass(frozen=True)
+class CopiesLeft:
+    """Where deleted memories' text is still in the vault, by article name (a folder's own name for ``away``)."""
+
+    stay: list[str]  # Copies kept whole: the person's text can't be told apart from the memory's.
+    edited: list[str]  # Articles and lists with an edit no sync took: they are the person's to delete.
+    failed: list[str]  # Should be gone and isn't, or can't be read: a file open in another app, say.
+    away: list[str]  # Folders that aren't there now (an unplugged drive): theirs go once they are back.
+
+
+def _where_left(gone: Collection[str], subjects: Collection[str], manifest: dict, *, after: bool
+                ) -> tuple[dict[str, None], dict[str, None], dict[str, None]]:
+    """Of the folder worked in, what stays whole, what is edited, and what couldn't be read or (*after* a deletion)
+    is still there. *subjects* are the saved memories'."""
+    stay: dict[str, None] = {}
+    edited: dict[str, None] = {}
+    failed: dict[str, None] = {}
+    for relative, entry in manifest["files"].items():
+        path, listed = _wiki_path(relative), _list_kind(relative)
+        if entry.get("managed") is False or not path.is_file() or not (entry.get("entity_id") in gone or listed):
+            continue
+        name = _list_name(listed) if listed else path.stem
+        try:
+            data = path.read_bytes()
+            if listed and _names_in_list(data) <= set(subjects):
+                continue
+            if _digest(data) != entry["hash"]:
+                edited[name] = None
+            elif after:
+                failed[name] = None
+        except OSError:
+            failed[name] = None
+    in_use = _candidates_in_use(manifest)
+    unread: list[pathlib.Path] = []
+    for copy in _copies(unread):
+        if copy.entity_id not in gone and not copy.kind or copy.path.name in in_use:
+            continue
+        try:
+            if copy.kind:
+                if _names_in_list(copy.path.read_bytes()) <= set(subjects):
+                    continue
+                if not copy.nothing_lost(()):
+                    raise wiki_notes.NotTaken(wiki_notes.UNREADABLE)
+            else:
+                copy.notes()
+            if after:
+                failed[copy.name()] = None
+        except wiki_notes.NotTaken:
+            stay[copy.name()] = None
+        except (OSError, ValueError):
+            failed[copy.name()] = None
+    if any(path.name not in in_use for path in unread):
+        failed["a copy Row-Bot can’t open"] = None
+    return stay, edited, failed
+
+
+def copies_left(entity_ids: Collection[str]) -> CopiesLeft:
+    """What :func:`delete_copies_now` would leave, for the dialog before it. Reads only."""
+    wanted = {str(identifier) for identifier in entity_ids}
+    stay: dict[str, None] = {}
+    edited: dict[str, None] = {}
+    failed: dict[str, None] = {}
+    folders = _vaults_written()
+    saved = list(saved_entities_read_only("id, subject")) if folders else []
+    gone, subjects = wanted - {str(entity["id"]) for entity in saved}, {str(entity["subject"]) for entity in saved}
+    for folder in folders if gone else ():
+        with _in_vault(folder):
+            for found, here in zip((stay, edited, failed), _where_left(gone, subjects, _read_manifest(), after=False)):
+                found.update(here)
+    return CopiesLeft(list(stay), list(edited), list(failed), _away_with_copies() if wanted else [])
+
+
+def delete_copies_now(entity_ids: Collection[str]) -> CopiesLeft:
+    """Delete the vault's copies of deleted memories today rather than in 30 days, the person's own notes set aside
+    first, and Row-Bot's old lists, which held short memories' text. An article still in place goes too. A memory
+    that is saved again keeps its copies. In a folder that isn't there now it is done once the folder is back.
+    Safe to call twice."""
+    wanted = {str(identifier) for identifier in entity_ids}
+    stay: dict[str, None] = {}
+    edited: dict[str, None] = {}
+    failed: dict[str, None] = {}
+    for folder in _vaults_written():
+        for found, here in zip((stay, edited, failed), _delete_copies_in(folder, wanted)):
+            found.update(here)
+    away = _vaults_away()
+    if away and (gone := wanted - _saved_ids()):
+        _owe_copies(away, gone)
+    return CopiesLeft(list(stay), list(edited), list(failed), _away_with_copies() if wanted else [])
+
+
+def _delete_copies_in(folder: pathlib.Path, wanted: Collection[str]
+                      ) -> tuple[dict[str, None], dict[str, None], dict[str, None]]:
+    """:func:`delete_copies_now` in one folder: what stays whole, what is edited, what couldn't go."""
+    with _export_lock, _in_vault(folder):
+        gone = set(wanted) - _saved_ids()
+        if not gone:
+            return {}, {}, {}
+        manifest = _read_manifest()
+        for identifier in gone & {str(entry.get("entity_id")) for entry in manifest["files"].values()}:
+            _retire_deleted(manifest, identifier)
+        unwritten = _refresh_stale_lists()
+        prune_recovery_copies(only=gone)
+        subjects = {str(entity["subject"]) for entity in saved_entities_read_only("subject")}
+        stay, edited, failed = _where_left(gone, subjects, _read_manifest(), after=True)
+        return stay, edited, {**failed, **dict.fromkeys(unwritten)}
+
+
+def deletion_leaves(entities: Iterable[dict]) -> dict[str, list[str]]:
+    """What of the vault stays when these memories are deleted, for the dialog that asks, by article name: ``notes``
+    those that hold a person's own text, ``unsynced`` those with an edit no sync took (they stay where they are),
+    ``whole`` those with a copy whose text can't be told apart, ``away`` folders that aren't there now. ``synced``
+    are those whose memory has a section of its own: a sync may have taken it from the vault, and it goes. Reads
+    only."""
+    entities = list(entities)
+    subjects = {str(entity["id"]): str(entity.get("subject") or "") for entity in entities}
+    sections = {str(entity["id"]) for entity in entities
+                if re.search(r"^#{1,6}\s", str(entity.get("description") or ""), re.MULTILINE)}
+    synced: dict[str, None] = {}
+    names = {name for name in subjects.values() if name}
+    notes: dict[str, None] = {}
+    unsynced: dict[str, None] = {}
+    whole: dict[str, None] = {}
+    if not subjects:
+        return {"notes": [], "unsynced": [], "whole": [], "away": [], "synced": []}
+    for folder in _vaults_written():
+        with _in_vault(folder):
+            manifest = _read_manifest()
+            for relative, entry in manifest["files"].items():
+                identifier, listed = entry.get("entity_id"), _list_kind(relative)
+                if identifier not in subjects and not listed or entry.get("managed") is False:
+                    continue
+                path = _wiki_path(relative)
+                if not path.is_file():
+                    continue
+                data = path.read_bytes()
+                if _digest(data) != entry["hash"]:
+                    if not listed:
+                        unsynced[path.stem] = None
+                    # A short memory's whole text, in a list edited by hand; it may be under an earlier name.
+                    elif (listing := _names_in_list(data)) & names or listing - {
+                            str(entity["subject"]) for entity in saved_entities_read_only("subject")}:
+                        unsynced[_list_name(listed)] = None
+                    continue
+                if listed:
+                    continue
+                if identifier in sections:
+                    synced[subjects[identifier]] = None
+                try:
+                    if entry.get("own") or "wrote" not in entry and not _row_bot_only(path, entry) \
+                            and any(_notes_unrecorded(path)):
+                        notes[subjects[identifier]] = None
+                except wiki_notes.NotTaken:
+                    whole[path.stem] = None
+            in_use = _candidates_in_use(manifest)
+            for copy in _copies():
+                if copy.path.name in in_use or copy.entity_id not in subjects and not copy.kind:
+                    continue
+                if copy.entity_id in sections:  # Its article went with a forget; "delete now" takes the copy.
+                    synced[subjects[str(copy.entity_id)]] = None
+                try:
+                    if copy.kind:
+                        if _names_in_list(copy.path.read_bytes()) & names and not copy.nothing_lost(()):
+                            whole[copy.name()] = None
+                    elif any(copy.notes()):
+                        notes[subjects[str(copy.entity_id)]] = None
+                except wiki_notes.NotTaken:
+                    whole[copy.name()] = None
+                except (OSError, ValueError):
+                    continue
+    away = _away_with_copies()
+    if away:  # Nobody can look there now.
+        synced.update(dict.fromkeys(name for identifier, name in subjects.items() if identifier in sections))
+    return {"notes": list(notes), "unsynced": list(unsynced), "whole": list(whole), "away": away,
+            "synced": list(synced)}
+
+
+@dataclass(frozen=True)
+class KeptNotes:
+    """One file with a person's own text from a deleted memory's article: a notes file, or a copy kept ``whole``."""
+
+    id: str
+    name: str
+    file: str
+    folder: str
+    whole: bool
+    path: pathlib.Path
+
+
+def kept_notes() -> list[KeptNotes]:
+    """The files kept from deleted memories' articles, in every folder Row-Bot wrote to. Reads only."""
+    found: list[KeptNotes] = []
+    folders = _vaults_written()
+    current = get_vault_path()
+    entities = list(saved_entities_read_only("id, subject")) if folders else []
+    saved, subjects = {str(entity["id"]) for entity in entities}, {str(entity["subject"]) for entity in entities}
+    for vault in folders:
+        def add(path: pathlib.Path, name: str, whole: bool) -> None:
+            relative = path.relative_to(vault).as_posix()
+            folder = relative.rpartition("/")[0]
+            found.append(KeptNotes(_digest(f"{vault}\0{relative}".encode("utf-8")), name, path.name,
+                                   folder if vault == current else f"{vault.name}/{folder}", whole, path))
+
+        with _in_vault(vault):
+            try:
+                folder = _notes_path("x").parent
+                for path in sorted(folder.glob("*.md")) if folder.is_dir() else ():
+                    if path.is_file() and not path.is_symlink():
+                        add(path, path.stem, False)
+                in_use = _candidates_in_use(_read_manifest())
+                copies = [copy for copy in _copies() if copy.path.name not in in_use
+                          and (copy.kind or copy.entity_id is not None and copy.entity_id not in saved)]
+            except (OSError, ValueError):
+                continue
+            for copy in copies:
+                try:
+                    if copy.kind:
+                        if copy.nothing_lost(()) or _names_in_list(copy.path.read_bytes()) <= subjects:
+                            continue
+                        raise wiki_notes.NotTaken(wiki_notes.UNREADABLE)
+                    copy.notes()
+                except wiki_notes.NotTaken:
+                    add(copy.path, copy.name(), True)
+                except (OSError, ValueError):
+                    continue
+    return found
+
+
+def delete_kept_notes(identifier: str) -> bool:
+    """Delete one file :func:`kept_notes` lists, and for a notes file the copies its notes came from. False when it
+    is gone already."""
+    with _export_lock:
+        item = next((item for item in kept_notes() if item.id == identifier), None)
+        if item is None:
+            return False
+        vault = next(folder for folder in _vaults_written() if item.path.is_relative_to(folder))
+        with _in_vault(vault):
+            if item.whole:
+                _Copy.of(item.path).delete()
+                return True
+            manifest = _read_manifest()
+            gone = {name for name, record in _set_aside(manifest).items() if record.get("notes") == item.path.name}
+            item.path.unlink()
+            if gone:
+                named = {str(entry.get("candidate") or "") for entry in manifest["files"].values()}
+                for copy in _copies():
+                    if copy.entity_id not in gone or f".row-bot-recovery/{copy.path.name}" in named:
+                        continue
+                    try:
+                        copy.notes()  # One that can't be split has a line of its own on the page.
+                        copy.delete()
+                    except (wiki_notes.NotTaken, OSError, ValueError):
+                        logger.debug("Recovery copy %s left in place", copy.path.name, exc_info=True)
+                manifest["set_aside"] = {name: record for name, record in _set_aside(manifest).items()
+                                         if name not in gone}
+                _write_manifest(manifest)
+            return True
 
 
 _older_copies: dict[str, tuple[int, int, str, str, wiki_notes.OwnText]] = {}
@@ -1018,6 +1947,12 @@ def _find_older_copies(vault: pathlib.Path) -> list[tuple[str, str]]:
         files = json.loads((root / ".row-bot-ownership.json").read_text(encoding="utf-8"))["files"] if copies else {}
     except (OSError, ValueError, KeyError, TypeError):
         return []
+    if not copies:
+        return []
+    try:
+        saved = {str(entity["id"]) for entity in saved_entities_read_only("id")}
+    except sqlite3.Error:
+        return []
     live: dict[str, str] = {}
 
     def article(relative: str) -> str:
@@ -1042,7 +1977,7 @@ def _find_older_copies(vault: pathlib.Path) -> list[tuple[str, str]]:
                     identifier = str((_parse_entity_text(text) or {}).get("id") or "") if own else ""
                 seen = _older_copies[str(path)] = (stat.st_mtime_ns, stat.st_size, original, identifier, own)
             _, _, original, identifier, own = seen
-            if not own:
+            if not own or identifier not in saved:  # A deleted memory's notes go to the notes folder.
                 continue
             # A renamed memory's article has another name now.
             now = {original, *(relative for relative, entry in files.items() if identifier and entry.get("entity_id") == identifier)}
@@ -1053,28 +1988,32 @@ def _find_older_copies(vault: pathlib.Path) -> list[tuple[str, str]]:
     return [(original, name) for _, original, name in sorted(found, reverse=True)]
 
 
-_OUR_LINK = re.compile(r"- [^\s\[]+ → \[\[[^\]]+\]\]|- \[\[[^\]]+\]\] → [^\s\[]+")
-
-
 def _own_text_of_copy(text: str) -> wiki_notes.OwnText:
     """The person's text a copy shows by its place; a line that looks like Row-Bot's own connection doesn't."""
     parsed = _parse_entity_text(text)
     if parsed is None:
         return wiki_notes.OwnText()
-    links = [line for line in wiki_notes.normal(text).split("\n") if _OUR_LINK.fullmatch(line.strip())]
+    links = [line for line in wiki_notes.normal(text).split("\n") if wiki_notes.LINK.fullmatch(line.strip())]
     return wiki_notes.read(text, subjects=[str(parsed["subject"])], description="", links=links, details=None,
                            strict=False)[1]
 
 
 def clear_wiki_folder() -> int:
-    """Retire unchanged generated files and their recovery copies; keep external files and edited copies.
+    """Retire unchanged generated files and their recovery copies; keep external files and edited articles.
 
-    Used by Delete all: the text of the deleted memories goes too, except a copy of a file the person edited.
+    Used by Delete all: the text of the deleted memories goes too, except an edited article and a copy whose text
+    can't be told from the person's; their own notes go to the notes folder.
     """
     with _export_lock:
         manifest = _manifest_for_write()
         retired = _retire(manifest, set(manifest["files"]))
         prune_recovery_copies(everything=True, manifest=manifest)
+        for folder in _vaults_written():
+            if folder != get_vault_path():
+                with _in_vault(folder):
+                    manifest = _read_manifest()
+                    _retire(manifest, set(manifest["files"]))
+                    prune_recovery_copies(everything=True, manifest=manifest)
         return retired
 
 
@@ -1118,7 +2057,7 @@ def rebuild_vault(*, cancelled: Callable[[], bool] | None = None,
                 "id": entity["id"], "subject": entity.get("subject", ""),
                 "entity_type": etype, "description": description[:_MIN_CONTENT_LENGTH],
             })
-            if text := _own_text(entity, owned.get(str(entity["id"]), ()), old_names):
+            if text := _own_text(entity, manifest, owned.get(str(entity["id"]), ()), old_names):
                 own[str(entity["id"])] = text
             if len(description) >= _MIN_CONTENT_LENGTH or text:
                 articles[str(entity["id"])] = _article_relative(entity, manifest, claimed)
@@ -1150,7 +2089,7 @@ def rebuild_vault(*, cancelled: Callable[[], bool] | None = None,
         _, conflicts = _publish(manifest, staged, **strict)
         removed = 0
         if not conflicts:
-            removed = _retire(manifest, set(manifest["files"]) - set(staged), **strict)
+            removed = _retire(manifest, set(manifest["files"]) - set(staged), carried=articles, **strict)
         return {"total": total, "exported": exported - sum(
                     "entity_id" in staged[name] for name in conflicts),
                 "sparse": sparse, "types": len(by_type), "orphans_removed": removed,
@@ -1193,7 +2132,7 @@ def _manifest_for_write(*, validate: Callable[[], None] | None = None) -> dict:
     no export adds a second article beside an old one the tidy would adopt.
     """
     manifest = _read_manifest()
-    if manifest.get("naming") != _NAMING_VERSION and is_enabled():
+    if manifest.get("naming") != _NAMING_VERSION and is_enabled() and _working_in.get() is None:
         _tidy_vault(manifest, validate=validate)
         manifest = _read_manifest()
     return manifest
@@ -1277,7 +2216,7 @@ def _plan_tidy(manifest: dict, entities: Iterable[dict]) -> _TidyPlan:
                                 "source_updated_at": entity.get("updated_at", "")}
         owned.setdefault(str(entity["id"]), []).append(relative)
     for entity_id, relatives in sorted(owned.items()):
-        moved = False
+        moved = noted = False
         for relative in sorted(relatives):
             if relative.rpartition("/")[2] != f"{_entity_filename(entity_id)}.md":
                 continue
@@ -1289,8 +2228,10 @@ def _plan_tidy(manifest: dict, entities: Iterable[dict]) -> _TidyPlan:
             else:
                 plan.move.append(relative)
                 moved = True
+                # A person's own text needs an article, however short the memory.
+                noted = noted or not _row_bot_only(path, manifest["files"].get(relative) or plan.adopt[relative])
         entity = saved.get(entity_id)
-        if moved and entity is not None and len(entity.get("description") or "") >= _MIN_CONTENT_LENGTH:
+        if moved and entity is not None and (noted or len(entity.get("description") or "") >= _MIN_CONTENT_LENGTH):
             plan.publish[entity_id] = ""
     view = {"files": {relative: entry for relative, entry in {**manifest["files"], **plan.adopt}.items()
                       if relative not in plan.move and relative not in plan.drop}}
@@ -1317,10 +2258,9 @@ def _retired_path(relative: str) -> pathlib.Path:
     return current
 
 
-def _saved_entities_read_only() -> Iterator[dict]:
+def saved_entities_read_only(
+        columns: str = "id,entity_type,subject,description,aliases,tags,created_at,updated_at") -> Iterator[dict]:
     """Saved memories for a preview, read without opening the knowledge graph for writing."""
-    import sqlite3
-
     from row_bot.data_paths import get_memory_db_path
 
     path = get_memory_db_path(create_parent=False)
@@ -1330,8 +2270,7 @@ def _saved_entities_read_only() -> Iterator[dict]:
     conn.row_factory = sqlite3.Row
     try:
         conn.execute("PRAGMA query_only=ON")
-        yield from (dict(row) for row in conn.execute(
-            "SELECT id,entity_type,subject,description,aliases,tags,created_at,updated_at FROM entities"))
+        yield from (dict(row) for row in conn.execute(f"SELECT {columns} FROM entities"))
     finally:
         conn.close()
 
@@ -1346,7 +2285,7 @@ def plan_vault_tidy(entities: Iterable[dict] | None = None) -> dict:
     ``needed`` is false once the vault has been tidied.
     """
     manifest = _read_manifest()
-    plan = _plan_tidy(manifest, _saved_entities_read_only() if entities is None else entities)
+    plan = _plan_tidy(manifest, saved_entities_read_only() if entities is None else entities)
     folder = f"raw/.row-bot-retired/hashed-names-{(manifest.get('tidy') or {}).get('date') or datetime.now().date().isoformat()}"
     present = {**manifest["files"], **plan.adopt}
     return {
@@ -1405,7 +2344,7 @@ def _tidy_vault(manifest: dict, *, validate: Callable[[], None] | None = None) -
         for entity_id, relative in plan.publish.items():
             entity = kg.get_entity(entity_id)
             if entity is not None:
-                own = _own_text(entity, owned.get(entity_id, ()), names)
+                own = _own_text(entity, manifest, owned.get(entity_id, ()), names)
                 staged[relative] = _stage_article(entity, manifest, names, own, relative, **strict)
         published, conflicts = _publish(manifest, staged, **strict)
         report["tidied"] += published
@@ -1413,7 +2352,7 @@ def _tidy_vault(manifest: dict, *, validate: Callable[[], None] | None = None) -
         extras = {relative for relative, entry in manifest["files"].items()
                   if entry.get("entity_id") in plan.publish and relative not in staged and relative not in plan.move}
         if extras:
-            _retire(manifest, extras, **strict)
+            _retire(manifest, extras, carried=plan.publish, **strict)
     # 3. Move each unchanged hashed copy out of the wiki; nothing is deleted.
     for relative in plan.move:
         source = _wiki_path(relative)
@@ -1516,6 +2455,26 @@ def export_conversation(
 # Vault search (used by wiki_tool)
 # ═════════════════════════════════════════════════════════════════════════════
 
+def _forgotten_articles() -> Callable[[pathlib.Path], bool]:
+    """Tells an article whose memory was deleted: one with an edit no sync took stays in the vault, and Row-Bot
+    doesn't read it. A person's own page names no memory."""
+    saved = _saved_ids()
+    try:
+        owners = {str(_wiki_path(relative)): entry.get("entity_id")
+                  for relative, entry in _read_manifest()["files"].items()}
+    except (OSError, ValueError):
+        owners = {}
+
+    def forgotten(path: pathlib.Path) -> bool:
+        try:
+            identifier = owners.get(str(path)) or _Copy.of(path).entity_id
+        except (OSError, ValueError):
+            return True
+        return identifier is not None and identifier not in saved
+
+    return forgotten
+
+
 def search_vault(query: str, max_results: int = 10) -> list[dict]:
     """Simple text search across all .md files in the vault.
 
@@ -1531,8 +2490,11 @@ def search_vault(query: str, max_results: int = 10) -> list[dict]:
 
     query_lower = query.lower()
     results = []
+    forgotten = _forgotten_articles()
 
     for md_file in wiki_dir.rglob("*.md"):
+        if forgotten(md_file):
+            continue
         try:
             text = md_file.read_text(encoding="utf-8")
         except OSError:
@@ -1584,11 +2546,12 @@ def read_article(subject: str) -> str | None:
 
     vault = get_vault_path()
     wiki_dir = vault / "wiki"
+    forgotten = _forgotten_articles()
     try:
         for relative, entry in _read_manifest()["files"].items():
             if subject in (entry.get("entity_id"), entry.get("subject")):
                 path = _wiki_path(relative)
-                if path.is_file():
+                if path.is_file() and not forgotten(path):
                     return path.read_text(encoding="utf-8")
     except (OSError, ValueError):
         pass
@@ -1596,6 +2559,8 @@ def read_article(subject: str) -> str | None:
 
     # Search across all type folders
     for md_file in wiki_dir.rglob(f"{safe_name}.md"):
+        if forgotten(md_file):
+            continue
         try:
             return md_file.read_text(encoding="utf-8")
         except OSError:
@@ -1851,7 +2816,8 @@ def import_from_vault(
                         expected_vault_hash=expected_vault_hash, validate=validate) is None
 
 
-SyncProblem = Literal["unreadable", "title", "details", "connection", "both_changed", "changed_meanwhile", "failed"]
+SyncProblem = Literal["unreadable", "title", "details", "connection", "both_changed", "changed_meanwhile", "forgotten",
+                      "failed"]
 
 
 def sync_article(
@@ -1917,9 +2883,14 @@ def sync_article(
         if baseline is None and existing and expected_db_revision is not None:
             baseline = {"entity_id": entity_id, "managed": False,
                         "source_revision": ""}
-        if not existing or baseline is None:
+        if not existing:
+            return left("forgotten")  # An article never brings back a memory the person deleted.
+        if baseline is None:
             return left("changed_meanwhile")
         current_revision = _source_revision(existing)
+        if (imported_hash == baseline.get("hash") and baseline.get("managed") is not False
+                and (expected_db_revision is None or current_revision == baseline.get("source_revision"))):
+            return None  # Nobody changed the article: there is nothing to take.
         if expected_db_revision is not None and expected_db_revision != current_revision:
             return left("both_changed")
         try:

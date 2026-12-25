@@ -34,6 +34,7 @@ import type {
   KnowledgeMemoryQuery,
   KnowledgeView,
 } from '../home/KnowledgeHome';
+import { VaultLeaves } from '../knowledge/vault-leaves';
 import type { KnowledgeLifecycleAction } from '../home/KnowledgeReview';
 import type { BackgroundProcessesIo } from '../home/BackgroundProcesses';
 import OverviewHome, { type KnowledgeCounts } from '../home/OverviewHome';
@@ -54,6 +55,11 @@ import MemoryReviewDialog, {
   MemoryReview,
 } from '../knowledge/MemoryReviewDialog';
 import { memoryReviewIO } from '../knowledge/memory-review-io';
+import {
+  KNOWLEDGE_DOCUMENTS_HREF,
+  SEARCH_MODEL_HREF,
+} from '../knowledge/document-words';
+import SearchHealth from '../knowledge/SearchHealth';
 import { neverUsed, type HomeVoice } from './new-chat';
 import { useAttention } from './needs';
 import { LEARNING_VIEWS, type LearningView } from '../learning/learning-views';
@@ -622,6 +628,11 @@ export default function Home({
         description: one
           ? 'This permanently removes the memory, its connections and its search entries. It cannot be undone.'
           : 'This permanently removes these memories, their connections and their search entries. It cannot be undone.',
+        content: review.vault ? (
+          <div className="stack">
+            <VaultLeaves leaves={review.vault} gone="deleted" />
+          </div>
+        ) : undefined,
         confirmLabel: one
           ? 'Delete memory'
           : `Delete ${memories.length} memories`,
@@ -857,7 +868,7 @@ export default function Home({
                       : undefined
                   }
                   onImport={() => setImporting(true)}
-                  onDocuments={() => navigate('/settings/documents')}
+                  onDocuments={() => navigate(KNOWLEDGE_DOCUMENTS_HREF)}
                   cleanUp={
                     <MemoryReview
                       io={reviewIO}
@@ -868,9 +879,8 @@ export default function Home({
                   }
                   cleanUpWaiting={cleanUpWaiting}
                   onMemorySettings={() => navigate('/settings/knowledge')}
-                  onSearchSettings={() =>
-                    navigate('/settings/documents#embedding')
-                  }
+                  onSearchSettings={() => navigate(SEARCH_MODEL_HREF)}
+                  searchStatus={<SearchHealth />}
                   onMerge={mergeMemory}
                   onDelete={(id, subject) => deleteMemories([{ id, subject }])}
                   onDeleteMany={deleteMemories}

@@ -901,6 +901,25 @@ export interface ClientTransport {
     body: Wire.UsedMemoryHoldRequest,
     signal?: AbortSignal,
   ): Promise<Wire.UsedMemoryHoldResult>;
+  planChatFileDelete?(
+    conversation: string,
+    body: Wire.ChatFileRef,
+    signal?: AbortSignal,
+  ): Promise<Wire.ChatFileDeletePlan>;
+  deleteChatFile?(
+    conversation: string,
+    body: Wire.ChatFileRef,
+    signal?: AbortSignal,
+  ): Promise<Wire.ChatFileDeleteResult>;
+  undoChatFileDelete?(
+    conversation: string,
+    body: Wire.ChatFileUndo,
+    signal?: AbortSignal,
+  ): Promise<Wire.ChatFileDeleteResult>;
+  deletedFile?(
+    hold: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.ChatFileDeleteResult>;
   forgetSavedMemory?(
     conversation: string,
     body: Wire.SavedMemoryForgetRequest,
@@ -1694,6 +1713,10 @@ export interface ClientTransport {
   ): Promise<Wire.WikiStatus>;
   wikiCopies?(signal?: AbortSignal): Promise<Wire.WikiCopies>;
   openWikiFolder?(signal?: AbortSignal): Promise<Wire.WikiOpenFolderResult>;
+  deleteWikiKeptNote?(
+    note: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.WikiKeptNoteDeleted>;
   wikiArticles?(
     folderGrant: string,
     cursor?: string,
@@ -2102,11 +2125,13 @@ export interface ClientTransport {
     cursor?: string,
     signal?: AbortSignal,
   ): Promise<Wire.EntitySummaryPage>;
+  /** `project`: one project's documents, 'general' for those in none, or '' for all. */
   savedDocuments?(
     query?: string,
     status?: string,
     cursor?: string,
     signal?: AbortSignal,
+    project?: string,
   ): Promise<Wire.DocumentSummaryPage>;
   cachedTools?(
     source?: Wire.ToolCatalogPage['items'][number]['source'],

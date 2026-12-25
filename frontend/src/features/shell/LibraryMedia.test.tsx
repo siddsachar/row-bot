@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { OutputView } from '../../api/types';
+import { OverlayProvider } from '../../ui/overlays';
 import LibraryMedia from './LibraryMedia';
 
 const runtime = vi.hoisted(() => ({
@@ -55,9 +56,11 @@ async function settle() {
 
 function renderMedia() {
   render(
-    <MemoryRouter>
-      <LibraryMedia />
-    </MemoryRouter>,
+    <OverlayProvider>
+      <MemoryRouter>
+        <LibraryMedia />
+      </MemoryRouter>
+    </OverlayProvider>,
   );
 }
 

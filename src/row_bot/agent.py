@@ -6162,6 +6162,7 @@ _DESTRUCTIVE_LABELS: dict[str, str] = {
     "outlook_cancel_event": "Cancel an event",
     "outlook_respond_event": "Answer an invitation",
     "delete_memory": "Delete memory",
+    "media_delete": "Delete file",
     "tracker_delete": "Delete tracker / entry",
     "task_delete": "Delete task",
 }
@@ -6285,10 +6286,10 @@ def _wrap_with_interrupt_gate(tool, *, always_ask: bool = False, money: bool = F
         if refused:
             return refused, ""
         # A tool may word its own card for this call: a workspace folder's delete says "Delete folder" and how
-        # much goes with it, on one card.
+        # much goes with it, on one card; a third part says it better than the call's own arguments.
         own_words = getattr(sync_target, "row_bot_card", None)
         words = own_words(dict(kwargs)) if callable(own_words) else None
-        named, question = words if words else (label, "")
+        named, question, *said = words if words else (label, "")
         mode = get_approval_mode()
         decision = decision_for_action(mode)
         if decision == "block":
@@ -6320,7 +6321,7 @@ def _wrap_with_interrupt_gate(tool, *, always_ask: bool = False, money: bool = F
                 args_str = _argument(args[0]) if len(args) == 1 else _argument(args)
                 if given:
                     args_str += ", " + ", ".join(f"{key}={_argument(value)}" for key, value in given.items())
-            description = _enrich_description(tool.name, named, args_str, kwargs)
+            description = said[0] if said else _enrich_description(tool.name, named, args_str, kwargs)
         # Outlook's and Google Calendar's own cards name who it goes to and what it says, or the event's time,
         # guests and place; without one, the call's own arguments say whether it reaches other people.
         card = _own_approval_card(tool.name, given)

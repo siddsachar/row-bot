@@ -12,6 +12,7 @@
             "connection",
             "both_changed",
             "changed_meanwhile",
+            "forgotten",
             "failed"
           ],
           "title": "Reason",

@@ -1055,8 +1055,7 @@ test('the search model’s row says what stops search, and its fix opens the ind
     snapshot.documents.local_runtime = { state: 'ready', detail: 'Loaded.' };
     await route.fulfill({ response, json: snapshot });
   });
-  const line =
-    'Search model changed: rebuild 312 memories and 4 documents to search by meaning.';
+  const line = 'Search model changed: rebuild 312 memories and 4 documents.';
   await page.route('**/api/v1/knowledge/search-health', (route) =>
     route.fulfill({
       json: {
@@ -1064,7 +1063,7 @@ test('the search model’s row says what stops search, and its fix opens the ind
         state: 'needs_rebuild',
         line,
         detail:
-          'Built with a different search model. Rebuild to search with the current one.',
+          'Built with a different search model. Rebuild to search by meaning with the current one.',
         percent: null,
         action: {
           kind: 'rebuild',

@@ -61,7 +61,8 @@ def _before_56(ada):
     (root / ".row-bot-ownership.json").write_text(json.dumps(manifest), encoding="utf-8")
     for sidecar in (root / ".row-bot-recovery").glob("*.json"):
         saved = json.loads(sidecar.read_text(encoding="utf-8"))
-        saved.pop("row_bot_only", None)
+        for key in ("row_bot_only", "own", "carried", "entity_id"):
+            saved.pop(key, None)
         sidecar.write_text(json.dumps(saved), encoding="utf-8")
 
 
@@ -265,15 +266,18 @@ def test_an_untouched_article_from_before_56_gets_nothing_extra(ada):
     assert "knows" not in text and "Connections" not in text
 
 
-def test_the_clean_up_keeps_every_copy_with_a_persons_text(ada):
+def test_the_clean_up_keeps_a_copy_until_a_persons_text_is_all_in_the_article(ada):
     _export(ada, "Ada moved the harbour records to the new office.")  # A copy of Row-Bot's own text alone.
     _edit(ada, OWN_TEXT["a section below Connections"])
     assert _sync(ada) is None
     _export(ada, "Ada moved the harbour records once more, to the tower.")
 
+    ada["path"].write_text(ada["path"].read_text(encoding="utf-8").replace(NOTE, ""), encoding="utf-8")
     kept = _after_thirty_days(ada)
-
     assert len(kept) == 1 and NOTE in kept[0]
+
+    ada["path"].write_text(ada["path"].read_text(encoding="utf-8") + f"\n{NOTE}\n", encoding="utf-8")
+    assert _after_thirty_days(ada) == []
 
 
 def test_the_clean_up_leaves_copies_from_before_56_and_says_which_hold_lost_notes(ada):

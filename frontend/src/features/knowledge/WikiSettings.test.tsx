@@ -4,10 +4,12 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { clientError } from '../../api/errors';
 import type { WikiCopies, WikiSettingsSnapshot } from '../../api/types';
+import { OverlayProvider } from '../../ui/overlays';
 import WikiSettings, {
   WikiSettingsSession,
   type WikiReview,
@@ -474,6 +476,70 @@ it('says where older copies with the person’s own notes are', async () => {
   expect(screen.getByText('wiki/.row-bot-recovery')).toBeVisible();
   expect(screen.getByText('person/Ada.md')).toBeVisible();
   expect(screen.getByText('notes.retained')).toBeVisible();
+});
+
+it('lists the notes kept from deleted memories and deletes one only once confirmed', async () => {
+  const { io, session } = setup();
+  const note = { folder: 'Kept notes', whole: false };
+  io.copies = vi.fn(async () => ({
+    schema_version: 1 as const,
+    notes: {
+      count: 2,
+      items: [
+        { ...note, id: '1'.repeat(64), name: 'Ada', file: 'Ada.md' },
+        {
+          id: '2'.repeat(64),
+          name: 'Bob',
+          folder: 'wiki/.row-bot-recovery',
+          file: 'bob.retained',
+          whole: true,
+        },
+      ],
+    },
+  }));
+  io.deleteNotes = vi
+    .fn()
+    .mockRejectedValueOnce(clientError({ code: 'wiki_note_not_deleted' }))
+    .mockResolvedValue({});
+  render(
+    <OverlayProvider>
+      <WikiSettings compact session={session} />
+    </OverlayProvider>,
+  );
+  fireEvent.click(await screen.findByText(/2 files keep notes of yours/));
+  const list = screen.getByRole('list', { name: 'Kept notes' });
+  expect(list).toHaveTextContent('Kept notes/Ada.md');
+  expect(list).toHaveTextContent(
+    /Bob.*couldn’t tell your notes from the memory’s text/,
+  );
+  const remove = async () => {
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Delete the notes from Ada' }),
+    );
+    return screen.findByRole('alertdialog', {
+      name: 'Delete your notes from “Ada”?',
+    });
+  };
+  const confirm = await remove();
+  expect(confirm).toHaveTextContent('can’t be undone');
+  fireEvent.click(within(confirm).getByRole('button', { name: 'Cancel' }));
+  expect(io.deleteNotes).not.toHaveBeenCalled();
+
+  // Still there: it says so and stays listed.
+  fireEvent.click(
+    within(await remove()).getByRole('button', { name: 'Delete notes' }),
+  );
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'still in your vault',
+  );
+  expect(list).toHaveTextContent('Ada.md');
+
+  fireEvent.click(
+    within(await remove()).getByRole('button', { name: 'Delete notes' }),
+  );
+  await waitFor(() => expect(list).not.toHaveTextContent('Ada.md'));
+  expect(io.deleteNotes).toHaveBeenLastCalledWith('1'.repeat(64));
+  expect(list).toHaveTextContent('bob.retained');
 });
 
 it('shows when Check vault sync last read the vault, even when nothing changed', async () => {
