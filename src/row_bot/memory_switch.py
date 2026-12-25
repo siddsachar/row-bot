@@ -71,20 +71,21 @@ def off_this_turn() -> str:
 def not_from_here() -> str:
     """Why Row-Bot may not even ask to turn memory on here, or "" in the person's own chat, where the card asks them.
 
-    Never in an incognito chat, one other people share, a workflow's run, a helper or background work, whatever the
-    approval level. What can't be read counts as one of them.
+    Never in an incognito chat, one other people share, a workflow's run, a helper, background work or ``row-bot
+    run``, whatever the approval level. What can't be read counts as one of them.
     """
     refused = f"Not changed: memory stays off. The person can turn it on in {_WHERE}; "
     try:
         from row_bot import approval_rules, tasks, threads
         from row_bot.agent import get_current_runtime_surface
+        from row_bot.tools.approval_gate import asks_nobody
 
         here = approval_rules.conversations_here()
         if any(threads.incognito_state(chat).incognito for chat in here):
             return refused + "it can't be turned on from an incognito chat."
         if approval_rules.shared_here():
             return refused + "it can't be turned on from a chat other people share."
-        if len(here) != 1 or get_current_runtime_surface() not in _PERSON_SURFACES or any(
+        if asks_nobody() or len(here) != 1 or get_current_runtime_surface() not in _PERSON_SURFACES or any(
                 tasks.active_run_for_conversation(chat) for chat in here):
             return refused + "only a chat with them can ask, not a workflow, a helper or background work."
     except Exception:

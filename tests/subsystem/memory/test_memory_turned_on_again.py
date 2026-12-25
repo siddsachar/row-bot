@@ -164,6 +164,11 @@ def _shared_channel(chat) -> dict:
     return {"surface": "channel"}
 
 
+def _a_command_line_run(chat) -> dict:
+    chat.monkeypatch.setattr(approval_gate, "_nobody_to_ask", True)
+    return {}
+
+
 def _no_chat(chat) -> dict:
     return {"thread": ""}
 
@@ -178,7 +183,7 @@ def _unreadable(chat) -> dict:
 
 @pytest.mark.parametrize("level", ["approve", "auto", "full"])
 @pytest.mark.parametrize("place", [_incognito, _workflow_run, _proactive, _goal_in_the_background, _helper,
-                                   _helper_of_an_incognito_chat, _shared_channel, _no_chat, _unreadable])
+                                   _helper_of_an_incognito_chat, _shared_channel, _a_command_line_run, _no_chat, _unreadable])
 def test_where_it_is_refused_nobody_is_even_asked(chat, place, level) -> None:
     chat.says_yes = True
 

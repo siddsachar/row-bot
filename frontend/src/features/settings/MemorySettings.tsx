@@ -300,7 +300,7 @@ export default function MemorySettings({
           <SettingsItem
             label="Remember and recall"
             anchor="memory_enabled"
-            help="Row-Bot remembers what it learns and recalls it when it helps. Off pauses it: nothing new is saved or recalled, and your memories are kept. What you say while it’s off is never read for memories later."
+            help="Row-Bot remembers what it learns and recalls it when it helps. Off pauses it: nothing new is saved or recalled, and your memories are kept. What you say while it’s off is never read for memories later. Row-Bot always asks you before turning it back on, even on Hands-off."
             layout="inline"
             control={
               <Toggle

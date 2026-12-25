@@ -569,7 +569,7 @@ it('offers the four levels, each with what it does', async () => {
     ),
   ).toBeVisible();
   expect(
-    approvals.getByText('Only payments ask; every action runs and is recorded'),
+    approvals.getByText('Almost nothing asks; every action is recorded'),
   ).toBeVisible();
   await act(async () =>
     fireEvent.click(approvals.getByRole('menuitem', { name: /^Auto/ })),

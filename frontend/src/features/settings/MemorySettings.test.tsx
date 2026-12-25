@@ -149,7 +149,7 @@ it('says a switched-off memory is paused, with its memories kept', () => {
   const memory = screen.getByRole('switch', { name: 'Remember and recall' });
   expect(memory).not.toBeChecked();
   expect(memory).toHaveAccessibleDescription(
-    /your memories are kept\. What you say while it’s off is never read for memories later\.$/,
+    /your memories are kept\. What you say while it’s off is never read for memories later\. Row-Bot always asks you before turning it back on, even on Hands-off\.$/,
   );
 });
 
