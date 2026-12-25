@@ -6962,7 +6962,7 @@ def p4_knowledge(state: str, x_fixture_token: str = Header(default="")) -> dict:
          "rejected": [{"reason": "below threshold"}]}
     ] if count else []), encoding="utf-8")
     (predecessor.DATA / "memory_evolution_journal.json").write_text(json.dumps([
-        {"timestamp": "2026-01-02T11:00:00", "action": "mark_needs_review", "actor": "extraction",
+        {"timestamp": "2026-01-02T11:00:00", "action": "set_status", "actor": "extraction",
          "entity_ids": ["p4-entity-000"], "old_status": "active", "new_status": "needs_review",
          "reason": "Synthetic conflict for browser review"}
     ] if count else []), encoding="utf-8")
@@ -7029,6 +7029,41 @@ def p4_document_removal(x_fixture_token: str = Header(default="")) -> dict:
         return original(document_id, *args, **kwargs)
     document_index.remove_document_shard = fail_once
     return {'document_id':job.id, 'name':job.original_name}
+
+
+_old_documents: list[str] = []
+
+
+@app.post("/__p4_fixture/old-document")
+def p4_old_document(x_fixture_token: str = Header(default="")) -> dict:
+    """A document from before 4.6.0: only its name in the library, its copy in the wiki vault and a memory."""
+    predecessor._authorize(x_fixture_token)
+    import json
+    from row_bot import documents, knowledge_graph as kg, wiki_vault
+    raw = wiki_vault.get_vault_path() / "raw"
+    if not all(Path(path).resolve().is_relative_to(predecessor.DATA.resolve())
+               for path in (raw, documents.PROCESSED_FILES_PATH)):
+        raise HTTPException(status_code=403, detail="Synthetic data scope required")
+    name = f"Synthetic old lease {len(_old_documents) + 1}.pdf"
+    _old_documents.append(name)
+    names = documents._strict_names(documents.PROCESSED_FILES_PATH) | {name}
+    documents.PROCESSED_FILES_PATH.write_text(json.dumps(sorted(names)), encoding="utf-8")
+    raw.mkdir(parents=True, exist_ok=True)
+    (raw / name).write_bytes(b"Synthetic copy of an old document.")
+    kg._skip_reindex = True
+    kg.save_entity("fact", f"Knowledge from {name}", "Synthetic document fact.", source=f"document:{name}")
+    return {"document_id": "", "name": name}
+
+
+@app.get("/__p4_fixture/old-document/{name}")
+def p4_old_document_copies(name: str, x_fixture_token: str = Header(default="")) -> dict:
+    """Where the vault has copies of it."""
+    predecessor._authorize(x_fixture_token)
+    from row_bot import wiki_vault
+    if name not in _old_documents:
+        raise HTTPException(status_code=404, detail="Unknown synthetic document")
+    raw = wiki_vault.get_vault_path() / "raw"
+    return {"in_raw": (raw / name).exists(), "set_aside": len(list(raw.glob(f".row-bot-retired/*/{name}")))}
 
 
 @app.get("/__p4_fixture/document-removal/{document_id}")
@@ -11358,7 +11393,7 @@ def mi_seed(x_fixture_token: str = Header(default="")) -> dict:
     def words(text: str) -> set[str]:
         return {word for word in re.findall(r"[a-z]{4,}", text.lower())} - {"with", "from", "that", "made"}
 
-    def semantic_search(query, top_k=5, threshold=0.5, *, for_auto_recall=False, stats=None):
+    def semantic_search(query, top_k=5, threshold=0.5, *, for_auto_recall=False, stats=None, accept=None, calibrated_min=0.0):
         if stats is not None:
             stats["mean"] = 0.40
         asked = words(query)
@@ -11367,7 +11402,7 @@ def mi_seed(x_fixture_token: str = Header(default="")) -> dict:
             shared = len(asked & words(f"{entity['subject']} {entity['description']}"))
             if shared >= 2:
                 hits.append({**entity, "score": min(0.95, 0.70 + 0.05 * shared)})
-        return sorted(hits, key=lambda hit: -hit["score"])[:top_k]
+        return sorted(filter(accept, hits), key=lambda hit: -hit["score"])[:top_k]
 
     fake = FakeModel()
     original = _memory_import_fixture.setdefault("invoke", background.invoke_background)
@@ -11473,7 +11508,7 @@ def mr_seed(x_fixture_token: str = Header(default="")) -> dict:
 
     alike = {frozenset(("mr-entity-08", "mr-entity-09"))}
 
-    def semantic_search(query, top_k=5, threshold=0.5, *, for_auto_recall=False, stats=None):
+    def semantic_search(query, top_k=5, threshold=0.5, *, for_auto_recall=False, stats=None, accept=None, calibrated_min=0.0):
         if stats is not None:
             stats["mean"] = 0.40
         asking = [entity["id"] for entity in kg.list_entities(limit=1000) if kg._entity_text(entity) == query]
@@ -11485,7 +11520,7 @@ def mr_seed(x_fixture_token: str = Header(default="")) -> dict:
                     found = kg.get_entity(other)
                     if found is not None:
                         hits.append({**found, "score": 0.92})
-        return hits[:top_k]
+        return list(filter(accept, hits))[:top_k]
 
     fake = FakeReviewModel()
     original = _memory_review_fixture.setdefault("invoke", background.invoke_background)

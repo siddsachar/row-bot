@@ -1159,12 +1159,13 @@ def _run_system_action(field: str) -> dict[str, str] | None:
     raise SettingsCommandError("settings_action_unavailable")
 
 
-def _run_documents_action(field: str, root: Path) -> None:
+def _run_documents_action(field: str, root: Path) -> dict | None:
     if field == "vectors.rebuild":
         from row_bot.documents import rebuild_vector_store_from_vault
 
-        rebuild_vector_store_from_vault()
-        return
+        if rebuild_vector_store_from_vault() == 0:
+            return {"code": "document_index_empty", "message": "There are no documents to index.", "remediation": ""}
+        return None
     if field == "memory_index.rebuild":
         from row_bot import knowledge_graph
 
@@ -1248,7 +1249,7 @@ def _apply(
             action_result = _run_system_action(field)
     elif page == "documents" and (page, field) in _ACTION_FIELDS:
         with settings_downloads.running(field):
-            _run_documents_action(field, root)
+            action_result = _run_documents_action(field, root)
     elif intent["secret"]:
         from row_bot import api_keys
 
@@ -1388,6 +1389,15 @@ def execute_settings_update(
                 "action_result": {"code": "failed", "message": search_model.detail,
                                   "remediation": fallback_next_action(search_model.code)},
             }
+        elif (refused := _rebuild_refused(exc)) is not None:
+            result = {
+                "command_id": command_id,
+                "status": "rejected",
+                "code": "settings_action_failed",
+                "settings_revision": None,
+                "snapshot": None,
+                "action_result": {"code": "failed", "message": refused.detail, "remediation": refused.fix},
+            }
         elif failure is None:
             result = {
                 "command_id": command_id,
@@ -1422,6 +1432,12 @@ def execute_settings_update(
                 },
             }
     return admissions.complete_command(owner_id, key, result)
+
+
+def _rebuild_refused(exc: BaseException):
+    """The document rebuild's own refusal, or None. It changed nothing, so nothing is unconfirmed."""
+    documents = sys.modules.get("row_bot.documents")
+    return exc if documents is not None and isinstance(exc, documents.DocumentRebuildRefused) else None
 
 
 def _why(exc: BaseException) -> str:

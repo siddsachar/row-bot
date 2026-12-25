@@ -393,5 +393,5 @@ it("Upload goes through Knowledge's upload and adds what it uploaded to the proj
   expect(within(list).getByText(/Not read yet/)).toBeVisible();
   expect(
     within(list).getByRole('link', { name: 'Start reading' }),
-  ).toHaveAttribute('href', '/settings/documents#your-documents');
+  ).toHaveAttribute('href', '/?tab=knowledge&view=documents');
 });
