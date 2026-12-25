@@ -29,7 +29,7 @@ import threading
 import time
 import uuid
 from collections import deque
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import closing
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -356,6 +356,7 @@ def _connect(path: str) -> sqlite3.Connection:
         connection.commit()
         _schema_ready.add(path)
     connection.execute("PRAGMA synchronous=NORMAL")
+    connection.execute("PRAGMA secure_delete=ON")  # A row that goes takes its words along.
     return connection
 
 
@@ -630,6 +631,28 @@ def forget_tools(tools: Iterable[str], *, before: float | None = None) -> int:
     with _db_lock, closing(_connect(path)) as connection, connection:
         return int(connection.execute(f"DELETE FROM actions WHERE {where}",  # noqa: S608 - placeholders only
                                       [*names, *([float(before)] if before is not None else [])]).rowcount or 0)
+
+
+def forget_deleted_memories(saved: Callable[[], Iterable[str]]) -> int:
+    """Take the memory's words out of what a delete approval said, once no memory reads that way (5.6 F2): the row
+    stays, with what was done, when, and who decided. It doesn't name the memory's id, so *saved*, asked only when
+    there is such a row, gives what the card of each memory still there says. Returns how many rows changed."""
+
+    path = _existing()
+    if path is None:
+        return 0
+    flush(2.0)
+    with _db_lock, closing(_connect(path)) as connection, connection:
+        rows = connection.execute("SELECT id, summary FROM actions WHERE tool = 'delete_memory' AND status = 'final' "
+                                  "AND summary NOT IN ('', title, ?)", (INCOGNITO_SUMMARY,)).fetchall()
+        if not rows:
+            return 0
+        there = {_clean(words, SUMMARY_MAX) for words in saved()}
+        gone = [(int(row[0]),) for row in rows if str(row[1]) not in there]
+        # A reviewer's reason is a sentence about the action, so it may repeat the words too.
+        connection.executemany("UPDATE actions SET summary = title, reason = CASE WHEN decided_by = 'reviewer' "
+                               "THEN '' ELSE reason END WHERE id = ?", gone)
+    return len(gone)
 
 
 def prune(*, now: float | None = None, retention_days: int = RETENTION_DAYS, max_rows: int = MAX_ROWS) -> int:

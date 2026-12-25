@@ -126,7 +126,9 @@ def _search_wiki(query: str, max_results: int = 10) -> str:
         results = [found for found in wiki_vault.search_vault(query, max_results=100_000)
                    if PurePath(found["path"]).stem not in _LISTS and reader.may_show(found["entity_id"])][:max_results]
     if not results:
-        return reader.not_found(f"No wiki articles found matching '{query}'.")
+        return reader.not_found(f"No wiki articles found matching '{query}'."
+                                + (" Short memories have no article; memory search finds them."
+                                   if reader.memory_on else ""))
 
     lines = [f"Found {len(results)} result(s):\n"]
     for r in results:

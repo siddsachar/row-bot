@@ -411,6 +411,16 @@ def _payload_for(target: str, messages: list) -> Any:
         from row_bot.providers.transports.openrouter_cancellable import CancellableChatOpenRouter
 
         return CancellableChatOpenRouter(model_name="x/y", openrouter_api_key="k")._create_message_dicts(messages, None)
+    if target == "openai":
+        from row_bot.providers.transports.openai_direct import DirectChatOpenAI, stateless_responses_kwargs
+
+        return DirectChatOpenAI(model="gpt-5.4", api_key="k", use_responses_api=True, output_version="responses/v1",
+                                **stateless_responses_kwargs("gpt-5.4"))._get_request_payload(messages)
+    if target == "opencode_zen":  # As a custom endpoint with the Responses API.
+        from langchain_openai import ChatOpenAI
+
+        return ChatOpenAI(model="gpt-5.4", api_key="k", use_responses_api=True,
+                          output_version="responses/v1")._get_request_payload(messages)
     if target == "openai_chat":
         from langchain_openai import ChatOpenAI
 
@@ -460,3 +470,75 @@ def test_direct_openai_never_receives_subscription_reasoning() -> None:
     model = ChatOpenAI(model="gpt-5.4", api_key="k", use_responses_api=True, output_version="responses/v1", store=False)
 
     assert CIPHERTEXT not in json.dumps(model._get_request_payload(messages), default=str)
+
+
+# --- After a memory is deleted -------------------------------------------------------------------
+
+
+def _chat_that_read_a_deleted_memory(beside: dict, thinking: dict, *, by_id: bool) -> list:
+    """Its first turn read the memory: thinking and a tool call, thinking and words, and only thinking."""
+    from datetime import datetime, timezone
+
+    from row_bot import turn_context
+
+    def context(turn: str, memories: tuple = (), left_out: tuple = ()) -> Any:
+        return turn_context.build_message(
+            turn_id=turn, summary_marker="", left_out=left_out, baseline=turn_context.Baseline(full=True),
+            values=turn_context.TurnContextValues(now=datetime(2026, 12, 25, tzinfo=timezone.utc), memories=memories,
+                                                  recall_block=lambda shown: "Notes live in notes.txt."))
+
+    def reply(*blocks: dict, **more: Any) -> AIMessage:
+        return AIMessage(content=[dict(thinking), *blocks] if thinking else "".join(b.get("text", "") for b in blocks),
+                         additional_kwargs=dict(beside), response_metadata={"model_provider": "openai"} if by_id else {},
+                         **more)
+
+    call = {"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "lookup", "arguments": "{}"}
+    words = {"type": "text", "text": "In a file.", **({"id": "msg_1"} if by_id else {})}
+    return turn_context.without_deleted([
+        HumanMessage(content="Where are my notes?"), context("turn-1", ({"id": "mem_a"},)),
+        reply(*([call] if by_id else []), tool_calls=[{"name": "lookup", "args": {}, "id": "call_1", "type": "tool_call"}]),
+        ToolMessage(content="ok", tool_call_id="call_1"), reply(words), HumanMessage(content="Sure?"), reply(),
+        HumanMessage(content="And now?"), context("turn-2", left_out=("mem_a",))])
+
+
+_KEPT_BESIDE = {"additional_kwargs": {"reasoning_content": "It is notes.txt."}}
+_THINKING_OF = {
+    "anthropic": {"content": {"type": "thinking", "thinking": "It is notes.txt.", "signature": "s"}},
+    "google": {"content": {"type": "thinking", "thinking": "It is notes.txt.", "signature": "cw=="}},
+    "codex": {"additional_kwargs": reasoning_replay_kwargs("codex", "gpt-5.4", [REPLAYED_ITEM])},
+    "xai_oauth": {"additional_kwargs": reasoning_replay_kwargs("xai_oauth", "grok-4.5", [REPLAYED_ITEM])},
+    "openai": {"content": REPLAYED_ITEM}, "opencode_zen": {"content": REPLAYED_ITEM},
+}
+
+
+@pytest.mark.parametrize("target", [
+    "anthropic", "google", "xai", "openrouter", "openai_chat", "openai", "opencode_zen", "custom_openai_lab",
+    "ollama_cloud", "codex", "xai_oauth",
+])
+def test_a_request_without_the_thinking_that_read_a_deleted_memory_is_still_valid(target) -> None:
+    """OpenAI refuses a call or a reply sent under its own id without its reasoning, and providers an empty reply."""
+    import row_bot.agent as agent
+
+    thinking = _THINKING_OF.get(target, _KEPT_BESIDE)
+    payload = _payload_for(target, agent._normalize_provider_facing_messages(
+        _chat_that_read_a_deleted_memory(thinking.get("additional_kwargs", {}), thinking.get("content", {}),
+                                         by_id=target in ("openai", "opencode_zen")),
+        provider_id=target, anthropic_messages=target == "anthropic", google_genai=target == "google"))
+
+    if isinstance(payload, tuple):
+        payload = {"messages": payload[0]}
+    if "input" in payload:  # OpenAI's Responses API, and xAI's.
+        items = [item for item in payload["input"] if item.get("role") != "user"]
+        assert [item["type"] for item in items] == ["function_call", "function_call_output", "message"]
+        assert not any("id" in item for item in items)
+        assert items[0]["call_id"] == items[1]["call_id"] == "call_1"
+        assert [part["text"] for part in items[2]["content"]] == ["In a file."]
+        return
+    if "contents" in payload:  # Google.
+        replies = [content.parts for content in payload["contents"] if content.role == "model"]
+        assert [(bool(part.function_call), part.text) for parts in replies for part in parts] == [
+            (True, None), (False, "In a file.")]
+        return
+    call, words = [message for message in payload["messages"] if message["role"] == "assistant"]
+    assert call.get("tool_calls") or [block["type"] for block in call["content"]] == ["tool_use"]
+    assert words["content"] in ("In a file.", [{"type": "text", "text": "In a file."}])

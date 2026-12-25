@@ -2198,6 +2198,17 @@ def _neutralize_foreign_turn_context_tags(messages: list) -> list:
     return result
 
 
+def _deleted_memories(messages: Iterable[BaseMessage]) -> set[str]:
+    """The memories these messages show that are deleted now: they aren't what Row-Bot remembers any more."""
+    from row_bot import knowledge_graph
+
+    try:
+        return turn_context.deleted_since(list(messages), knowledge_graph.still_saved)
+    except Exception as error:  # The chat goes on as it was saved.
+        logger.warning("Memories deleted since couldn't be left out of a chat's context (%s)", type(error).__name__)
+        return set()
+
+
 _TURN_CONTEXT_VALUES: dict[tuple[str, str], Any] = {}
 _TURN_CONTEXT_VALUES_LOCK = threading.Lock()
 _TURN_CONTEXT_VALUES_MAX = 32
@@ -2575,6 +2586,7 @@ def _build_turn_context_message(messages: list, turn_id: str, *, sequence: int =
         baseline=baseline,
         summary_marker=marker,
         sequence=sequence,
+        left_out=() if sequence else _deleted_memories(messages),  # Settled when the turn begins.
     )
 
 
@@ -3089,7 +3101,7 @@ def _collect_agent_complete_input(state: dict, *, policy: Any = None, pressure: 
     # This turn's context (built once per turn; _pre_model_trim also persists it), then the
     # turn-context tag neutralized everywhere Row-Bot did not write it.
     history, _created = _with_turn_context(list(state["messages"]), budget)
-    visible = _neutralize_foreign_turn_context_tags(history)
+    visible = _neutralize_foreign_turn_context_tags(turn_context.without_deleted(history))
     messages = [SystemMessage(content=_root_system_prompt(small_profile)), *visible]
 
     trimmed = list(messages)
@@ -4075,6 +4087,8 @@ def _summarize_aged_range(
         group_messages = inputs.raw_messages[start:end]
         if inputs.mode == "chat_only":
             group_messages = _chat_only_projected_messages(group_messages)
+        else:  # A summary outlives what it was made from.
+            group_messages = tuple(turn_context.without_memories(group_messages, _deleted_memories(group_messages)))
         if not group_messages:
             continue
         group_text = _bounded_group_text(
@@ -6215,10 +6229,9 @@ def _enrich_description(tool_name: str, label: str, args_str: str, kwargs: dict)
             from row_bot.memory import get_memory
             memory = get_memory(kwargs.get("memory_id", ""))
             if memory:
-                words = " ".join(str(memory["content"] or "").split())
-                if len(words) > 200:
-                    words = f"{words[:200].rstrip()}…"
-                return f"{label}: {memory['subject']}" + (f": {words}" if words else "")
+                from row_bot.memory_traces import STAYS_IN_CHAT, deletion_words
+
+                return f"{deletion_words(label, memory['subject'], memory['content'])}\n{STAYS_IN_CHAT}"
         except Exception:
             pass
     if tool_name.startswith("designer_"):
@@ -8611,6 +8624,10 @@ def _activity_tool_call(request: Any, decisions: list, *, result: Any = None,
             decisions=tuple(decisions),
             paused=paused, failed=failed, blocked=blocked,
         ))
+        if _tool_call_runtime_name(call) == "delete_memory" and not paused:
+            from row_bot import memory_traces
+
+            memory_traces.clean_up()  # The delete's own clean-up ran before this row, which says the memory's words.
     except Exception as exc:
         logger.debug("The activity log could not note a tool call (%s)", type(exc).__name__)
 

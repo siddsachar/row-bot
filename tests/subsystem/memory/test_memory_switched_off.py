@@ -559,7 +559,9 @@ def test_the_wiki_says_memory_is_off_instead_of_that_nothing_is_there(world) -> 
     wiki.set_enabled(True)
     from row_bot.tools import wiki_tool
 
+    assert "memory search finds them" in wiki_tool._search_wiki("no such words")
     world.switch(False)
+    assert "memory search" not in wiki_tool._search_wiki("no such words")
     for said in (wiki_tool._read_article("App recordings theme"), wiki_tool._search_wiki("dark theme")):
         assert memory_switch.MEMORY_OFF in said
 

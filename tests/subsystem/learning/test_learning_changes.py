@@ -596,11 +596,14 @@ def test_a_reply_whose_turn_recalled_a_lesson_in_use_says_used_a_lesson(learning
 
 
 def test_a_lesson_whose_memory_was_removed_elsewhere_shows_removed_until_the_removal_is_undone(store, memories):
+    from row_bot import kept_copies
     from row_bot.application import client_learning
 
     change = _tested(store)
     memory_id = changes.block(changes.use(change))["memory_id"]
     saved = memories.get_entity(memory_id)
+    copy = kept_copies.folder(kept_copies.FORGOTTEN) / "held.json"  # What a Forget keeps for its Undo.
+    kept_copies.write(copy, {"status": "held", "undo_until": kept_copies.now() + 60, "entities": [saved]})
 
     def lesson() -> tuple[str, int]:
         [item] = [item for item in client_learning.read_learning_lessons(validate=lambda: None)["items"]
@@ -615,3 +618,8 @@ def test_a_lesson_whose_memory_was_removed_elsewhere_shows_removed_until_the_rem
 
     memories.restore_entities([saved])  # its Undo
     assert lesson() == ("in_use", 1)
+
+    kept_copies.remove(copy)
+    assert memories.delete_entity(memory_id)  # Deleted for good: the lesson goes with it.
+    items = client_learning.read_learning_lessons(validate=lambda: None)["items"]
+    assert [item for item in items if item["origin"] == "learning"] == []
