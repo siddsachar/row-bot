@@ -622,6 +622,42 @@ describe('BuddyOverlay', () => {
     expect(screen.getByRole('button', { name: 'Deny' })).toBeDisabled();
   });
 
+  it('answers a one-time download with Download and Not now, as its card does', async () => {
+    const controller = fakeController({
+      projection: {
+        rows: [row('u1', 'user', 'Transcribe this')],
+        generation: generation({
+          status: 'waiting_approval',
+          quiesced: true,
+          approval_id: 'approval-1',
+        }),
+      } as ClientState['projection'],
+    });
+    const read = controller.approval;
+    controller.approval = vi.fn(async (...args: Parameters<typeof read>) => ({
+      ...(await read(...args)),
+      question:
+        'To transcribe this, Row-Bot needs a one-time 486 MB speech download.',
+      approve_verb: 'Download' as const,
+    }));
+    renderOverlay(controller, nativePlatform());
+
+    expect(
+      await screen.findByRole('button', { name: 'Download' }),
+    ).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Deny' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Not now' }));
+    await waitFor(() =>
+      expect(controller.intent).toHaveBeenCalledWith(
+        'approval-1',
+        'approval.resolve',
+        { decision: 'reject', nonce: 'nonce-1' },
+        '7',
+      ),
+    );
+  });
+
   it('sends several actions, or a sandbox’s request, to the chat rather than approving them from one line', async () => {
     const controller = fakeController({
       projection: {

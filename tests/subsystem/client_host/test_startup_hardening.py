@@ -1048,6 +1048,12 @@ def test_direct_mode_honours_saved_native_preference(tmp_path, monkeypatch, save
     assert state["opened_mode"] == "native"
 
 
+def _stop_event_of_its_own(monkeypatch, event):
+    """Only the launcher gets the fake. Patched on the shared module, it also reached threads of other tests: the
+    activity log's writer ended on it for good, and later tests failed."""
+    monkeypatch.setattr(launcher, "threading", SimpleNamespace(**{**vars(threading), "Event": event}))
+
+
 def test_direct_monitor_tolerates_launcher_controlled_restart(monkeypatch):
     class FakeStopEvent:
         def __init__(self):
@@ -1067,7 +1073,7 @@ def test_direct_monitor_tolerates_launcher_controlled_restart(monkeypatch):
             self.stopped = True
 
     server = RestartingServer()
-    monkeypatch.setattr(launcher.threading, "Event", FakeStopEvent)
+    _stop_event_of_its_own(monkeypatch, FakeStopEvent)
 
     launcher._block_until_interrupted(
         server,
@@ -1137,7 +1143,7 @@ def test_a_server_that_stops_on_its_own_starts_again_but_not_over_and_over(monke
         def stop(self):
             pass
 
-    monkeypatch.setattr(launcher.threading, "Event", FakeStopEvent)
+    _stop_event_of_its_own(monkeypatch, FakeStopEvent)
     starts: list[int] = []
 
     with pytest.raises(RuntimeError, match="exited unexpectedly"):

@@ -19,6 +19,7 @@ import {
   Publisher,
   signalsLine,
   statusOf,
+  UpkeepChip,
   wayLabel,
 } from './parts';
 
@@ -226,6 +227,7 @@ export function ResultRow({
           <span className="app-row-name">
             <strong>{nameOf(entry, place)}</strong>
             <Publisher entry={entry} />
+            <UpkeepChip entry={entry} />
           </span>
           <span className="app-row-meta">
             {[
@@ -272,6 +274,7 @@ function BestMatch({
         </span>
         <span className="app-card-meta">
           <Publisher entry={entry} />
+          <UpkeepChip entry={entry} />
           {how && <span className="app-chip">{how}</span>}
           {signals && <span className="app-signals">{signals}</span>}
         </span>

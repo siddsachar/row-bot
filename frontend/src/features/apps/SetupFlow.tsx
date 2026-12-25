@@ -34,6 +34,7 @@ import {
   Toggle,
 } from '../../ui/primitives';
 import { ModalTask } from '../../ui/overlays';
+import { StatusLine } from '../settings/anatomy';
 import AccessSheet from './AccessSheet';
 import { idPath } from './parts';
 import SignInWait from './SignInWait';
@@ -48,6 +49,7 @@ const VERBS: Record<string, string> = {
   access: 'Save',
   settings: 'Save',
   sign_in: 'Sign in',
+  switch: 'Switch',
 };
 
 type Target = { itemId: string; revision: string; name: string };
@@ -105,11 +107,17 @@ export function usePlan(
       if (action) setLabel(action);
       if (value.plan_id) setPlan(value);
       else {
-        // Looking things up only. An app whose reviewed way says making things is its main job can use credits
-        // too, as each ticked box says; nothing that changes the account, unless the person picks that.
-        // Signing in again starts from what they chose before.
+        // Looking things up only, except that signing in again starts from what they chose before, and Switch from
+        // what the current connection may do, so allowing changes isn't lost unnoticed. An app whose reviewed way
+        // says making things is its main job can use credits too, as each ticked box says; nothing that changes the
+        // account, unless the person picks that.
         const before = value.consent.signed_before;
-        setReadOnly(before?.reads_only ?? true);
+        setReadOnly(
+          before
+            ? before.reads_only
+            : !value.consent.replaces ||
+                value.consent.access_preset === 'read_only',
+        );
         setSpends(
           before
             ? before.spends
@@ -767,7 +775,7 @@ export function hostOf(place: string) {
 /** Setting up an app that signs in: what it may do is asked first, so its sign-in asks for only that. */
 function asksAccess(plan: InstallPlan) {
   return (
-    ['connect', 'turn_on', 'fix'].includes(plan.intent) &&
+    ['connect', 'turn_on', 'fix', 'switch'].includes(plan.intent) &&
     plan.steps.some(
       (step) =>
         step.type === 'sign_in' && ['pending', 'skipped'].includes(step.state),
@@ -797,7 +805,7 @@ function facts(plan: InstallPlan, name: string, place: PlaceWords) {
       `You sign in to ${name} in your browser, and choose what to allow.`,
       'What you chose for its tools stays as it is.',
     );
-  if (['connect', 'add', 'fix', 'turn_on'].includes(plan.intent)) {
+  if (['connect', 'add', 'fix', 'turn_on', 'switch'].includes(plan.intent)) {
     for (const destination of consent.destinations)
       lines.push(`What you ask goes to ${hostOf(destination)}.`);
     if (consent.runs_locally && plan.kind !== 'skill')
@@ -834,6 +842,10 @@ function facts(plan: InstallPlan, name: string, place: PlaceWords) {
       );
     if (consent.turns_on_mcp || consent.turns_on_chats)
       lines.push('This also turns on Use apps, so chats can use it.');
+    if (consent.replaces)
+      lines.push(
+        `Your current ${consent.replaces} stays until the new one works. Then it is removed, with any saved key or sign-in.`,
+      );
   }
   return lines;
 }
@@ -1014,15 +1026,21 @@ export function ConsentSheet({
 }) {
   const { consent, busy } = control;
   const place = usePlace();
-  const verb = consent
-    ? (VERBS[consent.intent] ?? (control.label || 'Continue'))
-    : '';
+  // No longer kept up: its button and title say what the person is choosing.
+  const warning = consent?.consent.warning;
+  const verb = !consent
+    ? ''
+    : warning
+      ? 'Install anyway'
+      : (VERBS[consent.intent] ?? (control.label || 'Continue'));
   const remove = consent?.intent === 'remove';
-  const title = consent
-    ? VERBS[consent.intent]
-      ? `${verb} ${consent.intent === 'sign_in' ? 'to ' : ''}${name}`
-      : verb
-    : '';
+  const title = warning
+    ? `Install ${name} anyway?`
+    : consent
+      ? VERBS[consent.intent]
+        ? `${verb} ${consent.intent === 'sign_in' ? 'to ' : ''}${name}`
+        : verb
+      : '';
   return (
     <ModalTask
       open={Boolean(consent)}
@@ -1038,6 +1056,7 @@ export function ConsentSheet({
     >
       {consent && (
         <div className="stack">
+          {warning && <StatusLine tone="warning">{warning}</StatusLine>}
           {!consent.supported ? (
             <p role="alert">{consent.unsupported_reason}</p>
           ) : (
@@ -1133,7 +1152,7 @@ export function ConsentSheet({
             {consent.supported && (
               <Button
                 data-initial-focus={!remove || undefined}
-                variant={remove ? 'danger' : 'primary'}
+                variant={remove ? 'danger' : warning ? 'secondary' : 'primary'}
                 disabled={busy}
                 onClick={() => void control.confirm()}
               >

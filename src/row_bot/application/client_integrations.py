@@ -12,7 +12,7 @@ import time
 from urllib.parse import urlsplit, urlunsplit
 
 from row_bot.application.client_platform import ClientPlatformError
-from row_bot.integrations import facts, permissions, plans
+from row_bot.integrations import facts, permissions, plans, upkeep
 from row_bot.integrations import sources as catalog
 from row_bot.integrations.plans import _digest
 from row_bot.integrations.safe import TtlCache
@@ -36,7 +36,7 @@ def entry(row: dict) -> dict:
             "description": row["description"], "app": copy.deepcopy(row["app"]), "icon": row["icon"], "verified": row["verified"],
             "signals": copy.deepcopy(row["signals"]), "source": row["source"], "method": catalog.method(row),
             "label": row.get("label") or catalog.label(row), "match": row.get("match"), "forks": row.get("forks", 0),
-            "publisher": row["publisher"], "not_made_by": claimed.name if claimed else "",
+            "publisher": row["publisher"], "not_made_by": claimed.name if claimed else "", "upkeep": copy.deepcopy(row["upkeep"]),
             "version": row["version"], "installed": row["installed"], "enabled": row["enabled"],
             "required": row.get("required", True), "account_label": row["account_label"], "compatibility": row["compatibility"],
             "evidence": row["evidence_stage"], "tested_with_row_bot": row["tested_with_row_bot"], "lifecycle": row["lifecycle"],
@@ -485,10 +485,40 @@ def app_ways(app: App) -> list[dict]:
             continue
         seen.update((*known, opens))
         found.append({"id": opens, "name": way["name"], "method": way["method"], "verified": way["verified"],
-                      "label": way["label"], "publisher": way["publisher"], "supported": way["compatibility"] != "unsupported"})
+                      "label": way["label"], "publisher": way["publisher"], "supported": way["compatibility"] != "unsupported", "upkeep": way["upkeep"]})
     for index_, way in enumerate(found[:24]):
-        way["recommended"] = index_ == 0 and way["supported"]
+        way["recommended"] = index_ == 0 and way["supported"] and not upkeep.ended(way)
     return found[:24]
+
+
+def _successor(row: dict, cfg: dict | None) -> tuple[dict, dict] | None:
+    """What replaces this item's ended way: the connection already set up from it, else its catalog entry (with what
+    a plan needs). None when nothing Row-Bot can set up does."""
+    from row_bot.integrations import apps, index
+    if row["kind"] != "mcp" or row["parent_id"] or not upkeep.ended(row):
+        return None  # A package's own server is replaced by updating its package.
+    way = apps.way_at(row["id"], row["canonical_identity"]) if row["lifecycle"] == "available" else (apps.way_of(cfg) or (None, None))[1]
+    app = next((app for app in apps.catalog()[0].values() if way in app.ways), None)
+    after = upkeep.successor(app, way) if app else None
+    if after is None:
+        return None
+    ids = [f"mcp:curated:{after.recipe}"] if after.recipe else [f"mcp:official:{e.id}" for e in index.by_app(app.id)]
+    listed = next((found for found in map(catalog.catalog_entry, ids) if found is not None
+                   and apps.way_at(found[0]["id"], found[0]["canonical_identity"]) == after), None)
+    if listed is None or listed[0]["compatibility"] == "unsupported":
+        return None
+    added = _already_added(listed[0])
+    return (added, {}) if added and added["id"] != row["id"] else None if added else listed
+
+
+def _switch(row: dict, reference: dict, intent: str) -> tuple[dict, dict, dict | None]:
+    """What a plan is about. Switch, asked for on an old connection, plans its successor's, which then replaces it."""
+    if intent != "switch":
+        return row, reference, None
+    after = _successor(row, reference.get("cfg")) if row["lifecycle"] != "available" else None
+    if after is None or after[0]["lifecycle"] != "available":
+        raise ClientPlatformError("plan_unsupported")
+    return *after, row
 
 
 def _about(row: dict, validate: Callable[[], None], plan: dict | None, cfg: dict | None = None) -> dict:
@@ -503,7 +533,12 @@ def _about(row: dict, validate: Callable[[], None], plan: dict | None, cfg: dict
              "access": plans.current_access(row), "package": "", "files": [], "profiles": [], "ways": _ways(row),
              "actions": [intent for intent in ("turn_off", "update", "remove") if plans.changeable(row, intent)],
              "settings": plans.settings(row, cfg or {}), "views": None,
-             "permissions": None}
+             "permissions": None, "successor": None}
+    after = _successor(row, cfg)
+    if after is not None:
+        about["successor"] = {"id": after[0]["id"], "name": (after[0]["app"] or {}).get("name") or after[0]["name"],
+                              "method": catalog.method(after[0]), "installed": after[0]["lifecycle"] != "available",
+                              "ready": after[0]["readiness"] == "ready"}
     if cfg and row["lifecycle"] != "available":
         about["permissions"] = permissions.view(cfg, changes=any(
             tool["state"] != "off" and tool["effect"] != "read_only" for tool in (about["access"] or {}).get("tools", ())))
@@ -558,7 +593,8 @@ def read_item(*, owner_id: str, item_id: str, revision: str = "", intent: str = 
         current = plans.open_plan(context, row["id"])
     if current is not None:
         return {"entry": entry(row), "plan": current, "about": _about(row, validate, current, reference.get("cfg"))}, None
-    plan = plans.compute(row, reference, intent=intent, cleanup=cleanup, remote=context.remote)
+    subject, wanted, replaces = _switch(row, reference, intent)
+    plan = plans.compute(subject, wanted, intent=intent, cleanup=cleanup, remote=context.remote, replaces=replaces)
     validate()
     return {"entry": entry(row), "plan": plans.view(plan) if plan else None,
             "about": _about(row, validate, plan, reference.get("cfg"))}, plan
@@ -588,8 +624,8 @@ def start_plan(ctx: plans.Context, *, plan_id: str, item_id: str, revision: str 
                preset: str = "", overrides: dict | None = None, spends: list[str] | None = None, cleanup: bool = False,
                background: bool = False) -> dict:
     ctx.validate()
-    row, reference = _resolve(ctx.owner_id, item_id, revision, ctx.validate)
-    return plans.start(ctx, row, reference, digest=digest, intent=intent, preset=preset, plan_id=plan_id,
+    row, reference, replaces = _switch(*_resolve(ctx.owner_id, item_id, revision, ctx.validate), intent)
+    return plans.start(ctx, row, reference, replaces=replaces, digest=digest, intent=intent, preset=preset, plan_id=plan_id,
                        overrides=overrides, spends=spends, cleanup=cleanup, background=background)
 
 

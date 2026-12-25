@@ -119,6 +119,90 @@
       "title": "IntegrationRequirement",
       "type": "object"
     },
+    "IntegrationSuccessor": {
+      "additionalProperties": false,
+      "description": "What replaces an ended way: Switch sets it up, or opens the one already set up.",
+      "properties": {
+        "id": {
+          "maxLength": 512,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "installed": {
+          "title": "Installed",
+          "type": "boolean"
+        },
+        "method": {
+          "enum": [
+            "hosted_sign_in",
+            "api_key",
+            "hosted",
+            "local",
+            "",
+            "built_in"
+          ],
+          "title": "Method",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 256,
+          "title": "Name",
+          "type": "string"
+        },
+        "ready": {
+          "title": "Ready",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "method",
+        "installed",
+        "ready"
+      ],
+      "title": "IntegrationSuccessor",
+      "type": "object"
+    },
+    "IntegrationUpkeep": {
+      "additionalProperties": false,
+      "description": "Whether a server is still kept up, from what ships with Row-Bot. Archived, deprecated and moved ones are never\nsuggested; ``no_fixes``: its vendor says it gets no more security fixes.",
+      "properties": {
+        "no_fixes": {
+          "default": false,
+          "title": "No Fixes",
+          "type": "boolean"
+        },
+        "note": {
+          "default": "",
+          "maxLength": 256,
+          "title": "Note",
+          "type": "string"
+        },
+        "since": {
+          "default": "",
+          "maxLength": 10,
+          "title": "Since",
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "archived",
+            "deprecated",
+            "moved",
+            "early_access"
+          ],
+          "title": "State",
+          "type": "string"
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "title": "IntegrationUpkeep",
+      "type": "object"
+    },
     "IntegrationWay": {
       "additionalProperties": false,
       "description": "One way to connect an app (a hosted endpoint, a local package, an account...), from local catalogs.",
@@ -170,6 +254,17 @@
         "supported": {
           "title": "Supported",
           "type": "boolean"
+        },
+        "upkeep": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IntegrationUpkeep"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "verified": {
           "title": "Verified",
@@ -534,6 +629,17 @@
       "maxLength": 2048,
       "title": "Source Url",
       "type": "string"
+    },
+    "successor": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/IntegrationSuccessor"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "views": {
       "anyOf": [

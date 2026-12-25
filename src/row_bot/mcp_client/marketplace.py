@@ -386,7 +386,7 @@ def registry_entries(data: dict) -> list[MarketplaceEntry]:
             notes.append("This server declares more setup than Row-Bot can review.")
         if not reviewable:
             pass
-        elif status != "active":
+        elif status not in {"active", "deprecated"}:  # Deprecated still installs, after a warning ("Install anyway").
             notes.append("Registry status: " + str(status)[:80] + ". New installation is unavailable.")
         elif set(item) - known:
             notes.append("Additional server setup or authentication declarations are unsupported by catalog import.")
@@ -469,7 +469,8 @@ def entry_to_server_config(entry: MarketplaceEntry) -> dict[str, Any]:
             "not_verified_by_row_bot": True,
             **({"registry_name": (entry.metadata or {}).get("canonical_name", ""),
                 "registry_version": (entry.metadata or {}).get("version", ""),
-                "registry_setup_digest": (entry.metadata or {}).get("setup_digest", "")}
+                "registry_setup_digest": (entry.metadata or {}).get("setup_digest", ""),
+                **({"registry_status": "deprecated"} if metadata.get("status") == "deprecated" else {})}
                if entry.source == "official" else {}),
         },
     }

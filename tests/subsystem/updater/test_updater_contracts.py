@@ -75,6 +75,31 @@ def test_update_status_tool_self_knowledge_and_manifest_helpers(tmp_path, reload
     assert "a.exe" not in updated
 
 
+def test_an_updates_download_card_says_download_and_its_restart_card_keeps_approve(monkeypatch) -> None:
+    """The first only downloads; the second restarts Row-Bot, which "Download" wouldn't say."""
+    from types import SimpleNamespace
+
+    from row_bot import updater
+    from row_bot.tools import updater_tool
+
+    cards: list[dict] = []
+    release = SimpleNamespace(version="9.9.9", html_url="https://example.invalid/release")
+    ready = {"version": ""}
+    monkeypatch.setattr(updater_tool, "external_mode", lambda: False, raising=False)
+    monkeypatch.setattr(updater, "is_dev_install", lambda: False)
+    monkeypatch.setattr(updater, "get_engine", lambda: object())
+    monkeypatch.setattr(updater, "ready_update", lambda: ready["version"])
+    monkeypatch.setattr(updater, "get_update_state", lambda: SimpleNamespace(available=release))
+    monkeypatch.setattr(updater_tool, "gate_action", lambda payload, **_: cards.append(payload) or "not now")
+
+    updater_tool._install_update()
+    ready["version"] = "9.9.9"
+    updater_tool._install_update()
+
+    assert [(card["label"], card.get("approve_verb", "")) for card in cards] == [
+        ("Download Row-Bot v9.9.9", "Download"), ("Restart Row-Bot to install v9.9.9", "")]
+
+
 def test_updater_tool_and_status_query_are_registered(tmp_path, reload_for_data_dir) -> None:
     _reload_updater(reload_for_data_dir, tmp_path)
     from row_bot.tools import registry
