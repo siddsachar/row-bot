@@ -239,6 +239,17 @@ def test_a_watch_made_a_workflow_joins_its_chats_project(waits):
     assert project() == ""
 
 
+def test_a_watch_says_the_approval_level_its_workflow_would_be_made_with(waits):
+    from row_bot import full_autonomy, tasks
+
+    _set(kind="watch", label="the counter", command="git status", every_minutes=10)
+    for level in ("block", "approve", "auto"):
+        full_autonomy.remember_level(level)
+        draft = waits.view(_only(waits))["watch"]["workflow"]
+        made = tasks.get_task(tasks.create_task(draft["name"], [draft["prompt"]]))
+        assert (draft["approval_mode"], made["safety_mode"]) == (level, level)
+
+
 def test_a_busy_chat_gets_one_turn_with_every_change_merged(waits, platform, monkeypatch):  # noqa: F811
     fake = Recording(reply("Two steps on."))
     platform.stream_factory = fake.stream

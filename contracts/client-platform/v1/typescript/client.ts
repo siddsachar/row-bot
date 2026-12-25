@@ -7045,6 +7045,7 @@ export type WatchView = {
   "workflow": WatchWorkflowDraft;
 };
 export type WatchWorkflowDraft = {
+  "approval_mode": "block" | "approve" | "auto" | "full";
   "chat_project_id"?: string;
   "every_minutes": number;
   "name": string;
@@ -23712,12 +23713,13 @@ const wireDefs: Record<string, any> = {
 "additionalProperties": false,
 "description": "What \"Make this a workflow\" fills the workflow editor with (B4); the person reviews it and saves.",
 "properties": {
+"approval_mode": {"enum":["approve","auto","block","full"],"title":"Approval Mode","type":"string"},
 "chat_project_id": {"default":"","maxLength":128,"title":"Chat Project Id","type":"string"},
 "every_minutes": {"maximum":10080,"minimum":1,"title":"Every Minutes","type":"integer"},
 "name": {"maxLength":80,"minLength":1,"title":"Name","type":"string"},
 "prompt": {"maxLength":4000,"minLength":1,"title":"Prompt","type":"string"},
 },
-"required": ["every_minutes","name","prompt"],
+"required": ["approval_mode","every_minutes","name","prompt"],
 "title": "WatchWorkflowDraft",
 "type": "object",
 },

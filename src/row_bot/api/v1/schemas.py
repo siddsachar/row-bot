@@ -7556,6 +7556,8 @@ class WatchWorkflowDraft(WireModel):
     every_minutes: int = Field(ge=1, le=10080)
     # The project of the watch's chat, or '' outside an open one.
     chat_project_id: str = Field(default="", max_length=128)
+    # The approval level a new workflow starts at: a phone shows it before it makes one.
+    approval_mode: Literal["block", "approve", "auto", "full"]
 
 
 class WatchView(WireModel):

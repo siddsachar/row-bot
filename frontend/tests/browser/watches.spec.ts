@@ -56,10 +56,11 @@ async function seed(
   conversation: string,
   state: string,
   mode = 'judged',
+  more: { every_minutes?: number; project?: boolean } = {},
 ) {
   const seeded = await page.request.post('/__b4_fixture/watch', {
     headers: fixtureHeaders(),
-    data: { conversation_id: conversation, state, mode },
+    data: { conversation_id: conversation, state, mode, ...more },
   });
   expect(seeded.ok(), await seeded.text()).toBe(true);
 }
@@ -337,6 +338,75 @@ test('an ended watch offers to become a workflow; saving the workflow puts the w
     .click();
   await expect(editor).toHaveCount(0);
 
+  await page.goto(`/app-v2/conversations/${conversation}`);
+  await expect(composer(page)).toBeVisible();
+  await expect(card(page)).toHaveCount(0);
+});
+
+test('on a phone an ended watch becomes a workflow in the chat: a sheet says what it will do, Cancel keeps the watch, Create opens the new workflow, where it turns off', async ({
+  page,
+}, info) => {
+  await page.setViewportSize(PHONE);
+  const conversation = await newConversation(page);
+  await seed(page, conversation, 'expired', 'command', {
+    every_minutes: 1440,
+    project: true,
+  });
+  const make = card(page).getByRole('button', { name: 'Make this a workflow' });
+  const review = page.getByRole('dialog', { name: 'Make this a workflow' });
+  await make.click();
+  await expect(review.locator('dl > div')).toHaveText([
+    'NameWatch: CI on PR 590',
+    /^SendsRun `gh pr checks 590` and compare its output with the last run/,
+    'How oftenEvery day',
+    'ProjectRelease 5.6',
+    /^Approvals(Ask|Auto|Block)/,
+  ]);
+  await views(page, info, 'watch-workflow-phone-sheet', review);
+  const level = await review
+    .locator('dl > div')
+    .last()
+    .locator('dd')
+    .innerText();
+
+  // Cancel, and Back, change nothing: the chat and the watch stay.
+  await review.getByRole('button', { name: 'Cancel' }).click();
+  await expect(review).toHaveCount(0);
+  await expect(card(page)).toContainText('Stopped watching CI on PR 590');
+  await make.click();
+  await expect(review).toBeVisible();
+  await page.goBack();
+  await expect(review).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(`/conversations/${conversation}`));
+
+  // A double tap makes one, and its own sheet opens.
+  await make.click();
+  await review.getByRole('button', { name: 'Create workflow' }).dblclick();
+  const made = page.getByRole('dialog', { name: 'Watch: CI on PR 590' });
+  await expect(made).toBeVisible();
+  await expect(made).toContainText('Every day');
+  await expect(made).toContainText('Release 5.6');
+  await expect(made).toContainText(
+    {
+      Ask: 'Asks before actions',
+      Auto: 'Auto approvals',
+      Block: 'Blocks actions',
+    }[level.split('\n')[0]]!,
+  );
+  await views(page, info, 'watch-workflow-phone-made', made);
+  await made.locator('.toggle-control').click();
+  await expect(
+    made.getByRole('switch', { name: 'Turn on workflow: Watch: CI on PR 590' }),
+  ).not.toBeChecked();
+  await page.keyboard.press('Escape');
+  await expect(
+    page
+      .getByRole('list', { name: 'Workflows' })
+      .getByRole('listitem')
+      .filter({ hasText: 'Watch: CI on PR 590' }),
+  ).toHaveCount(1);
+
+  // The watch ended with it.
   await page.goto(`/app-v2/conversations/${conversation}`);
   await expect(composer(page)).toBeVisible();
   await expect(card(page)).toHaveCount(0);

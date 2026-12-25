@@ -1035,6 +1035,7 @@ def _workflow_draft(record: dict[str, Any]) -> dict[str, Any]:
     """What "Make this a workflow" fills the workflow editor with, the chat's project included (5.6); the person
     reviews and saves it."""
     from row_bot.chat_projects import open_project_of
+    from row_bot.full_autonomy import new_level
 
     spec = record["spec"]
     focus = f" Only lines containing “{spec['focus']}” count." if spec.get("focus") else ""
@@ -1048,7 +1049,7 @@ def _workflow_draft(record: dict[str, Any]) -> dict[str, Any]:
     prompt += " Tell me only what changed; if nothing did, say so in a line." + then
     return {"name": f"Watch: {record['label']}"[:80], "prompt": prompt[:4_000],
             "every_minutes": max(1, round(_interval(record) / 60)),
-            "chat_project_id": open_project_of(record["conversation_id"])}
+            "chat_project_id": open_project_of(record["conversation_id"]), "approval_mode": new_level()}
 
 
 def _watch_view(record: dict[str, Any], now: float) -> dict[str, Any]:

@@ -108,6 +108,16 @@
       "additionalProperties": false,
       "description": "What \"Make this a workflow\" fills the workflow editor with (B4); the person reviews it and saves.",
       "properties": {
+        "approval_mode": {
+          "enum": [
+            "block",
+            "approve",
+            "auto",
+            "full"
+          ],
+          "title": "Approval Mode",
+          "type": "string"
+        },
         "chat_project_id": {
           "default": "",
           "maxLength": 128,
@@ -136,7 +146,8 @@
       "required": [
         "name",
         "prompt",
-        "every_minutes"
+        "every_minutes",
+        "approval_mode"
       ],
       "title": "WatchWorkflowDraft",
       "type": "object"

@@ -23,7 +23,11 @@ import type { LiveUpdates } from '../../api/live-updates';
 import { useLive } from '../../live';
 import { useRuntime } from '../../runtime';
 import { clockTime } from '../../ui/format';
+import { usePhone } from '../../ui/on-your-computer';
 import { IconButton } from '../../ui/primitives';
+import NewWorkflowSheet, {
+  type NewWorkflowDraft,
+} from '../tasks/NewWorkflowSheet';
 
 /** One list for the window: the sidebar, Home and the open chat show the same. */
 class WaitStore {
@@ -242,8 +246,9 @@ export function WatchCard({
   /** Under its own line on a phone (CompactWatch): no icon or name again. */
   bare?: boolean;
 }) {
-  const { taskEditSessions } = useRuntime();
+  const { controller, taskEditSessions } = useRuntime();
   const navigate = useNavigate();
+  const phone = usePhone();
   const watch = wait.watch!;
   const ended = wait.status === 'ended';
   const paused = wait.status === 'paused';
@@ -258,15 +263,45 @@ export function WatchCard({
     if (code === 'watch_lifetime_max') setAtLimit(true);
     else setProblem(code ? clientError({ code }).message : '');
   };
-  const makeWorkflow = () => {
-    // The person reviews it in the workflow editor; nothing is made until
-    // they save, and saving stops the watch.
-    const opened = taskEditSessions?.open('task', '', watch.workflow.name, {
-      key: `watch:${wait.wait_id}`,
-      fields: workflowFields(wait),
+  const [draft, setDraft] = useState<NewWorkflowDraft | null>(null);
+  const [opening, setOpening] = useState(false);
+  // The person reviews it first; nothing is made until they save, and saving
+  // stops the watch.
+  const openDraft = (from: WaitView) =>
+    taskEditSessions?.open('task', '', from.watch!.workflow.name, {
+      key: `watch:${from.wait_id}`,
+      fields: workflowFields(from),
       // Kept alive: the page may close straight after Save.
-      afterCreate: () => stop(wait.wait_id, true),
+      afterCreate: () => stop(from.wait_id, true),
     });
+  /** A phone has no editor: the same draft in a sheet, here in the chat. */
+  const reviewOnPhone = async () => {
+    setOpening(true);
+    setProblem('');
+    try {
+      // As it is now: the chat's project and the approval level may have
+      // changed since this card was read.
+      const now = (await controller.waits()).items.find(
+        (item) => item.wait_id === wait.wait_id,
+      );
+      const entry = now?.watch && openDraft(now);
+      // Held by the sheet, not by the Workflows page.
+      taskEditSessions?.close();
+      if (entry)
+        setDraft({ entry, approval: now.watch!.workflow.approval_mode });
+      else setProblem('Couldn’t open this. Try again.');
+    } catch (cause) {
+      setProblem(clientError(cause).message);
+    } finally {
+      setOpening(false);
+    }
+  };
+  const makeWorkflow = () => {
+    if (phone) {
+      void reviewOnPhone();
+      return;
+    }
+    const opened = openDraft(wait);
     // Eight drafts already open: Workflows says so, and which to continue.
     if (opened || taskEditSessions?.getSnapshot().refused === 'full')
       navigate('/?tab=workflows');
@@ -341,6 +376,7 @@ export function WatchCard({
           <IconButton
             size="sm"
             label="Make this a workflow"
+            disabled={opening}
             onClick={makeWorkflow}
           >
             <Workflow size={14} aria-hidden />
@@ -354,6 +390,18 @@ export function WatchCard({
           <X size={14} aria-hidden />
         </IconButton>
       </span>
+      {draft && (
+        <NewWorkflowSheet
+          draft={draft}
+          description={`It runs on its own until you turn it off${ended ? '' : ', and this watch ends'}.`}
+          onClose={() => setDraft(null)}
+          onCreated={(taskId) => {
+            // Its own sheet, where it can be turned off.
+            navigate(`/?tab=workflows&workflow=${encodeURIComponent(taskId)}`);
+            void draft.entry.session.afterCreate?.();
+          }}
+        />
+      )}
     </Card>
   );
 }

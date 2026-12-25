@@ -357,6 +357,12 @@ export function createTaskEditSessions(
       seed ? [kind, taskId, seed.key] : [kind, taskId],
     );
     let entry = entries.get(key);
+    // An untouched seeded draft starts again from today's fields.
+    if (entry && seed && !entry.session.retained()) {
+      entries.delete(key);
+      entry.session.dispose();
+      entry = undefined;
+    }
     if (!entry) {
       if (entries.size >= capacity) {
         const clean = [...entries].find(([, item]) => !item.session.retained());
