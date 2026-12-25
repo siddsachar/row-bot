@@ -151,7 +151,7 @@ export function useWaits(): {
 }
 
 /**
- * How a wait looks: "checks every 5 min", "every 10 min", or a time wait's
+ * How a wait looks: "checks every 5 minutes", "every day", or a time wait's
  * "at 4:25 PM", written in this device's zone and clock style (M5).
  */
 export function waitHow(wait: WaitView) {
@@ -163,10 +163,13 @@ function tokens(count: number) {
   return `${(count / 1000).toFixed(count < 10_000 ? 1 : 0)}k tokens`;
 }
 
-/** "every 10 min · 2 of 20 changes · 12k tokens · $0.04". */
+/** "Every 10 minutes · 2 of 20 changes · 12k tokens · $0.04". */
 function watchMeta(wait: WaitView) {
   const watch = wait.watch!;
-  const parts = wait.status === 'ended' ? [] : [wait.how];
+  const parts =
+    wait.status === 'ended'
+      ? []
+      : [wait.how.charAt(0).toUpperCase() + wait.how.slice(1)];
   if (watch.changes)
     parts.push(`${watch.changes} of ${watch.max_changes} changes`);
   if (watch.tokens) parts.push(tokens(watch.tokens));
@@ -205,13 +208,17 @@ function watchWord(wait: WaitView) {
 /** The workflow editor's fields for "Make this a workflow". */
 export function workflowFields(wait: WaitView): TaskEditableFields {
   const draft = wait.watch!.workflow;
+  const hours = draft.every_minutes / 60;
   return {
     name: draft.name,
     description: '',
     icon: '⚡',
     prompts: [draft.prompt],
     enabled: true,
-    schedule: `interval_minutes:${draft.every_minutes}`,
+    // Whole hours open as hours in the editor, not as 1440 minutes.
+    schedule: Number.isInteger(hours)
+      ? `interval:${hours}`
+      : `interval_minutes:${draft.every_minutes}`,
     at: null,
     notify_only: false,
     notify_label: '',
@@ -353,7 +360,7 @@ export function WatchCard({
 
 /**
  * Above the composer, one quiet line per wait: "Waiting for CI on PR 590 is
- * green · checks every 2 min" with a Stop. Nothing runs while it waits; when
+ * green · checks every 2 minutes" with a Stop. Nothing runs while it waits; when
  * it happens the conversation carries on by itself. A watch shows as a card:
  * its last check, its changes and what it used, with Check now, Pause,
  * Extend and Stop, and "Make this a workflow" once it ends.

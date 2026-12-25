@@ -15,7 +15,7 @@ const CI: WaitView = {
   conversation_title: 'Ship 5.3.1',
   kind: 'check',
   label: 'CI on PR 590 is green',
-  how: 'checks every 2 min',
+  how: 'checks every 2 minutes',
   until: '2026-10-28T15:00:00+00:00',
   status: 'waiting',
 };
@@ -32,7 +32,7 @@ const WATCH: WaitView = {
   conversation_title: 'Ship 5.3.1',
   kind: 'watch',
   label: 'PR 590 is ready',
-  how: 'every 30 min',
+  how: 'every 30 minutes',
   until: '2026-10-29T15:00:00+00:00',
   status: 'waiting',
   watch: {
@@ -154,7 +154,7 @@ it('shows what this conversation waits for, and Stop ends it (5.3.1)', async () 
 
   const strip = await screen.findByRole('region', { name: 'Waiting' });
   expect(strip).toHaveTextContent(
-    'Waiting for CI on PR 590 is greenchecks every 2 min',
+    'Waiting for CI on PR 590 is greenchecks every 2 minutes',
   );
   expect(screen.getAllByRole('listitem')).toHaveLength(1);
 
@@ -201,7 +201,7 @@ it('says in the header what the chat waits for, and opens its details (V18)', as
   });
   expect(chip).toHaveAttribute(
     'title',
-    'CI on PR 590 is green: checks every 2 min\nPR 590 is ready: every 30 min',
+    'CI on PR 590 is green: checks every 2 minutes\nPR 590 is ready: every 30 minutes',
   );
   await userEvent.click(chip);
   expect(onOpen).toHaveBeenCalledOnce();
@@ -212,7 +212,7 @@ it('shows a watch as a card with its last check and what it used, and its contro
   const card = (await screen.findByText('PR 590 is ready')).closest('li')!;
   expect(card).toHaveTextContent('Watching PR 590 is ready');
   expect(card).toHaveTextContent(
-    'every 30 min · 1 of 20 changes · 12k tokens · $0.04',
+    'Every 30 minutes · 1 of 20 changes · 12k tokens · $0.04',
   );
   expect(card).toHaveTextContent(
     `Checked ${clock('2026-10-28T14:20:00Z')}: Checks still running (3 of 5).`,
@@ -427,6 +427,30 @@ it('opens the workflow editor filled from an ended watch; saving it puts the wat
   expect(controller.stopWait).toHaveBeenCalledWith('b1b2c3d4e5f6', true);
   expect(stopped).toBe(false);
   expect(card).toHaveTextContent('Couldn’t put this watch away. Try again.');
+});
+
+it.each([
+  [90, 'interval_minutes:90'],
+  [120, 'interval:2'],
+  [1440, 'interval:24'],
+])('opens a watch of every %i minutes as %s', async (minutes, schedule) => {
+  const { taskEditSessions } = setup([
+    {
+      ...WATCH,
+      status: 'ended',
+      watch: {
+        ...WATCH.watch!,
+        ended: 'expired',
+        workflow: { ...WATCH.watch!.workflow, every_minutes: minutes },
+      },
+    },
+  ]);
+  await userEvent.click(
+    await screen.findByRole('button', { name: 'Make this a workflow' }),
+  );
+  expect(taskEditSessions.getSnapshot().selected!.session.seed).toEqual(
+    expect.objectContaining({ schedule }),
+  );
 });
 
 it('says so on the card when the workflow editor could not open, and stays here', async () => {

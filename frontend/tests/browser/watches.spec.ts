@@ -93,7 +93,7 @@ test('a watch card shows its last check and what it used, with Check now, Pause 
   const watch = card(page);
   await expect(watch).toContainText('Watching PR 590 is ready to merge');
   await expect(watch).toContainText(
-    'every 30 min · 1 of 20 changes · 12k tokens · $0.04',
+    'Every 30 minutes · 1 of 20 changes · 12k tokens · $0.04',
   );
   await expect(watch).toContainText(': Checks still running (3 of 5).');
   for (const name of ['Check now', 'Pause watching', 'Stop watching'])
@@ -130,7 +130,7 @@ test('the header says what the chat waits for, and opens its details (V18)', asy
   await expect(chip).toHaveText('Watching PR 590 is ready to merge');
   await expect(chip).toHaveAttribute(
     'title',
-    'PR 590 is ready to merge: every 30 min',
+    'PR 590 is ready to merge: every 30 minutes',
   );
   await everywhere(page, info, 'watch-header', header);
 
@@ -209,7 +209,7 @@ test('/watch with a page sets a watch at once, with no model call, and the palet
     }),
   ).toBeVisible();
   await expect(card(page)).toContainText('Watching https://status.example.com');
-  await expect(card(page)).toContainText('every 10 min');
+  await expect(card(page)).toContainText('Every 10 minutes');
   await expect(composer(page)).toHaveValue('');
   expect((await fixtureState(page)).calls).toHaveLength(before);
 });

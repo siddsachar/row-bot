@@ -33,7 +33,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
 
-from row_bot.utils.times import utc_text
+from row_bot.utils.times import interval_words, utc_text
 
 _LOG = logging.getLogger(__name__)
 
@@ -459,7 +459,7 @@ def view(record: dict[str, Any], now: float | None = None) -> dict[str, Any]:
     every = record["every"]
     # A time wait says when in `at`; the client writes it in the viewer's own zone and clock style (M5).
     at = utc_text(record["next_at"]) if record["kind"] == "time" and not every else ""
-    how = f"checks every {every / 60:g} min" if every else "" if at else "watching"
+    how = f"checks {interval_words(every / 60)}" if every else "" if at else "watching"
     return {"wait_id": record["id"], "conversation_id": record["conversation_id"], "kind": record["kind"],
             "label": record["label"], "how": how, "at": at, "until": utc_text(record["until"]),
             "status": record["status"]}
@@ -644,6 +644,12 @@ def _diff(before: str, after: str) -> str:
 
 def _interval(record: dict[str, Any]) -> float:
     return float(record["every"] or PACED_START)
+
+
+def how_often(every_minutes: float) -> str:
+    """How often a watch checks, in words; 0 for one that paces itself."""
+    return interval_words(every_minutes) if every_minutes else \
+        f"every {round(PACED_START / 60)}–{round(PACED_MAX / 60)} minutes"
 
 
 def _words_when(moment: float) -> str:
@@ -1047,9 +1053,7 @@ def _workflow_draft(record: dict[str, Any]) -> dict[str, Any]:
 
 def _watch_view(record: dict[str, Any], now: float) -> dict[str, Any]:
     spec, state = record["spec"], _state(record)
-    every = _interval(record) / 60
-    how = f"every {round(PACED_START / 60)}–{round(PACED_MAX / 60)} min" if spec.get("paced") \
-        else f"every {every:g} min"
+    how = how_often(0 if spec.get("paced") else _interval(record) / 60)
     tokens, cost = _usage(state)
     target = str(spec.get("question") if spec["mode"] == "judged" else
                  spec.get("command") if spec["mode"] == "command" else spec.get("url") or "")

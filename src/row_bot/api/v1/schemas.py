@@ -7589,7 +7589,7 @@ class WaitView(WireModel):
     conversation_title: str = Field(max_length=160)
     kind: Literal["process", "check", "time", "conversation", "watch", "video"]
     label: str = Field(min_length=1, max_length=120)
-    # "checks every 5 min" or "watching"; a watch's "every 10 min" or "every 5–60 min"; "" for a time wait.
+    # "checks every 5 minutes" or "watching"; a watch's "every day" or "every 5–60 minutes"; "" for a time wait.
     how: str = Field(max_length=40)
     # When a time wait carries on, "" for the others; and until when any wait waits. ISO 8601 in UTC with its
     # offset: the client writes them in the viewer's own zone (M5, M11).
