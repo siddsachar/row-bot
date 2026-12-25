@@ -3197,8 +3197,8 @@ export class ClientController {
     this.query(() => this.transport.knowledgeRecalls?.(signal));
   knowledgeChangeLog = (signal?: AbortSignal) =>
     this.query(() => this.transport.knowledgeChangeLog?.(signal));
-  knowledgeGraph = (limit = 250, signal?: AbortSignal) =>
-    this.query(() => this.transport.knowledgeGraph?.(limit, signal));
+  knowledgeGraph = (limit = 250, signal?: AbortSignal, project = '') =>
+    this.query(() => this.transport.knowledgeGraph?.(limit, signal, project));
   monitorSnapshot = (signal?: AbortSignal) =>
     this.query(() => this.transport.monitorSnapshot?.(signal));
   /** Background processes (F1, F6): every one, or one conversation's, running ones first. */
@@ -4769,10 +4769,11 @@ export class ClientController {
     conversation: string,
     batch: string,
     revision: string,
+    depth: 'read' | 'search' = 'read',
   ) => {
     const input = validateWire<
       import('./types').DocumentProcessingReviewRequest
-    >('DocumentProcessingReviewRequest', { batch_id: batch, revision });
+    >('DocumentProcessingReviewRequest', { batch_id: batch, revision, depth });
     const result = await this.query(() =>
       this.transport.reviewDocumentProcessing?.(conversation, input),
     );
@@ -4809,6 +4810,7 @@ export class ClientController {
         conversation_id: string;
         batch_id: string;
         revision: string;
+        depth?: 'read' | 'search';
         review_id: string;
       };
     },
@@ -4835,6 +4837,60 @@ export class ClientController {
       );
     });
     return this.documentProcessingResult(result, original.command_id);
+  };
+  /** What keeping a chat's file in Knowledge would do (H2): changes nothing. */
+  reviewDocumentKeep = async (
+    conversation: string,
+    reference: string,
+    signal?: AbortSignal,
+  ) => {
+    const input = validateWire<import('./types').DocumentKeepReviewRequest>(
+      'DocumentKeepReviewRequest',
+      { attachment_ref: reference },
+    );
+    const result = await this.query(() =>
+      this.transport.reviewDocumentKeep?.(conversation, input, signal),
+    );
+    if (
+      result.conversation_id !== conversation ||
+      result.attachment_ref !== reference
+    )
+      throw clientError({ code: 'protocol_incompatible' });
+    return result;
+  };
+  documentKeepReceipt = async (conversation: string, command: string) => {
+    const result = await this.query(() =>
+      this.transport.documentKeepReceipt?.(conversation, command),
+    );
+    if (result.command_id !== command)
+      throw clientError({ code: 'protocol_incompatible' });
+    return result;
+  };
+  executeDocumentKeep = async (original: {
+    command_id: string;
+    type: 'document.keep';
+    payload: import('./types').DocumentKeepPayload;
+  }) => {
+    const handshake = this.state.handshake;
+    if (!handshake) throw clientError({ code: 'authentication_required' });
+    const command = {
+      ...original,
+      client_session_id: handshake.client_session_id,
+      expected_revision: '0',
+    };
+    if (!isCommand(command)) throw clientError({ code: 'invalid_command' });
+    const result = await this.authenticatedResult((signal) => {
+      if (!this.transport.executeDocumentKeep)
+        throw clientError({ code: 'unsupported_command' });
+      return this.transport.executeDocumentKeep(
+        original.payload.conversation_id,
+        command,
+        signal,
+      );
+    });
+    if (result.command_id !== original.command_id)
+      throw clientError({ code: 'protocol_incompatible' });
+    return result;
   };
   documentQueue = (
     options: { kind: 'batches' | 'jobs'; batch_id?: string; cursor?: string },
@@ -5542,6 +5598,7 @@ export class ClientController {
     tier?: string,
     cursor?: string,
     signal?: AbortSignal,
+    project = '',
   ) =>
     this.query(() =>
       this.transport.knowledgeEntities?.(
@@ -5552,6 +5609,7 @@ export class ClientController {
         tier,
         cursor,
         signal,
+        project,
       ),
     );
   savedDocuments = (

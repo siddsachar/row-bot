@@ -22,6 +22,7 @@ import {
   Segmented,
 } from '../../ui/primitives';
 import { absoluteTime } from '../../ui/format';
+import { KeepInKnowledgeButton } from '../knowledge/KeepInKnowledge';
 import { formatBytes } from './MediaPreview';
 import { shortTime } from './conversation-groups';
 import { useDeleteFile } from './deleted-files';
@@ -359,6 +360,12 @@ export default function LibraryMedia() {
                     </span>
                   </span>
                 </Link>
+                {show === 'uploads' && (
+                  <KeepInKnowledgeButton
+                    reference={item.ref}
+                    name={item.file_name}
+                  />
+                )}
                 <Tags
                   item={item}
                   title={title}

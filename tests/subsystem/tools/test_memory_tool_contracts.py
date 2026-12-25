@@ -169,10 +169,10 @@ def test_a_failed_search_by_meaning_is_said_only_where_it_can_have_missed_a_memo
     kg.save_entity("project", "Quote", "The client's quote.", source="test",
                    properties={"chat_project_id": "client"})
 
-    def by_words(_query, *, diagnostics=None, **_kwargs):
+    def by_words(_query, *, diagnostics=None, wanted=None, **_kwargs):
         diagnostics.update(semantic_status="fallback", semantic_fallback_code="local_model_missing",
                            semantic_fallback_detail="The search model isn't downloaded yet.")
-        return [{**kg.get_entity(pet["id"]), "score": 0.9}]
+        return list(filter(wanted, [{**kg.get_entity(pet["id"]), "score": 0.9}]))
 
     monkeypatch.setattr(memory_tool.kg, "retrieve_memory_candidates", by_words)
     nothing = "No memories found matching that query."
@@ -194,7 +194,7 @@ def test_memory_tool_search_formats_properties_and_graph_context(tmp_path, monke
     monkeypatch.setattr(
         memory_tool.kg,
         "retrieve_memory_candidates",
-        lambda _query, **_kwargs: [
+        lambda _query, *, wanted, **_kwargs: [memory for memory in (
             {
                 "id": "person-1",
                 "category": "person",
@@ -222,7 +222,7 @@ def test_memory_tool_search_formats_properties_and_graph_context(tmp_path, monke
                 "content": "Wrong category.",
                 "properties": "{not-json",
             },
-        ],
+        ) if wanted(memory)],
     )
     monkeypatch.setattr(memory_tool.kg, "touch_recalled", lambda ids: touched.append(ids))
 

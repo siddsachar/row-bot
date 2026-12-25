@@ -90,6 +90,46 @@ it('lets its Access allow changes later, which signs in once more', () => {
   ).toBeEnabled();
 });
 
+it('says a custom choice is custom, so picking Ask before changes allows changes', () => {
+  const speech = {
+    ...access.tools[0],
+    name: 'text_to_speech',
+    title: 'Text to speech',
+    state: 'ask' as const,
+    beyond_sign_in: false,
+  };
+  const agent = {
+    ...access.tools[0],
+    name: 'create_agent',
+    title: 'Create agent',
+    state: 'off' as const,
+  };
+  const onAllow = vi.fn();
+  render(
+    <AccessSheet
+      open
+      name="Voice Lab"
+      access={{ ...access, preset: 'custom', tools: [speech, agent] }}
+      change
+      busy={false}
+      onAllow={onAllow}
+      onCancel={vi.fn()}
+    />,
+  );
+  const save = () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    return onAllow.mock.lastCall![0];
+  };
+  const custom = { text_to_speech: 'ask', create_agent: 'off' };
+  expect(screen.getByRole('radio', { name: /^Custom/ })).toBeChecked();
+  // Nothing changed, nothing more to sign in for.
+  expect(save()).toMatchObject({ preset: 'read_only', overrides: custom });
+  fireEvent.click(screen.getByRole('radio', { name: /^Ask before changes/ }));
+  expect(save()).toMatchObject({ preset: 'ask', overrides: {} });
+  fireEvent.click(screen.getByRole('radio', { name: /^Custom/ }));
+  expect(save()).toMatchObject({ overrides: custom });
+});
+
 it('shows a change that uses credits as one that asks the first time in each chat in Full access', () => {
   const paid = {
     ...access.tools[0],

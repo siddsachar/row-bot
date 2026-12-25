@@ -3878,6 +3878,81 @@
       "title": "DocumentJobsClearFinishedCommand",
       "type": "object"
     },
+    "DocumentKeepCommand": {
+      "additionalProperties": false,
+      "properties": {
+        "client_session_id": {
+          "format": "uuid",
+          "title": "Client Session Id",
+          "type": "string"
+        },
+        "command_id": {
+          "format": "uuid",
+          "title": "Command Id",
+          "type": "string"
+        },
+        "expected_revision": {
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "title": "Expected Revision",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/DocumentKeepPayload"
+        },
+        "type": {
+          "const": "document.keep",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "command_id",
+        "client_session_id",
+        "expected_revision",
+        "type",
+        "payload"
+      ],
+      "title": "DocumentKeepCommand",
+      "type": "object"
+    },
+    "DocumentKeepPayload": {
+      "additionalProperties": false,
+      "properties": {
+        "attachment_ref": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Attachment Ref",
+          "type": "string"
+        },
+        "conversation_id": {
+          "pattern": "^[A-Za-z0-9_-]{1,128}$",
+          "title": "Conversation Id",
+          "type": "string"
+        },
+        "depth": {
+          "enum": [
+            "read",
+            "search"
+          ],
+          "title": "Depth",
+          "type": "string"
+        },
+        "review_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Review Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "conversation_id",
+        "attachment_ref",
+        "depth",
+        "review_id"
+      ],
+      "title": "DocumentKeepPayload",
+      "type": "object"
+    },
     "DocumentProcessingPayload": {
       "additionalProperties": false,
       "properties": {
@@ -3889,6 +3964,15 @@
         "conversation_id": {
           "pattern": "^[A-Za-z0-9_-]{1,128}$",
           "title": "Conversation Id",
+          "type": "string"
+        },
+        "depth": {
+          "default": "read",
+          "enum": [
+            "read",
+            "search"
+          ],
+          "title": "Depth",
           "type": "string"
         },
         "review_id": {
@@ -11225,6 +11309,7 @@
       "document.job.cancel": "#/$defs/DocumentJobCancelCommand",
       "document.job.retry": "#/$defs/DocumentJobRetryCommand",
       "document.jobs.clear_finished": "#/$defs/DocumentJobsClearFinishedCommand",
+      "document.keep": "#/$defs/DocumentKeepCommand",
       "document.removal.retry": "#/$defs/DocumentRemovalRetryCommand",
       "document.remove": "#/$defs/DocumentRemoveCommand",
       "document.upload": "#/$defs/DocumentUploadCommand",
@@ -11543,6 +11628,9 @@
     },
     {
       "$ref": "#/$defs/DocumentUploadCommand"
+    },
+    {
+      "$ref": "#/$defs/DocumentKeepCommand"
     },
     {
       "$ref": "#/$defs/DocumentBatchProcessCommand"

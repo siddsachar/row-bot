@@ -1,4 +1,4 @@
-import type { APIRequestContext } from '@playwright/test';
+import type { APIRequestContext, Page } from '@playwright/test';
 import {
   test,
   expect,
@@ -475,5 +475,108 @@ test.describe('what a window loads before Home shows', () => {
     await expect(page.getByText('Opening Home')).toHaveCount(0);
     release();
     await expect(panel('Knowledge')).toBeVisible();
+  });
+});
+
+test.describe('one of the scripts Row-Bot starts with does not load', () => {
+  test.use({ consoleJudged: false });
+  // The app's own entry imports it, so nothing of the app has run.
+  const START_SCRIPT = '**/assets/vendor-*.js';
+  const failed = (page: Page) =>
+    page.getByText('Your workspace didn’t open', { exact: true });
+
+  /** Counts the times the page opened, by itself or not. */
+  function countOpenings(page: Page): () => number {
+    let opened = 0;
+    page.on('request', (request) => {
+      if (request.isNavigationRequest() && request.frame() === page.mainFrame())
+        opened += 1;
+    });
+    return () => opened;
+  }
+
+  test('once: Row-Bot opens by itself, at the same place, and stays open', async ({
+    page,
+  }) => {
+    const openings = countOpenings(page);
+    await page.route(START_SCRIPT, (route) =>
+      openings() === 1 ? route.abort() : route.continue(),
+    );
+    const place = '/app-v2/?tab=learning&view=model';
+    await page.goto(place);
+    await expect(
+      page.getByRole('heading', { name: 'Learning', exact: true }),
+    ).toBeVisible({ timeout: 15_000 });
+    await expect(page).toHaveURL(place);
+    expect(openings()).toBe(2);
+    await expect(failed(page)).toHaveCount(0);
+
+    // Open and working: a script that fails now is no reason to reload it.
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          const script = document.createElement('script');
+          script.type = 'module';
+          script.src = '/app-v2/assets/vendor-missing0.js';
+          script.addEventListener('error', () => setTimeout(resolve, 1_000));
+          document.head.append(script);
+        }),
+    );
+    expect(openings()).toBe(2);
+    await expect(
+      page.getByRole('heading', { name: 'Learning', exact: true }),
+    ).toBeVisible();
+  });
+
+  test('every time: it says so, and Try again opens it once it can', async ({
+    page,
+  }, testInfo) => {
+    const openings = countOpenings(page);
+    await page.route(START_SCRIPT, (route) => route.abort());
+    await page.goto('/app-v2/');
+    await expect(failed(page)).toBeVisible();
+    expect(openings()).toBe(2);
+    const again = page.getByRole('button', { name: 'Try again', exact: true });
+    for (const [size, viewport] of [
+      ['desktop', { width: 1440, height: 900 }],
+      ['phone', { width: 390, height: 844 }],
+    ] as const) {
+      await page.setViewportSize(viewport);
+      for (const scheme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme: scheme });
+        const before = openings();
+        await again.click();
+        // One press opens the page once: it never goes on reloading.
+        await expect.poll(openings).toBe(before + 1);
+        await expect(page.locator('html')).toHaveAttribute(
+          'data-theme',
+          scheme,
+        );
+        await expect(failed(page)).toBeVisible();
+        await captureSurface(page, testInfo, `start-failed-${size}-${scheme}`);
+        expect(openings()).toBe(before + 1);
+      }
+    }
+    await page.unroute(START_SCRIPT);
+    await again.click();
+    await expect(page.getByRole('main').first()).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(failed(page)).toHaveCount(0);
+  });
+
+  test('the desktop Buddy’s page opens by itself too, with no words', async ({
+    page,
+  }) => {
+    const openings = countOpenings(page);
+    await page.route(START_SCRIPT, (route) =>
+      openings() === 1 ? route.abort() : route.continue(),
+    );
+    await page.goto('/app-v2/buddy-overlay?fixture=normal');
+    await expect.poll(openings).toBe(2);
+    await expect(page.locator('#root > *').first()).toBeAttached({
+      timeout: 15_000,
+    });
+    await expect(failed(page)).toHaveCount(0);
   });
 });

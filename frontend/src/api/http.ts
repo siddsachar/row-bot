@@ -301,8 +301,14 @@ export class HttpTransport implements ClientTransport {
   knowledgeChangeLog(signal?: AbortSignal) {
     return wire.getKnowledgeChangeLog(this.base, this.session(), signal);
   }
-  knowledgeGraph(limit = 250, signal?: AbortSignal) {
-    return wire.getKnowledgeGraph(this.base, this.session(), limit, signal);
+  knowledgeGraph(limit = 250, signal?: AbortSignal, project = '') {
+    return wire.getKnowledgeGraph(
+      this.base,
+      this.session(),
+      limit,
+      signal,
+      project,
+    );
   }
   monitorSnapshot(signal?: AbortSignal) {
     return wire.getMonitorSnapshot(this.base, this.session(), signal);
@@ -1697,6 +1703,45 @@ export class HttpTransport implements ClientTransport {
       signal,
     );
   }
+  reviewDocumentKeep(
+    conversation: string,
+    body: wire.DocumentKeepReviewRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.reviewDocumentKeep(
+      this.base,
+      this.session(),
+      conversation,
+      body,
+      signal,
+    );
+  }
+  executeDocumentKeep(
+    conversation: string,
+    command: wire.Command,
+    signal?: AbortSignal,
+  ) {
+    return wire.executeDocumentKeep(
+      this.base,
+      this.session(),
+      conversation,
+      command,
+      signal,
+    );
+  }
+  documentKeepReceipt(
+    conversation: string,
+    command: string,
+    signal?: AbortSignal,
+  ) {
+    return wire.getDocumentKeepReceipt(
+      this.base,
+      this.session(),
+      conversation,
+      command,
+      signal,
+    );
+  }
   runtimeInstallation(runtime: string, signal?: AbortSignal) {
     return wire.getRuntimeInstallation(
       this.base,
@@ -2877,6 +2922,7 @@ export class HttpTransport implements ClientTransport {
     tier?: string,
     cursor?: string,
     signal?: AbortSignal,
+    project = '',
   ) {
     return wire.getSavedEntities(
       this.base,
@@ -2889,6 +2935,7 @@ export class HttpTransport implements ClientTransport {
       25,
       cursor,
       signal,
+      project,
     );
   }
   savedDocuments(

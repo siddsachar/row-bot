@@ -1761,6 +1761,8 @@ def _mcp_change(ctx: Context, record: dict, step: dict) -> str:
     from row_bot.application import capability_configuration_controls as configuration
     if "enable:remove" not in record["_commands"]:
         _end_own_sign_ins(ctx, record)
+        launch = _saved(record["target"], record["server_id"])[1].get("managed_launch") or {}
+        record["_package_folder"] = str(launch.get("id") or "")  # Saved with the command below: read before it's gone.
 
     def build():
         revision = _revision(ctx, record)
@@ -1770,6 +1772,9 @@ def _mcp_change(ctx: Context, record: dict, step: dict) -> str:
     command, review = _once(record, "enable:remove", build)
     _completed(configuration.execute_mcp_configuration_command(owner_id=ctx.mcp_owner_id, key=command["command_id"],
         command=command, validate=ctx.validate, validate_review=_bound(review)))
+    if record.get("_package_folder"):
+        from row_bot.mcp_client import config, packages
+        packages.forget(record["_package_folder"], config.read_saved_configuration(None).document.get("servers", {}).values())
     return "done"
 
 
