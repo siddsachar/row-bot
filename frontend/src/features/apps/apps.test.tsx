@@ -1004,6 +1004,69 @@ it('looks things up only once every use of credits is unticked', async () => {
   ).toBeChecked();
 });
 
+it.each([
+  [
+    { reads_only: false, spends: [] },
+    /^Look things up and make changes/,
+    false,
+  ],
+  [{ reads_only: true, spends: ['speech'] }, /^Look things up/, true],
+])(
+  'starts signing in again from what was chosen before: %o',
+  async (signed_before, chosen, speech) => {
+    const reviewed = plan({ intent: 'fix' });
+    const controller = {
+      integrationDetail: vi.fn(async () => detail()),
+      reviewInstallPlan: vi.fn(async () => ({
+        ...reviewed,
+        consent: {
+          ...reviewed.consent,
+          signed_before,
+          permissions: [
+            {
+              name: 'voices',
+              label: 'See your voices',
+              kind: 'reads' as const,
+            },
+            { name: 'speech', label: 'Make speech', kind: 'spends' as const },
+            { name: 'video', label: 'Make videos', kind: 'spends' as const },
+          ],
+        },
+      })),
+      startInstallPlan: vi.fn(async () => plan({ state: 'running' })),
+      installPlan: vi.fn(async () => plan({ state: 'running' })),
+    };
+    show('/settings/apps/item?id=mcp%3Acurated%3Anotion', controller);
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
+    const consent = await screen.findByRole('dialog');
+    expect(
+      within(consent)
+        .getAllByRole('radio', { name: chosen })
+        .some((radio) => (radio as HTMLInputElement).checked),
+    ).toBe(true);
+    if (speech) {
+      expect(
+        within(consent).getByRole('checkbox', { name: 'Make speech' }),
+      ).toBeChecked();
+      expect(
+        within(consent).getByRole('checkbox', { name: 'Make videos' }),
+      ).not.toBeChecked();
+    }
+    fireEvent.click(
+      within(consent).getAllByRole('button').at(-1) as HTMLElement,
+    );
+    await waitFor(() => expect(controller.startInstallPlan).toHaveBeenCalled());
+    const [sent] = controller.startInstallPlan.mock.calls[0] as unknown as [
+      object,
+    ];
+    expect(sent).toMatchObject(
+      signed_before.reads_only
+        ? { preset: 'read_only', spends: ['speech'] }
+        : { preset: 'ask' },
+    );
+  },
+);
+
 it('says what a sign-in asks for, and leaves out what uses credits unless it is ticked', async () => {
   const reviewed = plan();
   const controller = {

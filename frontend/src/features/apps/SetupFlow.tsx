@@ -105,13 +105,17 @@ export function usePlan(
       else {
         // Looking things up only. An app whose reviewed way says making things is its main job can use credits
         // too, as each ticked box says; nothing that changes the account, unless the person picks that.
-        setReadOnly(true);
+        // Signing in again starts from what they chose before.
+        const before = value.consent.signed_before;
+        setReadOnly(before?.reads_only ?? true);
         setSpends(
-          value.consent.makes
-            ? (value.consent.permissions ?? [])
-                .filter((item) => item.kind === 'spends')
-                .map((item) => item.name)
-            : [],
+          before
+            ? before.spends
+            : value.consent.makes
+              ? (value.consent.permissions ?? [])
+                  .filter((item) => item.kind === 'spends')
+                  .map((item) => item.name)
+              : [],
         );
         setConsent(value);
       }

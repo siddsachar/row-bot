@@ -13493,6 +13493,13 @@ class PlanSignedIn(WireModel):
     limited: bool
 
 
+class PlanSignedBefore(WireModel):
+    """What the person chose for the sign-in that ended: signing in again starts from it, never from less."""
+
+    reads_only: bool
+    spends: list[str] = Field(max_length=64)
+
+
 class PlanConsent(WireModel):
     destinations: list[str] = Field(max_length=16)
     runs_locally: bool
@@ -13507,6 +13514,7 @@ class PlanConsent(WireModel):
     makes: bool = False
     # Signed in already: what to allow was chosen then, so the sheet shows it instead of asking.
     signed_in: PlanSignedIn | None = None
+    signed_before: PlanSignedBefore | None = None
 
 
 class InstallPlan(WireModel):
