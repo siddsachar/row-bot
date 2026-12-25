@@ -3127,9 +3127,9 @@ def _write_fork(source: str, new_id: str, meta: dict, messages: list, cut: int, 
         seed_default_skills=False, incognito=bool(meta.get("incognito")),
         chat_project_id=str(meta.get("chat_project_id") or ""),
     )
-    from row_bot.conversation_documents import copy_to_fork
+    from row_bot.conversation_documents import copy_picks
 
-    copy_to_fork(source, new_id)
+    copy_picks(source, new_id)
     references: set[str] = set()
     kept = [_with_references(message, source, new_id, references) for message in messages[:cut]]
     draft: list = []

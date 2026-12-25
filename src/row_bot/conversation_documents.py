@@ -13,6 +13,7 @@ it doesn't know there, and ignores a table it doesn't know.
 
 from __future__ import annotations
 
+import logging
 import sqlite3
 from collections.abc import Iterable
 from contextlib import closing
@@ -21,8 +22,12 @@ from typing import Any
 
 from row_bot.application.live_updates import publishes as _publishes_live
 
+_LOG = logging.getLogger(__name__)
+
 # Every saved document, instead of a list of them.
 ALL = "*"
+# In a chat started for another one, whose documents couldn't be read: its search is refused, never wider.
+UNKNOWN = "?"
 LIMIT = 20
 # How many the turn context names; the rest are counted.
 NAMED = 8
@@ -70,7 +75,7 @@ def point_at(conversation_id: str, document_ids: Iterable[str], *, all_documents
     from row_bot import project_documents
 
     wanted = list(dict.fromkeys(str(value or "") for value in document_ids if value))
-    if len(wanted) > LIMIT or (all_documents and wanted) or ALL in wanted:
+    if len(wanted) > LIMIT or (all_documents and wanted) or {ALL, UNKNOWN} & set(wanted):
         raise ConversationDocumentError("invalid_command")
     if all_documents:
         _save(conversation_id, [ALL])
@@ -102,6 +107,8 @@ def search_scope(conversation_id: str):
     """The chat's own scope for ``documents`` (``project_documents.SearchScope``), or None when it has no pick."""
     from row_bot.project_documents import SearchScope
 
+    if picks(conversation_id) == [UNKNOWN]:
+        return SearchScope(frozenset(), of="chat")
     everything, items = listed(conversation_id)
     if everything:
         return SearchScope()
@@ -130,7 +137,20 @@ def turn_line(conversation_id: str, *, searchable: bool) -> str:
         else " documents searches only these here." if searchable else "")
 
 
-def copy_to_fork(source: str, target: str) -> None:
+def copy_picks(source: str, target: str) -> None:
+    """Point *target* at what *source* is pointed at, or at nothing in particular when *source* is."""
     chosen = picks(source)
-    if chosen:
+    if chosen != picks(target):
         _save(target, chosen)
+
+
+def inherit(source: str, target: str) -> None:
+    """``copy_picks`` for work a chat starts in a thread of its own (a helper, a chat it starts, a watch's check).
+    When the picks can't be copied, that thread's search is refused instead of reading more than the chat's; when
+    even that can't be saved, this raises and the work must not start."""
+    try:
+        copy_picks(source, target)
+    except Exception:
+        _LOG.warning("%s starts without the documents of %s: its document search is refused", target, source,
+                     exc_info=True)
+        _save(target, [UNKNOWN])

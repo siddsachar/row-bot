@@ -64,6 +64,18 @@ def test_a_chat_started_in_a_project_joins_it_and_keeps_its_starters_model_and_s
     assert chat_projects.project_of(elsewhere) == "", "a chat outside a project starts outside one"
 
 
+def test_a_chat_started_from_one_about_chosen_documents_is_about_them_too(linked, platform):  # noqa: F811
+    from row_bot import conversation_documents
+
+    conversation_documents.point_at(HERE, [], all_documents=True)
+    platform.stream_factory = Recording(reply("On it.")).stream
+
+    target = linked.start("Section 1", "Draft section 1.", report=False)["conversation_id"]
+    settle(platform, target)
+
+    assert conversation_documents.view(target)["all"] is True
+
+
 @pytest.mark.parametrize(("starter", "project_default", "started"), [
     ("auto", "approve", "approve"),   # The project's default is stricter: it holds.
     ("approve", "auto", "approve"),   # The starter's is stricter: it holds.
