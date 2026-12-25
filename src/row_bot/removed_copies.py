@@ -28,7 +28,6 @@ from typing import Any
 
 from row_bot import document_copies, file_replace, kept_copies
 from row_bot.data_paths import get_row_bot_data_dir
-from row_bot.document_index import CORPUS_MANIFEST_NAME
 
 logger = logging.getLogger(__name__)
 
@@ -121,8 +120,11 @@ def _needed(copy_id: str, library: _Library) -> bool:
     """Whether something still reads this folder: a removal that isn't finished, or a document in the library. An
     earlier index is needed until there's one in use: a rebuild cut short left the only one there."""
     named = _INDEX.fullmatch(copy_id)
-    if named and named["removal"] is None and not (_data() / "document_index" / CORPUS_MANIFEST_NAME).is_file():
-        return True
+    if named and named["removal"] is None:
+        from row_bot.document_index import CORPUS_MANIFEST_NAME  # Search's own libraries: only when there is one.
+
+        if not (_data() / "document_index" / CORPUS_MANIFEST_NAME).is_file():
+            return True
     removal = named["removal"] if named else copy_id
     return (library.removals.get(removal, "complete") != "complete" or copy_id in library.documents
             or ("retired", copy_id) in library.sources)
