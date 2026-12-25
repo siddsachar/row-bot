@@ -8560,6 +8560,7 @@ export type DocumentKeepReview = {
   "conversation_id": string;
   "document_id": string | null;
   "embedding": DocumentProcessingEmbedding | null;
+  "memory_off"?: boolean;
   "name": string;
   "reads": number | null;
   "review_id": string | null;
@@ -8585,6 +8586,7 @@ export type DocumentProcessingReview = {
   "depth"?: "read" | "search";
   "embedding": DocumentProcessingEmbedding;
   "knowledge_projection_scope": "saved_knowledge";
+  "memory_off"?: boolean;
   "policy_digest": string;
   "provider_work": true;
   "review_id": string;
@@ -26677,6 +26679,7 @@ const wireSchemas: Record<string, any> = {
 "conversation_id": {"pattern":"^[A-Za-z0-9_-]{1,128}$","title":"Conversation Id","type":"string"},
 "document_id": {"anyOf":[{"pattern":"^[A-Za-z0-9_-]{1,128}$","type":"string"},{"type":"null"}],"title":"Document Id"},
 "embedding": {"anyOf":[{"$ref":"#/$defs/DocumentProcessingEmbedding"},{"type":"null"}]},
+"memory_off": {"default":false,"title":"Memory Off","type":"boolean"},
 "name": {"maxLength":256,"minLength":1,"title":"Name","type":"string"},
 "reads": {"anyOf":[{"minimum":0,"type":"integer"},{"type":"null"}],"title":"Reads"},
 "review_id": {"anyOf":[{"maxLength":128,"type":"string"},{"type":"null"}],"title":"Review Id"},
@@ -26720,6 +26723,7 @@ const wireSchemas: Record<string, any> = {
 "depth": {"default":"read","enum":["read","search"],"title":"Depth","type":"string"},
 "embedding": {"$ref":"#/$defs/DocumentProcessingEmbedding"},
 "knowledge_projection_scope": {"const":"saved_knowledge","title":"Knowledge Projection Scope","type":"string"},
+"memory_off": {"default":false,"title":"Memory Off","type":"boolean"},
 "policy_digest": {"pattern":"^[0-9a-f]{64}$","title":"Policy Digest","type":"string"},
 "provider_work": {"const":true,"title":"Provider Work","type":"boolean"},
 "review_id": {"maxLength":128,"minLength":1,"title":"Review Id","type":"string"},

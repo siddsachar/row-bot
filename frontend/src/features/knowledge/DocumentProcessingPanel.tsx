@@ -35,6 +35,8 @@ export type DocumentProcessingReview = {
   depth?: 'read' | 'search';
   chat: ReadingModel & { model_ref: string };
   embedding: { provider: string; execution_location: string };
+  /** Memory is off, so the depth is "search" whatever was asked. */
+  memory_off?: boolean;
   review_id: string;
 };
 export type DocumentProcessingCommand = {
@@ -278,7 +280,7 @@ export function createDocumentProcessingSession(
             !value.review_id ||
             !value.policy_digest ||
             value.provider_work !== true ||
-            (value.depth ?? 'read') !== depth ||
+            (value.depth ?? 'read') !== (value.memory_off ? 'search' : depth) ||
             value.knowledge_projection_scope !== 'saved_knowledge'
           )
             throw new Error('document_processing_review_mismatch');
@@ -450,6 +452,7 @@ export function DocumentProcessingPanel({
   // Shown once a batch's Process is chosen (B258: no idle hint).
   if (!state.selection) return null;
   const settings = state.selection.conversationId === SETTINGS_PROCESSING_SCOPE;
+  const memoryOff = state.review?.memory_off === true;
   return (
     <section
       aria-label="Document processing"
@@ -467,11 +470,13 @@ export function DocumentProcessingPanel({
         Documents: {state.selection.label || 'Upload'}
       </p>
       <p>
-        {settings
-          ? 'Row-Bot reads these documents with the model below. Starting is your approval.'
-          : "Processing follows this conversation's approvals and profile, and reads documents with the model below."}
+        {memoryOff
+          ? 'Memory is off, so Row-Bot only makes them searchable.'
+          : settings
+            ? 'Row-Bot reads these documents with the model below. Starting is your approval.'
+            : "Processing follows this conversation's approvals and profile, and reads documents with the model below."}
       </p>
-      {!state.original && modelControl}
+      {!state.original && !memoryOff && modelControl}
       {state.error && (
         <ErrorState
           title="Processing needs attention"
@@ -499,7 +504,9 @@ export function DocumentProcessingPanel({
               : 'in the cloud'}
           </p>
           <p>
-            {leavingWords(state.review)} Results update your saved knowledge.
+            {leavingWords(state.review)}
+            {state.review.depth !== 'search' &&
+              ' Results update your saved knowledge.'}
           </p>
         </div>
       )}
@@ -511,10 +518,14 @@ export function DocumentProcessingPanel({
             invoke(() => (state.review ? owner.confirm() : owner.review()))
           }
         >
-          {state.review ? 'Start reading' : 'Check again'}
+          {!state.review
+            ? 'Check again'
+            : memoryOff
+              ? 'Only make searchable'
+              : 'Start reading'}
         </Button>
       )}
-      {!state.original && state.review && (
+      {!state.original && state.review && !memoryOff && (
         <Hint label={searchOnlyWords(state.review)}>
           <Button
             disabled={state.busy}

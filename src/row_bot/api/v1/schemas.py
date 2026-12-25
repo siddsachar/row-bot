@@ -3918,6 +3918,8 @@ class DocumentProcessingReview(DocumentProcessingReviewRequest):
     knowledge_projection_scope: Literal["saved_knowledge"]
     chat: DocumentProcessingChat
     embedding: DocumentProcessingEmbedding
+    # Memory is off, so the depth is "search" whatever was asked.
+    memory_off: bool = False
     review_id: str = Field(min_length=1, max_length=128)
 
 
@@ -3953,6 +3955,8 @@ class DocumentKeepReview(WireModel):
     reads: int | None = Field(ge=0)
     chat: DocumentProcessingChat | None
     embedding: DocumentProcessingEmbedding | None
+    # Memory is off, so it is only made searchable, whatever is asked.
+    memory_off: bool = False
     review_id: str | None = Field(max_length=128)
 
 

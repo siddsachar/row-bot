@@ -330,7 +330,7 @@ def test_a_chat_being_read_when_memory_goes_off_saves_nothing_and_is_read_again_
     fact = [{"category": "person", "subject": "Miso", "content": "Miso is the user's cat."}]
     sent = _reader(world, fact, during=lambda: world.switch(False))
     for name in ("one", "two"):
-        _chat(world, name, (f"I adopted a cat called Miso ({name}).", datetime.now(timezone.utc)))
+        _chat(world, name, (f"I adopted a cat called Miso ({name}).", datetime.now(timezone.utc) - timedelta(minutes=1)))
 
     assert world.extraction.run_extraction() == 0
 
@@ -358,6 +358,25 @@ def test_a_document_being_read_when_memory_goes_off_stops_there(world) -> None:
     assert read == ["first"] and _subjects(world) == before
 
 
+def test_a_long_documents_summaries_are_not_combined_further_once_memory_is_off(world) -> None:
+    combined: list[int] = []
+    documents, patch = world.documents, world.monkeypatch
+    sections = [f"section {number}" for number in range(documents.REDUCTION_GROUP_SIZE * 2)]
+    source = world.tmp / "long.txt"
+    source.write_text("text", encoding="utf-8")
+    patch.setattr(documents, "_copy_to_vault_raw", lambda *_a, **_k: None)
+    patch.setattr(documents, "iter_extraction_windows", lambda _pages, **_k: iter(sections))
+    patch.setattr(documents, "_map_summarize_window", lambda *_a, **_k: "A summary.")
+    patch.setattr(documents, "_reduce_summaries",
+                  lambda _title, group: combined.append(len(group)) or world.switch(False) or "An article." * 20)
+    before = _subjects(world)
+
+    result = documents.extract_from_document(str(source), "long.txt")
+
+    assert (result["status"], result["entities_saved"]) == ("completed", 0)
+    assert len(combined) == 1 and _subjects(world) == before
+
+
 # ── What was said while it was off ───────────────────────────────────────────
 
 def test_what_is_said_while_memory_is_off_is_never_read_and_what_came_before_and_after_is(world, monkeypatch) -> None:
@@ -377,6 +396,41 @@ def test_what_is_said_while_memory_is_off_is_never_read_and_what_came_before_and
 
     read = "\n".join(sent)  # A window holds one day, so this may be two.
     assert "BEFORE" in read and "AFTER" in read and "WHILE" not in read
+
+
+def _switched_on(world, _switch) -> None:
+    world.switch(True)
+
+
+def _settled(world, switch) -> None:
+    """An older Row-Bot turned it on in the file, without noting when."""
+    path = world.data / "tools_config.json"
+    document = json.loads(path.read_text(encoding="utf-8"))
+    document["tools"]["memory"] = True
+    path.write_text(json.dumps(document), encoding="utf-8")
+    world.registry.reload_saved_config()
+    switch.settle()
+
+
+def _reset(world, switch) -> None:
+    path = world.data / "tools_config.json"
+    path.write_text(json.dumps(switch.off_before_reset()), encoding="utf-8")
+    world.registry.reload_saved_config()
+
+
+@pytest.mark.parametrize("comes_on", [_switched_on, _settled, _reset])
+def test_a_turn_begun_in_the_very_second_memory_came_on_counts_as_said_before(world, monkeypatch, comes_on) -> None:
+    """Both times are kept in whole seconds, so which came first isn't known: it isn't read."""
+    from row_bot import memory_switch
+
+    second = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(hours=1)
+    monkeypatch.setattr(memory_switch, "_now", lambda: second)
+    world.switch(False)
+    comes_on(world, memory_switch)
+
+    off = memory_switch.off_periods()
+    assert memory_switch.memory_on() and off.covers(second)
+    assert not off.covers(second + timedelta(seconds=1))
 
 
 def test_a_turn_that_kept_no_time_is_read_only_when_it_can_not_be_from_then(world, monkeypatch) -> None:

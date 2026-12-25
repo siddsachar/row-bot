@@ -224,18 +224,23 @@ def get_passive_tool_records() -> list[dict]:
 
 
 def read_policy_snapshot() -> dict:
-    """Observe saved policy and loaded registrations without readiness probes."""
+    """Observe saved policy and loaded registrations without readiness probes.
+
+    The memory switch stands apart under ``memory``, and ``but_memory`` is the saved file without it: reading a
+    document checks the switch itself, so its approval covers the rest (``ClientSecurity.policy_but_memory``).
+    """
     import inspect
 
     path = get_row_bot_data_dir(create=False) / "tools_config.json"
     with _CONFIG_LOCK:
         # The saved file and the loaded switches as of one moment: a save in between is all or nothing (B408).
         try:
-            saved_revision = tool_configuration.read_saved(path).digest
+            saved = tool_configuration.read_saved(path)
+            saved_revision, but_memory = saved.digest, memory_switch.revision_but_switch(saved.document)
         except tool_configuration.ToolConfigurationError:
             # Unreadable: the registry keeps every tool off, and an approval given now no longer matches once the
             # file reads again. Failing here instead would stop the app loading at all.
-            saved_revision = "unreadable"
+            saved_revision = but_memory = "unreadable"
         if len(_tools) > 10000:
             raise ValueError("tool_policy_unavailable")
         same_scope = path == _active_config_path
@@ -250,10 +255,14 @@ def read_policy_snapshot() -> dict:
                 # A dynamic descriptor may depend on saved policy, but reading
                 # it here must not construct tools or discover providers.
                 effects = {"descriptor": id(destructive)}
-            registrations.append((name, id(tool), _enabled.get(name) if same_scope else None, effects))
-        return {"saved_revision": saved_revision, "registrations": registrations,
+            enabled = _enabled.get(name) if same_scope and name != memory_switch.TOOL else None
+            registrations.append((name, id(tool), enabled, effects))
+        global_config = copy.deepcopy(_global_config) if same_scope else {}
+        memory = {"on": _enabled.get(memory_switch.TOOL) if same_scope else None,
+                  "off_periods": global_config.pop(memory_switch.PERIODS, None)}
+        return {"saved_revision": saved_revision, "but_memory": but_memory, "memory": memory, "registrations": registrations,
             "tool_configs": copy.deepcopy(_tool_configs) if same_scope else {},
-            "global_config": copy.deepcopy(_global_config) if same_scope else {}}
+            "global_config": global_config}
 
 
 def get_untrusted_tool_names() -> frozenset[str]:

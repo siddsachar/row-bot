@@ -13,8 +13,10 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import functools
+import hashlib
+import json
 import logging
 import sys
 from typing import Any
@@ -99,6 +101,12 @@ def _now() -> datetime:
     return datetime.now(timezone.utc).replace(microsecond=0)
 
 
+def _until_now() -> datetime:
+    """The end of a time memory was off, to the next whole second: a turn begun earlier in this very second, while
+    memory was still off, keeps the second alone, and so counts as said then."""
+    return _now() + timedelta(seconds=1)
+
+
 def _moment(value: object) -> datetime | None:
     try:
         moment = datetime.fromisoformat(str(value or ""))
@@ -133,9 +141,9 @@ def note_switch(document: dict, on: bool) -> None:
     periods, was = _saved(document), _is_on(document)
     still_off = bool(periods) and periods[-1][1] is None
     if on and still_off:
-        periods[-1] = (periods[-1][0], _now())
+        periods[-1] = (periods[-1][0], _until_now())
     elif on and not was:
-        periods.append((periods[-1][1] if periods else None, _now()))
+        periods.append((periods[-1][1] if periods else None, _until_now()))
     elif not on and not still_off:
         periods.append((_now() if was else periods[-1][1] if periods else None, None))
     else:
@@ -147,10 +155,21 @@ def note_switch(document: dict, on: bool) -> None:
     settings[PERIODS] = [[moment and moment.isoformat() for moment in period] for period in periods]
 
 
+def revision_but_switch(document: dict) -> str:
+    """What the tool settings in *document* say besides whether memory is on and when it was off, as a hash."""
+    rest = json.loads(json.dumps(document))
+    rest.pop("_client_publication", None)  # Which save it was, not what it says.
+    for section, key in (("tools", "memory"), ("global", PERIODS)):
+        if isinstance(rest.get(section), dict):
+            rest[section].pop(key, None)
+    rest = {name: value for name, value in rest.items() if value != {}}  # The first save adds empty sections.
+    return hashlib.sha256(json.dumps(rest, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
 def off_before_reset() -> dict:
     """The tool settings to start again from when a file that couldn't be read is set aside: whether memory was
     off, and since when, is lost with it, so nothing said until now is read for memories."""
-    return {"tools": {}, "tool_configs": {}, "global": {PERIODS: [[None, _now().isoformat()]]}}
+    return {"tools": {}, "tool_configs": {}, "global": {PERIODS: [[None, _until_now().isoformat()]]}}
 
 
 def settle() -> None:

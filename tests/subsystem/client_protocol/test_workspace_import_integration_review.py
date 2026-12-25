@@ -98,7 +98,7 @@ def test_passive_native_policy_snapshot_never_invokes_readiness_or_dynamic_effec
     monkeypatch.setattr(registry, 'get_row_bot_data_dir', lambda create=False: tmp_path)
     monkeypatch.setattr(registry, '_active_config_path', tmp_path / 'tools_config.json')
     revision = ['one']
-    monkeypatch.setattr(registry.tool_configuration, 'read_saved', lambda _: SimpleNamespace(digest=revision[0]))
+    monkeypatch.setattr(registry.tool_configuration, 'read_saved', lambda _: SimpleNamespace(digest=revision[0], document={}))
     monkeypatch.setattr(registry, 'get_all_tools', lambda: pytest.fail('Constructed/readied native tools'))
     monkeypatch.setattr(registry, '_ensure_config_scope', lambda: pytest.fail('Implicit configuration scope mutation'))
     before = registry.read_policy_snapshot()

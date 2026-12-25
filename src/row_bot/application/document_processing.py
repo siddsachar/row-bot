@@ -18,6 +18,7 @@ import json
 import logging
 from typing import Any
 
+from row_bot import memory_switch
 from row_bot.application import knowledge_commands as common
 from row_bot.runtime import admissions
 
@@ -205,9 +206,12 @@ class DocumentProcessingPolicy:
         captured = self.capture()
         if search_model_missing(captured):
             raise common._error("document_processing_search_model_missing")
+        memory_off = not memory_switch.memory_on()
+        if memory_off:  # Reading saves a summary and memories: with memory off it is only made searchable.
+            depth = "search"
         return {"schema_version":1,"action":"document.batch.process","batch_id":batch_id,
             "revision":revision,"policy_digest":captured.digest,"provider_work":True,"conversation_id":self.conversation_id,
-            "knowledge_projection_scope":"saved_knowledge","depth":depth,**reading_models(captured)}
+            "knowledge_projection_scope":"saved_knowledge","depth":depth,"memory_off":memory_off,**reading_models(captured)}
 
     @contextmanager
     def worker_scope(self, policy_digest: str, *, validate_work: Callable[[], None],
@@ -303,6 +307,7 @@ def execute_document_processing(command: dict, *, service: DocumentJobService | 
         return receipt()
     depth = payload.get("depth","read")
     review = policy.review(payload["batch_id"],payload["revision"],depth)
+    depth = review["depth"]
     snapshot = _snapshot([payload["batch_id"]])
     if common._digest(snapshot) != review["revision"]:
         raise common._error("document_queue_changed")
