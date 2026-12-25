@@ -368,7 +368,8 @@ it('opens a profile’s details under its own row, naming its skills, with Start
   const view = await screen.findByRole('button', {
     name: 'View General Assistant',
   });
-  // Every row icon names itself in a tooltip.
+  // Every row icon names itself in a tooltip, reached with the keyboard.
+  fireEvent.keyDown(document.body, { key: 'Tab' });
   act(() => view.focus());
   expect(await screen.findByRole('tooltip')).toHaveTextContent(
     'View General Assistant',
