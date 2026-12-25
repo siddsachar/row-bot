@@ -107,6 +107,8 @@ one chat can run a whole project.
 
 - **Chats and Home open at once** - Chats shows the chats Row-Bot already knows right away and then brings the list up to
   date, and Home no longer loads again each time you come back. They stay quick when you tap from chat to chat.
+- **Chats open faster** - Row-Bot asks for a chat the moment you tap it, and a long chat you just left no longer slows the
+  next one down. Back brings you to the same place in Chats, also far down the list.
 - **A message from Home always starts its own chat** - over a slow connection, a message sent from Home could open a
   chat you were already using, and the message was lost. It now always gets a new chat, or stays on Home with a line
   that says why. If you go elsewhere while the chat is made, the message still goes, and a notice opens it.

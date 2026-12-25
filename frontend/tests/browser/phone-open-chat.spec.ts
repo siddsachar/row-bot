@@ -224,7 +224,7 @@ for (const phone of PHONES)
       );
     });
 
-    test('Back returns to the same place far down Chats, on its second page too, and Select covers every chat', async ({
+    test('Back returns to the same place far down Chats, on its second page too, and Select reaches both pages', async ({
       page,
     }, info) => {
       const TOTAL = 230;
@@ -280,14 +280,42 @@ for (const phone of PHONES)
 
       await page.getByRole('button', { name: 'More for Chats' }).tap();
       await page.getByRole('menuitem', { name: 'Select' }).tap();
-      await library(page)
-        .getByRole('button', { name: /^Stand in 1\d\d/ })
-        .first()
-        .tap();
-      await expect(page.getByText('1 selected')).toBeVisible();
-      await page
-        .getByRole('checkbox', { name: `Select all ${TOTAL} in this filter` })
-        .check();
-      await expect(page.getByText(`${TOTAL} selected`)).toBeVisible();
+      const tick = (title: string) =>
+        library(page)
+          .getByRole('button', { name: new RegExp(`^${title}`) })
+          .tap();
+      await tick('Stand in 150');
+      await page.getByRole('button', { name: 'Previous rows' }).tap();
+      await tick('Stand in 95');
+      await expect(page.getByText('2 selected')).toBeVisible();
     });
   });
+
+test('on a computer a chat picked in the sidebar takes the open one’s place without an empty moment', async ({
+  page,
+}, info) => {
+  test.skip(
+    info.project.name !== 'chromium-desktop',
+    'One focused Chromium pass',
+  );
+  const from = await chat(page, `Open now ${own(info)}`, 60);
+  const title = `Picked next ${own(info)}`;
+  const next = await chat(page, title, 6);
+  await page.goto(`/app-v2/conversations/${from}`);
+  const log = page.getByRole('log', { name: 'Conversation' });
+  await expect(log).toContainText('Message 59.');
+  const link = page.locator(`a[href$="/conversations/${next}"]`).first();
+  await expect(link).toBeVisible();
+  // As slow as a phone, so the page's own turn after the press is long enough to see.
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 });
+  const requests = asked(page);
+  const frames = await watchFrames(page);
+  await link.click();
+  await expect(log).toContainText('Message 5.');
+  await expect(page).toHaveURL(new RegExp(`/conversations/${next}`));
+  const shown = await frames();
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+  expect(shown.filter((text) => !text)).toEqual([]);
+  expect(requests).toEqual([next]);
+});

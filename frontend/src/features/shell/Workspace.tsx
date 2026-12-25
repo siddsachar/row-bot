@@ -843,10 +843,14 @@ export default function Workspace() {
   }, [bannerShown]);
   // Before anything shows: the chat that was open stays on the page behind the others, and drawing a long one
   // again took longer than opening the new one.
+  // Only as the address changes: a press in a list picks the chat first, and the address follows it.
+  const [drawnFor, setDrawnFor] = useState(conversationId);
   const chatChanging =
     Boolean(state.handshake && conversationId) &&
+    conversationId !== drawnFor &&
     conversationId !== state.selectedConversationId;
   useLayoutEffect(() => {
+    setDrawnFor(conversationId);
     if (
       conversationId &&
       conversationId !== controller.getSnapshot().selectedConversationId

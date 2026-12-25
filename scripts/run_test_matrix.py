@@ -217,6 +217,9 @@ BROWSER_SMOKE_SPECS = (
     # A message from a phone's Home over a slow, stale or lossy link: always its own new chat, or kept in the
     # box; unsent text survives a reload and the app closing. Appended likewise.
     "phone-ask",
+    # Opening a chat on a phone: asked for once, on the tap, whichever way; the chat left behind never shows on
+    # the way; Back returns to the same place in Chats. Appended likewise.
+    "phone-open-chat",
 )
 # Nightly at desktop width, in four fixture runs (each run starts a fresh backend).
 BROWSER_NIGHTLY_SPECS = (
