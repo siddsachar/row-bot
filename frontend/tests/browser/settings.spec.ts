@@ -7,7 +7,7 @@ import {
   writeEvidence,
 } from './evidence';
 import { onPhoneWidth, openHomeTab, phoneSettingLink } from './phone-helpers';
-import { blockFixtureServiceWorkers } from './unified-helpers';
+import { blockFixtureServiceWorkers, composer } from './unified-helpers';
 import { installDesktopFolderBridge } from './surface-helpers';
 import type { Locator, Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
@@ -882,6 +882,87 @@ test('Document processing reviews the selected conversation and runs the admitte
     original_receipt_no_repeat: true,
     retained_conversation_review: true,
   });
+});
+
+test('A chat is pointed at a document from + and @, and its chip lets go', async ({
+  page,
+}, info) => {
+  const headers = {
+    'X-Fixture-Token': process.env.ROW_BOT_BROWSER_CONTROL_TOKEN!,
+    Origin: new URL(process.env.ROW_BOT_BROWSER_BASE_URL!).origin,
+  };
+  const processing = await page.request.post(
+    '/__p4_fixture/document-processing',
+    { headers },
+  );
+  expect(processing.ok()).toBe(true);
+  const { conversation_id } = await processing.json();
+  const seeded = await page.request.post('/__p4_fixture/document-removal', {
+    headers,
+  });
+  expect(seeded.ok()).toBe(true);
+  const target = await seeded.json();
+  await page.goto(`/app-v2/conversations/${conversation_id}`);
+  await page.getByRole('button', { name: 'Add files and more' }).click();
+  // A phone's + has a row for it; elsewhere it is one of the resources.
+  const phoneRow = page.getByRole('menuitem', {
+    name: /^Ask about a document/,
+  });
+  const addResource = page.getByRole('menuitem', {
+    name: 'Add resource…',
+    exact: true,
+  });
+  await expect(phoneRow.or(addResource)).toBeVisible();
+  const dialog = page.getByRole('dialog', { name: 'Add resource' });
+  if (await phoneRow.isVisible()) await phoneRow.click();
+  else {
+    await addResource.click();
+    await dialog.getByRole('radio', { name: 'Document', exact: true }).click();
+  }
+  await dialog.getByLabel('Find a document').fill(target.name);
+  const choice = dialog.getByRole('checkbox', {
+    name: target.name,
+    exact: true,
+  });
+  await choice.check();
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await assertNoOverflow(page);
+    await screenshot(page, info, `chat-document-pick-${appearance}`);
+    await accessibility(page, info, `chat-document-pick-${appearance}`);
+  }
+  await dialog.getByRole('button', { name: 'Add 1', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  const letGo = page.getByRole('button', {
+    name: `Stop asking about ${target.name}`,
+    exact: true,
+  });
+  await expect(letGo).toBeVisible();
+  // Saved on the chat: it is there after a reload.
+  await page.reload();
+  await expect(letGo).toBeVisible();
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await assertNoOverflow(page);
+    await screenshot(page, info, `chat-document-chip-${appearance}`);
+    await accessibility(page, info, `chat-document-chip-${appearance}`);
+  }
+  await letGo.click();
+  await expect(letGo).toHaveCount(0);
+  // "@" and part of its name.
+  const box = composer(page);
+  await box.fill(`@${target.name.split(' ')[0]}`);
+  const option = page
+    .getByRole('listbox', { name: 'Mentions' })
+    .getByRole('option', { name: new RegExp(target.name) });
+  await expect(option).toBeVisible();
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await screenshot(page, info, `chat-document-mention-${appearance}`);
+  }
+  await option.click();
+  await expect(letGo).toBeVisible();
+  await expect(box).toHaveValue('');
 });
 
 test('Document upload retains selected files and stages exact streamed bytes paused without processing', async ({

@@ -42,18 +42,18 @@ class DocumentsTool(BaseTool):
         from row_bot.memory_policy import fallback_next_action
 
         scope = _project_scope()
-        document_ids, count = scope.ids, scope.count
+        document_ids = scope.ids
         if document_ids is not None and not document_ids:
-            # Never a wider search than the project's (5.6 P4): nothing of its own can be searched now.
-            if scope.why == "waiting":
-                return ("Nothing was searched: this project's documents are waiting to be read. The person "
-                        "starts reading them in Knowledge › Documents. Every chat in the project searches only its "
-                        "own documents.")
-            if scope.why == "reading":
-                return ("Nothing was searched: this project's documents are still being read. Every chat in the "
-                        "project searches only its own documents.")
-            return ("Nothing was searched: this project's documents are no longer in Knowledge, or couldn't be "
-                    "read. Every chat in the project searches only its own documents.")
+            # Never a wider search than the project's (5.6 P4) or the chat's own pick (H3): nothing of it can be
+            # searched now.
+            whose, only = (("the documents this chat is about",
+                            "This chat searches only those until the person removes them from it.")
+                           if scope.of == "chat" else
+                           ("this project's documents",
+                            "Every chat in the project searches only its own documents."))
+            if not scope.unread:
+                return f"Nothing was searched: {whose} are no longer in Knowledge, or couldn't be read. {only}"
+            return f"Nothing was searched, so what {whose} say isn't known. {_unread(scope.unread)} {only}"
         try:
             docs = self.post_process(self.get_retriever(document_ids=document_ids).invoke(query))
         except (DocumentSearchUnavailable, LocalEmbeddingUnavailable, SearchModelError) as exc:
@@ -62,13 +62,15 @@ class DocumentsTool(BaseTool):
             return ("Error: Row-Bot couldn't search the saved documents, so what they say isn't known. "
                     f"{exc.detail} {fallback_next_action(exc.code)}").strip()
         # A project chat searches only its project's documents (5.6 P4), and the result says so.
-        scope = (f"this project's {count} document" + ("" if count == 1 else "s")) if document_ids is not None else ""
+        whose = "the {} document{} this chat is about" if scope.of == "chat" else "this project's {} document{}"
+        unread = f"\n\nNot searched: {_unread(scope.unread)}" if scope.unread else ""
+        scope = whose.format(len(document_ids), "" if len(document_ids) == 1 else "s") if document_ids is not None else ""
         if not docs:
-            return f"Nothing in {scope} matched: {query}" if scope else f"No results found for: {query}"
+            return f"Nothing in {scope} matched: {query}{unread}" if scope else f"No results found for: {query}"
         parts = [f"[Result {i}]\n{doc.page_content}\nSOURCE_URL: {doc.metadata.get('source', 'Unknown')}"
                  for i, doc in enumerate(docs, 1)]
         found = "\n\n---\n\n".join(parts)
-        return f"Searched {scope} only.\n\n{found}" if scope else found
+        return f"Searched {scope} only.\n\n{found}{unread}" if scope else found
 
     def get_retriever(self, **kwargs):
         import row_bot.documents as documents
@@ -79,8 +81,30 @@ class DocumentsTool(BaseTool):
         return retriever
 
 
+_NAMED = 5
+_UNREAD = {
+    "waiting": "already in Knowledge but not read yet; the person presses Start reading beside it, under Being "
+               "added in Home › Knowledge › Documents, and Row-Bot has none of the text until then",
+    "reading": "still being read",
+    "failed": "couldn't be read; Home › Knowledge › Documents says why",
+}
+
+
+def _unread(documents: tuple[tuple[str, str], ...]) -> str:
+    """Which documents couldn't be searched, by name, and why: without the names a model looks for the files."""
+    parts = []
+    for state, words in _UNREAD.items():
+        names = [" ".join(name.split())[:120] for name, each in documents if each == state]
+        if names:
+            more = f" and {len(names) - _NAMED} more" if len(names) > _NAMED else ""
+            parts.append(", ".join(f'"{name}"' for name in names[:_NAMED]) + f"{more}: {words}.")
+    # A model told only that one isn't read goes looking for the file itself.
+    parts.append("Row-Bot keeps these inside Knowledge, not as files in the workspace.")
+    return " ".join(parts)
+
+
 def _project_scope():
-    """The documents this chat's project limits the search to (``project_documents.SearchScope``)."""
+    """The documents this chat, or its project, limits the search to (``project_documents.SearchScope``)."""
     from row_bot import project_documents
     from row_bot.chat_project_prompt import current_conversation_id
 
@@ -88,7 +112,7 @@ def _project_scope():
         return project_documents.search_scope(current_conversation_id())
     except Exception:
         # Never a wider search than the project's by mistake: a project that can't be read searches nothing.
-        return project_documents.SearchScope(frozenset(), 0, "removed")
+        return project_documents.SearchScope(frozenset())
 
 
 registry.register(DocumentsTool())

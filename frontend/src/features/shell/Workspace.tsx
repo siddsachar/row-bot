@@ -1925,9 +1925,10 @@ export default function Workspace() {
   const workspaceActions: WorkspaceActions = {
     resetLayout: () => update(resetLayout),
     startProfileChat: (profile) => void creation.newChat('', profile),
-    newChat: (draft) =>
+    newChat: (draft, options) =>
       void creation.newChat(draft, undefined, {
         send: false,
+        documents: options?.documents,
       }),
     newProjectChat: (project, firstMessage = '', options) =>
       void creation.newChat(firstMessage, undefined, {

@@ -1,0 +1,206 @@
+import {
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { ConversationDocuments } from '../../api/types';
+import {
+  ChatDocumentChips,
+  ChatDocumentPicker,
+  useChatDocuments,
+  useDocumentMentions,
+} from './ChatDocuments';
+
+const mock = vi.hoisted(() => ({
+  controller: {
+    conversationDocuments: vi.fn(),
+    pointConversationAt: vi.fn(),
+    savedDocuments: vi.fn(),
+  },
+  close: vi.fn(),
+}));
+vi.mock('../../runtime', () => ({
+  useRuntime: () => ({ controller: mock.controller }),
+}));
+vi.mock('../../ui/overlays', () => ({
+  useOverlay: () => ({ close: mock.close }),
+}));
+
+const guide = { id: 'guide', name: 'Field guide.pdf', state: 'ready' as const };
+const manual = {
+  id: 'manual',
+  name: 'Boiler manual.txt',
+  state: 'reading' as const,
+};
+const list = (
+  items: ConversationDocuments['items'] = [],
+  all = false,
+): ConversationDocuments => ({
+  schema_version: 1,
+  conversation_id: 'chat',
+  all,
+  items,
+  limit: 20,
+});
+const saved = (id: string, name: string, record_state = 'completed') => ({
+  id,
+  name,
+  status: 'completed',
+  record_state,
+});
+let held: ConversationDocuments;
+beforeEach(() => {
+  vi.clearAllMocks();
+  held = list();
+  mock.controller.conversationDocuments.mockImplementation(async () => held);
+  mock.controller.pointConversationAt.mockImplementation(
+    async (_chat: string, ids: string[], all: boolean) => {
+      held = list(
+        [guide, manual].filter((item) => ids.includes(item.id)),
+        all,
+      );
+      return held;
+    },
+  );
+  mock.controller.savedDocuments.mockResolvedValue({
+    items: [
+      saved('guide', 'Field guide.pdf'),
+      saved('manual', 'Boiler manual.txt'),
+      saved('gone', 'Old.pdf', 'removed'),
+    ],
+    next_cursor: null,
+  });
+});
+afterEach(cleanup);
+
+function Chips({ onError = vi.fn() }: { onError?: (words: string) => void }) {
+  const now = useChatDocuments('chat');
+  return now ? (
+    <ChatDocumentChips conversation="chat" list={now} onError={onError} />
+  ) : null;
+}
+const show = (node: React.ReactNode) =>
+  render(<MemoryRouter>{node}</MemoryRouter>);
+
+it('shows what the chat is about, opens its page, and lets one go', async () => {
+  held = list([guide, manual]);
+  show(<Chips />);
+  expect(
+    await screen.findByRole('link', { name: 'Field guide.pdf' }),
+  ).toHaveAttribute('href', '/?tab=knowledge&view=documents&doc=guide');
+  expect(
+    screen.getByRole('link', { name: /Boiler manual.txt.*being read/ }),
+  ).toBeVisible();
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Stop asking about Field guide.pdf' }),
+  );
+  await waitFor(() =>
+    expect(screen.queryByText('Field guide.pdf')).not.toBeInTheDocument(),
+  );
+  expect(mock.controller.pointConversationAt).toHaveBeenCalledWith(
+    'chat',
+    ['manual'],
+    false,
+  );
+});
+
+it('keeps the chip and says why when letting one go is refused', async () => {
+  held = list([guide]);
+  mock.controller.pointConversationAt.mockRejectedValue({ code: 'offline' });
+  const onError = vi.fn();
+  show(<Chips onError={onError} />);
+  fireEvent.click(
+    await screen.findByRole('button', {
+      name: 'Stop asking about Field guide.pdf',
+    }),
+  );
+  await waitFor(() => expect(onError).toHaveBeenCalled());
+  expect(screen.getByText('Field guide.pdf')).toBeVisible();
+});
+
+it('adds the picked document to the ones the chat has, and its chip shows', async () => {
+  held = list([guide]);
+  show(
+    <>
+      <Chips />
+      <ChatDocumentPicker conversation="chat" />
+    </>,
+  );
+  expect(await screen.findByText('In this chat')).toBeVisible();
+  expect(screen.queryByText('Old.pdf')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Boiler manual.txt' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Add 1' }));
+  expect(
+    await screen.findByRole('button', {
+      name: 'Stop asking about Boiler manual.txt',
+    }),
+  ).toBeVisible();
+  expect(mock.controller.pointConversationAt).toHaveBeenCalledWith(
+    'chat',
+    ['guide', 'manual'],
+    false,
+  );
+  expect(mock.close).toHaveBeenCalled();
+});
+
+it('points the chat at all documents in one press', async () => {
+  show(
+    <>
+      <Chips />
+      <ChatDocumentPicker conversation="chat" />
+    </>,
+  );
+  fireEvent.click(await screen.findByRole('button', { name: 'All documents' }));
+  fireEvent.click(
+    await screen.findByRole('button', {
+      name: 'Stop asking about all documents',
+    }),
+  );
+  await waitFor(() =>
+    expect(mock.controller.pointConversationAt.mock.calls).toEqual([
+      ['chat', [], true],
+      ['chat', [], false],
+    ]),
+  );
+});
+
+it('lists documents after "@", and only then', async () => {
+  const held = list([guide]);
+  const { result, rerender } = renderHook(
+    ({ query }: { query: string | null }) =>
+      useDocumentMentions('chat', query, held, vi.fn()),
+    { initialProps: { query: null as string | null } },
+  );
+  expect(result.current).toEqual([]);
+  expect(mock.controller.savedDocuments).not.toHaveBeenCalled();
+  rerender({ query: '' });
+  await waitFor(() =>
+    expect(result.current.map((item) => [item.label, item.current])).toEqual([
+      ['Field guide.pdf', true],
+      ['Boiler manual.txt', false],
+      ['All documents', false],
+    ]),
+  );
+  result.current[1].onChoose();
+  await waitFor(() =>
+    expect(mock.controller.pointConversationAt).toHaveBeenCalledWith(
+      'chat',
+      ['guide', 'manual'],
+      false,
+    ),
+  );
+  // Choosing one the chat has lets it go.
+  result.current[0].onChoose();
+  await waitFor(() =>
+    expect(mock.controller.pointConversationAt).toHaveBeenLastCalledWith(
+      'chat',
+      [],
+      false,
+    ),
+  );
+});
