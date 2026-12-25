@@ -13,6 +13,7 @@ from row_bot.application import client_integrations as api
 from row_bot.integrations import builtin, facts, plans
 from row_bot.integrations.safe import TtlCache
 from row_bot.mcp_client import auth, config
+from tests.helpers import install_plans
 from tests.subsystem.mcp.test_capability_catalog_controls import owner  # noqa: F401
 from tests.subsystem.plugins.conftest import MemoryKeyring
 
@@ -192,7 +193,7 @@ def test_the_github_account_token_and_githubs_hosted_connection_never_share_a_cr
     monkeypatch.setattr(api_keys, "get_key", lambda name: read.append(name) or original(name))
     context = plans.Context(owner_id="owner", mcp_owner_id="owner", validate=lambda: None,
                             inputs={"token": "connection-token-2222", "read_only": "true"})
-    paused = api.start_plan(context, plan_id=str(uuid4()), item_id="mcp:curated:github-hosted", digest=plan["digest"])
+    paused = install_plans.start(context, plan_id=str(uuid4()), item_id="mcp:curated:github-hosted", digest=plan["digest"])
     assert paused["pause"] == "access", paused
     name, saved = next((name, cfg) for name, cfg in config.read_saved_configuration().document["servers"].items()
                        if "githubcopilot" in str(cfg.get("url")))

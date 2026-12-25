@@ -13,6 +13,7 @@ import pytest
 from row_bot.application import client_integrations as api
 from row_bot.integrations import apps, facts, plans
 from row_bot.mcp_client import auth, config
+from tests.helpers import install_plans
 from tests.subsystem.integrations.test_sign_in import (  # noqa: F401 -- fixtures
     ISSUER, approve, context, hosted, item_id, owner, signed_in, until_waiting)
 
@@ -58,7 +59,7 @@ def service(hosted, monkeypatch):
         facts.invalidate()
         _, plan = api.read_item(owner_id="owner", item_id=item_id())
         plan_id = str(uuid4())
-        return plan_id, api.start_plan(context(), plan_id=plan_id, item_id=item_id(), digest=plan["digest"])
+        return plan_id, install_plans.start(context(), plan_id=plan_id, item_id=item_id(), digest=plan["digest"])
     start.sent, start.provider = sent, provider
     return start
 

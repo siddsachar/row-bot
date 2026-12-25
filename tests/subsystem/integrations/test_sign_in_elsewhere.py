@@ -21,6 +21,7 @@ from row_bot.application import client_integrations as api
 from row_bot.application import client_mcp_auth
 from row_bot.integrations import plans
 from row_bot.mcp_client import auth, config, device_code
+from tests.helpers import install_plans
 from tests.subsystem.integrations.test_sign_in import (  # noqa: F401 -- fixtures
     CALLBACK, ISSUER, MCP, FakeAuthorizationServer, hosted, item_id, owner)
 
@@ -143,7 +144,7 @@ def test_a_phone_without_a_public_address_signs_in_by_pasting_the_address_its_br
         assert (form["code"], form["redirect_uri"]) == ("synthetic-code", PASTE)
         challenge = base64.urlsafe_b64encode(hashlib.sha256(form["code_verifier"].encode()).digest()).rstrip(b"=").decode()
         assert challenge == query["code_challenge"][0]  # PKCE: only this sign-in could redeem the code.
-        assert plans.resume(ctx, plan_id)["pause"] == "access"
+        assert install_plans.go_on(ctx, plan_id)["pause"] == "access"
         saved = config.read_saved_configuration().document["servers"]["Notes"]["auth"]
         assert auth.read_credentials(saved["credential_ref"])["tokens"]["access_token"] == "synthetic-access-token"
         assert refused(ctx, plan_id, address) == "mcp_auth_address_used"  # One answer per sign-in.
