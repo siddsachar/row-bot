@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Callable, Iterator
 
-from row_bot import sqlite_cleanup
+from row_bot import sqlite_erase
 from row_bot.data_paths import get_row_bot_data_dir, under_present_name
 
 logger = logging.getLogger(__name__)
@@ -299,7 +299,7 @@ def _document_control_snapshot(conn: sqlite3.Connection, batch_ids: list[str]) -
     return result
 
 
-_COMPACTED = 2  # jobs.db's user_version once it was compacted. In the file, so a restored older copy is too.
+_ERASES_DELETED = 2  # jobs.db's user_version since 5.6, which overwrites what it deletes.
 
 
 def _delete_notes(conn: sqlite3.Connection, document_id: str) -> int:
@@ -631,9 +631,11 @@ class DocumentJobService:
                 );
                 """
             )
-            # 2 once its free space was compacted (compact_once): never lowered.
-            if conn.execute("PRAGMA user_version").fetchone()[0] < 1:
-                conn.execute("PRAGMA user_version=1")
+            # Versions before 5.6 set this to 1 at every start, and delete without overwriting: after one of them
+            # the store is compacted again (compact_once).
+            if conn.execute("PRAGMA user_version").fetchone()[0] < _ERASES_DELETED:
+                conn.execute("PRAGMA application_id=0")
+                conn.execute(f"PRAGMA user_version={_ERASES_DELETED}")
             columns = {row[1] for row in conn.execute("PRAGMA table_info(document_batch_admissions)")}
             for column in ("processing_command_id", "processing_owner_id", "conversation_id", "source_digest", "authority_digest", "processing_lock_identity"):
                 if column not in columns:
@@ -1257,18 +1259,21 @@ class DocumentJobService:
     def empty_write_ahead_log(self) -> bool:
         """The write-ahead log still has the pages as they were. False while something reads the store: the next
         sweep empties it."""
-        return self._clean_file(sqlite_cleanup.empty_log)
+        def empty() -> None:
+            with sqlite_erase.opened(self.db_path) as conn:
+                conn.execute("PRAGMA busy_timeout=1000")  # A removal waits for this.
+                sqlite_erase.empty_log(conn)
+
+        return self._erased(empty)
 
     def compact_once(self) -> bool:
-        """Rewrite the store once: versions before 5.6 left deleted text in its unused space. They also set its
-        version back, so it is done again after one of them ran."""
-        return self._clean_file(lambda conn: sqlite_cleanup.compact_once(conn, self.db_path, _COMPACTED))
+        """Rewrite the store once: versions before 5.6 left deleted text in its unused space. Done again after one
+        of them ran (_initialize_schema)."""
+        return self._erased(lambda: sqlite_erase.compact_once(self.db_path))
 
-    def _clean_file(self, clean: Callable[[sqlite3.Connection], None]) -> bool:
+    def _erased(self, erase: Callable[[], object]) -> bool:
         try:
-            with contextlib.closing(self._connect()) as conn:
-                conn.execute("PRAGMA busy_timeout=1000")
-                clean(conn)
+            erase()
             return True
         except (OSError, sqlite3.Error) as error:
             logger.warning("The document store keeps some deleted text until the next sweep (%s)",

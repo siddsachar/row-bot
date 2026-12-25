@@ -115,24 +115,31 @@ def test_the_sweep_leaves_a_library_document_its_notes_also_after_clear_finished
     assert len(left(stack, f"{SECTION} 2 {waiting}", f"{SECTION} 2 {cleared}")) == 2
 
 
-def test_the_store_is_compacted_once_and_again_only_when_it_could_not_be(stack, monkeypatch):
+def test_the_store_is_compacted_once_and_again_after_an_earlier_version_ran(stack, monkeypatch):
+    from row_bot.sqlite_erase import COMPACTED
+
     service = stack["service"]
-    version = lambda: sqlite3.connect(service.db_path).execute("PRAGMA user_version").fetchone()[0]  # noqa: E731
+
+    def compacted():
+        with sqlite3.connect(service.db_path) as conn:
+            return conn.execute("PRAGMA application_id").fetchone()[0] == COMPACTED
+
     real = shutil.disk_usage
-    monkeypatch.setattr("row_bot.sqlite_cleanup.shutil.disk_usage", lambda _path: SimpleNamespace(free=0))
-    assert not service.compact_once() and version() == 1
-    monkeypatch.setattr("row_bot.sqlite_cleanup.shutil.disk_usage", real)
-    assert service.compact_once() and version() == 2
-    # Opening the store again never lowers it, so it isn't compacted at every start.
+    monkeypatch.setattr("row_bot.sqlite_erase.shutil.disk_usage", lambda _path: SimpleNamespace(free=0))
+    assert not service.compact_once() and not compacted()
+    monkeypatch.setattr("row_bot.sqlite_erase.shutil.disk_usage", real)
+    assert service.compact_once() and compacted()
+    # Opening the store again keeps the mark, so it isn't compacted at every start.
     type(service)(service.data_dir)
-    assert version() == 2
-    monkeypatch.setattr("row_bot.sqlite_cleanup.shutil.disk_usage", lambda _path: pytest.fail("compacted again"))
-    assert service.compact_once()
-    # 5.5.2 sets it back at every start, and deletes without overwriting: done again after it.
+    monkeypatch.setattr("row_bot.sqlite_erase.shutil.disk_usage", lambda _path: pytest.fail("compacted again"))
+    assert compacted() and service.compact_once()
+    # 5.5.2 sets the version back at every start, and deletes without overwriting.
     with sqlite3.connect(service.db_path) as conn:
         conn.execute("PRAGMA user_version=1")
-    monkeypatch.setattr("row_bot.sqlite_cleanup.shutil.disk_usage", real)
-    assert service.compact_once() and version() == 2
+    monkeypatch.setattr("row_bot.sqlite_erase.shutil.disk_usage", real)
+    service = type(service)(service.data_dir)
+    assert not compacted()
+    assert service.compact_once() and compacted()
 
 
 def test_compacting_keeps_which_of_two_removals_came_last(stack):
