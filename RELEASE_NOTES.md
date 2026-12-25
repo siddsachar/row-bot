@@ -29,11 +29,45 @@ one chat can run a whole project.
   workflow is still there, but 5.5.2 doesn't show projects and recalls every memory in every chat, as 5.5 always
   did. Back on 5.6, each chat is in its project again and project memories stay with their project.
 
+### Memory And Knowledge
+
+- **See what Row-Bot remembers, as it happens** - when Row-Bot saves a memory in a chat, the chat shows
+  **Remembered** with its name, **Edit** and **Undo**. A reply lists the memories it used; **Hold for review** stops
+  one being recalled until you check it.
+- **Forget what a chat taught** - a chat's **⋯** menu has **Forget what Row-Bot learned from this chat…**. It counts
+  the memories before you decide, and you can bring them back for 30 days or delete the copy sooner. Some memories
+  saved before 5.6 don't record their chat, and the review says how many. The chat itself, earlier backups and notes you
+  wrote in your wiki vault stay.
+- **Less is left of a deleted memory** - its words now go from Dream Cycle's history and the memory database too,
+  also for memories you deleted before 5.6. After a Forget, that happens once its 30-day Undo copy goes, or when you
+  choose **Delete the copy now**, which takes it out of your wiki vault too and says first what stays there. The log no
+  longer names memories, and the backups Row-Bot makes of your memory before a clean-up review or the first Dream
+  Cycle go after 30 days. Your own backups and the newest three copies set aside by a restore stay on purpose, and can
+  still hold it.
+- **Where a memory came from** - a memory names the chat, document or import that taught it, and the last five
+  times Row-Bot used it.
+- **A clearer Knowledge** - one header holds **Scope**, search and **+ Add**, above four views: **Memories** (graph
+  or list), **Documents**, **Review** and **Activity**. Clean-up suggestions are in Review. Activity says in plain words what
+  Dream Cycle did and what changed, with the exact record under **Details**.
+- **Knowledge on a phone** - it is a row on Home, and shows your memories as a list or a graph. A memory opens in a
+  sheet with its links, where it came from and its actions. Documents, Review, Activity and Scope work there too.
+- **One settings page for memory and documents** - Settings › Memory & documents holds what the Memory and Documents
+  pages did, and old links still work. Adding documents and seeing how your memories link are now in Knowledge.
+- **The search model is in Settings › Models** - it finds your memories and your documents, so it moved there from
+  Settings › Documents. When search isn't working, Row-Bot says the cause and links to the setting that fixes it.
+
 ### Documents
 
 - **Removed documents stay out of search** - with the wiki vault on, rebuilding the document index could bring back
   documents you had removed, or keep one you removed afterwards. If you use the wiki vault and rebuilt the document
   index before 5.6, rebuild it once more: documents you removed since then leave search.
+
+### Apps
+
+- **Old app sign-ins leave your keychain** - signing in to an app again replaces its earlier sign-in. The earlier one
+  could stay in your system keychain if Row-Bot closed at that moment. Row-Bot now deletes it the next time it starts,
+  and **Remove…** with **Also delete saved keys and data** deletes every earlier sign-in and key of that app. A
+  sign-in still in use, or one you chose to keep, stays.
 
 ### Privacy
 
