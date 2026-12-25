@@ -2,6 +2,8 @@
 is installed, and the installed package is bound to that lock. Faked tools and registry only."""
 # ruff: noqa: F811 -- shared isolated fixtures
 import json
+import threading
+import time
 from uuid import uuid4
 
 import pytest
@@ -58,6 +60,40 @@ def test_the_exact_lock_is_reviewed_before_anything_is_installed(npm_server):
     launch = config.read_saved_configuration().document["servers"]["Synthetic"]["managed_launch"]
     assert launch["lock_digest"] == step["review"]["digest"] and launch["integrity"] == step["review"]["items"][0]["integrity"]
     assert not tools.calls  # A self-contained package never runs npm at all.
+
+
+def test_stop_while_a_package_downloads_leaves_nothing_and_it_can_be_added_again(npm_server, tmp_path, monkeypatch):
+    fetch, held, go = packages._fetch, threading.Event(), threading.Event()
+
+    def slow(url, *, check=None, **_):
+        if url.endswith(".tgz") and not go.is_set():
+            held.set()
+            while not go.wait(0.01):
+                check()
+        return fetch(url)
+    monkeypatch.setattr(packages, "_fetch", slow)
+    _, plan = api.read_item(owner_id="owner", item_id=item())
+    plan_id, asked = str(uuid4()), item()
+    paused = api.start_plan(context(), plan_id=plan_id, item_id=asked, digest=plan["digest"])
+    review = next(s for s in paused["steps"] if s["type"] == "runtime")["review"]["digest"]
+    going = threading.Thread(target=lambda: plans.resume(context(review_digest=review), plan_id))
+    going.start()
+    assert held.wait(10)
+    seen = plans.view(plans._load("owner", plan_id)[0])
+    installing = next(s for s in seen["steps"] if s["type"] == "runtime")
+    assert installing["can_stop"] and installing["message"].startswith("Installing it.")
+    began = time.monotonic()
+    stopped = plans.cancel(context(), plan_id)
+    assert (stopped["state"], time.monotonic() - began < 4) == ("cancelled", True)
+    assert not any(step.get("can_stop") for step in stopped["steps"])
+    going.join(10)
+    assert list((tmp_path / "mcp_packages").iterdir()) == []
+    assert "managed_launch" not in config.read_saved_configuration().document["servers"]["Synthetic"]
+    go.set()  # Adding it again works.
+    _, plan = api.read_item(owner_id="owner", item_id=asked)
+    plan_id = str(uuid4())
+    api.start_plan(context(), plan_id=plan_id, item_id=asked, digest=plan["digest"])
+    assert plans.resume(context(review_digest=review), plan_id)["pause"] == "access"
 
 
 def test_removing_an_app_deletes_the_package_downloaded_for_it(npm_server, tmp_path):

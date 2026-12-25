@@ -574,6 +574,10 @@ def _complete_saved_change(*, owner_id: str, key: str, progress: dict, intent: d
                 if private.get("delete_credentials") is True:
                     for ref, binding in private.get("credential_bindings", {}).items():
                         delete_bound_credentials(ref, binding)
+                    if private.get("target") is None:
+                        from row_bot.application.left_sign_ins import delete_for_removed_app
+                        delete_for_removed_app(command_id=progress["command_id"], server_id=ids[0],
+                                               bindings=set(private.get("bindings", [])))
             except Exception:
                 cleanup = "cleanup_incomplete"
         if cleanup == "cleanup_incomplete":
@@ -770,6 +774,7 @@ def _execute_saved_change(
             private["delete_credentials"] = intent.get("delete_credentials", False)
             private["credential_bindings"] = {saved.document["servers"][name]["auth"]["credential_ref"]: binding(name, saved.document["servers"][name])
                 for name in names if saved.document["servers"][name].get("auth", {}).get("credential_ref")}
+            private["bindings"] = [binding(name, saved.document["servers"][name]) for name in names]
             private["credential_refs"] = [saved.document["servers"][name]["auth"]["credential_ref"]
                 for name in names if saved.document["servers"][name].get("auth", {}).get("credential_ref")]
         progress["_mcp_configuration"] = private
