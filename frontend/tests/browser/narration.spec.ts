@@ -149,7 +149,7 @@ test('Settings › Voice says who speaks voice files and videos', async ({
 }, info) => {
   await page.goto('/app-v2/settings/voice');
   const note = page.getByText(
-    'Voice files and videos use this voice too, and Row-Bot asks first in each chat.',
+    'Voice files and videos use this voice too, and Row-Bot asks first in each chat, except on Hands-off.',
     { exact: false },
   );
   await expect(note).toBeVisible();

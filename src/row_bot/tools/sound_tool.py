@@ -1,5 +1,5 @@
 """Voice files, music and transcripts for video work (5.3.1 B), made on this computer. Only the words of a voice file
-may leave it: to ElevenLabs, when the person chose it in Settings › Voice, and after they agreed (5.6).
+may leave it: to ElevenLabs, when the person chose it in Settings › Voice, and after they agreed or on Hands-off (5.6).
 
 Each result is saved in the chat's files under its name, so the video tools and send_file use it by that name.
 """

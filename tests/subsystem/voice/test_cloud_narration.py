@@ -64,3 +64,13 @@ def test_any_other_choice_keeps_row_bots_own_voice_for_files(monkeypatch, chosen
     monkeypatch.setattr(runtime, "load_voice_runtime_settings",
                         lambda: runtime.VoiceRuntimeSettings(speech_output_provider=chosen))
     assert sound.cloud_voice() is None
+
+
+def test_a_voice_the_person_described_is_named_so(monkeypatch):
+    monkeypatch.setattr(runtime, "load_voice_runtime_settings", lambda: runtime.VoiceRuntimeSettings(
+        speech_output_provider="elevenlabs", cloud_voices={"elevenlabs": "designed"},
+        designed_voices={"elevenlabs": "voiceMadeForThem"}))
+    voice = sound.cloud_voice()
+    assert (voice.voice_id, voice.label) == ("voiceMadeForThem", "ElevenLabs (your described voice)")
+    gone = sound._cloud_failure(voice, cloud_tts.FAILED, "voice")
+    assert "no longer has the voice you described" in str(gone)

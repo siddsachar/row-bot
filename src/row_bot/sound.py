@@ -2,8 +2,8 @@
 recording or a clip with each word's time.
 
 The voice is Row-Bot's own on this computer (Kokoro) unless the person chose ElevenLabs in Settings › Voice (5.6):
-then the words said go to ElevenLabs with the person's key, only after they agreed to it. Transcribing never leaves
-this computer.
+then the words said go to ElevenLabs with the person's key, only after they agreed to it or chose Hands-off.
+Transcribing never leaves this computer.
 """
 from __future__ import annotations
 
@@ -190,10 +190,16 @@ class CloudVoice:
     voice_name: str
     model: str
     speeds: tuple[float, float]
+    # Made from the person's own description, so it has no name of its own.
+    described: bool = False
 
     @property
     def label(self) -> str:
-        return f"{self.company} {self.voice_name}"
+        return f"{self.company} ({self.voice_name.lower()})" if self.described else f"{self.company} {self.voice_name}"
+
+    @property
+    def named(self) -> str:
+        return "the voice you described" if self.described else f"the voice {self.voice_name}"
 
     def speed(self, asked: float) -> float:
         """*asked* kept within what this voice can do (0, the saved speed, is normal: the saved one is Kokoro's)."""
@@ -216,8 +222,9 @@ def cloud_voice() -> CloudVoice | None:
     if found is None or found.file_speeds is None:
         return None
     voice = cloud_speech.chosen_voice(found, settings)
-    return CloudVoice(found.id, found.company, voice, dict(found.voices).get(voice, "your described voice"),
-                      ELEVENLABS_MODEL, found.file_speeds)
+    ready_made = dict(found.voices)
+    return CloudVoice(found.id, found.company, voice, ready_made.get(voice, "Your described voice"),
+                      ELEVENLABS_MODEL, found.file_speeds, described=voice not in ready_made)
 
 
 def words_sent(text: str, pronunciations: dict[str, str] | None = None) -> str:
@@ -260,8 +267,8 @@ def _cloud_failure(voice: CloudVoice, code: str, reason: str) -> CloudVoiceError
     return CloudVoiceError({
         "key": f"{company} refused the key saved in Settings › Voice. Save a working one there.",
         "credits": f"Your {company} account doesn't have enough credits left for this.",
-        "voice": f"{company} no longer has the voice {voice.voice_name}. Choose another in Settings › Voice.",
-        "plan": f"Your {company} plan doesn't include the voice {voice.voice_name}. Choose another in Settings › Voice.",
+        "voice": f"{company} no longer has {voice.named}. Choose another in Settings › Voice.",
+        "plan": f"Your {company} plan doesn't include {voice.named}. Choose another in Settings › Voice.",
         "busy": f"{company} is busy or has had too many requests. Try again in a minute.",
         "offline": f"{company} couldn't be reached, so nothing was sent. Check the internet connection.",
         "cut": f"The sound from {company} stopped before the end, so it wasn't kept. {company} may still have used "

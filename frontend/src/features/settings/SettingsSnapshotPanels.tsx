@@ -2793,7 +2793,7 @@ export function VoiceSnapshotPanel({
           cloudSpeak?.key_saved
             ? `Replies you read aloud, Talk’s answers and voice-note replies in chat apps are spoken by ${cloudSpeak.company}: their text goes to ${cloudSpeak.company}. ${
                 cloudSpeak.id === 'elevenlabs'
-                  ? 'Voice files and videos use this voice too, and Row-Bot asks first in each chat.'
+                  ? 'Voice files and videos use this voice too, and Row-Bot asks first in each chat, except on Hands-off.'
                   : `Voice files and videos speak with Kokoro, ${place.onAgain}.`
               }`
             : `Replies you read aloud, Talk’s answers and voice-note replies speak with Kokoro, ${place.onAgain}.`
