@@ -11,6 +11,7 @@ from row_bot.integrations import apps, asked, builtin, facts, plans, scope
 from row_bot.mcp_client import config
 
 CATALOG = apps.catalog()[0]
+NOT_READY = "APPS THIS MESSAGE ASKS FOR, ADDED BUT NOT READY YET"
 WORDS = [app for app in CATALOG.values() if app.ordinary_name or app.name.casefold() in asked._ALSO_WORDS]
 
 
@@ -143,15 +144,54 @@ def test_only_the_persons_own_latest_message_counts(chat):
 def test_an_app_that_is_here_in_any_state_is_not_called_not_connected(chat, monkeypatch):
     asks = "Tidy my Notion pages"
     assert chat(asks)
-    for state in ({}, {"enabled": False}, {"auth": {"mode": "oauth"}}):  # Ready, turned off, waiting for a sign-in.
+    for state in ({}, {"auth": {"mode": "oauth"}}):  # Connecting, waiting for a sign-in.
         _add_notion(**state)
-        assert chat(asks) == "", state
+        assert chat(asks).startswith(f"{NOT_READY}: Notion. "), state
+    _add_notion(enabled=False)  # "APPS TURNED OFF" says so.
+    assert chat(asks) == ""
     config.CONFIG_PATH.unlink()
     config._config_cache = None
     facts.invalidate()
     assert chat(asks)
     monkeypatch.setattr(plans, "being_set_up", lambda: {"notion"})
-    assert chat(asks) == "" and chat("Find my poster designs in Canva")
+    assert chat(asks).startswith(f"{NOT_READY}: Notion. ") and "NOT CONNECTED: Canva" in chat("Find my poster designs in Canva")
+
+
+def _states(monkeypatch, *states):
+    """Langfuse added here, once for each (lifecycle, readiness)."""
+    monkeypatch.setattr(scope, "_items", lambda strict=False: [
+        {"id": f"mcp:{at}", "kind": "mcp", "name": "Langfuse", "server": f"Langfuse {at}", "app": {"id": "langfuse", "name": "Langfuse"},
+         "lifecycle": lifecycle, "readiness": readiness} for at, (lifecycle, readiness) in enumerate(states)])
+
+
+@pytest.mark.parametrize("message", [
+    "Show me the latest traces in Langfuse.", "Is Langfuse ready to use? If so, list my traces.", "is langfuse connected yet?",
+    "Has Langfuse connected?", "Is my Langfuse working?"])
+@pytest.mark.parametrize("readiness", ["working", "needs_sign_in", "needs_key", "needs_setup", "needs_runtime", "attention"])
+def test_an_added_app_that_isnt_ready_is_told_as_that(chat, monkeypatch, message, readiness):
+    """Live (qwen3.8:27b), Langfuse still connecting: it looked for keys in the environment and for a server on this
+    computer, and said it had no way in."""
+    _states(monkeypatch, ("installed", readiness))
+    assert chat(message).startswith(f"{NOT_READY}: Langfuse. ") and "NOT CONNECTED" not in chat(message)
+
+
+@pytest.mark.parametrize("states", [
+    [("installed", "ready")], [("installed", "ready"), ("installed", "needs_sign_in")], [("off", None)], [("available", None)]])
+def test_only_an_app_with_no_ready_way_is_told_as_not_ready(chat, monkeypatch, states):
+    _states(monkeypatch, *states)
+    assert NOT_READY not in chat("Show me the latest traces in Langfuse.")
+    assert chat("Is Langfuse ready to use? If so, list my traces.") == ""  # Nor a card for a question about one not added.
+
+
+def test_an_app_that_isnt_ready_gets_no_line_when_off_here_shown_before_or_only_talked_about(chat, monkeypatch):
+    asks = "Show me the latest traces in Langfuse."
+    _states(monkeypatch, ("installed", "working"))
+    for talk in ("What is Langfuse?", "Compare Langfuse with Sentry", "Open the Langfuse website", "Is Langfuse any good?"):
+        assert chat(talk) == "", talk
+    card = ToolMessage(content=json.dumps({"kind": "connect_apps", "names": ["Langfuse"]}), name="suggest_apps", tool_call_id="1")
+    assert chat(asks, before=[HumanMessage(content=asks), card]) == ""
+    monkeypatch.setattr("row_bot.threads.get_thread_apps_off", lambda conversation_id: ["mcp:0"])
+    assert scope.apps_not_ready(asks, (), "a-chat") == [] and scope.apps_not_ready(asks) == ["Langfuse"]
 
 
 def test_a_server_the_person_added_under_an_apps_name_is_that_app_to_them(chat):
@@ -161,7 +201,7 @@ def test_a_server_the_person_added_under_an_apps_name_is_that_app_to_them(chat):
         "transport": "streamable_http", "url": "https://todo.example.test/mcp", "enabled": True}}}))
     config._config_cache = None
     facts.invalidate()
-    assert chat(asks) == "" and "Trello" in chat("List my cards in Trello")
+    assert chat(asks).startswith(f"{NOT_READY}: Todoist. ") and "NOT CONNECTED: Trello" in chat("List my cards in Trello")
 
 
 def test_a_connected_channel_or_account_is_connected(chat, monkeypatch):
@@ -230,5 +270,5 @@ def test_setups_under_way_are_read_from_the_saved_plans(chat, monkeypatch):
     monkeypatch.setattr(plans, "_load", lambda owner, key: (records[key], True))
     monkeypatch.setattr(plans, "_stale", lambda record: record is records["old"])
     assert plans.being_set_up() == {"canva"}
-    assert scope.apps_to_connect("Find my designs in Canva") == []
+    assert scope.apps_to_connect("Find my designs in Canva") == [] and scope.apps_not_ready("Find my designs in Canva") == ["Canva"]
     assert scope.apps_to_connect("List the merge requests in GitLab") == ["GitLab"]

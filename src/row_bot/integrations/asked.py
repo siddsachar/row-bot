@@ -44,6 +44,8 @@ _TALKED_OF = re.compile(
 # And right after it: its own API or prices, a file it made, a choice between two.
 _TALKED_OF_NEXT = re.compile(r"\s*(?:['’]s\s+)?(?:alternatives?|apis?|cli|clone|competitors?|docs|documentation|down|export|logo|outage|"
                              r"pricing|sdk|shares|stock|tutorial|versus|vs)\b", re.IGNORECASE)
+_IS_IT = re.compile(r"\b(?:is|isn['’]t|has|did)\s+(?:my\s+|the\s+)?$", re.IGNORECASE)
+_READY = re.compile(r"[^.!?\n]{0,24}\b(?:available|connect(?:ed|ing)?|ready|set up|signed in|working)\b", re.IGNORECASE)
 _WEB_SEARCH = re.compile(r"\bgoogle(?= (?:for|how|it|that|the|this|what|when|where|who|why)\b)|(?i:\b(?:search|ask|check)"
                          r"(?: on| in)? google\b)(?! (?:[A-Z]|calendar|docs|drive|mail|photos|sheets))")
 
@@ -94,6 +96,14 @@ def _everyday_word(app: apps.App, name: str, before: list[str], after: list[str]
     if name != app.name or not before:
         return False
     return apps.on_topic(app, following or sentence)
+
+
+def apps_checked(message: str) -> list[apps.App]:
+    """The apps a person's message asks about being ready ("Is Langfuse ready to use?"): only for one added here."""
+    text = _own_words(message)
+    return list({app.id: app for app, hit in apps.names_in(text)
+                 if (hit.group() == app.name or not app.ordinary_name)
+                 and _IS_IT.search(text, 0, hit.start()) and _READY.match(text, hit.end())}.values())
 
 
 def apps_asked(message: str) -> list[apps.App]:

@@ -129,8 +129,7 @@ def awaiting_account() -> set[str]:
 
 def apps_to_connect(message: str, messages: Iterable[Any] = ()) -> list[str]:
     """The apps a person's message asks to work in that Row-Bot could connect, by name. Not one that is here in any
-    state (turned off, signed out, still being set up: other lines and its own card speak for it), nor one whose card
-    this chat has shown before and the person left."""
+    state (turned off, or ``apps_not_ready``), nor one whose card this chat has shown before and the person left."""
     from row_bot.integrations import apps, builtin, plans
     from row_bot.integrations.asked import apps_asked
     called = [app for app in apps_asked(message) if app.refs and not app.note]
@@ -148,6 +147,30 @@ def apps_to_connect(message: str, messages: Iterable[Any] = ()) -> list[str]:
     waiting = [app for app in called if app.id not in here and app.name not in shown]
     setting_up = plans.being_set_up() if waiting else set()
     return [app.name for app in waiting if app.id not in setting_up]
+
+
+def apps_not_ready(message: str, messages: Iterable[Any] = (), conversation_id: str = "") -> list[str]:
+    """The apps a person's message asks for, or asks about being ready, that are added or being set up here but can't
+    be used yet (connecting, signed out, a key missing), by name. Not one with another way that is ready, one switched
+    off (its own line says so), or one whose card this chat has shown."""
+    from row_bot.integrations import apps, plans
+    from row_bot.integrations.asked import apps_asked, apps_checked
+    from row_bot.threads import get_thread_apps_off
+    called = {app.id: app for app in [*apps_asked(message), *apps_checked(message)] if app.refs and not app.note}
+    if not called:
+        return []
+    off = set(get_thread_apps_off(conversation_id)) if conversation_id else set()
+    states: dict[str, set[str]] = {}
+    for item in _items():
+        if item["lifecycle"] == "available":
+            continue
+        state = "off" if item["lifecycle"] != "installed" or item["id"] in off else item["readiness"]
+        for ident in {(item.get("app") or {}).get("id"), *(app.id for app, _ in apps.names_in(_name(item)))} & set(called):
+            states.setdefault(ident, set()).add(state)
+    waiting = {ident for ident, found in states.items() if not found & {"ready", "off"}}
+    shown = _cards_shown(messages)
+    waiting |= plans.being_set_up() & (set(called) - set(states))
+    return [app.name for app in called.values() if app.id in waiting and app.name not in shown]
 
 
 def _cards_shown(messages: Iterable[Any]) -> set[str]:

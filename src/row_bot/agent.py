@@ -1640,27 +1640,38 @@ _CARD_SURFACES = frozenset({"normal_chat", "remote_client"})
 
 
 def _apps_asked_field(messages: list) -> Any:
-    """The apps the person's message asks to work in that aren't connected, by their names in the catalog. Found live
-    (qwen3.8:27b): with only the standing rule, "Find my poster designs in Canva" opened canva.com and "List the open
-    merge requests in GitLab" ran glab."""
+    """The apps the person's message asks to work in that aren't connected or ready, by their names in the catalog.
+    Found live (qwen3.8:27b): with only the standing rule, "Find my poster designs in Canva" opened canva.com, "List the
+    open merge requests in GitLab" ran glab, and with Langfuse still connecting it looked for keys and a local server."""
     from row_bot.turn_context import ContextField
 
     named: list[str] = []
+    waiting: list[str] = []
     offered = set(_current_effective_tool_parent_names_var.get()) | {
         str(parent) for parent, _tool in _current_on_demand_tools_var.get().values()}
     if ("conversation_setup" in offered and _current_runtime_surface_var.get("") in _CARD_SURFACES
             and not is_background_workflow() and not _code_folder()):  # A code folder has its own git and CLIs.
         try:
             from row_bot.approval_review import person_messages
-            from row_bot.integrations.scope import apps_to_connect
-            named = apps_to_connect("".join(person_messages(messages, limit=1)), messages)
+            from row_bot.integrations.scope import apps_not_ready, apps_to_connect
+            said = "".join(person_messages(messages, limit=1))
+            named = apps_to_connect(said, messages)
+            waiting = apps_not_ready(said, messages, _current_thread_id_var.get(""))
         except Exception:
             logger.debug("Which apps the message asks for is unavailable", exc_info=True)
-    return ContextField(
-        "apps_asked",
-        f"APPS THIS MESSAGE ASKS FOR, NOT CONNECTED: {', '.join(named)}. If the person wants something looked up or done "
-        "there, your first tool call is suggest_apps with that name: no website, command, memory or tool search before "
-        "it. A question about the app, or a request to open its website, needs no card." if named else "")
+    lines = []
+    if named:
+        lines.append(
+            f"APPS THIS MESSAGE ASKS FOR, NOT CONNECTED: {', '.join(named)}. If the person wants something looked up or done "
+            "there, your first tool call is suggest_apps with that name: no website, command, memory or tool search before "
+            "it. A question about the app, or a request to open its website, needs no card.")
+    if waiting:
+        lines.append(
+            f"APPS THIS MESSAGE ASKS FOR, ADDED BUT NOT READY YET: {', '.join(waiting)}. None of its tools are in this turn. "
+            "If the person wants something looked up or done there, or asks if it is ready, your first tool call is "
+            "suggest_apps with that name: its card shows where it stands and what to do. No website, command, memory or "
+            "tool search before it.")
+    return ContextField("apps_asked", "\n".join(lines))
 
 
 _PERSISTENT_THREAD_NOTE = (
