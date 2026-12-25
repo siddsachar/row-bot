@@ -38,9 +38,10 @@ one chat can run a whole project.
   the memories before you decide, and you can bring them back for 30 days or delete the copy sooner. Some memories
   saved before 5.6 don't record their chat, and the review says how many. The chat itself, earlier backups and notes you
   wrote in your wiki vault stay.
-- **Deleted memories leave Row-Bot's own records** - their words go from Dream Cycle's history and the memory
-  database, also for memories you deleted before 5.6, and the log no longer names memories. The backups Row-Bot makes
-  of your memory before a clean-up review or the first Dream Cycle go after 30 days.
+- **Less is left of a deleted memory** - its words now go from Dream Cycle's history and the memory database too,
+  also for memories you deleted before 5.6. After a Forget, that happens once its 30-day Undo copy goes. The log no
+  longer names memories, and the backups Row-Bot makes of your memory before a clean-up review or the first Dream
+  Cycle go after 30 days.
 - **Where a memory came from** - a memory names the chat, document or import that taught it, and the last five
   times Row-Bot used it.
 - **A clearer Knowledge** - one header holds **Scope**, search and **+ Add**, above four views: **Memories** (graph
