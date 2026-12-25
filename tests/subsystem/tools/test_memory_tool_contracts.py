@@ -41,7 +41,8 @@ def test_the_question_before_a_memory_is_deleted_says_which_memory(tmp_path, mon
     question = agent._enrich_description("delete_memory", "Delete memory", repr(saved["id"]), {"memory_id": saved["id"]})
     gone = agent._enrich_description("delete_memory", "Delete memory", "'gone'", {"memory_id": "gone"})
 
-    assert question == "Delete memory: Blue teapot: The blue teapot holds nine cups."
+    assert question == ("Delete memory: Blue teapot: The blue teapot holds nine cups.\n"
+                        "Messages in this chat that mention it stay until you delete the chat.")
     assert gone == "Delete memory: 'gone'"
 
 
@@ -92,9 +93,35 @@ def test_memory_tool_save_list_update_delete_uses_isolated_memory_store(tmp_path
     assert "Memory updated successfully" in update_result
     assert "Atlas Launch Tool" in update_result
     assert stack["memory"].find_by_subject(None, "Launch Atlas")["id"] == memory_id
-    assert memory_tool._delete_memory(memory_id) == f"Memory '{memory_id}' deleted."
+    assert memory_tool._delete_memory(memory_id) == (
+        f"Memory '{memory_id}' deleted. Messages in this chat that mention it stay until you delete the chat.")
     assert memory_tool._delete_memory(memory_id) == f"Memory '{memory_id}' not found."
     assert memory_tool._list_memories("project") == "No memories in category 'project'."
+
+
+@pytest.mark.parametrize("name, given, optional, answers", [
+    ("save_memory", {"category": "fact", "subject": "Teapot", "content": "The teapot is blue."}, ["tags"], "Content: The teapot"),
+    ("search_memory", {"query": "Alice"}, ["category"], '"Alice"'),
+    ("list_memories", {}, ["category"], '"Alice"'),
+    ("update_memory", {"content": "Alice paints."}, ["subject", "entity_type", "aliases", "tags"], "Subject: Alice\nType: person"),
+    ("explore_connections", {"entity_id": "Alice"}, ["hops"], "Bob"),
+])
+def test_a_memory_tool_takes_null_for_an_optional_value_as_left_out(
+        name, given, optional, answers, tmp_path, monkeypatch, reload_for_data_dir) -> None:
+    """qwen3.8:27b sends null for a category it doesn't want: a search failed on it."""
+    stack = fresh_memory_stack(tmp_path, monkeypatch, reload_for_data_dir)
+    kg, memory_tool = stack["kg"], stack["memory_tool"]
+    alice = kg.save_entity("person", "Alice", "Alice sails.", aliases="Al", tags="friend")
+    kg.add_relation(alice["id"], kg.save_entity("person", "Bob", "Bob cooks.")["id"], "knows")
+    if name == "update_memory":
+        given = {"memory_id": alice["id"], **given}
+    tool = next(tool for tool in memory_tool.MemoryTool().as_langchain_tools() if tool.name == name)
+
+    left_out, null = tool.invoke(given), tool.invoke({**given, **dict.fromkeys(optional)})
+    assert answers in left_out and answers in null
+    if name == "update_memory":
+        kept = kg.get_entity(alice["id"])
+        assert (kept["aliases"], kept["tags"]) == ("Al", "friend")
 
 
 def test_memory_tool_saves_without_a_local_search_model_and_indexes_later(

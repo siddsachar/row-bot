@@ -1460,6 +1460,26 @@ class LearningStore:
 
         return self._mark_lessons("memory_id IS NOT NULL", ())
 
+    def forget_lesson_words(self, gone: Callable[[str], bool], lesson_ids: Iterable[str] = ()) -> int:
+        """Blank the title and text of the lessons whose memory was deleted and is *gone* (no Undo can bring it
+        back), and of *lesson_ids*; each record stays, marked as it is. Returns how many changed."""
+
+        if not self.exists():
+            return 0
+        also = {str(item) for item in lesson_ids}
+        changed = 0
+        with self._transaction() as connection:
+            rows = connection.execute("SELECT kind, body FROM records WHERE kind = 'lesson'").fetchall()
+            for lesson in self._parse(rows):
+                if not isinstance(lesson, LessonRecord) or not (lesson.title or lesson.text):
+                    continue
+                if lesson.id in also or (lesson.memory_deleted_at is not None and gone(str(lesson.memory_id or ""))):
+                    self._write(connection, replace(lesson, title="", text=""))
+                    changed += 1
+        if changed:
+            self._checkpoint()
+        return changed
+
     # ── The audit vault's held-out marks, and deletion reaching the vault ──
 
     def add_marks(self, items: Iterable[tuple[str, str, str]], mark: str) -> int:

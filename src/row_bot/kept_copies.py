@@ -190,6 +190,7 @@ def sweep() -> int:
 
     memory_traces.clean_up()  # Last: what the copies that just went held is gone now.
     knowledge_graph.compact_once()
+    memory_traces.tidy_files()
     return removed
 
 

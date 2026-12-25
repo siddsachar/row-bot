@@ -49,6 +49,7 @@ class Env:
         self.agent = agent
         self.clock = _clock(datetime(2026, 10, 11, 9, 0, 5, tzinfo=timezone.utc))
         self.memories: list[dict] = []
+        self.deleted: set[str] = set()
         self.dynamic = "Current state:\n- Current model: gpt-4.1"
         self.groups: tuple[str, ...] = ("filesystem", "web_search")
         self.approval = "approve"
@@ -74,6 +75,7 @@ class Env:
         monkeypatch.setattr("row_bot.skills.get_skills_prompt", lambda *args, **kwargs: "")
         monkeypatch.setattr("row_bot.plugins.registry.get_skills_prompt", lambda *args, **kwargs: "")
         monkeypatch.setattr("row_bot.memory_policy.build_auto_recall", self._recall)
+        monkeypatch.setattr("row_bot.knowledge_graph.still_saved", lambda ids: set(ids) - self.deleted)
         monkeypatch.setattr("row_bot.memory_policy.touch_selected_memories", self._touch)
         monkeypatch.setattr("row_bot.memory_policy.record_recall_trace", self._trace)
 
@@ -126,6 +128,12 @@ def _block(messages: list) -> str:
         if turn_context.OPEN_TAG in text:
             return text[text.index(turn_context.OPEN_TAG):]
     raise AssertionError("no turn context in the request")
+
+
+def _sent(messages: list) -> list[tuple]:
+    """What a provider gets of these messages (their ids are Row-Bot's own)."""
+    return [(message.type, message.content, message.additional_kwargs, getattr(message, "tool_calls", None))
+            for message in messages]
 
 
 def _contexts(state: dict) -> list:
@@ -241,6 +249,236 @@ def test_a_later_turn_replays_earlier_contexts_unchanged(env):
     assert following[: len(last)] == last
     assert len(_contexts(state)) == 2
     assert env.recalls == 2  # once per turn
+
+
+def test_a_memory_deleted_since_is_no_longer_sent_in_later_turns_and_the_saved_chat_keeps_it(env):
+    env.memories = [MEMORY_A, MEMORY_B]
+    state = env.new_turn(None, "Where are my notes?", "turn-1")
+    env.call(state, "turn-1")
+    found = '[{"id":"mem_a","subject":"Notes","content":"Notes live in notes.txt."},{"id":"mem_b","subject":"Style"}]'
+    connected = "**Style** (fact)\n  --> [about] Notes (id: mem_a)"
+    for number, (name, text) in enumerate({"search_memory": found, "explore_connections": connected,
+                                           "read_file": found}.items()):
+        state["messages"] += [
+            AIMessage(content="", tool_calls=[{"id": f"call-{number}", "name": name, "args": {}, "type": "tool_call"}]),
+            ToolMessage(content=text, name=name, tool_call_id=f"call-{number}")]
+    as_shown = str(env.call(state, "turn-1"))
+    env.deleted = {"mem_a"}
+    this_turn = [message.content for message in env.call(state, "turn-1") if message.type == "tool"]
+    assert found in this_turn[0]  # Still being worked with in the turn that found it.
+
+    state["messages"].append(AIMessage(content="In a file."))
+    saved = [message.content for message in state["messages"]]
+    state = env.new_turn(state, "And now?", "turn-2")
+    sent = env.call(state, "turn-2")
+    first = next(str(message.content) for message in sent if "Where are my notes?" in str(message.content))
+    search, connections, file = [str(message.content) for message in sent if message.type == "tool"]
+    assert "notes.txt" not in first and "Prefers short bullets." in first
+    assert "[A memory shown here was deleted since." in first  # Or the model says it made its earlier answer up.
+    assert "notes.txt" not in search and '"Style"' in search
+    assert "Notes" not in connections and "deleted since" in connections
+    assert "notes.txt" in file  # A file's text is the file's.
+    assert [message.content for message in state["messages"]][:len(saved)] == saved
+
+    env.deleted = {"mem_a", "mem_b"}  # With none left, only that note is, and the rest of the context stays.
+    assert _sent(env.call(state, "turn-2")) == _sent(sent)  # From the next turn: a turn under way reads the same to its end.
+    state = env.new_turn(state, "And then?", "turn-3")
+    first = next(str(message.content) for message in env.call(state, "turn-3")
+                 if "Where are my notes?" in str(message.content))
+    assert "long-term memory" not in first and first.count("deleted since") == 1
+    assert first.rstrip().endswith(turn_context.CLOSE_TAG)
+    assert "gpt-4.1" in first
+
+    env.deleted = set()  # An Undo brings it all back.
+    state = env.new_turn(state, "And after that?", "turn-4")
+    again = str(env.call(state, "turn-4"))
+    assert again.count("notes.txt") == as_shown.count("notes.txt")
+
+
+@pytest.mark.parametrize("thinking", [
+    {"additional_kwargs": {"reasoning_content": "They keep notes in notes.txt."}},
+    {"additional_kwargs": {"reasoning_content": "It is notes.txt.", "reasoning_details": [{"text": "It is notes.txt."}]}},
+    {"additional_kwargs": {"responses_reasoning_replay": {"items": [{"encrypted_content": "notes.txt"}]}}},
+    {"content": [{"type": "thinking", "thinking": "It is notes.txt.", "signature": "s"}, {"type": "text", "text": "In a file."}]},
+    {"content": [{"type": "reasoning", "encrypted_content": "notes.txt"}, {"type": "text", "text": "In a file."}]},
+])
+def test_thinking_that_read_a_memory_deleted_since_is_no_longer_sent(env, thinking):
+    # It can quote the memory in any words, so all of it goes: qwen3.8:27b answered from it once in three chats.
+    env.memories = []
+    state = env.new_turn(None, "Hello.", "turn-1")
+    env.call(state, "turn-1")
+    state["messages"].append(AIMessage(content="Hi.", additional_kwargs={"reasoning_content": "They only said hello."}))
+    env.memories = [MEMORY_A]
+    state = env.new_turn(state, "Where are my notes?", "turn-2")
+    env.call(state, "turn-2")
+    state["messages"] += [
+        AIMessage(**{"content": "", **thinking}, tool_calls=[{"id": "c1", "name": "read_file", "args": {}, "type": "tool_call"}]),
+        ToolMessage(content="Milk.", name="read_file", tool_call_id="c1"),
+        AIMessage(**{"content": "In a file.", **thinking})]
+    env.memories = []
+
+    def sent(turn: str) -> str:
+        return str([(message.content, message.additional_kwargs, bool(message.tool_calls))
+                    for message in env.call(env.new_turn(state, "And now?", turn), turn) if message.type == "ai"])
+
+    kept = sent("turn-3")
+    assert "notes.txt" in kept  # Nothing changes until something is deleted.
+    env.deleted = {"mem_a"}
+    after = sent("turn-4")
+    assert "notes.txt" not in after and "In a file." in after
+    assert "They only said hello." in after  # Before the memory was shown.
+    assert after.count("True)") == 1  # The tool call itself stays.
+    assert str(state["messages"]).count("notes.txt") > 2  # The saved chat keeps it, and an Undo brings it back.
+    env.deleted = set()
+    assert sent("turn-5") == kept
+
+
+def test_a_chat_whose_memories_are_all_saved_sends_the_same_content_as_before(env, monkeypatch):
+    # Nothing a later turn sends changes, thinking included, until a memory it showed was really deleted.
+    env.memories = [MEMORY_A, MEMORY_B]
+    state = env.new_turn(None, "Where are my notes?", "turn-1")
+    env.call(state, "turn-1")
+    state["messages"] += [
+        AIMessage(content=[{"type": "thinking", "thinking": "It is notes.txt.", "signature": "s"}],
+                  tool_calls=[{"id": "c1", "name": "search_memory", "args": {}, "type": "tool_call"}]),
+        ToolMessage(content='[{"id":"mem_a","subject":"Notes"}]', name="search_memory", tool_call_id="c1"),
+        AIMessage(content="In a file.", additional_kwargs={"reasoning_content": "It is notes.txt."})]
+    state = env.new_turn(state, "And now?", "turn-2")
+    env.deleted = {"another"}  # One this chat never showed.
+    sent = env.call(state, "turn-2")
+    monkeypatch.setattr(turn_context, "without_deleted", list)
+    assert _sent(env.call(state, "turn-2")) == _sent(sent)
+
+
+def test_a_delete_in_the_middle_of_a_turn_leaves_the_turn_as_it_is(env):
+    """Claude refuses a request whose latest tool-using turn lost its signed thinking, or in which what that thinking
+    followed changed: what is deleted goes from the next turn's requests."""
+    from langchain_core.tools import StructuredTool
+    from langgraph.checkpoint.memory import InMemorySaver
+    from langgraph.prebuilt import create_react_agent
+    from langgraph.types import Command
+
+    from row_bot.agent_budget import RowBotAgentState, post_model_budget_hook
+
+    ran: list[str] = []
+
+    def delete_memory(memory_id: str) -> str:
+        ran.append(memory_id)
+        env.deleted.add(memory_id)
+        return "Deleted."
+
+    def thinks(text: str, *call: str) -> AIMessage:
+        return AIMessage(content=[{"type": "thinking", "thinking": text, "signature": "signed"}],
+                         tool_calls=[{"id": f"call-{len(text)}", "name": call[0], "args": {"memory_id": "mem_a"},
+                                      "type": "tool_call"}] if call else [])
+
+    _SEEN.clear()
+    tools = [StructuredTool.from_function(delete_memory, name="delete_memory", description="Delete."),
+             StructuredTool.from_function(lambda memory_id: "Milk.", name="look", description="Look.")]
+    env.agent._wrap_with_interrupt_gate(tools[0])
+    model = _RecordingModel(responses=[
+        thinks("Turn one read notes.txt.", "look"), AIMessage(content="In a file."),
+        thinks("Turn two deletes notes.txt.", "delete_memory"), thinks("Turn two looks again.", "look"),
+        AIMessage(content="Done."), AIMessage(content="Hello.")])
+    saver = InMemorySaver()
+
+    def started() -> Any:
+        """The graph as Row-Bot builds it at start-up: only what the chat saved is still known."""
+        env.agent._TURN_CONTEXT_VALUES.clear()
+        return create_react_agent(model=model, tools=tools, state_schema=RowBotAgentState,
+                                  pre_model_hook=env.agent._pre_model_trim, post_model_hook=post_model_budget_hook,
+                                  checkpointer=saver, version="v2")
+
+    graph = started()
+    config = {"configurable": {"thread_id": THREAD_ID}, "recursion_limit": 40}
+
+    def turn(name: str, text: str) -> dict:
+        env.activate(name)
+        return graph.invoke({"messages": [HumanMessage(content=text, id=f"h-{name}")],
+                             "execution_budget": env.agent.new_execution_budget(name)}, config)
+
+    env.memories = [MEMORY_A, MEMORY_B]
+    turn("t1", "Where are my notes?")
+    env.memories = []
+    asked = turn("t2", "Forget that, then look again.")["__interrupt__"]
+    assert asked[0].value["tool"] == "delete_memory" and not env.deleted
+    env.deleted = {"mem_b"}  # Deleted in Knowledge while the card waits, and Row-Bot restarts before the answer.
+    graph = started()
+    done = graph.invoke(Command(resume=True), config)
+    assert done["messages"][-1].content == "Done." and ran == ["mem_a"]
+
+    asking, following, last = _SEEN[2:5]
+    assert following[:len(asking)] == asking and last[:len(following)] == following
+    assert "Turn one read notes.txt." in str(last) and "Turn two deletes notes.txt." in str(last)
+
+    turn("t3", "Hello?")
+    assert "notes.txt" not in str(_SEEN[5]) and "short bullets" not in str(_SEEN[5])
+    assert "Forget that, then look again." in str(_SEEN[5])
+
+
+def test_a_memory_undone_and_deleted_again_during_a_turn_goes_from_the_next(env):
+    env.memories = [MEMORY_A]
+    state = env.new_turn(None, "Where are my notes?", "turn-1")
+    env.call(state, "turn-1")
+    state["messages"].append(AIMessage(content="In a file."))
+    env.memories, env.deleted = [], {"mem_a"}
+    state = env.new_turn(state, "Search again.", "turn-2")
+    env.call(state, "turn-2")
+    state["messages"] += [
+        AIMessage(content="", tool_calls=[{"id": "c1", "name": "search_memory", "args": {}, "type": "tool_call"}]),
+        ToolMessage(content='[{"id":"mem_a","subject":"notes.txt"}]', name="search_memory", tool_call_id="c1"),
+        AIMessage(content=[{"type": "thinking", "thinking": "notes.txt", "signature": "s"}, {"type": "text", "text": "Here."}])]
+    state = env.new_turn(state, "And now?", "turn-3")
+    sent = str(env.call(state, "turn-3"))
+    assert "notes.txt" not in sent and "Here." in sent
+
+
+def test_a_message_sent_while_a_turn_works_does_not_end_it(env):
+    env.memories = [MEMORY_A]
+    state = env.new_turn(None, "Forget where my notes are.", "turn-1")
+    env.call(state, "turn-1")
+    state["messages"] += [
+        AIMessage(content=[{"type": "thinking", "thinking": "It is notes.txt.", "signature": "s"}],
+                  tool_calls=[{"id": "c1", "name": "delete_memory", "args": {}, "type": "tool_call"}]),
+        ToolMessage(content="Deleted.", name="delete_memory", tool_call_id="c1"),
+        HumanMessage(content="And be quick.", id="more")]
+    env.deleted = {"mem_a"}
+    assert str(env.call(state, "turn-1")).count("notes.txt") == 2  # Recalled, and thought about.
+
+
+def test_a_summary_of_the_chat_leaves_out_a_memory_deleted_since(env, monkeypatch):
+    env.memories = [MEMORY_A]
+    state = env.new_turn(None, "Where are my notes?", "turn-1")
+    env.call(state, "turn-1")
+    state["messages"].append(AIMessage(content="In a file."))
+    state = env.new_turn(state, "And now?", "turn-2")
+    env.call(state, "turn-2")
+    read: list[str] = []
+    monkeypatch.setattr(env.agent, "_invoke_compaction_model",
+                        lambda _inputs, *, transcript, **_kwargs: read.append(transcript) or "A summary.")
+    inputs = env.agent._collect_agent_preparation_inputs(state)
+    boundary = next(index for index, message in enumerate(state["messages"]) if message.content == "And now?")
+    for deleted in (set(), {"mem_a"}):
+        env.deleted = deleted
+        env.agent._summarize_aged_range(inputs, previous_state=None, boundary=boundary, compactable_tokens=1000)
+    assert ["notes.txt" in text for text in read] == [True, False]
+    assert all("Where are my notes?" in text for text in read)
+
+
+def test_a_chat_goes_on_when_the_memories_cant_be_read(env, monkeypatch):
+    env.memories = [MEMORY_A]
+    state = env.new_turn(None, "Where are my notes?", "turn-1")
+
+    env.call(state, "turn-1")
+    state = env.new_turn(state, "And now?", "turn-2")
+    asked = []
+
+    def broken(ids):
+        asked.append(ids)
+        raise OSError("memory.db")
+
+    monkeypatch.setattr("row_bot.knowledge_graph.still_saved", broken)
+    assert "notes.txt" in str(env.call(state, "turn-2")) and asked
 
 
 def test_after_the_first_the_turn_context_says_only_what_changed(env):

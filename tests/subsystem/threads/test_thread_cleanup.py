@@ -90,6 +90,31 @@ def _insert_thread_task_state(tasks, thread_id: str) -> None:
         conn.close()
 
 
+def test_cleaning_up_a_deleted_chat_tells_open_windows_and_an_answered_delete_only_when_it_says_less(
+        tmp_path, monkeypatch, reload_for_data_dir) -> None:
+    from row_bot.application import live_updates
+
+    tasks = _fresh_stack(tmp_path, reload_for_data_dir)["tasks"]
+    live = live_updates.LiveUpdates()
+    monkeypatch.setattr(live_updates, "live_updates", live)
+
+    def moved(change) -> set[str]:
+        before = live.frame()["topics"]
+        assert change()
+        return {topic for topic, revision in live.frame()["topics"].items() if revision != before[topic]}
+
+    _insert_thread_task_state(tasks, "chat-a")
+    assert moved(lambda: tasks.cleanup_thread_state("chat-a")["approvals"]) == {"runs", "approvals", "conversations"}
+
+    asked = {"tool": "delete_memory", "description": "Delete: The boat is red.", "args": {"memory_id": "boat"}}
+    tasks.create_approval_request("run", "", "conversation", "The boat is red.", resume_kind="conversation",
+                                  source_thread_id="chat-b", approval_payload_json={"interrupt": [asked]})
+    with closing(tasks._get_conn()) as conn, conn:
+        conn.execute("UPDATE approval_requests SET status = 'approved'")
+    assert moved(lambda: tasks.forget_deleted_memories(lambda memory_id: False) == 0) == set()
+    assert moved(lambda: tasks.forget_deleted_memories(lambda memory_id: memory_id == "boat")) == {"approvals"}
+
+
 def _insert_thread_checkpoint(threads, thread_id: str, checkpoint_id: str) -> None:
     threads.checkpointer.setup()
     with sqlite3.connect(threads.DB_PATH) as conn:
