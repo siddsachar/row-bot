@@ -404,14 +404,21 @@ def read_knowledge_maintenance_review(kind: str, payload: dict, *, validate: Cal
     return review
 
 
-def _vault_leaves(entities) -> dict | None:
-    """What of the wiki vault stays when these memories go, for the dialog to say; None when nothing does."""
+def _vault_leaves(entities, *, forgotten: bool = False) -> dict | None:
+    """What of the wiki vault stays when these memories go, for the dialog to say; None when nothing does. For
+    memories already *forgotten*, what stays when their copies are deleted now, as that deletion itself tells."""
     from row_bot import wiki_vault
 
+    failed: list[str] = []
     try:
         leaves = wiki_vault.deletion_leaves(entities)
+        if forgotten:
+            left = wiki_vault.copies_left([str(row['id']) for row in entities])
+            leaves, failed = {**leaves, 'unsynced': left.edited, 'whole': left.stay, 'away': left.away}, left.failed
     except (OSError, ValueError, sqlite3.Error):
         raise _error() from None  # Never a dialog that says everything goes when it can't be told.
+    if failed:  # In use now: it couldn't be deleted, so nothing is asked.
+        raise _error('knowledge_copy_not_deleted')
     if not any(leaves.values()):
         return None
     return {'folder': wiki_vault.NOTES_FOLDER, **{name: [item[:512] for item in items[:5]] for name, items in leaves.items()},
@@ -608,9 +615,26 @@ def read_forget_copies(*, kind: str, source_id: str, validate: Callable[[], None
     return {'schema_version': 1, 'copies': copies}
 
 
+def read_forget_copy(*, command_id: str, validate: Callable[[], None]) -> dict:
+    """What stays in the wiki vault when a forget's kept copy is deleted now, for the dialog that asks first."""
+    validate()
+    command_id = _uuid(command_id)
+    from row_bot import knowledge_graph as kg
+
+    try:
+        entities = kg.forgotten_copy_entities(UUID(command_id).hex)
+    except (OSError, ValueError):
+        raise _error() from None
+    if entities is None:
+        raise _error('knowledge_undo_expired')
+    vault = _vault_leaves(entities, forgotten=True)
+    validate()
+    return {'command_id': command_id, 'vault': vault}
+
+
 def delete_forget_copy(*, command_id: str, validate: Callable[[], None]) -> dict:
-    """Delete a forget's kept copy now, so what was forgotten is gone today rather than in 30 days. Twice is
-    once; Undo of it is then refused (``knowledge_undo_expired``)."""
+    """Delete a forget's kept copy now, in the wiki vault too, so what was forgotten is gone today rather than in 30
+    days. Twice is once; Undo of it is then refused (``knowledge_undo_expired``)."""
     validate()
     command_id = _uuid(command_id)
     from row_bot import knowledge_graph as kg
@@ -620,4 +644,6 @@ def delete_forget_copy(*, command_id: str, validate: Callable[[], None]) -> dict
     except ValueError as error:  # Still there (a file held open, say): never reported as deleted.
         code = str(error)
         raise _error(code if code == 'knowledge_copy_not_deleted' else 'knowledge_operation_unavailable') from None
-    return {'command_id': command_id, **result}
+    return {'command_id': command_id, 'status': result['status'],
+            **{name: [item[:512] for item in result[name][:5]] for name in ('stays', 'away')},
+            **{f'{name}_count': len(result[name]) for name in ('stays', 'away')}}
