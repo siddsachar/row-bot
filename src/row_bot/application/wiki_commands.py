@@ -10,7 +10,6 @@ from copy import deepcopy
 from dataclasses import dataclass
 import hashlib
 import json
-import logging
 import os
 from pathlib import Path
 import stat
@@ -22,9 +21,10 @@ from row_bot import knowledge_views, wiki_vault as wiki
 from row_bot.application import knowledge_commands as common
 from row_bot.data_paths import get_memory_db_path
 from row_bot.file_ownership import directory_identity
+from row_bot.log_redaction import memory_logger
 from row_bot.runtime import admissions
 
-logger = logging.getLogger(__name__)
+logger = memory_logger(__name__)
 
 _ACTIONS = {"wiki.configure", "wiki.publish", "wiki.rebuild", "wiki.import", "wiki.sync"}
 _FILE_BYTES = 2 * 1024 * 1024

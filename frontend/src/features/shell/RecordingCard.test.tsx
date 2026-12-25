@@ -8,10 +8,12 @@ import {
   within,
 } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { clientError } from '../../api/errors';
 import type { RecordingView } from '../../api/types';
 import { forgetMediaPreviews } from './MediaPreview';
 import { RecordingCard } from './RecordingCard';
-import { UnlistedRecordings, cardOf } from './TranscriptCards';
+import { filesChanged } from './deleted-files';
+import { UnlistedRecordings, WorkingFilesRow, cardOf } from './TranscriptCards';
 import {
   RecordingIoContext,
   clockWords,
@@ -48,6 +50,8 @@ function view(patch: Partial<RecordingView> = {}): RecordingView {
     mime_type: null,
     size_bytes: null,
     problem: '',
+    kept_in: '',
+    kept_bytes: 0,
     ...patch,
   };
 }
@@ -57,7 +61,12 @@ function io(current: RecordingView[]) {
     load: vi.fn(async () => ({
       items: [...current],
       recording: current.filter((item) => item.status === 'recording').length,
+      on_this_computer: true,
     })),
+    save: vi.fn(async (): Promise<RecordingView> => {
+      throw new Error('nothing kept');
+    }),
+    reveal: vi.fn(async () => ({ status: 'opened' })),
     stop: vi.fn(async (id: string) => {
       const saved = view({
         ...current[0],
@@ -154,7 +163,9 @@ it('answers from a read in flight however often it is asked again, then reads on
   expect(reads).toHaveLength(1);
   expect(reads[0].signal.aborted).toBe(false);
 
-  await act(async () => reads[0].answer({ items: [view()], recording: 1 }));
+  await act(async () =>
+    reads[0].answer({ items: [view()], recording: 1, on_this_computer: true }),
+  );
   expect(
     await screen.findByRole('group', {
       name: 'Browser recording: Recording · 0:42',
@@ -262,6 +273,7 @@ it('keeps counting while it records, between reads too', async () => {
   recordings.load.mockImplementation(async () => ({
     items: [view({ seconds: (Date.now() - started) / 1000 })],
     recording: 1,
+    on_this_computer: true,
   }));
   renderCard(recordings);
   await screen.findByRole('group', { name: /Recording · 0:0[5-6]/ });
@@ -293,6 +305,119 @@ it('says plainly why there is no video', async () => {
   });
   expect(within(card).getByText('Stopped by Row-Bot')).toBeInTheDocument();
   expect(card.querySelector('video')).toBeNull();
+});
+
+const kept = (patch: Partial<RecordingView> = {}) =>
+  view({
+    status: 'failed',
+    problem: 'not_saved',
+    stopped_by: 'you',
+    kept_in: '~/.row-bot/recordings/conversation-a',
+    kept_bytes: 3_250_000,
+    ...patch,
+  });
+
+it("says where a video that couldn't be saved is, and saves it when asked again (5.6)", async () => {
+  const recordings = io([kept()]);
+  recordings.save.mockRejectedValueOnce(
+    clientError({ code: 'recording_no_room' }),
+  );
+  recordings.save.mockImplementationOnce(async () =>
+    view({
+      status: 'saved',
+      media_ref: 'conversation-a:4b7c',
+      mime_type: 'video/mp4',
+      size_bytes: 3_250_000,
+    }),
+  );
+  const { container } = renderCard(recordings);
+  const card = await screen.findByRole('group', {
+    name: "Browser recording: The video couldn't be saved.",
+  });
+  expect(
+    within(card).getByText(
+      "It's kept on this computer, in ~/.row-bot/recordings/conversation-a (3.1 MB).",
+    ),
+  ).toBeInTheDocument();
+
+  fireEvent.click(within(card).getByRole('button', { name: 'Show in folder' }));
+  expect(recordings.reveal).toHaveBeenCalledWith('rec-1a2b3c4d');
+
+  const again = () =>
+    within(card).getByRole('button', { name: 'Try saving again' });
+  fireEvent.click(again());
+  expect(await within(card).findByRole('alert')).toHaveTextContent(
+    /There isn't room on the disk .* The video is still kept\./,
+  );
+  fireEvent.click(again());
+  await waitFor(() => expect(container.querySelector('video')).not.toBeNull());
+  expect(screen.queryByText(/It's kept on/)).not.toBeInTheDocument();
+});
+
+it('offers only what can work: not saving a too large video again, no folder on another device', async () => {
+  const recordings = io([kept({ problem: 'too_large', stopped_by: 'quit' })]);
+  recordings.load.mockImplementation(async () => ({
+    items: [kept({ problem: 'too_large', stopped_by: 'quit' })],
+    recording: 0,
+    on_this_computer: false,
+  }));
+  renderCard(recordings);
+  expect(
+    await screen.findByText(
+      /^It's kept on Row-Bot's computer, in .* It may be cut short and not play\.$/,
+    ),
+  ).toBeInTheDocument();
+  expect(screen.queryAllByRole('button')).toHaveLength(0);
+});
+
+it('never offers to save a video the person deleted, and shows it again after Undo', async () => {
+  const current = [
+    view({ status: 'failed', problem: 'deleted', stopped_by: 'you' }),
+  ];
+  const { container } = renderCard(io(current));
+  const card = await screen.findByRole('group', {
+    name: 'Browser recording: Deleted',
+  });
+  expect(within(card).queryAllByRole('button')).toHaveLength(0);
+  expect(within(card).queryByText(/It's kept on/)).not.toBeInTheDocument();
+
+  current[0] = view({
+    status: 'saved',
+    stopped_by: 'you',
+    media_ref: 'conversation-a:4b7c',
+    mime_type: 'video/mp4',
+    size_bytes: 3_250_000,
+  });
+  act(() => filesChanged());
+  await waitFor(() => expect(container.querySelector('video')).not.toBeNull());
+});
+
+it('never folds a kept video away among the working files', async () => {
+  const recordings = io([kept()]);
+  render(
+    <RecordingIoContext.Provider value={recordings}>
+      <WorkingFilesRow
+        working={{
+          media: [],
+          cards: [{ kind: 'recording', recordingId: 'rec-1a2b3c4d' }],
+        }}
+        conversation="conversation-a"
+      />
+    </RecordingIoContext.Provider>,
+  );
+  expect(await screen.findByText(/It's kept on/)).toBeVisible();
+  expect(screen.queryByText('1 working file')).not.toBeInTheDocument();
+});
+
+it('shows a kept video no card in the transcript shows', async () => {
+  render(
+    <RecordingIoContext.Provider value={io([kept()])}>
+      <UnlistedRecordings conversation="conversation-a" shown={new Set()} />
+    </RecordingIoContext.Provider>,
+  );
+  expect(
+    await screen.findByRole('button', { name: 'Try saving again' }),
+  ).toBeInTheDocument();
 });
 
 it('says so when the recording is no longer listed', async () => {

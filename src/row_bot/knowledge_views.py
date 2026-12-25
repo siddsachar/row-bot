@@ -12,7 +12,6 @@ from collections import Counter
 from dataclasses import asdict, dataclass, field
 import hashlib
 import json
-import logging
 import stat
 import re
 import sqlite3
@@ -22,10 +21,10 @@ from pathlib import PurePosixPath
 from typing import Any, Literal
 
 from row_bot.data_paths import get_memory_db_path, get_row_bot_data_dir, get_threads_db_path
+from row_bot.log_redaction import memory_logger
 from row_bot.project_memory import GENERAL_KEY, KEY as PROJECT_KEY, Scopes
 
-logger = logging.getLogger(__name__)
-
+logger = memory_logger(__name__)
 
 
 class KnowledgeViewError(ValueError):

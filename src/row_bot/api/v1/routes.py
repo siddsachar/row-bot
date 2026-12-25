@@ -1202,6 +1202,11 @@ _STATUS.update(
         "process_policy_denied": 403,
         "process_unavailable": 404,
         "recording_unavailable": 404,
+        "recording_not_kept": 409,
+        "recording_no_room": 507,
+        "recording_cut_short": 409,
+        "recording_too_large": 413,
+        "recording_not_saved": 409,
         "local_address_unavailable": 404,
         "video_edit_unavailable": 404,
         "video_project_unavailable": 404,
@@ -6210,7 +6215,8 @@ def create_router(
         from row_bot.application.recording_views import read_recordings
 
         result = await call(read_recordings, (conversation_id or "")[:256] or None)
-        return await respond(request, dto.RecordingPage, result)
+        here = on_this_computer(await _context(request))
+        return await respond(request, dto.RecordingPage, {**result, "on_this_computer": here})
 
     @router.get("/recordings/{recording_id}")
     async def recording(request: Request, recording_id: str) -> JSONResponse:
@@ -6231,6 +6237,31 @@ def create_router(
         if result is None:
             raise ProtocolError("recording_unavailable", 404)
         return await respond(request, dto.RecordingView, result)
+
+    @router.post("/recordings/{recording_id}/save")
+    async def save_recording_route(request: Request, recording_id: str) -> JSONResponse:
+        await session(request, lane="mutation")
+        from row_bot.application.recording_views import save_recording
+        from row_bot.recordings import SaveAgainError
+
+        try:
+            result = await call(save_recording, _recording_id(recording_id))
+        except SaveAgainError as error:
+            code = f"recording_{error.code}"
+            raise ProtocolError(code, _STATUS[code]) from None
+        if result is None:
+            raise ProtocolError("recording_unavailable", 404)
+        return await respond(request, dto.RecordingView, result)
+
+    @router.post("/recordings/{recording_id}/reveal")
+    async def reveal_recording_route(request: Request, recording_id: str) -> JSONResponse:
+        await session(request, lane="mutation")
+        # Show in folder opens the file manager on this computer's screen.
+        require_this_computer(await _context(request))
+        from row_bot.application.recording_views import reveal_recording
+
+        result = await call(reveal_recording, _recording_id(recording_id))
+        return await respond(request, dto.ArtifactExportRevealResult, result)
 
     # Video edits (F3): a person sees and stops every one; stopping needs no approval.
     def _edit_id(value: str) -> str:

@@ -363,6 +363,12 @@ export class HttpTransport implements ClientTransport {
   stopRecording(recordingId: string, signal?: AbortSignal) {
     return wire.stopRecording(this.base, this.session(), recordingId, signal);
   }
+  saveRecording(recordingId: string, signal?: AbortSignal) {
+    return wire.saveRecording(this.base, this.session(), recordingId, signal);
+  }
+  revealRecording(recordingId: string, signal?: AbortSignal) {
+    return wire.revealRecording(this.base, this.session(), recordingId, signal);
+  }
   conversationSandbox(conversationId: string, signal?: AbortSignal) {
     return wire.getConversationSandbox(
       this.base,

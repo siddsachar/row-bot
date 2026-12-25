@@ -22,7 +22,6 @@ from dataclasses import dataclass
 from datetime import datetime
 import io
 import json
-import logging
 import re
 import sqlite3
 import stat
@@ -31,9 +30,10 @@ import zipfile
 
 from row_bot.data_paths import get_memory_db_path, get_row_bot_data_dir
 from row_bot.knowledge_views import memory_origin
+from row_bot.log_redaction import memory_logger
 from row_bot.project_memory import Scopes
 
-logger = logging.getLogger(__name__)
+logger = memory_logger(__name__)
 
 # Uncompressed content held for one archive: well under the save offer's own cap, so the whole archive is
 # held in memory once at most. A memory is at most ~32 KB, so this is tens of thousands of memories.
