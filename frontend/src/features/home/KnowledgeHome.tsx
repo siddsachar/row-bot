@@ -141,8 +141,8 @@ export type KnowledgeHomeProps = MemoryPanelServices & {
   cleanUpWaiting?: boolean;
   /** The search status pill (the search model's state, one line and its action). */
   searchStatus?: ReactNode;
-  /** ⋯ › Export memories. */
-  onExportMemories?: () => void;
+  /** ⋯ › Export memories: those of the scope chosen ('' is every memory). */
+  onExportMemories?: (scope: string) => void;
   /** ⋯ › Memory & documents settings. */
   onMemorySettings?: () => void;
   /** ⋯ › Search model settings. */

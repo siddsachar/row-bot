@@ -222,7 +222,7 @@ def test_a_hermes_recipe_is_read_after_consent_and_shown_before_it_is_saved(owne
               "auth": {"type": "none"}}
     monkeypatch.setattr(hermes_mcp, "read_recipe", lambda name, pin: reads.append((name, pin)) or hermes_mcp.normalize_recipe(
         recipe, name=name, pin=pin, source_url="https://github.com/NousResearch/hermes-agent"))
-    monkeypatch.setattr("row_bot.mcp_client.auth.discover_sign_in", lambda url: {"required": False})
+    monkeypatch.setattr("row_bot.mcp_client.auth.discover_sign_in", lambda url, **_: {"required": False})
     row = facts.finish(facts.entry("mcp", "hermes_mcp:notes", "notes", installed=False, lifecycle="available"))
     reference = {"kind": "hermes_mcp", "name": "notes", "pin": "e" * 40}
     plan = plans.compute(row, reference)

@@ -50,6 +50,7 @@ import MemoriesView, {
   BULK_LIMIT,
   MemoryFilters,
   availabilityCopy,
+  exportWords,
   inProject,
   useMemoryFilters,
   useNarrowStage,
@@ -474,9 +475,9 @@ export default function KnowledgeShell(props: KnowledgeHomeProps) {
   if (onExportMemories)
     more.push({
       label: 'Export memories',
-      description: 'Markdown files, one per memory',
+      description: exportWords(project, projectNames),
       icon: <Download size={16} />,
-      onSelect: onExportMemories,
+      onSelect: () => onExportMemories(project),
     });
   if (onMemorySettings)
     more.push({

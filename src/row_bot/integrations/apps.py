@@ -48,11 +48,13 @@ SHARED_HOSTING = ("netlify.app", "vercel.app", "github.io", "herokuapp.com", "pa
 @dataclass(frozen=True)
 class Scope:
     """One permission a vendor's sign-in offers, in plain words. ``reads``: it only looks things up. ``spends``:
-    it uses the account's credits. Neither: it changes something there."""
+    it uses the account's credits. ``changes``: it changes something there as well, so only its tools that say they
+    change something count as using credits. None of them: it changes something there."""
     name: str
     label: str
     reads: bool = False
     spends: bool = False
+    changes: bool = False
     tools: tuple[str, ...] = ()  # The tools it lets work (or how their names start), when its own name isn't in theirs.
 
 
@@ -208,7 +210,8 @@ def _valid_ways(app: App) -> bool:
                 or (way.client_url and not _address(way.client_url)) or (way.docs_url and not _address(way.docs_url)) or bool(way.endpoint) != (way.kind == "hosted")
                 or (way.regions and way.regions[0].endpoint != way.endpoint) or not all(region.label for region in way.regions)
                 or len(set(names)) != len(names) or not all(scope.name and 0 < len(scope.label) <= 128 for scope in way.scopes)
-                or any(scope.reads and scope.spends for scope in way.scopes) or type(way.lead) is not bool or type(way.makes) is not bool
+                or any(scope.reads and scope.spends or scope.changes and not scope.spends or type(scope.changes) is not bool
+                       for scope in way.scopes) or type(way.lead) is not bool or type(way.makes) is not bool
                 or any(not re.fullmatch(r"[A-Za-z0-9_-]{3,128}", tool) for scope in way.scopes for tool in scope.tools)
                 # A read-only address that differs only in its query can't be told from the full one.
                 or (way.read_endpoint and _place(way.read_endpoint) in map(_place, (way.endpoint, *(r.endpoint for r in way.regions), *way.also)))
@@ -372,6 +375,23 @@ def _saved_addresses(cfg: Mapping[str, Any]) -> list[str]:
         return [url]  # Still a template: known only by that exact template.
 
 
+_WAYS: tuple[dict, list, dict] | None = None
+
+
+def _ways() -> tuple[list[tuple[App, Way]], dict[Any, list[int]]]:
+    """Every reviewed way, and which of them each address, package and recipe can mean: an app is looked up for each
+    of its tools, and one can offer a thousand."""
+    global _WAYS
+    known = catalog()[0]
+    if _WAYS is None or _WAYS[0] is not known:
+        every, index = [(app, way) for app in known.values() for way in app.ways], {}
+        for number, (_, way) in enumerate(every):
+            for key in {*map(_place, way.addresses()), way.package, ("recipe", way.recipe)}:
+                index.setdefault(key, []).append(number)
+        _WAYS = known, every, index
+    return _WAYS[1], _WAYS[2]
+
+
 def way_of(cfg: Mapping[str, Any] | None) -> tuple[App, Way] | None:
     """The reviewed way a saved connection or a recipe uses: by its exact address (any region), else its package.
     An address only on the same host is the app's (``match``), but not one of its reviewed ways, and a recipe's id
@@ -383,7 +403,9 @@ def way_of(cfg: Mapping[str, Any] | None) -> tuple[App, Way] | None:
     recipe = str(source.get("id") or "").lower() if isinstance(source, Mapping) and source.get("marketplace") == "curated" else ""
     places, packages = set(map(_place, _saved_addresses(cfg))) if cfg.get("url") else set(), [] if cfg.get("url") else recipe_refs(dict(cfg))
     runs = bool(cfg.get("url") or cfg.get("command"))
-    found = [(app, way) for app in catalog()[0].values() for way in app.ways
+    every, index = _ways()
+    keys = [*places, *([_place(str(cfg["url"]))] if cfg.get("url") else packages), *([] if runs else [("recipe", recipe)])]
+    found = [(app, way) for app, way in (every[number] for number in sorted({n for key in keys for n in index.get(key, ())}))
              if (places and (places <= set(map(_place, way.addresses())) or {_place(str(cfg["url"]))} <= set(map(_place, way.addresses())))
                  or way.package and way.package in packages or not runs and recipe and way.recipe == recipe)]
     return next((pair for pair in found if recipe and pair[1].recipe == recipe), found[0] if found else None)
@@ -411,6 +433,32 @@ def reads_only_at(cfg: Mapping[str, Any]) -> bool:
     """Whether a connection uses the address its app keeps for looking things up (Linear's ``/mcp/readonly``)."""
     found = way_of(cfg)
     return bool(found and found[1].read_endpoint and _place(str(cfg.get("url") or "")) == _place(found[1].read_endpoint))
+
+
+@lru_cache(1024)
+def signs_in_at(url: str) -> bool:
+    """Whether the directory says the app at exactly this address signs in, so that a sign-in the person starts may
+    begin there even when the server answers without asking for one. Stricter than ``way_of``: the reviewed address
+    itself, character for character (its query too), never another address of the same app, one the person filled in,
+    or anything a catalog or a server says about itself."""
+    return any(way.kind == "hosted" and way.auth == "oauth"
+               and url in (way.endpoint, way.read_endpoint, *(region.endpoint for region in way.regions))
+               for app in catalog()[0].values() for way in app.ways) if url and "{" not in url else False
+
+
+# Servers whose sign-in Row-Bot can't check safely, so it never offers one there. Microsoft's: their sign-in service
+# names itself with a "{tenantid}" template, which only a token meant for Row-Bot could settle (Microsoft's rule:
+# https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens), and Row-Bot is given one for the server.
+# The weekly catalog check says when one of them could be signed in to after all.
+_CANNOT_SIGN_IN = frozenset({"workiq.svc.cloud.microsoft", "agent365.svc.cloud.microsoft"})
+
+
+def cannot_sign_in(url: str) -> bool:
+    """Whether Row-Bot can't sign in to the server at this address (which may have blanks to fill in), whoever lists it."""
+    try:
+        return (urlsplit(url).hostname or "") in _CANNOT_SIGN_IN
+    except ValueError:
+        return False
 
 
 def sign_in_address(cfg: Mapping[str, Any], read_only: bool) -> str:
@@ -552,6 +600,8 @@ def recipe_refs(install: dict | None) -> list[str]:
         else:
             args = []
     else:
+        # An option that names the package counts as the package ("--package=name"), not the program after it.
+        args = [arg.removeprefix("--package=").removeprefix("--from=") for arg in args]
         args = [arg for arg in args if not arg.startswith("-")]
     if not kind or not args:
         return []

@@ -663,6 +663,43 @@ def _allowance(payload: dict[str, Any], mode: str, risks: tuple[str, ...]) -> st
     return ""
 
 
+def first_in_chat(payload: dict[str, Any]) -> dict[str, Any]:
+    """The card of an app tool that uses credits: a yes covers it for the rest of this chat, and the card says so.
+
+    The card stays an ordinary one (a yes covers that call alone) where nothing may be allowed for a chat: its kind
+    always asks, other people share the conversation, or a workflow runs in it with nobody there.
+    """
+
+    card = {**payload, "grant_kind": f"spends:{payload.get('tool') or ''}"}
+    try:
+        from row_bot.agent import is_background_workflow
+        from row_bot.application.approval_grants import approval_kinds
+        from row_bot.approval_rules import shared_here
+
+        if is_background_workflow() or not _conversations_here() or shared_here() or not approval_kinds(card):
+            return payload
+    except Exception as exc:
+        logger.debug("No chat to allow this for; asking each time (%s)", type(exc).__name__)
+        return payload
+    said = "If you approve, Row-Bot won't ask again for this in this chat."
+    return {**card, "first_in_chat": True, "description": f"{payload.get('description') or ''}\n{said}".strip()}
+
+
+def approved_first(payload: dict[str, Any]) -> None:
+    """The person approved a ``first_in_chat`` card: the same tool runs without asking for the rest of the chat.
+
+    Only the person's own answer counts: the reviewer's covers its one call, and Hands-off asks nothing."""
+
+    if payload.get("first_in_chat") is not True or decided_by() != "person":
+        return
+    from row_bot.application import approval_grants
+
+    # The chat itself, also when a helper of it asked: the chat's other helpers don't ask again.
+    kinds, conversations = approval_grants.approval_kinds(payload), _conversations_here()
+    if kinds and conversations:
+        approval_grants.grant(conversations[-1], kinds, "chat")
+
+
 def _decide(
     payload: dict[str, Any],
     *,

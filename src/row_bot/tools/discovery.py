@@ -542,18 +542,20 @@ def build_tool_discovery_tools(
             return {}
         told = searched["families"]
         new = [app for app in apps if app["app"] not in told]
-        # An app connected only to look things up isn't one that can't: its card offers to allow more.
-        reading = ([app["app"] for app in apps if app.get("looks_up_only")]
-                   if any(record.name == "suggest_apps" for record in invokable) else [])
+        # What an app wasn't allowed to do yet isn't what it can't do: its card, or its page, allows more. The turn
+        # context says which apps and what (APPS THAT CAN'T DO EVERYTHING YET), so this only says where to go.
+        limited = [app["app"] for app in apps if app.get("limited")]
+        card = bool(limited) and any(record.name == "suggest_apps" for record in invokable)
         cut = [app["app"] for app in new if app.get("cut")]
         note = " ".join(filter(None, [
             "connected_apps lists what these apps have here, by the first word of the tools' names." if new
             else "An earlier search listed what these apps have here.",
             f"The list for {', '.join(cut)} is cut short: search once more in other words before you say it has no "
             "tool for this." if cut else "",
-            f"{', '.join(reading)}: connected only to look things up. If the user wants something made or changed there, "
-            "call suggest_apps (changes: true) so they get a card to allow it, instead of saying it can't." if reading else "",
-            ("Otherwise, if" if cut or reading else "If") + " neither the results nor this list fits, tell the user this "
+            "" if not limited else f"For what {', '.join(limited)} can't do yet, " + (
+                "call suggest_apps (changes: true) so the user gets a card to allow it, instead of saying it can't be done."
+                if card else "the user can allow more in Settings › Apps."),
+            ("Otherwise, if" if cut or limited else "If") + " neither the results nor this list fits, tell the user this "
             "connection doesn't seem to have a tool for it. Never guess a tool name."]))
         if not new:
             return {"note": note}
@@ -563,7 +565,7 @@ def build_tool_discovery_tools(
                      "for that, so this connection may not have them." for app in new if app["missing"]),
                    *(f"The user's sign-in to {app['app']} didn't allow: {', '.join(app['not_allowed'])}. For those, they "
                      f"can sign in again in Settings › Apps › {app['app']} and allow them."
-                     for app in new if app["not_allowed"])]
+                     for app in new if app["not_allowed"] and not (card and app.get("limited")))]
         return {"connected_apps": [{"app": app["app"], "tools": app["tools"]} for app in new],
                 **({"missing": missing} if missing else {}),
                 "note": note}

@@ -6,6 +6,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.helpers.stopped_clock import stop_clock
+
 
 @pytest.fixture()
 def evolution_env(tmp_path, reload_for_data_dir):
@@ -521,6 +523,17 @@ def test_send_feedback_redacts_and_saves_local_markdown(evolution_env):
     assert report_path.endswith(".md")
     assert "feedback_reports" in report_path
     assert "sk-" not in open(report_path, encoding="utf-8").read()
+
+
+def test_two_feedback_reports_with_one_title_in_the_same_second_are_both_kept(evolution_env, monkeypatch):
+    ev = evolution_env.evolution
+    stop_clock(monkeypatch, ev)
+
+    reports = [Path(ev.write_local_feedback_report({"title": "Export fails", "body": body}))
+               for body in ("It stops at page 2.", "It stops at page 9.")]
+
+    assert [report.suffix for report in reports] == [".md", ".md"]
+    assert "page 2" in reports[0].read_text(encoding="utf-8") and "page 9" in reports[1].read_text(encoding="utf-8")
 
 
 def test_send_feedback_ignores_stale_github_payload_and_returns_contact_url(evolution_env):

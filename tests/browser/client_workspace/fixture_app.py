@@ -8454,25 +8454,36 @@ def p4_integration_skills(x_fixture_token: str = Header(default="")) -> dict:
 
 
 @app.post("/__p5_fixture/apps")
-def p5_apps(more_tools: int = 0, x_fixture_token: str = Header(default=""),
+def p5_apps(more_tools: int = 0, credits: bool = False, x_fixture_token: str = Header(default=""),
             x_fixture_origin: str = Header(default="")) -> dict:
     """Apps end to end on this machine only: synthetic servers, keychain and sign-in page.
 
-    *more_tools* are offered after the first three, all in pages of 100, as ElevenLabs pages its tools."""
+    *more_tools* are offered after the first three, all in pages of 100, as ElevenLabs pages its tools. *credits*:
+    Sentry's way of connecting describes its permissions, and one of them uses the account's credits."""
     p4_provider_credentials(x_fixture_token)
     _elsewhere["mode"] = "this_computer"  # Signed in from this computer unless a spec says otherwise (F27).
     import asyncio
     import secrets
     from types import SimpleNamespace
     from row_bot.application import client_mcp_auth
-    from row_bot.integrations import permissions
+    from row_bot.integrations import apps, permissions
     from row_bot.mcp_client import auth, runtime
     _sign_in_grants.clear()
+    _ways.setdefault("real", apps.way_of)
+    apps.way_of = _ways["real"]
     tools = [{'name': 'search_pages', 'description': 'Find pages by title or text.', 'inputSchema': {'type': 'object'}},
              {'name': 'update_page', 'description': 'Change the text of a page.', 'inputSchema': {'type': 'object'}},
              {'name': 'delete_page', 'description': 'Delete a page for good.', 'inputSchema': {'type': 'object'}}]
     tools += [{'name': f'get_report_{n}', 'description': 'Read one report.', 'inputSchema': {'type': 'object'}}
               for n in range(more_tools)]
+    if credits:
+        tools.append({'name': 'text_to_speech', 'description': 'Read a page aloud.', 'inputSchema': {'type': 'object'}})
+        way = apps.Way(kind="hosted", scopes=tuple(
+            apps.Scope(name=name, label=label, reads=name.endswith(":read"), spends=name == "text_to_speech")
+            for name, label in (("pages:read", "See your pages"), ("comments:read", "See comments"),
+                                ("pages:write", "Change your pages"), ("text_to_speech", "Make speech"))))
+        apps.way_of = lambda cfg: ((apps.catalog()[0]["sentry"], way) if "sentry" in str((cfg or {}).get("url"))
+                                   else _ways["real"](cfg))
 
     async def list_tools(params=None):
         start = int(params.cursor) if params is not None else 0
@@ -8483,7 +8494,7 @@ def p5_apps(more_tools: int = 0, x_fixture_token: str = Header(default=""),
     runtime.sdk_available = lambda: True
     runtime.McpServerRuntime._connect = connect
     # Synthetic hosted apps never ask for a sign-in they don't declare; declared ones register a client.
-    auth.discover_sign_in = lambda url: {"required": False, "metadata": True, "dcr": True}
+    auth.discover_sign_in = lambda url, **_: {"required": False, "metadata": True, "dcr": True}
 
     async def run_oauth(flow, label, client):
         state = secrets.token_urlsafe(24)
@@ -8497,12 +8508,14 @@ def p5_apps(more_tools: int = 0, x_fixture_token: str = Header(default=""),
         auth.write_credentials(flow.ref, {"tokens": {"access_token": "synthetic-access", "token_type": "Bearer"}})
         asked, granted = _sign_in_grants.pop(0) if _sign_in_grants else ("", "")
         client_mcp_auth._publish(flow, {"mode": "oauth", "credential_ref": flow.ref, "binding": auth.binding(flow.name, flow.cfg),
-            "callback_uri": flow.callback_uri, "label": label, "operation_id": flow.command_id},
+            "callback_uri": flow.callback_uri, "label": label, "operation_id": flow.command_id,
+            **({"read_only": True} if credits and flow.read_only else {})},
             permissions.record(flow.ref, permissions.names(asked), permissions.names(granted)))
     client_mcp_auth._run_oauth = run_oauth
     return {'ready': True}
 
 
+_ways: dict = {}  # The reviewed ways as shipped, put back by every seed.
 _sign_in_grants: list[tuple[str, str]] = []  # What the next sign-ins ask for and are granted; none names no scopes.
 
 
@@ -8590,7 +8603,7 @@ def p5_connect_anything(x_fixture_token: str = Header(default=""), x_fixture_ori
     from urllib.parse import unquote, urlsplit
     from row_bot.integrations import apps, facts, plans
     from row_bot.mcp_client import auth, config, packages, requirements
-    auth.discover_sign_in = lambda url: ({"required": True, "metadata": True, "dcr": False, "cimd": True}
+    auth.discover_sign_in = lambda url, **_: ({"required": True, "metadata": True, "dcr": False, "cimd": True}
         if urlsplit(url).hostname == "signs-in.example.test" else {"required": False, "metadata": True, "dcr": True})
     requirements.check_requirement = lambda requirement, env=None: requirements.RuntimeCheck(requirement=requirement, available=True)
     registry = _synthetic_registry()
@@ -8698,7 +8711,7 @@ def s7_sign_in_elsewhere(mode: str = "paste", x_fixture_token: str = Header(defa
             ctx = replace(ctx, remote=True, redirect_uri=_ELSEWHERE_PUBLIC if _elsewhere["mode"] == "public" else "")
         return original(ctx, record, step)
     plans._HANDLERS[("mcp", "sign_in")] = plans._HANDLERS[("mcp", "allow_changes")] = elsewhere
-    auth.discover_sign_in = lambda url: {"required": False, "metadata": True, "dcr": True, "device": mode == "device"}
+    auth.discover_sign_in = lambda url, **_: {"required": False, "metadata": True, "dcr": True, "device": mode == "device"}
 
     async def run_device(flow, label, client):
         with client_mcp_auth._LOCK:
@@ -11072,7 +11085,8 @@ def n6_install_count_sent(x_fixture_token: str = Header(default="")) -> dict:
 # --- N10: Outlook through your own Microsoft app, and Microsoft 365's tenant (B398) ----------------------
 # The Outlook account's states are seeded in an in-memory keychain (this run's own, restored by reset); a
 # sign-in from another device gets a fixed code and never an answer, so its wait stays on screen. The
-# approval cards come from the real Outlook card writer. Microsoft 365's Registry check answers with the
+# approval cards come from the real Outlook card writer. Row-Bot can't sign in to Microsoft's own servers, so the
+# record that needs a tenant's ID is at another host; its Registry check answers with the
 # record the catalog lists (or, for the error, as removed); nothing reaches Microsoft or the Registry.
 _N10_CLIENT = "11111111-2222-3333-4444-555555555555"
 _N10_ADDRESS = "you@yourdomain.com"
@@ -11082,7 +11096,7 @@ _N10_WORK_IQ = {"server": {
     "name": "com.microsoft/workiq-admintools", "title": "Admin MCP Server", "version": "1.0.0",
     "description": "MCP Server containing tools relating to Microsoft Admin Center",
     "remotes": [{"type": "streamable-http",
-                 "url": "https://agent365.svc.cloud.microsoft/agents/tenants/{tenant_id}/servers/mcp_AdminTools",
+                 "url": "https://tenants.example.test/agents/tenants/{tenant_id}/servers/mcp_AdminTools",
                  "variables": {"tenant_id": {"description": "Microsoft Entra tenant ID", "isRequired": True}}}]},
     "_meta": {"io.modelcontextprotocol.registry/official": {"status": "active"}}}
 
