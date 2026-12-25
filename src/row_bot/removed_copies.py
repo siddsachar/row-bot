@@ -10,8 +10,8 @@ Only a folder with one of Row-Bot's own names for these is ever deleted, found f
 what the record says. Of a source's folder only the files Row-Bot put there go. A folder stays while its removal
 isn't finished, while a document in the library reads from it, while the list of documents can't be read, while it
 is an earlier index and there's none in use, and while a link is on the way to it. The wiki vault's own copy of a
-document has a record too, ``vault-<removal>`` (``removed_vault_copies``). One document's index goes with its removal; one that couldn't is deleted at the next
-sweep, for the person already removed that document.
+document has a record too, ``vault-<removal>`` (``removed_vault_copies``). One document's index goes with its
+removal; one that couldn't is deleted at the next sweep, for the person already removed that document.
 """
 from __future__ import annotations
 

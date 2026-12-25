@@ -289,7 +289,7 @@ it('sets document processing copies aside for 30 days', async () => {
   expect(held).toHaveTextContent(
     'Launch checklist.md · processing copy · 45 MB',
   );
-  expect(held).toHaveTextContent(`Deleted on ${DELETED_ON}`);
+  expect(held).toHaveTextContent(`Will be deleted on ${DELETED_ON}`);
 });
 
 it.each([
@@ -330,7 +330,7 @@ it.each([
       ).toBeInTheDocument();
       expect(
         within(check).getByRole('group', { name: 'Set aside' }),
-      ).toHaveTextContent(`Deleted on ${words}`);
+      ).toHaveTextContent(`Will be deleted on ${words}`);
     } finally {
       pinned.mockRestore();
     }
@@ -449,8 +449,10 @@ it.each([false, true])(
     if (beforeUpdate) expect(removed).toHaveTextContent(words);
     else expect(removed).not.toHaveTextContent(words);
     const [lease, budget] = within(removed).getAllByRole('listitem');
-    expect(lease).toHaveTextContent(`Lease.pdf · 4 MBDeleted on ${DELETED_ON}`);
-    expect(budget).not.toHaveTextContent('Deleted on');
+    expect(lease).toHaveTextContent(
+      `Lease.pdf · 4 MBWill be deleted on ${DELETED_ON}`,
+    );
+    expect(budget).not.toHaveTextContent('deleted on');
     expect(screen.queryByText(/Nothing else to set aside/)).toBeNull();
   },
 );

@@ -174,7 +174,7 @@ test('document processing copies are set aside for 30 days and can be put back',
   const budget = removed
     .getByRole('listitem')
     .filter({ hasText: 'old-budget.xlsx · 4 MB' });
-  await expect(budget).toContainText(/Deleted on \d+ \w+ \d{4}/);
+  await expect(budget).toContainText(/Will be deleted on \d+ \w+ \d{4}/);
   await check.scrollIntoViewIfNeeded();
   await shoot(page, info, 'storage-document-copies-check');
 
@@ -188,7 +188,7 @@ test('document processing copies are set aside for 30 days and can be put back',
     .getByRole('listitem')
     .filter({ hasText: 'field-guide.pdf · processing copy · 6 MB' });
   await expect(ours).toHaveCount(1);
-  await expect(ours).toContainText('Deleted on');
+  await expect(ours).toContainText('Will be deleted on');
   await shoot(page, info, 'storage-document-copies-held');
 
   // Delete now asks first; Keep them deletes nothing.

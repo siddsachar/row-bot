@@ -720,7 +720,7 @@ function DocumentCopies({
               <li key={item.hold_id} className="storage-held-item">
                 <span>
                   {item.words} · {diskWords(item.size_bytes)}
-                  <small>Deleted on {dateWords(item.deleted_on)}</small>
+                  <small>Will be deleted on {dateWords(item.deleted_on)}</small>
                 </span>
                 <Button
                   variant="ghost"
@@ -859,7 +859,7 @@ function RemovedCopies({
               <span>
                 {item.words} · {diskWords(item.size_bytes)}
                 {item.deleted_on && (
-                  <small>Deleted on {dateWords(item.deleted_on)}</small>
+                  <small>Will be deleted on {dateWords(item.deleted_on)}</small>
                 )}
               </span>
               {asked !== item.copy_id && (
