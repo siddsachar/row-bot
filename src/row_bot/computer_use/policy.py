@@ -478,7 +478,7 @@ class Consequence:
         return _QUESTIONS[self.kind].format(app=self.app, folder=self.folder or "this picker shows")
 
     def description(self) -> str:
-        where = f'{self.app} ("{self.window[:80]}")' if self.window else self.app
+        where = f'{self.app} ("{_cut(self.window, 200)}")' if self.window else self.app
         sent = "".join([f" Folder: {self.folder}." if self.folder else "",
                         f" To: {self.to}." if self.to else "",
                         f' Subject: "{self.subject}".' if self.subject else "",

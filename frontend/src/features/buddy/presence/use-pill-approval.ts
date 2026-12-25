@@ -40,6 +40,7 @@ export function usePillApproval(
     view: ApprovalView;
   } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [read, setRead] = useState(0);
   useEffect(() => {
     setFound(null);
     setBusy(false);
@@ -60,16 +61,17 @@ export function usePillApproval(
         setFound({ id: item.id, view });
     })().catch(() => undefined);
     return () => abort.abort();
-  }, [controller, conversationId, waiting]);
+  }, [controller, conversationId, waiting, read]);
   const decide = useCallback(
     (decision: 'approve' | 'reject') => {
       if (!found || busy) return;
       setBusy(true);
       resolveApproval(controller, found.id, found.view, { decision }).catch(
         () => {
-          // It could not go from here: the card in Row-Bot still can.
+          // Nothing was answered: the request changed, or another one waits now. Read what waits and ask with that.
           setBusy(false);
           setFound(null);
+          setRead((count) => count + 1);
         },
       );
     },

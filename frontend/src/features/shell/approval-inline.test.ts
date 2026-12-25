@@ -34,6 +34,15 @@ it('answers a yes or no outside the card, never what only the card shows', () =>
   ])
     expect(answersInline(view({ reason })), reason).toBe(false);
   expect(answersInline(view({ reason: 'Wait… then send it.' }))).toBe(true);
+  // A setting of spaces only has nothing to name, and is not a reason to look for ever.
+  expect(
+    approvalSays(
+      view({
+        reason: 'Run it.',
+        safe_argument_summary: '{"command":"   "}',
+      }),
+    ),
+  ).toContain('Run it.');
   // Also a question or a setting that the server had to cut.
   const cut = 'aaa… (cut here: 300 characters in all)';
   for (const words of [

@@ -23,9 +23,10 @@ import './stage.css';
  * the person's OK on a plain yes-or-no, Deny and Approve sit here too
  * (computer use sends no input meanwhile, so only the person presses them).
  * A request that says more than its question makes the pill grow to show all
- * of it, and it goes back once answered; only one that wouldn't fit in
- * `room.most` is left to Row-Bot, with Deny here. Approve is never beside
- * words that don't all show.
+ * of it, away from its edge of the screen: the row with Deny, Approve and
+ * Stop never moves under the pointer. It goes back once answered; only one
+ * that wouldn't fit in `room.most` is left to Row-Bot, with Deny here.
+ * Approve is never beside words that don't all show.
  * Its window takes clicks but never the keyboard, so the app Row-Bot works
  * in keeps its focus.
  */
@@ -50,7 +51,7 @@ type Props = {
   onTall: (height: number) => void;
 };
 
-/** How long after the grown pill came up a press on Approve doesn't count. */
+/** How long after Approve came up, or its words changed, a press on it doesn't count. */
 const SETTLE_MS = 500;
 
 const WORDS: Record<NonNullable<Scene['state']>, string> = {
@@ -88,36 +89,40 @@ export function Pill({
   // How tall the whole request is, measured on an unseen copy: the window grows to it before it is drawn.
   const [copy, setCopy] = useState<HTMLElement | null>(null);
   const [needs, setNeeds] = useState(0);
+  // The question takes more than its one line beside the buttons.
+  const [wraps, setWraps] = useState(false);
   useLayoutEffect(() => {
-    const measure = () => setNeeds(copy ? Math.ceil(copy.offsetHeight) : 0);
+    const measure = () => {
+      const question = copy?.querySelector<HTMLElement>('.pill-label');
+      setNeeds(copy ? Math.ceil(copy.offsetHeight) : 0);
+      setWraps(Boolean(question && question.offsetHeight > 30));
+    };
     measure();
     const fonts = document.fonts as FontFaceSet | undefined;
     fonts?.addEventListener?.('loadingdone', measure);
     return () => fonts?.removeEventListener?.('loadingdone', measure);
   }, [copy, label, says]);
+  const more = asking && (Boolean(says) || wraps);
   const grows =
-    Boolean(says) &&
-    !approval?.cut &&
-    !approval?.busy &&
-    needs > 0 &&
-    needs <= room.most;
+    more && !approval.cut && !approval.busy && needs > 0 && needs <= room.most;
   // A window's size in CSS pixels may round a pixel down.
   const open = grows && room.now >= needs - 1;
-  const tall = grows ? needs : PILL.height;
+  const tall = grows ? Math.max(needs, PILL.height) : PILL.height;
   useLayoutEffect(() => onTall(tall), [onTall, tall]);
-  // It comes up over whatever the person may be clicking: a press in its first moment isn't an answer.
-  const opened = useRef(0);
-  useLayoutEffect(() => {
-    if (open) opened.current = performance.now();
-  }, [open]);
   const answerable =
     asking &&
     !approval.cut &&
     text.whole &&
-    (says ? open && request.whole : true);
+    (more ? open : true) &&
+    (says ? request.whole : true);
+  // Approve comes up over whatever the person may be clicking: a press in its first moment isn't an answer.
+  const cameUp = useRef(0);
+  useLayoutEffect(() => {
+    if (answerable) cameUp.current = performance.now();
+  }, [answerable, label, says]);
   const approve = () => {
     if (!approval || !text.check() || (says && !request.check())) return;
-    if (says && performance.now() - opened.current < SETTLE_MS) return;
+    if (performance.now() - cameUp.current < SETTLE_MS) return;
     approval.decide('approve');
   };
   const activity =
@@ -130,7 +135,7 @@ export function Pill({
           : state === 'done'
             ? ('completed' as const)
             : ('idle' as const);
-  const buttons = asking && !(says && approval.busy) && (
+  const buttons = asking && !(more && approval.busy) && (
     <div className="pill-answer">
       <Button
         className="pill-answer-button"
@@ -140,9 +145,8 @@ export function Pill({
       >
         {approval.answers.reject}
       </Button>
-      {(answerable || !says) && (
-        // Unseen, it keeps its place: without it the question would have
-        // room, show whole, and be cut again the moment it came back.
+      {(answerable || grows) && (
+        // Unseen until the pill has grown, it keeps its place: Deny never moves to where Approve comes.
         <Button
           className="pill-answer-button"
           variant="primary"
@@ -157,7 +161,7 @@ export function Pill({
   );
   return (
     <>
-      {says && (
+      {asking && (
         <div
           ref={setCopy}
           className="buddy-pill pill-copy"
@@ -171,9 +175,16 @@ export function Pill({
               <span>{label}</span>
             </span>
           </div>
+          {says && <p className="pill-says">{says}</p>}
+          <div className="pill-answer">
+            <span className="button pill-answer-button">
+              {approval.answers.reject}
+            </span>
+            <span className="button pill-answer-button">
+              {approval.answers.approve}
+            </span>
+          </div>
           <span className="pill-stop" />
-          <p className="pill-says">{says}</p>
-          <div className="pill-answer" />
         </div>
       )}
       <div

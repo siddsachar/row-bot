@@ -81,10 +81,12 @@ one chat can run a whole project.
   Where it comes from and its licence are still on the card. Cards in chat apps keep Approve and Deny.
 - **You approve only what you can read** - on your phone's Home and in Buddy's window, **Approve** is there while the
   whole request is on screen: what will run, in which folder, and why the reviewer asked you. When some of it doesn't
-  fit, **Review** opens all of it. While Row-Bot uses your
-  computer, Buddy's bar grows to show the whole request with **Approve** and **Deny**, clear of what it asks about, and
-  goes back once you answer; one that needs more than a third of the screen is approved in Row-Bot. What Row-Bot is
-  about to send from an app shows in full, and an approval card no longer cuts a long command to one line.
+  fit, **Review** opens all of it. While Row-Bot uses your computer, Buddy's bar grows to show the whole request with
+  **Approve** and **Deny**, clear of what it asks about, and goes back once you answer; one that needs more than a third
+  of the screen is approved in Row-Bot. An approval card no longer cuts a long command to one line.
+- **See all of what gets sent** - when Row-Bot is about to send from an app on your computer, its approval shows
+  everyone in the To box and the whole message. Before, it stopped after 160 characters. A very long message says that
+  it was cut, and how long it is.
 
 ### Chats, Tools And Answers
 

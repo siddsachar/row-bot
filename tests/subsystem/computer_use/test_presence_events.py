@@ -234,6 +234,44 @@ def test_no_input_goes_while_an_approval_waits_so_nothing_row_bot_sends_can_pres
     assert events(stage, "state")[-1]["state"] == "thinking"
 
 
+def test_an_approved_click_waits_until_the_pill_that_showed_the_request_is_small_again(turn, desktop, clock):
+    turn.mode = "full"
+    result = turn.call("screenshot", app="Mail")
+    turn.mode, turn.answers = "approve", [True]
+    answered: list[float] = []
+    turn.while_asked = lambda _card: answered.append(clock())
+    looks: list[int] = []
+
+    def pill() -> bool:  # Grown at the first looks after the answer; nothing may have gone meanwhile.
+        looks.append(len(desktop.inputs))
+        return len(looks) < 5
+
+    desktop.pill = pill
+    before = len(desktop.inputs)
+    click(turn, result, "Send")
+
+    assert answered and len(looks) == 5 and set(looks) == {before}
+    send = desktop.window(601).screen_point(desktop.window(601).control("Send").centre())
+    assert math.dist(desktop.inputs[-1]["screen"], send) <= 1.5
+
+
+def test_nothing_is_sent_when_the_pill_stays_grown_and_esc_is_heard_while_row_bot_waits_for_it(turn, desktop, computer):
+    from tests.fixtures.fake_desktop import FakeBar
+
+    turn.mode = "full"
+    result = turn.call("screenshot", app="Mail")
+    before = len(desktop.inputs)
+    desktop.pill = lambda: True
+
+    refused = click(turn, result, "Send")
+
+    assert "so nothing was done" in refused and len(desktop.inputs) == before
+    assert not FakeBar.instances[-1].busy_flags or FakeBar.instances[-1].busy_flags[-1] is False
+    desktop.pill = lambda: False
+    click(turn, turn.call("screenshot", app="Mail"), "Send")
+    assert len(desktop.inputs) > before
+
+
 def test_the_stage_learns_where_the_window_shows_words_but_never_the_words(turn, desktop, stage):
     turn.mode = "full"
     turn.call("screenshot", app="Microsoft Edge")

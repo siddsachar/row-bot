@@ -324,6 +324,30 @@ def test_on_a_mac_going_to_the_pills_stop_isnt_taking_over_but_typing_there_is(w
     assert events[-1] == {"event": "stop", "by": "esc"}
 
 
+@pytest.mark.parametrize("height, grown", [(64, False), (66, False), (100, True), (300, True)])
+def test_a_mac_says_whether_this_row_bots_pill_is_grown(monkeypatch, height, grown):
+    import types
+
+    from row_bot.computer_use import display
+
+    rows = [{"kCGWindowOwnerPID": 900, "kCGWindowLayer": 3, "kCGWindowBounds": {"X": 0, "Y": 0, "Width": 480, "Height": 300}},
+            {"kCGWindowOwnerPID": 700, "kCGWindowLayer": 3,
+             "kCGWindowBounds": {"X": 480, "Y": 12, "Width": 480, "Height": height}}]
+    quartz = types.SimpleNamespace(kCGWindowListOptionOnScreenOnly=1, CGWindowListCopyWindowInfo=lambda *_a: rows)
+    monkeypatch.setitem(sys.modules, "Quartz", quartz)
+    monkeypatch.setattr(display.sys, "platform", "darwin")
+    monkeypatch.setattr(display, "row_bot_process", lambda pid: pid == 700)
+    assert display.pill_grown() is grown  # Another program's window of that size is never the pill.
+
+
+def test_the_pill_is_told_from_its_small_shape_at_every_display_scale():
+    from row_bot.computer_use import display
+
+    for scale in (1, 1.25, 1.5, 1.75, 2, 2.25, 3):
+        width, small, grown = round(480 * scale), round(64 * scale), round(82 * scale)
+        assert not display._taller(width, small, 480, 64) and display._taller(width, grown, 480, 64)
+
+
 def test_the_macs_pill_is_this_row_bots_own_window_not_any_of_its_size():
     def window(pid: int, left: int, *, layer: int = 3, width: int = 480, height: int = 64) -> dict:
         return {"kCGWindowOwnerPID": pid, "kCGWindowLayer": layer,

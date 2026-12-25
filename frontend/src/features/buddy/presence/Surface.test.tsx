@@ -408,6 +408,8 @@ describe("Buddy's stage and pill pages", () => {
     expect(screen.getByRole('status').textContent).toContain(
       'Send from Outlook?',
     );
+    // Not in the first moment: it may have come up under a click meant for the app.
+    vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 600);
     fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
     await act(async () => {});
     expect(intent).toHaveBeenCalledWith(
@@ -450,6 +452,12 @@ describe("Buddy's stage and pill pages", () => {
     const intent = vi.fn(
       (..._args: unknown[]) => new Promise<never>(() => undefined),
     );
+    const approval = vi.fn(async () => ({
+      nonce: 'n-1',
+      revision: 'r-1',
+      question: 'Send from Outlook?',
+      reason,
+    }));
     const { controller, platform, requests } = harness(
       storyboard('approval', display).map((beat) => beat.event),
       {
@@ -463,12 +471,7 @@ describe("Buddy's stage and pill pages", () => {
             },
           ],
         }),
-        approval: async () => ({
-          nonce: 'n-1',
-          revision: 'r-1',
-          question: 'Send from Outlook?',
-          reason,
-        }),
+        approval,
         intent,
       },
     );
@@ -485,7 +488,7 @@ describe("Buddy's stage and pill pages", () => {
       requests
         .filter((request) => request.action === 'stage_pill')
         .map((request) => ('height' in request ? request.height : 64));
-    return { intent, clock, requests, heights };
+    return { intent, clock, approval, requests, heights };
   }
 
   it('grows to show the whole request with Approve and Deny, and goes back once answered', async () => {
@@ -509,6 +512,41 @@ describe("Buddy's stage and pill pages", () => {
     expect(heights().at(-1)).toBe(64);
     expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Stop' })).toBeEnabled();
+  });
+
+  it('reads what waits again when its answer was refused, and a changed request settles anew', async () => {
+    const { intent, clock, approval } = await asking('To ana@example.com', 200);
+    intent.mockRejectedValueOnce(new Error('changed'));
+    approval.mockResolvedValue({
+      nonce: 'n-2',
+      revision: 'r-2',
+      question: 'Send from Outlook?',
+      reason: 'To everyone@example.com',
+    });
+    clock.mockReturnValue(1600);
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    await act(async () => {});
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'To everyone@example.com',
+    );
+    // The same press again, meant for what was there before.
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    await act(async () => {});
+    expect(intent).toHaveBeenCalledTimes(1);
+    clock.mockReturnValue(2200);
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    expect(intent).toHaveBeenLastCalledWith(
+      'approval-1',
+      'approval.resolve',
+      { decision: 'approve', nonce: 'n-2' },
+      'r-2',
+    );
+  });
+
+  it('takes a No at once', async () => {
+    const { intent } = await asking('To ana@example.com', 200);
+    fireEvent.click(screen.getByRole('button', { name: 'Deny' }));
+    expect(intent).toHaveBeenCalledTimes(1);
   });
 
   it.each([

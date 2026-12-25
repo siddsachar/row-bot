@@ -79,6 +79,7 @@ const flat = (words: string) => words.replace(/\s+/g, ' ').trim().toLowerCase();
  */
 function names(text: string, words: string): boolean {
   const [within, wanted] = [flat(text), flat(words)];
+  if (!wanted) return true; // No words: there is nothing left out.
   for (
     let at = within.indexOf(wanted);
     at >= 0;

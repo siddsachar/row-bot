@@ -593,14 +593,44 @@ html[data-surface] #root {
 .buddy-pill .pill-answer-button:hover:not(:disabled) {
   filter: brightness(1.08);
 }
-/* Grown while it asks: the question and Stop stay where they were, all that is asked shows under them. */
+/* Grown while it asks: its row stays where it was, and all that is asked shows on the side away from the screen's edge. */
 .buddy-pill[data-open] {
   display: grid;
-  grid-template-columns: 52px minmax(0, 1fr) auto;
-  gap: 4px 10px;
+  grid-template:
+    'buddy text answer stop' minmax(62px, auto)
+    '. says says says' auto / 52px minmax(0, 1fr) auto 40px;
+  gap: 0 10px;
   align-content: start;
-  padding: 5px 8px 10px 5px;
   border-radius: 24px;
+}
+.buddy-pill[data-open][data-side='bottom'] {
+  grid-template:
+    '. says says says' auto 'buddy text answer stop' minmax(62px, auto)
+    / 52px minmax(0, 1fr) auto 40px;
+  align-content: end;
+}
+.buddy-pill[data-open] .pill-buddy {
+  grid-area: buddy;
+}
+.buddy-pill[data-open] .pill-text {
+  grid-area: text;
+}
+.buddy-pill[data-open] .pill-answer {
+  grid-area: answer;
+}
+.buddy-pill[data-open] .pill-stop {
+  grid-area: stop;
+}
+.buddy-pill[data-open] :is(.pill-buddy, .pill-answer, .pill-stop) {
+  align-self: start;
+  margin-block: 16px;
+}
+.buddy-pill[data-open] .pill-buddy {
+  margin-block: 5px;
+}
+.buddy-pill[data-open][data-side='bottom']
+  :is(.pill-buddy, .pill-answer, .pill-stop) {
+  align-self: end;
 }
 .buddy-pill[data-open] .pill-label {
   align-items: flex-start;
@@ -612,31 +642,22 @@ html[data-surface] #root {
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.buddy-pill[data-open] .pill-stop {
-  grid-area: 1 / 3;
-}
 .pill-says {
-  grid-area: 2 / 2 / auto / -1;
-  margin: 0;
+  grid-area: says;
+  margin: 0 0 14px;
   overflow: hidden;
   font-size: 13px;
   line-height: 18px;
   white-space: pre-line;
   overflow-wrap: anywhere;
 }
-.buddy-pill[data-open] .pill-answer {
-  grid-area: 3 / 1 / auto / -1;
-  justify-content: flex-end;
-  min-height: 30px;
-  margin-top: 6px;
+.buddy-pill[data-side='bottom'] .pill-says {
+  margin: 14px 0 0;
 }
 /* The unseen copy the pill measures itself by. */
 .pill-copy {
   inset: 0 0 auto;
   visibility: hidden;
-}
-.pill-copy .pill-stop {
-  width: 40px;
 }
 /* Until the window has its new size, and after an answer, the pill keeps to its edge at its own height. */
 .buddy-pill:not([data-open]) {

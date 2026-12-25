@@ -130,3 +130,12 @@ def test_a_chat_message_ending_in_enter_asks_with_its_words_and_in_mail_a_new_li
 
     assert turn.call("type", text="Thanks,\nSam").startswith("Typed 11 characters.")
     assert turn.asked == []
+
+
+def test_a_card_says_the_true_length_of_a_very_long_message(turn, desktop):
+    huge = "Thanks for lunch today. " * 1_500  # 36,000 characters: more than the driver's fields used to be read to.
+    _outlook(desktop, to_value="pat@example.test", message=huge)
+
+    click(turn, _ready(turn, "Outlook"), "Send")
+
+    assert turn.asked[0]["args"]["message"].endswith("(cut here: 35,999 characters in all)")
