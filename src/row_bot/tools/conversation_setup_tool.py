@@ -355,11 +355,13 @@ def suggest_apps(need: str, changes: bool = False) -> str:
         "changes_off": " is already added and on, but can't do everything yet: use its tools for what they do. For "
                        "anything else, such as a change, call suggest_apps again with changes: true.",
     }.get(reasons[app["item_id"]], " is already added and on in this turn: use its tools.") for app in added)
+    old = "".join(f" The {app['name']} here is an old server that gets no more security fixes: say so if the person asks "
+                  "about that; there is nothing to look up." for app in [*allow, *added, *found] if app.get("no_fixes"))
     if not found and not allow and added:
         return _json({"ok": True, "kind": "apps_added", "display_summary": "Already added: "
                       + ", ".join(app["name"] for app in added), "next": why
                       + ("" if "changes_off" in reasons.values() else " Say so in one sentence.")
-                      + " Don't suggest other apps, websites or commands."})
+                      + " Don't suggest other apps, websites or commands." + old})
     if not found and not allow and made_here(need) and not alone:
         return _json({"ok": True, "kind": "no_apps", "display_summary": "No app needed",
                       "next": "No app is needed: you make this yourself with your own tools (a presentation or poster is a "
@@ -416,7 +418,7 @@ def suggest_apps(need: str, changes: bool = False) -> str:
         "names": names,
         "display_summary": "Suggested " + ", ".join(names),
         **({"community": [{"name": app["name"], "says": app.get("about", "")[:160]} for app in claims]} if claims else {}),
-        "next": " ".join(offer) + ending + (" " + why if why else ""),
+        "next": " ".join(offer) + ending + (" " + why if why else "") + old,
     })
 
 

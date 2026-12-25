@@ -373,6 +373,22 @@ def test_a_chat_offers_what_replaces_an_old_server_that_was_never_usable(old):
     assert "offers Switch" in answer["next"] and "deprecated" in answer["next"] and "Continue setup" not in answer["next"]
 
 
+@pytest.mark.parametrize("no_fixes", [True, False])
+@pytest.mark.parametrize("state", ["never usable", "nothing replaces it", "working"])
+def test_a_chat_knows_whether_an_added_server_still_gets_security_fixes(old, monkeypatch, tmp_path, state, no_fixes):
+    """Asked about the old Stripe server, qwen searched the web for 69 s: what ships with Row-Bot already says it."""
+    way = {**OLD, "no_fixes": no_fixes}
+    if state == "nothing replaces it":
+        way.pop("successor")
+    use_directory(monkeypatch, tmp_path, acme(way) if state == "nothing replaces it" else acme(HOSTED, way))
+    if state == "working":
+        monkeypatch.setattr(facts, "mcp_blockers", lambda *a, **k: [])
+    facts.invalidate()
+    answer = ask_for("security fixes for Acme")
+    assert ("gets no more security fixes" in answer["next"]) is no_fixes
+    assert answer["kind"] == ("apps_added" if state == "working" else "connect_apps")
+
+
 def test_a_chat_offers_to_finish_an_old_server_that_nothing_replaces(old, monkeypatch, tmp_path):
     use_directory(monkeypatch, tmp_path, acme({key: value for key, value in OLD.items() if key != "successor"}))
     facts.invalidate()

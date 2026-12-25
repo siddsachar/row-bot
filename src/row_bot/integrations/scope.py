@@ -401,7 +401,8 @@ _SENSITIVE = frozenset("accounts bank banking billing credentials credit crypto 
 def suggestions(need: str, message: str = "") -> list[dict]:
     """Apps that could do what a chat needs, from what is set up here and the local catalogs only (no
     network). One the person added answers alone: unfinished or off, its card turns it on, where adding it
-    again would be refused; ready, it comes back marked ``ready`` (it is only out of this turn). Then an app
+    again would be refused; ready, it comes back marked ``ready`` (it is only out of this turn). ``no_fixes``: it
+    gets no more security fixes. Then an app
     the need names answers alone, by its own ways: never lookalikes beside it, even when Row-Bot can't set it
     up by itself (``advanced``). Otherwise apps a vendor or Row-Bot stands behind, and only when there are
     none, community servers (``_community``). One nobody stands behind says what it does (``about``) and, when its
@@ -454,6 +455,7 @@ def suggestions(need: str, message: str = "") -> list[dict]:
                 continue
             seen |= {row["id"], app}
             if row["compatibility"] != "unsupported" and (card := app_card(row["id"])):
+                card = {**card, "no_fixes": bool((row.get("upkeep") or {}).get("no_fixes"))}
                 ready = row["lifecycle"] == "installed" and row["readiness"] == "ready"
                 # Added but off or unfinished: its card offers what it needs ("Turn on"), never to connect again.
                 found.append({**card, "ready": True} if ready else {**card, "starting": True} if row["readiness"] == "working"
